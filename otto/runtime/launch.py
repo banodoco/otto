@@ -355,6 +355,19 @@ class Appointment:
     #: ``None`` for a launch that took no allocation. Written only when present,
     #: so an appointment recorded before this field existed still reads back.
     allocation: dict[str, Any] | None = None
+    #: The full allocation-aware permit (MA-C §3) minted from the same frozen
+    #: decision, or ``None`` for a launch that took no allocation. It carries
+    #: the frozen ``binding``/``selection`` and their ``decision_sha256``, so
+    #: redemption re-verifies the decision itself rather than synthesising a
+    #: permit from the fields it is meant to check. Written only when present.
+    allocation_permit: dict[str, Any] | None = None
+    #: The explicit sidecar path the launch froze its allocation from, when one
+    #: was supplied (``--allocation-path``), or ``None`` when the sidecar was
+    #: discovered inside the workspace. Redemption must re-read the *same*
+    #: sidecar: a custom path outside the workspace would otherwise resolve to
+    #: the workspace's ``model-allocation.yaml`` (absent) and refuse a
+    #: legitimately undrifted appointment. Written only when present.
+    allocation_path: str | None = None
 
     @property
     def slot(self) -> str:
@@ -389,6 +402,10 @@ class Appointment:
         }
         if self.allocation is not None:
             data["allocation"] = self.allocation
+        if self.allocation_permit is not None:
+            data["allocation_permit"] = self.allocation_permit
+        if self.allocation_path is not None:
+            data["allocation_path"] = self.allocation_path
         return data
 
     @classmethod
@@ -1325,6 +1342,74 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         project=project, supported_executors=supported_executors)
 
 
+def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | None:
+    """The drift reason that refuses this claim, or ``None`` when it verifies.
+
+    The appointment's stored allocation-aware permit (MA-C §3) is re-verified
+    against the workspace as it is *now*, so redemption is where the pin is
+    re-checked: a routing or sidecar change since admission, a tampered
+    ``binding``/``selection`` (the permit's ``decision_sha256`` no longer
+    matches its own carried decision), an unknown version, or a target other
+    than the one frozen at admission refuses the claim outright. Rules ``A2``
+    and ``A3`` forbid re-selecting the route to suit the new workspace, so this
+    reports the drift rather than falling back to the canonical binding.
+
+    The sidecar is re-read from the path frozen at launch
+    (``Appointment.allocation_path``) when one was supplied, else from the
+    workspace, so a custom ``--allocation-path`` outside the workspace is
+    verified against the same file it was admitted from.
+
+    Fail closed: an appointment that froze an allocation must present a permit
+    that verifies here, so a workspace that has vanished, a routing or sidecar
+    file that cannot be read and a corrupt permit all refuse rather than pass.
+    Only an appointment with no frozen allocation at all is the legacy no-op.
+    """
+    if appointment.allocation is None and appointment.allocation_permit is None:
+        return None  # no frozen allocation: nothing to re-check
+    permit = appointment.allocation_permit
+    if not isinstance(permit, Mapping):
+        return ("the appointment froze an allocation but carries no permit to "
+                "verify it; re-launch to mint one")
+    if appointment.allocation is not None \
+            and appointment.allocation != permit.get("selection"):
+        return ("the appointment's frozen selection disagrees with its permit; "
+                "refusing rather than trusting either")
+
+    from otto import managed_models as managed_models_mod
+    from . import allocation as allocation_runtime
+
+    root = Path(appointment.workspace_root).expanduser() \
+        if appointment.workspace_root else None
+    if root is None or not root.is_dir():
+        return (f"the workspace {appointment.workspace_root or '(unset)'!r} is not "
+                f"present here, so the frozen allocation cannot be verified")
+    allocation_path = appointment.allocation_path
+    if allocation_path is not None and not isinstance(allocation_path, str):
+        # A tampered appointments.json must refuse, not crash: a non-string
+        # path would raise TypeError inside Path() before any check ran.
+        return (f"the appointment records a non-string allocation_path "
+                f"{allocation_path!r}, so the frozen allocation cannot be verified")
+    try:
+        routing = _routing.optional_routing(workspace=root)
+        sidecar = allocation_runtime.load_allocation(
+            path=allocation_path, routing=routing, workspace=root)
+        routing_sha256 = (routing or {}).get("sha256")
+        if not routing_sha256:
+            return ("the workspace declares no model-routing.yaml, so the frozen "
+                    "allocation cannot be verified")
+        managed_models_mod.verify_permit(
+            permit, routing_sha256=routing_sha256,
+            allocation_sha256=(sidecar or {}).get("sha256"),
+            target=_allocation_target(backend))
+    except (TypeError, ValueError, OSError) as exc:
+        # PermitError and the routing/allocation parse errors are ValueErrors; a
+        # non-path-like carries a TypeError; an unreadable routing or sidecar
+        # file is an OSError. Every one is drift the claim must report as a
+        # refusal, never an uncaught crash.
+        return str(exc)
+    return None
+
+
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
     """A launch refused before any appointment existed: nothing was written."""
     return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
@@ -1390,6 +1475,17 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         return _refused_launch(role, target, [str(exc)])
     effective_model = decision["binding"]["model"] if decision is not None else model
     allocation_selection = decision["selection"] if decision is not None else None
+    allocation_permit = None
+    if decision is not None:
+        from otto import managed_models as managed_models_mod
+        try:
+            allocation_permit = managed_models_mod.frozen_permit(
+                routing_sha256=allocation_selection.get("routing_sha256"),
+                managed_profile=name, binding=decision["binding"],
+                selection=allocation_selection)
+        except managed_models_mod.PermitError as exc:
+            return _refused_launch(role, target,
+                                   [f"cannot freeze the admission permit: {exc}"])
 
     resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
     modes = _parse_mode_pairs(project_modes, flag="--project-mode")
@@ -1441,7 +1537,10 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         expires_at=_stamp(at + timedelta(seconds=max(int(ttl_seconds), 1))),
         created_at=_stamp(at), backend=resolve_backend_name(backend or profile.default_backend),
         model=rendered["model"], brief_sha256=rendered["brief_sha256"],
-        release=resolved_release, lane=resolved_lane, allocation=allocation_selection)
+        release=resolved_release, lane=resolved_lane, allocation=allocation_selection,
+        allocation_permit=allocation_permit,
+        allocation_path=(str(Path(allocation_path).expanduser().resolve())
+                         if allocation_path is not None else None))
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,
@@ -1592,6 +1691,10 @@ def claim_role(*, appointment_id: str, claimant: str, state_dir: Path | str | No
                 f"{appointment.slot!r} is at epoch {current}, "
                 f"this appointment expects {appointment.expected_epoch}; "
                 "a newer holder exists — fail closed and re-launch")
+
+        drift = _frozen_allocation_refusal(appointment, appointment.backend)
+        if drift is not None:
+            return _refusal(appointment_id, claimant, "allocation_drift", drift)
 
         receipt_id = f"claim-{uuid.uuid4().hex[:12]}"
         holder = _bump_custody(bindings, appointment, claimant, at, receipt_id)

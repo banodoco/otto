@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -47,6 +48,8 @@ from otto.runtime.allocation import (
 )
 from otto.runtime.routing import (load_routing, parse_routing_yaml, referenced_routes,
                                   resolve_route, sync_omp_config)
+
+from otto import managed_models as managed_mod
 
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
@@ -1011,6 +1014,472 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertIn("  smol: local/smol-model:low   # the operator's own cheap default\n", text)
         self.assertIn("  vision: local/vision-model\n", text)
 
+
+
+# --------------------------------------------------------------------------- #
+# The managed permit (MA-4): the frozen decision, verified or refused
+# --------------------------------------------------------------------------- #
+class PermitTests(AllocationTestCase):
+    """MA-C Rules P1–P4: the allocation-aware permit and its verifier.
+
+    The hashes are real ones: every decision here is taken against the
+    on-disk workspace, so ``routing_sha256`` and ``allocation_sha256`` are the
+    digests a launch would actually freeze.
+    """
+
+    def select_file(self, route="review", **kwargs):
+        options = {"routing_path": self.routing_path,
+                   "allocation_path": self.allocation_path,
+                   "state_path": self.state, "capabilities": LOCAL_WITH_CLI,
+                   "target": "local", "now": NOW}
+        options.update(kwargs)
+        return select_route(route, **options)
+
+    def current_hashes(self):
+        routing = load_routing(path=self.routing_path)
+        sidecar = load_allocation(path=self.allocation_path, routing=routing)
+        return routing["sha256"], sidecar["sha256"]
+
+    def legacy(self):
+        return managed_mod.permit_fragment({"sha256": "a" * 64, "name": "fixture"})
+
+    def aware(self):
+        decision = self.select_file()
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+        return decision, permit
+
+    def verify(self, permit, **kwargs):
+        """Verify against the live workspace hashes unless a test overrides them."""
+        routing_sha, sidecar_sha = self.current_hashes()
+        kwargs.setdefault("routing_sha256", routing_sha)
+        kwargs.setdefault("allocation_sha256", sidecar_sha)
+        return managed_mod.verify_permit(permit, **kwargs)
+
+    @staticmethod
+    def copy(permit):
+        """A deep copy, so one mutation cannot leak into the next subtest."""
+        return json.loads(json.dumps(permit))
+
+    def appointment(self, **overrides):
+        from otto.runtime.launch import Appointment
+
+        fields = dict(
+            appointment_id="appt-1", workspace="fixture",
+            workspace_root=str(self.root), role="worker", target="qa-lane",
+            expected_epoch=0, expires_at=format_time(NOW + timedelta(hours=1)),
+            created_at=format_time(NOW), backend="local", model="local/fast-model")
+        fields.update(overrides)
+        return Appointment(**fields)
+
+    def frozen(self, permit, **overrides):
+        return self.appointment(allocation=permit["selection"],
+                                allocation_permit=permit, **overrides)
+
+    def claim(self, appointment):
+        from otto.runtime.launch import AppointmentStore, claim_role
+
+        state_dir = self.root / "launch-state"
+        AppointmentStore(state_dir).put(appointment)
+        return claim_role(appointment_id=appointment.appointment_id,
+                          claimant="worker-1", state_dir=state_dir, now=NOW)
+
+    # -- the two outputs of permit_fragment (Rule P1/P2) ------------------- #
+
+    def test_the_legacy_selector_is_byte_for_byte_unchanged(self):
+        self.assertEqual(self.legacy(),
+                         {"routing_sha256": "a" * 64, "managed_profile": "fixture"})
+
+    def test_an_allocation_aware_permit_carries_the_seven_keys(self):
+        decision, permit = self.aware()
+
+        self.assertEqual(set(permit),
+                         {"version", "routing_sha256", "managed_profile",
+                          "allocation_sha256", "binding", "selection",
+                          "decision_sha256"})
+        self.assertEqual(permit["version"], managed_mod.PERMIT_VERSION)
+        self.assertEqual(permit["selection"], decision["selection"])
+        self.assertEqual(permit["binding"], decision["binding"])
+        self.assertEqual(permit["allocation_sha256"],
+                         decision["selection"]["allocation_sha256"])
+        self.assertEqual(permit["selection"]["version"],
+                         allocation_mod.ENVELOPE_VERSION)
+        self.assertEqual(permit["decision_sha256"],
+                         allocation_mod.decision_digest(decision["binding"],
+                                                        decision["selection"]))
+
+    # -- the legacy oracle (Rule P2) --------------------------------------- #
+
+    def test_a_legacy_permit_checks_the_routing_hash_and_never_a_sidecar(self):
+        routing_sha, sidecar_sha = self.current_hashes()
+        permit = dict(self.legacy(), routing_sha256=routing_sha)
+
+        self.assertIsNone(managed_mod.verify_permit(
+            permit, routing_sha256=routing_sha, allocation_sha256=sidecar_sha))
+        self.assertIsNone(managed_mod.verify_permit(
+            permit, routing_sha256=routing_sha, allocation_sha256=None))
+        with self.assertRaises(managed_mod.PermitError):
+            managed_mod.verify_permit(permit, routing_sha256="b" * 64)
+
+    def test_a_legacy_permit_carrying_any_other_key_is_refused(self):
+        """Rule P2: legacy is the two-key shape, never upgraded by inference."""
+        routing_sha, _ = self.current_hashes()
+        permit = dict(self.legacy(), routing_sha256=routing_sha,
+                      allocation_sha256=None)
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            managed_mod.verify_permit(permit, routing_sha256=routing_sha)
+        self.assertIn("unexpected key", str(caught.exception))
+        # A ``version`` key on its own switches dispatch to the allocation-aware
+        # shape, so that shape's keys are then demanded of it.
+        half = dict(self.legacy(), routing_sha256=routing_sha, version=1)
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            managed_mod.verify_permit(half, routing_sha256=routing_sha)
+        self.assertIn("allocation_sha256", str(caught.exception))
+
+    def test_a_permit_verifies_against_a_required_routing_hash_only(self):
+        routing_sha, _ = self.current_hashes()
+        for permit in (self.legacy(), self.aware()[1]):
+            with self.subTest(permit=sorted(permit)):
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    managed_mod.verify_permit(permit, routing_sha256=None)
+                self.assertIn("no routing document", str(caught.exception))
+
+    # -- the allocation-aware permit (Rule P3/P4) -------------------------- #
+
+    def test_a_matching_permit_verifies_and_returns_its_frozen_selection(self):
+        decision, permit = self.aware()
+
+        self.assertEqual(self.verify(permit, target="local"), decision["selection"])
+
+    def test_a_sidecar_that_drifted_since_admission_refuses_the_permit(self):
+        _, permit = self.aware()
+        self.allocation_path.write_text(ALLOCATION + "# edited\n", encoding="utf-8")
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(permit)
+        self.assertIn("sidecar drifted", str(caught.exception))
+
+    def test_a_sidecar_removed_or_added_since_admission_refuses_the_permit(self):
+        """Rule P3: all four sidecar quadrants, ``None`` included."""
+        _, permit = self.aware()
+
+        with self.assertRaises(managed_mod.PermitError):
+            self.verify(permit, allocation_sha256=None)
+        canonical_only = self.copy(permit)
+        canonical_only["allocation_sha256"] = None
+        canonical_only["selection"]["allocation_sha256"] = None
+        canonical_only["decision_sha256"] = allocation_mod.decision_digest(
+            canonical_only["binding"], canonical_only["selection"])
+        with self.assertRaises(managed_mod.PermitError):
+            self.verify(canonical_only)
+
+    def test_a_tampered_selection_or_binding_refuses_the_permit(self):
+        """Rule P4: the digest, not field equality, binds the frozen decision."""
+        _, permit = self.aware()
+
+        for field, value in (("chosen", "attacker-rail"), ("executor", "evil-cli"),
+                             ("billing", "attacker-billing"), ("source", "explicit"),
+                             ("route", "lead")):
+            with self.subTest(field=field):
+                tampered = self.copy(permit)
+                tampered["selection"][field] = value
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    self.verify(tampered)
+                self.assertIn("decision_sha256", str(caught.exception))
+
+        rebound = self.copy(permit)
+        rebound["binding"]["model"] = "attacker/model"
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(rebound)
+        self.assertIn("decision_sha256", str(caught.exception))
+
+        flipped = self.copy(permit)
+        flipped["selection"]["routing_sha256"] = "c" * 64
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(flipped)
+        self.assertIn("tampered", str(caught.exception))
+
+    def test_a_permit_missing_a_canonical_binding_key_refuses(self):
+        _, permit = self.aware()
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(dict(permit, binding={"role": "worker"}))
+        self.assertIn("binding is missing", str(caught.exception))
+
+    def test_the_version_is_a_strict_int_and_is_what_dispatches(self):
+        """Rules P2/P3: unknown, non-int versions refuse; absence means legacy."""
+        _, permit = self.aware()
+
+        for bad in (99, True, False, 1.0, "1"):
+            with self.subTest(version=bad):
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    self.verify(dict(permit, version=bad))
+                self.assertIn("version", str(caught.exception))
+        for field in ("allocation_sha256", "binding", "selection", "decision_sha256"):
+            with self.subTest(missing=field):
+                with self.assertRaises(managed_mod.PermitError):
+                    self.verify({k: v for k, v in permit.items() if k != field})
+
+    def test_the_outer_fields_and_the_selection_version_are_typed(self):
+        _, permit = self.aware()
+
+        for profile in (None, "", "   ", 123):
+            with self.subTest(managed_profile=profile):
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    self.verify(dict(permit, managed_profile=profile))
+                self.assertIn("managed_profile", str(caught.exception))
+        missing = self.copy(permit)
+        del missing["selection"]["version"]
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(missing)
+        self.assertIn("selection is missing version", str(caught.exception))
+        mismatched = self.copy(permit)
+        mismatched["selection"]["version"] = 99
+        with self.assertRaises(managed_mod.PermitError):
+            self.verify(mismatched)
+
+    def test_a_target_other_than_the_frozen_one_refuses(self):
+        _, permit = self.aware()
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(permit, target="ec2")
+        self.assertIn("target drifted", str(caught.exception))
+
+    # -- redemption re-checks the frozen permit (Rule P1-4) ---------------- #
+
+    def test_a_frozen_allocation_that_verifies_still_claims(self):
+        _, permit = self.aware()
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_a_claim_refuses_a_workspace_whose_sidecar_drifted(self):
+        _, permit = self.aware()
+        self.allocation_path.write_text(ALLOCATION + "# edited\n", encoding="utf-8")
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("sidecar drifted", claimed["detail"])
+
+    def test_a_claim_refuses_when_the_routing_file_vanished(self):
+        """P1-4: a missing ``model-routing.yaml`` is drift, never a pass."""
+        _, permit = self.aware()
+        self.routing_path.unlink()
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("cannot be verified", claimed["detail"])
+
+    def test_a_claim_refuses_when_the_workspace_is_gone(self):
+        _, permit = self.aware()
+
+        claimed = self.claim(self.frozen(permit,
+                                         workspace_root=str(self.root / "gone")))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("not present here", claimed["detail"])
+
+    def test_a_claim_refuses_a_corrupt_frozen_selection(self):
+        _, permit = self.aware()
+
+        claimed = self.claim(self.appointment(allocation="corrupt",
+                                              allocation_permit=permit))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("disagrees with its permit", claimed["detail"])
+
+    def test_a_claim_refuses_an_appointment_with_no_permit_to_verify(self):
+        decision = self.select_file()
+
+        claimed = self.claim(self.appointment(allocation=decision["selection"]))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("no permit to verify", claimed["detail"])
+
+    def test_a_claim_refuses_a_tampered_permit_on_the_appointment(self):
+        _, permit = self.aware()
+        tampered = self.copy(permit)
+        tampered["selection"]["chosen"] = "attacker-rail"
+
+        claimed = self.claim(self.appointment(allocation=tampered["selection"],
+                                              allocation_permit=tampered))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("decision_sha256", claimed["detail"])
+
+    def test_a_legacy_appointment_with_no_frozen_allocation_is_a_no_op(self):
+        claimed = self.claim(self.appointment(workspace_root=""))
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    # -- a frozen custom sidecar path is re-read on redemption (Rule P1-4) -- #
+
+    def launch_from(self, allocation_path):
+        """Launch a dry appointment whose allocation came from ``allocation_path``."""
+        from otto.runtime.launch import launch_role
+
+        workspace = self.root / "ws"
+        workspace.mkdir()
+        write_file(workspace, "model-routing.yaml", ROUTING)
+        state_dir = self.root / "launch-state"
+        result = launch_role(
+            role="worker", target="qa-lane", workspace=workspace, backend="manual",
+            state_dir=state_dir, allocation_path=allocation_path,
+            role_text="Worker", posture_text="Posture", dry_run=True)
+        self.assertTrue(result["ok"], result)
+        return state_dir, result["appointment"]
+
+    def custom_sidecar(self):
+        return write_file(self.root / "custom", "model-allocation.yaml", ALLOCATION)
+
+    def redeem(self, state_dir, appointment):
+        from otto.runtime.launch import claim_role
+
+        return claim_role(appointment_id=appointment["appointment_id"],
+                          claimant="worker-1", state_dir=state_dir)
+
+    def test_a_custom_allocation_path_is_frozen_and_redeemed(self):
+        """A sidecar outside the workspace is pinned on the appointment."""
+        sidecar = self.custom_sidecar()
+
+        state_dir, appointment = self.launch_from(sidecar)
+
+        self.assertEqual(appointment["allocation_path"], str(sidecar))
+        claimed = self.redeem(state_dir, appointment)
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_a_relative_custom_path_is_resolved_at_launch(self):
+        """A relative ``--allocation-path`` is frozen absolute, so a worker
+        claiming from its own worktree re-reads the same sidecar (Rule P1-4)."""
+        from otto.runtime.launch import launch_role
+
+        sidecar = self.custom_sidecar()
+        workspace = self.root / "ws"
+        workspace.mkdir()
+        write_file(workspace, "model-routing.yaml", ROUTING)
+        state_dir = self.root / "launch-state"
+        original = os.getcwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(self.root)
+        result = launch_role(
+            role="worker", target="qa-lane", workspace=workspace, backend="manual",
+            state_dir=state_dir,
+            allocation_path=Path("custom") / "model-allocation.yaml",
+            role_text="Worker", posture_text="Posture", dry_run=True)
+        self.assertTrue(result["ok"], result)
+        appointment = result["appointment"]
+        self.assertEqual(appointment["allocation_path"], str(sidecar))
+        worktree = self.root / "worker-worktree"
+        worktree.mkdir()
+        os.chdir(worktree)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_a_claim_refuses_a_non_string_allocation_path(self):
+        """A tampered ``appointments.json`` path drifts, never raises ``TypeError``."""
+        _, permit = self.aware()
+
+        claimed = self.claim(self.frozen(permit, allocation_path=12345))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("non-string allocation_path", claimed["detail"])
+
+    def test_a_claim_refuses_a_custom_sidecar_that_drifted(self):
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.write_text(ALLOCATION + "# edited\n", encoding="utf-8")
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("sidecar drifted", claimed["detail"])
+
+    def test_a_claim_refuses_a_custom_sidecar_that_vanished(self):
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.unlink()
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("sidecar drifted", claimed["detail"])
+
+    @unittest.skipIf(os.geteuid() == 0, "an unreadable file needs a non-root user")
+    def test_a_claim_reports_drift_when_the_routing_file_is_unreadable(self):
+        """An unreadable routing file is drift, never an uncaught ``OSError``."""
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        routing = self.root / "ws" / "model-routing.yaml"
+        routing.chmod(0o000)
+        self.addCleanup(routing.chmod, 0o644)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+
+    @unittest.skipIf(os.geteuid() == 0, "an unreadable file needs a non-root user")
+    def test_a_claim_reports_drift_when_the_sidecar_is_unreadable(self):
+        """An unreadable sidecar is drift, never an uncaught ``OSError``."""
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.chmod(0o000)
+        self.addCleanup(sidecar.chmod, 0o644)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+
+    # -- an uncanonical or unknown-shaped permit is refused, never crashed -- #
+
+    def test_a_decision_value_json_cannot_serialise_refuses_the_permit(self):
+        _, permit = self.aware()
+        uncanonical = self.copy(permit)
+        uncanonical["selection"] = dict(permit["selection"], chosen={1, 2})
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(uncanonical)
+        self.assertIn("uncanonical", str(caught.exception))
+
+    def test_an_aware_permit_with_an_unknown_outer_key_refuses(self):
+        _, permit = self.aware()
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(dict(permit, rogue="x"))
+        self.assertIn("unexpected key", str(caught.exception))
+
+    def test_the_minter_refuses_a_selection_that_disagrees_with_the_permit(self):
+        decision = self.select_file()
+
+        for override, needle in (({"routing_sha256": "f" * 64}, "routing_sha256"),
+                                 ({"version": 99}, "selection.version")):
+            with self.subTest(override=override):
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    managed_mod.frozen_permit(
+                        routing_sha256=decision["selection"]["routing_sha256"],
+                        managed_profile="fixture", binding=decision["binding"],
+                        selection=dict(decision["selection"], **override))
+                self.assertIn(needle, str(caught.exception))
 
 
 if __name__ == "__main__":
