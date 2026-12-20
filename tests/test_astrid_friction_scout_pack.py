@@ -28,11 +28,13 @@ FILES = (
     "workstreams/supervise-battle-test.md",
     "references/friction-log.md",
     "references/routing-matrix.md",
+    "references/battle-test-brief-template.md",
     "examples/minkhole-r18-walkthrough.md",
 )
 WORKSTREAM = RELATIVE_PACK / "workstreams" / "scout-friction.md"
 BATTLE_TEST = RELATIVE_PACK / "workstreams" / "supervise-battle-test.md"
 WORKSTREAMS = (WORKSTREAM, BATTLE_TEST)
+BRIEF_TEMPLATE = RELATIVE_PACK / "references" / "battle-test-brief-template.md"
 SECTIONS = ("When to use", "Outcome", "Inputs", "Procedure", "Completion")
 
 # The decided provisional v1 surface (interoperable-packs plan, outcome 11).
@@ -109,6 +111,43 @@ class DocumentTests(unittest.TestCase):
 
     def test_every_pack_document_passes_the_real_validator(self):
         self.assertEqual(validate_documents(ROOT, CONFIG), [])
+
+    def test_battle_test_brief_template_is_a_valid_reference_document(self):
+        document = parse_document(ROOT, BRIEF_TEMPLATE, CONFIG)
+        self.assertEqual(document.kind, "reference")
+        self.assertFalse(document.skill)
+        self.assertIsNone(document.skill_name)
+        self.assertEqual(headings(document.body), [
+            "The four-step escalation ladder",
+            "The hand-off contract",
+            "The programmatic-first check",
+            "Isolating a parallel run",
+            "The brief skeleton",
+        ])
+        self.assertEqual(headings(document.body, 3), [
+            "Rung 1: native Astrid tools first",
+            "Rung 2: build or extend a custom pack",
+            "Rung 3: custom code, with the pack limitation named",
+            "Rung 4: reflect continuously and log every friction",
+        ])
+
+    def test_battle_test_brief_template_carries_the_ladder_the_hand_off_and_the_check(self):
+        body = parse_document(ROOT, BRIEF_TEMPLATE, CONFIG).body
+        for phrase in ("Native Astrid tools first", "pack.yaml",
+                       "python3 -m astrid.core.pack.cli validate", "STATE.md",
+                       "~/work/<project>/STATE.md", "--resume-job", "omp-upload",
+                       "frictions.md", "agent_mistake", "programmatic"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
+
+    def test_supervise_battle_test_integrates_the_ladder_and_parallel_supervision(self):
+        body = parse_document(ROOT, BATTLE_TEST, CONFIG).body
+        self.assertIn("the battle-test brief template", body)
+        for phrase in ("Native Astrid tools first", "pack.yaml", "schema gap",
+                       "--resume-job", "STATE.md", "~/work/<project>/", "Fleet busy",
+                       "Roll the frictions up"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
 
 
 class LinkTests(unittest.TestCase):
