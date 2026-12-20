@@ -862,6 +862,27 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(result["reason"], "job is not terminal")
         self.assertEqual(allocation_mod.load_state(state_path=self.state)["cooldowns"], {})
 
+    def test_a_non_utf8_output_file_is_a_refusal_not_a_traceback(self):
+        bad = self.state.parent / "output.bin"
+        bad.write_bytes(b"\xff\xfe\x00\x01")
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Recorder({"ok": True, "status": "Success"}))
+        code, out, err = self.run_cli([
+            "collect", "--job-id", JOB_ID, "--instance-id", INSTANCE_ID,
+            "--command-id", COMMAND_ID, "--billing", "codex-subscription",
+            "--requested", "gpt-6.3-astra", "--executor", "codex",
+            "--output-file", str(bad),
+            "--interval", "0", "--timeout", "0", "--state", str(self.state)],
+            transport=transport)
+        self.assertEqual(code, 2, err)
+        self.assertIn("cannot read captured output", err)
+
+    def test_the_first_non_empty_capture_wins(self):
+        self.assertEqual(
+            ec2_cli._captured_output({"stdout": "", "output": "x", "messages": "y"}), "x")
+        self.assertEqual(ec2_cli._captured_output({"stdout": "", "output": ""}), "")
+        self.assertEqual(ec2_cli._captured_output({"messages": "m"}), "m")
+
 
 if __name__ == "__main__":
     unittest.main()

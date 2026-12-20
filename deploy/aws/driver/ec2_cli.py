@@ -256,7 +256,7 @@ def _captured_output(result: Mapping[str, Any]) -> str:
     """The job's captured executor output as text, when the reply carries it."""
     for key in ("stdout", "output", "messages"):
         value = result.get(key)
-        if isinstance(value, str):
+        if isinstance(value, str) and value:
             return value
     return ""
 
@@ -282,7 +282,7 @@ def _collect(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str,
     if args.output_file:
         try:
             output = Path(args.output_file).read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise ValidationError(f"cannot read captured output {args.output_file}: {exc}") from exc
     else:
         output = _captured_output(result)

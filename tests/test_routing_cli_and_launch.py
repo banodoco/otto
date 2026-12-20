@@ -577,6 +577,45 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.backend, "manual")
         self.assertTrue(outcome.ok)
 
+    def test_a_failed_backend_keeps_its_classification_for_the_caller(self):
+        """A backend that classified a confirmed exhaustion keeps that reading on
+        the fallback entry, so it is never lost when delivery then falls through
+        to ``manual`` (Rule O4)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                executor="codex")
+
+        class Exhausted(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome(
+                    "local", "refused", detail="codex exec exited 1",
+                    classification=launch_mod.ExecutorClassification(
+                        quota_exhausted=True, observed_model=CODEX_MODEL, source="codex"))
+
+        class Printed(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome("manual", "printed", detail="printed")
+
+        backends = {"local": Exhausted(), "manual": Printed()}
+
+        def resolve(name, *, profile, stream=None):
+            return backends[launch_mod.resolve_backend_name(name)]
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "manual")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(fallbacks[0]["classification"],
+                         {"quota_exhausted": True, "observed_model": CODEX_MODEL,
+                          "source": "codex"})
+
     def test_a_post_start_timeout_is_terminal_and_never_replayed(self):
         """A started-but-unfinished delivery is ``uncertain_after_start`` and the
         fallback chain stops: no second backend may replay it (Rule O3)."""

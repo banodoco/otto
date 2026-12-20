@@ -1776,6 +1776,20 @@ def _backend_attempts(primary: str, profile: HostProfile, fallback_policy: str) 
     return list(dict.fromkeys(order))
 
 
+def _fallback_entry(name: str, outcome: DeliveryOutcome) -> dict:
+    """One failed backend, carrying the classification it reached, if any (Rule O4).
+
+    A backend that classified its own captured output must not lose that reading
+    when a later backend succeeds: the caller folds cooldowns from it, so a
+    ``LocalBackend``'s confirmed exhaustion is never silently discarded just
+    because delivery then fell through to ``manual`` (or another backend).
+    """
+    entry = {"backend": name, "status": outcome.status, "detail": outcome.detail}
+    if outcome.classification is not None:
+        entry["classification"] = outcome.classification.to_dict()
+    return entry
+
+
 def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfile,
              *, stream=None) -> tuple[DeliveryOutcome, list[dict]]:
     """Try each backend in order; report exactly what was skipped and why."""
@@ -1799,12 +1813,11 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
             # Execution may have begun and its outcome is unknown: surface the
             # terminal state and never fall back to another backend, which would
             # silently replay the job (MA-C Rule O3).
-            fallbacks.append({"backend": name, "status": outcome.status,
-                              "detail": outcome.detail})
+            fallbacks.append(_fallback_entry(name, outcome))
             return outcome, fallbacks
         if outcome.ok:
             return outcome, fallbacks
-        fallbacks.append({"backend": name, "status": outcome.status, "detail": outcome.detail})
+        fallbacks.append(_fallback_entry(name, outcome))
         last = outcome
     return last or DeliveryOutcome(request.appointment.backend, "refused",
                                    detail="no backend available"), fallbacks

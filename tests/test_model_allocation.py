@@ -199,6 +199,31 @@ class StateWriteFailureTests(AllocationTestCase):
                 state_path=read_only / "state.json")
 
 
+class NoOpOutcomeTests(AllocationTestCase):
+    """Rule O5: an outcome that pauses nothing touches no disk."""
+
+    DECISION = {"billing": "codex-subscription", "requested_model": "gpt-6.3-astra"}
+
+    @unittest.skipIf(os.geteuid() == 0, "a read-only directory needs a non-root user")
+    def test_a_no_op_outcome_creates_no_state_and_tolerates_a_read_only_dir(self):
+        read_only = self.root / "read-only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
+        target = read_only / "state.json"
+
+        unknown = record_outcome(self.DECISION, state_path=target, now=NOW)
+        self.assertEqual(unknown, {"version": allocation_mod.OUTCOME_VERSION,
+                                   "action": "unknown", "billing": "codex-subscription"})
+        ok = record_outcome(self.DECISION, observed_model="gpt-6.3-astra",
+                            state_path=target, now=NOW)
+        self.assertEqual(ok, {"version": allocation_mod.OUTCOME_VERSION, "action": "ok",
+                              "billing": "codex-subscription", "observed": "gpt-6.3-astra"})
+        self.assertFalse(target.exists())
+        self.assertEqual(list(read_only.iterdir()), [])
+
+
+
 # --------------------------------------------------------------------------- #
 # The sidecar
 # --------------------------------------------------------------------------- #
@@ -1020,6 +1045,35 @@ class CollectorTests(AllocationTestCase):
         self.collect("job-1", quota=True)
         raw = json.loads(self.state.read_text(encoding="utf-8"))
         raw["collected"]["job-1"]["smuggled"] = "x"
+        self.state.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(AllocationStateError):
+            load_state(state_path=self.state)
+
+    def test_a_non_string_job_id_is_refused_not_coerced(self):
+        # ``None``/``True``/``123`` must never fold under ``"None"``/``"True"``/
+        # ``"123"``: every missing id would collide on one key, so refuse it.
+        for bad in (None, True, 123):
+            with self.assertRaises(AllocationError):
+                allocation_mod.collect_outcome(
+                    bad, self.DECISION,
+                    classification={"quota_exhausted": False, "observed_model": None},
+                    state_path=self.state, now=NOW)
+        self.assertFalse(self.state.exists())
+
+    def test_a_replay_keeps_the_records_own_source(self):
+        self.collect("job-1", quota=True)
+        again = allocation_mod.collect_outcome(
+            "job-1", self.DECISION,
+            classification={"quota_exhausted": True, "observed_model": None,
+                            "source": "impostor"},
+            state_path=self.state, now=NOW)
+        self.assertFalse(again["collected"])
+        self.assertEqual(again["source"], "codex")
+
+    def test_a_bogus_stored_action_is_refused(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        raw["collected"]["job-1"]["action"] = "BOGUS_ACTION"
         self.state.write_text(json.dumps(raw), encoding="utf-8")
         with self.assertRaises(AllocationStateError):
             load_state(state_path=self.state)

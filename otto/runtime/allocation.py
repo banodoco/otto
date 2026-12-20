@@ -589,11 +589,17 @@ def _override_entry(entry, *, where: str) -> dict:
     }
 
 
+#: The outcome actions that pause a rail; the others are pure reports (MA-C Rule O1).
+_COOLING_ACTIONS = ("cooldown", "cooldown_mismatch")
+
+#: Every action a folded outcome may carry (MA-C Rule O1).
+_OUTCOME_ACTIONS = ("cooldown", "cooldown_mismatch", "ok", "unknown")
+
 #: The stored fields of one folded fleet-job outcome (MA-C Rule O2). The
 #: outcome record's own keys plus ``recorded_at``; no other key is accepted, so
 #: a hand-edited ledger cannot smuggle a field the reader would act on.
 _COLLECTED_FIELDS = ("version", "action", "billing", "reason", "until",
-                     "observed", "requested", "recorded_at")
+                     "observed", "requested", "source", "recorded_at")
 
 
 def _collected_entry(entry, *, where: str) -> dict:
@@ -602,11 +608,17 @@ def _collected_entry(entry, *, where: str) -> dict:
     version = entry.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version != OUTCOME_VERSION:
         raise AllocationStateError(f"{where}.version must be {OUTCOME_VERSION}")
+    action = _state_text(entry.get("action"), where=f"{where}.action")
+    if action not in _OUTCOME_ACTIONS:
+        raise AllocationStateError(
+            f"{where}.action must be one of {', '.join(_OUTCOME_ACTIONS)}, not {action!r}")
     record = {
         "version": version,
-        "action": _state_text(entry.get("action"), where=f"{where}.action"),
+        "action": action,
         "billing": _state_text(entry.get("billing"), where=f"{where}.billing"),
         "recorded_at": _state_time(entry.get("recorded_at"), where=f"{where}.recorded_at"),
+        "source": _state_text(entry.get("source", ""), where=f"{where}.source",
+                              allow_empty=True),
     }
     for key in ("reason", "observed", "requested"):
         if key in entry:
@@ -1294,7 +1306,7 @@ def _classification_parts(classification) -> tuple[bool, str | None, str]:
     return quota, observed, str(source)
 
 
-def _pause_into(state: dict, billing: str, *, reason: str, cooldown_hours: float,
+def _pause_into(state: dict, rail: str, *, reason: str, cooldown_hours: float,
                 moment: datetime) -> dict:
     """Apply one cooldown to ``state`` in place and return its entry (Rule O1).
 
@@ -1304,37 +1316,51 @@ def _pause_into(state: dict, billing: str, *, reason: str, cooldown_hours: float
     """
     entry = {
         "until": _required_expiry(now=moment, duration=timedelta(hours=cooldown_hours),
-                                  until=None, where=f"outcome({billing!r})"),
+                                 until=None, where=f"outcome({rail!r})"),
         "reason": _text(reason, where="reason", allow_empty=True),
         "set_at": format_time(moment),
     }
-    state["cooldowns"][billing] = entry
+    state["cooldowns"][rail] = entry
     return entry
 
 
-def _apply_outcome(state: dict, billing: str, requested: str, *, quota_exhausted: bool,
-                   observed_model, cooldown_hours: float, reason, moment: datetime) -> dict:
-    """Classify one run into the outcome record and apply its effect (Rule O1).
+def _classify_outcome(requested: str, *, quota_exhausted: bool,
+                      observed_model) -> tuple[str, dict]:
+    """The outcome action and its non-state fields, touching no state (Rule O1).
 
-    The shared core of :func:`record_outcome` and :func:`collect_outcome`. Only
-    a *confirmed* exhaustion or a *confirmed* substitution pauses a rail; a
+    Only a *confirmed* exhaustion or a *confirmed* substitution pauses a rail; a
     missing observation is ``"unknown"`` and cools nothing.
     """
     if quota_exhausted:
-        entry = _pause_into(state, billing, reason=reason or "quota_exhausted",
-                            cooldown_hours=cooldown_hours, moment=moment)
-        return {"version": OUTCOME_VERSION, "action": "cooldown", "billing": billing,
-                "reason": entry["reason"], "until": entry["until"]}
+        return "cooldown", {}
     observed = "" if observed_model is None else str(observed_model).strip()
     if not observed:
-        return {"version": OUTCOME_VERSION, "action": "unknown", "billing": billing}
+        return "unknown", {}
     if models_match(requested, observed):
-        return {"version": OUTCOME_VERSION, "action": "ok", "billing": billing,
-                "observed": observed}
-    entry = _pause_into(state, billing, reason=reason or "model_mismatch",
-                        cooldown_hours=cooldown_hours, moment=moment)
-    return {"version": OUTCOME_VERSION, "action": "cooldown_mismatch", "billing": billing,
-            "requested": requested, "observed": observed, "until": entry["until"]}
+        return "ok", {"observed": observed}
+    return "cooldown_mismatch", {"requested": requested, "observed": observed}
+
+
+def _outcome_record(rail: str, action: str, extra: Mapping) -> dict:
+    """One outcome record in the frozen key order (MA-C Rule O1)."""
+    return {"version": OUTCOME_VERSION, "action": action, "billing": rail, **extra}
+
+
+def _fold_outcome(state: dict, rail: str, action: str, extra: Mapping, *,
+                  cooldown_hours: float, reason, moment: datetime) -> dict:
+    """Apply one already-classified outcome to ``state`` in place; return its record."""
+    if action == "cooldown":
+        entry = _pause_into(state, rail, reason=reason or "quota_exhausted",
+                            cooldown_hours=cooldown_hours, moment=moment)
+        return _outcome_record(rail, action,
+                               {"reason": entry["reason"], "until": entry["until"]})
+    if action == "cooldown_mismatch":
+        entry = _pause_into(state, rail, reason=reason or "model_mismatch",
+                            cooldown_hours=cooldown_hours, moment=moment)
+        return _outcome_record(rail, action, {"requested": extra["requested"],
+                                             "observed": extra["observed"],
+                                             "until": entry["until"]})
+    return _outcome_record(rail, action, extra)
 
 
 def record_outcome(decision, *, quota_exhausted=False, observed_model=None, state_path=None,
@@ -1348,14 +1374,21 @@ def record_outcome(decision, *, quota_exhausted=False, observed_model=None, stat
     billing rail for ``cooldown_hours``; no reported model at all is
     ``"unknown"`` and pauses nothing, because a missing observation is not
     evidence of a substitution.
+
+    An outcome that pauses nothing touches no disk (Rule O5): no state file is
+    created and a read-only state directory is not an error, so reporting a
+    plain ``"ok"``/``"unknown"`` is exactly as cheap here as it was before MA-5.
     """
-    billing, requested = _decision_parts(decision)
+    rail, requested = _decision_parts(decision)
     moment = utcnow() if now is None else _utc(now)
+    action, extra = _classify_outcome(requested, quota_exhausted=quota_exhausted,
+                                      observed_model=observed_model)
+    if action not in _COOLING_ACTIONS:
+        return _outcome_record(rail, action, extra)
 
     def mutate(state: dict) -> dict:
-        return _apply_outcome(state, billing, requested, quota_exhausted=quota_exhausted,
-                              observed_model=observed_model, cooldown_hours=cooldown_hours,
-                              reason=reason, moment=moment)
+        return _fold_outcome(state, rail, action, extra, cooldown_hours=cooldown_hours,
+                             reason=reason, moment=moment)
 
     return _update(state_path=state_path, env=env, mutate=mutate)
 
@@ -1370,25 +1403,28 @@ def collect_outcome(job_id, decision, *, classification, state_path=None, env=No
     contributes ``observed_model=None`` and cools nothing.
 
     Idempotent by ``job_id`` (Rule O2): the first collection folds the outcome
-    and records the job; a repeated collection returns the retained record
-    (``"collected": false``) and never extends or re-adds a cooldown.
+    and records the job; a repeated collection returns the *retained* record
+    (``"collected": false``), keeps its own ``source``, and never extends or
+    re-adds a cooldown. A ``job_id`` that is not a non-empty string is refused
+    rather than coerced, so distinct jobs cannot collide under ``"None"``.
     """
-    ident = _text(str(job_id), where="job_id")
-    billing, requested = _decision_parts(decision)
+    ident = _text(job_id, where="job_id")
+    rail, requested = _decision_parts(decision)
     quota, observed, source = _classification_parts(classification)
     moment = utcnow() if now is None else _utc(now)
+    action, extra = _classify_outcome(requested, quota_exhausted=quota,
+                                      observed_model=observed)
 
     def mutate(state: dict) -> dict:
         collected = state.setdefault("collected", {})
         retained = collected.get(ident)
         if retained is not None:
-            return {**retained, "job_id": ident, "source": source, "collected": False}
-        outcome = _apply_outcome(state, billing, requested, quota_exhausted=quota,
-                                 observed_model=observed, cooldown_hours=cooldown_hours,
-                                 reason=reason, moment=moment)
-        stored = {**outcome, "recorded_at": format_time(moment)}
+            return {**retained, "job_id": ident, "collected": False}
+        outcome = _fold_outcome(state, rail, action, extra, cooldown_hours=cooldown_hours,
+                                reason=reason, moment=moment)
+        stored = {**outcome, "recorded_at": format_time(moment), "source": source}
         collected[ident] = stored
-        return {**stored, "job_id": ident, "source": source, "collected": True}
+        return {**stored, "job_id": ident, "collected": True}
 
     return _update(state_path=state_path, env=env, mutate=mutate)
 
