@@ -62,9 +62,12 @@ __all__ = [
 
 CONTEXT_SCHEMA_VERSION = "execution-context/1"
 
-#: The role ids a brief may render scoped execution policy for. ``lead`` is the
-#: brief's spelling of the guidance ``leader`` role; see :data:`ROLE_ALIASES`.
-BRIEF_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager", "worker", "reviewer")
+#: The role ids a brief may render scoped execution policy for -- the workspace's
+#: declared roles. ``lead`` is the brief's spelling of the guidance ``leader``
+#: role; ``chairman`` is the machinery/fault-escalation role (see
+#: :data:`ROLE_ALIASES`).
+BRIEF_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager", "worker", "reviewer",
+                                "chairman")
 ROLE_ALIASES: Mapping[str, str] = MappingProxyType({"lead": "leader"})
 
 #: Roles a lane scope may be rendered for: each coordinates rather than authors

@@ -234,6 +234,93 @@ class ColdBootTests(unittest.TestCase):
             self.assertIsNone(lease_store(temporary).read())
 
 
+
+TASKS_ONE_CARD = (
+    "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+    "| C1 Land the thing | N | \u2014 | otto/x.py | a focused test | [ ] |\n"
+)
+
+
+def grant_file(root, text="one PR from main; no merge, no release"):
+    path = Path(root) / "grant.md"
+    path.write_text(text + "\n", encoding="utf-8")
+    return path
+
+
+class FreshSessionContextTests(unittest.TestCase):
+    """WR-7: a fresh session rebuilds its context from the brief alone."""
+
+    def renderer(self, root):
+        from otto.runtime.brief import render_brief
+
+        def render(request):
+            return render_brief(
+                role=request.role, project="p-alpha", task="C1",
+                tasks_text=TASKS_ONE_CARD, standing_grant=grant_file(root),
+                board=f"{REPO}#590", repo=REPO)
+
+        return render
+
+    def test_the_brief_carries_the_layers_the_prior_exchange_and_the_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            checkpoint = make_checkpoint(Path(temporary) / "checkpoints")
+            booted = seam(
+                temporary, reader=trigger_reader(), checkpoint_store=checkpoint,
+                renderer=self.renderer(temporary),
+                journal_reader=lambda request: (
+                    {"key": "j-1", "state": "pending", "message_type": "STATUS",
+                     "comment_id": 4321},),
+            ).boot(request(attempt_id="att-1"), now=1000.0)
+            text = booted.render()
+            self.assertIn("role manager", text)                 # role
+            self.assertIn("otto/x.py", text)                    # scope paths (layer 2)
+            self.assertIn("one PR from main", text)             # grant (layer 3)
+            self.assertIn("--- brief layers ---", text)
+            self.assertIn("next step: push the fix", text)      # checkpoint
+            self.assertIn("j-1 pending STATUS #4321", text)     # unacknowledged journal
+            self.assertEqual(booted.brief.journal[0]["state"], "pending")
+            self.assertEqual(sorted(booted.brief.layers),
+                             ["contract", "envelope", "role_posture", "scope"])
+            self.assertEqual(booted.brief.to_dict()["layers"], booted.brief.layers)
+
+    def test_the_pointer_prompt_is_capped_at_the_transport_ceiling(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader()).boot(request(), now=1000.0)
+            self.assertLessEqual(len(booted.brief.pointer_prompt().encode("utf-8")),
+                                 wake.PROMPT_LIMIT_BYTES)
+            capped = booted.brief.pointer_prompt(limit_bytes=120)
+            self.assertLessEqual(len(capped.encode("utf-8")), 120)
+            self.assertTrue(booted.render().startswith(capped[:20]))
+
+    def test_a_refusing_renderer_stops_the_boot_and_claims_no_lease(self):
+        def refusing(request):
+            return {"ok": False, "reasons": ["unmet dependencies for C1: C0"]}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=trigger_reader(),
+                     renderer=refusing).boot(request(), now=1000.0)
+            self.assertIn("unmet dependencies", str(caught.exception))
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_the_rendered_brief_passes_the_credential_guard(self):
+        from otto.runtime.launch import assert_no_credentials
+
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader(),
+                          renderer=self.renderer(temporary)).boot(request(), now=1000.0)
+            assert_no_credentials(booted.render(), where="turn-1 brief")
+            assert_no_credentials(booted.brief.pointer_prompt(), where="pointer prompt")
+
+    def test_a_chairman_role_renders_its_own_posture(self):
+        from otto.runtime.brief import render_brief
+
+        rendered = render_brief(role="chairman", reference_docs={"plan": "dev/plan.md"})
+        self.assertTrue(rendered["ok"])
+        self.assertIn("# Role: chairman", rendered["layers"]["role_posture"])
+
+
 class TrustedSenderTests(unittest.TestCase):
     def comment(self, author="otto-lead"):
         return wake.read_trigger_comment(trigger_reader(author=author),

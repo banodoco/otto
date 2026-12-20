@@ -60,6 +60,7 @@ from typing import Any, Mapping, Protocol, Sequence
 from . import boards
 from .hosts import worker_checkpoint, worker_health
 from .shared_reads import EventRejected, verify_event
+from .runtime.brief import LAYER_TITLES
 
 #: The lease document's schema, refused when it is anything else.
 SCHEMA = 1
@@ -68,6 +69,10 @@ SCHEMA = 1
 #: for one cold boot to read its brief and start its turn, short enough that a
 #: machine that died is replaced without an operator.
 DEFAULT_TTL_SECONDS = 15 * 60.0
+#: The fleet transport's own prompt ceiling, mirrored so a pointer prompt is
+#: bounded here before it is ever handed to a launch (``otto/runtime/launch.py``
+#: reads the transport's ``PROMPT_LIMIT_BYTES`` and falls back to this value).
+PROMPT_LIMIT_BYTES = 3000
 
 #: The complete field set of one lease record. A record carrying any other
 #: field -- a process identity, a filesystem identity, a host name -- is
@@ -107,6 +112,7 @@ __all__ = [
     "EXIT_UNKNOWN",
     "FLEET_HOOKS",
     "LEASE_FIELDS",
+    "PROMPT_LIMIT_BYTES",
     "SCHEMA",
     "UNRESOLVED_DRIVER_CODES",
     "BoardTailEntry",
@@ -827,6 +833,14 @@ class TurnOneBrief:
     board_tail: tuple[BoardTailEntry, ...] = ()
     checkpoint: Mapping[str, Any] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
+    #: The four ``render_brief`` layers (role, scope, envelope, contract) the
+    #: workspace rendered for this role, so a session with no native history
+    #: reads its scope paths and grant from the brief itself.
+    layers: Mapping[str, str] = field(default_factory=dict)
+    #: Delivery-journal entries the board read could not resolve (``state`` in
+    #: ready/pending/unknown/conflict/unsupported/refused): the prior attempt
+    #: that was never acknowledged, read back from canonical state.
+    journal: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -836,6 +850,8 @@ class TurnOneBrief:
             "board_tail": [entry.to_dict() for entry in self.board_tail],
             "checkpoint": dict(self.checkpoint),
             "hooks": list(self.hooks),
+            "layers": dict(self.layers),
+            "journal": [dict(entry) for entry in self.journal],
         }
 
     def render(self) -> str:
@@ -855,6 +871,15 @@ class TurnOneBrief:
                 for entry in self.board_tail)
         else:
             lines.append("(no board tail observed)")
+        lines.append("--- unacknowledged journal ---")
+        if self.journal:
+            lines.extend(
+                f"{entry.get('key', '-')} {entry.get('state', 'unknown')} "
+                f"{entry.get('message_type') or entry.get('classification') or '-'} "
+                f"#{entry.get('comment_id', '-')}"
+                for entry in self.journal)
+        else:
+            lines.append("(no unacknowledged journal entries)")
         lines.append("--- checkpoint ---")
         checkpoint = self.checkpoint
         if checkpoint.get("found"):
@@ -865,10 +890,33 @@ class TurnOneBrief:
             lines.append(f"unpushed patch sha256: {checkpoint.get('unpushed_patch_sha256')}")
         else:
             lines.append(f"(no complete checkpoint: {checkpoint.get('reason') or 'none'})")
+        lines.append("--- brief layers ---")
+        if self.layers:
+            for name, text in self.layers.items():
+                lines.append(f"# {LAYER_TITLES.get(name, name)}")
+                lines.append(text.rstrip("\n"))
+        else:
+            lines.append("(no rendered brief layers)")
         lines.append("--- hooks ---")
         lines.append("fleet-operations hooks declared: "
                      + (", ".join(self.hooks) if self.hooks else "(none)"))
         return "\n".join(lines) + "\n"
+
+    def pointer_prompt(self, limit_bytes: int = PROMPT_LIMIT_BYTES) -> str:
+        """The bounded prompt a fresh session is launched with.
+
+        It is the rendered turn-1 brief -- role, the prior exchange, the
+        unacknowledged journal, the checkpoint and the rendered layers -- capped
+        at ``limit_bytes`` so it never exceeds the fleet transport's own ceiling
+        (:data:`PROMPT_LIMIT_BYTES`). A prompt that would exceed the cap is
+        truncated on a UTF-8 boundary rather than refused: the canonical sources
+        it names stay readable from the workspace.
+        """
+        text = self.render()
+        encoded = text.encode("utf-8")
+        if len(encoded) <= limit_bytes:
+            return text
+        return encoded[:limit_bytes].decode("utf-8", "ignore")
 
 
 @dataclass(frozen=True)
@@ -905,15 +953,18 @@ class WakeSeam:
     """Cold-boot one role over the four primitives, and stop it safely.
 
     The seam holds only injected collaborators: the shared reader (GH-2), the
-    lease store, the checkpoint store (SR-2), the trusted senders and the
-    declared hooks. It opens no network of its own and names no repository,
-    workspace or operator path.
+    lease store, the checkpoint store (SR-2), the trusted senders, the declared
+    hooks, and -- when the workspace supplies them -- the brief renderer that
+    produces the ``render_brief`` layers and the reader of the board's
+    unresolved delivery-journal entries. It opens no network of its own and
+    names no repository, workspace or operator path.
     """
 
     def __init__(self, *, reader: Any, lease_store: LeaseStore, checkpoint_store: Any = None,
                  trusted_senders: Sequence[str] = (), secret: str | bytes | None = None,
                  ttl_seconds: float = DEFAULT_TTL_SECONDS,
-                 hooks: DeclaredHooks | None = None, clock=time.time) -> None:
+                 hooks: DeclaredHooks | None = None, renderer: Any = None,
+                 journal_reader: Any = None, clock=time.time) -> None:
         trusted = tuple(str(sender).strip() for sender in (trusted_senders or ())
                         if str(sender).strip())
         if not trusted:
@@ -929,6 +980,13 @@ class WakeSeam:
             raise WakeRefused("a lease needs a positive TTL")
         self.hooks = hooks or DeclaredHooks()
         self.clock = clock
+        #: Optional read-only collaborators. ``renderer(request)`` returns a
+        #: ``render_brief`` result for this role, so the brief carries the
+        #: workspace's own layers; ``journal_reader(request)`` returns the
+        #: board's unresolved delivery-journal entries. Both are injected, so
+        #: this seam still names no workspace, repository or operator path.
+        self.renderer = renderer
+        self.journal_reader = journal_reader
 
     # -- boot -------------------------------------------------------------
     def boot(self, request: WakeRequest, *, envelope: Any = None,
@@ -948,6 +1006,8 @@ class WakeSeam:
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
         checkpoint = self._checkpoint_state(request.attempt_id)
         tail = self._tail(request)
+        layers = self._brief_layers(request)
+        journal = self._journal(request)
         lease = self.leases.acquire(
             role=request.role, session=request.session, account=request.account,
             wake_id=request.identity,
@@ -962,7 +1022,8 @@ class WakeSeam:
         brief = TurnOneBrief(
             role=lease.role, session=lease.session, account=lease.account,
             generation=lease.generation, wake_id=lease.wake_id, trigger=trigger,
-            board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names())
+            board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names(),
+            layers=layers, journal=journal)
         return Wake(lease=lease, trigger=trigger, brief=brief, event=event,
                     hooks=self.hooks.declared(), hook_results=hook_results)
 
@@ -1018,6 +1079,43 @@ class WakeSeam:
                           root_issue=request.root_issue, run=request.run,
                           role=request.role, session=request.session,
                           limit=request.tail_limit)
+
+    def _brief_layers(self, request: WakeRequest) -> dict[str, str]:
+        """The workspace's ``render_brief`` layers for this role, or ``{}``.
+
+        The renderer is a whole replacement for the workspace's declaration:
+        it is handed the request and returns a ``render_brief`` result. A
+        renderer that refuses (``ok`` false) stops the boot rather than handing
+        a fresh session a brief with no scope -- the seam's fail-closed rule.
+        """
+        if self.renderer is None:
+            return {}
+        rendered = self.renderer(request)
+        if not isinstance(rendered, Mapping):
+            raise WakeRefused("the brief renderer returned no render_brief result")
+        if not rendered.get("ok"):
+            reasons = ", ".join(str(reason) for reason in rendered.get("reasons") or ())
+            raise WakeRefused(f"the brief renderer refused: {reasons or 'no reason given'}")
+        layers = rendered.get("layers")
+        return dict(layers) if isinstance(layers, Mapping) else {}
+
+    def _journal(self, request: WakeRequest) -> tuple[dict[str, Any], ...]:
+        """The board's unresolved delivery-journal entries, as plain dicts.
+
+        A reader is optional; when one is supplied its entries are normalised
+        (a :class:`~otto.boards.JournalEntry` or a mapping) so the brief is
+        JSON-serialisable and carries no live object.
+        """
+        if self.journal_reader is None:
+            return ()
+        entries = []
+        for entry in self.journal_reader(request) or ():
+            if isinstance(entry, Mapping):
+                entries.append(dict(entry))
+                continue
+            to_dict = getattr(entry, "to_dict", None)
+            entries.append(dict(to_dict()) if callable(to_dict) else {"key": str(entry)})
+        return tuple(entries)
 
 
 # --- the #502 driver, loaded from the operator's checkout ----------------
