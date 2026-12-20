@@ -24,6 +24,8 @@ Open the original request first. Check the release decision and current holder. 
 
 From the Otto repository root, run these against the checkout. The synthetic comments need no account, token or network. Look for `waiting_on` on each roster member and `unanswered-ask` in findings.
 
+**Expect exit code 1 for delivery** because the overdue question produces a finding. Campaign returns 0. Run the commands individually if your shell stops on a nonzero exit.
+
 ~~~sh
 examples=dev/projects/organisational-communication/evidence
 python3 -m otto.cli --root dev board health --fixture "$examples/delivery.json" \
