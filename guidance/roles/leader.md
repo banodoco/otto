@@ -75,6 +75,6 @@ When the Lead's own session may stop without warning (a usage allowance, a lost 
 
 ## Workstreams
 
-For continuing-role reports and wake limits, use [Check in](../workstreams/check-in.md) and its [board cursor](../workstreams/boards.md#read-by-cursor). For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+For continuing-role reports and wake limits, use [Check in](../workstreams/check-in.md) and its [board cursor](../workstreams/boards.md#read-by-cursor). For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md). To move a route or alias onto another transport or credit rail, use [Switch a model route](../workstreams/switching-models.md).
 
 A [workstream](../stand-up.md#roles-and-authority) adds situation-specific steps **under this role**, not another role or approval system.

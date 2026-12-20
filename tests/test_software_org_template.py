@@ -272,7 +272,7 @@ class OverrideInventoryTests(unittest.TestCase):
     def test_may_replace_admits_exactly_the_declared_inventory(self):
         bundle = templates.organisation_bundle("software")
         self.assertEqual(tuple(bundle.entry.replaceable), templates._SOFTWARE_REPLACEABLE)
-        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 13)
+        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 14)
         for anchor in templates._SOFTWARE_REPLACEABLE:
             self.assertTrue(bundle.may_replace(anchor), anchor)
         for anchor in ("otto:workstreams/review", "otto:roles/chairman", "otto:settings"):
