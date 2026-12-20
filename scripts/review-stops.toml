@@ -69,6 +69,11 @@
 # decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
-"actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
-"momentum-and-stall-visibility" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
-"otto-controller" = { stops = ["RS1", "RS2", "R"], routes = ["S", "S", "S"], counters = false }
+
+# Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
+# remain open owner decisions in each pack's inputs.md, so they are declared
+# exempt here until the owner allocates them and records agreed stops (same
+# pattern as #621).
+"actor-agenda" = { stops = [] }
+"momentum-and-stall-visibility" = { stops = [] }
+"otto-controller" = { stops = [] }
