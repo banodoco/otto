@@ -634,6 +634,52 @@ class LaunchAllocationTests(LaunchAllocationCase):
 
         self.assertEqual(outcome.status, "refused")
 
+    def test_aws_backend_reports_a_post_start_timeout_as_uncertain(self):
+        """A fleet driver that overruns its deadline is ``uncertain_after_start``,
+        not a replayable ``refused`` (Rule O3 on the highest-cost backend)."""
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import time; time.sleep(5)"],
+            "instance_id": "i-test",
+        })
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                timeout_seconds=1)
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertFalse(outcome.ok)
+
+    def test_an_aws_post_start_timeout_is_terminal_and_never_replayed(self):
+        """The ``aws-ec2`` timeout reaches ``_deliver`` as terminal, so the chain
+        stops instead of silently resubmitting the job to ``manual`` (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                host="i-test", timeout_seconds=1)
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import time; time.sleep(5)"],
+            "instance_id": "i-test",
+        })
+
+        class Replay(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain fleet delivery")
+
+        def resolve(name, *, profile, stream=None):
+            key = launch_mod.resolve_backend_name(name)
+            return backend if key == "aws-ec2" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["aws-ec2", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "aws-ec2")
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["aws-ec2"])
+
     def test_a_project_override_freezes_its_own_decision_for_that_project_only(self):
         allocation_runtime.set_override("S", "codex-astra", project="alpha",
                                        scope=str(DEV_ROUTING), state_path=self.state)

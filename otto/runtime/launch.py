@@ -998,7 +998,19 @@ class AwsEc2Backend(HostBackend):
                 argv = list(self.plan(request, brief_path=str(brief_path)))
                 completed = subprocess.run(argv, capture_output=True, text=True,
                                            timeout=request.timeout_seconds, check=False)
+        except subprocess.TimeoutExpired:
+            # The driver started and ran past its deadline, so the fleet job may
+            # already have been submitted even though no reply came back. This is
+            # terminal and is never silently replayed by a fallback backend
+            # (MA-C Rule O3) — replaying would submit the same job twice.
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"the fleet driver did not finish within "
+                       f"{request.timeout_seconds}s; the job's outcome is unknown",
+                command=plan, payload_bytes=request.payload_bytes)
         except (OSError, subprocess.SubprocessError) as exc:
+            # No fleet submission was made (for example the driver binary is
+            # missing), so nothing has run and the next backend may be tried.
             return DeliveryOutcome(self.name, "refused",
                                    detail=f"cannot run the fleet driver: {exc}",
                                    command=plan, payload_bytes=request.payload_bytes)
