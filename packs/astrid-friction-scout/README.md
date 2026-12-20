@@ -1,5 +1,5 @@
 ---
-description: Provisional Astrid friction-scout pack, holding the six-step pipeline from live capture to a sense-checked, single-home routed backlog.
+description: Provisional Astrid friction-scout pack, holding the six-step pipeline from live capture to a sense-checked, single-home routed backlog, plus the procedure that supervises the live run producing it.
 ---
 
 # Astrid friction scout (provisional pack)
@@ -19,7 +19,7 @@ This pack owns that job end to end:
 5. execute the routed work in parallel with red-first proof,
 6. hand the run back to the workstreams that own it.
 
-The procedure is [workstreams/scout-friction.md](workstreams/scout-friction.md). The log format is [references/friction-log.md](references/friction-log.md). The routing guardrails are [references/routing-matrix.md](references/routing-matrix.md). A full worked pass over one real run is [examples/minkhole-r18-walkthrough.md](examples/minkhole-r18-walkthrough.md).
+The procedure is [workstreams/scout-friction.md](workstreams/scout-friction.md). The run that produces the frictions is supervised by [workstreams/supervise-battle-test.md](workstreams/supervise-battle-test.md), which owns segment caps, provider hand-off on disk, milestone uploads and the rule that a workaround built to survive the run is promoted into its real pack. The log format is [references/friction-log.md](references/friction-log.md). The routing guardrails are [references/routing-matrix.md](references/routing-matrix.md). A full worked pass over one real run is [examples/minkhole-r18-walkthrough.md](examples/minkhole-r18-walkthrough.md).
 
 ## Why this folder is at the repository root
 
@@ -50,7 +50,7 @@ Moving into the Astrid product repository is a separate, later decision; this pa
 
 ## Proof
 
-`python3 -m unittest tests/test_astrid_friction_scout_pack.py` checks that the manifest parses with only the decided keys, that every Markdown file in the folder is a valid Otto agent document under the real `otto.skills.documents` parser, and that every relative link resolves.
+`python3 -m unittest tests/test_astrid_friction_scout_pack.py` checks that the manifest parses with only the decided keys, that both workstreams and every other Markdown file in the folder are valid Otto agent documents under the real `otto.skills.documents` parser, that no workstream can be added without being declared in the test, and that every relative link resolves.
 
 ## Contents
 
@@ -58,6 +58,7 @@ Moving into the Astrid product repository is a separate, later decision; this pa
 | --- | --- |
 | [pack.toml](pack.toml) | The provisional v1 manifest, with the reason for each key |
 | [workstreams/scout-friction.md](workstreams/scout-friction.md) | The six-step procedure, in Otto's workstream format |
+| [workstreams/supervise-battle-test.md](workstreams/supervise-battle-test.md) | The live-run procedure: segment caps, on-disk provider hand-off, `$OMP_OUT` checkpoints, the 30-minute harvest and the pack-promotion rule |
 | [references/friction-log.md](references/friction-log.md) | Entry schema, non-bug tags, deduplication and alias discipline |
 | [references/routing-matrix.md](references/routing-matrix.md) | Custody splits, quarantines, forward joins and refutation discipline |
 | [examples/minkhole-r18-walkthrough.md](examples/minkhole-r18-walkthrough.md) | A real pass: 32 observations to filed issues, plus the batch still awaiting its harvest |

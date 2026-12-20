@@ -14,7 +14,7 @@ import unittest
 
 from otto.markdown import headings, markdown_heading_anchors
 from otto.skills import SkillConfig
-from otto.skills.documents import parse_document, validate_documents
+from otto.skills.documents import discover_documents, parse_document, validate_documents
 
 ROOT = Path(__file__).resolve().parents[1]
 RELATIVE_PACK = Path("packs") / "astrid-friction-scout"
@@ -25,11 +25,14 @@ FILES = (
     "pack.toml",
     "README.md",
     "workstreams/scout-friction.md",
+    "workstreams/supervise-battle-test.md",
     "references/friction-log.md",
     "references/routing-matrix.md",
     "examples/minkhole-r18-walkthrough.md",
 )
 WORKSTREAM = RELATIVE_PACK / "workstreams" / "scout-friction.md"
+BATTLE_TEST = RELATIVE_PACK / "workstreams" / "supervise-battle-test.md"
+WORKSTREAMS = (WORKSTREAM, BATTLE_TEST)
 SECTIONS = ("When to use", "Outcome", "Inputs", "Procedure", "Completion")
 
 # The decided provisional v1 surface (interoperable-packs plan, outcome 11).
@@ -75,11 +78,34 @@ class DocumentTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue((RELATIVE_PACK / name).is_file())
 
-    def test_scout_workstream_is_a_valid_otto_workstream(self):
-        document = parse_document(ROOT, WORKSTREAM, CONFIG)
-        self.assertEqual(document.kind, "workstream")
-        self.assertEqual(document.skill_name, "astrid-friction-scout-scout-friction")
-        self.assertEqual(headings(document.body)[: len(SECTIONS)], list(SECTIONS))
+    def test_every_workstream_is_a_valid_otto_workstream(self):
+        for path in WORKSTREAMS:
+            with self.subTest(name=path.name):
+                document = parse_document(ROOT, path, CONFIG)
+                self.assertEqual(document.kind, "workstream")
+                self.assertEqual(document.skill_name,
+                                 "astrid-friction-scout-" + path.stem)
+                self.assertEqual(headings(document.body)[: len(SECTIONS)], list(SECTIONS))
+
+    def test_supervise_battle_test_names_its_owner_audience_and_exact_sections(self):
+        document = parse_document(ROOT, BATTLE_TEST, CONFIG)
+        self.assertEqual(document.skill_name, "astrid-friction-scout-supervise-battle-test")
+        self.assertEqual(document.parent, "otto:workstreams/improve")
+        self.assertEqual(document.applies_to, ("leader", "orchestrator", "manager"))
+        self.assertEqual(headings(document.body), list(SECTIONS))
+
+    def test_supervise_battle_test_is_parented_in_the_workstream_graph(self):
+        inventory = discover_documents(ROOT, CONFIG)
+        document = next(doc for doc in inventory if doc.path == ROOT / BATTLE_TEST)
+        self.assertEqual(document.parent_id, "otto:workstreams/improve")
+        parent = next(doc for doc in inventory if doc.canonical_id == "otto:workstreams/improve")
+        self.assertIn(document.canonical_id, parent.children)
+
+    def test_no_workstream_escapes_this_test(self):
+        declared = {path.relative_to(RELATIVE_PACK).as_posix() for path in WORKSTREAMS}
+        found = {path.relative_to(RELATIVE_PACK).as_posix()
+                 for path in (RELATIVE_PACK / "workstreams").glob("*.md")}
+        self.assertEqual(found, declared)
 
     def test_every_pack_document_passes_the_real_validator(self):
         self.assertEqual(validate_documents(ROOT, CONFIG), [])
