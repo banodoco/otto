@@ -7,9 +7,13 @@ findings -- on a real authored pack, not a fixture dict. The installed-selection
 tests bind the reader through ``rules = "packaged:software"`` and drive the
 declared ``project-ready`` transition through the ordinary entry point.
 """
+import io
 import re
+import subprocess
 import tempfile
+import tomllib
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from otto.config import load_workspace
@@ -18,6 +22,8 @@ from otto.software_lifecycle import (bold_fields, is_placeholder,
                                      normalise_pack, owner_decision_findings,
                                      pack_revision, read_lifecycle)
 from otto.transitions import invoke
+from otto import cli
+from otto.templates import _SOFTWARE_TRANSITION_EXCLUSIONS, _SOFTWARE_TRANSITIONS
 
 REPO = Path(__file__).resolve().parent.parent
 STARTER = REPO / "templates" / "project"
@@ -201,6 +207,58 @@ class InstalledSelectionTests(unittest.TestCase):
         self.assertEqual(receipt.status, "refused", receipt.render())
         self.assertIn("pending-scope", {g.code for g in receipt.findings}, receipt.render())
 
+
+
+class SoftwareSelectionBindingTests(unittest.TestCase):
+    """SW R1.1: the installed software selection binds the packaged reader.
+
+    ``otto new --template software`` composes the declared operating model,
+    which names ``[transitions] rules = "packaged:software"`` and installs the
+    packaged lifecycle manifests. So a created workspace -- not a hand-written
+    config -- resolves ``software.lifecycle`` from packaged code, with no
+    adapter module of its own.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.outer = Path(self._dir.name)
+        self.root = self.outer / "work"
+        subprocess.run(["git", "init", "-q", str(self.outer)], check=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["new", str(self.root), "--template", "software"])
+        self.assertEqual(code, 0, err.getvalue() + out.getvalue())
+        self.workspace = load_workspace(self.root)
+
+    def test_installed_transitions_are_the_lifecycle_manifests(self):
+        manifests: dict[str, set[str]] = {}
+        for path in sorted((REPO / "templates/dispatch").glob("*.toml")):
+            reader = tomllib.loads(path.read_text(encoding="utf-8"))["state"]["reader"]
+            manifests.setdefault(reader, set()).add(path.stem)
+        self.assertEqual(
+            set(_SOFTWARE_TRANSITIONS) | set(_SOFTWARE_TRANSITION_EXCLUSIONS),
+            manifests["software.lifecycle"])
+        self.assertFalse(set(_SOFTWARE_TRANSITIONS) & set(_SOFTWARE_TRANSITION_EXCLUSIONS))
+        for name in _SOFTWARE_TRANSITIONS:
+            self.assertTrue((self.root / "transitions" / f"{name}.toml").is_file(), name)
+        for name in _SOFTWARE_TRANSITION_EXCLUSIONS:
+            self.assertFalse((self.root / "transitions" / f"{name}.toml").exists(), name)
+
+    def test_installed_selection_binds_the_packaged_reader(self):
+        registry = load_rule_registry(self.workspace)
+        self.assertIs(registry.readers["software.lifecycle"].func, read_lifecycle)
+
+    def test_installed_selection_refuses_absent_evidence(self):
+        receipt = invoke(self.workspace, "project-ready", ("alpha",))
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertIn("field-missing", {g.code for g in receipt.findings}, receipt.render())
+
+    def test_installed_selection_passes_check(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["--root", str(self.root), "check"])
+        self.assertEqual(code, 0, err.getvalue() + out.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,8 @@
+# SW R1.1: the declared operating model binds the packaged software rules
+# factory, so a selected software workspace resolves its lifecycle reader,
+# close state, decision checks and release commands from packaged code instead
+# of needing an adapter module of its own. A workspace that authors its own
+# [transitions] table keeps it: an authored section wins over this default.
+[transitions]
+directory = "transitions"
+rules = "packaged:software"
