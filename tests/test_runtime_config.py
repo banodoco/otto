@@ -21,6 +21,7 @@ No image is built and no AWS call is made.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ from pathlib import Path
 from otto.config import (
     DEFAULT_CHECK_IN,
     DEFAULT_ISOLATION,
+    RuntimeConfig,
     UnverifiedRuntime,
     load_workspace,
     preflight_runtime,
@@ -225,7 +227,7 @@ class RuntimePreflightTests(unittest.TestCase):
         workspace = self.load('repos = ["acme/app"]\n')
         with self.assertRaises(UnverifiedRuntime) as raised:
             preflight_runtime(workspace)
-        self.assertIn("no runtime.setup_cmd", str(raised.exception))
+        self.assertIn("runtime.setup_cmd", str(raised.exception))
 
     def test_an_undeclared_repository_is_refused(self):
         with self.assertRaises(UnlistedRepository):
@@ -241,6 +243,23 @@ class RuntimePreflightTests(unittest.TestCase):
         preflight = preflight_runtime(self.load())
         self.assertEqual(preflight.repositories.refs, ())
         self.assertIsNone(preflight.runtime.setup_cmd)
+
+    def test_a_bare_string_repositories_argument_is_refused(self):
+        # A bare "acme/app" is iterable character-by-character; refuse the misuse
+        # rather than reporting an unlisted one-character repository.
+        with self.assertRaises(TypeError):
+            preflight_runtime(self.declared(), "acme/app")
+
+    def test_a_blank_setup_command_does_not_satisfy_the_runtime(self):
+        # TOML refuses a blank setup_cmd, but the dataclass does not: a
+        # programmatic blank must not pass for a declared repository set.
+        workspace = self.declared()
+        blank = dataclasses.replace(
+            workspace,
+            config=dataclasses.replace(workspace.config,
+                                       runtime=RuntimeConfig(setup_cmd="   ")))
+        with self.assertRaises(UnverifiedRuntime):
+            preflight_runtime(blank)
 
 
 if __name__ == "__main__":

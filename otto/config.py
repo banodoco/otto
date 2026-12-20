@@ -440,18 +440,22 @@ def preflight_runtime(workspace: "Workspace",
 
     Refuses a repository the declaration does not name
     (:class:`~otto.repos.UnlistedRepository`) and a declared repository set
-    whose ``[runtime].setup_cmd`` is absent (:class:`UnverifiedRuntime`) — the
+    whose ``[runtime].setup_cmd`` is absent or blank (:class:`UnverifiedRuntime`) — the
     bare-``python3`` fallback this declaration removes. Reads only the
     workspace's own declaration: no network, no cloud call, no write.
     """
 
+    if isinstance(repositories, (str, bytes)):
+        raise TypeError(
+            "repositories must be an iterable of repository refs, not a bare "
+            f"{type(repositories).__name__}")
     registry = workspace.repositories
     for ref in repositories:
         registry.require(ref)
     runtime = workspace.runtime
-    if registry.refs and runtime.setup_cmd is None:
+    if registry.refs and not (runtime.setup_cmd or "").strip():
         raise UnverifiedRuntime(
-            "workspace declares repositories but no runtime.setup_cmd; "
+            "workspace declares repositories but no usable runtime.setup_cmd; "
             "a controller cannot start from an undeclared runtime")
     return RuntimePreflight(registry, runtime)
 
