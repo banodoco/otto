@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from otto.runtime import routing as routing_mod
+from otto.runtime import allocation as allocation_mod
+from otto.runtime import launch as launch_mod
 from .ec2_fleet_transport import (
     DEFAULT_REGION,
     INSTANCE_TYPES,
@@ -156,6 +158,26 @@ def build_parser() -> argparse.ArgumentParser:
     result.add_argument("--instance-id", required=True)
     result.add_argument("--command-id", required=True)
 
+    collect = commands.add_parser(
+        "collect", parents=[config],
+        help="Fold one job's terminal outcome into the allocation state, once.")
+    collect.add_argument("--job-id", required=True)
+    collect.add_argument("--instance-id", required=True)
+    collect.add_argument("--command-id", required=True)
+    collect.add_argument("--billing", required=True,
+                         help="the billing rail the job's frozen decision ran on")
+    collect.add_argument("--requested", required=True, metavar="MODEL",
+                         help="the model the frozen decision requested")
+    collect.add_argument("--executor", default=None,
+                         help="the executor that ran the job; only its registered "
+                              "adapter may classify the captured output (Rule O4)")
+    collect.add_argument("--output-file", default=None,
+                         help="read the captured executor output here, not from the reply")
+    collect.add_argument("--state", default=None,
+                         help="the allocation state file (else the operator default)")
+    collect.add_argument("--interval", type=float, default=15.0, help="poll interval seconds")
+    collect.add_argument("--timeout", type=float, default=1800.0, help="poll deadline seconds")
+
     reconcile = commands.add_parser(
         "reconcile-branch", parents=[config],
         help="Detect a pushed branch with a read-only git ls-remote.")
@@ -230,6 +252,52 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
         time.sleep(args.interval)
 
 
+def _captured_output(result: Mapping[str, Any]) -> str:
+    """The job's captured executor output as text, when the reply carries it."""
+    for key in ("stdout", "output", "messages"):
+        value = result.get(key)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def _collect(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any]:
+    """Fold one job's terminal outcome into the allocation state, once (Rule O2).
+
+    The collector polls to a terminal state and then records the job's outcome
+    exactly once, reconciled by ``--job-id``: a repeated collection of the same
+    job is a no-op that never extends or re-adds a cooldown. The outcome is
+    classified by the *executor's own adapter* (Rule O4); the reply's captured
+    output is parsed as data and free text is never a signal.
+    """
+    deadline = time.monotonic() + args.timeout
+    while True:
+        result = fleet.poll_result(args.job_id, args.instance_id, args.command_id)
+        if result.get("status") in TERMINAL_STATES or time.monotonic() >= deadline:
+            break
+        time.sleep(args.interval)
+    if result.get("status") not in TERMINAL_STATES:
+        return {"job_id": args.job_id, "status": result.get("status"),
+                "collected": False, "reason": "job is not terminal"}
+    if args.output_file:
+        try:
+            output = Path(args.output_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValidationError(f"cannot read captured output {args.output_file}: {exc}") from exc
+    else:
+        output = _captured_output(result)
+    classification = launch_mod.classify_executor_output(args.executor or "", output)
+    try:
+        return allocation_mod.collect_outcome(
+            args.job_id,
+            {"billing": args.billing, "requested_model": args.requested},
+            classification=classification.to_dict(),
+            state_path=args.state,
+        )
+    except allocation_mod.AllocationError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argparse.ArgumentParser) -> Mapping[str, Any]:
     command = args.command
     if command == "list":
@@ -256,6 +324,8 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
         return fleet.poll_result(args.job_id, args.instance_id, args.command_id)
     if command == "reconcile-branch":
         return fleet.reconcile_branch(args.repo_url, args.branch)
+    if command == "collect":
+        return _collect(args, fleet)
     if command == "run":
         return _run(args, fleet)
     parser.error(f"unknown command {command!r}")

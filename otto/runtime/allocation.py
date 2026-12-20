@@ -110,6 +110,7 @@ __all__ = [
     "select_route",
     "decision_digest",
     "record_outcome",
+    "collect_outcome",
     "status_report",
     "format_status_table",
     "main",
@@ -588,6 +589,33 @@ def _override_entry(entry, *, where: str) -> dict:
     }
 
 
+#: The stored fields of one folded fleet-job outcome (MA-C Rule O2). The
+#: outcome record's own keys plus ``recorded_at``; no other key is accepted, so
+#: a hand-edited ledger cannot smuggle a field the reader would act on.
+_COLLECTED_FIELDS = ("version", "action", "billing", "reason", "until",
+                     "observed", "requested", "recorded_at")
+
+
+def _collected_entry(entry, *, where: str) -> dict:
+    """Validate and normalize one collected fleet-job record (Rule O2)."""
+    entry = _state_fields(entry, where=where, allowed=_COLLECTED_FIELDS)
+    version = entry.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != OUTCOME_VERSION:
+        raise AllocationStateError(f"{where}.version must be {OUTCOME_VERSION}")
+    record = {
+        "version": version,
+        "action": _state_text(entry.get("action"), where=f"{where}.action"),
+        "billing": _state_text(entry.get("billing"), where=f"{where}.billing"),
+        "recorded_at": _state_time(entry.get("recorded_at"), where=f"{where}.recorded_at"),
+    }
+    for key in ("reason", "observed", "requested"):
+        if key in entry:
+            record[key] = _state_text(entry[key], where=f"{where}.{key}", allow_empty=True)
+    if "until" in entry:
+        record["until"] = _state_time(entry["until"], where=f"{where}.until")
+    return record
+
+
 def _normalize_state(data, *, where: str = "state") -> dict:
     """Validate one state document, or raise :class:`AllocationStateError`.
 
@@ -599,7 +627,7 @@ def _normalize_state(data, *, where: str = "state") -> dict:
     """
     if not isinstance(data, Mapping):
         raise AllocationStateError(f"{where}: state must be a JSON object")
-    _state_fields(data, where=where, allowed=("version", "scopes", "cooldowns"))
+    _state_fields(data, where=where, allowed=("version", "scopes", "cooldowns", "collected"))
     version = data.get("version", STATE_VERSION)
     if version != STATE_VERSION:
         raise AllocationStateError(
@@ -655,7 +683,19 @@ def _normalize_state(data, *, where: str = "state") -> dict:
                                   allow_empty=True),
             "set_at": _state_time(entry.get("set_at"), where=f"{here}.set_at"),
         }
-    return {"version": STATE_VERSION, "scopes": scopes, "cooldowns": cooldowns}
+
+    collected = {}
+    for job, entry in _state_mapping(data.get("collected", {}),
+                                     where=f"{where}.collected").items():
+        collected[str(job)] = _collected_entry(entry, where=f"{where}.collected.{job}")
+
+    state = {"version": STATE_VERSION, "scopes": scopes, "cooldowns": cooldowns}
+    # Additive (MA-C legacy rule): a workspace that has folded in no fleet job
+    # keeps exactly the shape it had before MA-5, so the pinned empty-state
+    # reader is unchanged. ``collected`` appears only once a job ID is recorded.
+    if collected:
+        state["collected"] = collected
+    return state
 
 
 def _state_file(state_path=None, env=None) -> Path:
@@ -1233,6 +1273,70 @@ def _decision_parts(decision) -> tuple[str, str]:
     return name, ("" if requested is None else str(requested))
 
 
+def _classification_parts(classification) -> tuple[bool, str | None, str]:
+    """``(quota_exhausted, observed_model, source)`` from a trusted classification.
+
+    A classification is the *trusted adapter's* own reading of captured
+    executor output (Rule O4); Otto never derives one from free text. ``None``
+    is a job no adapter classified, which cools nothing.
+    """
+    if classification is None:
+        return False, None, ""
+    if not isinstance(classification, Mapping):
+        raise AllocationError("a classification must be a mapping")
+    quota = classification.get("quota_exhausted", False)
+    if not isinstance(quota, bool):
+        raise AllocationError("classification.quota_exhausted must be a boolean")
+    observed = classification.get("observed_model")
+    if observed is not None and not isinstance(observed, str):
+        raise AllocationError("classification.observed_model must be a string or null")
+    source = classification.get("source") or ""
+    return quota, observed, str(source)
+
+
+def _pause_into(state: dict, billing: str, *, reason: str, cooldown_hours: float,
+                moment: datetime) -> dict:
+    """Apply one cooldown to ``state`` in place and return its entry (Rule O1).
+
+    The in-memory twin of :func:`pause_billing`: it writes the same entry, but
+    into a state a caller's :func:`_update` already holds, so an outcome that
+    both cools a rail and records a job ID is one locked write, not two.
+    """
+    entry = {
+        "until": _required_expiry(now=moment, duration=timedelta(hours=cooldown_hours),
+                                  until=None, where=f"outcome({billing!r})"),
+        "reason": _text(reason, where="reason", allow_empty=True),
+        "set_at": format_time(moment),
+    }
+    state["cooldowns"][billing] = entry
+    return entry
+
+
+def _apply_outcome(state: dict, billing: str, requested: str, *, quota_exhausted: bool,
+                   observed_model, cooldown_hours: float, reason, moment: datetime) -> dict:
+    """Classify one run into the outcome record and apply its effect (Rule O1).
+
+    The shared core of :func:`record_outcome` and :func:`collect_outcome`. Only
+    a *confirmed* exhaustion or a *confirmed* substitution pauses a rail; a
+    missing observation is ``"unknown"`` and cools nothing.
+    """
+    if quota_exhausted:
+        entry = _pause_into(state, billing, reason=reason or "quota_exhausted",
+                            cooldown_hours=cooldown_hours, moment=moment)
+        return {"version": OUTCOME_VERSION, "action": "cooldown", "billing": billing,
+                "reason": entry["reason"], "until": entry["until"]}
+    observed = "" if observed_model is None else str(observed_model).strip()
+    if not observed:
+        return {"version": OUTCOME_VERSION, "action": "unknown", "billing": billing}
+    if models_match(requested, observed):
+        return {"version": OUTCOME_VERSION, "action": "ok", "billing": billing,
+                "observed": observed}
+    entry = _pause_into(state, billing, reason=reason or "model_mismatch",
+                        cooldown_hours=cooldown_hours, moment=moment)
+    return {"version": OUTCOME_VERSION, "action": "cooldown_mismatch", "billing": billing,
+            "requested": requested, "observed": observed, "until": entry["until"]}
+
+
 def record_outcome(decision, *, quota_exhausted=False, observed_model=None, state_path=None,
                    env=None, cooldown_hours=DEFAULT_COOLDOWN_HOURS, reason=None,
                    now=None) -> dict:
@@ -1246,23 +1350,47 @@ def record_outcome(decision, *, quota_exhausted=False, observed_model=None, stat
     evidence of a substitution.
     """
     billing, requested = _decision_parts(decision)
-    if quota_exhausted:
-        entry = pause_billing(billing, duration=timedelta(hours=cooldown_hours),
-                              reason=reason or "quota_exhausted", state_path=state_path,
-                              env=env, now=now)
-        return {"version": OUTCOME_VERSION, "action": "cooldown", "billing": billing,
-                "reason": entry["reason"], "until": entry["until"]}
-    observed = "" if observed_model is None else str(observed_model).strip()
-    if not observed:
-        return {"version": OUTCOME_VERSION, "action": "unknown", "billing": billing}
-    if models_match(requested, observed):
-        return {"version": OUTCOME_VERSION, "action": "ok", "billing": billing,
-                "observed": observed}
-    entry = pause_billing(billing, duration=timedelta(hours=cooldown_hours),
-                          reason=reason or "model_mismatch", state_path=state_path,
-                          env=env, now=now)
-    return {"version": OUTCOME_VERSION, "action": "cooldown_mismatch", "billing": billing,
-            "requested": requested, "observed": observed, "until": entry["until"]}
+    moment = utcnow() if now is None else _utc(now)
+
+    def mutate(state: dict) -> dict:
+        return _apply_outcome(state, billing, requested, quota_exhausted=quota_exhausted,
+                              observed_model=observed_model, cooldown_hours=cooldown_hours,
+                              reason=reason, moment=moment)
+
+    return _update(state_path=state_path, env=env, mutate=mutate)
+
+
+def collect_outcome(job_id, decision, *, classification, state_path=None, env=None,
+                    cooldown_hours=DEFAULT_COOLDOWN_HOURS, reason=None, now=None) -> dict:
+    """Fold one fleet job's terminal outcome exactly once, reconciled by job ID.
+
+    ``classification`` is the *trusted adapter's* reading of the job's captured
+    output — ``{"quota_exhausted": bool, "observed_model": str | None}`` (Rule
+    O4). Otto never infers it from free text; a job no adapter classified
+    contributes ``observed_model=None`` and cools nothing.
+
+    Idempotent by ``job_id`` (Rule O2): the first collection folds the outcome
+    and records the job; a repeated collection returns the retained record
+    (``"collected": false``) and never extends or re-adds a cooldown.
+    """
+    ident = _text(str(job_id), where="job_id")
+    billing, requested = _decision_parts(decision)
+    quota, observed, source = _classification_parts(classification)
+    moment = utcnow() if now is None else _utc(now)
+
+    def mutate(state: dict) -> dict:
+        collected = state.setdefault("collected", {})
+        retained = collected.get(ident)
+        if retained is not None:
+            return {**retained, "job_id": ident, "source": source, "collected": False}
+        outcome = _apply_outcome(state, billing, requested, quota_exhausted=quota,
+                                 observed_model=observed, cooldown_hours=cooldown_hours,
+                                 reason=reason, moment=moment)
+        stored = {**outcome, "recorded_at": format_time(moment)}
+        collected[ident] = stored
+        return {**stored, "job_id": ident, "source": source, "collected": True}
+
+    return _update(state_path=state_path, env=env, mutate=mutate)
 
 
 # --------------------------------------------------------------------------- #
