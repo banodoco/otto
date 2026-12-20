@@ -199,6 +199,31 @@ class StateWriteFailureTests(AllocationTestCase):
                 state_path=read_only / "state.json")
 
 
+class NoOpOutcomeTests(AllocationTestCase):
+    """Rule O5: an outcome that pauses nothing touches no disk."""
+
+    DECISION = {"billing": "codex-subscription", "requested_model": "gpt-6.3-astra"}
+
+    @unittest.skipIf(os.geteuid() == 0, "a read-only directory needs a non-root user")
+    def test_a_no_op_outcome_creates_no_state_and_tolerates_a_read_only_dir(self):
+        read_only = self.root / "read-only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
+        target = read_only / "state.json"
+
+        unknown = record_outcome(self.DECISION, state_path=target, now=NOW)
+        self.assertEqual(unknown, {"version": allocation_mod.OUTCOME_VERSION,
+                                   "action": "unknown", "billing": "codex-subscription"})
+        ok = record_outcome(self.DECISION, observed_model="gpt-6.3-astra",
+                            state_path=target, now=NOW)
+        self.assertEqual(ok, {"version": allocation_mod.OUTCOME_VERSION, "action": "ok",
+                              "billing": "codex-subscription", "observed": "gpt-6.3-astra"})
+        self.assertFalse(target.exists())
+        self.assertEqual(list(read_only.iterdir()), [])
+
+
+
 # --------------------------------------------------------------------------- #
 # The sidecar
 # --------------------------------------------------------------------------- #
@@ -955,6 +980,103 @@ class OutcomeTests(AllocationTestCase):
     def test_an_outcome_without_a_billing_is_refused(self):
         with self.assertRaises(AllocationError):
             record_outcome({}, observed_model="anything", state_path=self.state, now=NOW)
+
+
+# --------------------------------------------------------------------------- #
+# The fleet collector (MA-5 Rules O2/O4)
+# --------------------------------------------------------------------------- #
+class CollectorTests(AllocationTestCase):
+    """One fold per job ID (Rule O2); only a trusted classification cools (O4)."""
+
+    DECISION = {"billing": "codex-subscription", "requested_model": "gpt-6.3-astra"}
+
+    def collect(self, job, *, quota=False, observed=None, **kwargs):
+        return allocation_mod.collect_outcome(
+            job, self.DECISION,
+            classification={"quota_exhausted": quota, "observed_model": observed,
+                            "source": "codex"},
+            state_path=self.state, now=NOW, **kwargs)
+
+    def until(self):
+        return load_state(state_path=self.state)["cooldowns"]["codex-subscription"]["until"]
+
+    def test_a_confirmed_exhaustion_cools_the_rail_once(self):
+        first = self.collect("job-1", quota=True)
+        self.assertEqual((first["action"], first["collected"]), ("cooldown", True))
+        self.assertEqual(first["until"], format_time(NOW + timedelta(hours=6)))
+        self.assertEqual(self.until(), format_time(NOW + timedelta(hours=6)))
+
+    def test_a_repeated_poll_of_one_job_is_a_no_op(self):
+        self.collect("job-1", quota=True)
+        # A second poll — even much later — folds nothing and never extends.
+        again = self.collect("job-1", quota=True)
+        self.assertEqual(again["action"], "cooldown")
+        self.assertFalse(again["collected"])
+        self.assertEqual(self.until(), format_time(NOW + timedelta(hours=6)))
+
+    def test_distinct_jobs_each_fold(self):
+        self.collect("job-1", quota=True)
+        second = self.collect("job-2", observed="gpt-6.2")
+        self.assertTrue(second["collected"])
+        self.assertEqual(second["action"], "cooldown_mismatch")
+        self.assertEqual(sorted(load_state(state_path=self.state)["collected"]),
+                         ["job-1", "job-2"])
+
+    def test_an_unclassified_job_cools_nothing(self):
+        outcome = self.collect("job-1")
+        self.assertEqual((outcome["action"], outcome["collected"]), ("unknown", True))
+        self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
+
+    def test_a_classification_must_be_well_typed(self):
+        with self.assertRaises(AllocationError):
+            allocation_mod.collect_outcome("job-1", self.DECISION,
+                                           classification={"quota_exhausted": "yes"},
+                                           state_path=self.state, now=NOW)
+
+    def test_a_collected_ledger_round_trips(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(raw["version"], 1)
+        self.assertEqual(raw["collected"]["job-1"]["action"], "cooldown")
+        self.assertEqual(raw["collected"]["job-1"]["billing"], "codex-subscription")
+        self.assertEqual(load_state(state_path=self.state), raw)
+
+    def test_an_unknown_collected_key_is_refused(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        raw["collected"]["job-1"]["smuggled"] = "x"
+        self.state.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(AllocationStateError):
+            load_state(state_path=self.state)
+
+    def test_a_non_string_job_id_is_refused_not_coerced(self):
+        # ``None``/``True``/``123`` must never fold under ``"None"``/``"True"``/
+        # ``"123"``: every missing id would collide on one key, so refuse it.
+        for bad in (None, True, 123):
+            with self.assertRaises(AllocationError):
+                allocation_mod.collect_outcome(
+                    bad, self.DECISION,
+                    classification={"quota_exhausted": False, "observed_model": None},
+                    state_path=self.state, now=NOW)
+        self.assertFalse(self.state.exists())
+
+    def test_a_replay_keeps_the_records_own_source(self):
+        self.collect("job-1", quota=True)
+        again = allocation_mod.collect_outcome(
+            "job-1", self.DECISION,
+            classification={"quota_exhausted": True, "observed_model": None,
+                            "source": "impostor"},
+            state_path=self.state, now=NOW)
+        self.assertFalse(again["collected"])
+        self.assertEqual(again["source"], "codex")
+
+    def test_a_bogus_stored_action_is_refused(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        raw["collected"]["job-1"]["action"] = "BOGUS_ACTION"
+        self.state.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(AllocationStateError):
+            load_state(state_path=self.state)
 
 # --------------------------------------------------------------------------- #
 # The portable conformance fixture

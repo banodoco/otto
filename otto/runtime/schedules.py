@@ -17,7 +17,7 @@ declares its wake by carrying **exactly one** fenced block whose info string is
     run = "otto-organisations-2026-12"
     binding_id = "lane:live-improvement-loop/orchestrator"
     generation = 1
-    session = "i-0a04cbb936d0732fe"
+    session = "live-improvement-loop-orchestrator"   # a mailbox label, never one machine
     timezone = "Europe/London"
     due_minutes = [0, 30]
     scope = "lane:live-improvement-loop"
@@ -28,10 +28,12 @@ declares its wake by carrying **exactly one** fenced block whose info string is
 Liveness is bound to the brief's **canonical Markdown state**, never to a second
 hand-maintained key, so a ``**State:**`` flip can never leave a dead lane waking:
 
-- If the brief carries a canonical ``**State:**`` / ``State:`` header, that header
-  is the liveness authority: ``running`` activates, any other value deactivates.
-  The block may also declare ``state``; when it does it must equal the header
-  exactly — anything else contradicts and fails closed.
+- If the brief carries a canonical ``**State:**`` / ``State:`` header, its **leading
+  bare token** is the liveness authority: ``running`` activates, any other token
+  deactivates. The prose a brief appends after that token (``**State:** running —
+  launched 19 December 2026``) is not part of the state and can never deactivate a
+  running lane. The block may also declare ``state``; when it does it must equal the
+  leading token — anything else contradicts and fails closed.
 - If the brief carries no canonical header, the block **must** declare ``state`` as
   an exact nonempty string: ``running`` activates, any other string deactivates, and
   a missing or non-string ``state`` fails closed.
@@ -136,23 +138,28 @@ def _block(text: str) -> str | None:
 
 
 def _state_header(text: str) -> str | None:
-    """The value of the brief's canonical ``**State:**`` / ``State:`` line, or ``None``."""
+    """The leading bare token of the brief's canonical ``**State:**`` / ``State:`` line.
+
+    A brief states its state in prose (``**State:** running — launched 19 December
+    2026 …``); only the first whitespace-delimited token is the state, so a prose
+    suffix can never silently deactivate a running lane.
+    """
     match = _STATE_HEADER.search(text or "")
-    return match.group(1).strip() if match else None
+    return match.group(1).split(None, 1)[0] if match else None
 
 
 def _running(text: str, data: dict) -> bool:
     """Whether the brief's canonical state is exactly running; raise when malformed.
 
-    The canonical Markdown header wins when present, and a fenced ``state`` that
-    disagrees with it is a contradiction (fail closed). With no canonical header the
-    block's own ``state`` must be an exact nonempty string.
+    The canonical Markdown header's leading bare token wins when present, and a
+    fenced ``state`` that disagrees with it is a contradiction (fail closed). With no
+    canonical header the block's own ``state`` must be an exact nonempty string.
     """
     header = _state_header(text)
     declared = data.get("state", _MISSING)
     if header is not None:
         if declared is not _MISSING and (not isinstance(declared, str) or declared != header):
-            raise ValueError("the fenced state contradicts the canonical State header")
+            raise ValueError("the fenced state contradicts the canonical State header's leading token")
         return header == RUNNING
     if declared is _MISSING:
         raise ValueError("a brief without a canonical State header must declare state")
