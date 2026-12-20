@@ -14,6 +14,7 @@ The [active release](../releases/dispatch-mechanism.md) connects two lanes. Thei
 | Transitions and dispatch | [Task dispatch and flow](task-dispatch-and-flow/plan.md) | One dispatcher per lane admits work within capacity and tracks who holds each task and who acts next. |
 | [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) | Checked messages, session wakeups, shared schedules and host health for dispatch. |
 | Boards and hosts | [Declared workspace shapes](declared-workspace-shapes/plan.md) | Fields, links and tables for record templates, tested against development and marketing records. |
+| Transitions and dispatch | [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) | **Queued, not launched.** One read-only `otto task pulse` read shows several windows together with an honest, domain-neutral stall reason per row, and a template-supplied adapter gives a non-software workspace the same view. It waits on the owner's `MV-D1`–`MV-D4` rulings and a separate start. |
 
 ### Consumer adoption
 

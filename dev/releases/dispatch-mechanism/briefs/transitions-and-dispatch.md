@@ -30,12 +30,14 @@ Guarded commands with typed refusals and a shared state reader are released. On 
 | --- | --- | --- |
 | [Declared transitions](../../../projects/declared-transitions/plan.md) | **At launch:** DT-1, the read-only inventory, in a ChatGPT chat (route S) the dispatcher opens. DT-2 after its RS1 and the owner's recorded D1 to D4. | `project/declared-transitions` from main |
 | [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md) | **At launch:** TD-1a, the read-only inventory, in a Muse Ember worker (route N) the dispatcher starts. It sorts astrid-dev's tool fixes into fixtures, declared rules and write-time checks. TD-1b and RS1 fix the contract; TD-7 waits for DT-2 and HB-2a/HB-2b on main. | `project/task-dispatch-and-flow` from main |
+| [Momentum and stall visibility](../../../projects/momentum-and-stall-visibility/plan.md) | **Queued — nothing starts here.** It waits on the owner's rulings `MV-D1`–`MV-D4` ([inputs](../../../projects/momentum-and-stall-visibility/inputs.md#owner-decisions)) and on a separate start from this lane, which the owner has not given. `MV-1`, the evidence inventory and domain-neutral contract, is the first card. | `project/momentum-and-stall-visibility` from main, cut only on that start |
 
 ## Queue
 
 The cards in each project's tasks table are the queue. Do not copy them here.
 - [Declared transitions tasks](../../../projects/declared-transitions/tasks.md)
 - [Task dispatch and flow tasks](../../../projects/task-dispatch-and-flow/tasks.md)
+- [Momentum and stall visibility tasks](../../../projects/momentum-and-stall-visibility/tasks.md)
 
 ## How it runs
 
@@ -99,3 +101,4 @@ You are transitions-dispatch-manager, the dispatcher for the transitions-and-dis
 | --- | --- | --- |
 | includes-project | project:declared-transitions | included |
 | includes-project | project:task-dispatch-and-flow | included |
+| includes-project | project:momentum-and-stall-visibility | included |
