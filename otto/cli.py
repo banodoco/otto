@@ -1476,12 +1476,20 @@ def _upgrade_bundles(args, text, repo, protected):
     proposed = organisation_bundle(name)
     if args.template_version is not None and args.template_version != proposed.selection.version:
         raise ValueError(f"unavailable organisation {name}@{args.template_version}")
-    if all(selection[k] == v for k, v in asdict(proposed.selection).items()) and (
-            not args.previous_package or not legacy_selection(name, proposed.entry)):
-        # A declaration that already names the installed bundle is conclusive
-        # only when its digest covers every resource. A legacy pin omits its
-        # consumer procedures, so a supplied previous package is resolved and
-        # diffed rather than silently compared with itself.
+    matches_installed = all(selection[k] == v for k, v in asdict(proposed.selection).items())
+    if matches_installed and legacy_selection(name, proposed.entry) and not args.previous_package:
+        # A legacy pin's digest omits its inherited procedures, so matching the
+        # installed bundle cannot certify them unchanged. Refuse rather than
+        # report a false "no changes"; the previous package is what lets the
+        # omitted procedures be diffed.
+        raise ValueError(
+            f"organisation {name}@{proposed.selection.version} predates its inherited "
+            "guidance inventory; supply --previous-package to diff it")
+    # A declaration that already names the installed bundle is conclusive only
+    # when its digest covers every resource; a legacy pin falls through to be
+    # diffed against the caller's previous package.
+    if matches_installed and (not args.previous_package
+                              or not legacy_selection(name, proposed.entry)):
         return proposed, proposed
 
     roots = {}
