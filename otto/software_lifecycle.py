@@ -8,9 +8,11 @@ evidence the guards consume from the workspace's own authored records
 
 Local inputs are data. The reader never invents a source, never reads command
 arguments or board prose as evidence, and never turns an unedited starter
-placeholder (``Pending — ...`` / template boilerplate) into a populated field,
-so ``field-present`` still refuses a draft. ``Depends on = "—"`` in a task row
-is a valid populated value and stays.
+value -- a ``Pending — ...`` field, ``Unassigned``, a template instruction or a
+bare dash -- into a populated field, so ``field-present`` still refuses a
+draft. The label map and the derived ``dependencies`` / ``completion``
+fallbacks follow the Lead's confirmed field map (2026-12-20); ``Depends on =
+"—"`` on a real task row is a valid populated value and stays.
 
 This module is the first slice of ``SW R1.1``: the pack normaliser and its
 git/revision facts. The TD-snapshot join for ``task-close`` and ``chunk-admit``
@@ -60,9 +62,28 @@ _HEADING = re.compile(r"^(?P<level>#{1,6})[ \t]+(?P<title>.+?)[ \t]*$", re.MULTI
 _UNCHECKED = re.compile(r"^[ \t]*[-*][ \t]+\[ \][ \t]*(?P<text>.+?)[ \t]*$", re.MULTILINE)
 _PENDING = re.compile(r"^(?:pending|tbd|todo)\b", re.IGNORECASE)
 
-# A bare dash in a dependency position is an authored "no prerequisites", not
-# an unedited starter placeholder: the reader contract keeps it as a value.
-_DASH_AS_NONE = frozenset({"dependencies"})
+# The unedited starter pack's bold fields are instructions, not evidence: an
+# unedited ``project-new`` draft must expose none of them, so the declared
+# ``field-present`` guards still refuse it. Values already covered by
+# ``_PENDING`` (``TBD``, ``Pending — ...``) or by the dash rule are not listed,
+# and the ``Status`` enum member the guards accept (``queued``) is not a
+# placeholder. ``Project name`` is the creation-time title placeholder that
+# ``create_project`` replaces, so it only matters for a raw starter copy.
+# ``tests/test_sw_r1_1_lifecycle_reader.py`` pins this set to the packaged
+# starter pack, so editing the starter cannot silently weaken a refusal.
+_STARTER_BOILERPLATE = frozenset({
+    "Project name",
+    "Unassigned",
+    "One sentence on the useful outcome.",
+    "Use stable, unique task IDs, for example AB-1 and AB-2. Start the task cell "
+    "with its ID, then its outcome. In Depends on, use comma-separated task IDs "
+    "from this table, or — for no dependencies.",
+    "List the ordered task IDs that bound the finish.",
+    "Name the existing checks or tests affected, if any.",
+    "What observable result, evidence and negative case would show the chosen "
+    "outcome works? State the limits of that proof and the relevant integration "
+    "boundary without presuming authority.",
+})
 
 
 def _slug(label: str) -> str:
@@ -70,11 +91,11 @@ def _slug(label: str) -> str:
 
 
 def is_placeholder(value: str) -> bool:
-    """Whether an authored value is still unedited starter boilerplate."""
+    """Whether an authored value is still unedited starter text, not evidence."""
     stripped = value.strip()
     if not stripped or set(stripped) <= {"-"} or set(stripped) <= {"—"}:
         return True
-    return bool(_PENDING.match(stripped))
+    return stripped in _STARTER_BOILERPLATE or bool(_PENDING.match(stripped))
 
 
 def bold_fields(text: str) -> dict[str, str]:
@@ -90,8 +111,7 @@ def bold_fields(text: str) -> dict[str, str]:
         parts = [match.group("inline").strip()]
         parts.extend(line.strip() for line in match.group("rest").splitlines())
         value = "\n".join(part for part in parts if part).strip()
-        if not value or (is_placeholder(value)
-                         and not (key in _DASH_AS_NONE and value in {"-", "—"})):
+        if not value or is_placeholder(value):
             continue
         fields[key] = value
     return fields
@@ -155,15 +175,25 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
             fields.setdefault(key, value)
         if document == "inputs.md":
             findings.extend(owner_decision_findings(text, f"projects/{name}/{document}"))
+        if document == "plan.md" and "completion" not in fields:
+            # Plan `## Completion` is the fallback only when it carries
+            # authored prose; the starter's instruction is a placeholder.
+            body = _section(text, "Completion")
+            if body and not is_placeholder(body):
+                fields["completion"] = body
     tasks = pack_dir / "tasks.md"
+    depends: list[str] = []
     if tasks.is_file():
         proofs: list[str] = []
         rows = read_task_rows(tasks.read_text(encoding="utf-8"))
         for row in rows:
             if row.task_id is None or not row.well_formed:
                 continue
-            # Depends on = "—" is a valid populated value (no prerequisites).
-            fields.setdefault(f"task:{row.task_id}:depends", row.depends_on.strip() or "—")
+            # Depends on = "—" on a real task row is a valid populated value.
+            value = row.depends_on.strip()
+            if value:
+                depends.append(value)
+                fields.setdefault(f"task:{row.task_id}:depends", value)
             proof = row.proof.strip()
             if proof and not is_placeholder(proof):
                 proofs.append(proof)
@@ -171,6 +201,13 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
         # The pack-level focused proof is the distinct rows' promised proof.
         if proofs:
             fields.setdefault("focused-proof", " • ".join(dict.fromkeys(proofs)))
+    if "dependencies" not in fields:
+        # The plan's `**Waiting on:**` header is primary; a draft's bare dash
+        # does not populate it, so fall back to the task table's own rows.
+        if fields.get("critical-path"):
+            fields["dependencies"] = fields["critical-path"]
+        elif depends:
+            fields["dependencies"] = ", ".join(dict.fromkeys(depends))
     return fields, tuple(findings)
 
 

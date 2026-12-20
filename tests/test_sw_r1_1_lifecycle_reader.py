@@ -1,11 +1,14 @@
 """Focused proof for the packaged ``software.lifecycle`` reader (SW R1.1).
 
-Exercises the Lead's confirmed reader contract: strip unedited starter
-placeholders, map across all three pack documents, keep ``Depends on = "—"``,
-support multi-line bold blocks, and surface unchecked owner decisions as
-findings -- on a real authored pack, not a fixture dict. The installed-selection
-tests bind the reader through ``rules = "packaged:software"`` and drive the
-declared ``project-ready`` transition through the ordinary entry point.
+Exercises the Lead's confirmed reader contract (2026-12-20 field map): strip
+unedited starter values (``Pending — ...``, ``Unassigned``, template
+instructions, a bare dash), map across all three pack documents, derive
+``dependencies`` and ``completion`` fallbacks, keep ``Depends on = "—"`` on a
+real task row, support multi-line bold blocks, and surface unchecked owner
+decisions as findings -- on a real authored pack, not a fixture dict. The
+installed-selection tests bind the reader through ``rules = "packaged:software"``
+and drive the declared ``project-ready`` transition through the ordinary entry
+point.
 """
 import io
 import re
@@ -18,9 +21,10 @@ from pathlib import Path
 
 from otto.config import load_workspace
 from otto.declarations import load_rule_registry
-from otto.software_lifecycle import (bold_fields, is_placeholder,
-                                     normalise_pack, owner_decision_findings,
-                                     pack_revision, read_lifecycle)
+from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
+                                     is_placeholder, normalise_pack,
+                                     owner_decision_findings, pack_revision,
+                                     read_lifecycle)
 from otto.transitions import invoke
 from otto import cli
 from otto.templates import _SOFTWARE_TRANSITION_EXCLUSIONS, _SOFTWARE_TRANSITIONS
@@ -47,6 +51,35 @@ class PlaceholderTests(unittest.TestCase):
         self.assertTrue(is_placeholder("—"))
         self.assertTrue(is_placeholder(""))
         self.assertFalse(is_placeholder("queued"))
+
+    def test_starter_instruction_values_are_placeholders(self):
+        # The Lead's item 3: an unedited draft's instructional values are not
+        # evidence, even though they do not start with ``Pending``.
+        for value in ("Unassigned", "One sentence on the useful outcome.",
+                      "List the ordered task IDs that bound the finish.",
+                      "Name the existing checks or tests affected, if any."):
+            self.assertTrue(is_placeholder(value), value)
+        self.assertFalse(is_placeholder("manager-1"))
+
+    def test_starter_boilerplate_is_pinned_to_the_packaged_starter_pack(self):
+        # Every starter value the manifest guards would read as populated must
+        # be in the placeholder set, so editing the starter cannot silently let
+        # an unedited draft pass a ``field-present`` guard.
+        for name in ("plan.md", "tasks.md"):
+            for value in bold_fields((STARTER / name).read_text(encoding="utf-8")).values():
+                if value == "queued":  # the Status enum member the guards accept
+                    continue
+                self.assertIn(value, _STARTER_BOILERPLATE, f"{name}: {value!r}")
+        plan = (STARTER / "plan.md").read_text(encoding="utf-8")
+        completion = plan.split("## Completion", 1)[1].strip()
+        self.assertIn(completion, _STARTER_BOILERPLATE)
+
+    def test_starter_plan_and_tasks_expose_no_guarded_field(self):
+        for name in ("plan.md", "tasks.md"):
+            fields = bold_fields((STARTER / name).read_text(encoding="utf-8"))
+            for key in ("owner", "goal", "critical-path", "test-inventory",
+                        "task-ids", "dependencies"):
+                self.assertNotIn(key, fields, f"{name}: {key}")
 
     def test_shipped_starter_pack_exposes_no_populated_field(self):
         # The unedited shipped starter must refuse, not populate: every
@@ -106,6 +139,35 @@ class NormaliseTests(unittest.TestCase):
         fields, _ = normalise_pack(self.root, "project:alpha")
         self.assertEqual(fields["task:A-1:depends"], "—")
         self.assertEqual(fields["task:A-2:depends"], "A-1")
+
+    def test_dependencies_fall_back_to_the_task_rows(self):
+        # The plan header carries no `**Waiting on:**`; the populated task
+        # rows supply the dependency evidence instead (Lead field map).
+        fields, _ = normalise_pack(self.root, "project:alpha")
+        self.assertEqual(fields["dependencies"], "—, A-1")
+
+    def test_completion_falls_back_to_the_plan_section(self):
+        # inputs.md has no `**Proof and limits:**`, so the plan's authored
+        # `## Completion` prose is the fallback.
+        fields, _ = normalise_pack(self.root, "project:alpha")
+        self.assertEqual(fields["completion"], "Consumer loads the pack.")
+
+    def test_starter_dash_header_does_not_populate_dependencies(self):
+        (self.pack / "plan.md").write_text(
+            "# Alpha\n\n**Status:** active\n**Waiting on:** —\n")
+        (self.pack / "tasks.md").write_text("# Tasks\n")
+        fields, _ = normalise_pack(self.root, "project:alpha")
+        self.assertNotIn("dependencies", fields)
+
+    def test_starter_completion_instruction_does_not_populate(self):
+        (self.pack / "plan.md").write_text(
+            "# Alpha\n\n**Status:** active\n\n## Completion\n\n"
+            "What observable result, evidence and negative case would show the "
+            "chosen outcome works? State the limits of that proof and the "
+            "relevant integration boundary without presuming authority.\n")
+        (self.pack / "inputs.md").write_text("# Inputs\n")
+        fields, _ = normalise_pack(self.root, "project:alpha")
+        self.assertNotIn("completion", fields)
 
     def test_unchecked_owner_decision_is_a_finding(self):
         fields, findings = normalise_pack(self.root, "project:alpha")
