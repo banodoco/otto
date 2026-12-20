@@ -1383,10 +1383,16 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
     if root is None or not root.is_dir():
         return (f"the workspace {appointment.workspace_root or '(unset)'!r} is not "
                 f"present here, so the frozen allocation cannot be verified")
+    allocation_path = appointment.allocation_path
+    if allocation_path is not None and not isinstance(allocation_path, str):
+        # A tampered appointments.json must refuse, not crash: a non-string
+        # path would raise TypeError inside Path() before any check ran.
+        return (f"the appointment records a non-string allocation_path "
+                f"{allocation_path!r}, so the frozen allocation cannot be verified")
     try:
         routing = _routing.optional_routing(workspace=root)
         sidecar = allocation_runtime.load_allocation(
-            path=appointment.allocation_path, routing=routing, workspace=root)
+            path=allocation_path, routing=routing, workspace=root)
         routing_sha256 = (routing or {}).get("sha256")
         if not routing_sha256:
             return ("the workspace declares no model-routing.yaml, so the frozen "
@@ -1395,10 +1401,11 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
             permit, routing_sha256=routing_sha256,
             allocation_sha256=(sidecar or {}).get("sha256"),
             target=_allocation_target(backend))
-    except (ValueError, OSError) as exc:
-        # PermitError and the routing/allocation parse errors are ValueErrors;
-        # an unreadable routing or sidecar file is an OSError. Every one of them
-        # is drift the claim must report as a refusal, never an uncaught crash.
+    except (TypeError, ValueError, OSError) as exc:
+        # PermitError and the routing/allocation parse errors are ValueErrors; a
+        # non-path-like carries a TypeError; an unreadable routing or sidecar
+        # file is an OSError. Every one is drift the claim must report as a
+        # refusal, never an uncaught crash.
         return str(exc)
     return None
 
@@ -1532,7 +1539,8 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         model=rendered["model"], brief_sha256=rendered["brief_sha256"],
         release=resolved_release, lane=resolved_lane, allocation=allocation_selection,
         allocation_permit=allocation_permit,
-        allocation_path=(str(allocation_path) if allocation_path is not None else None))
+        allocation_path=(str(Path(allocation_path).expanduser().resolve())
+                         if allocation_path is not None else None))
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,

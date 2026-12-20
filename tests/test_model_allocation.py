@@ -1361,6 +1361,46 @@ class PermitTests(AllocationTestCase):
         self.assertTrue(claimed["ok"], claimed)
         self.assertEqual(claimed["state"], "redeemed")
 
+    def test_a_relative_custom_path_is_resolved_at_launch(self):
+        """A relative ``--allocation-path`` is frozen absolute, so a worker
+        claiming from its own worktree re-reads the same sidecar (Rule P1-4)."""
+        from otto.runtime.launch import launch_role
+
+        sidecar = self.custom_sidecar()
+        workspace = self.root / "ws"
+        workspace.mkdir()
+        write_file(workspace, "model-routing.yaml", ROUTING)
+        state_dir = self.root / "launch-state"
+        original = os.getcwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(self.root)
+        result = launch_role(
+            role="worker", target="qa-lane", workspace=workspace, backend="manual",
+            state_dir=state_dir,
+            allocation_path=Path("custom") / "model-allocation.yaml",
+            role_text="Worker", posture_text="Posture", dry_run=True)
+        self.assertTrue(result["ok"], result)
+        appointment = result["appointment"]
+        self.assertEqual(appointment["allocation_path"], str(sidecar))
+        worktree = self.root / "worker-worktree"
+        worktree.mkdir()
+        os.chdir(worktree)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_a_claim_refuses_a_non_string_allocation_path(self):
+        """A tampered ``appointments.json`` path drifts, never raises ``TypeError``."""
+        _, permit = self.aware()
+
+        claimed = self.claim(self.frozen(permit, allocation_path=12345))
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("non-string allocation_path", claimed["detail"])
+
     def test_a_claim_refuses_a_custom_sidecar_that_drifted(self):
         sidecar = self.custom_sidecar()
         state_dir, appointment = self.launch_from(sidecar)
