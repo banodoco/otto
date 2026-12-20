@@ -1,5 +1,6 @@
-"""Focused proof for C9: the brief-derived wake slot table (``otto.runtime.schedules``)
-and its read-only ``otto schedules`` verb (C9-1 derivation, C9-2 surface)."""
+"""Focused proof for C9's brief-derived wake slot table (``otto.runtime.schedules``)
+and its read-only ``otto schedules`` verb (C9-1 derivation, C9-2 surface), plus WR-5's
+Git-derived assignment routes (``derive_routes``)."""
 from __future__ import annotations
 
 import contextlib
@@ -18,7 +19,10 @@ from otto.runtime.schedules import (
     RUNNING,
     SCHEMA_VERSION,
     derive_from_paths,
+    derive_routes,
+    derive_routes_from_paths,
     derive_slots,
+    empty_routes,
     empty_table,
     read_briefs,
 )
@@ -48,6 +52,17 @@ def brief(block: str | None, *, extra: str = "") -> str:
 
 def slots(*briefs: str, default_check_in: str = "3h") -> dict:
     return derive_slots(list(enumerate(briefs)), default_check_in=default_check_in)
+
+
+#: The same declaration plus the three optional route keys (WR-5).
+GOOD_ROUTE = GOOD.replace(
+    'session = "i-0a04cbb936d0732fe"',
+    'session = "live-improvement-loop-orchestrator"',
+) + 'board = "banodoco/otto#590"\ntrusted = ["peteromallet"]\nwake = true\n'
+
+
+def routes(*briefs: str, default_check_in: str = "3h") -> dict:
+    return derive_routes(list(enumerate(briefs)), default_check_in=default_check_in)
 
 
 class Derivation(unittest.TestCase):
@@ -199,6 +214,15 @@ class CanonicalState(unittest.TestCase):
         # The block carries the HB-3 row fields; a header alone has nothing to project.
         self.assertEqual(slots(brief(None, extra="**State:** running")), empty_table())
 
+    def test_a_state_less_non_running_brief_does_not_poison_a_running_lane(self):
+        # A `state`-less brief whose canonical header is non-running deactivates
+        # cleanly beside a running lane, rather than emptying the whole projection
+        # the way a *contradiction* does.
+        paused = brief(GOOD.replace('state = "running"\n', ""),
+                       extra="**State:** paused — owner hold")
+        running = brief(GOOD, extra="**State:** running — launched 19 December 2026")
+        self.assertEqual(len(slots(paused, running)["slots"]), 1)
+
     def test_a_prose_suffixed_running_header_still_activates_the_lane(self):
         # dev/releases/organisations/briefs/runtime-and-allocation.md:9 states its
         # state in prose; only the leading bare token is the state.
@@ -217,6 +241,96 @@ class CanonicalState(unittest.TestCase):
         # The prose is not the state: declaring it in the block contradicts the token.
         contradicted = GOOD.replace('state = "running"', 'state = "running — launched"')
         self.assertEqual(slots(brief(contradicted, extra=extra)), empty_table())
+
+
+class Routes(unittest.TestCase):
+    """WR-5: assignment routes come from Git — mailbox, trust set and wake eligibility."""
+
+    def test_a_running_brief_with_a_board_gives_one_route(self):
+        table = routes(brief(GOOD_ROUTE))
+        self.assertEqual(table["version"], 1)
+        self.assertEqual(len(table["routes"]), 1)
+        route = table["routes"][0]
+        self.assertEqual((route["binding_id"], route["generation"]),
+                         ("lane:loop/orchestrator", 1))
+        self.assertEqual(route["session"], "live-improvement-loop-orchestrator")
+        self.assertEqual(route["board"], "banodoco/otto#590")
+        self.assertEqual(route["trusted"], ["peteromallet"])
+        self.assertTrue(route["wake"])
+
+    def test_a_running_brief_without_a_board_is_a_slot_not_a_route(self):
+        self.assertEqual(routes(brief(GOOD)), empty_routes())
+        self.assertEqual(len(slots(brief(GOOD))["slots"]), 1)
+
+    def test_a_prose_suffixed_running_header_still_activates_the_route(self):
+        extra = "**State:** running — launched 19 December 2026 on the owner's authorization."
+        self.assertEqual(len(routes(brief(GOOD_ROUTE, extra=extra))["routes"]), 1)
+
+    def test_paused_done_or_retired_gives_no_route(self):
+        for state in ("paused", "done", "retired"):
+            with self.subTest(state=state):
+                block = GOOD_ROUTE.replace('state = "running"', f'state = "{state}"')
+                self.assertEqual(routes(brief(block)), empty_routes())
+
+    def test_a_closed_or_reopened_issue_under_a_retired_brief_gives_no_route(self):
+        # Eligibility is the Git state; a reopened issue can never resurrect a
+        # retired assignment (risk: resurrection).
+        block = GOOD_ROUTE.replace('state = "running"', 'state = "retired"')
+        for prose in ("closed issue #590", "reopened issue #590"):
+            with self.subTest(prose=prose):
+                self.assertEqual(routes(brief(block, extra=f"**State:** retired — {prose}")),
+                                 empty_routes())
+
+    def test_a_duplicate_binding_empties_the_table(self):
+        other = GOOD_ROUTE.replace('role = "orchestrator"', 'role = "manager"')
+        self.assertEqual(routes(brief(GOOD_ROUTE), brief(other)), empty_routes())
+
+    def test_a_rollover_keeps_its_root(self):
+        # A route names the root/logical board; a segment rollover (the
+        # otto-board-continuation chain) is resolved by otto.boards at read time, so
+        # a prose continuation marker in the brief never moves the route's root.
+        successor = ("otto-board-continuation: successor=#700 board=banodoco/otto "
+                     "run=otto-organisations-2026-12")
+        route = routes(brief(GOOD_ROUTE, extra=successor))["routes"][0]
+        self.assertEqual(route["board"], "banodoco/otto#590")
+
+    def test_a_route_never_binds_a_role_to_one_machine(self):
+        # schedules.py:20's old example was an EC2 instance id; a route's session is
+        # a mailbox label, so an instance id is refused rather than binding one machine.
+        instance = GOOD_ROUTE.replace('session = "live-improvement-loop-orchestrator"',
+                                      'session = "i-0a04cbb936d0732fe"')
+        self.assertEqual(routes(brief(instance)), empty_routes())
+
+    def test_wake_false_reads_the_board_but_never_wakes(self):
+        route = routes(brief(GOOD_ROUTE.replace("wake = true", "wake = false")))["routes"][0]
+        self.assertFalse(route["wake"])
+
+    def test_missing_optional_keys_default_to_an_empty_trust_set(self):
+        block = GOOD_ROUTE.replace('trusted = ["peteromallet"]\n', "")
+        block = block.replace("wake = true\n", "")
+        route = routes(brief(block))["routes"][0]
+        self.assertEqual(route["trusted"], [])
+        self.assertTrue(route["wake"])
+
+    def test_a_malformed_route_declaration_fails_closed(self):
+        bad = {
+            "board": GOOD_ROUTE.replace('"banodoco/otto#590"', '"not-a-board"'),
+            "trusted (non-list)": GOOD_ROUTE.replace('["peteromallet"]', '"peteromallet"'),
+            "trusted (blank author)": GOOD_ROUTE.replace('["peteromallet"]', '[""]'),
+            "wake (non-bool)": GOOD_ROUTE.replace("wake = true", 'wake = "yes"'),
+        }
+        for name, block in bad.items():
+            with self.subTest(case=name):
+                self.assertEqual(routes(brief(block)), empty_routes())
+
+    def test_routes_from_paths_round_trip(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp, "loop.md")
+            path.write_text(brief(GOOD_ROUTE), encoding="utf-8")
+            table = derive_routes_from_paths([path], default_check_in="3h")
+            missing = derive_routes_from_paths([Path(tmp, "absent.md")], default_check_in="3h")
+        self.assertEqual(table["routes"][0]["source"], str(path))
+        self.assertEqual(missing, empty_routes())
 
 
 class FeedsPlanSchedule(unittest.TestCase):
