@@ -749,8 +749,32 @@ class AllocationValidCheckTests(unittest.TestCase):
         self.assertEqual(len(findings), 1, findings)
         self.assertIn("absent", findings[0])
 
-    def test_a_sidecar_without_a_workspace_routing_file_is_ignored(self):
-        self.assertEqual(self.findings(self.workspace(self.SIDECAR, routing=False)), [])
+    def test_a_sidecar_without_a_workspace_routing_file_is_refused(self):
+        findings = self.findings(self.workspace(self.SIDECAR, routing=False))
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith("model-routing.yaml: "), findings)
+
+    def test_a_broken_sidecar_symlink_is_refused(self):
+        root = self.workspace()
+        (root / "model-allocation.yaml").symlink_to(root / "absent.yaml")
+        findings = self.findings(root)
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith("model-allocation.yaml: "), findings)
+
+    def test_a_sidecar_directory_is_refused(self):
+        root = self.workspace()
+        (root / "model-allocation.yaml").mkdir()
+        findings = self.findings(root)
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith("model-allocation.yaml: "), findings)
+
+    def test_a_malformed_routing_file_is_attributed_to_routing(self):
+        root = self.workspace(self.SIDECAR)
+        (root / "model-routing.yaml").write_text("default_route: N\nroutes: nope\n",
+                                                 encoding="utf-8")
+        findings = self.findings(root)
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith("model-routing.yaml: "), findings)
 
 
 SYNC_ROUTING = """\

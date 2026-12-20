@@ -2214,13 +2214,28 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         from .runtime.allocation import DEFAULT_FILENAME as ALLOCATION_FILE, load_allocation
         from .runtime.routing import DEFAULT_FILENAME as ROUTING_FILE, load_routing
         # Workspace files only: a sidecar is read against the workspace's own
-        # routing document and never the operator's agent directory.
-        routing_path = root / ROUTING_FILE
+        # routing document and never the operator's agent directory. The sidecar
+        # is opt-in, so a workspace without one passes; but a sidecar that is
+        # there must be reachable and readable beside a routing document that
+        # loads. Only "nothing at that path" is silent: an unreadable path, or
+        # something that is not a regular file (a broken symlink, a directory),
+        # fails closed.
         path = root / ALLOCATION_FILE
-        if not routing_path.is_file() or not path.is_file():
-            return []
         try:
-            load_allocation(path=path, routing=load_routing(path=routing_path))
+            path.lstat()
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            return [f"{ALLOCATION_FILE}: {exc}"]
+        if not path.is_file():
+            return [f"{ALLOCATION_FILE}: not a regular file"]
+        routing_path = root / ROUTING_FILE
+        try:
+            routing = load_routing(path=routing_path)
+        except (OSError, ValueError) as exc:
+            return [f"{ROUTING_FILE}: {exc}"]
+        try:
+            load_allocation(path=path, routing=routing)
         except (OSError, ValueError) as exc:
             return [f"{ALLOCATION_FILE}: {exc}"]
         return []
