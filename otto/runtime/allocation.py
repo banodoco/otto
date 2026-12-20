@@ -82,6 +82,7 @@ __all__ = [
     "DEFAULT_TRANSPORT",
     "DEFAULT_COOLDOWN_HOURS",
     "STATE_VERSION",
+    "ENVELOPE_VERSION",
     "STATE_KINDS",
     "TIME_FORMAT",
     "AllocationError",
@@ -106,6 +107,7 @@ __all__ = [
     "load_allocation",
     "scope_key",
     "select_route",
+    "decision_digest",
     "record_outcome",
     "status_report",
     "format_status_table",
@@ -137,6 +139,11 @@ DEFAULT_COOLDOWN_HOURS = 6.0
 
 #: The schema version written to, and required of, the local state file.
 STATE_VERSION = 1
+
+#: The integer version the frozen admission envelope carries (MA-C §2, Rule
+#: P3). The envelope PR #568 shipped without the key is version 1 by
+#: convention; a reader refuses a version it does not know rather than guessing.
+ENVELOPE_VERSION = 1
 
 #: The kinds :func:`clear_state` understands.
 STATE_KINDS = ("override", "window", "cooldown")
@@ -991,6 +998,7 @@ def _envelope(canonical: Mapping, target: Mapping, *, route: str, source: str, c
     return {
         "binding": binding,
         "selection": {
+            "version": ENVELOPE_VERSION,
             "route": route,
             "source": source,
             "chosen": chosen,
@@ -1004,6 +1012,23 @@ def _envelope(canonical: Mapping, target: Mapping, *, route: str, source: str, c
             "allocation_sha256": allocation.get("sha256") if allocation else None,
         },
     }
+
+
+def decision_digest(binding, selection) -> str:
+    """The canonical digest over one frozen decision (MA-C Rule P4).
+
+    ``routing_sha256``/``allocation_sha256`` hash the *source documents*, so
+    they cannot detect a tampered *decision*: only a digest over the frozen
+    ``binding`` and ``selection`` can. This is the one canonicaliser the permit
+    minter and the permit verifier share, so both compute identical bytes.
+    ``sort_keys``/``separators`` fix key order and whitespace, ``ensure_ascii``
+    is pinned ``False`` (the repo mixes both, and non-ASCII ``reason``/
+    ``use_for`` text would otherwise yield different digests), and the encoding
+    is UTF-8.
+    """
+    payload = json.dumps({"binding": binding, "selection": selection},
+                         sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def select_route(route=None, *, role=None, model=None, routing=None, routing_path=None,
