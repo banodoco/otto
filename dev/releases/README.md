@@ -15,9 +15,28 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 
 [Validation](../projects/change-aware-validation/tasks.md) retains CI-5S and CI-5T in its backlog. [Software development](../projects/software-development-template/tasks.md) owns the remaining guidance and Otto dev transfer in SW-7 and SW-8.
 
+## Release map
+
+[Strategy](../strategy.md) · [Project allocation](../projects/README.md#release-based-delivery)
+
+<!-- block:delivery-map:start -->
+<!-- Generated view: delivery-map-index; sources: release, lane and project records. Do not edit. -->
+| Release | Lanes |
+| --- | --- |
+| [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
+| [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
+| [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
+| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) |
+| [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
+
+**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (queued)
+<!-- block:delivery-map:end -->
+
 ## Current lanes
 
-**20 December 2026.** Five lanes carry active or running status across three releases. A lane can have no ready cards. Check the named brief for the actual holder and the board for current readiness before dispatch.
+**Handoffs reviewed on 20 December 2026.** A lane can have no ready cards. Check the named brief for the actual holder and the board for current readiness before dispatch.
 
 | Release | Lane and board | Next handoff to check |
 | --- | --- | --- |
@@ -75,7 +94,7 @@ flowchart TD
 
 ## Consumer decisions
 
-**Astrid** takes AD-2a, AD-RC, AD-2b, AD-3 and AD-G through its own releases starting with Release 18. Each [command family](dispatch-mechanism.md#adoption) needs its owner's landing ruling, at least a full day of shadow comparisons, resolved differences and a tested revert. TD-5b follows D2. Astrid adopts the release and lane workflow once through SW-9 after T1, incorporating AD-4. HB-9 also needs the SW-9 handoff receipt.
+**Astrid** takes AD-2a, AD-RC, AD-2b, AD-3 and AD-G through its own releases starting with [Release 18](https://github.com/banodoco/astrid-dev/blob/main/releases/18.md#rulings). Reconcile the [adoption inventory](../projects/astrid-dev-adoption/plan.md#sequence-and-readiness) against the receiving workspace's [current pin](https://github.com/banodoco/astrid-dev/blob/main/otto.toml) and [switch rules](https://github.com/banodoco/astrid-dev/blob/main/env/otto-adoption.md#when-to-switch) at the cut. Each [command family](dispatch-mechanism.md#adoption) needs its owner's landing ruling, at least a full day of shadow comparisons, resolved differences and a tested revert. TD-5b follows D2. Astrid adopts the release and lane workflow once through SW-9 after T1, incorporating AD-4. HB-9 also needs the SW-9 handoff receipt.
 
 **After T1** the Otto dev and Marketing owners control their live pins. SW-10 can run independently of Astrid's switch on a supported HB-3 host. A fresh actor must reach publication and carry work into the next release using only the installed workflow. SW-11 follows when the owner names the next development workspace.
 

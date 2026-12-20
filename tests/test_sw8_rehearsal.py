@@ -209,7 +209,15 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(preview["package"]["qualification"], "candidate")
         views, errors = load_views(workspace)
         self.assertEqual(errors, [])
-        self.assertEqual([v.name for v in views], ["now"])
+        # Navigation is built in. There is still no local view adapter.
+        self.assertEqual([v.name for v in views if v.region != "block:delivery-links"],
+                         ["now", "delivery-map-strategy", "delivery-map-index", "delivery-projects-index"])
+        self.assertEqual({v.target for v in views if v.region == "block:delivery-links"},
+                         {path.relative_to(self.root).as_posix()
+                          for pattern in ("projects/*/plan.md", "releases/[a-z]*.md",
+                                          "releases/*/briefs/*.md")
+                          for path in self.root.glob(pattern)
+                          if path.name != "README.md"})
         for _ in range(2):
             self.otto("views", "generate")
             self.otto("check")

@@ -1,5 +1,10 @@
 # Cost accounting
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-accounting; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Extend an organisation with packs](../../extensions.md) (draft) · [Unified Cost Accounting and Reconciliation](../../../projects/cost-accounting/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** accounting
 
 **Release:** [extensions](../../extensions.md)

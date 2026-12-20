@@ -1,5 +1,10 @@
 # Workspace management
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-workspace-management; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Workspace management
 
 **Goal:** One person manages about ten Otto workspaces as one organisation, and other people can do the same with theirs. Each workspace does its work its own way, through its own template, but all of them share one small skeleton: what the tracked things are, what state they are in, who holds them, what dates are set, and what happened when. A management workspace reads that skeleton from every workspace, so the owner sees, for any day:

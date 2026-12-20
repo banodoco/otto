@@ -1,5 +1,10 @@
 # Managed workers
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-managed-workers; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Fleet operations](managed-workers/briefs/fleet-operations.md)
+<!-- block:delivery-links:end -->
+
 **Release:** managed-workers
 
 **Status:** active

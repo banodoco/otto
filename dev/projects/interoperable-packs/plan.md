@@ -1,5 +1,10 @@
 # Interoperable packs and Semantic PRs
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-interoperable-packs; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (draft) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (draft)
+<!-- block:delivery-links:end -->
+
 **Project:** Interoperable packs and Semantic PRs
 
 **Goal:** Any Otto workspace can pin, select and share interoperable packs from any Git source, run their declared tools and checks deterministically and offline, and carry perspective-driven Semantic PRs that rebase themselves as the workspace, its templates and its sibling packs change.

@@ -1,5 +1,10 @@
 # Session history and recovery
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-session-history-and-recovery; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Session history and recovery
 
 **Goal:** Find a task’s parent and child sessions and recover its unfinished work on a replacement machine.

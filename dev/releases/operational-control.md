@@ -1,5 +1,10 @@
 # Keep work moving across hosts
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-operational-control; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md)
+<!-- block:delivery-links:end -->
+
 **Release:** operational-control
 
 **Status:** draft

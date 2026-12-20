@@ -1,5 +1,10 @@
 # Lane brief — Boards and hosts
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-boards-and-hosts; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) · [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) · [Organisational communication](../../../projects/organisational-communication/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** boards-and-hosts
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)

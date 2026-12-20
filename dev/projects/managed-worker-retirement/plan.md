@@ -1,5 +1,10 @@
 # Managed worker retirement
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-managed-worker-retirement; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Managed worker retirement
 
 **Goal:** Detect wasted compute, safely stop idle or expired workers and account for every resource that could still be charging.

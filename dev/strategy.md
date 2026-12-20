@@ -10,6 +10,25 @@
 
 The [release register](releases/README.md#current-lanes) maps each lane to its release. The [project directory](projects/README.md) includes work that stays outside a release. For the live queue, follow the lane brief and its board.
 
+## Release map
+
+This map follows the recorded relationships. Read the [project directory](projects/README.md#release-based-delivery) for project membership and the [handoffs](releases/README.md#current-lanes) before choosing work. A project without an Otto lane may be standing work, deferred or owned by a consumer.
+
+<!-- block:delivery-map:start -->
+<!-- Generated view: delivery-map-strategy; sources: release, lane and project records. Do not edit. -->
+| Release | Lanes |
+| --- | --- |
+| [Dispatch mechanism](releases/dispatch-mechanism.md) (active) | [Boards and hosts](releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Extend an organisation with packs](releases/extensions.md) (draft) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (draft) |
+| [Managed workers](releases/managed-workers.md) (active) | [Fleet operations](releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Keep work moving across hosts](releases/operational-control.md) (draft) | No lanes declared |
+| [Organisations from Otto](releases/organisations.md) (active) | [Multi-repo delivery](releases/organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md) (running) · [Templates](releases/organisations/briefs/templates.md) (active) |
+| [Complete workspace delivery](releases/workspace-delivery.md) (done) | [Workspace delivery](releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Run a workspace independently](releases/workspace-independence.md) (draft) | [Workspace portability](releases/workspace-independence/briefs/workspace-portability.md) (draft) |
+
+**No lane declared** · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Workspace management](projects/workspace-management/plan.md) (queued)
+<!-- block:delivery-map:end -->
+
 ## Release sequencing and gating rules
 
 **Treat a handoff as a specific result.** The orchestrator should be able to say who needs what, which part can start now, which evidence would change that answer and who decides. A merged project PR, a qualified Otto package and an installed consumer pin answer different questions. Check the revision the receiving workspace will actually use.
@@ -66,7 +85,14 @@ Take the recurring problem of an unanswered dependency. The [board protocol](../
 
 ## Keeping this page current
 
-Use the [release scoping procedure](agent/shared/workstreams/scope-release.md) to review new and carried projects. At a release opening, change of scope or handoff, update the outcome and reason here if the strategy changed. Put the exact entry evidence, parallel work, cut line and outstanding decisions in the receiving release's Timeline. Update the [release register](releases/README.md) and [project directory](projects/README.md) when ownership changes. An orchestrator should be able to explain a wait from those records without reconstructing the decision from chat. Keep daily progress in the project and board.
+Use the [release scoping procedure](agent/shared/workstreams/scope-release.md) to review new and carried projects. At a release opening, change of scope or handoff, update the outcome and reason here if the strategy changed. Put the exact entry evidence, parallel work, cut line and outstanding decisions in the receiving release's Timeline. When membership changes, edit the Relationships tables on the release and lane, then refresh the generated maps and return links with `python3 -m otto.cli --root dev views generate` from the repository root. Update the reasoning in the [release register](releases/README.md) and [project directory](projects/README.md) when a decision changes. An orchestrator should be able to explain a wait from those records without reconstructing the decision from chat. Keep daily progress in the project and board.
+
+New projects inherit the navigation block from the [plan template](projects/templates/project/plan.md). For manually authored releases and briefs, add the following pair below the title. Keep all decisions outside it.
+
+```markdown
+<!-- block:delivery-links:start -->
+<!-- block:delivery-links:end -->
+```
 
 ## Where to look next
 

@@ -1,5 +1,10 @@
 # Agent hosts and boards
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-agent-hosts-and-boards; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Agent hosts and boards
 
 **Goal:** Any Otto workspace can run its agent sessions the way astrid-dev does:

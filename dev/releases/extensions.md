@@ -1,5 +1,10 @@
 # Extend an organisation with packs
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-extensions; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Cost accounting](extensions/briefs/accounting.md) · [Pack integration](extensions/briefs/pack-integration.md)
+<!-- block:delivery-links:end -->
+
 **Release:** extensions
 
 **Status:** draft

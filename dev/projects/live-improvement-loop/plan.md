@@ -1,5 +1,10 @@
 # Live improvement loop
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-live-improvement-loop; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Template:** loop
 
 **Project:** Live improvement loop

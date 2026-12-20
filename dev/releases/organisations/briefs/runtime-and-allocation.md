@@ -1,12 +1,17 @@
 # Lane brief — Runtime and allocation
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-runtime-and-allocation; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** runtime-and-allocation
 
 **Release:** [organisations](../../organisations.md)
 
 **Status:** running
 
-**State:** running — launched 19 December 2026 on the owner's authorization below. `MA-C`, `MA-2` and `MA-3` start at once, in parallel. [`WR-2`](#projects-and-order) and `WR-3` start when [PR #583](https://github.com/banodoco/otto/pull/583) merges. `MA-5` waits for the fleet-operations [RT-3 slice, #581](https://github.com/banodoco/otto/pull/581); `WR-1` and `WR-4` wait for the live-improvement-loop landings [C11-1, #585](https://github.com/banodoco/otto/pull/585) and [C9-2, #578](https://github.com/banodoco/otto/pull/578). No package is published, no consumer pin moves and no host is created by this launch.
+**State:** running under the owner's 19 December 2026 launch below. Check the [project queues](#projects-and-order) and board before assigning work. The initial landings are recorded in the [release timeline](../../organisations.md#timeline). No package is published, no consumer pin moves and no host is created by this launch.
 
 **Go:** the owner's authorization of 19 December 2026 (`@peteromallet`: create the lane for `model-allocation-and-transfer` and `workspace-runtime-and-coordination`, and start cooking). It covers both projects, the owner decisions recorded in each project's `inputs.md`, and their reserved review rounds. Merging accepted cards to `main` is delegated to the Lead on green CI and recorded proof.
 
@@ -32,16 +37,15 @@ Two projects deliver this. **[Model allocation and cross-workspace transfer](../
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [tasks](../../../projects/model-allocation-and-transfer/tasks.md) | **At launch, in parallel:** `MA-C` (the versioned frozen admission/outcome contract), `MA-2` (wheel-packaged neutral sidecar plus the `allocation-valid` check) and `MA-3` (retire the prose rubric in `guidance/settings.md` plus the `@video_qa` conformance fixture). `MA-5` waits for the fleet-operations [RT-3 slice, #581](https://github.com/banodoco/otto/pull/581) to land `otto/runtime/launch.py`. `MA-4`, `RS1`, `MA-6`, `MA-7a`, `MA-7b` and `R` follow their pack's DAG. | `runtime-and-allocation/<card>` from main |
-| [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md) · [tasks](../../../projects/workspace-runtime-and-coordination/tasks.md) | **Once [PR #583](https://github.com/banodoco/otto/pull/583) merges:** `WR-2` (durable CAS Git coordination ref for claims, spent receipts and 60-minute Lead custody leases) and `WR-3` (canonical review-record accounting across all active projects — its `scripts/check_review_limits.py` guard is disjoint from the repository/runtime declaration, so it carries no dependency on `RS1` and starts at once, in parallel with `WR-1` and `WR-2`). `WR-1` waits for the live-improvement-loop [C11-1, #585](https://github.com/banodoco/otto/pull/585); `WR-4` waits for [C9-2, #578](https://github.com/banodoco/otto/pull/578). `RS1` and `R` follow the pack's critical path. | `runtime-and-allocation/<card>` from main |
+| [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [tasks](../../../projects/model-allocation-and-transfer/tasks.md) | The [merged rows](../../../projects/model-allocation-and-transfer/tasks.md) include MA-C and MA-2 through MA-5. Check RS1 before MA-6, MA-7a or MA-7b. Each consumer owns its adoption. | `runtime-and-allocation/<card>` from main |
+| [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md) · [tasks](../../../projects/workspace-runtime-and-coordination/tasks.md) | [PR #583](https://github.com/banodoco/otto/pull/583) landed the plan. WR-1 supplies the runtime contract. Its RS1 review gates both WR-2 and WR-4. WR-3 and WR-5 can proceed independently on their own assignments. R requires all nine cards. | `runtime-and-allocation/<card>` from main |
 
 **Branch policy:** `direct-to-main` — each card opens its own PR to `main` from an isolated `runtime-and-allocation/<card>` branch, cut from current `main`. A card writes no other branch. Integration takes each accepted, reviewed card from its PR.
 
 **Sequence guards.** Card scope narrows, never widens, the owning project pack:
 
-- **`MA-5` waits for fleet-operations `RT-3` ([#581](https://github.com/banodoco/otto/pull/581)).** Both change the attempt lifecycle on `otto/runtime/launch.py`; `MA-5`'s structured outcome capture and replay refusal must build on the landed drain/fence rather than race it. Hold the `MA-5` `GO` until `#581` is merged.
-- **Expect a clean rebase on `otto/templates.py`.** `MA-2` packages the neutral sidecar through `otto/templates.py`; the templates lane's [TM R1.4 follow-on, #580](https://github.com/banodoco/otto/pull/580), also changes `otto/cli.py` and `otto/templates.py`. Reserve the exact functions on the board and rebase `MA-2` on current `main` once `#580` lands.
-- **`WR-1` and `WR-4` wait for the live-improvement-loop de-dup landings.** `WR-1`'s `repos`/`[[repos]]` declaration must build on [C11-1, #585](https://github.com/banodoco/otto/pull/585) (the workspace repository registry in `otto/repos.py`) rather than declaring a second registry; `WR-4` consumes `otto schedules` from [C9-2, #578](https://github.com/banodoco/otto/pull/578) rather than re-deriving it. Let both merge first, then cut `WR-1` and `WR-4` from the new `main`. That is the zero-duplicate-work boundary: this lane consumes those landings and adds none of their scope.
+- **Verify the integration base.** Check [RT-3](https://github.com/banodoco/otto/pull/581) alongside the [MA-5 receipts](../../../projects/model-allocation-and-transfer/tasks.md) before relying on worker drain and replay handling together. A merge to a project branch alone does not establish that result. Check ownership before further changes to shared launcher or template paths.
+- **Reuse the shared readers.** WR-1 builds on the [repository registry](https://github.com/banodoco/otto/pull/585). WR-4 consumes [the schedule reader](https://github.com/banodoco/otto/pull/578) after RS1. Verify both on the receiving revision.
 
 Keep unrelated concerns out of this lane. Pricing, billing dashboards and credential-bearing endpoints stay out of the YAML; multi-machine shared cooldown storage stays deferred until centralized dispatch proves insufficient. Weighted CI shards stay in [change-aware validation](../../../projects/change-aware-validation/plan.md); auto-merge stays in [transitions-and-dispatch](../../dispatch-mechanism/briefs/transitions-and-dispatch.md).
 

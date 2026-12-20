@@ -1,5 +1,10 @@
 # Declared workspace shapes
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-declared-workspace-shapes; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Declared workspace shapes
 
 **Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.

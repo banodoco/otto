@@ -1,10 +1,15 @@
 # Release — Organisations from Otto
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-organisations; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md)
+<!-- block:delivery-links:end -->
+
 **Release:** organisations
 
 **Status:** active
 
-**State:** Templates and [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) are active. Multi-repo delivery is closed. Under the [Templates launch](organisations/briefs/templates.md#launch), `templates-orchestrator` closes the `R1` corrections (`TM R1.1`–`TM R1.9`, `SW R1.1`–`SW R1.8`) in [the fixed order](organisations/briefs/templates.md#r1-corrections) before T1 qualification. Prepare SW-7 independently and TM-2 after Shapes R. Template integration waits for D1 and the applicable [joins](#joins-with-the-dispatch-mechanism).
+**State:** Templates and [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) are active. Multi-repo delivery is closed. Under the [Templates launch](organisations/briefs/templates.md#launch), `templates-orchestrator` closes the `R1` corrections (`TM R1.1`–`TM R1.9`, `SW R1.1`–`SW R1.8`) in [the fixed order](organisations/briefs/templates.md#r1-corrections) before T1 qualification. [SW-7](../projects/software-development-template/tasks.md) and [TM-2](../projects/organisation-templates/tasks.md) have merged. Retain the [Dispatch joins](#joins-with-the-dispatch-mechanism) for qualification.
 
 **Owner:** POM
 
@@ -59,7 +64,7 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 
 ## Timeline
 
-**Work already in parallel.** Templates owns the R1 corrections, isolated preparation and candidate rehearsals. Runtime and allocation can work on admission, outcomes and coordination without waiting for the template package. Multi-repo delivery has no remaining launch. Use its landed workflow for changes spanning repositories.
+**Work already in parallel.** Templates owns the R1 corrections and candidate rehearsals. Runtime and allocation can work on admission, outcomes and coordination without waiting for the template package. Multi-repo delivery has no remaining launch. Use its landed workflow for changes spanning repositories.
 
 **Check the receiving revision.** The runtime plan [#583](https://github.com/banodoco/otto/pull/583), repository registry [#585](https://github.com/banodoco/otto/pull/585) and schedule reader [#578](https://github.com/banodoco/otto/pull/578) have landed. Reuse those surfaces for WR-1 and WR-4. For MA-5 check the [Fleet drain and fence](https://github.com/banodoco/otto/pull/581) on the integration base alongside the [outcome](https://github.com/banodoco/otto/pull/622) and [replay](https://github.com/banodoco/otto/pull/629) changes. A merge to a project branch alone cannot prove the combined path.
 

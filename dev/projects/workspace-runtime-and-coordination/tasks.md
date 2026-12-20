@@ -6,7 +6,7 @@ The [plan](plan.md) sets the scope and the branch policy `direct-to-main` (one `
 
 **Task ids:** WR-1 to WR-9, RS1 and R.
 
-**Critical path:** WR-1 → RS1 → WR-2 → R. WR-3 is independent of RS1 and runs at once, beside WR-1 and WR-2; WR-4 runs beside WR-2 after RS1. Neither WR-3 nor WR-4 holds R; R also waits on the extension cards WR-5–WR-9, so R cannot be released until all nine cards are closed.
+**Critical path:** WR-1 → RS1 → WR-2 → R. WR-3 is independent of RS1 and runs at once, beside WR-1 and WR-2; WR-4 runs beside WR-2 after RS1. WR-5 can start independently. As specified in the R row and its amendment, final review waits for all nine cards, including WR-3 and WR-4.
 
 **Test inventory:** Otto's check registry and `otto check`; `tests/test_config.py`, `tests/test_runtime_config.py`, `tests/test_brief_schedules.py`, `tests/test_review_limits.py`, `tests/test_boards.py`, `tests/test_issue_handoff.py`; the new focused tests named per card; the fleet controller's own schedule, sweep and preflight tests.
 

@@ -1,5 +1,10 @@
 # Pack integration
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-pack-integration; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Extend an organisation with packs](../../extensions.md) (draft) · [Interoperable packs and Semantic PRs](../../../projects/interoperable-packs/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** pack-integration
 
 **Release:** [extensions](../../extensions.md)
@@ -22,9 +27,9 @@ Use the [pack plan](../../../projects/interoperable-packs/plan.md) and its [task
 
 ## Projects and order
 
-1. At PK-1, challenge the contract with both the default Desloppify example and the Accountant's scheduled duties. Keep trusted host binding separate from pack selection. Stop for RS1 before building the readers.
+1. Start with the PK-0 glossary. At PK-1, challenge the contract with both the default Desloppify example and the Accountant's scheduled duties. Keep trusted host binding separate from pack selection. Stop for RS1 before building the readers.
 2. Follow the project graph through composition, trusted execution, adaptation and removal. Coordinate edits to the loader and CLI with Templates and the [accounting lane](accounting.md). Agree who lands the shared entry point before either branch changes it.
-3. PK-17 can run after PK-13 and RT1 using synthetic receipts. It does not need CA-9, cloud access or a paid timer. Keep PK-16's two-pack overlap proof. Final review requires both.
+3. PK-17 can run after PK-13 and RT1 using synthetic receipts. It does not need CA-9, cloud access or a paid timer. For the other proof, PK-15 in Otto Dev precedes PK-16 in Astrid Dev. Exercise two overlapping packs and reverse the change. Final review requires both.
 
 ## Handoff
 

@@ -1,5 +1,10 @@
 # Workspace environments
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-workspace-environments; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Run a workspace independently](../../releases/workspace-independence.md) (draft) → [Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft)
+<!-- block:delivery-links:end -->
+
 **Project:** Workspace environments
 
 **Goal:** A fresh or returning agent can verify and, when authorised, prepare the environment for a specific assignment without inheriting another workspace's tools or changing anyone's work.

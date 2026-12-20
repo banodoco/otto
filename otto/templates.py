@@ -1166,6 +1166,9 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
+    from .delivery_navigation import LINKS, block, enabled, marked
+    if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
+        lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)
     files["tasks.md"] = _seed_referenced_tasks(files["tasks.md"], manifest, files, shape)
     if ("kinds", "project") in workspace.source_map.locations and "pack_templates" not in workspace.paths:
@@ -1605,6 +1608,17 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
         # pipeline instead of an empty skeleton.
         for source, target in entry.copies:
             files[target] = (PACKAGE_ROOT / source).read_bytes()
+        if selection.name == "software":
+            from .delivery_navigation import MAP, PROJECTS, block
+            # These are fresh workspace seeds from the existing delivery/* inventory.
+            # Older software@1 inventories remain readable during upgrade preview.
+            delivery = PACKAGE_ROOT / "templates/delivery"
+            files["strategy.md"] = (delivery / "strategy.md").read_bytes()
+            files["releases/README.md"] = (delivery / "navigation.md").read_bytes()
+            files["README.md"] += b"\nSee the [strategy and releases](strategy.md) for the delivery plan.\n"
+            for target, name, heading in (("projects/README.md", PROJECTS, "Project allocation"),
+                                          ("releases/README.md", MAP, "Release map")):
+                files[target] += (f"\n## {heading}\n\n[Strategy](../strategy.md)\n\n" + block(name)).encode()
         for fragment in entry.declarations:
             files["otto.toml"] += b"\n" + (PACKAGE_ROOT / fragment).read_bytes()
         files["otto.toml"] += (

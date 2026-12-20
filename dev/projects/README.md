@@ -4,14 +4,51 @@ Read the [strategy](../strategy.md) for direction and the [release order](../rel
 
 ## Release-based delivery
 
-**Placement review, 20 December 2026.** Follow the [release register](../releases/README.md#current-lanes) for the next handoff. The tables here answer where work belongs. A running lane can contain queued projects. A closed brief can have landed its work before a plan's status catches up. The project task table and landing evidence settle individual rows.
+The directory uses the project status and every declared release and lane, including past work. A running lane can contain queued projects. Follow the [release register](../releases/README.md#current-lanes) for the next handoff and the task table for individual rows.
+
+<!-- block:delivery-projects:start -->
+<!-- Generated view: delivery-projects-index; sources: release, lane and project records. Do not edit. -->
+| Project | Release → lane |
+| --- | --- |
+| [Agent hosts and boards](agent-hosts-and-boards/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
+| [Adopt the workspace delivery release in astrid-dev](astrid-dev-adoption/plan.md) (queued) | No lane declared |
+| [AWS worker environment](aws-worker-environment/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Fast, change-aware workspace checks](change-aware-validation/plan.md) (queued) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Complete the inherited workspace foundation](complete-workspace-foundation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Shared contribution automation](contribution-automation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Unified Cost Accounting and Reconciliation](cost-accounting/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (draft) → [Cost accounting](../releases/extensions/briefs/accounting.md) (draft) |
+| [Declarative workspace modelling](declarative-workspace-modelling/plan.md) (cancelled) | No lane declared |
+| [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
+| [Astrid Dev implementation and fleet qualification](fleet-qualification/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
+| [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
+| [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (draft) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (draft) |
+| [Live improvement loop](live-improvement-loop/plan.md) (active) | No lane declared |
+| [Managed worker retirement](managed-worker-retirement/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Milestones and unified calendar](milestones-calendar/plan.md) (cancelled) | No lane declared |
+| [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+| [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
+| [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Organisational communication](organisational-communication/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
+| [Reusable release and lane delivery](release-lane-delivery/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Shared GitHub reads](shared-github-reads/plan.md) (active) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
+| [Workspace management](workspace-management/plan.md) (queued) | No lane declared |
+| [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+<!-- block:delivery-projects:end -->
+
+## Handoff notes
 
 ### Dispatch mechanism
 
-| Lane | Projects and handoff |
-| --- | --- |
-| [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) | [Declared transitions](declared-transitions/plan.md) and [Task dispatch and flow](task-dispatch-and-flow/plan.md) share the state reader. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. |
-| [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) supplies the host and message interfaces. [Declared workspace shapes](declared-workspace-shapes/plan.md) and [Organisational communication](organisational-communication/plan.md) run alongside one another after their own prerequisites. The communication reader feeds the proposed agenda. |
+Use the shared state reader for transitions and dispatch. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. Shapes and communication can progress independently once each has its prerequisites. The communication reader supplies evidence for the proposed actor agenda.
 
 ### Consumer adoption
 
@@ -19,31 +56,21 @@ Read the [strategy](../strategy.md) for direction and the [release order](../rel
 
 ### Organisations from Otto
 
-| Lane | Projects and handoff |
-| --- | --- |
-| [Templates](../releases/organisations/briefs/templates.md) | [Organisation templates](organisation-templates/plan.md) and the [Software development template](software-development-template/plan.md) qualify T1. [Structured sense-checks](structured-sense-checks/plan.md) is queued third, after corrections and T1, with its own owner decisions and two-workspace proof. |
-| [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) | [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) and [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) share a running lane since 19 December. Use the [integration sequence](../releases/organisations.md#timeline) for worker outcomes, repository bindings and schedule evidence. |
-| [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) | [Multi-repo delivery](multi-repo-delivery/plan.md) closed its lane after MR-1 through MR-6 landed. Future releases use that result. |
+Structured sense-checks stays third after the template corrections and T1, with its own owner decisions and two-workspace proof. Follow the [integration sequence](../releases/organisations.md#timeline) for worker outcomes, repository bindings and schedule evidence. Multi-repo delivery landed MR-1 through MR-6, so consumers can use the result.
 
 ### Managed workers
 
-The [Fleet Operations lane](../releases/managed-workers/briefs/fleet-operations.md) owns the seven projects below. Its [qualification milestones](../releases/managed-workers.md#what-counts-as-working) distinguish the local pilot, reusable candidate and cloud proof.
-
-- [Worker startup](managed-worker-startup/plan.md) and [Shared GitHub reads](shared-github-reads/plan.md) prepare and coordinate attempts.
-- [Session log backup](session-log-backup/plan.md) and [Session history and recovery](session-history-and-recovery/plan.md) preserve parent and child evidence across host loss.
-- [Worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [Fleet qualification](fleet-qualification/plan.md) prove shutdown, recovery and the combined workflow.
+The [qualification milestones](../releases/managed-workers.md#what-counts-as-working) distinguish the local pilot, reusable candidate and cloud proof. Test startup and shared reads together. Preserve session evidence through host loss and verify shutdown independently of cost reporting.
 
 ### Workspace delivery
 
-[Workspace delivery](../releases/workspace-delivery.md) closed at v0.4.0. The [delivery lane](../releases/workspace-delivery/briefs/workspace-delivery.md) delivered the [workspace foundation](complete-workspace-foundation/plan.md), [release and lane delivery](release-lane-delivery/plan.md) and [contribution automation](contribution-automation/plan.md). [Change-aware validation](change-aware-validation/plan.md) retains CI-5S and CI-5T in its [backlog](change-aware-validation/tasks.md). SW-7 and SW-8 carry the template transfer.
+[Workspace delivery](../releases/workspace-delivery.md) closed at v0.4.0. Validation retains CI-5S and CI-5T in its [backlog](change-aware-validation/tasks.md). SW-7 and SW-8 carry the template transfer.
 
 ## Queued follow-up
 
-| Draft destination | Proposed projects and limits |
-| --- | --- |
-| [Operational control](../releases/operational-control.md) | [Actor agenda #630](https://github.com/banodoco/otto/pull/630), [Momentum and stall visibility #634](https://github.com/banodoco/otto/pull/634) and [Otto Controller #636](https://github.com/banodoco/otto/pull/636) are proposed records. Confirm landing and allocation before adding lane membership. |
-| [Extensions](../releases/extensions.md) | [Interoperable packs](interoperable-packs/plan.md) owns reversible selection and the Accountant example. [Cost accounting](cost-accounting/plan.md) owns dispatch attribution and provider reconciliation. Local accounting can start independently on its own decisions. Joint adoption needs both. |
-| [Workspace independence](../releases/workspace-independence.md) | [Workspace environments](workspace-environments/plan.md) tests whether the assignment can run on a fresh machine. [Independent organisation templates](independent-organisation-templates/plan.md) tests whether a team can leave the donor workflow after SW-10. |
+- [Operational control](../releases/operational-control.md) is awaiting [Actor agenda #630](https://github.com/banodoco/otto/pull/630), [Momentum and stall visibility #634](https://github.com/banodoco/otto/pull/634) and [Otto Controller #636](https://github.com/banodoco/otto/pull/636). Confirm landing and allocation before adding lane membership.
+- [Extensions](../releases/extensions.md) can prove pack composition and provider reconciliation independently. Joint adoption needs both.
+- [Workspace independence](../releases/workspace-independence.md) uses SW-10 to distinguish machine readiness from dependence on the donor workflow.
 
 ## Continuing and deferred work
 
@@ -55,4 +82,4 @@ The [Fleet Operations lane](../releases/managed-workers/briefs/fleet-operations.
 
 Create one directory per project with a stable lowercase kebab-case name before linking a gap to it. Copy the [plan](templates/project/plan.md), [inputs](templates/project/inputs.md) and [tasks](templates/project/tasks.md) templates there. Keep drafts and evidence alongside them and link to them from the relevant record.
 
-Set the plan's Status field to `active` for active work. Under `## Owner decisions` in `inputs.md`, use one top-level `- [ ]` item per open decision. Record the choice, date and evidence on that item and mark it `- [x]` when resolved. Refresh the workspace's now view after updating project records.
+Set the plan's Status field to `active` for active work. Under `## Owner decisions` in `inputs.md`, use one top-level `- [ ]` item per open decision. Record the choice, date and evidence on that item and mark it `- [x]` when resolved. Use `python3 -m otto.cli --root dev views generate` from the repository root after changing records. The project template includes the return links block. Keep decisions outside it.

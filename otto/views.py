@@ -675,7 +675,13 @@ _FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
 
 def _blank_fences(text: str) -> str:
     """Blank fenced code (``` or ~~~) with spaces, keeping every offset and newline."""
-    return _FENCE.sub(lambda hit: re.sub(r"[^\n]", " ", hit.group(0)), text)
+    if "```" not in text and "~~~" not in text:
+        return text
+    # Use the record reader's fence rules, including a longer closing fence
+    # and examples left open through EOF. Keep _FENCE for legacy importers.
+    from .records import _live_lines
+    return "".join(line if live else re.sub(r"[^\r\n]", " ", line)
+                   for line, live in zip(text.splitlines(keepends=True), _live_lines(text)))
 
 
 def _block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int, int, int]]:
@@ -1344,7 +1350,9 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None)
     from .templates import vision_summary_view
-    builtins = _builtin_views(workspace) + indexes + vision_summary_view(workspace)
+    from .delivery_navigation import delivery_views
+    builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
+                + delivery_views(workspace))
     if registration is None:
         return bind(builtins), index_errors
     declaration = ("views", "register")

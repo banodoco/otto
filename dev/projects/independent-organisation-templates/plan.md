@@ -1,5 +1,10 @@
 # Independent organisation templates
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-independent-organisation-templates; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Run a workspace independently](../../releases/workspace-independence.md) (draft) → [Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft)
+<!-- block:delivery-links:end -->
+
 **Project:** Independent organisation templates
 
 **Goal:** A team can author a workflow from scratch or take independent ownership of a selected template and run it without the original template or its repository.

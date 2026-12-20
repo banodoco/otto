@@ -1,5 +1,10 @@
 # Release — Dispatch mechanism
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-dispatch-mechanism; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md)
+<!-- block:delivery-links:end -->
+
 **Release:** dispatch-mechanism
 
 **Status:** active

@@ -1,5 +1,10 @@
 # Guided organisation design
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-guided-organisation-design; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Guided organisation design
 
 **Goal:** Help a person discover and establish the smallest useful agentic organisation from examples of their real work, then make it usable for their first authorized production or project.

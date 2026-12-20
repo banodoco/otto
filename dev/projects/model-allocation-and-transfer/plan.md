@@ -1,5 +1,10 @@
 # Model allocation and cross-workspace transfer
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-model-allocation-and-transfer; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
+<!-- block:delivery-links:end -->
+
 **Project:** Model allocation and cross-workspace transfer
 
 **Goal:** Replace the static prose model rubric with one declarative, extendable model & task-type inventory (`model-routing.yaml` + optional `model-allocation.yaml`) that feeds both programmatic dispatchers and semantic agent guidance, supports hard pins, soft billing-rail/credit preferences, and project-scoped overrides, always fails closed, and transfers cleanly across workspaces.
@@ -10,7 +15,7 @@
 
 **Estimate:** ~4–6 days across `MA-C`, `MA-2`–`MA-7b`, `RS1`, and `R` (`MA-1` + `MA-1b` execution-contract hardening and project overrides implemented on [PR #568](https://github.com/banodoco/otto/pull/568)).
 
-**Waiting on:** Merge of [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`) and owner start authorization in [inputs.md](inputs.md#owner-decisions). Outside the [current release order](../../releases/README.md#release-order).
+**Waiting on:** The [lane launch](../../releases/organisations/briefs/runtime-and-allocation.md) and [PR #568](https://github.com/banodoco/otto/pull/568) are recorded. Follow the [task table](tasks.md) for RS1 and downstream holds, and [inputs](inputs.md#owner-decisions) for decisions.
 
 ## Outcome and scope
 

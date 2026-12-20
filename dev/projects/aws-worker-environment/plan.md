@@ -1,5 +1,10 @@
 # AWS worker environment
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-aws-worker-environment; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** AWS worker environment
 
 **Goal:** Provision an isolated AWS CPU worker pool from a clean account configuration, verify it and remove the resources it owns.
