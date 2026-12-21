@@ -226,6 +226,9 @@ DEFAULT_COMMANDS: dict[str, str] = {
         "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
         '--body "…"'
     ),
+    "outstanding": (
+        "otto board outstanding {ref} --to <role> --run <run-id>"
+    ),
     "rollup": "otto progress --group-by lane",
     "digest": "otto lead-digest",
     "schedule_add": (
@@ -1389,6 +1392,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         f"  - Post to the board: `{cmds['board_post'].format(ref=board or '<ref>', from_role=role)}`",
         f"  - Organisation rollup: `{cmds['rollup']}`",
         f"  - The Lead's check-in: `{cmds['digest']}`",
+        f"  - Your outstanding mail (read-only): "
+        f"`{cmds['outstanding'].format(ref=board or '<ref>')}`",
     ])
     return "\n".join(lines).rstrip("\n") + "\n"
 
