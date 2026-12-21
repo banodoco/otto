@@ -8,12 +8,15 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from otto.config import load_workspace
-from otto.declarations import (RecordHandle, RuleEntry, StateRead, discover,
-                               validate_declarations)
+from otto.declarations import (ConfirmedResult, RecordHandle, RuleEntry, StateRead,
+                               discover, validate_declarations)
 from otto.delivery import RESOURCES
-from otto.delivery_guards import CURRENT, _graph, _project_done
+from otto.delivery_guards import CURRENT, MergedProof, SoftwareBinding, _graph, _project_done
+from otto.dispatch_capacity import PromotionTarget
+from otto.dispatch_decisions import RunObservation
 from otto.dispatch_review import ReviewReport, ReviewRequest
 from otto.dispatch_state import task_ready_predicate
 from otto.dispatch_views import readiness_view
@@ -35,6 +38,14 @@ CUSTODY = ("task-claim", "task-accept", "task-release")
 TABLE = "| Relation | Target | Role |\n| --- | --- | --- |\n"
 REASON = "No intermediate stop applies under the accepted plan"
 HEAD = "a" * 40
+
+REPO = "fixture/one"
+ORIGIN = "https://example.test/fixture/one.git"
+BASE, TIP, TREE = "b" * 40, "e" * 40, "f" * 40
+BRANCH = "task/alpha/A-1"
+TARGET = "project/alpha"
+CHECKS = ("test_old", "test_new")
+WORKFLOW = "focused"
 
 
 def _toml_value(value):
@@ -559,6 +570,10 @@ def software_policy(invocation, session):
     return {"required_review": fx.required_review, "open_progress": "[ ]",
             "review_reason": __REASON__, "head": fx.head, "request": fx.request,
             "report": fx.report}
+
+
+def software_proofs(invocation, session):
+    return _fx(invocation.workspace).packaged_proofs(invocation, session)
 '''.replace("__REASON__", repr(REASON))
 
 
@@ -616,6 +631,39 @@ class PackagedWorkspace(Fixture):
                 (RESOURCES.parent / "dispatch" / path.name).read_bytes())
         self.refresh()
 
+    def author_pack(self):
+        self.pack.mkdir(parents=True, exist_ok=True)
+        (self.pack / "plan.md").write_text(
+            "# Alpha\n\n**Status:** active\n**Review:** no-review\n"
+            f"**Reason:** {REASON}\n", encoding="utf-8")
+        (self.pack / "inputs.md").write_text(
+            "# Inputs\n\n**Scope decision:** lib\n", encoding="utf-8")
+        (self.pack / "tasks.md").write_text(
+            "# Tasks — Alpha\n\n"
+            "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| A-1 Build | N | — | lib | test build | [ ] |\n", encoding="utf-8")
+        self.refresh()
+
+    def packaged_proofs(self, invocation, session):
+        target = PromotionTarget(REPO, TARGET, BASE, HEAD)
+        binding = SoftwareBinding(self.root, ORIGIN, BRANCH, target, "local", WORKFLOW, CHECKS)
+        integrated = RunObservation(REPO, "integrated-8", 2, WORKFLOW, HEAD, True, "success", ())
+        self.runs[(REPO, integrated.run, integrated.attempt)] = integrated
+        receipt = MergedProof(
+            "close-1", TASK, "reserve-a1", "c7", "local",
+            ConfirmedResult(target.operation_id("merge-a1"), target.payload_digest("merge-a1"),
+                            target.target_identity, target.result_values("confirmed"), "ref-readback"),
+            integrated, "manager", ())
+
+        def read_receipt(closure, repository):
+            return receipt
+
+        def read_results(venue, run):
+            return run, [(test, "pass") for test in CHECKS]
+
+        return (binding,), read_receipt, read_results
+
     def refresh(self):
         self.workspace = load_workspace(self.root)
 
@@ -653,3 +701,46 @@ class PackagedCompositionTests(unittest.TestCase):
         refused = self.run_command("project-ready", "alpha")
         self.assertFalse(refused.ok, refused.render())
         self.assertIn("field-missing", {g.code for g in refused.findings}, refused.render())
+
+
+def _read_git(root, *args):
+    if args == ("remote", "get-url", "origin"):
+        return ORIGIN.encode()
+    if args == ("check-ref-format", "refs/heads/" + TARGET):
+        return b""
+    if args == ("rev-parse", "--verify", "refs/heads/" + TARGET + "^{commit}"):
+        return TIP.encode()
+    if args[:2] == ("merge-base", "--is-ancestor"):
+        if tuple(args[2:]) in {(BASE, HEAD), (HEAD, HEAD), (HEAD, TIP)}:
+            return b""
+        raise ValueError("unrelated commits")
+    if args[:2] == ("rev-parse", "--verify") and args[2].endswith("^{tree}"):
+        return TREE.encode()
+    raise AssertionError(args)
+
+
+class PackagedTaskCloseJoinTests(unittest.TestCase):
+    """SW R1.1 item (d) D4: the packaged factory joins the TD landing proof.
+
+    The packaged ``task-close`` declaration resolves ``software.lifecycle``,
+    which composes ``software_close_state`` over the workspace's
+    ``software_proofs`` export. This drives the whole join through ``invoke``
+    on the packaged rig -- declarations, reader, proof export and effect --
+    rather than calling ``software_close_state`` directly, so the integrated
+    selection, not the function in isolation, is what the proof exercises.
+    """
+
+    def setUp(self):
+        self.fx = PackagedWorkspace(self)
+        self.fx.select()
+
+    def test_task_close_writes_the_verified_projection(self):
+        f = self.fx
+        f.history(closed=True)
+        f.author_pack()
+        with patch("otto.delivery_guards._git", side_effect=_read_git):
+            receipt = invoke(f.workspace, "task-close", ("alpha", "A-1"))
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertFalse(receipt.findings, receipt.render())
+        row = read_task_rows(f.tasks.read_text())[0]
+        self.assertTrue(row.progress.startswith("[x] [MERGED](close-1)"), row.progress)

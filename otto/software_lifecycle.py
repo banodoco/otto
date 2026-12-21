@@ -511,6 +511,8 @@ def _authority_state(snapshot_reader, invocation):
     name no task, so this composes the authority facts without the plan and
     resolves ``allowed`` from the actors bound to the invocation's scope.
     """
+    from dataclasses import replace
+
     from .declarations import StateRead
     from .dispatch_commands import (CommandInputs, allowed_actors, command_port,
                                     role_pair)
@@ -521,7 +523,14 @@ def _authority_state(snapshot_reader, invocation):
     values = {"snapshot": snapshot, "dispatch": snapshot, "dispatch_ports": ports,
               "actor": role_pair(inputs.actor)}
     if invocation.arguments.get("task") is not None:
-        session = _session(ports, snapshot, invocation)
+        # The manifest names the row id positionally (``task-close``, ``task-new``,
+        # ``review-*``); TD resolves custody from the canonical TaskRef, exactly as
+        # ``software_close_state`` does, so the project is prefixed back on.
+        name = project_name(invocation.arguments)
+        row = invocation.arguments["task"]
+        task_ref = f"task:{name}/{row}" if name else row
+        session = _session(ports, snapshot, replace(
+            invocation, arguments={**invocation.arguments, "task": task_ref}))
         values["session"] = session
         values["allowed"] = tuple(role_pair(actor) for actor in allowed_actors(session))
     else:
