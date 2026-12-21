@@ -1,5 +1,10 @@
 # Otto Controller
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-otto-controller; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Otto Controller
 
 **Goal:**
