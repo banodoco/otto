@@ -25,6 +25,16 @@ Decide this first. An entry routed to the wrong side of this table will be re-ro
 - Procedure, guidance and agent-behaviour fixes target the **`astrid-dev` `main`** tree. A guidance change is not a product fix, and squashing it into a release branch is what makes the release unreviewable.
 - Bootstrap and environment changes target the repository that owns the script — usually the same tree the operator ran, which is exactly why they get mis-filed under the release that ran it.
 - A records-only pass (a ledger, referrals, board actions) keeps the product tree untouched. When a request carries both records and code, split it, because the two are reviewed by different owners at different speeds.
+- Cross-release findings target the **single front door** (`banodoco/astrid-dev#5476`), never a release or lane board and never a plan's `inputs.md`; see the next section.
+
+## Cross-release findings go to one front door
+
+A friction that spans more than one release or lane, or that no single release owns, has no honest owner among the release boards. Its one home is the Astrid Initiative Lead's single front door, [`banodoco/astrid-dev#5476`](https://github.com/banodoco/astrid-dev/issues/5476).
+
+- File it **exclusively** there. Spraying the same finding across several release or lane boards does not route it; it inflates the ledger with the duplicate entries this matrix exists to prevent.
+- Never write a contributor proposal into a `plans/*/inputs.md`. A plan's inputs file is its owner's record, not an inbox; a plan that takes the proposal on writes its own copy, and the front door remains the entry's home.
+- The entry keeps its id, severity and evidence. Every other mention is an alias that points at the front door, never a second home.
+- A finding that genuinely belongs to one release stays in that release's bucket above; only the cross-release ones land on the front door.
 
 ## Quarantined lanes
 

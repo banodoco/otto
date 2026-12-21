@@ -41,6 +41,8 @@ Give each session the plan/task links, exact proof, branches, limits and its man
 
 Before relying on this in production, test one non-sensitive message and acknowledgment **in both directions**, including two sessions using the same account and a restart/replay. Verify permissions, polling, duplicate handling and how the waiting recipient resumes.
 
+Launch and bind every new role under the [new-role launch and first-wake verification](start-session.md#new-role-launch-and-first-wake-verification) checklist: both wake paths and the reachability directory wired as host/machine setup, then one live `REQUEST`/`ANSWER` exchange before routine cadence.
+
 ## Message format
 
 Otto's `otto.boards` module owns the canonical header and type tables; `parse_message` and `format_message` use the same format. For example:

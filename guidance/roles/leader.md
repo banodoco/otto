@@ -25,6 +25,8 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
 
+Launch and verify every session you start — and every replacement — against the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and hold the session out of routine cadence until its two-way handshake proof is in hand.
+
 ## Authority
 
 Follow the [operating contract](../operating-contract.md) and existing owner permissions throughout.

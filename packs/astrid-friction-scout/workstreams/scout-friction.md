@@ -37,6 +37,8 @@ Run the six steps in order. Steps 1 and 2 repeat while the run is live; steps 3 
 
 3. **Route each entry to exactly one home.** Assign one primary home per entry. The buckets below run from cheapest to most consequential, and an entry belongs to the first bucket that can honestly own it.
 
+   - **Cross-release entries land on the single front door.** A friction that spans more than one release or lane, or that no single release owns, is filed **exclusively** on [banodoco/astrid-dev#5476](https://github.com/banodoco/astrid-dev/issues/5476), the Astrid Initiative Lead's single front door. Do not spray it across release or lane boards, and never write a contributor proposal into a `plans/*/inputs.md`; the front door is its one home, and every other mention is an alias that points at it.
+
    - **Bucket 1a: a mergeable fix.** The friction is a defect in a repository whose release is open, the fix fits inside one owner's scope, and a focused test can prove it. Split it again. `1a-i` is a real change a release lane can merge. `1a-ii` is an operator workaround that is correct precisely because it is never merged: a pin bump, an environment export, a workflow verb, a documented paid-call approval. Record `1a-ii` with the operator step that performs it and do not turn it into a merge candidate.
    - **Bucket 1b and 1c: bootstrap and fleet.** `1b` is repository bootstrap that decides whether the run is reproducible from a clean machine; `1c` is fleet behaviour on the managed worker — timeouts, artifact upload, leases, credential minting, IAM. Both go to the repository that owns the script or the worker, never to the release that happened to surface them.
    - **Bucket 2: the friction sweep, conditionally.** Frictions that only need triage and a hosted regression go to the release's friction-sweep plan, but only while that plan accepts intake. A sweep that has closed its intake gets a referral note with a date and waits; reopening it is its owner's decision.
@@ -55,7 +57,7 @@ Run the six steps in order. Steps 1 and 2 repeat while the run is live; steps 3 
    - Split by ownership, not by convenience. A fix that spans a quarantined file is filed as a request, not patched around.
    - Escalate the hard ones with their evidence attached: the reproduction, the base commit, the measured numbers and the exact refusal. An escalated entry keeps its home and its id; it does not become a new entry.
 
-6. **Hand the run back to the workstreams that own it.** Publish the ledger and the referrals where the receiving organisation actually reads them: a contribution request in the release contribution workstream — for Astrid, [release-contribution.md](https://github.com/banodoco/astrid-dev/blob/main/agent/shared/workstreams/release-contribution.md) — and a broadcast on the release board, written with the canonical header the board uses so it is machine-readable.
+6. **Hand the run back through the single front door.** Publish the ledger and the referrals where the receiving organisation actually reads them: one broadcast on [banodoco/astrid-dev#5476](https://github.com/banodoco/astrid-dev/issues/5476), the Astrid Initiative Lead's single front door, written with the canonical header the board uses so it is machine-readable. Cross-release findings land there and nowhere else — no spray across release or lane boards, and no contributor proposal written into a `plans/*/inputs.md`.
 
    - Name the branch, the commit, the issue ids and the quarantine status in the request. A contribution that does not state what it does not touch will be read as touching everything.
    - Post nothing to a quarantined lane, and say so explicitly in the request so the receiver does not have to check.
@@ -74,4 +76,5 @@ A pass is cheap and a run is long, so prefer more passes over a perfect one. Sto
 - It never merges. Routing, filing, proving and handing over are the whole job; merging belongs to the lane that owns the code.
 - It never edits a plan's records as a side effect of filing a referral. A referral is a dated note that names its source, not a rewrite of another owner's task table.
 - It never files a second home for an entry to keep two lanes happy. One entry, one primary home, and aliases that point at it.
+- It never sprays a cross-release finding across release or lane boards, or writes a contributor proposal into a `plans/*/inputs.md`. That finding has one home, the single front door ([banodoco/astrid-dev#5476](https://github.com/banodoco/astrid-dev/issues/5476)), and every other mention is an alias pointing at it.
 - It never upgrades a design boundary into a defect to make the ledger look complete. Deciding that something is deliberate is a result.
