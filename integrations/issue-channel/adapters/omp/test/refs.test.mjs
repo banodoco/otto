@@ -10,6 +10,7 @@ import {
   parseWatchArgs,
   parseTrustArgs,
   isValidLogin,
+  loginKey,
 } from '../src/refs.mjs';
 
 test('parseIssueRef accepts owner/repo#N and canonical URLs', () => {
@@ -49,6 +50,16 @@ test('mentionPattern rejects invalid logins', () => {
   assert.ok(mentionPattern('bob') instanceof RegExp);
   assert.ok(isValidLogin('bob-1'));
   assert.ok(!isValidLogin('-bob'));
+});
+
+test('isValidLogin accepts GitHub App bot logins but keeps the slug strict', () => {
+  assert.ok(isValidLogin('dependabot[bot]'));
+  assert.ok(isValidLogin('otto-app[bot]'));
+  assert.ok(!isValidLogin('[bot]'));
+  assert.ok(!isValidLogin('-app[bot]'));
+  assert.ok(!isValidLogin('bad login[bot]'));
+  // loginKey stays exact: a bare user can never collide with the App login.
+  assert.notEqual(loginKey('dependabot[bot]'), loginKey('dependabot'));
 });
 
 test('parseWatchArgs parses modes and AND filters', () => {

@@ -9,8 +9,15 @@ const REPO = /^([\w.-]+)\/([\w.-]+)$/;
 const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/;
 const ISSUE_URL = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)(?:[/?#].*)?$/;
 
+/**
+ * A login is a GitHub handle, optionally carrying the App marker `[bot]`
+ * (e.g. `dependabot[bot]`). The slug before the marker must still match LOGIN,
+ * so `[bot]` alone is rejected; `loginKey` stays exact so a bare user cannot
+ * spoof a trusted App.
+ */
 export function isValidLogin(value) {
-  return typeof value === 'string' && LOGIN.test(value);
+  if (typeof value !== 'string') return false;
+  return LOGIN.test(value.endsWith('[bot]') ? value.slice(0, -5) : value);
 }
 
 /** Normalize a login for comparison (GitHub logins are case-insensitive). */
