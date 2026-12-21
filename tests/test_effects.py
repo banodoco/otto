@@ -830,7 +830,7 @@ class GhCliTransportTests(unittest.TestCase):
 
     def board_issue(self, number=7):
         self.seed(issues=[{"number": number, "id": 10000 + number, "title": "Board",
-                           "body": "board", "labels": [],
+                           "body": "board", "labels": [], "comments": 0,
                            "user": {"login": "fixture-poster"},
                            "html_url": f"https://github.com/{REPO}/issues/{number}",
                            "repository_url": "https://api.github.com/repos/" + REPO}])
@@ -841,6 +841,42 @@ class GhCliTransportTests(unittest.TestCase):
 
     def api_paths(self):
         return [call[4] for call in self.load()["calls"] if call[1] == "api"]
+
+    def routed_post(self, identity="routed-1", board="logical-1"):
+        # `otto transition task-release`/`task-claim` post through
+        # boards.post_message -> the logical board router, not comment_issue.
+        body = "Act\n\nmessage_id: " + identity
+        return self.effects.logical_board_comment(REPO, 7, body, "message_id: " + identity,
+                                                 run="run-1", logical_board=board)
+
+    def test_fresh_logical_board_post_inspects_and_posts_through_gh(self):
+        self.board_issue()
+        effect = self.routed_post()
+        self.assertTrue(effect.needed())
+        self.assertTrue(all("-X" not in call for call in self.load()["calls"]))
+        self.assertNotIn("/user", self.api_paths())
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.assertEqual(self.load()["comments"][0]["body"], "Act\n\nmessage_id: routed-1")
+        self.assertEqual(effect.confirmed_result()["provider_id"], "5000")
+        self.assertEqual(receipt.posted,
+                         ("https://github.com/example/scratch/issues/7#issuecomment-5000",))
+
+    def test_routed_post_replay_stays_a_no_op_on_the_gh_transport(self):
+        self.board_issue()
+        self.assertTrue(self.run_effects(self.routed_post()).ok)
+        replay = self.run_effects(self.routed_post())
+        self.assertEqual(replay.status, "no-op")
+        self.assertEqual(len(self.load()["comments"]), 1)
+
+    def test_rest_transport_refuses_a_credential_object_from_another_transport(self):
+        from otto.send import Credentials, Destination
+        destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
+                                  "fixture-poster")
+        with self.assertRaisesRegex(ValueError, "^credentials"):
+            self.effects._api("GET", "/repos/" + REPO, credentials=Credentials(destination))
+        self.assertEqual(self.load()["calls"], [])
 
     def test_preflight_probes_the_target_repository_and_never_user(self):
         self.board_issue()

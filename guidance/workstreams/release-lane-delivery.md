@@ -35,6 +35,23 @@ The release lead inventories the served and candidate identities, existing proje
 
 Divide the release with the owner. Group projects where shared surfaces, pins, capacity or dependencies need coordination. For each boundary agree what one lane must deliver before another can proceed, who proves it and what can run independently. A small release can combine Lead and orchestrator explicitly.
 
+#### Choose branch and integration strategy
+
+Size the workspace before dividing it.
+
+**Sizing question:** are consumers isolated by an immutable pin or tag, or does merging to `main` immediately affect live users or a coupled multi-repo build?
+
+The answer fixes the integration strategy, and the strategy fixes where cards branch, what lands on `main` and when a consumer may move. The runtime already names these strategies: `direct-to-main`, `project-branch` and `release-train` are read from each project's declared policy (`otto/policies.py`) and resolved per project in `otto/runtime/brief.py`, so one lane may mix them.
+
+| Strategy | Where cards branch and integrate | Worked example |
+| --- | --- | --- |
+| `direct-to-main` | Each card opens its own PR straight to `main` from an isolated per-card branch; consumers stay on their pinned SHA/tag, so throughput is highest and no branch drifts. | Otto's `runtime-and-allocation` lane: card PRs merge directly to `main`, consumers keep their pinned SHA/tag. |
+| `project-branch` → `main` + pin/tag *(default)* | Coupled multi-card slices integrate on `project/<slug>` and qualify together at `RS<n>`/`R` before landing on `main`; consumers upgrade only on a qualified release tag. | Otto's `dispatch-mechanism`, `organisations` and `architecture-consolidation` releases. |
+| `release/<n>` | Several projects qualify together on a `release/<n>` integration branch while `main` stays the live integration trunk, so no part reaches users before the release is cut and merged to `main`. | Astrid (`astrid-dev`), integrating its App, Agent and Runtime projects on `release/<n>` before cutting and merging to `main`. |
+| `release-train` | One coordinated change lands across several repositories as one atomic unit, frozen by manifest digest and owner approval (`templates/release-train/`). | Declared for a single project pack; see the release-train template. |
+
+**All four produce proper governed releases.** Merging a qualified task or project slice to `main` early is never package publication: the release master still governs the commitment, cut SHA, qualification bar, owner decision, publication receipt and every consumer-pin handoff. `main` is a landing target, never the qualification or adoption decision. Declare the chosen strategy once, in the release master; landing uses [Merge](merge.md) and the publication gate is [Release qualification and closure](release-qualification.md#procedure).
+
 Record the commitment, allocation, cut line, qualification bar, publication and adoption gates and reserved decisions in the release master. Link the owner's actual scope and start decisions from each brief. If work moves between lanes, confirm the owner's authority for the move, update both briefs and [hand over](hand-over.md) the existing assignment. Preserve holders, history and review limits.
 
 Use the following homes, resolving their concrete paths and relations from the workspace's actual configuration rather than inventing file or CLI names. The opt-in [delivery composition](../../templates/delivery/README.md) provides the default `releases/<release>.md` master, `releases/<release>/briefs/<lane>.md` brief, and existing canonical project packs (`plan.md`, `inputs.md`, `tasks.md`). Honor compatible local declarations and names; a continuing lane can retain its original path. With the default delivery pipeline, `otto pipeline show delivery release:<release>` inspects declared structure, not authority or live readiness.

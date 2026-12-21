@@ -4,7 +4,7 @@
 
 **Chunk:** C10 · **Class:** complex · **Target repository:** `banodoco/otto` · **`pr_base`:** `main` · **Branch:** `loop/c10-adherence-invariants` · **Depends on:** [C9](C9-brief-derived-schedules.md)
 
-**Admission:** `ACCEPT` — receipt `chunk_sha256` `3abd5a6e44b48be5a9ffaac6cb4259b0fce091fd61f3ef6c58b94804f69cb617` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
+**Admission:** `ACCEPT` — receipt `chunk_sha256` `90303a19f90c2c7e28317b1821f01a314134a503fa4b5f2e03c30e8c6c94adc7` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
 
 One chunk, one page, one pull request: a tick that never happened may no longer read as healthy. Every scheduled tick leaves a durable record — even the ones that refuse or skip — and a lane that keeps exiting zero while producing nothing is called out in the open. The six lines below are answered in place; the classification is mechanical, not asserted.
 
@@ -26,6 +26,17 @@ One chunk, one page, one pull request: a tick that never happened may no longer 
 | --- | --- | --- | --- | --- | --- |
 | C10-1 **Durable per-tick adherence record.** Write exactly one record per scheduled `(lane, window)` — including an early refusal and a lock skip — and read `RED` on a missing record, a gap or a duplicate; carry the resolved `model_id`, `prompt_sha256`, `prompt_bytes` and the required layer markers, failing on any mismatch. | N | C9 | `otto/adherence.py`, `otto/runtime/supervisor.py`, `tests/test_adherence.py` | `python3 -m unittest tests.test_adherence` green; a refused and a lock-skipped tick each write their record; a missing, duplicated or gapped `(lane, window)` reads `RED`; a one-byte prompt edit or a missing layer marker fails the tick. | [ ] |
 | C10-2 **Artifact-age invariant and chunk record.** Track the age of the last real artifact (commit, pull request or comment) per lane so a busy-but-unproductive `exit 0` lane reads `RED` after `N` windows, surface `otto adherence`, and record this chunk: the six rubric lines, its rows, its classification inputs and its ACCEPT receipt. | N | C10-1 | `otto/adherence.py`, `otto/cli.py`, `dev/projects/live-improvement-loop/chunks/C10-fail-loud-adherence-invariants.md` | `otto adherence` prints each lane's window, prompt digests and artifact age; an `exit 0` lane with no new artifact for `N` windows reads `RED`; this page classifies as `complex` and its `chunk_sha256` recomputes; `otto check` stays green in `dev/`. | [ ] |
+
+## Record
+
+C10 was admitted by [#566](https://github.com/banodoco/otto/pull/566) (`c3ac03b`) on 19 December 2026 as the chunk card alone, and executed afterwards as one pull request covering both rows — on this repository (`banodoco/otto`) and this lane (`live-improvement-loop`), so "one chunk, one page, one pull request" reads here as one pull request for the whole chunk rather than one per row. The rows above landed as:
+
+| Row | Pull request | Merge | What it proved |
+| --- | --- | --- | --- |
+| C10-1 | [#612](https://github.com/banodoco/otto/pull/612) | `a742663` | Every scheduled `(lane, window)` writes exactly one record — an early refusal, a deferral and a lock skip each write their own — so a missing record, a gap or a duplicate reads `RED`; the record carries the resolved `model_id`, `prompt_sha256`, `prompt_bytes` and the required layer markers, and any mismatch fails the tick rather than warning. |
+| C10-2 | [#612](https://github.com/banodoco/otto/pull/612) | `a742663` | A lane that keeps exiting zero with no new artifact for `N` windows reads `RED`, while an unreadable record reads `UNKNOWN`; `otto adherence` prints each lane's window, prompt digests and artifact age and exits `0` only on `GREEN`; the chunk record itself is this page. |
+
+Both rows landed in one pull request after admission, and neither moves a pin, tag, package or consumer. This is a record edit, so the `**Admission:**` line above is re-taken over the page's current body; reproduce the receipt with the command at the foot of this page. Admission is still not activation, integration, publication or deployment authority.
 
 ## Classification
 

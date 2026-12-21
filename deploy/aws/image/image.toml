@@ -52,6 +52,20 @@ chromium = "131.0.6778.85"
 [host]
 cap = 8
 
+# Base apt packages every profile installs before it accepts work (F8/P1).
+# ``git-lfs`` must be present so a worker hydrates the real LFS objects a task
+# references (astrid checkpoints, model archives) instead of committing a
+# pointer file. Each pin is exact; a floating pin is refused by the loader.
+[packages]
+git-lfs = "3.5.1"
+
+# The startup verification a worker runs before it accepts work (P3).
+# ``sync-omp --check`` proves the worker's OMP ``modelRoles`` mirror the routing
+# document (no drift) and writes nothing, so a drifted worker refuses work
+# instead of running on a stale mirror.
+[startup]
+model_routing = ["python3", "-m", "otto.runtime.routing", "sync-omp", "--check"]
+
 # Role bindings. The checklist asks for four separated identities: the
 # provisioning identity, the task execution role, the application task role
 # and the cleanup role. The application role may only carry the scoped actions

@@ -1,5 +1,10 @@
 # Lane brief — Workspace delivery
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-workspace-delivery; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Complete workspace delivery](../../workspace-delivery.md) (done) · [Fast, change-aware workspace checks](../../../projects/change-aware-validation/plan.md) · [Complete the inherited workspace foundation](../../../projects/complete-workspace-foundation/plan.md) · [Shared contribution automation](../../../projects/contribution-automation/plan.md) · [Reusable release and lane delivery](../../../projects/release-lane-delivery/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** workspace-delivery
 
 **Release:** [workspace-delivery](../../workspace-delivery.md)

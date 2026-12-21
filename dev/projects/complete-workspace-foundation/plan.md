@@ -1,5 +1,10 @@
 # Complete the inherited workspace foundation
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-complete-workspace-foundation; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Complete workspace delivery](../../releases/workspace-delivery.md) (done) → [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md) (done)
+<!-- block:delivery-links:end -->
+
 **Project:** Complete the inherited workspace foundation
 
 **Goal:** A workspace created or upgraded with Otto can use the common roles, workstreams, skills, session-start conventions, setup and project templates from its pinned Otto version without copying Astrid-dev or writing local Python.

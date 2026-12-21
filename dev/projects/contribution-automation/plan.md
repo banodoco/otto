@@ -1,5 +1,10 @@
 # Shared contribution automation
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-contribution-automation; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Complete workspace delivery](../../releases/workspace-delivery.md) (done) → [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md) (done)
+<!-- block:delivery-links:end -->
+
 **Project:** Shared contribution automation
 
 **Goal:** Any Otto workspace can opt into the same proven contribution automation, PR handling and agent instructions across explicitly configured repositories, without copying Astrid-dev's bots or maintaining a second policy engine.

@@ -1,5 +1,8 @@
 # Project name
 
+<!-- block:delivery-links:start -->
+<!-- block:delivery-links:end -->
+
 **Project:** Project name
 
 **Goal:** One sentence on the useful outcome.

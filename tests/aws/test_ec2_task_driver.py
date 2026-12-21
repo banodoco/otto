@@ -153,7 +153,10 @@ class AdapterCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ledger_path = Path(self.tmp.name) / "operations.json"
         self.fleet = ScriptedFleet()
-        self.transport = fleet.Ec2FleetTransport(config(), invoker=self.fleet)
+        # Transient ``Fleet busy`` retries are the transport's own concern (see
+        # test_ec2_fleet_transport); here a refusal must reach the driver at once.
+        self.transport = fleet.Ec2FleetTransport(
+            config(), invoker=self.fleet, retry=fleet.RetryPolicy(max_attempts=1))
         self.adapter = adapter.Ec2TaskDriverTransport(self.transport)
         self.driver = self.make_driver()
 

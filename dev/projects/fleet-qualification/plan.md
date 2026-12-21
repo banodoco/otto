@@ -1,5 +1,10 @@
 # Astrid Dev implementation and fleet qualification
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-fleet-qualification; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Astrid Dev implementation and fleet qualification
 
 **Goal:** Implement the managed workflow in astrid-dev, demonstrate issue-to-result on that real consumer and Otto dev, then qualify AWS.

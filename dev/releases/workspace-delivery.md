@@ -1,5 +1,10 @@
 # Release — Complete workspace delivery
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-workspace-delivery; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md)
+<!-- block:delivery-links:end -->
+
 **Release:** workspace-delivery
 
 **Status:** done

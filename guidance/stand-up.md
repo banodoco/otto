@@ -73,6 +73,8 @@ Decide only how this first task will be handed off if a separate session is need
 
 Defer groupings, new roles, bots and pipelines until the first work needs them. When the person asks how to organise their work, apply [principles](principles.md) 2 and 8. Give each concept one question to answer (for example, what we make, where it goes, when and why). Make a reference list such as a destination a record kind, not a level. Point links one way, from the work up to what it belongs to. Keep a kind or relation only if it earns its place. A grouping is useful when several projects share a larger outcome. If a pipeline is necessary, declare its relation kinds and stages explicitly under the [pipeline contract](../docs/contract.md#5-pipeline-declarations); `otto pipeline list` shows declared pipelines. A label alone declares neither a relation nor a pipeline.
 
+**Ask:** how do changes reach users? Choose how releases integrate: pin-isolated `direct-to-main` / `project-branch` → `main` + tag (Otto style), or a `release/<n>` integration branch (Astrid style) — see [Release and lane delivery](workstreams/release-lane-delivery.md#choose-branch-and-integration-strategy).
+
 ## Author guidance
 
 For new local guidance, use the [skill document contract](../docs/contract.md#skill-documents-build-and-installation) and the [glossary](glossary.md). Classify by responsibility and trigger, not packaging:

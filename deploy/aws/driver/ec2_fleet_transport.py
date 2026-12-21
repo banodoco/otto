@@ -31,10 +31,12 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +92,56 @@ AWS_BIN_CANDIDATES = (
 PAYLOAD_FILE_MODE = 0o600
 
 
+#: The fleet function's own words for a transient serialization collision: one
+#: global DynamoDB lock guards every action, so 4-5 parallel project lanes meet
+#: it by design. Nothing happened before the refusal, so it is safe to retry.
+BUSY_MESSAGE = "Fleet busy. Retry shortly"
+
+#: Reason codes that name the same transient collision, however a backend spells
+#: them; ``conditionalcheckfailed`` is DynamoDB's own word for the lost lock.
+TRANSIENT_REASON_CODES = frozenset({
+    "busy",
+    "fleet-busy",
+    "conditionalcheckfailed",
+    "conditionalcheckfailedexception",
+    "throttling",
+    "throttlingexception",
+    "toomanyrequests",
+    "requestlimitexceeded",
+})
+
+#: Lower-cased substrings that mark a refusal as transient. The fleet function
+#: appends ``Retry shortly``/``retry after`` to every recoverable refusal.
+TRANSIENT_MESSAGE_MARKERS = (
+    "fleet busy",
+    "retry shortly",
+    "retry after",
+    "conditional check failed",
+    "throttl",
+    "too many requests",
+    "rate exceeded",
+)
+
+#: Automatic retry defaults for a transient refusal (``--no-retry`` disables).
+DEFAULT_RETRY_ATTEMPTS = 5
+DEFAULT_RETRY_BASE_DELAY = 1.0
+DEFAULT_RETRY_MAX_DELAY = 30.0
+DEFAULT_RETRY_JITTER = 0.5
+
+#: The worker models this checkout knows to run through a Codex client, whose
+#: on-disk ``session.jsonl`` is Codex's rollout format and not Oh My Pi's.
+#: ``omp-job`` keys the same decision off its own fixed list, so the two agree;
+#: extend the set (comma-separated) through :data:`CODEX_MODELS_ENV_VAR` if the
+#: worker ever grows one.
+CODEX_MODELS = frozenset({"codex-modal", "codex-bedrock", "codex-astra"})
+
+#: Environment variable extending :data:`CODEX_MODELS`, never replacing it.
+CODEX_MODELS_ENV_VAR = "OTTO_AWS_CODEX_MODELS"
+
+#: The client families whose sessions are not interchangeable.
+SESSION_PROVIDERS = ("codex", "omp")
+
+
 class FleetError(Exception):
     """Base class for every launcher refusal."""
 
@@ -127,6 +179,82 @@ class FleetRefused(FleetError):
     def __init__(self, message: str, *, reason_code: str | None = None, **context: Any) -> None:
         super().__init__(message, **context)
         self.reason_code = reason_code
+
+    @property
+    def transient(self) -> bool:
+        """Whether this refusal is a recoverable collision, safe to retry.
+
+        One global DynamoDB lock serialises every fleet action, so a refusal in
+        the fleet function's ``Fleet busy`` words (or its ``busy`` code) is a
+        lost race, not a defect: the request changed nothing and may be retried.
+        """
+
+        return _is_transient(self.reason_code, self.message)
+
+
+def _infer_reason_code(message: str) -> str | None:
+    """The reason code for a bare-string refusal message, or ``None``.
+
+    The fleet function answers a lost DynamoDB lock with a plain
+    ``Fleet busy. Retry shortly`` string, not a structured code, so the driver
+    recognises its own transient refusals by their words.
+    """
+
+    text = message.lower()
+    if any(marker in text for marker in TRANSIENT_MESSAGE_MARKERS):
+        return "fleet-busy"
+    return None
+
+
+def _is_transient(reason_code: str | None, message: str) -> bool:
+    """Whether a refusal is a recoverable collision rather than a real refusal."""
+
+    if isinstance(reason_code, str) and reason_code.lower() in TRANSIENT_REASON_CODES:
+        return True
+    text = str(message or "").lower()
+    return any(marker in text for marker in TRANSIENT_MESSAGE_MARKERS)
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Bounded, jittered retry of a transient (``Fleet busy``) refusal.
+
+    One global DynamoDB lock serialises every fleet action, so 4-5 parallel
+    project lanes collide by design. ``max_attempts`` counts the first try, so
+    ``1`` disables retries (the ``--no-retry`` flag); each wait doubles up to
+    ``max_delay`` and is jittered by ``jitter`` so the lanes do not resynchronise
+    on the same instant.
+    """
+
+    max_attempts: int = DEFAULT_RETRY_ATTEMPTS
+    base_delay: float = DEFAULT_RETRY_BASE_DELAY
+    max_delay: float = DEFAULT_RETRY_MAX_DELAY
+    jitter: float = DEFAULT_RETRY_JITTER
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_attempts, bool) or not isinstance(self.max_attempts, int) \
+                or self.max_attempts < 1:
+            raise ValidationError("max_attempts must be an integer of at least 1",
+                                  field="max_attempts")
+        for name in ("base_delay", "max_delay", "jitter"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise ValidationError(f"{name} must be a non-negative number", field=name)
+        if self.max_delay < self.base_delay:
+            raise ValidationError("max_delay must be at least base_delay", field="max_delay")
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any automatic retry is configured."""
+
+        return self.max_attempts > 1
+
+    def delay(self, attempt: int, rng: Callable[[], float]) -> float:
+        """The seconds to wait before retry ``attempt`` (0-based), jittered."""
+
+        ceiling = min(self.max_delay, self.base_delay * (2 ** attempt))
+        spread = ceiling * self.jitter
+        return max(0.0, ceiling - spread + rng() * spread * 2)
 
 
 def detect_aws_bin(env: Mapping[str, str] | None = None) -> str:
@@ -303,6 +431,33 @@ def _resume_job(value: Any) -> str:
                      "32 lowercase hexadecimal characters")
 
 
+def codex_models(env: Mapping[str, str] | None = None) -> frozenset[str]:
+    """The worker models treated as the Codex client family.
+
+    :data:`CODEX_MODELS` is the built-in set; ``OTTO_AWS_CODEX_MODELS`` adds to
+    it (comma-separated) so the driver stays data-driven if the worker grows a
+    Codex-backed model this checkout does not yet name.
+    """
+
+    environ = os.environ if env is None else env
+    named = environ.get(CODEX_MODELS_ENV_VAR)
+    if not named:
+        return CODEX_MODELS
+    return CODEX_MODELS | {item.strip() for item in named.split(",") if item.strip()}
+
+
+def session_provider(model: str, *, codex: frozenset[str] | set[str] | None = None) -> str:
+    """The client family that will write a job's ``session.jsonl``.
+
+    ``omp-job`` runs a Codex client for :data:`CODEX_MODELS` and an Oh My Pi
+    client otherwise, and the two write different session formats. A
+    ``--resume-job`` copies the prior job's session file verbatim, so this is
+    recorded alongside each job and compared before a resume is sent.
+    """
+
+    return "codex" if model in (CODEX_MODELS if codex is None else codex) else "omp"
+
+
 def _instance_id(value: Any) -> str:
     return _matching(value, INSTANCE_ID_PATTERN, "instance_id", "an EC2 instance id such as i-0123456789abcdef0")
 
@@ -356,12 +511,22 @@ class Ec2FleetTransport:
         git_runner: Callable[[Sequence[str]], tuple[int, str]] | None = None,
         env: Mapping[str, str] | None = None,
         git_bin: str = "git",
+        retry: RetryPolicy | None = None,
+        sleeper: Callable[[float], None] | None = None,
+        random_source: Callable[[], float] | None = None,
     ) -> None:
         self.config = config
         self._base_env = dict(os.environ if env is None else env)
         self._invoker = invoker if invoker is not None else self._invoke_aws
         self._git_runner = git_runner if git_runner is not None else self._run_git
         self._git_bin = git_bin
+        if retry is None:
+            retry = RetryPolicy()
+        if not isinstance(retry, RetryPolicy):
+            raise ConfigError("retry must be a RetryPolicy")
+        self.retry = retry
+        self._sleeper = sleeper if sleeper is not None else time.sleep
+        self._random = random_source if random_source is not None else random.random
 
     # -- request plumbing --------------------------------------------------
     def _read_bearer(self) -> str | None:
@@ -377,13 +542,29 @@ class Ec2FleetTransport:
         return token
 
     def _call(self, action: str, **fields: Any) -> Mapping[str, Any]:
+        """Invoke one action, retrying a transient ``Fleet busy`` refusal.
+
+        The fleet function serialises every action behind one global lock, so a
+        lost race is expected when several lanes run at once. A transient
+        refusal changed nothing, so the identical payload (same ``job_id``, so
+        still idempotent) is retried on a bounded, jittered backoff.
+        """
+
         payload: dict[str, Any] = {"action": action}
         payload.update(fields)
         bearer = self._read_bearer()
-        with tempfile.TemporaryDirectory(prefix="otto-ec2-fleet-") as directory:
-            invocation = build_invocation(self.config, payload, directory, bearer=bearer)
-            response = self._invoker(invocation)
-        return self._unwrap(response)
+        attempt = 0
+        while True:
+            try:
+                with tempfile.TemporaryDirectory(prefix="otto-ec2-fleet-") as directory:
+                    invocation = build_invocation(self.config, payload, directory, bearer=bearer)
+                    response = self._invoker(invocation)
+                return self._unwrap(response)
+            except FleetRefused as exc:
+                if attempt + 1 >= self.retry.max_attempts or not exc.transient:
+                    raise
+                self._sleeper(self.retry.delay(attempt, self._random))
+                attempt += 1
 
     @staticmethod
     def _unwrap(response: Any) -> Mapping[str, Any]:
@@ -392,11 +573,12 @@ class Ec2FleetTransport:
         error = response.get("error")
         if error:
             if isinstance(error, Mapping):
-                raise FleetRefused(
-                    str(error.get("message") or "fleet function refused the request"),
-                    reason_code=error.get("code"),
-                )
-            raise FleetRefused(str(error))
+                message = str(error.get("message") or "fleet function refused the request")
+                code = error.get("code")
+                reason_code = code if isinstance(code, str) and code else _infer_reason_code(message)
+                raise FleetRefused(message, reason_code=reason_code)
+            text = str(error)
+            raise FleetRefused(text, reason_code=_infer_reason_code(text))
         return response
 
     def _invoke_aws(self, invocation: Invocation) -> Mapping[str, Any]:
@@ -631,9 +813,16 @@ class Ec2FleetTransport:
 
 __all__ = [
     "AWS_BIN_CANDIDATES",
+    "BUSY_MESSAGE",
+    "CODEX_MODELS",
+    "CODEX_MODELS_ENV_VAR",
     "COMMAND_ID_PATTERN",
     "ConfigError",
     "DEFAULT_REGION",
+    "DEFAULT_RETRY_ATTEMPTS",
+    "DEFAULT_RETRY_BASE_DELAY",
+    "DEFAULT_RETRY_JITTER",
+    "DEFAULT_RETRY_MAX_DELAY",
     "Ec2FleetConfig",
     "Ec2FleetTransport",
     "FleetError",
@@ -651,10 +840,16 @@ __all__ = [
     "PAYLOAD_FILE_MODE",
     "PROMPT_LIMIT_BYTES",
     "RESUME_JOB_HEADER",
+    "RetryPolicy",
+    "SESSION_PROVIDERS",
     "TOOL_MODES",
+    "TRANSIENT_MESSAGE_MARKERS",
+    "TRANSIENT_REASON_CODES",
     "ValidationError",
     "WORKSPACES",
     "build_invocation",
     "canonical_payload",
+    "codex_models",
     "detect_aws_bin",
+    "session_provider",
 ]

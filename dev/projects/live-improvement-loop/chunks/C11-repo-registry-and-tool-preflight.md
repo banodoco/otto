@@ -4,7 +4,7 @@
 
 **Chunk:** C11 · **Class:** complex · **Target repository:** `banodoco/otto` · **`pr_base`:** `main` · **Branch:** `loop/c11-repo-registry-preflight` · **Depends on:** [C7a](C7a-core-runtime-extract.md)
 
-**Admission:** `ACCEPT` — receipt `chunk_sha256` `aa7075fcc498a9d3b8d69c8ba68f67825d6c8ce3c41cdeead8cb7001b2d52799` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
+**Admission:** `ACCEPT` — receipt `chunk_sha256` `3f7f5ab7af61aa47d1e8c15f0b1d0955cef50dc54f79a7f43e1b6c01c933bbf6` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
 
 One chunk, one page, one pull request: three ways the loop was quietly guessing — which repositories exist, which comments it understood, and whether the tools it installed actually run. The six lines below are answered in place; the classification is mechanical, not asserted.
 
@@ -26,6 +26,17 @@ One chunk, one page, one pull request: three ways the loop was quietly guessing 
 | --- | --- | --- | --- | --- | --- |
 | C11-1 **One repository registry and unparsed-REQUEST refusal.** Add the workspace repository registry that feeds `lead-digest`, release contributions and broker scopes, refusing a repository it does not name; make the contribution reader report `unparsed REQUEST-like comments: N` and exit non-zero when `N > 0`, adding no free-text parser. | N | C7a | `otto/repos.py`, `otto/runtime/lead_digest.py`, `otto/contribution.py`, `tests/test_repo_registry.py` | `python3 -m unittest tests.test_repo_registry` green; all three consumers read one list; an unlisted repository is refused; a REQUEST-like comment that does not classify prints the count and exits non-zero. | [ ] |
 | C11-2 **Tool-version preflight and chunk record.** Run `<tool> --version` in the worker image/setup and require non-empty, tool-identifying output, failing setup on a zero-byte shim; record this chunk: the six rubric lines, its rows, its classification inputs and its ACCEPT receipt. | N | C11-1 | `deploy/aws/image/image.py`, `otto/cli.py`, `tests/test_tool_preflight.py`, `dev/projects/live-improvement-loop/chunks/C11-repo-registry-and-tool-preflight.md` | `python3 -m unittest tests.test_tool_preflight` green; a zero-byte `uv` shim fails the preflight and a real tool passes it; this page classifies as `complex` and its `chunk_sha256` recomputes; `otto check` stays green in `dev/`. | [ ] |
+
+## Record
+
+C11 was admitted by [#566](https://github.com/banodoco/otto/pull/566) (`c3ac03b`) on 19 December 2026 as the chunk card alone, and executed afterwards as one pull request per row — both on this repository (`banodoco/otto`) and this lane (`live-improvement-loop`), so "one chunk, one page, one pull request" reads here as one pull request per row rather than one for the whole chunk, with two same-row hardening follow-ups. The rows above landed as:
+
+| Row | Pull request | Merge | What it proved |
+| --- | --- | --- | --- |
+| C11-1 | [#585](https://github.com/banodoco/otto/pull/585) | `8da5e525` | One workspace repository registry (`otto/repos.py`) feeds `lead-digest`, release contributions and broker scopes from a single declared list, refusing a repository ref it does not name; the unparsed-REQUEST refusal reached its final shape in [#614](https://github.com/banodoco/otto/pull/614). |
+| C11-2 | [#600](https://github.com/banodoco/otto/pull/600) | `b390a1f3` | The worker image preflights every tool with `<tool> --version` and fails closed on a zero-byte or non-identifying shim; hardened on the same row by [#608](https://github.com/banodoco/otto/pull/608) `69d2430c` (substring, type and timeout cases) and [#614](https://github.com/banodoco/otto/pull/614) `e7dac787` (coupled preflight version, opening-header-only REQUEST read); the chunk record itself is this page. |
+
+Both rows landed after admission across four pull requests (`#585`, `#600`, `#608`, `#614`) and neither moves a pin, tag, package or consumer. This is a record edit, so the `**Admission:**` line above is re-taken over the page's current body; reproduce the receipt with the command at the foot of this page. Admission is still not activation, integration, publication or deployment authority.
 
 ## Classification
 
