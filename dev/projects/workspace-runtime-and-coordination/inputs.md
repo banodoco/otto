@@ -79,3 +79,13 @@ Owner direction on [lane board #590](https://github.com/banodoco/otto/issues/590
 **Risks / rollback:** prompt injection under the worker's permissions (treat trigger bodies as data); two holders (never launch over a running/unknown job; carry the generation); duplicates after a restart (single-writer guard + deterministic job-id reconcile); resurrection (eligibility requires Git state *and* an open issue *and* the current generation together); host transition (pin the pilot dispatcher to one host until WR-2/WR-9). Rollback: set the brief `State: paused`, revert the additive PR, stop the instance with `omp-fleet`; the journal is kept.
 
 **Open owner decision:** messages pending when a role is paused — recommended: freeze the cursor and deliver as one batch on resume.
+
+## Review
+
+**`RS1` (WR-1 declaration and preflight contract), round 1 of 1 — HOLD** ([#590/7901248012](https://github.com/banodoco/otto/issues/590#issuecomment-7901248012)). Independent read-only verdict on `main@adece1f`. Dispositions:
+
+1. **[BLOCKING — fixed]** A TOML-escaped control character (a NUL from `setup_cmd = "make\u0000setup"`) and a programmatic `RuntimeConfig` carrying a multi-line or privileged command passed both the declaration loader and `preflight_runtime` as a verified runtime. Fixed by PR [#675](https://github.com/banodoco/otto/pull/675): one `_setup_command_reason` validator shared by the loader (`otto/config.py`) and `preflight_runtime`, refusing blank, multi-line, control-character and privileged commands. The finding is cleared pending `RS1` verification of the fix; no `GO` is inferred.
+2. **[NON-BLOCKING — fixed]** The undeclared-repository refusal named the registry rather than the actionable `repos` field; now refused as `repository '<ref>' is not declared under 'repos' in otto.toml`, on both `preflight_runtime` and `RuntimePreflight.require` (same PR).
+3. **[NON-BLOCKING — deferred adoption]** `dev/otto.toml` selects neither a repository nor a runtime setup and pins `v0.5.0`; recorded as deferred adoption, not a demonstrated controller rollout.
+
+The single reserved `RS1` round is spent. `WR-2`, `WR-4` and `WR-9` remain without a `GO` until the fix is verified.

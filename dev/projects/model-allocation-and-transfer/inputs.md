@@ -65,3 +65,15 @@
 - [Gap: Operational state reflects reality](../../gaps/operational-state-reflects-reality.md)
 - [Gap: Workspaces carry generic code](../../gaps/workspaces-carry-generic-code.md)
 - [Gap: New organisation needs a copy](../../gaps/new-organisation-needs-a-copy.md)
+
+## Review
+
+**`RS1` (frozen execution, admission and outcome contract), round 1 of 1 — HOLD** ([#590/7901248304](https://github.com/banodoco/otto/issues/590#issuecomment-7901248304)). Independent read-only verdict on `main@adece1f`; five blocking findings, all in the frozen contract ([contract.md](contract.md)) and its `otto/runtime/launch.py` / `otto/runtime/allocation.py` implementation:
+
+1. **[BLOCKING — O3] Post-start replay.** `otto/runtime/launch.py` treats every nonzero exit as a retryable refusal, so a fleet driver killed after submission but before returning its receipt can trigger a second, local execution. Required: prove a post-submit signal or a lost acknowledgement yields `uncertain_after_start` and exactly one invocation, reserving fallback for proven non-starts.
+2. **[BLOCKING — N08] Target check uses the original backend.** A native EC2 decision can run locally when no instance is configured, then the appointment's original backend is checked at claim. Required: prove mismatched execution targets refuse before spawning, even with fallback allowed.
+3. **[BLOCKING — P02] Configured argv bypasses the freeze.** Any same-binary Codex command or explicit native command is accepted unchanged, so `codex exec --model other` can override the admitted model and drop the JSON protocol and read-only sandbox. Required: prove the actual argv preserves the frozen settings or refuses before execution, for both transports.
+4. **[BLOCKING — O1] Unknown identity can pause billing.** Literal `"unknown"` is accepted as a model and treated as substitution against a concrete request. Required: prove the contract's unknown sentinel and a missing identity both produce `unknown` without cooldown.
+5. **[BLOCKING] Late-drift requirements conflict.** [plan.md](plan.md) requires refusal; [contract.md](contract.md) allows execution unchanged. Required: reconcile the authoritative rule and demonstrate both late changes at claim without reselection.
+
+`MA-6`, `MA-7a` and `MA-7b` remain gated pending disposition of these findings, which are defects against the merged cards' own focused proof, not new scope. The single reserved `RS1` round is spent.
