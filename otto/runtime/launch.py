@@ -82,6 +82,7 @@ from .context import (
 )
 from .lanes import flock
 from . import routing as _routing
+from . import allocation as _allocation
 
 __all__ = [
     "LAUNCH_SCHEMA_VERSION",
@@ -754,7 +755,9 @@ def classify_codex_output(stdout: str) -> ExecutorClassification:
     Only a top-level event object is trusted: the adapter owns the stream, so a
     model-authored line cannot masquerade as one. A typed error event whose
     ``code`` is a confirmed exhaustion cools the rail; a transient code (a bare
-    429, ``retry_limit``, ``response_stream_failed``) does not (Rule O1).
+    429, ``retry_limit``, ``response_stream_failed``) does not (Rule O1). A
+    model event that names the ``"unknown"`` sentinel names no concrete model
+    (Rule O1): it is reported as no observation, never as an identity to cool on.
     """
     quota = False
     observed: str | None = None
@@ -767,7 +770,7 @@ def classify_codex_output(stdout: str) -> ExecutorClassification:
             quota = True
         elif observed is None and event.get("type") in CODEX_MODEL_EVENTS:
             model = event.get("model")
-            if isinstance(model, str) and model.strip():
+            if isinstance(model, str) and not _allocation.is_unknown_identity(model):
                 observed = model.strip()
     return ExecutorClassification(quota_exhausted=quota, observed_model=observed,
                                   source="codex")

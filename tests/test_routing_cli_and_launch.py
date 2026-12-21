@@ -1316,6 +1316,15 @@ class ExecutorClassificationTests(unittest.TestCase):
         result = launch_mod.classify_executor_output("codex", stdout)
         self.assertEqual(result.observed_model, "gpt-6.3-astra")
 
+    def test_a_typed_event_naming_the_unknown_sentinel_reports_no_model(self):
+        # Rule O1: an event that names the sentinel names no concrete model, so
+        # the rail is never cooled for a substitution against it.
+        for model in ("unknown", " Unknown "):
+            with self.subTest(model=model):
+                result = launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"session.created","model":"{model}"}}')
+                self.assertIsNone(result.observed_model)
+
     def test_an_executor_with_no_adapter_contributes_no_signal(self):
         result = launch_mod.classify_executor_output("omp", "quota_exceeded")
         self.assertEqual(result.to_dict(),
