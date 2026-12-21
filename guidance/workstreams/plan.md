@@ -87,7 +87,7 @@ Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader
 
 In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:
 
-- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file.
+- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; that scope is the card's [lease](packet-dispatch.md#dependencies-and-shared-writers).
 
 - Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.
 
