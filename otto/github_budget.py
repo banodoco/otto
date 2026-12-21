@@ -10,7 +10,7 @@ can exhaust the capacity a write readback or an admission decision needs.
 This module is that coordinator. GitHub meters its quotas per credential, so
 the coordinator is partitioned per credential (``for_credential``): one
 thread-safe object per process *and* per token, never shared between two
-tokens. Each one
+tokens. Each one:
 
 * follows the three budgets apart (``core``, ``search`` and ``graphql``),
   because GitHub meters them separately: a search exhaustion waits on its own
