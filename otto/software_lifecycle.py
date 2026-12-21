@@ -446,17 +446,22 @@ def read_lifecycle(invocation):
 #: ``PromotionTarget`` values per invocation.
 PROOFS_EXPORT = "software_proofs"
 #: The workspace-adapter export that supplies the workspace policy/review state
-#: the ``task-close`` and ``review-*`` manifests guard (``required_review``,
-#: ``open_progress``, ``review_reason`` and, for ``review-*``, ``request`` /
-#: ``report`` / ``head``). It exports ``software_policy(invocation, session) ->
-#: Mapping``. Packaged code never fabricates these values: an absent export
-#: refuses with a located ``software-policy`` gate.
+#: the ``task-close``, ``review-*`` and ``project-complete`` manifests guard
+#: (``required_review``, ``open_progress``, ``review_reason``, ``head`` and, for
+#: ``review-*``, ``request`` / ``report``). It exports ``software_policy(
+#: invocation, session) -> Mapping``. Packaged code never fabricates these
+#: values: an absent export refuses with a located ``software-policy`` gate.
 POLICY_EXPORT = "software_policy"
 #: The located home a ``software-closure`` refusal names.
 CLOSE_SOURCE = "templates/dispatch/task-close.toml#integrated-proof"
 _CLOSE_STEP = "declare [dispatch] and export software_proofs"
 #: The installed manifests whose guards read workspace policy/review state.
-_POLICY_COMMANDS = frozenset({"task-close", "review-start", "review-verdict"})
+#: ``project-complete`` reads the verified landing ``head`` the export supplies
+#: (``templates/dispatch/project-complete.toml#landing``); ``project-move``
+#: reads no ``head``, so it is deliberately not one of these and needs no
+#: policy export.
+_POLICY_COMMANDS = frozenset({"task-close", "review-start", "review-verdict",
+                              "project-complete"})
 _POLICY_STEP = "export software_policy(invocation, session)"
 
 #: The installed manifest whose task argument names an EXISTING row whose
