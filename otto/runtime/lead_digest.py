@@ -99,7 +99,7 @@ SUMMARY_KEYS: tuple[str, ...] = (
     "tasks_created", "tasks_started_or_updated", "tasks_completed", "cards_merged",
     "commits", "waiting_on_owner", "urgent_signals", "prs_opened", "prs_merged",
     "prs_closed", "prs_scanned", "prs_skipped", "dispatcher_lanes",
-    "dispatcher_cost_usd", "dispatcher_failing",
+    "dispatcher_available", "dispatcher_cost_usd", "dispatcher_failing",
 )
 
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -1210,6 +1210,14 @@ def build_lead_digest(
                                               wip_limit=wip_limit,
                                               prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)
+    if dispatcher.get("path") and not dispatcher.get("available"):
+        # An absent or unreadable ledger is the loop's worst silent failure: no
+        # lane is supervised at all, yet ``dispatcher_failing`` is empty. Name it
+        # in ``warnings`` so "nothing to report" cannot be read as "nothing wrong".
+        detail = "; ".join(str(err) for err in dispatcher.get("errors") or [])
+        warnings.append(f"no supervisor record at {dispatcher['path']}"
+                        + (f" ({detail})" if detail else ""))
+
     summary = {
         "window_hours": float(hours),
         "workspaces": len(workspace_reports),
@@ -1236,6 +1244,7 @@ def build_lead_digest(
         "prs_scanned": sum(int(pull.get("scanned") or 0) for pull in pulls),
         "prs_skipped": bool(pulls) and all(pull.get("skipped") for pull in pulls),
         "dispatcher_lanes": (dispatcher.get("totals") or {}).get("lanes", 0),
+        "dispatcher_available": bool(dispatcher.get("available")),
         "dispatcher_cost_usd": (dispatcher.get("totals") or {}).get("cost_usd", 0.0),
         "dispatcher_failing": list((dispatcher.get("totals") or {}).get("failing") or []),
     }
@@ -1404,7 +1413,8 @@ def format_lead_digest_markdown(report: Mapping[str, Any], *,
         f"urgent signals: **{summary.get('urgent_signals', 0)}**",
         f"- dispatcher: {summary.get('dispatcher_lanes', 0)} lanes · "
         f"${float(summary.get('dispatcher_cost_usd') or 0.0):.4f} · "
-        f"failing {', '.join(summary.get('dispatcher_failing') or []) or '—'}",
+        f"failing {', '.join(summary.get('dispatcher_failing') or []) or '—'}"
+        f"{'' if summary.get('dispatcher_available') else ' · **no ledger**'}",
         "",
     ]
     queue = report.get("open_pr_queue")
