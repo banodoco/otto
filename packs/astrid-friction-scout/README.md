@@ -14,10 +14,10 @@ This pack owns that job end to end:
 
 1. capture frictions while the run is live and harvest the log on a schedule,
 2. ground every entry against the real repositories, releases, plans and quarantines,
-3. route each entry to exactly one home in four ordered buckets,
+3. route each cross-release entry to the single front door, and every other entry to exactly one home in four ordered buckets,
 4. sense-check the routing twice independently,
 5. execute the routed work in parallel with red-first proof,
-6. hand the run back to the workstreams that own it.
+6. hand the run back through the single front door (`banodoco/astrid-dev#5476`).
 
 The procedure is [workstreams/scout-friction.md](workstreams/scout-friction.md). The runs that produce the frictions are supervised by [workstreams/supervise-battle-test.md](workstreams/supervise-battle-test.md), which owns segment caps, the four-step escalation ladder every deployed agent works, on-disk provider hand-off, milestone uploads, four-or-five-way parallel supervision with a cross-project friction rollup, and the rule that a workaround built to survive the run is promoted into its real pack. The brief handed to each deployed agent comes from [references/battle-test-brief-template.md](references/battle-test-brief-template.md). The log format is [references/friction-log.md](references/friction-log.md). The routing guardrails are [references/routing-matrix.md](references/routing-matrix.md). A full worked pass over one real run is [examples/minkhole-r18-walkthrough.md](examples/minkhole-r18-walkthrough.md).
 

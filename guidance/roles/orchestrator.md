@@ -29,6 +29,8 @@ For an assigned lane, run the [lane check-in](../workstreams/release-lane-delive
 
 For managed projects, [start and supervise the dispatcher](../workstreams/release-lane-delivery.md#programmatic-dispatch). Verify your own wake and the worker host's next pass separately.
 
+Launch each lane and manager session — and every replacement — through the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and require its two-way handshake proof before the session joins routine cadence.
+
 ## Authority
 
 Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).

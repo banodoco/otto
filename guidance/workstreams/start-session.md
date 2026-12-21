@@ -71,6 +71,23 @@ Every continuing role answers the [four bias-to-action questions](check-in.md#re
 
 Post one STATUS on your own board under the [message format](boards.md#message-format) and [routing](coordination.md#message-routing); a routine pass needs only the STATUS the check-in rules require, and escalations go to the Lead board. Read by [cursor](boards.md#read-by-cursor), newest-first.
 
+## New-role launch and first-wake verification
+
+A launched role is not running until its first wake proves it. Bind both wake paths and the role's address book as part of host/machine setup — not hand-edited per session — then require one live two-way exchange before the role joins routine cadence. The launcher owns this checklist; the receiver's proof, never the launch text, closes it. A replacement repeats it, not just a fresh launch.
+
+1. **Transport and wake wiring.** Install **both** wake paths as host/machine setup: the **scheduled cadence** (the role's recurring tick) and the **event-wake channel** — the trusted authors, the interrupt types it may wake on, and its own **distinct cursor**, so two roles never share one wake position. Record each path and its first observed wake on the `Run start` line; a role with only one path is prepared, not running. See [check-ins and liveness](boards.md#check-ins-and-liveness).
+
+2. **Reachability directory.** The new role's board header or brief names its whole address book before its first turn: every role **above** it (Owner, Chairman/machinery, Lead) and every role or board **below** it, written as role tokens, never raw session ids. It is the mailbox binding from [boards](boards.md#establish-the-mailbox), so a role that cannot name a valid addressee on turn 1 is not launched.
+
+3. **Mandatory first-wake comprehension and two-way handshake.** Before the role enters routine cadence, the launcher sends **one `type: REQUEST`** onboarding ping and the newly woken session proves, in one live exchange:
+
+   - **(a) comprehension** — it restates, in its own words, the assignment and authority it was given, naming what it owns and what it does **not** touch;
+   - **(b) live tool verification** — its `gh`, repository and broker checks actually run and exit 0, or it names the exact refusal and the manual fallback;
+   - **(c) reachability registration** — it posts a non-interrupting **`type: NOTE`** (a declared non-interrupting type, never `REQUEST`) to each direct report below it, so they learn its address without a blocking ping; and
+   - **(d) reply** — it answers the launcher with one **`type: ANSWER`** carrying `reply_to:` the ping's message id, completing a verified two-way exchange.
+
+   Until the launcher holds that `ANSWER` the session is prepared/unconfirmed, never running.
+
 ## Planning-only binding example
 
 This is an illustrative connector-only worker, not a running session or a new ledger.
