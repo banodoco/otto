@@ -1145,3 +1145,75 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.success(self.run_command("task-claim", new, "--session", DISPATCHER.ref,
                      "--holder", HOLDER, "--request", "fixture", "--operation", "added"))
         self.assertEqual(f.snapshot().tasks[new].holder, HOLDER_KEY)
+
+    # ``task-close`` joins the authored pack to the TD terminal receipt. The
+    # ``SoftwareWorkspace.observe()`` fixture used to inject the join's
+    # ``task``/``merged`` state and the landing proof; on the packaged rig the
+    # accepted TD snapshot and the ``software_proofs`` export supply both, so a
+    # scenario seeds ``history(closed=True)`` and the ``software_policy`` export
+    # and authors the rest as pack prose.
+    CLOSE_FACTS = {"Status": "active", "Owner": "manager-1", "Review": "no-review",
+                   "Reason": REASON, "Landing": HEAD, "Closure": "close-1",
+                   "Attempt": "reserve-a1", "Task": "A-1", "Proof head": HEAD,
+                   "Remaining claims": "none"}
+
+    def close_pack(self, **overrides):
+        """Author ``projects/alpha`` with the ``task-close`` pack facts."""
+        fields = {**self.CLOSE_FACTS, **overrides}
+        self.fx.author_pack(plan=_doc("plan.md", **fields),
+                            inputs=_doc("inputs.md", **{"Scope decision": "lib"}),
+                            tasks=_tasks())
+
+    def test_close_is_refused_until_the_terminal_acceptance_lands(self):
+        """A TD snapshot with no MERGED event refuses the close."""
+        f = self.fx
+        f.history()
+        with patch("otto.delivery_guards._git", side_effect=_read_git):
+            self.close_pack()
+            # The packaged reader refuses at the accepted-terminal guard over an
+            # unaccepted snapshot. The legacy fixture reached the same guard by
+            # leaving ``task`` unset.
+            self.refused(self.run_command("task-close", "alpha", "A-1"),
+                         "field-in-denied", "#accepted-terminal")
+
+    def test_close_only_repairs_the_accepted_projection_and_keeps_the_reason(self):
+        """Every ``task-close`` guard refuses a pack that disagrees with TD."""
+        f = self.fx
+        f.history(closed=True)
+        with patch("otto.delivery_guards._git", side_effect=_read_git):
+            self.close_pack()
+            before = f.tasks.read_bytes()
+            for label, bad, code, source in (
+                    ("Reason", " ", "field-missing", "#reason"),
+                    ("Reason", "not recorded", "field-in-denied", "#recorded-reason"),
+                    ("Attempt", "old-attempt", "field-in-denied", "#same-attempt"),
+                    ("Review", "not recorded", "field-in-denied", "#disposition"),
+                    ("Proof head", "c" * 40, "field-in-denied", "#integrated-proof"),
+                    ("Closure", "another", "field-in-denied", "#accepted-terminal"),
+                    ("Landing", "d" * 40, "field-in-denied", "#landing")):
+                with self.subTest(label=label):
+                    self.close_pack(**{label: bad})
+                    self.refused(self.run_command("task-close", "alpha", "A-1"), code, source)
+            self.assertEqual(before, f.tasks.read_bytes())
+            self.close_pack()
+            # A review policy that demands an exact reviewed head refuses a
+            # disposition the pack has not recorded.
+            f.required_review = "ACCEPT"
+            self.refused(self.run_command("task-close", "alpha", "A-1"),
+                         "field-in-denied", "#review-policy")
+            f.required_review = "no-review"
+            self.success(self.run_command("task-close", "alpha", "A-1"))
+            row = read_task_rows(f.tasks.read_text())[0]
+            self.assertTrue(row.progress.startswith(
+                f"[x] [MERGED](close-1) no-review — {REASON}"), row.progress)
+            self.assertIn("remaining claims none", row.progress)
+            # The repaired row is no longer an open projection.
+            self.refused(self.run_command("task-close", "alpha", "A-1"),
+                         "field-in-denied", "#open-projection")
+            # ``project-complete``'s ``#landing`` guard reads state ``head``,
+            # which the packaged reader supplies only to the three
+            # ``_POLICY_COMMANDS`` (``task-close``/``review-start``/
+            # ``review-verdict``). On this rig ``project-complete`` therefore
+            # refuses at ``#landing`` before ``#remaining-work`` is reached, so
+            # its success path is not reachable here and is exercised by the
+            # custody/close join above instead.
