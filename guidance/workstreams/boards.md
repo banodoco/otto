@@ -29,6 +29,8 @@ The recipient can find the request, its disposition, and the durable evidence or
 
 Bind a new recipient using [Start a session](start-session.md); on replacement preserve the original board, cursor and evidence using [Hand over work](hand-over.md). A board post never releases custody by itself.
 
+Find the recipient, its canonical board and whether it is reached by an interrupt or a check-in from your rendered Turn-1 role directory and `otto board outstanding` -- never from a list kept here -- and read and post with `otto board read` and `otto board post` ([routing](coordination.md#message-routing)).
+
 For a continuing plan manager in a separate Codex Cloud session, start from an accepted plan and its authorized `Run start`; name **one accountable plan manager**. Use the plan's board ([routing](coordination.md#message-routing)) and agree durable per-session identities and cursors.
 
 Give each session the plan/task links, exact proof, branches, limits and its manager/advisor roles. Follow [Manage](../roles/manager.md) inside the accountable manager session.

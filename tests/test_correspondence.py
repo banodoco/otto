@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -22,8 +23,10 @@ from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
                          FetchResult)
 from otto.cli import main
 from otto.correspondence import (
-    CorrespondenceError, Line, Recipient, guarded_resolutions, outstanding,
-    render_outstanding, resolve_line)
+    REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions,
+    held_checkins, message_semantics, outstanding, render_directory,
+    render_outstanding, reroute_chain, rerouted_entries, resolve_line,
+    role_directory)
 from otto.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
@@ -42,6 +45,19 @@ def obs(message, comment_id, when, *, segment=90, author=None,
         message=message, comment_id=comment_id, segment_issue=segment,
         observed_at=when, author=author, classification=classification,
         body=message.body if message else "")
+
+
+@dataclass(frozen=True)
+class _ReroutedObservation(ObservedMessage):
+    """An ``ObservedMessage`` carrying the observed delivery ``status``."""
+
+    status: str | None = None
+
+
+def rerouted_obs(message, comment_id, when, *, status=REROUTED, segment=90):
+    return _ReroutedObservation(
+        message=message, comment_id=comment_id, segment_issue=segment,
+        observed_at=when, body=message.body if message else "", status=status)
 
 
 def when(hour, day=17):
@@ -759,6 +775,132 @@ class RenderedCommandTests(unittest.TestCase):
                               "issue": 1})()
         with self.assertRaises(CorrespondenceError):
             _resolve_board_target(args)
+
+
+class PhaseBDirectoryTests(unittest.TestCase):
+    """Phase B: the role directory, the bounded reroute chain and held check-ins.
+
+    A fresh session discovers recipients from the projection alone; an addressed
+    interrupt reaches a live session, a ``to: all`` or check-in type never does;
+    a paused target reroutes loop-free to the Chairman and then BLOCKED; and a
+    held check-in survives a handoff, deduplicated by board-native identity.
+    """
+
+    SCOPE = {"roles": {"parent": "otto-lead"},
+             "boards": {"parent": "banodoco/otto#174"}}
+    ROUTES = {"version": 1, "routes": [
+        {"role": "orchestrator", "binding_id": "b1", "generation": 1,
+         "session": "orch", "board": "banodoco/otto#176", "wake": True},
+        {"role": "manager", "binding_id": "b2", "generation": 1,
+         "session": "mgr", "board": "banodoco/otto#132", "wake": False}]}
+
+    def test_message_semantics_splits_interrupt_from_check_in(self):
+        self.assertEqual(message_semantics("REQUEST", to_role="otto-lead"),
+                         "interrupt")
+        self.assertEqual(message_semantics("DECISION", to_role="otto-lead"),
+                         "interrupt")
+        self.assertEqual(message_semantics("STATUS", to_role="otto-lead"),
+                         "check-in")
+        self.assertEqual(message_semantics("DECISION", to_role="all"), "check-in")
+        self.assertIsNone(message_semantics("FROBNICATE", to_role="otto-lead"))
+
+    def test_reroute_chain_is_bounded_and_loop_free(self):
+        self.assertEqual(reroute_chain("manager", lead_of={"manager": "otto-lead"}),
+                         ("manager", "otto-lead", "chairman", "BLOCKED"))
+        # A cyclic or self-referential relation cannot loop.
+        self.assertEqual(reroute_chain("chairman", lead_of={"chairman": "chairman"}),
+                         ("chairman", "BLOCKED"))
+        self.assertEqual(reroute_chain("manager", lead_of={"manager": "manager"}),
+                         ("manager", "chairman", "BLOCKED"))
+
+    def test_role_directory_joins_routes_scope_and_delivery(self):
+        directory = role_directory(
+            self.ROUTES, scope=self.SCOPE,
+            observed=[{"binding_id": "b1", "generation": 1,
+                       "state": "LIVE_INTERRUPT"}])
+        by_role = {row["role"]: row for row in directory["rows"]}
+        self.assertEqual(by_role["orchestrator"]["board"], "banodoco/otto#176")
+        self.assertEqual(by_role["orchestrator"]["reach"], "interrupt")
+        self.assertEqual(by_role["orchestrator"]["delivery"], "LIVE_INTERRUPT")
+        self.assertEqual(by_role["manager"]["reach"], "check-in")
+        self.assertEqual(by_role["manager"]["delivery"], "UNKNOWN")
+        self.assertEqual(by_role["manager"]["reroute"],
+                         ["manager", "otto-lead", "chairman", "BLOCKED"])
+        self.assertIn("role directory: 2 role(s)", render_directory(directory))
+
+    def test_held_check_in_broadcast_surfaces_once(self):
+        broadcast = obs(msg("delivery-3", frm="lead", to="all", kind="STATUS"),
+                        105, when(2))
+        rows = held_checkins([broadcast, broadcast], role="manager",
+                             run="delivery", repo=None)
+        self.assertEqual([row["message_id"] for row in rows], ["delivery-3"])
+        self.assertEqual(rows[0]["group"], "held")
+
+    def test_held_check_in_skips_other_roles_and_seen_identities(self):
+        other = obs(msg("delivery-5", frm="manager", to="someone", kind="STATUS"),
+                    107, when(2))
+        self.assertEqual(held_checkins([other], role="manager", run="delivery"), [])
+        mine = obs(msg("delivery-4", frm="lead", to="all", kind="STATUS"), 106, when(2))
+        self.assertEqual(
+            held_checkins([mine], role="manager", run="delivery",
+                          seen={("delivery", "delivery-4")}), [])
+
+    def test_a_malformed_guard_entry_is_surfaced_never_dropped(self):
+        index = guarded_resolutions({"scope_signals": ["not-a-mapping"]})
+        self.assertEqual(len(index.unmapped), 1)
+        self.assertNotIn(None, index.unmapped)
+
+    def test_outstanding_carries_and_renders_held_check_ins(self):
+        broadcast = obs(msg("delivery-3", frm="lead", to="all", kind="STATUS"),
+                        105, when(2))
+        report = outstanding([broadcast], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual([row["message_id"] for row in report["held_checkins"]],
+                         ["delivery-3"])
+        self.assertIn("held check-in delivery-3", render_outstanding(report))
+
+
+class RerouteStatusTests(unittest.TestCase):
+    """Invariant 2: a rerouted entry stays in the sender's outstanding view.
+
+    A timed-out recipient's interrupt reroutes once along ``target ->
+    accountable Lead -> Chairman -> BLOCKED``; the sender must still see the
+    entry, carrying ``status: rerouted`` and the chain it took, so a reroute
+    never silently drops the sender's mail.
+    """
+
+    def test_a_rerouted_entry_appears_in_the_sender_outstanding(self):
+        entry = rerouted_obs(
+            msg("delivery-11", frm="manager", to="lead", kind="REQUEST"),
+            111, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW,
+                             lead_of={"lead": "otto-lead"})
+        self.assertFalse(report["all_clear"])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-11"])
+        self.assertEqual(report["rerouted"][0]["status"], "rerouted")
+        self.assertEqual(report["rerouted"][0]["reroute"],
+                         ["lead", "otto-lead", "chairman", "BLOCKED"])
+        text = render_outstanding(report)
+        self.assertIn("status: rerouted", text)
+        self.assertIn("delivery-11", text)
+
+    def test_a_rerouted_entry_is_reported_once_not_as_a_stale_wait(self):
+        entry = rerouted_obs(
+            msg("delivery-12", frm="manager", to="lead", kind="REQUEST"),
+            112, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(rows_by_group(report, "waiting"), [])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-12"])
+
+    def test_a_settled_entry_is_never_reported_as_rerouted(self):
+        settled = obs(msg("delivery-13", frm="manager", to="lead"), 113, when(1))
+        report = outstanding([settled], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(report["rerouted"], [])
 
 
 if __name__ == "__main__":
