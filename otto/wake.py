@@ -149,6 +149,7 @@ __all__ = [
     "health_from_observations",
     "load_ec2_task_driver",
     "ownership_from_driver",
+    "plan_acquire",
     "read_trigger_comment",
     "run_wake_command",
     "stop_owned_instance",
@@ -347,55 +348,16 @@ class LeaseStore:
         session takes over only when the incumbent's TTL has lapsed, or when
         RT-1's verdict authorises it; either way the new generation is the old
         one plus one, so the superseded holder is fenced out. A wake older
-        than the lease is refused outright.
+        than the lease is refused outright. The rule lives in
+        :func:`plan_acquire`, so this store and the durable Git coordination
+        ref (:mod:`otto.coordination`) share one home.
         """
-        role = _text(role, "role")
-        session = _text(session, "session")
-        account = _text(account, "account")
-        wake_id = _text(wake_id, "wake_id")
-        now = _number(now, "now")
-        ttl_seconds = _number(ttl_seconds, "ttl_seconds")
-        if ttl_seconds <= 0:
-            raise WakeRefused("a lease needs a positive TTL")
-        wake_generation = _count(wake_generation, "wake_generation")
         with self._locked():
-            current = self.read()
-            if current is None:
-                return self._write(Lease(
-                    role=role, session=session, account=account, generation=1,
-                    wake_generation=wake_generation, wake_id=wake_id,
-                    acquired_at=now, ttl_seconds=ttl_seconds, predecessor=predecessor))
-            if wake_generation < current.wake_generation:
-                raise WakeRefused(
-                    f"wake generation {wake_generation} is already superseded by "
-                    f"{current.wake_generation} on role {current.role!r}")
-            if current.session == session:
-                if current.role != role or current.account != account:
-                    raise WakeRefused(
-                        f"session {session!r} holds role {current.role!r} on account "
-                        f"{current.account!r}; it is not {role!r} on {account!r}")
-                return self._write(replace(
-                    current, wake_id=wake_id, wake_generation=wake_generation,
-                    acquired_at=now, ttl_seconds=ttl_seconds, released_at=None))
-            if not current.live(now):
-                return self._write(self._takeover(
-                    current, role, session, account, wake_id, wake_generation, now, ttl_seconds))
-            verdict = _rt1_verdict(predecessor_health)
-            if not verdict.may_terminate:
-                raise WakeRefused(
-                    f"role {current.role!r} is held by {current.session!r} until "
-                    f"{current.expires_at:.0f}, and RT-1 reports {verdict.state.value!r} "
-                    f"({verdict.reason}); its verdict does not authorise a takeover")
-            return self._write(self._takeover(
-                current, role, session, account, wake_id, wake_generation, now, ttl_seconds))
+            return self._write(plan_acquire(
+                self.read(), role=role, session=session, account=account, wake_id=wake_id,
+                now=now, ttl_seconds=ttl_seconds, wake_generation=wake_generation,
+                predecessor_health=predecessor_health, predecessor=predecessor))
 
-    def _takeover(self, current: Lease, role: str, session: str, account: str,
-                  wake_id: str, wake_generation: int, now: float,
-                  ttl_seconds: float) -> Lease:
-        return Lease(role=role, session=session, account=account,
-                     generation=current.generation + 1, wake_generation=wake_generation,
-                     wake_id=wake_id, acquired_at=now, ttl_seconds=ttl_seconds,
-                     predecessor=current.session)
 
     def renew(self, lease: Lease, *, now: float,
               ttl_seconds: float | None = None) -> Lease:
@@ -418,6 +380,64 @@ class LeaseStore:
         with self._locked():
             current = self._current_or_refuse(lease)
             return self._write(replace(current, released_at=now))
+
+
+def plan_acquire(current: "Lease | None", *, role: str, session: str, account: str,
+                 wake_id: str, now: float, ttl_seconds: float = DEFAULT_TTL_SECONDS,
+                 wake_generation: int = 1, predecessor_health: Any = None,
+                 predecessor: str = "") -> Lease:
+    """The one lease-acquire rule: what the store holds after this join.
+
+    ``current`` is the store's record for the role, or ``None``. Shared by
+    :class:`LeaseStore` (one file per role) and the durable Git coordination ref
+    (:mod:`otto.coordination`), so the generation fence and the takeover gate
+    have a single home. Validates its inputs and refuses with
+    :class:`WakeRefused`; it never writes anything.
+    """
+    role = _text(role, "role")
+    session = _text(session, "session")
+    account = _text(account, "account")
+    wake_id = _text(wake_id, "wake_id")
+    now = _number(now, "now")
+    ttl_seconds = _number(ttl_seconds, "ttl_seconds")
+    if ttl_seconds <= 0:
+        raise WakeRefused("a lease needs a positive TTL")
+    wake_generation = _count(wake_generation, "wake_generation")
+    if current is None:
+        return Lease(role=role, session=session, account=account, generation=1,
+                     wake_generation=wake_generation, wake_id=wake_id,
+                     acquired_at=now, ttl_seconds=ttl_seconds, predecessor=predecessor)
+    if wake_generation < current.wake_generation:
+        raise WakeRefused(
+            f"wake generation {wake_generation} is already superseded by "
+            f"{current.wake_generation} on role {current.role!r}")
+    if current.session == session:
+        if current.role != role or current.account != account:
+            raise WakeRefused(
+                f"session {session!r} holds role {current.role!r} on account "
+                f"{current.account!r}; it is not {role!r} on {account!r}")
+        return replace(current, wake_id=wake_id, wake_generation=wake_generation,
+                       acquired_at=now, ttl_seconds=ttl_seconds, released_at=None)
+    if not current.live(now):
+        return _leased_takeover(current, role, session, account, wake_id, wake_generation,
+                                now, ttl_seconds)
+    verdict = _rt1_verdict(predecessor_health)
+    if not verdict.may_terminate:
+        raise WakeRefused(
+            f"role {current.role!r} is held by {current.session!r} until "
+            f"{current.expires_at:.0f}, and RT-1 reports {verdict.state.value!r} "
+            f"({verdict.reason}); its verdict does not authorise a takeover")
+    return _leased_takeover(current, role, session, account, wake_id, wake_generation,
+                            now, ttl_seconds)
+
+
+def _leased_takeover(current: Lease, role: str, session: str, account: str,
+                     wake_id: str, wake_generation: int, now: float,
+                     ttl_seconds: float) -> Lease:
+    return Lease(role=role, session=session, account=account,
+                 generation=current.generation + 1, wake_generation=wake_generation,
+                 wake_id=wake_id, acquired_at=now, ttl_seconds=ttl_seconds,
+                 predecessor=current.session)
 
 
 def _rt1_verdict(health: Any) -> worker_health.WorkerHealth:
