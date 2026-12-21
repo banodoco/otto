@@ -7,6 +7,7 @@ Catalogue installation and verification of external receipts are separate proof.
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +49,32 @@ TARGET = "project/alpha"
 CHECKS = ("test_old", "test_new")
 WORKFLOW = "focused"
 
+
+STARTER_PACK = RESOURCES.parent / "project"
+
+
+def _doc(name, **values):
+    """The packaged starter document, with each named ``**Label:**`` filled in.
+
+    A label the starter already carries is replaced in place; a label it does
+    not carry is appended, so a scenario can author the pack-local facts the
+    installed manifests guard without editing the shipped starter.
+    """
+    text = (STARTER_PACK / name).read_text(encoding="utf-8")
+    extra = []
+    for label, value in values.items():
+        pattern = rf"(\*\*{re.escape(label)}:\*\*)[^\n]*"
+        replaced, count = re.subn(pattern, lambda m: f"{m.group(1)} {value}", text, count=1)
+        if count:
+            text = replaced
+        else:
+            extra.append(f"\n**{label}:** {value}\n")
+    return text + "".join(extra)
+
+
+def _tasks(row="| A-1 Build | N | — | lib | test build | [ ] |"):
+    text = _doc("tasks.md", **{"Critical path": "A-1", "Test inventory": "unit tests"})
+    return text.replace("| | | | | | |", row)
 
 def _toml_value(value):
     if isinstance(value, bool):
@@ -761,3 +788,106 @@ class PackagedTaskCloseJoinTests(unittest.TestCase):
         self.assertFalse(receipt.findings, receipt.render())
         row = read_task_rows(f.tasks.read_text())[0]
         self.assertTrue(row.progress.startswith("[x] [MERGED](close-1)"), row.progress)
+
+
+class PackagedLifecycleTests(unittest.TestCase):
+    """SW R1.1 item (d) D5: the lifecycle scenarios run on packaged code.
+
+    Each scenario authors a real pack and drives the installed
+    ``rules = "packaged:software"`` selection through ``invoke``: the
+    ``software.lifecycle`` reader is the shipped composition, and no
+    ``observe()`` or ``registry()`` fixture stands in for it.
+    """
+
+    def setUp(self):
+        self.fx = PackagedWorkspace(self)
+        self.fx.select()
+        self.fx.set_dispatcher(DISPATCHER)
+
+    def run_command(self, name, *args, dry_run=False):
+        self.fx.refresh()
+        return invoke(self.fx.workspace, name, args, dry_run=dry_run)
+
+    def success(self, receipt):
+        self.assertTrue(receipt.ok, receipt.render())
+        return receipt
+
+    def refused(self, receipt, code, source=None):
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertFalse(receipt.changed or receipt.posted or receipt.errors)
+        self.assertIn(code, {g.code for g in receipt.findings}, receipt.render())
+        for finding in receipt.findings:
+            self.assertTrue(finding.source, receipt.render())
+            self.assertIn(finding.source, receipt.render())
+        if source:
+            if source.startswith("#"):
+                source = f"templates/dispatch/{receipt.transition}.toml{source}"
+            self.assertIn((code, source), {(g.code, g.source) for g in receipt.findings},
+                          receipt.render())
+
+    def author(self, **overrides):
+        """Author the populated pack the installed manifests read."""
+        fields = {"Scope decision": "lib", "Prior art": "existing interface",
+                  "Approach": "the packaged reader", "Challenge": "no material risk",
+                  "Taste / UX check": "no user-visible surface",
+                  "Proof and limits": "consumer loads the pack",
+                  "Review rounds": "one final round"}
+        fields.update(overrides)
+        self.fx.author_pack(plan=_doc("plan.md", Status="queued", Owner="Unassigned",
+                                      Estimate="one window"),
+                            inputs=_doc("inputs.md", **fields), tasks=_tasks())
+
+    def started(self, **overrides):
+        """Author the pack with the custody facts ``project-claim`` reads."""
+        self.author(**{"Run start": "start-1", "Board": "board:alpha",
+                       "Holder": "manager-1", **overrides})
+
+    def draft(self):
+        self.success(self.run_command("project-new", "alpha", "A test project"))
+        self.fx.refresh()
+
+    def test_draft_is_discoverable_and_conflicts_are_located(self):
+        f = self.fx
+        preview = self.success(self.run_command("project-new", "alpha", "Draft", dry_run=True))
+        self.assertEqual(len(preview.planned_changes), 3)
+        self.assertFalse(f.pack.exists())
+        self.draft()
+        records = load_records(f.workspace).records
+        self.assertEqual([(str(r.ref), r.status) for r in records], [("project:alpha", "queued")])
+        before = f.revision()
+        self.refused(self.run_command("project-new", "alpha", "Replace"), "field-in-denied")
+        self.refused(self.run_command("project-ready", "alpha"), "field-missing")
+        self.assertEqual(before, f.revision())
+        self.assertFalse(f.rig.sent)
+
+    def test_completion_cannot_hide_open_work(self):
+        f = self.fx
+        self.draft()
+        self.started(**{"Landing": HEAD, "Scope accounted": "all accepted",
+                        "Review disposition": REASON})
+        self.success(self.run_command("project-ready", "alpha"))
+        self.success(self.run_command("project-claim", "alpha"))
+        f.facts["source"] = f.revision()
+        self.refused(self.run_command("project-complete", "alpha"), "field-in-denied",
+                     "#remaining-work")
+        self.assertIn("**Status:** active", (f.pack / "plan.md").read_text())
+
+    def test_readiness_is_current_and_cannot_grant_a_start(self):
+        f = self.fx
+        self.draft()
+        self.author()
+        self.success(self.run_command("project-ready", "alpha"))
+        # The pack carries no custody facts yet, so the claim is refused.
+        self.refused(self.run_command("project-claim", "alpha"), "field-missing")
+        self.started()
+        self.success(self.run_command("project-ready", "alpha"))
+        # An edit to an authored document makes the attested pack non-current.
+        f.tasks.write_text(f.tasks.read_text().replace("test build", "test upgrade"))
+        for name in ("project-ready", "project-claim"):
+            self.refused(self.run_command(name, "alpha"), "field-in-denied", "#current-source")
+        f.facts["source"] = f.revision()
+        self.success(self.run_command("project-claim", "alpha"))
+        self.assertIn("**Owner:** manager-1", (f.pack / "plan.md").read_text())
+        f.facts["source"] = f.revision()
+        self.refused(self.run_command("project-claim", "alpha"), "field-in-denied", "#project-state")
+        self.assertFalse(f.rig.sent)
