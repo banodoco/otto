@@ -630,6 +630,79 @@ class EnvelopeTests(unittest.TestCase):
                 seam(temporary, reader=reader).boot(request(), envelope=envelope, now=1000.0)
             self.assertIn("names no repository target", str(caught.exception))
             self.assertEqual(reader.reads, [])
+
+    def test_an_event_for_another_issue_cannot_dispatch_this_request(self):
+        """A signed /issues/{N} is bound to the request's root issue, before any read."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/1/comments",
+                              sender="otto-lead", delivery_id="dlv-issue", generation=5)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(root_issue=176), envelope=envelope, now=1000.0)
+            self.assertIn("names issue 1", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_issue_the_request_omits_is_confirmed_from_the_read_comment(self):
+        """No --board-issue: the fetched comment's own URL must name the signed issue."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/176/comments",
+                              sender="otto-lead", delivery_id="dlv-url", generation=5)
+        reader = FakeReader({f"/repos/{REPO}/issues/comments/{COMMENT_ID}":
+                             comment_payload()})  # html_url names issue 1, not 176
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(request(), envelope=envelope, now=1000.0)
+            self.assertIn("comment is on issue 1", str(caught.exception))
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_issue_the_request_omits_but_the_comment_confirms_boots(self):
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/1/comments",
+                              sender="otto-lead", delivery_id="dlv-confirm", generation=5)
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader()).boot(
+                request(), envelope=envelope, now=1000.0)
+            self.assertEqual(booted.lease.wake_generation, 5)
+
+    def test_an_event_for_another_comment_cannot_dispatch_this_request(self):
+        """A signed /issues/comments/{id} is bound to the request's comment, before any read."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/comments/111",
+                              sender="otto-lead", delivery_id="dlv-comment", generation=6)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(comment_id=222), envelope=envelope, now=1000.0)
+            self.assertIn("names comment 111", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_endpoint_with_a_traversal_or_dirty_segment_is_refused(self):
+        """`..`, an empty segment, a query or a fragment never resolves a repository."""
+        from otto.shared_reads import sign_event
+        for endpoint in (f"/repos/{REPO}/../evil/repo/issues/1/comments",
+                         f"/repos/{REPO}//issues/1/comments",
+                         f"/repos/{REPO}/issues/1/comments?per_page=1",
+                         f"/repos/{REPO}/issues/1/comments#frag"):
+            with self.subTest(endpoint=endpoint):
+                envelope = sign_event(SECRET, account="acct-1", endpoint=endpoint,
+                                      sender="otto-lead", delivery_id="dlv-path",
+                                      generation=7)
+                with tempfile.TemporaryDirectory() as temporary:
+                    reader = trigger_reader()
+                    with self.assertRaises(wake.WakeRefused):
+                        seam(temporary, reader=reader).boot(request(), envelope=envelope,
+                                                            now=1000.0)
+                    self.assertEqual(reader.reads, [])
+                    self.assertIsNone(lease_store(temporary).read())
             self.assertIsNone(lease_store(temporary).read())
 
 
