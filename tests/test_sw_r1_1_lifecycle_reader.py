@@ -519,6 +519,24 @@ class GoverningBriefTests(unittest.TestCase):
         state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
         self.assertNotIn("brief", state.values)
 
+    def test_two_live_lanes_resolve_no_brief(self):
+        # Ambiguity fails closed: the project is reached by two live lanes, so
+        # no single brief is identifiable and the guard must refuse, not admit
+        # a task on whichever lane happened to be visited first.
+        self.lane(release="current", lane="alpha", status="active", project="alpha")
+        self.lane(release="second", lane="beta", status="active", project="alpha")
+        state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
+        self.assertNotIn("brief", state.values)
+
+    def test_one_lane_with_two_current_releases_resolves_no_brief(self):
+        # Two current releases both carry the same live lane: the pair the lane
+        # was launched from is ambiguous, so fail closed rather than return the
+        # first edge's brief.
+        self.lane(release="current", lane="alpha", status="active", project="alpha")
+        self.lane(release="second", lane="alpha", status="active", project="alpha")
+        state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
+        self.assertNotIn("brief", state.values)
+
 
 class SoftwareSelectionBindingTests(unittest.TestCase):
     """SW R1.1: the installed software selection binds the packaged reader.

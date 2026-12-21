@@ -293,6 +293,12 @@ def _governing_brief(workspace, name: str) -> str | None:
     revision is the release document plus the lane brief it carries, exactly
     the pair the lane was launched from; a project with no live lane resolves
     no brief, so the guard refuses instead of fabricating one.
+
+    Ambiguity fails closed. A single live lane under a single current release
+    resolves its brief; a project reached by more than one live lane, or a
+    live lane whose current release is not unique, resolves no brief rather
+    than returning an arbitrary edge, so the guard refuses instead of
+    admitting a task on a brief it cannot identify.
     """
     from .delivery_guards import CURRENT, _graph
     from .ids import RecordRef
@@ -302,21 +308,27 @@ def _governing_brief(workspace, name: str) -> str | None:
         records, index = _graph(workspace)
     except (RelationshipError, OSError, ValueError):
         return None
+    digests: list[str] = []
     for membership in index.incoming(RecordRef("project", name), "includes-project"):
         lane = records.get(membership.source)
         if lane is None or lane.status not in CURRENT:
             continue
-        for edge in index.incoming(membership.source, "has-lane"):
-            release = records.get(edge.source)
-            if release is None:
-                continue
-            release_path = Path(workspace.root) / release.source.path
-            lane_path = Path(workspace.root) / lane.source.path
-            if release_path.is_file() and lane_path.is_file():
-                digest = hashlib.sha256(release_path.read_bytes())
-                digest.update(b"\0" + lane_path.read_bytes())
-                return digest.hexdigest()
-    return None
+        releases = [records.get(edge.source)
+                    for edge in index.incoming(membership.source, "has-lane")]
+        current = [release for release in releases
+                   if release is not None and release.status in CURRENT]
+        if len(current) != 1:
+            return None
+        release = current[0]
+        release_path = Path(workspace.root) / release.source.path
+        lane_path = Path(workspace.root) / lane.source.path
+        if release_path.is_file() and lane_path.is_file():
+            digest = hashlib.sha256(release_path.read_bytes())
+            digest.update(b"\0" + lane_path.read_bytes())
+            digests.append(digest.hexdigest())
+    if len(digests) != 1:
+        return None
+    return digests[0]
 
 
 def _completion_errors(invocation, name: str):
@@ -357,12 +369,15 @@ def read_lifecycle(invocation):
     starter exposes no field, and an unchecked owner decision is a finding,
     never evidence, so the declared guards refuse rather than fabricate.
 
-    Authority and custody facts (``actor``, ``allowed``, ``brief``, ``board``,
-    ``holder``, ``run-start``) are never inferred from arguments or pack prose.
-    They are resolved only from a workspace's declared ``[dispatch]`` binding
-    -- by the packaged dispatch composition the rules factory adds -- and stay
-    unset otherwise, so a fresh clone without an authorized run fails closed
-    with ``authority-unresolved``.
+    Authority and custody facts (``actor``, ``allowed``, ``board``, ``holder``,
+    ``run-start``) are never inferred from arguments or pack prose. They are
+    resolved only from a workspace's declared ``[dispatch]`` binding -- by the
+    packaged dispatch composition the rules factory adds -- and stay unset
+    otherwise, so a fresh clone without an authorized run fails closed with
+    ``authority-unresolved``. ``brief`` is not a ``[dispatch]`` fact: it is the
+    revision of the release and lane brief the project's live lane runs under,
+    resolved here from the workspace's own records and left unset when no
+    single live lane resolves one.
     """
     from .declarations import RecordHandle, StateRead
     from .ids import RecordRef, SourceLocation
