@@ -22,7 +22,7 @@ from otto.records import Record, load_records
 from otto.templates import create_project, project_template_files, read_task_rows
 from otto.transitions import Decision, Gate, invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
-from test_dispatch_commands import Fixture, HOLDER_KEY
+from test_dispatch_commands import FIXTURES, Fixture, HOLDER_KEY
 from test_dispatch_events import TASK
 
 
@@ -501,3 +501,155 @@ class ManifestSerialisationTests(unittest.TestCase):
         self.assertEqual([move.id for move in loaded.moves],
                          [move.id for move in expected.moves])
         self.assertEqual(set(loaded.decision_kinds), set(expected.decision_kinds))
+
+
+READER_MODULE = '''\
+"""Packaged-selection rig adapter (SW R1.1 item (d) D2).
+
+A workspace that declares ``rules = "packaged:software"`` needs no lifecycle
+reader of its own: the packaged factory binds ``software.lifecycle``. It only
+supplies the rig's domain ports -- the manifest's ``fixture.*`` bindings and
+the HB board reader -- so the packaged dispatch composition resolves over the
+rig without a per-workspace adapter reader.
+"""
+from otto import boards
+from otto.declarations import RuleRegistry
+from otto.dispatch_ports import bind_capacity_store
+from test_dispatch_commands import FIXTURES
+from test_dispatch_events import NativeTransport
+
+_HOLDER = {}
+
+
+def _fx(workspace):
+    return FIXTURES[str(workspace.root)]
+
+
+def software_dispatch_rules(workspace):
+    _HOLDER["workspace"] = workspace
+    fx = _fx(workspace)
+    world = fx.rig.world
+    capacity = bind_capacity_store(RuleRegistry(), fx.rig.store, name="fixture.capacity",
+                                   context_for=lambda _: fx.rig.context())
+    return RuleRegistry(readers={
+        "fixture.cards": lambda inv: world._count("cards", world.observation),
+        "fixture.actors": lambda inv: world._count("actors", world.actors),
+        "fixture.boards": lambda inv: world._count("boards", (world.binding,)),
+        "fixture.authority": lambda inv: world._count("authority", world.authority),
+        "fixture.proofs": fx.proof_port,
+        "fixture.capacity": capacity.readers["fixture.capacity"].func,
+        "fixture.command_store": lambda _: fx.rig.store,
+        "fixture.command_inputs": fx.inputs,
+        "fixture.projection": lambda _: fx.prepare_projection,
+        "fixture.promotion": fx.promotion_port,
+        "fixture.decision_authority": fx.decision_port,
+        "fixture.command-authority": lambda *args: True,
+        "fixture.known-red": lambda inv: fx.known_red,
+    })
+
+
+def software_board_reader():
+    world = _fx(_HOLDER["workspace"]).rig.world
+    return boards.ConditionalBoardReader(
+        NativeTransport(world.native, world.root, world.fail_page), scope="fixture")
+
+
+def software_policy(invocation, session):
+    fx = _fx(invocation.workspace)
+    return {"required_review": fx.required_review, "open_progress": "[ ]",
+            "review_reason": __REASON__, "head": fx.head, "request": fx.request,
+            "report": fx.report}
+'''.replace("__REASON__", repr(REASON))
+
+
+class PackagedWorkspace(Fixture):
+    """The TD rig with a packaged ``software`` selection and no adapter reader.
+
+    SW R1.1 item (d) D2: ``rules = "packaged:software"`` and a declared
+    ``[dispatch]`` manifest, so ``software.lifecycle`` is bound by packaged code
+    and the adapter exports only the rig's domain ports.
+    """
+
+    def __init__(self, test):
+        super().__init__(test, cards=[card()])
+        self.root = self.rig.root
+        self.pack = self.root / "projects/alpha"
+        self.tasks = self.pack / "tasks.md"
+        self.required_review = "no-review"
+        self.request = None
+        self.report = None
+        self.head = HEAD
+        (self.root / "projects").mkdir()
+        (self.root / "pipelines").mkdir()
+        (self.root / "pipelines/delivery.toml").write_bytes(
+            (RESOURCES / "delivery.toml").read_bytes())
+        (self.root / "releases").mkdir()
+        with (self.root / "otto.toml").open("a") as config:
+            config.write('[kinds.project]\nname = "projects"\nfolder = "projects"\n')
+            config.write((RESOURCES / "declarations.toml").read_text())
+        self.refresh()
+
+    def _write_workspace(self):
+        import json
+        from test_dispatch_events import EXTRA
+        root = self.rig.root
+        (root / "transitions/dispatch").mkdir(parents=True)
+        (root / "transitions/dispatch/manifest.toml").write_text(
+            manifest_toml(self.raw), encoding="utf-8")
+        types = "".join(f"{name} = {json.dumps(value)}\n"
+                        for name, value in sorted(EXTRA.items()))
+        (root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
+            '[adapters]\nmodule = "reader.py"\n'
+            '[boards.types]\n' + types +
+            '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n'
+            '[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n',
+            encoding="utf-8")
+        (root / "reader.py").write_text(READER_MODULE, encoding="utf-8")
+        FIXTURES[str(root)] = self
+        self.workspace = load_workspace(root)
+
+    def select(self):
+        for name in SOFTWARE:
+            path = Path("transitions", name + ".toml")
+            (self.root / path).write_bytes(
+                (RESOURCES.parent / "dispatch" / path.name).read_bytes())
+        self.refresh()
+
+    def refresh(self):
+        self.workspace = load_workspace(self.root)
+
+
+class PackagedCompositionTests(unittest.TestCase):
+    """SW R1.1 item (d) D2: the packaged factory binds the real reader over the rig."""
+
+    def setUp(self):
+        self.fx = PackagedWorkspace(self)
+        self.fx.select()
+
+    def run_command(self, name, *args, dry_run=False):
+        self.fx.refresh()
+        return invoke(self.fx.workspace, name, args, dry_run=dry_run)
+
+    def test_the_installed_reader_is_bound_by_packaged_code_not_a_fixture(self):
+        from otto.declarations import rule_factory
+        registry = rule_factory(self.fx.workspace)(self.fx.workspace)
+        self.assertEqual(registry.readers["software.lifecycle"].source, "packaged:software")
+
+    def test_project_new_draft_resolves_the_packaged_reader_and_writes_a_pack(self):
+        f = self.fx
+        preview = self.run_command("project-new", "alpha", "A test project", dry_run=True)
+        self.assertTrue(preview.ok, preview.render())
+        self.assertEqual(len(preview.planned_changes), 3)
+        self.assertFalse(f.pack.exists())
+        receipt = self.run_command("project-new", "alpha", "A test project")
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertIn("**Status:** queued", (f.pack / "plan.md").read_text())
+
+    def test_project_ready_refuses_the_unedited_starter_pack(self):
+        f = self.fx
+        self.assertTrue(self.run_command("project-new", "alpha", "A test project").ok)
+        f.refresh()
+        refused = self.run_command("project-ready", "alpha")
+        self.assertFalse(refused.ok, refused.render())
+        self.assertIn("field-missing", {g.code for g in refused.findings}, refused.render())
