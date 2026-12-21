@@ -261,5 +261,36 @@ class PlainPathTests(GhBudgetTestCase):
         self.assertEqual(run.calls[0][-1], ENDPOINT)
 
 
+class CrossTokenCacheTests(GhBudgetTestCase):
+    def test_a_second_credential_never_reuses_the_first_validator_or_body(self):
+        self.ledger(SCOPE_A, remaining={gb.CORE: 5000})
+        self.ledger(SCOPE_B, remaining={gb.CORE: 5000})
+        seed = GhRun(rest_replies=[rest({"who": "a"}, remaining=4999)])
+        self.assertEqual(
+            gh.read(ENDPOINT, run=seed, operation="task-flow", scope=SCOPE_A),
+            {"who": "a"})
+        # token-b holds no validator of its own, so it must send none: a real
+        # server answers the cold read 200, never scope A's cached body.
+        warm = GhRun(rest_replies=[rest({"who": "b"}, etag='"b"', remaining=4999)])
+        self.assertEqual(
+            gh.read(ENDPOINT, run=warm, operation="task-flow", scope=SCOPE_B),
+            {"who": "b"})
+        self.assertNotIn("If-None-Match", " ".join(warm.calls[0]))
+        self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (0, 2))
+        # One cache partition per credential.
+        self.assertEqual(len(self.cache_entries()), 2)
+
+    def test_the_same_credential_still_revalidates_its_own_entry(self):
+        self.ledger(SCOPE_A, remaining={gb.CORE: 5000})
+        seed = GhRun(rest_replies=[rest({"n": 1}, remaining=4999)])
+        gh.read(ENDPOINT, run=seed, operation="pulse", scope=SCOPE_A)
+        warm = GhRun(rest_replies=[rest(status=304, etag=ETAG)])
+        self.assertEqual(gh.read(ENDPOINT, run=warm, operation="pulse", scope=SCOPE_A),
+                         {"n": 1})
+        self.assertIn("If-None-Match: " + ETAG, warm.calls[0])
+        self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (1, 1))
+        self.assertEqual(len(self.cache_entries()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

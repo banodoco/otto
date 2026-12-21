@@ -13,9 +13,10 @@ it cheap, and both have a single home here:
   overall timeout and a wait for the reported rate-limit reset.
 
 Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
-endpoint, written atomically so concurrent processes on one machine share them
-safely. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1` prints a
-one-line `304`/`200` count to stderr when the process exits.
+`(credential, endpoint)`, written atomically so concurrent processes on one
+machine share them safely — two tokens on one host never share an ETag or a
+cached body. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1`
+prints a one-line `304`/`200` count to stderr when the process exits.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +47,9 @@ _STATUS = re.compile(r"HTTP/\S+\s+(\d{3})")
 _REPORTED = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure",
              "PENDING": "pending", "EXPECTED": "pending"}
 _GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+_CACHE_SCOPES: dict[str, str] = {}
+# The scope probe (a `gh` CLI round trip) runs once, not once per reader.
+_CACHE_LOCK = threading.Lock()
 
 
 class GitHubUnavailable(RuntimeError):
@@ -93,32 +98,35 @@ def cache_dir() -> Path:
     return Path(base) / "otto" / "gh-etag"
 
 
-def _entry_path(endpoint: str) -> Path:
-    return cache_dir() / (hashlib.sha256(endpoint.encode("utf-8")).hexdigest() + ".json")
+def _entry_path(scope: str, endpoint: str) -> Path:
+    key = f"{scope}\x00{endpoint}"
+    return cache_dir() / (hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json")
 
 
-def _load(endpoint: str):
-    """The cached {etag, body} for `endpoint`, or None when absent or unusable."""
+def _load(scope: str, endpoint: str):
+    """The cached {etag, body} for `(scope, endpoint)`, or None when unusable."""
     try:
-        entry = json.loads(_entry_path(endpoint).read_text(encoding="utf-8"))
+        entry = json.loads(_entry_path(scope, endpoint).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if (not isinstance(entry, dict) or entry.get("endpoint") != endpoint
+    if (not isinstance(entry, dict) or entry.get("scope") != scope
+            or entry.get("endpoint") != endpoint
             or not isinstance(entry.get("etag"), str) or not entry["etag"]
             or "body" not in entry):
         return None
     return entry
 
 
-def _store(endpoint: str, etag: str, body) -> None:
+def _store(scope: str, endpoint: str, etag: str, body) -> None:
     directory = cache_dir()
     try:
         directory.mkdir(parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
-                json.dump({"endpoint": endpoint, "etag": etag, "body": body}, file)
-            os.replace(temporary, _entry_path(endpoint))
+                json.dump({"scope": scope, "endpoint": endpoint, "etag": etag, "body": body},
+                          file)
+            os.replace(temporary, _entry_path(scope, endpoint))
         except BaseException:
             try:
                 os.unlink(temporary)
@@ -192,7 +200,7 @@ def _check_endpoint(endpoint: str) -> None:
         raise ValueError("endpoint must be a printable slash-prefixed REST path")
 
 
-def _rest_reply(endpoint: str, run):
+def _rest_reply(endpoint: str, run, scope: str):
     """One `gh api` REST GET as a budget :class:`github_budget.Reply`.
 
     A 200 payload is the parsed body and a 304 payload the cached body, so the
@@ -204,7 +212,7 @@ def _rest_reply(endpoint: str, run):
     (``gh`` itself failed, e.g. exit 4 on a broker host) reports as a transient
     502 so a bounded retry still applies.
     """
-    cached = _load(endpoint) if enabled() else None
+    cached = _load(scope, endpoint) if enabled() else None
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -214,7 +222,7 @@ def _rest_reply(endpoint: str, run):
     if status == 304 and cached is not None:
         STATS["304"] += 1
         try:
-            os.utime(_entry_path(endpoint))
+            os.utime(_entry_path(scope, endpoint))
         except OSError:
             pass
         return budget.Reply(304, headers, cached["body"])
@@ -225,9 +233,38 @@ def _rest_reply(endpoint: str, run):
             raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
         STATS["200"] += 1
         if etag and enabled():
-            _store(endpoint, etag, parsed)
+            _store(scope, endpoint, etag, parsed)
         return budget.Reply(200, headers, parsed)
     return budget.Reply(status if status is not None else 502, headers, None)
+
+
+def _cache_scope(scope: str | None) -> str:
+    """The credential partition a cached ETag and body are keyed under.
+
+    An explicit ``scope`` wins. Otherwise the running credential context is
+    used — ``otto/boards.py::board_credential_scope`` — so a raw ``GH_TOKEN``
+    (or ``GITHUB_TOKEN``) hashes to its own label and a host whose ``gh`` CLI
+    is the credential resolves once to its installation label. Resolved labels
+    are memoized per raw-token value, so the ``gh`` probe runs once and two
+    tokens on one host still keep two partitions. A host with no resolvable
+    context falls back to one host-level label rather than refuse: the plain
+    read must still work, and there is no second credential to keep it from.
+    """
+    if scope:
+        return scope
+    from .boards import BoardReadError, board_credential_scope
+    key = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    label = _CACHE_SCOPES.get(key)
+    if label is None:
+        with _CACHE_LOCK:
+            label = _CACHE_SCOPES.get(key)
+            if label is None:
+                try:
+                    label = board_credential_scope()
+                except BoardReadError:
+                    label = "ctx-unknown"
+                _CACHE_SCOPES[key] = label
+    return label
 
 
 def _credential(scope: str | None):
@@ -256,16 +293,24 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     read the budget could not complete raises :class:`GitHubUnavailable` with
     its disposition, never an empty result, and the credential's reserve keeps
     the last slice for a control read.
+
+    Either way the cached ETag and body are keyed by the credential (see
+    :func:`_cache_scope`), so a second token on one host never sends or
+    receives the first token's validator or cached body.
     """
     _check_endpoint(endpoint)
     run = run or _run
     if operation is not None:
+        scope = _cache_scope(scope)
         outcome = _credential(scope).read(
-            operation, lambda: _rest_reply(endpoint, run), control=control)
+            operation, lambda: _rest_reply(endpoint, run, scope), control=control)
         if not outcome.known:
             raise GitHubUnavailable(f"gh read {operation} incomplete: {outcome.reason}")
         return outcome.payload
-    cached = _load(endpoint) if enabled() else None
+    cached = None
+    if enabled():
+        scope = _cache_scope(scope)
+        cached = _load(scope, endpoint)
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -276,7 +321,7 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
         # gh exits 1 on a 304; the status line, not the exit code, says what happened.
         STATS["304"] += 1
         try:
-            os.utime(_entry_path(endpoint))
+            os.utime(_entry_path(scope, endpoint))
         except OSError:
             pass
         return cached["body"]
@@ -288,7 +333,7 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
         raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
     STATS["200"] += 1
     if etag and enabled():
-        _store(endpoint, etag, parsed)
+        _store(scope, endpoint, etag, parsed)
     return parsed
 
 
@@ -442,7 +487,8 @@ def _delay(rollup: dict, interval: float, clock) -> float:
 
 
 def watch(repository: str, number: int, *, interval: float = 60.0, timeout: float = 1800.0,
-          sleep=time.sleep, clock=time.time, run=None, operation: str | None = None) -> dict:
+          sleep=time.sleep, clock=time.time, run=None, operation: str | None = None,
+          control: bool = False, scope: str | None = None) -> dict:
     """Poll a pull request's checks until they finish or the timeout elapses.
 
     The first rollup is immediate. While it is pending, polls are at least
@@ -451,12 +497,13 @@ def watch(repository: str, number: int, *, interval: float = 60.0, timeout: floa
     reported reset instead. The result is the last rollup seen; a still-pending
     one means the timeout elapsed first. When ``operation`` is given each poll
     is admitted against that operation's budget (``pr-checks`` names this
-    caller), so a watched rollup spends the shared GraphQL budget rather than
-    the whole poll loop bypassing it.
+    caller) on ``scope``'s credential, so a watched rollup spends the shared
+    GraphQL budget rather than the whole poll loop bypassing it.
     """
     interval = _positive(interval, "poll interval")
     deadline = clock() + _positive(timeout, "timeout")
-    run = run or (lambda repo, num: checks(repo, num, operation=operation))
+    run = run or (lambda repo, num: checks(repo, num, operation=operation,
+                                           control=control, scope=scope))
     while True:
         rollup = run(repository, number)
         if rollup["state"] != "pending":
