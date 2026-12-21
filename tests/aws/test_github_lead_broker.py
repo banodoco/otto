@@ -184,6 +184,17 @@ def run(argv, **kwargs):
                           **kwargs)
 
 
+# TAP is the one reporter every supported Node prints the same way, so it is
+# the only output this file can parse. The default moved from ``tap`` to
+# ``spec`` at Node 22, and ``spec`` prints no summary of its own, so a run that
+# left the choice to the runner parsed on one machine and found nothing on
+# another. Naming the reporter also makes the runner wrap the handler's JSON
+# log lines as ``#`` comments, which keeps the footer the only summary in the
+# stream.
+TAP_REPORTER = "--test-reporter=tap"
+TAP_FOOTER = re.compile(r"^# (tests|pass|fail|skipped) (\d+)$", re.MULTILINE)
+
+
 class NodeBrokerSuiteTests(unittest.TestCase):
     """The handler's own proof: run it, and require it to be clean."""
 
@@ -191,14 +202,13 @@ class NodeBrokerSuiteTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if shutil.which("node") is None:
             raise unittest.SkipTest("node is required to run the broker proof")
-        cls.result = run(["node", "--test", str(NODE_SUITE)], cwd=str(ROOT))
+        cls.result = run(["node", "--test", TAP_REPORTER, str(NODE_SUITE)],
+                         cwd=str(ROOT))
 
     def counts(self) -> dict:
-        found = {}
-        for key, value in re.findall(r"^# (tests|pass|fail) (\d+)$",
-                                     self.result.stdout, re.MULTILINE):
-            found[key] = int(value)
-        return found
+        """The TAP footer's counters, keyed by name; empty when it is missing."""
+        return {key: int(value)
+                for key, value in TAP_FOOTER.findall(self.result.stdout)}
 
     def test_suite_passes(self) -> None:
         self.assertEqual(self.result.returncode, 0,
@@ -206,14 +216,15 @@ class NodeBrokerSuiteTests(unittest.TestCase):
 
     def test_suite_reports_every_case(self) -> None:
         counts = self.counts()
-        self.assertEqual(counts.get("fail"), 0, self.result.stdout)
-        self.assertGreaterEqual(counts.get("pass", 0), 30,
+        self.assertEqual(sorted(counts), ["fail", "pass", "skipped", "tests"],
+                         f"no TAP footer in the run output\n{self.result.stdout}")
+        self.assertEqual(counts["fail"], 0, self.result.stdout)
+        self.assertGreaterEqual(counts["pass"], 30,
                                 "the broker proof must run its whole matrix")
-        self.assertEqual(counts.get("tests"), counts.get("pass"))
+        self.assertEqual(counts["tests"], counts["pass"])
 
     def test_suite_skips_nothing(self) -> None:
-        self.assertEqual(self.result.stdout.count("# skipped 0"), 1,
-                         self.result.stdout)
+        self.assertEqual(self.counts().get("skipped"), 0, self.result.stdout)
 
 
 class BrokerIdentityTests(unittest.TestCase):
