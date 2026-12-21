@@ -21,6 +21,12 @@ test('defaults pollSeconds and dedupes trusted case-insensitively', () => {
   assert.deepEqual(config.trusted, ['Alice', 'bob']);
 });
 
+test('trusted accepts GitHub App bot logins but rejects a bare marker', () => {
+  const config = normalizeConfig({ ...base, trusted: ['alice', 'dependabot[bot]'] });
+  assert.deepEqual(config.trusted, ['alice', 'dependabot[bot]']);
+  assert.throws(() => normalizeConfig({ ...base, trusted: ['[bot]'] }), /logins/);
+});
+
 test('accepts hub transport with bot/updates modes', () => {
   const config = normalizeConfig({ version: 1, transport: 'hub', issue: 'o/r#42', name: 'mgr', mode: 'updates', trusted: ['alice'] });
   assert.equal(config.mode, 'updates');
