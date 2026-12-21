@@ -606,5 +606,54 @@ class LeadFindings(unittest.TestCase):
                 self.assertEqual(json.loads(out), empty_table())
 
 
+class HostOverlap(unittest.TestCase):
+    """WR-4: two same-host slots sharing a minute are refused statically and named."""
+
+    HOSTED = GOOD + 'host = "i-host-1"\n'
+
+    def _hosted(self, slot, role, *, host="i-host-1", minutes="[30, 0]"):
+        return (self.HOSTED.replace("lane:loop/orchestrator", f"lane:{slot}")
+                .replace('"orchestrator"', f'"{role}"')
+                .replace('host = "i-host-1"', f'host = "{host}"')
+                .replace("due_minutes = [30, 0]", f"due_minutes = {minutes}"))
+
+    def test_overlapping_same_host_slots_are_refused(self):
+        # Two roles on one host both due at :00 and :30: the table fails closed.
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher")
+        self.assertEqual(slots(brief(a), brief(b)), empty_table())
+
+    def test_non_overlapping_same_host_slots_are_admitted(self):
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher", minutes="[15]")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_overlapping_different_hosts_are_admitted(self):
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher", host="i-host-2")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_a_hostless_slot_never_conflicts(self):
+        a = GOOD.replace("lane:loop/orchestrator", "lane:a")
+        b = self._hosted("b", "dispatcher")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_refusal_names_both_slots(self):
+        from otto.runtime.schedules import overlap_conflicts, refuse_overlapping_slots
+        rows = [
+            {"host": "i-host-1", "role": "orchestrator", "run": "r",
+             "source": "a.md", "due_minutes": [0, 30]},
+            {"host": "i-host-1", "role": "dispatcher", "run": "r",
+             "source": "b.md", "due_minutes": [30]},
+        ]
+        conflicts = overlap_conflicts(rows)
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["minutes"], [30])
+        with self.assertRaises(ValueError) as caught:
+            refuse_overlapping_slots(rows)
+        self.assertIn("orchestrator", str(caught.exception))
+        self.assertIn("dispatcher", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
