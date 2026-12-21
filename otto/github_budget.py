@@ -1,13 +1,16 @@
 """One shared GitHub rate budget for every dashboard read.
 
-Every session on a machine reads GitHub with the same token, so the REST core
+Every session on a machine reads GitHub with one token, so the REST core
 quota, the search quota and the GraphQL point budget are shared between all of
 them. The dashboard callers — task flow, pulse, readiness and the pull-request
 checks rollup — issue overlapping reads; without one coordinator each of them
 retries on its own, each of them drains the same bucket, and a routine refresh
 can exhaust the capacity a write readback or an admission decision needs.
 
-This module is that coordinator. One thread-safe object per process
+This module is that coordinator. GitHub meters its quotas per credential, so
+the coordinator is partitioned per credential (``for_credential``): one
+thread-safe object per process *and* per token, never shared between two
+tokens. Each one
 
 * follows the three budgets apart (``core``, ``search`` and ``graphql``),
   because GitHub meters them separately: a search exhaustion waits on its own
@@ -333,7 +336,12 @@ _SHARED_LOCK = threading.Lock()
 
 
 def shared() -> GitHubBudget:
-    """The one process-wide budget every dashboard caller shares."""
+    """The one process-wide budget for callers with no credential label.
+
+    Production callers that hold a credential use :func:`for_credential`, so
+    this is the unscoped default for a bare process-wide coordinator; two
+    credentials never reach it.
+    """
     global _SHARED
     with _SHARED_LOCK:
         if _SHARED is None:
@@ -347,3 +355,79 @@ def budget_for(operation: str) -> str:
         return OPERATION_BUDGET[operation]
     except KeyError:
         raise GitHubBudgetError(f"unknown dashboard operation {operation!r}") from None
+
+
+# --- Credential partition --------------------------------------------------
+#
+# GitHub meters its three quotas per credential, so two tokens on one host are
+# two independent buckets: a read under one token must never be admitted
+# against — or spend — another's. The partition key is the caller's credential
+# scope, the same stable label `otto/boards.py::board_credential_scope` gives a
+# board reader and `otto/shared_reads.py::ReadKey.scope` gives a shared
+# observation, so a host that already keeps two credentials' cached bodies
+# apart keeps their budgets apart too. This module never derives, reads or
+# stores a token itself; it keys only on the label the caller already holds.
+
+
+class CredentialBudget:
+    """One credential's budget plus per-operation request accounting.
+
+    ``read`` names the dashboard operation (task flow, pulse, readiness, the
+    pull-request checks rollup or a search), admits the read against that
+    operation's budget on this credential, and counts the operation's reads and
+    upstream requests. Those counts are a delta source for telemetry, not a
+    rate meter: the budget, not the counter, bounds the spend, so a caller that
+    never reads its deltas still cannot overspend.
+    """
+
+    def __init__(self, scope: str, *, budget: GitHubBudget | None = None):
+        if not isinstance(scope, str) or not scope:
+            raise GitHubBudgetError("a credential scope must be a nonempty string")
+        self.scope = scope
+        self.budget = budget if budget is not None else GitHubBudget()
+        self._lock = threading.Lock()
+        self._reads: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
+        self._requests: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
+
+    def read(self, operation: str, request: Callable[[], Reply], *,
+             control: bool = False) -> Outcome:
+        """One dashboard operation's bounded read on this credential."""
+        kind = budget_for(operation)
+        outcome = self.budget.read(kind, request, control=control)
+        with self._lock:
+            self._reads[operation] += 1
+            self._requests[operation] += outcome.attempts
+        return outcome
+
+    def deltas(self) -> dict[str, dict[str, int]]:
+        """Per-operation ``reads`` and upstream ``requests`` since construction."""
+        with self._lock:
+            return {operation: {"reads": self._reads[operation],
+                                "requests": self._requests[operation]}
+                    for operation in OPERATION_BUDGET}
+
+    def snapshot(self) -> dict:
+        """One credential's budgets and per-operation deltas, for telemetry."""
+        return {"scope": self.scope, "budget": self.budget.snapshot(),
+                "operations": self.deltas()}
+
+
+_CREDENTIALS: dict[str, CredentialBudget] = {}
+_CREDENTIALS_LOCK = threading.Lock()
+
+
+def for_credential(scope: str) -> CredentialBudget:
+    """The one budget for one credential context, created on first use.
+
+    Two scopes never share a budget, mirroring the way two tokens never share a
+    GitHub quota. ``scope`` is a credential fingerprint, never a token, so the
+    returned object is safe to keep in a process-wide registry.
+    """
+    if not isinstance(scope, str) or not scope:
+        raise GitHubBudgetError("a credential scope must be a nonempty string")
+    with _CREDENTIALS_LOCK:
+        ledger = _CREDENTIALS.get(scope)
+        if ledger is None:
+            ledger = CredentialBudget(scope)
+            _CREDENTIALS[scope] = ledger
+        return ledger
