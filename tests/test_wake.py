@@ -670,6 +670,34 @@ class EnvelopeTests(unittest.TestCase):
                 request(), envelope=envelope, now=1000.0)
             self.assertEqual(booted.lease.wake_generation, 5)
 
+    def test_a_matching_root_issue_still_confirms_the_comment_issue(self):
+        """Even when --board-issue matches the signed /issues/{N}, the fetched
+        comment's own issue is confirmed: a signed event for one issue must not
+        dispatch a request that wakes on a comment on another (cross-issue
+        comment replay)."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/176/comments",
+                              sender="otto-lead", delivery_id="dlv-match", generation=8)
+
+        def fake_read_board(reader_arg, **kwargs):
+            return SimpleNamespace(messages=(), proposed_scan={}, segments=(1,),
+                                   complete=True, coverage={}, cache_stats={})
+
+        reader = trigger_reader()  # its comment's html_url names issue 1, not 176
+        original = wake.boards.read_board
+        wake.boards.read_board = fake_read_board
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    seam(temporary, reader=reader).boot(
+                        request(root_issue=176, run="run-1"), envelope=envelope,
+                        now=1000.0)
+                self.assertIn("comment is on issue 1", str(caught.exception))
+                self.assertIsNone(lease_store(temporary).read())
+        finally:
+            wake.boards.read_board = original
+
     def test_an_event_for_another_comment_cannot_dispatch_this_request(self):
         """A signed /issues/comments/{id} is bound to the request's comment, before any read."""
         from otto.shared_reads import sign_event
