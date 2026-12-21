@@ -102,13 +102,18 @@ Parameters:
     Description: GitHub App id, required only when the secret is a bare PEM body.
   LeadRoleNames:
     Type: CommaDelimitedList
+    # No hyphens and no other punctuation: each name is pasted directly into a
+    # CloudFormation logical id (`LeadRole<name>`) by the Fn::ForEach loop, and
+    # only alphanumerics are valid there.
+    AllowedPattern: "[A-Za-z0-9]+"
     Description: >-
-      IAM role names, one per Lead host, for example "otto-lead-a,otto-lead-b".
-      A role is created for each; it may invoke this function's URL only (the
-      role ARN is the permission's principal, never "*"), a bare
-      InvokeFunction is additionally conditioned on
-      lambda:InvokedViaFunctionUrl, and the name must also appear in
-      LeadRoleMapJson.
+      IAM role names, one per Lead host, for example
+      "OttoLeadRole,AstridR18LeadRole,AstridR19LeadRole". Each must be
+      strictly alphanumeric so it is a valid CloudFormation logical id. A role
+      is created for each; it may invoke this function's URL only (the role ARN
+      is the permission's principal, never "*"), a bare InvokeFunction is
+      additionally conditioned on lambda:InvokedViaFunctionUrl, and the name
+      must also appear in LeadRoleMapJson.
   LeadRoleMapJson:
     Type: String
     Description: >-
@@ -409,7 +414,7 @@ Resources:
     - LeadRole${LeadName}:
         Type: AWS::IAM::Role
         Properties:
-          RoleName: !Ref LeadName
+          RoleName: !Sub "${LeadName}"
           Description: !Sub "Lead host role ${LeadName}: invoke the GitHub broker URL only."
           AssumeRolePolicyDocument:
             Version: "2012-10-17"
@@ -441,10 +446,24 @@ Resources:
                     Condition:
                       Bool:
                         lambda:InvokedViaFunctionUrl: "true"
+                  - Sid: DenyDirectInvoke
+                    # Belt and braces: even if a later edit added a broad allow
+                    # for InvokeFunction, this Deny still refuses any call that
+                    # did not arrive through the Function URL, so the effective
+                    # permission can never be widened by an Allow alone.
+                    # `BoolIfExists` is deliberate -- when the key is absent (a
+                    # bare InvokeFunction API call) the condition is true and
+                    # the Deny applies.
+                    Effect: Deny
+                    Action: lambda:InvokeFunction
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      BoolIfExists:
+                        lambda:InvokedViaFunctionUrl: "false"
       LeadInstanceProfile${LeadName}:
         Type: AWS::IAM::InstanceProfile
         Properties:
-          InstanceProfileName: !Ref LeadName
+          InstanceProfileName: !Sub "${LeadName}"
           Roles:
             - !Ref "LeadRole${LeadName}"
       # The Function URL's resource policy, one per Lead role ARN. There is no

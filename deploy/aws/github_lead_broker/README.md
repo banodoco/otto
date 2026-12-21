@@ -13,7 +13,7 @@ one approval the ruleset requires, and can do nothing else.
 | `index.mjs` | The Lambda: identity, allow-list, kill switch, atomic quota, audit log, GitHub calls |
 | `test_lead_broker.mjs` | `node:test` proof of every security invariant, fully offline |
 | `template.yaml` | CloudFormation: function, `AWS_IAM` Function URL, per-Lead roles, quota table, audit bucket, kill switch |
-| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready` a Lead host runs |
+| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready` a Lead host runs (see the PATH shim below) |
 | `../../tests/aws/test_github_lead_broker.py` | Runs the Node suite, validates the template, proves nothing private is baked in |
 
 ## How identity works
@@ -47,21 +47,30 @@ service only when a request arrived through the Function URL, so a direct
 | 2 | Caller role registered in `LEAD_ROLE_MAP_JSON` | `403 forbidden_role` |
 | 3 | Caller account is the pinned one | `403 forbidden_role` |
 | 4 | Body is JSON with a known operation, `owner/name` repo, positive `pull_number`, 40-hex `expected_head_sha` | `400 bad_request` |
-| 5 | Write-ahead audit object reaches S3 | `503 audit_unavailable` |
-| 6 | Repository is allow-listed for this role | `403 repo_not_allowed` |
-| 7 | SSM kill switch reads exactly `"true"` | `503 kill_switch_closed` |
-| 8 | Hourly counter is reserved (atomic, before any GitHub call) | `503 quota_unavailable` / `429 rate_limited` |
+| 5 | Repository is allow-listed for this role | `403 repo_not_allowed` |
+| 6 | SSM kill switch reads exactly `"true"` | `503 kill_switch_closed` |
+| 7 | Hourly counter reserved — atomic, before any GitHub call | `429 rate_limited` / `503 quota_unavailable` |
+| 8 | Write-ahead audit object reaches S3 | `503 audit_unavailable` |
 | 9 | App credentials resolve from Secrets Manager | `503 secret_unavailable` |
-| 10 | Live PR base branch is allow-listed for this role | `403 base_branch_not_allowed` |
-| 11 | Live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
-| 12 | Approval only: the PR is not a draft | `409 draft_pull_request` |
-| 13 | Approval only: the App is not the PR's author | `403 self_approval` |
+| 10 | Live PR is described (head commit and author present) | `502 github_error` |
+| 11 | Live PR is still **open** | `409 pull_request_not_open` |
+| 12 | Live PR base branch is allow-listed for this role | `403 base_branch_not_allowed` |
+| 13 | Live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
+| 14 | Approval only: the PR is not a draft | `409 draft_pull_request` |
+| 15 | Approval only: the App is not the PR's author | `403 self_approval` |
 
-`expected_head_sha` is mandatory for all three operations and is used three
-times by the one merge-capable verb: as the pre-flight comparison, as the
-review's `commit_id`, and as GraphQL's `expectedHeadOid`. A push that lands
-between the check and the act is therefore rejected by GitHub itself rather
-than merged.
+The rows run in exactly the order `index.mjs` enforces them. Every refusal
+carries a stable `error` code plus `retryable` and `next_action` (and
+`429 rate_limited` a `reset_at_utc`), so a caller — human or agent — knows
+whether to retry. `409 head_sha_mismatch` is a terminal
+`STOP: PR head moved after verification; re-review new commits before
+approving`: the request can never succeed against the commit you looked at.
+
+`expected_head_sha` is mandatory for all three operations. The one
+merge-capable verb pins it at GitHub itself — as the pre-flight comparison, as
+the review's `commit_id`, and as GraphQL's `expectedHeadOid` (or the REST
+`sha` on the clean-status direct merge below). A push that lands between the
+check and the act is therefore rejected by GitHub itself rather than merged.
 
 `close_pr` and `ready_pr` are **preflight**-checked rather than atomic: the head
 commit is compared once, immediately before the call, and GitHub offers no
@@ -80,8 +89,9 @@ recorded refusals rather than a substitute for them:
 - **base-branch retargeting** — the broker refuses a pull request whose live
   `base.ref` is outside the role's allow-list, while the Ruleset is what stops a
   branch from being retargeted into a protected base at all;
-- **post-approval pushes** — the review pins `commit_id` and auto-merge pins
-  `expectedHeadOid`, while the Ruleset's `dismiss_stale_reviews: true` and
+- **post-approval pushes** — the review pins `commit_id` and both merge paths
+  pin the head (`expectedHeadOid` for auto-merge, `sha` for the clean-status
+  direct merge), while the Ruleset's `dismiss_stale_reviews: true` and
   `require_last_push_approval: true`, together with `CODEOWNERS`, are what
   invalidate an approval once a new commit lands.
 
@@ -124,13 +134,36 @@ content, so a leak would require simultaneously defeating both.
 
 ## A partial success is recorded, never hidden
 
-`approve_and_automerge` makes two GitHub calls. If the review is submitted and
-auto-merge then fails, the review is *already on the record at GitHub*: the
-broker writes `outcome: "partial_approved_automerge_failed"`,
+`approve_and_automerge` makes up to three GitHub calls. If the review is
+submitted and the merge then fails, the review is *already on the record at
+GitHub*: the broker writes `outcome: "partial_approved_automerge_failed"`,
 `mutation_applied: true` and the captured `review_id` into the completion
 object, and answers with that `review_id` plus `approved: true,
 auto_merge: false`. It never claims that nothing was mutated, because something
 was.
+
+### An already-clean pull request is merged directly
+
+GitHub refuses `enablePullRequestAutoMerge` with **"Pull request is in clean
+status"** when the pull request already satisfies every rule — nothing is left
+for auto-merge to wait on. That is not a failure: the broker completes the
+merge with `PUT /repos/<repo>/pulls/<n>/merge`, pinned to the same
+`expected_head_sha` and using the role's merge method. GitHub still enforces
+every Ruleset, required check and `CODEOWNERS` rule on that call, and rejects
+it outright if the head moved. The response reports
+`state: "merged"` and the resulting `merge_sha`. A pull request that merely
+queues reports `state: "queued_waiting_on_required_reviews_or_checks"`.
+
+### An unacknowledged approval is "unknown", never "nothing happened"
+
+If the approval request itself fails with a `5xx` or a transport error, GitHub
+may have recorded the review without ever returning a response. The write is
+unacknowledged, so the completion object records
+`outcome: "unknown_after_approve_request"` with `mutation_applied: "unknown"`,
+and the response is a `502 approval_outcome_unknown` whose `next_action` is
+`inspect PR reviews on GitHub before retrying`. A `4xx`, by contrast, is GitHub
+saying it rejected the review and nothing was written, so that is a plain
+`denied` with `mutation_applied: false`.
 
 ## Setup
 
@@ -167,6 +200,11 @@ branch, targeting the branches or patterns you want, with:
 - **Bypass list empty.** No team, no app, no role. This is what makes the
   broker's approval the only way in and what keeps `--admin` from mattering.
 
+Then, in **Settings → General → Pull Requests**, tick **Allow auto-merge**.
+Without this checkbox `enablePullRequestAutoMerge` either errors or silently
+does nothing, and the broker falls back to the clean-status direct merge below
+only when GitHub reports the PR as already clean — so tick it before deploying.
+
 ### 4. Deploy the stack
 
 ```sh
@@ -181,21 +219,26 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
       GitHubLeadAppSecretId="$LEAD_APP_SECRET_ARN" \
-      LeadRoleNames="otto-lead-a,otto-lead-b" \
+      LeadRoleNames="OttoLeadRole,AstridR18LeadRole,AstridR19LeadRole" \
       LeadRoleMapJson="$(cat lead-role-map.json)"
 ```
+
+`LeadRoleNames` is a comma-delimited list, and **every name must be strictly
+alphanumeric** (`^[A-Za-z0-9]+$`) with no hyphens or other punctuation: each
+name is pasted directly into a CloudFormation logical id (`LeadRole<name>`) by
+the template's `Fn::ForEach` loop, where only alphanumerics are valid.
 
 `LeadRoleMapJson` is the whole authorisation model — one entry per Lead, keyed
 by role name or full role ARN:
 
 ```json
 {
-  "otto-lead-a": {
+  "OttoLeadRole": {
     "repositories": ["example-org/example-repo"],
     "base_branches": ["main"],
     "merge_method": "SQUASH"
   },
-  "arn:aws:iam::<account-id>:role/otto-lead-b": {
+  "arn:aws:iam::<account-id>:role/AstridR18LeadRole": {
     "repositories": ["example-org/example-repo", "example-org/other-repo"],
     "base_branches": ["main", "release"]
   }
@@ -215,7 +258,7 @@ only**. Attach the matching profile to each Lead box:
 ```sh
 aws ec2 associate-iam-instance-profile \
   --instance-id "$INSTANCE_ID" \
-  --iam-instance-profile Name=otto-lead-a
+  --iam-instance-profile Name=OttoLeadRole
 ```
 
 ### 6. Open the kill switch
@@ -227,7 +270,7 @@ aws ssm put-parameter --name "$KILL_SWITCH_PARAM" --value "true" --overwrite
 ```
 
 Setting it to `"false"`, deleting it, or breaking the broker's SSM permission
-all stop every call at step 7 above.
+all stop every call at step 6 above.
 
 ## Using it from a Lead host
 
@@ -237,18 +280,79 @@ export OTTO_LEAD_BROKER_URL="$(aws cloudformation describe-stacks \
   --query 'Stacks[0].Outputs[?OutputKey==`BrokerFunctionUrl`].OutputValue' \
   --output text)"
 
-deploy/aws/github_lead_broker/gh_lead_overlay.sh pr merge 123 --sha "$(git rev-parse HEAD)"
+deploy/aws/github_lead_broker/gh_lead_overlay.sh pr merge 123 --sha <verified-pr-head-sha>
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr ready 123 --sha "$SHA"
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr close 123 --sha "$SHA"
-```
+
+`--sha` must be the head commit you actually reviewed, taken from
+`gh pr view 123 --json headRefOid`. It is a pin, not a convenience: if the PR
+head has moved since you looked, the broker refuses with
+`409 head_sha_mismatch` and never approves the new commits for you. Do not
+`git rev-parse HEAD` your local checkout — that says nothing about the PR.
 
 The script SigV4-signs the request with the host's own instance-profile
 credentials, so the broker learns the caller's role from AWS. It resolves the
-repository from `--repo`, `$OTTO_LEAD_REPO` or `remote.origin.url`, and the
-commit id from `--sha`, `$OTTO_LEAD_HEAD_SHA`, `gh pr view`, or
-`git ls-remote <remote> refs/pull/<n>/head` — the last two need no write
-access and the last needs no credential at all. `--dry-run` prints the exact
-request and stops.
+repository from `--repo`/`-R`, `$OTTO_LEAD_REPO` or `remote.origin.url`, and
+the commit id from `--sha`, `$OTTO_LEAD_HEAD_SHA`, `gh pr view`, or
+`git ls-remote https://github.com/<repo>.git refs/pull/<n>/head` — the last two
+need no write access, and the `ls-remote` form asks GitHub itself, never the
+local `origin` remote, which may point at a fork or a mirror. `--dry-run`
+prints the exact request and stops.
+
+### Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `OTTO_LEAD_BROKER_URL` | The broker Function URL to POST to (or `--url`). Must match the Lambda Function URL shape; anything else is refused before signing. |
+| `OTTO_LEAD_REPO` | `owner/name` to act on (or `--repo`/`-R`); falls back to `remote.origin.url`. |
+| `OTTO_LEAD_HEAD_SHA` | The commit to pin (or `--sha`); otherwise resolved from `gh pr view` / `git ls-remote`. |
+| `OTTO_LEAD_DRY_RUN` | `1` prints the request and stops without signing or connecting. |
+| `AWS_REGION` / `AWS_DEFAULT_REGION` | Signing region; defaults to the region in the broker URL. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Optional; when unset the host's instance profile is used via IMDSv2. |
+
+### Exit codes
+
+`0` success, `2` the script was used incorrectly, `3` the broker refused
+terminally (do not retry), `4` the broker refused transiently (safe to retry
+later). On success the script prints a one-line summary to stderr —
+`approved + merged <sha>`, `approved + auto-merge queued (waiting on required
+checks/CODEOWNERS)`, `closed pull request <n>`, or `marked ready for review` —
+and the full JSON response to stdout.
+
+### Installing the `gh` PATH shim
+
+On a Lead box, `gh` should never be able to merge, approve or close a pull
+request: those are the broker's job. Install a shim named `gh` earlier on
+`PATH` than the real binary, so a Lead's `gh pr merge|close|ready` is served by
+the broker and everything else still works. Create it in a directory near the
+front of `PATH` (for example `/usr/local/bin/gh`):
+
+```sh
+#!/usr/bin/env bash
+# /usr/local/bin/gh -- route the three privileged verbs to the broker.
+set -euo pipefail
+OVERLAY=/opt/otto/deploy/aws/github_lead_broker/gh_lead_overlay.sh
+case "${1:-}" in
+  pr)
+    case "${2:-}" in
+      merge|close|ready)
+        shift
+        exec "$OVERLAY" pr "$@"
+        ;;
+    esac
+    ;;
+esac
+exec /usr/bin/gh "$@"
+```
+
+```sh
+sudo install -m 0755 gh-shim /usr/local/bin/gh
+```
+
+The shim forwards every standard `gh pr merge` flag (`--auto`,
+`--delete-branch`/`-d`, `--squash`/`-s`, `--merge`/`-m`, `--rebase`/`-r`,
+`--repo`/`-R`) to `gh_lead_overlay.sh`, which accepts and ignores the ones the
+broker fixes itself; anything else falls through to the real `gh`.
 
 Request and response contract:
 
@@ -265,18 +369,26 @@ Request and response contract:
   "operation": "approve_and_automerge",
   "repo": "owner/name", "pull_number": 123,
   "base_branch": "main", "head_sha": "…",
-  "lead": { "role_arn": "…", "slug": "otto-lead-a" },
-  "github": { "review_id": 456, "auto_merge": true, "merge_method": "SQUASH" },
+  "lead": { "role_arn": "…", "slug": "OttoLeadRole" },
+  "github": { "review_id": 456, "auto_merge": true,
+              "state": "queued_waiting_on_required_reviews_or_checks",
+              "merge_method": "SQUASH" },
   "quota": { "key": "<role-arn>#2026010203", "used": 1, "cap": 20 },
   "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
 ```
 
-A review that landed but whose auto-merge failed is neither a success nor a
+When GitHub reports the pull request as already clean, the broker merges it
+directly and `github` instead carries `{ "state": "merged", "merge_sha": "…",
+"merged": true, "auto_merge": false, "clean_status_merge": true }`.
+
+A review that landed but whose merge then failed is neither a success nor a
 clean refusal:
 
 ```json
 { "ok": false, "error": "automerge_failed",
-  "message": "the review was submitted but auto-merge could not be enabled: …",
+  "message": "the review was submitted but the merge could not be completed: …",
+  "retryable": false,
+  "next_action": "inspect the review and auto-merge state on GitHub before retrying",
   "repo": "owner/name", "pull_number": 123,
   "approved": true, "auto_merge": false, "review_id": 456,
   "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
@@ -285,8 +397,22 @@ clean refusal:
 The matching completion object carries
 `"outcome": "partial_approved_automerge_failed"` and `"mutation_applied": true`.
 
-A refusal carries `{"ok": false, "error": "<code>", "message": "…"}` and the
-HTTP status from the table above.
+An approval whose response never arrived is reported as an unacknowledged write,
+not as a failure that changed nothing:
+
+```json
+{ "ok": false, "error": "approval_outcome_unknown",
+  "message": "the approval request did not complete and GitHub may have recorded it; …",
+  "retryable": false,
+  "next_action": "inspect PR reviews on GitHub before retrying",
+  "approved": "unknown", "auto_merge": false, "review_id": null }
+```
+
+Every refusal carries `{"ok": false, "error": "<code>", "message": "…",
+"retryable": <bool>, "next_action": "…"}` and the HTTP status from the table
+above; `429 rate_limited` additionally carries `reset_at_utc`. The matching
+completion object carries `"mutation_applied"` as `true`, `false`, or the
+string `"unknown"` for an unacknowledged write.
 
 ## Audit log
 
@@ -325,11 +451,14 @@ python3 -m unittest discover -s tests -p 'test_github_lead_broker.py'
 The Node suite drives the real handler with in-memory Secrets Manager, SSM,
 DynamoDB and S3 clients and a routed `fetch`, so it needs no credential, socket
 or AWS SDK. It pins the unforgeable-identity, cross-repo, commit-pin,
-kill-switch, atomic-quota, self-approval, draft, append-only-audit,
+open-PR, kill-switch, atomic-quota, self-approval, draft, append-only-audit,
 zero-token-response, per-operation-scope, private-repository-read,
-partial-success and TTL-attribute invariants. The Python test runs it, walks
-the CloudFormation resource graph to prove it has no dependency cycle, checks
-that no Lambda permission names a wildcard principal and that every
-`lambda:InvokeFunction` is conditioned on the Function URL, validates the
-template's structure line by line, exercises the host wrapper, and proves no
-deployment file names a private organisation, account, repository or secret.
+clean-status-direct-merge, queued-auto-merge, unacknowledged-approval,
+machine-actionable-refusal and TTL-attribute invariants. The Python test runs
+it, walks the CloudFormation resource graph to prove it has no dependency
+cycle, checks that no Lambda permission names a wildcard principal, that every
+`lambda:InvokeFunction` *allow* is conditioned on the Function URL and that a
+direct invoke is *explicitly denied*, validates the template's structure line
+by line (including the `Fn::ForEach` `${Identifier}` substitution), exercises
+the host wrapper and its `gh`-flag handling, and proves no deployment file
+names a private organisation, account, repository or secret.

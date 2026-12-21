@@ -18,8 +18,8 @@
 # learns the caller's role ARN from AWS rather than from anything this script
 # says. The pull request is pinned by commit id: `expected_head_sha` is read
 # from --sha, then $OTTO_LEAD_HEAD_SHA, then `gh pr view`, then
-# `git ls-remote <remote> refs/pull/<n>/head` -- the last two need no write
-# access and the ls-remote form needs no credential at all.
+# `git ls-remote https://github.com/<repo>.git refs/pull/<n>/head` -- the last
+# two need no write access and the ls-remote form needs no token.
 #
 # The URL is validated against the Lambda Function URL shape before anything is
 # signed, Python runs in isolated mode (`-I`, so nothing in the working
@@ -34,8 +34,9 @@
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
 #                         optional; otherwise the instance role is used
 #
-# Exit codes: 0 the broker reported success; 1 the broker refused or the
-# request failed; 2 this script was used incorrectly.
+# Exit codes: 0 the broker reported success; 1 an unexpected local failure;
+# 2 this script was used incorrectly; 3 the broker refused terminally (do not
+# retry); 4 the broker refused transiently (safe to retry later).
 
 set -euo pipefail
 
@@ -53,16 +54,20 @@ usage: gh_lead_overlay.sh [options] pr <merge|close|ready> <pull-number>
 
 options:
   --url URL        broker Function URL            (default $OTTO_LEAD_BROKER_URL)
-  --repo OWNER/NAME  repository                  (default $OTTO_LEAD_REPO)
+  --repo, -R OWNER/NAME  repository              (default $OTTO_LEAD_REPO)
   --sha SHA        commit id to pin              (default $OTTO_LEAD_HEAD_SHA)
   --reason TEXT    note recorded with the call
   --dry-run        print the request that would be sent and stop
   -h, --help       this message
 
-`pr merge` approves at the pinned commit and queues auto-merge; `pr close`
-closes the pinned pull request; `pr ready` marks the pinned draft ready for
-review. --squash, --merge and --rebase are accepted and ignored: the merge
-method is fixed by the broker stack, not by the caller.
+The usual `gh pr merge` flags are accepted so this shim can stand in for `gh`
+on PATH. `--auto` is the default (auto-merge is what `pr merge` requests) and
+`--delete-branch`/`-d` is handled by the repository, not the broker; both are
+accepted and ignored. `--squash`/`-s`, `--merge`/`-m` and `--rebase`/`-r` are
+accepted and ignored too: the merge method is fixed by the broker stack.
+
+Exit codes: 0 success, 2 usage, 3 terminal refusal (do not retry), 4
+retryable transient error.
 USAGE
 }
 
@@ -76,12 +81,16 @@ positional=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --url) [ "$#" -ge 2 ] || die_usage "--url needs a value"; url="$2"; shift 2 ;;
-        --repo) [ "$#" -ge 2 ] || die_usage "--repo needs a value"; repo="$2"; shift 2 ;;
+        --repo|-R) [ "$#" -ge 2 ] || die_usage "$1 needs a value"; repo="$2"; shift 2 ;;
         --sha|--expected-head-sha) [ "$#" -ge 2 ] || die_usage "$1 needs a value"; sha="$2"; shift 2 ;;
         --reason) [ "$#" -ge 2 ] || die_usage "--reason needs a value"; reason="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --dry-run) dry_run=1; shift ;;
-        --squash|--merge|--rebase)
+        # `gh pr merge --auto` asks for exactly what `pr merge` already does.
+        --auto) shift ;;
+        # Deleting the branch is a repository setting, never a broker action.
+        --delete-branch|-d) shift ;;
+        --squash|-s|--merge|-m|--rebase|-r)
             printf '%s: note: the merge method is fixed by the broker stack, not by this flag\n' "$PROG" >&2
             shift
             ;;
@@ -138,12 +147,12 @@ if [ -z "$sha" ]; then
     fi
 fi
 if [ -z "$sha" ]; then
-    origin="$(git config --get remote.origin.url 2>/dev/null || true)"
-    if [ -n "$origin" ]; then
-        # refs/pull/<n>/head is readable without any credential on a public
-        # repository, which is what keeps this path token-free.
-        sha="$(git ls-remote "$origin" "refs/pull/${number}/head" 2>/dev/null | cut -f1 || true)"
-    fi
+    # Ask GitHub itself, over HTTPS, for the pull request's current head. The
+    # local `origin` remote may point at a fork, a mirror or an internal host,
+    # so it must never be the source of the commit pin. No credential is
+    # prompted for: a public ref reads without one and anything else fails.
+    sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/${repo}.git" \
+        "refs/pull/${number}/head" 2>/dev/null | cut -f1 || true)"
 fi
 if [ -z "$sha" ]; then
     printf '%s: cannot read the pull request head commit; pass --sha <40-hex>\n' "$PROG" >&2
@@ -340,22 +349,53 @@ def main():
         body = error.read().decode("utf-8", "replace")
         status = error.code
     except urllib.error.URLError as error:
-        fail(f"cannot reach the broker at {url}: {error.reason}", 1)
+        # The broker was never reached, so nothing happened on GitHub and the
+        # call is safe to repeat: a retryable transient failure.
+        fail(f"cannot reach the broker at {url}: {error.reason}", 4)
 
     try:
-        pretty = json.dumps(json.loads(body), indent=2, sort_keys=True)
+        parsed = json.loads(body)
     except ValueError:
-        pretty = body
-    print(pretty)
+        parsed = None
+    print(json.dumps(parsed, indent=2, sort_keys=True) if parsed is not None else body)
 
-    if status >= 400:
-        raise SystemExit(1)
-    try:
-        if not json.loads(body).get("ok", False):
-            raise SystemExit(1)
-    except ValueError:
-        raise SystemExit(1)
-    return 0
+    if status < 400 and isinstance(parsed, dict) and parsed.get("ok") is True:
+        print(f"{prefix()}{success_summary(env('OTTO_OPERATION'), parsed)}", file=sys.stderr)
+        return 0
+
+    # A refusal. Honour the broker's own `retryable` flag when it is present,
+    # and fall back to "a 5xx is transient, anything else is terminal".
+    retryable = parsed.get("retryable") if isinstance(parsed, dict) else None
+    if not isinstance(retryable, bool):
+        retryable = status >= 500
+    code = parsed.get("error") if isinstance(parsed, dict) else None
+    next_action = parsed.get("next_action") if isinstance(parsed, dict) else None
+    label = "retryable" if retryable else "terminal"
+    line = [f"{prefix()}refused ({label})"]
+    if code:
+        line.append(str(code))
+    if next_action:
+        line.append(f"-> {next_action}")
+    print(" ".join(line), file=sys.stderr)
+    return 4 if retryable else 3
+
+
+def prefix():
+    return "gh_lead_overlay: "
+
+
+def success_summary(operation, parsed):
+    """One crisp line an agent (or a human) can act on without parsing JSON."""
+    github = parsed.get("github") or {}
+    if operation == "approve_and_automerge":
+        if github.get("state") == "merged":
+            return f"approved + merged {github.get('merge_sha') or parsed.get('head_sha') or ''}".strip()
+        return "approved + auto-merge queued (waiting on required checks/CODEOWNERS)"
+    if operation == "close_pr":
+        return f"closed pull request {parsed.get('pull_number')}"
+    if operation == "ready_pr":
+        return "already ready for review" if github.get("already_ready") else "marked ready for review"
+    return "ok"
 
 
 raise SystemExit(main())

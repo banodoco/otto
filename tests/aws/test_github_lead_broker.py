@@ -319,15 +319,39 @@ class TemplateTests(unittest.TestCase):
         outside = self.text.split("Fn::ForEach::LeadRoles:", 1)[0]
         self.assertNotIn("AWS::Lambda::Permission", outside)
 
-    def test_every_plain_invoke_is_conditioned_on_the_function_url(self) -> None:
-        statements = action_statements(uncommented(self.text), "lambda:InvokeFunction")
-        self.assertGreaterEqual(len(statements), 1)
+    def test_every_plain_invoke_allow_is_conditioned_on_the_function_url(self) -> None:
+        self.assertIn("Sid: InvokeBrokerFunction", self.text)
+        # `lambda:InvokedViaFunctionUrl` is written by the service on the
+        # Function URL path and cannot be set by a caller, so the Allow is what
+        # keeps a bare InvokeFunction API call from reaching the broker.
+        statements = [
+            statement
+            for statement in action_statements(uncommented(self.text), "lambda:InvokeFunction")
+            if "Bool:" in statement
+        ]
+        self.assertGreaterEqual(len(statements), 1, "an InvokeFunction Allow is URL-conditioned")
         for statement in statements:
-            # `lambda:InvokedViaFunctionUrl` is written by the service on the
-            # Function URL path and cannot be set by a caller, so a bare
-            # InvokeFunction API call can never reach the broker.
-            self.assertIn("Bool:", statement)
+            self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", statement)
             self.assertIn('lambda:InvokedViaFunctionUrl: "true"', statement)
+
+    def test_a_direct_invoke_is_explicitly_denied(self) -> None:
+        """Even a future broad Allow cannot enable a bare InvokeFunction."""
+        self.assertIn("Sid: DenyDirectInvoke", self.text)
+        self.assertIn("Effect: Deny", self.text)
+        # `BoolIfExists` (not `Bool`) is the point: an absent key -- a bare
+        # InvokeFunction API call -- reads as "false" and is denied.
+        statements = [
+            statement
+            for statement in action_statements(uncommented(self.text), "lambda:InvokeFunction")
+            if "BoolIfExists:" in statement
+        ]
+        self.assertGreaterEqual(
+            len(statements), 1, "a direct InvokeFunction must be explicitly denied"
+        )
+        for statement in statements:
+            self.assertIn("Action: lambda:InvokeFunction", statement)
+            self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", statement)
+            self.assertIn('lambda:InvokedViaFunctionUrl: "false"', statement)
 
     def test_the_function_is_node_20_with_local_code(self) -> None:
         self.assertIn("Runtime: nodejs20.x", self.text)
@@ -349,17 +373,27 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("- !Ref LeadRoleNames", self.text)
         self.assertIn("Type: AWS::IAM::InstanceProfile", self.text)
         self.assertIn("Type: CommaDelimitedList", self.text)
+        # Fn::ForEach interpolates its loop identifier with `${Identifier}`, not
+        # `!Ref Identifier`; the latter would become a literal, unresolved ref.
+        self.assertNotIn("!Ref LeadName", self.text)
+        self.assertIn('RoleName: !Sub "${LeadName}"', self.text)
+        self.assertIn('InstanceProfileName: !Sub "${LeadName}"', self.text)
+        # Only alphanumerics: the name is pasted into a logical id in the loop.
+        self.assertIn('AllowedPattern: "[A-Za-z0-9]+"', self.text)
 
     def test_a_lead_role_may_only_invoke_this_function_url(self) -> None:
         role = self.text.split("Fn::ForEach::LeadRoles:", 1)[1]
         role = role.split("LeadInstanceProfile${LeadName}:", 1)[0]
         actions = sorted(re.findall(r"^\s+(?:- )?Action:\s*(\S+)\s*$", role, re.MULTILINE))
-        # The EC2 trust policy, and nothing but the two invoke actions.
-        self.assertEqual(actions, ["lambda:InvokeFunction", "lambda:InvokeFunctionUrl",
-                                   "sts:AssumeRole"])
+        # The EC2 trust policy, the two invoke actions, and the explicit Deny
+        # that refutes any direct InvokeFunction.
+        self.assertEqual(actions, ["lambda:InvokeFunction", "lambda:InvokeFunction",
+                                   "lambda:InvokeFunctionUrl", "sts:AssumeRole"])
         self.assertIn("lambda:FunctionUrlAuthType: AWS_IAM", role)
         self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", role)
         self.assertIn('lambda:InvokedViaFunctionUrl: "true"', role)
+        self.assertIn("Effect: Deny", role)
+        self.assertIn('lambda:InvokedViaFunctionUrl: "false"', role)
 
     def test_the_broker_policy_can_append_to_the_audit_log_but_not_delete(self) -> None:
         role = self.text.split("BrokerExecutionRole:", 1)[1].split("LeadBrokerFunctionUrl:", 1)[0]
@@ -587,6 +621,39 @@ class OverlayTests(unittest.TestCase):
         result = self.overlay("--dry-run", "pr", "merge", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Authorization", result.stdout)
+
+    def test_the_standard_gh_merge_flags_are_accepted(self) -> None:
+        """The shim must stand in for `gh pr merge`, flags and all."""
+        for flag in ("--auto", "--delete-branch", "-d", "--squash", "-s",
+                     "--merge", "-m", "--rebase", "-r"):
+            with self.subTest(flag=flag):
+                result = self.overlay(flag, "--dry-run", "pr", "merge", "7")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["operation"], "approve_and_automerge")
+                self.assertEqual(payload["pull_number"], 7)
+
+    def test_repo_can_be_selected_with_the_gh_short_flag(self) -> None:
+        result = self.overlay("--dry-run", "-R", "other-org/other-repo", "pr", "merge", "7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["repo"], "other-org/other-repo")
+
+    def test_the_sha_fallback_asks_github_not_the_local_remote(self) -> None:
+        text = OVERLAY.read_text(encoding="utf-8")
+        # The commit pin must come from GitHub over HTTPS, never from whatever
+        # `origin` happens to point at (a fork, a mirror, an internal host).
+        self.assertIn('"https://github.com/${repo}.git"', text)
+        self.assertNotIn('git ls-remote "$origin"', text)
+
+    def test_the_exit_codes_distinguish_terminal_from_retryable(self) -> None:
+        text = OVERLAY.read_text(encoding="utf-8")
+        # The mapping is what lets an agent decide whether to retry: 3 is a
+        # terminal refusal, 4 a retryable transient error.
+        self.assertIn("return 4 if retryable else 3", text)
+        self.assertIn('retryable = parsed.get("retryable")', text)
+        # A refusal carries a crisp one-line summary on stderr.
+        self.assertIn("success_summary", text)
+        self.assertIn("approved + auto-merge queued", text)
 
 
 class PrivacyTests(unittest.TestCase):

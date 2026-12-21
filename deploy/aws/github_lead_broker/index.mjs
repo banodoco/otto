@@ -42,9 +42,9 @@
  * 6. hourly quota reserved atomically in DynamoDB -- **before any GitHub call**
  *    (`429` at the cap, `503` if the table cannot be reached);
  * 7. write-ahead audit object in S3 (`503` if it cannot be written);
- * 8. review eligibility: base branch allow-listed (`403`), head commit still
- *    the pinned one (`409`), pull request not a draft (`409`), and its author
- *    is not this App (`403`);
+ * 8. review eligibility: pull request still open (`409`), base branch
+ *    allow-listed (`403`), head commit still the pinned one (`409`), pull
+ *    request not a draft (`409`), and its author is not this App (`403`);
  * 9. the GitHub call pins `expected_head_sha` again, so a push between 8 and 9
  *    is rejected by GitHub rather than merged;
  * 10. completion object appended to the same immutable prefix.
@@ -76,12 +76,33 @@
  *
  * ## Partial success is recorded, never hidden
  *
- * `approve_and_automerge` makes two GitHub calls. If the review is submitted
- * and auto-merge then fails, the review is already on the record at GitHub, so
- * the completion object is written with
+ * `approve_and_automerge` makes up to three GitHub calls. If the review is
+ * submitted and auto-merge then fails, the review is already on the record at
+ * GitHub, so the completion object is written with
  * `outcome: "partial_approved_automerge_failed"`, `mutation_applied: true` and
  * the captured `review_id`, and the response reports that `review_id` with
  * `approved: true, auto_merge: false` rather than pretending nothing happened.
+ *
+ * GitHub refuses `enablePullRequestAutoMerge` with "Pull request is in clean
+ * status" when the pull request already satisfies every rule. That is not a
+ * failure: the broker completes the merge directly, pinned to the same commit,
+ * and reports `state: "merged"` with the resulting `merge_sha`. A pull request
+ * that merely queues reports `state: "queued_waiting_on_required_reviews_or_checks"`.
+ *
+ * If the approval request itself fails with a 5xx or a transport error, GitHub
+ * may have recorded the review without ever returning a response. The write is
+ * then unacknowledged, so the completion object records
+ * `outcome: "unknown_after_approve_request"` with `mutation_applied: "unknown"`
+ * and the response is a `502` that says to inspect the reviews before retrying.
+ * It never claims `mutation_applied: false` after a write that may have landed.
+ *
+ * ## Every error is machine-actionable
+ *
+ * Every error response carries `retryable` and `next_action` alongside its
+ * stable `error` code, so a caller can tell a transient failure it may repeat
+ * from a decision that will never succeed on its own; `429 rate_limited` also
+ * carries `reset_at_utc`. `gh_lead_overlay.sh` maps them to distinct exit
+ * codes (2 usage, 3 terminal refusal, 4 retryable).
  *
  * ## Quota, not counting
  *
@@ -196,6 +217,36 @@ function respond(statusCode, payload) {
 }
 
 /**
+ * What a caller should do after each refusal.
+ *
+ * Every error response carries a `retryable` flag and a `next_action` string,
+ * so an agent can tell a transient failure it may simply repeat from a
+ * decision that will never succeed on its own. This table is the single source
+ * of truth; a code that is missing from it falls back to "retry a 5xx, stop
+ * otherwise".
+ */
+const REFUSAL_HINTS = Object.freeze({
+  unauthenticated: { retryable: false, next_action: "stop; the request carried no verified IAM caller" },
+  forbidden_role: { retryable: false, next_action: "stop and wait for an operator to register this role" },
+  bad_request: { retryable: false, next_action: "fix the request fields and send a well-formed body" },
+  repo_not_allowed: { retryable: false, next_action: "stop; this lead role may not act on that repository" },
+  base_branch_not_allowed: { retryable: false, next_action: "stop; this lead role may not merge into that base branch" },
+  pull_request_not_open: { retryable: false, next_action: "do not retry; PR is already merged or closed" },
+  head_sha_mismatch: { retryable: false, next_action: "re-review PR head before re-running" },
+  draft_pull_request: { retryable: false, next_action: "run ready_pr at the same commit, then approve" },
+  self_approval: { retryable: false, next_action: "stop; the Lead App may not approve its own pull request" },
+  kill_switch_closed: { retryable: false, next_action: "stop and wait for operator to open kill switch" },
+  rate_limited: { retryable: true, next_action: "wait for the hourly window to reset, then retry once" },
+  quota_unavailable: { retryable: true, next_action: "retry shortly; the quota table is unreachable" },
+  secret_unavailable: { retryable: true, next_action: "retry shortly; the Lead App secret is unreadable" },
+  audit_unavailable: { retryable: true, next_action: "retry shortly; the audit bucket is unreachable" },
+  approval_outcome_unknown: { retryable: false, next_action: "inspect PR reviews on GitHub before retrying" },
+  automerge_failed: { retryable: false, next_action: "inspect the review and auto-merge state on GitHub before retrying" },
+  github_error: { retryable: false, next_action: "stop; GitHub did not answer as expected" },
+  internal_error: { retryable: false, next_action: "stop; the broker hit an unexpected failure" },
+});
+
+/**
  * A refusal. Carries a stable machine code, the HTTP status and (optionally)
  * extra response fields.
  */
@@ -211,12 +262,29 @@ class Refusal extends Error {
     this.name = "Refusal";
     this.statusCode = statusCode;
     this.code = code;
-    this.extra = extra;
+    const hint = REFUSAL_HINTS[code] ?? {
+      retryable: statusCode >= 500,
+      next_action: "stop; an unexpected refusal code was returned",
+    };
+    this.retryable = typeof extra.retryable === "boolean" ? extra.retryable : hint.retryable;
+    this.nextAction = typeof extra.next_action === "string" ? extra.next_action : hint.next_action;
+    /** The status GitHub itself returned, when this refusal came from a call. */
+    this.upstreamStatus = Number.isInteger(extra.upstream_status) ? extra.upstream_status : null;
+    this.extra = { ...extra };
+    delete this.extra.retryable;
+    delete this.extra.next_action;
   }
 
   /** The response body for this refusal. */
   toPayload() {
-    return { ok: false, error: this.code, message: this.message, ...this.extra };
+    return {
+      ok: false,
+      error: this.code,
+      message: this.message,
+      retryable: this.retryable,
+      next_action: this.nextAction,
+      ...this.extra,
+    };
   }
 }
 
@@ -530,10 +598,14 @@ class GitHub {
     }
     if (!response.ok) {
       const detail = parsed && typeof parsed === "object" ? parsed.message : text;
+      // The status GitHub answered with is preserved, so a caller can tell a
+      // 5xx (which may hide a write that did land) from a 4xx (which cannot
+      // have written anything).
       throw new Refusal(
         response.status === 404 ? 404 : 502,
         "github_error",
         `GitHub ${method} ${path} failed with ${response.status}: ${redact(detail ?? "no body")}`,
+        { upstream_status: response.status, retryable: response.status >= 500 },
       );
     }
     return parsed;
@@ -607,7 +679,10 @@ class GitHub {
       parsed = null;
     }
     if (!response.ok || !parsed) {
-      throw new Refusal(502, "github_error", `GitHub GraphQL failed with ${response.status}`);
+      throw new Refusal(502, "github_error", `GitHub GraphQL failed with ${response.status}`, {
+        upstream_status: response.status,
+        retryable: response.status >= 500,
+      });
     }
     if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
       const first = parsed.errors[0]?.message ?? "unknown error";
@@ -662,6 +737,24 @@ class GitHub {
        }`,
       { pullRequestId: nodeId, expectedHeadOid: headSha, mergeMethod },
     );
+  }
+
+  /**
+   * Complete a merge the repository has already cleared.
+   *
+   * GitHub refuses `enablePullRequestAutoMerge` with "Pull request is in clean
+   * status" when the pull request already satisfies every rule; the merge can
+   * then be completed directly. It is pinned to the exact commit (`sha`), so
+   * GitHub rejects it if the head moved, and GitHub still enforces every
+   * Ruleset, required check and CODEOWNERS rule before merging.
+   *
+   * @param {{repository: string, pullNumber: number, sha: string, mergeMethod: string}} params
+   */
+  merge({ repository, pullNumber, sha, mergeMethod }) {
+    return this.rest("PUT", `/repos/${repository}/pulls/${pullNumber}/merge`, {
+      token: this.token,
+      body: { sha, merge_method: String(mergeMethod ?? "MERGE").toLowerCase() },
+    });
   }
 
   /**
@@ -840,6 +933,11 @@ export function createHandler(deps) {
         throw new Refusal(429, "rate_limited", "hourly attempt cap reached for this lead role", {
           quota_key: key,
           quota_cap: config.maxApprovalsPerHour,
+          // The window the counter is keyed to ends at the top of the next
+          // hour; an agent can wait for it rather than probing.
+          reset_at_utc: new Date(
+            Math.floor(now() / 3_600_000) * 3_600_000 + 3_600_000,
+          ).toISOString(),
         });
       }
       throw new Refusal(
@@ -891,7 +989,9 @@ export function createHandler(deps) {
     /**
      * The completion record, written after the decision on every audited path.
      *
-     * `extra` carries outcome-specific fields (today: `review_id`), so a
+     * `mutationApplied` is deliberately tri-state: `true`, `false`, or the
+     * string `"unknown"` when a write was requested but its result never came
+     * back. `extra` carries outcome-specific fields (today: `review_id`), so a
      * partial success can be recorded precisely instead of being flattened
      * into a bare "denied".
      */
@@ -917,7 +1017,7 @@ export function createHandler(deps) {
           quota_cap: config.maxApprovalsPerHour,
           outcome,
           error: error ?? null,
-          mutation_applied: mutationApplied === true,
+          mutation_applied: mutationApplied,
           review_id: null,
           elapsed_ms: now() - started,
           ...extra,
@@ -1035,6 +1135,15 @@ export function createHandler(deps) {
       if (typeof author !== "string" || author === "") {
         throw new Refusal(502, "github_error", "GitHub did not return a pull request author");
       }
+      // GitHub is the source of truth for the pull request's state: a merged
+      // or closed pull request must never be approved again, so this is
+      // checked before any mutation rather than left to GitHub to refuse.
+      if (pull?.state !== "open") {
+        throw new Refusal(409, "pull_request_not_open", "the pull request is already merged or closed", {
+          state: typeof pull?.state === "string" ? pull.state : null,
+        });
+      }
+
       // The live base branch is read from GitHub, never from the caller, and
       // must be one this role may merge into. A retarget into a protected base
       // is additionally impossible because the repository's Ruleset pins the
@@ -1052,9 +1161,12 @@ export function createHandler(deps) {
       // invalidate the approval if a commit lands after it. close_pr and
       // ready_pr stop here, which is sound: neither can merge.
       if (liveSha !== request.expectedHeadSha) {
-        throw new Refusal(409, "head_sha_mismatch", "the pull request head moved; re-read the commit id and retry", {
-          live_head_sha: liveSha,
-        });
+        throw new Refusal(
+          409,
+          "head_sha_mismatch",
+          "STOP: PR head moved after verification; re-review new commits before approving",
+          { live_head_sha: liveSha },
+        );
       }
       if (request.operation === "approve_and_automerge") {
         // GitHub refuses to approve a draft, and an unreadable draft flag is
@@ -1091,12 +1203,64 @@ export function createHandler(deps) {
       let applied = true;
 
       if (request.operation === "approve_and_automerge") {
-        const review = await github.approve({
-          repository: request.repo,
-          pullNumber: request.pullNumber,
-          commitId: request.expectedHeadSha,
-          body: `Approved by the Lead GitHub broker for ${lead.slug}.${note}`.trim(),
-        });
+        const mergeMethod = lead.merge_method ?? config.mergeMethod;
+        let review;
+        try {
+          review = await github.approve({
+            repository: request.repo,
+            pullNumber: request.pullNumber,
+            commitId: request.expectedHeadSha,
+            body: `Approved by the Lead GitHub broker for ${lead.slug}.${note}`.trim(),
+          });
+        } catch (error) {
+          // A 4xx is GitHub saying it rejected the review: nothing was written
+          // and the caller may fix the request. Anything else -- a 5xx or a
+          // transport failure -- may hide a review GitHub already recorded, so
+          // the outcome is "unknown" rather than "nothing happened", which
+          // would invite a duplicate approval.
+          const rejectedUpstream =
+            error instanceof Refusal &&
+            typeof error.upstreamStatus === "number" &&
+            error.upstreamStatus < 500;
+          if (rejectedUpstream) throw error;
+          const recorded = await writeCompletion(
+            "unknown_after_approve_request",
+            "approval_outcome_unknown",
+            "unknown",
+          );
+          log({
+            event: "unknown_after_approve_request",
+            operation: request.operation,
+            repo: request.repo,
+            pull_number: request.pullNumber,
+            error: redact(error?.message ?? error),
+            elapsed_ms: now() - started,
+          });
+          return respond(502, {
+            ok: false,
+            error: "approval_outcome_unknown",
+            message:
+              "the approval request did not complete and GitHub may have recorded it; inspect the pull request reviews before retrying",
+            retryable: false,
+            next_action: "inspect PR reviews on GitHub before retrying",
+            operation: request.operation,
+            repo: request.repo,
+            pull_number: request.pullNumber,
+            base_branch: baseRef,
+            head_sha: request.expectedHeadSha,
+            author,
+            approved: "unknown",
+            auto_merge: false,
+            review_id: null,
+            lead: { role_arn: roleArn, slug: lead.slug },
+            quota,
+            audit: {
+              intent_key: intentKey,
+              result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+              result_written: recorded,
+            },
+          });
+        }
         const reviewId = review?.id ?? null;
 
         // From here the review exists at GitHub. If auto-merge then fails the
@@ -1104,16 +1268,52 @@ export function createHandler(deps) {
         // say so rather than reporting that nothing was mutated.
         let autoMerge = null;
         let autoMergeFailure = null;
+        let cleanStatus = false;
         try {
           const queued = await github.enableAutoMerge({
             nodeId,
             headSha: request.expectedHeadSha,
-            mergeMethod: lead.merge_method ?? config.mergeMethod,
+            mergeMethod,
           });
           autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest ?? null;
           if (!autoMerge) autoMergeFailure = "GitHub did not enable auto-merge";
         } catch (error) {
-          autoMergeFailure = redact(error?.message ?? error);
+          // GitHub refuses auto-merge on a pull request that already satisfies
+          // every rule ("Pull request is in clean status"). That is not a
+          // failure: the merge can be completed directly, still pinned to the
+          // exact commit, and GitHub still enforces every Ruleset, required
+          // check and CODEOWNERS rule.
+          if (error instanceof Refusal && /clean status/i.test(error.message)) {
+            cleanStatus = true;
+          } else {
+            autoMergeFailure = redact(error?.message ?? error);
+          }
+        }
+
+        if (cleanStatus) {
+          let merged = null;
+          try {
+            merged = await github.merge({
+              repository: request.repo,
+              pullNumber: request.pullNumber,
+              sha: request.expectedHeadSha,
+              mergeMethod,
+            });
+          } catch (error) {
+            autoMergeFailure = redact(error?.message ?? error);
+          }
+          if (!autoMergeFailure) {
+            outcome = {
+              review_id: reviewId,
+              review_state: review?.state ?? null,
+              auto_merge: false,
+              clean_status_merge: true,
+              state: "merged",
+              merged: true,
+              merge_sha: merged?.sha ?? request.expectedHeadSha,
+              merge_method: mergeMethod,
+            };
+          }
         }
 
         if (autoMergeFailure) {
@@ -1135,7 +1335,9 @@ export function createHandler(deps) {
           return respond(502, {
             ok: false,
             error: "automerge_failed",
-            message: `the review was submitted but auto-merge could not be enabled: ${autoMergeFailure}`,
+            message: `the review was submitted but the merge could not be completed: ${autoMergeFailure}`,
+            retryable: false,
+            next_action: "inspect the review and auto-merge state on GitHub before retrying",
             operation: request.operation,
             repo: request.repo,
             pull_number: request.pullNumber,
@@ -1155,12 +1357,15 @@ export function createHandler(deps) {
           });
         }
 
-        outcome = {
-          review_id: reviewId,
-          review_state: review?.state ?? null,
-          auto_merge: true,
-          merge_method: autoMerge.mergeMethod ?? lead.merge_method ?? config.mergeMethod,
-        };
+        if (!cleanStatus) {
+          outcome = {
+            review_id: reviewId,
+            review_state: review?.state ?? null,
+            auto_merge: true,
+            state: "queued_waiting_on_required_reviews_or_checks",
+            merge_method: autoMerge.mergeMethod ?? mergeMethod,
+          };
+        }
       } else if (request.operation === "close_pr") {
         const closed = await github.close({ repository: request.repo, pullNumber: request.pullNumber });
         outcome = { state: closed?.state ?? "closed" };
@@ -1209,7 +1414,13 @@ export function createHandler(deps) {
       if (!(error instanceof Refusal)) {
         log({ event: "unexpected_error", error: redact(error?.message ?? error) });
         await writeCompletion("error", "internal_error", false);
-        return respond(500, { ok: false, error: "internal_error", message: "unexpected broker failure" });
+        return respond(500, {
+          ok: false,
+          error: "internal_error",
+          message: "unexpected broker failure",
+          retryable: false,
+          next_action: "stop; the broker hit an unexpected failure",
+        });
       }
       log({
         event: "refused",

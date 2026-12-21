@@ -30,7 +30,14 @@
  * 10. a review that lands but whose auto-merge fails is recorded as
  *    `partial_approved_automerge_failed` and its `review_id` is returned, so a
  *    partial success is never reported as "no mutation";
- * 11. the quota row stamps the same `ttl` attribute the table expires on.
+ * 11. the quota row stamps the same `ttl` attribute the table expires on;
+ * 12. an approval whose response never arrived (a 5xx or a transport error) is
+ *     recorded as `unknown_after_approve_request` with `mutation_applied:
+ *     "unknown"`, never as "nothing happened";
+ * 13. a pull request GitHub reports as already clean is merged directly at the
+ *     pinned commit, and one that merely queues says so;
+ * 14. a merged or closed pull request is refused before any mutation;
+ * 15. every refusal carries `retryable` and `next_action`.
  */
 
 import test from "node:test";
@@ -203,7 +210,7 @@ function world(opts = {}) {
     return {
       number: 7,
       node_id: "PR_kwDOexample",
-      state: "open",
+      state: opt(opts, "state", "open"),
       draft: opt(opts, "draft", false),
       user: { login: opt(opts, "author", AUTHOR) },
       head: { sha: opt(opts, "headSha", SHA) },
@@ -220,6 +227,10 @@ function world(opts = {}) {
     token: { status: 200, body: { token: TOKEN, expires_at: "2026-01-02T04:04:05Z" } },
     pull: { status: opts.pullStatus ?? 200, body: opts.pullStatus ? { message: "Not Found" } : pullBody() },
     review: { status: opts.reviewStatus ?? 200, body: opts.reviewStatus ? { message: "Unprocessable" } : { id: 999, state: "APPROVED" } },
+    merge: {
+      status: opts.mergeStatus ?? 200,
+      body: opts.mergeStatus ? { message: "Pull Request is not mergeable" } : { sha: SHA, merged: true, message: "Pull Request successfully merged" },
+    },
     close: { status: 200, body: { state: "closed" } },
     automerge: {
       status: 200,
@@ -268,7 +279,12 @@ function world(opts = {}) {
     } else if (url.endsWith("/access_tokens")) {
       route = routes.token;
     } else if (url.endsWith("/reviews")) {
+      // A transport failure after the review POST left the host: GitHub may
+      // still have recorded it, which is the unacknowledged-write case.
+      if (opts.reviewTimeout) throw new Error("The operation was aborted due to timeout");
       route = routes.review;
+    } else if (method === "PUT" && /\/pulls\/\d+\/merge$/.test(url)) {
+      route = routes.merge;
     } else if (method === "PATCH" && /\/pulls\/\d+$/.test(url)) {
       route = routes.close;
     } else if (method === "GET" && /\/pulls\/\d+$/.test(url)) {
@@ -1113,4 +1129,144 @@ test("the quota row stamps the ttl attribute the table is configured to expire",
   const template = readFileSync(new URL("./template.yaml", import.meta.url), "utf8");
   const declared = /TimeToLiveSpecification:\s*\n\s*AttributeName:\s*(\S+)/.exec(template)?.[1];
   assert.equal(declared, QUOTA_TTL_ATTRIBUTE);
+});
+
+/* ------------------------------------------------------------------ *
+ * Already-clean PRs: auto-merge refused, direct merge completed
+ * ------------------------------------------------------------------ */
+
+test("a PR that queues auto-merge reports the queued state", async () => {
+  const { handler } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.github.auto_merge, true);
+  assert.equal(payload.github.state, "queued_waiting_on_required_reviews_or_checks");
+  assert.equal(payload.github.merge_sha, undefined);
+});
+
+test("an already-clean PR is merged directly when GitHub refuses auto-merge", async () => {
+  const { handler, stores, objects } = world({
+    automergeErrors: [{ message: "Pull request is in clean status" }],
+  });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200, response.body);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.merge_sha, SHA);
+  assert.equal(payload.github.merged, true);
+  assert.equal(payload.github.auto_merge, false);
+  assert.equal(payload.github.review_id, 999);
+
+  // The direct merge is pinned to the exact commit and still uses the role's
+  // merge method; GitHub enforces the Ruleset and CODEOWNERS on this call too.
+  const merge = stores.githubCalls.find(
+    (call) => call.method === "PUT" && call.url.endsWith(`/pulls/7/merge`),
+  );
+  assert.ok(merge, "the direct merge reached GitHub");
+  assert.deepEqual(JSON.parse(merge.body), { sha: SHA, merge_method: "squash" });
+
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "ok");
+  assert.equal(result.mutation_applied, true);
+});
+
+test("a clean-status merge that GitHub rejects is recorded, not hidden", async () => {
+  const { handler, objects } = world({
+    automergeErrors: [{ message: "Pull request is in clean status" }],
+    mergeStatus: 405,
+  });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "automerge_failed");
+  assert.equal(payload.approved, true);
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "partial_approved_automerge_failed");
+  assert.equal(result.mutation_applied, true);
+});
+
+/* ------------------------------------------------------------------ *
+ * Unacknowledged writes: the approval whose response never arrived
+ * ------------------------------------------------------------------ */
+
+test("an approval whose response never arrived is recorded as an unknown outcome", async () => {
+  const { handler, objects } = world({ reviewTimeout: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.error, "approval_outcome_unknown");
+  assert.equal(payload.retryable, false);
+  assert.equal(payload.next_action, "inspect PR reviews on GitHub before retrying");
+  assert.equal(payload.approved, "unknown");
+  assert.equal(payload.review_id, null);
+
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "unknown_after_approve_request");
+  assert.equal(result.mutation_applied, "unknown");
+});
+
+test("an approval that GitHub answers with a 5xx is treated as an unknown outcome", async () => {
+  const { handler, objects } = world({ reviewStatus: 503 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  assert.equal(JSON.parse(response.body).error, "approval_outcome_unknown");
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.mutation_applied, "unknown");
+});
+
+/* ------------------------------------------------------------------ *
+ * Machine-actionable refusals
+ * ------------------------------------------------------------------ */
+
+test("a merged or closed pull request is refused before any mutation", async () => {
+  for (const state of ["closed", "merged"]) {
+    const { handler, stores } = world({ state });
+    const response = await handler(iamEvent(ASSUMED_A, request()));
+    assert.equal(response.statusCode, 409, state);
+    const payload = JSON.parse(response.body);
+    assert.equal(payload.error, "pull_request_not_open");
+    assert.equal(payload.state, state);
+    assert.equal(payload.retryable, false);
+    assert.equal(payload.next_action, "do not retry; PR is already merged or closed");
+    assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+    assert.equal(stores.githubCalls.some((call) => call.method === "PUT"), false);
+  }
+});
+
+test("a moved head is a terminal STOP, not something to retry blindly", async () => {
+  const { handler } = world({ headSha: MOVED_SHA });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 409);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "head_sha_mismatch");
+  assert.equal(
+    payload.message,
+    "STOP: PR head moved after verification; re-review new commits before approving",
+  );
+  assert.equal(payload.retryable, false);
+  assert.equal(payload.next_action, "re-review PR head before re-running");
+});
+
+test("a rate-limited call is retryable and names the window reset", async () => {
+  const { handler } = world({ envOverrides: { MAX_APPROVALS_PER_HOUR: "1" } });
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 200);
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 429);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "rate_limited");
+  assert.equal(payload.retryable, true);
+  assert.match(payload.reset_at_utc, /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/);
+});
+
+test("a closed kill switch is terminal and says so", async () => {
+  const { handler } = world({ killSwitch: "false" });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 503);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "kill_switch_closed");
+  assert.equal(payload.retryable, false);
+  assert.equal(payload.next_action, "stop and wait for operator to open kill switch");
 });
