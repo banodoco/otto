@@ -540,6 +540,65 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(payload["delivery"]["backend"], "aws-ec2")
         self.assertEqual(command[command.index("--model") + 1], CANONICAL_ASTRA)
 
+    def test_a_backend_on_another_target_is_refused_before_it_spawns(self):
+        """RS1 MA finding 2 (N08): the frozen ``selection.target`` fences the
+        fallback chain, so an ``ec2`` decision never drifts to the local or
+        manual rail -- even with fallback allowed -- and spawns nothing there."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                model=CANONICAL_ASTRA, dry_run=False, executor="omp",
+                                transport="native",
+                                allocation={"target": "ec2", "executor": "omp"})
+
+        class Recorded(launch_mod.HostBackend):
+            name = "local"
+            calls = 0
+
+            def deliver(self, request):
+                Recorded.calls += 1
+                return launch_mod.DeliveryOutcome("local", "printed", detail="ran")
+
+        def resolve(name, *, profile, stream=None):
+            return Recorded()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(
+                request, ["local", "manual"], profile, stream=io.StringIO())
+
+        self.assertEqual(Recorded.calls, 0, "a mismatched target must not spawn")
+        self.assertEqual([(item["backend"], item["status"]) for item in fallbacks],
+                         [("local", "incompatible"), ("manual", "incompatible")])
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("was admitted for target 'ec2'", fallbacks[0]["detail"])
+        self.assertIn("executes on 'local'", fallbacks[0]["detail"])
+
+    def test_a_native_ec2_decision_with_no_instance_never_runs_locally(self):
+        """The N08 defect seen end to end: a decision frozen for ``ec2`` whose
+        fleet has no instance used to fall through to ``local`` and run the
+        brief there, on a target nobody admitted. It refuses instead."""
+        tee = self.root / "delivered.md"
+        # No ``[backends.aws]``: the fleet backend refuses "no instance", so the
+        # chain would reach ``local`` -- where this command would really run.
+        self.profile.write_text(
+            'schema = "otto-host-profile/1"\n'
+            'default_backend = "local"\n'
+            'fallback = "allow"\n'
+            f'\n[backends.local]\ncommand = ["tee", "{tee}"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="N", backend="aws-ec2", dry_run=False)
+
+        self.assertEqual(payload["allocation"]["target"], "ec2")
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("was admitted for target 'ec2'", payload["delivery"]["detail"])
+        self.assertEqual([(item["backend"], item["status"]) for item in payload["fallbacks"]],
+                         [("aws-ec2", "refused"), ("local", "incompatible"),
+                          ("manual", "incompatible")])
+        self.assertFalse(tee.exists(), "the brief must not run on the local rail")
+
     def test_an_owner_override_at_a_paused_rail_refuses_without_writing(self):
         allocation_runtime.set_override("S", "codex-astra", scope=str(DEV_ROUTING),
                                        state_path=self.state)

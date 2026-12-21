@@ -1863,6 +1863,32 @@ def _fallback_entry(name: str, outcome: DeliveryOutcome) -> dict:
     return entry
 
 
+def _execution_target_refusal(request: LaunchRequest, canonical: str) -> str | None:
+    """Why ``canonical`` may not deliver this launch, or ``None`` (Rule A2 / N08).
+
+    A frozen decision names exactly one execution target, taken from the backend
+    the operator chose when it was admitted (:func:`_allocation_target`). The
+    fallback chain may only reach a backend that executes on *that* target: a
+    backend which would run the brief somewhere else — the ``local`` rail behind
+    an ``ec2`` decision whose fleet has no instance — is refused **before it
+    spawns anything**, so the target never drifts by falling back (MA-C Rule A2;
+    the ``N08`` case). An appointment that froze no allocation is the legacy
+    no-op, so a workspace that declares nothing keeps the chain it has today.
+    Only the admitted backend can therefore ever deliver, so the claim-side
+    :func:`_frozen_allocation_refusal` re-check reads exactly the target the
+    decision was admitted for and refuses a tampered permit.
+    """
+    frozen = str((request.allocation or {}).get("target") or "")
+    if not frozen:
+        return None
+    executing = _allocation_target(canonical)
+    if executing == frozen:
+        return None
+    return (f"this launch was admitted for target {frozen!r}; backend "
+            f"{canonical!r} executes on {executing!r}, so it is refused rather "
+            "than running the brief on a different target")
+
+
 def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfile,
              *, stream=None) -> tuple[DeliveryOutcome, list[dict]]:
     """Try each backend in order; report exactly what was skipped and why."""
@@ -1870,6 +1896,12 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
     last: DeliveryOutcome | None = None
     for name in attempts:
         canonical = resolve_backend_name(name)
+        target_refusal = _execution_target_refusal(request, canonical)
+        if target_refusal is not None:
+            fallbacks.append({"backend": name, "status": "incompatible",
+                              "detail": target_refusal})
+            last = DeliveryOutcome(name, "refused", detail=target_refusal)
+            continue
         if request.transport == "cli" and canonical == "aws-ec2":
             detail = "backend aws-ec2 cannot execute frozen cli/codex decision"
             fallbacks.append({"backend": name, "status": "incompatible", "detail": detail})
