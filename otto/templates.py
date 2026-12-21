@@ -1361,6 +1361,21 @@ _SOFTWARE_REPLACEABLE = (
     "otto:workstreams/plan", "otto:workstreams/release-qualification",
     "otto:workstreams/start-session", "otto:workstreams/switching-models",
 )
+# SW R1.1: the packaged dispatch transitions the software selection installs as
+# its own declared transitions. Each declares `[state] reader =
+# "software.lifecycle"` and binds only record kinds the software organisation
+# declares (project, lane). The manifests' declared readers are asserted in
+# tests/test_sw_r1_1_lifecycle_reader.py, so a new lifecycle manifest cannot
+# ship uninstalled and unaccounted for.
+_SOFTWARE_TRANSITIONS = (
+    "project-claim", "project-complete", "project-move", "project-new",
+    "project-ready", "review-start", "review-verdict", "task-close", "task-new",
+)
+# `chunk-admit` also declares `software.lifecycle`, but binds a `chunk` record
+# kind the software organisation does not declare. Installing it would either
+# strand a dangling binding or smuggle the loop/chunks project's kind into this
+# organisation, so it is deliberately out of scope until that ownership lands.
+_SOFTWARE_TRANSITION_EXCLUSIONS = ("chunk-admit",)
 _SOFTWARE_V1 = OrganisationTemplate(
     version="1",
     project_templates=("standard", "loop"),
@@ -1368,8 +1383,11 @@ _SOFTWARE_V1 = OrganisationTemplate(
     documents=("guidance/**/*.md", "templates/contribution/*",
                "templates/delivery/*", "templates/dispatch/*"),
     replaceable=_SOFTWARE_REPLACEABLE,
-    declarations=("templates/delivery/declarations.toml",),
-    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
+    declarations=("templates/delivery/declarations.toml",
+                  "templates/delivery/transitions.toml"),
+    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),
+            *((f"templates/dispatch/{name}.toml", f"transitions/{name}.toml")
+              for name in _SOFTWARE_TRANSITIONS)),
 )
 # The portfolio hub. A Hub workspace is the control plane for many
 # repositories: it declares which workspaces exist, which channel carries a
