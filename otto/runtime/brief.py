@@ -210,6 +210,11 @@ FALLBACK_ROLES: dict[str, str] = {
         "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
         "and deliver a verified candidate with its proof attached.\n"
     ),
+    "chairman": (
+        "# Role: chairman\n\n"
+        "Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the\n"
+        "fleet and its lanes honest, and rule on the decisions no lane can make.\n"
+    ),
 }
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
@@ -220,6 +225,9 @@ DEFAULT_COMMANDS: dict[str, str] = {
         "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
         "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
         '--body "…"'
+    ),
+    "outstanding": (
+        "otto board outstanding {ref} --to <role> --run <run-id>"
     ),
     "rollup": "otto progress --group-by lane",
     "digest": "otto lead-digest",
@@ -1384,6 +1392,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         f"  - Post to the board: `{cmds['board_post'].format(ref=board or '<ref>', from_role=role)}`",
         f"  - Organisation rollup: `{cmds['rollup']}`",
         f"  - The Lead's check-in: `{cmds['digest']}`",
+        f"  - Your outstanding mail (read-only): "
+        f"`{cmds['outstanding'].format(ref=board or '<ref>')}`",
     ])
     return "\n".join(lines).rstrip("\n") + "\n"
 

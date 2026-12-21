@@ -36,6 +36,49 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Funnel, do not accumulate.** Every finding ends as either a machinery fix you own, one next action for the Lead who owns it, or a single owner decision with a recommendation. Leave no finding unattended and no Lead waiting on you for something already in their scope.
 
+## Communication funnel and triage rubric
+
+Every message the Chairman sends upward to the owner, or downward to a Lead, is an act of the funnel below rather than an ad-hoc report. The slots this rubric reads — the standing-permission ledger, the notification protocol and the owner's declared cadence — are declared once in the Hub workspace ([hub template](../../templates/hub/declarations.toml), [check-in cadence](../settings.md#check-in-cadence)) and never hardcoded here.
+
+### Upward funnel: three tiers
+
+Classify every finding, request and status into exactly one tier, then act in that tier's posture. When a tier is uncertain, the higher-numbered tier wins.
+
+- **Tier 1 — `ACT SILENTLY`.** Act without messaging the owner only for a permission written in the Hub's enumerated standing-permission ledger. The ledger is a list, never a principle: an act that is not written there is not Tier 1, and anything unlisted goes to Tier 2 or Tier 3. Even inside Tier 1, a shared-machinery fix that changes a Lead's repository behaviour — CI, a permit or policy file, a host or fleet default — notifies that Lead as it lands, so the change is never discovered by surprise.
+
+- **Tier 2 — `BATCH IN DIGEST`.** Hold for the next digest: progress rollups, audit scorecards, ETAs, and deferred trade-offs that carry a clear default the Chairman takes unless told otherwise. The owner pulls the digest on the declared cadence, and a digest item awaiting the owner never blocks the portfolio ([Chairman meta check-in](../workstreams/chairman-meta-checkin.md)).
+
+- **Tier 3 — `INTERRUPT NOW`.** Interrupt the owner at once for exactly these triggers:
+
+    1. new spend, capacity or a fleet ceiling;
+    2. a release freeze, cut or publication;
+    3. an irreversible security, data or external-visible action;
+    4. a scope cut that changes a user-visible highlight;
+    5. a deadlocked tie between two Leads the Chairman cannot settle inside their scope;
+    6. any decision that contradicts earlier owner direction, or where the Chairman is uncertain which tier applies.
+
+    Every Tier 3 message carries four parts: the **options**, the **Chairman's recommendation**, a **response deadline**, and the **default that takes effect if the owner stays silent**.
+
+- **No downgrade.** The Chairman never downgrades, defers or suppresses a Lead's explicit escalation to the owner. It may annotate one with a recommendation, and it forwards it intact.
+
+### Downward relay: closed loop
+
+A relayed owner instruction is carried verbatim, never paraphrased into policy. Every relay names all three:
+
+1. **verbatim original text, with a source link** to the exact message;
+2. **the Chairman's operational interpretation**, labelled as interpretation and never presented as the owner's words;
+3. **a Lead read-back**, an explicit acknowledgement the Chairman checks against the instruction's intent before the work is treated as started.
+
+Where a decision turns on deep product, UX or architecture taste inside one repository, the Chairman recommends a skip-level ([who decides what](../operating-contract.md#who-decides-what)) instead of relaying it through itself.
+
+### Skip-level and collisions
+
+The owner may speak directly with any Initiative or Release Lead. The Chairman reads those decisions on its declared cursor cadence, treats them as immediate ground truth, and never re-litigates them. Where a skip-level decision collides with a spend ceiling, a security invariant or another Lead's active work, the Chairman surfaces the collision as a Tier 3 item and leaves the product call exactly as the owner made it.
+
+### Altitude guardrail
+
+The Chairman stays above the work and never becomes a Lead's merge-bot or product coder. At each pass it tracks measurable pull-down signals — for example two or more Lead-merge or repository-mediation pulls in a week, or a Chairman queue aging faster than it drains — and reports them in the digest as a missing capability or a role seam to fix once at [its one authoritative home](../workstreams/improve.md), never as recurring Chairman labour.
+
 ## Handoff
 
 Report the machinery fixes with their proof, the machine evidence behind each finding, the next action for each Lead, and the collector for anything you cannot close, using [Check in](../workstreams/check-in.md#report-by-role). Leads report Otto, AWS and shared-machinery blockers to the Chairman's intake rather than working around them locally ([intake](../workstreams/chairman-meta-checkin.md#intake)).

@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -322,7 +323,8 @@ class RoutingStateTests(RoutingCliCase):
     def test_record_outcome_pauses_only_on_real_evidence(self):
         ok = self.record("--requested", CANONICAL_ASTRA,
                          "--observed", "us.openai.gpt-6.3-astra")
-        self.assertEqual(ok, {"action": "ok", "billing": "aws",
+        self.assertEqual(ok, {"version": allocation_runtime.OUTCOME_VERSION,
+                              "action": "ok", "billing": "aws",
                               "observed": "us.openai.gpt-6.3-astra"})
         self.assertNotIn("aws", self.status("--target", "ec2", "--json")["cooldowns"])
 
@@ -338,7 +340,8 @@ class RoutingStateTests(RoutingCliCase):
         self.assertTrue(json.loads(out)["cleared"])
 
         # No observation at all is not evidence of a substitution.
-        self.assertEqual(self.record(), {"action": "unknown", "billing": "aws"})
+        self.assertEqual(self.record(), {"version": allocation_runtime.OUTCOME_VERSION,
+                                         "action": "unknown", "billing": "aws"})
         self.assertNotIn("aws", self.status("--target", "ec2", "--json")["cooldowns"])
 
         exhausted = self.record("--quota-exhausted", "--for", "3h")
@@ -537,6 +540,65 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(payload["delivery"]["backend"], "aws-ec2")
         self.assertEqual(command[command.index("--model") + 1], CANONICAL_ASTRA)
 
+    def test_a_backend_on_another_target_is_refused_before_it_spawns(self):
+        """RS1 MA finding 2 (N08): the frozen ``selection.target`` fences the
+        fallback chain, so an ``ec2`` decision never drifts to the local or
+        manual rail -- even with fallback allowed -- and spawns nothing there."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                model=CANONICAL_ASTRA, dry_run=False, executor="omp",
+                                transport="native",
+                                allocation={"target": "ec2", "executor": "omp"})
+
+        class Recorded(launch_mod.HostBackend):
+            name = "local"
+            calls = 0
+
+            def deliver(self, request):
+                Recorded.calls += 1
+                return launch_mod.DeliveryOutcome("local", "printed", detail="ran")
+
+        def resolve(name, *, profile, stream=None):
+            return Recorded()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(
+                request, ["local", "manual"], profile, stream=io.StringIO())
+
+        self.assertEqual(Recorded.calls, 0, "a mismatched target must not spawn")
+        self.assertEqual([(item["backend"], item["status"]) for item in fallbacks],
+                         [("local", "incompatible"), ("manual", "incompatible")])
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("was admitted for target 'ec2'", fallbacks[0]["detail"])
+        self.assertIn("executes on 'local'", fallbacks[0]["detail"])
+
+    def test_a_native_ec2_decision_with_no_instance_never_runs_locally(self):
+        """The N08 defect seen end to end: a decision frozen for ``ec2`` whose
+        fleet has no instance used to fall through to ``local`` and run the
+        brief there, on a target nobody admitted. It refuses instead."""
+        tee = self.root / "delivered.md"
+        # No ``[backends.aws]``: the fleet backend refuses "no instance", so the
+        # chain would reach ``local`` -- where this command would really run.
+        self.profile.write_text(
+            'schema = "otto-host-profile/1"\n'
+            'default_backend = "local"\n'
+            'fallback = "allow"\n'
+            f'\n[backends.local]\ncommand = ["tee", "{tee}"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="N", backend="aws-ec2", dry_run=False)
+
+        self.assertEqual(payload["allocation"]["target"], "ec2")
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("was admitted for target 'ec2'", payload["delivery"]["detail"])
+        self.assertEqual([(item["backend"], item["status"]) for item in payload["fallbacks"]],
+                         [("aws-ec2", "refused"), ("local", "incompatible"),
+                          ("manual", "incompatible")])
+        self.assertFalse(tee.exists(), "the brief must not run on the local rail")
+
     def test_an_owner_override_at_a_paused_rail_refuses_without_writing(self):
         allocation_runtime.set_override("S", "codex-astra", scope=str(DEV_ROUTING),
                                        state_path=self.state)
@@ -573,6 +635,281 @@ class LaunchAllocationTests(LaunchAllocationCase):
             "detail": "backend aws-ec2 cannot execute frozen cli/codex decision"})
         self.assertEqual(outcome.backend, "manual")
         self.assertTrue(outcome.ok)
+
+    def test_a_failed_backend_keeps_its_classification_for_the_caller(self):
+        """A backend that classified a confirmed exhaustion keeps that reading on
+        the fallback entry, so it is never lost when delivery then falls through
+        to ``manual`` (Rule O4)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                executor="codex")
+
+        class Exhausted(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome(
+                    "local", "refused", detail="codex exec exited 1",
+                    classification=launch_mod.ExecutorClassification(
+                        quota_exhausted=True, observed_model=CODEX_MODEL, source="codex"))
+
+        class Printed(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome("manual", "printed", detail="printed")
+
+        backends = {"local": Exhausted(), "manual": Printed()}
+
+        def resolve(name, *, profile, stream=None):
+            return backends[launch_mod.resolve_backend_name(name)]
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "manual")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(fallbacks[0]["classification"],
+                         {"quota_exhausted": True, "observed_model": CODEX_MODEL,
+                          "source": "codex"})
+
+    def test_a_post_start_timeout_is_terminal_and_never_replayed(self):
+        """A started-but-unfinished delivery is ``uncertain_after_start`` and the
+        fallback chain stops: no second backend may replay it (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                timeout_seconds=1)
+
+        class Uncertain(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome(
+                    "local", launch_mod.UNCERTAIN_AFTER_START, detail="did not finish")
+
+        class Replay(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain delivery")
+
+        backends = {"local": Uncertain(), "manual": Replay()}
+
+        def resolve(name, *, profile, stream=None):
+            return backends[launch_mod.resolve_backend_name(name)]
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "local")
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertFalse(outcome.ok)
+        self.assertEqual([item["backend"] for item in fallbacks], ["local"])
+
+    def test_exec_backend_reports_a_post_start_timeout_as_uncertain(self):
+        backend = launch_mod.ExecBackend(
+            {"command": [sys.executable, "-c", "import time; time.sleep(5)"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                timeout_seconds=1)
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertFalse(outcome.ok)
+
+    def test_exec_backend_reports_a_missing_binary_as_a_replayable_refusal(self):
+        backend = launch_mod.ExecBackend(
+            {"command": ["/nonexistent/otto-no-such-binary"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+
+    def test_exec_backend_reports_a_signal_death_as_uncertain(self):
+        """A local executor killed by a signal returned no verdict of its own,
+        so it is ``uncertain_after_start`` and never replayed (Rule O3)."""
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.ExecBackend({"command": [sys.executable, "-c", kill]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("killed by signal", outcome.detail)
+        self.assertFalse(outcome.ok)
+
+    def test_a_signal_killed_local_executor_never_falls_back(self):
+        """The signal death reaches ``_deliver`` as terminal, so no later
+        backend replays the interrupted execution (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.ExecBackend({"command": [sys.executable, "-c", kill]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        class Replay(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain delivery")
+
+        def resolve(name, *, profile, stream=None):
+            return backend if launch_mod.resolve_backend_name(name) == "local" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["local"])
+
+    def test_a_local_executor_clean_failure_is_a_known_refusal(self):
+        """A clean nonzero exit is the executor's own reported failure — a known
+        outcome — so it stays a replayable refusal (contrast the signal death)."""
+        backend = launch_mod.ExecBackend(
+            {"command": [sys.executable, "-c", "import sys; sys.exit(3)"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("exited 3", outcome.detail)
+
+    def test_aws_backend_reports_a_signal_death_as_uncertain(self):
+        """A fleet driver killed after it may have submitted is terminal: the
+        launch must not fall back to a second, local execution (Rule O3)."""
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", kill], "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("killed by signal", outcome.detail)
+
+    def test_a_nonzero_fleet_driver_exit_is_uncertain_not_replayed(self):
+        """The driver is a control plane: a nonzero exit never proves the fleet
+        job was not submitted, so it is terminal and never replayed (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import sys; sys.exit(2)"],
+            "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        class Replay(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain fleet delivery")
+
+        def resolve(name, *, profile, stream=None):
+            return backend if launch_mod.resolve_backend_name(name) == "aws-ec2" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["aws-ec2", "local"], profile,
+                                                     stream=io.StringIO())
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["aws-ec2"])
+
+    def test_a_lost_fleet_receipt_is_uncertain_not_delivered(self):
+        """A driver that reports success without a usable job receipt is a lost
+        acknowledgement: uncertain, never a delivery and never a replay (Rule O3)."""
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "print('not json')"],
+            "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("no usable job receipt", outcome.detail)
+
+    def test_a_fleet_driver_with_a_job_receipt_delivers(self):
+        """A parseable receipt naming the job is a delivery, carrying its identity."""
+        script = ("import json; "
+                  "print(json.dumps({'job_id': 'abc', 'instance_id': 'i-test'}))")
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", script], "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "delivered")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.identity.get("job_id"), "abc")
+
+    def test_aws_backend_still_refuses_a_pre_run_missing_instance(self):
+        """A refusal the backend proves before it runs anything stays replayable,
+        so fallback is reserved for genuine non-starts (Rule O3)."""
+        backend = launch_mod.AwsEc2Backend({"cli": [sys.executable, "-c", "pass"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("no instance", outcome.detail)
+
+    def test_aws_backend_reports_a_post_start_timeout_as_uncertain(self):
+        """A fleet driver that overruns its deadline is ``uncertain_after_start``,
+        not a replayable ``refused`` (Rule O3 on the highest-cost backend)."""
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import time; time.sleep(5)"],
+            "instance_id": "i-test",
+        })
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                timeout_seconds=1)
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertFalse(outcome.ok)
+
+    def test_an_aws_post_start_timeout_is_terminal_and_never_replayed(self):
+        """The ``aws-ec2`` timeout reaches ``_deliver`` as terminal, so the chain
+        stops instead of silently resubmitting the job to ``manual`` (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                host="i-test", timeout_seconds=1)
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import time; time.sleep(5)"],
+            "instance_id": "i-test",
+        })
+
+        class Replay(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain fleet delivery")
+
+        def resolve(name, *, profile, stream=None):
+            key = launch_mod.resolve_backend_name(name)
+            return backend if key == "aws-ec2" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["aws-ec2", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "aws-ec2")
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["aws-ec2"])
 
     def test_a_project_override_freezes_its_own_decision_for_that_project_only(self):
         allocation_runtime.set_override("S", "codex-astra", project="alpha",
@@ -741,6 +1078,75 @@ class LaunchContractCase(unittest.TestCase):
                 self.assertEqual(report["routes"][route]["selection"], frozen)
                 self.assertEqual(report["routes"][route]["binding"]["model"], payload["model"])
                 self.assertNotEqual(frozen["executor"], "agent-cli")
+
+
+# --------------------------------------------------------------------------- #
+# Executor output classification (MA-5 Rule O4)
+# --------------------------------------------------------------------------- #
+class ExecutorClassificationTests(unittest.TestCase):
+    """Only the adapter's own structured reading is a signal; free text is not."""
+
+    def test_free_text_never_sets_quota_exhausted(self):
+        for text in ("quota exhausted",
+                     "Error: rate limit exceeded\nquota exhausted",
+                     "429 too many requests",
+                     '{"quota_exhausted": true}',
+                     '"quota exhausted"'):
+            with self.subTest(text=text):
+                result = launch_mod.classify_executor_output("codex", text)
+                self.assertFalse(result.quota_exhausted)
+                self.assertIsNone(result.observed_model)
+
+    def test_a_typed_exhaustion_code_cools_and_a_transient_one_does_not(self):
+        for code in ("quota_exceeded", "api_spend_limit_exceeded", "usage_not_included"):
+            with self.subTest(code=code):
+                self.assertTrue(launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"error","code":"{code}"}}').quota_exhausted)
+        for code in ("response_stream_failed", "connection_failed", "retry_limit",
+                     "internal_server_error"):
+            with self.subTest(code=code):
+                self.assertFalse(launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"error","code":"{code}"}}').quota_exhausted)
+
+    def test_the_model_is_read_only_from_a_typed_event(self):
+        stdout = "\n".join([
+            '{"type":"turn.started","model":"gpt-6.3-astra"}',
+            '{"type":"item.completed","item":{"text":"a downgraded model gpt-9 ran"}}',
+        ])
+        result = launch_mod.classify_executor_output("codex", stdout)
+        self.assertEqual(result.observed_model, "gpt-6.3-astra")
+
+    def test_an_executor_with_no_adapter_contributes_no_signal(self):
+        result = launch_mod.classify_executor_output("omp", "quota_exceeded")
+        self.assertEqual(result.to_dict(),
+                         {"quota_exhausted": False, "observed_model": None, "source": "none"})
+
+
+class LocalBackendClassificationTests(unittest.TestCase):
+    """``LocalBackend`` hands the executor's own reading to the reader (Rule O4)."""
+
+    class _Completed:
+        def __init__(self, stdout, returncode=0, stderr=""):
+            self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+    def _request(self, executor):
+        return LaunchRequest(appointment=_appointment(), text="brief\n", brief="brief\n",
+                             workspace_root=".", executor=executor)
+
+    def test_the_adapter_classifies_its_own_executor_output(self):
+        backend = launch_mod.LocalBackend({})
+        classification = backend.classify(
+            self._request("codex"),
+            self._Completed('{"type":"error","code":"api_spend_limit_exceeded"}'))
+        self.assertTrue(classification.quota_exhausted)
+        self.assertEqual(classification.source, "codex")
+
+    def test_the_native_harness_contributes_no_classification(self):
+        backend = launch_mod.LocalBackend({})
+        classification = backend.classify(self._request("omp"),
+                                          self._Completed("quota exhausted"))
+        self.assertEqual(classification.to_dict(),
+                         {"quota_exhausted": False, "observed_model": None, "source": "none"})
 
 
 

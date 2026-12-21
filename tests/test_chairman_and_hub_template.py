@@ -1,6 +1,6 @@
 """The Chairman role and the Hub organisation template land with proof.
 
-Three blocking fixes this file proves:
+Four blocking fixes this file proves:
 
 1. ``hub`` is registered in the shipped catalogue, so ``otto new --template``
    ``hub`` composes a portfolio control plane — workspace, channel, schedule
@@ -11,12 +11,17 @@ Three blocking fixes this file proves:
    agent-writable Git tree;
 3. the packaged Lead role carries the escalation link, so an Otto, AWS or
    shared-machinery bug is reported upward instead of patched locally.
+4. the ``Chairman`` role carries the communication funnel and triage rubric —
+   three upward tiers, a closed-loop downward relay, skip-level ground truth
+   and a measurable altitude guardrail — written in generic role language, so
+   the packaged page names no owner, workspace or private host.
 """
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 import json
+import re
 from pathlib import Path
 import tempfile
 import tomllib
@@ -44,6 +49,12 @@ HUB_ROLES = {"chairman": "otto:roles/chairman", "leader": "otto:roles/leader",
              "worker": "otto:roles/worker"}
 # Host-local authority may never be declared in the agent-writable tree.
 HOST_AUTHORITY = ("owner_login", "inbox", "alert", "ceiling", "credential")
+FUNNEL_SECTION = "Communication funnel and triage rubric"
+# The three upward postures, as the rubric names them.
+FUNNEL_TIERS = ("`ACT SILENTLY`", "`BATCH IN DIGEST`", "`INTERRUPT NOW`")
+# Package guidance is generic: it names no owner, workspace or private host.
+PRIVATE_NOUNS = ("peteromallet", "astrid", "2nd-renaissance-man", "runpod",
+                 "modal", "otto-hub", "3h")
 
 
 def package_config():
@@ -216,6 +227,70 @@ class ChairmanAndHubTemplateTests(unittest.TestCase):
         # The escalation resolves as authored, not as a dangling reference.
         self.assertTrue((self.package / "guidance/workstreams/chairman-meta-checkin.md").is_file())
         self.assertIn("Machinery and shared bugs", self.inventory()[LEADER_ROLE].body)
+
+    def test_chairman_funnel_rubric_states_every_tier_and_trigger(self):
+        rubric = section(self.inventory()[CHAIRMAN_ROLE].body, FUNNEL_SECTION)
+        for tier in FUNNEL_TIERS:
+            self.assertIn(tier, rubric)
+        # Tier 1 is an enumerated ledger, never a general permission, and the
+        # fix still notifies the Lead whose repository behaviour it changes.
+        self.assertIn("standing-permission ledger", rubric)
+        self.assertIn("an act that is not written there is not Tier 1", rubric)
+        self.assertIn("changes a Lead's repository behaviour", rubric)
+        # Tier 2 is pulled on the declared cadence and never blocks the run.
+        self.assertIn("clear default", rubric)
+        self.assertIn("declared cadence", rubric)
+        self.assertIn("never blocks the portfolio", rubric)
+        # Tier 3 lists exactly six triggers, and every interrupt carries the
+        # four parts that let the owner answer in one read.
+        self.assertEqual(re.findall(r"(?m)^ {4}(\d)\. ", rubric),
+                         [str(number) for number in range(1, 7)])
+        for trigger in ("new spend, capacity or a fleet ceiling",
+                        "a release freeze, cut or publication",
+                        "irreversible security, data or external-visible action",
+                        "changes a user-visible highlight",
+                        "deadlocked tie between two Leads",
+                        "contradicts earlier owner direction"):
+            self.assertIn(trigger, rubric)
+        for part in ("**options**", "**Chairman's recommendation**",
+                     "**response deadline**",
+                     "**default that takes effect if the owner stays silent**"):
+            self.assertIn(part, rubric)
+        # A Lead's own escalation is never suppressed, only annotated.
+        self.assertIn("never downgrades", rubric)
+        self.assertIn("annotate one with a recommendation", rubric)
+
+    def test_chairman_relay_is_closed_loop_and_altitude_stays_measurable(self):
+        rubric = section(self.inventory()[CHAIRMAN_ROLE].body, FUNNEL_SECTION)
+        # Downward: verbatim words, a separate interpretation, a read-back.
+        for part in ("verbatim original text, with a source link",
+                     "operational interpretation",
+                     "Lead read-back"):
+            self.assertIn(part, rubric)
+        self.assertIn("checks against the instruction's intent", rubric)
+        # Skip-level decisions are ground truth, and a collision is surfaced
+        # without re-opening the product call.
+        self.assertIn("skip-level", rubric)
+        self.assertIn("never re-litigates them", rubric)
+        self.assertIn("spend ceiling, a security invariant", rubric)
+        self.assertIn("Tier 3 item", rubric)
+        # Altitude: a pull-down signal becomes one seam to fix, not a habit.
+        self.assertIn("merge-bot", rubric)
+        self.assertIn("Lead-merge or repository-mediation pulls in a week", rubric)
+        self.assertIn("role seam to fix once", rubric)
+
+    def test_chairman_role_page_names_no_owner_or_private_noun(self):
+        page = (self.package / "guidance/roles/chairman.md").read_text(encoding="utf-8")
+        for noun in PRIVATE_NOUNS:
+            self.assertNotIn(noun, page.casefold())
+        # The rubric reads its slots from the hub declaration instead of
+        # naming a workspace, a host or a cadence of its own.
+        rubric = section(self.inventory()[CHAIRMAN_ROLE].body, FUNNEL_SECTION)
+        for slot in ("standing-permission ledger", "notification protocol",
+                     "declared cadence",
+                     "../../templates/hub/declarations.toml"):
+            self.assertIn(slot, rubric)
+        self.assertIn("never hardcoded here", rubric)
 
 
 if __name__ == "__main__":

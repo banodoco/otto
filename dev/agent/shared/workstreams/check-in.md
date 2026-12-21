@@ -23,6 +23,9 @@ The previous cursor, task table, live attempts, [host schedule](../../../hosts/R
 1. Read messages since the cursor and compare claims against branches, reviews and task evidence.
 2. Trace each missed action to its holder. Continue independent work within authority. Route unresolved questions through [flags](flags.md).
 3. For an authorized report use STATUS with changes, next action, blockers and cursor. Record any unverified wake and its manual fallback — a real manual invocation or an event-driven trigger, not an assumption that a posted message will wake you. Even with an unverified wake, name the next reconciliation's receiver and trigger rather than leaving it open.
+4. **Report the change, not the posture.** A `STATUS` whose only content is an unchanged `READY=0`, an unchanged cursor and no new action is posted **once**, then suppressed until something changes. Once a given unblock has been escalated once, repeating the same unchanged `READY=0` is not a report: it buries the escalations that matter and inflates the board with noise, so it stays silent until either the blocker moves or that escalation's own trigger fires. Post again the moment there is a real delta — a moved blocker, a held custody claim, a landed receipt or a new ask.
+
+5. **Make a safe response easy.** Before composing a reply, read your own outstanding mail with `otto board outstanding` (read-only; it composes the existing board and health readers), then answer through the existing checked post — one stable `message_id`, `--reply-to` the original message, and never a fresh `message_id` to retry an unknown outcome. A draft that references the original and flags a changed session needs no new command; route the send through the form's own posting and authority checks.
 
 ## Bias-to-action check-in
 

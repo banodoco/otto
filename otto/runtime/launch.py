@@ -102,6 +102,9 @@ __all__ = [
     "HostProfile",
     "LaunchRequest",
     "DeliveryOutcome",
+    "UNCERTAIN_AFTER_START",
+    "ExecutorClassification",
+    "classify_executor_output",
     "discover_reference_docs",
     "RELEASE_DIRS",
     "resolve_release_page",
@@ -368,6 +371,13 @@ class Appointment:
     #: the workspace's ``model-allocation.yaml`` (absent) and refuse a
     #: legitimately undrifted appointment. Written only when present.
     allocation_path: str | None = None
+    #: The explicit allocation-state path the launch froze its decision against,
+    #: when one was supplied (``--state-path``), or ``None`` when the operator's
+    #: default state file was read. Redemption re-reads the *same* state to
+    #: detect a cooldown or credit window that arose after admission (Rule A2):
+    #: a custom path would otherwise resolve to the default file and miss the
+    #: drift. Written only when present.
+    state_path: str | None = None
 
     @property
     def slot(self) -> str:
@@ -406,6 +416,8 @@ class Appointment:
             data["allocation_permit"] = self.allocation_permit
         if self.allocation_path is not None:
             data["allocation_path"] = self.allocation_path
+        if self.state_path is not None:
+            data["state_path"] = self.state_path
         return data
 
     @classmethod
@@ -673,27 +685,155 @@ class LaunchRequest:
         return len(self.text.encode("utf-8"))
 
 
+# --------------------------------------------------------------------------- #
+# executor output classification (MA-C Rule O4)
+# --------------------------------------------------------------------------- #
+#: The codex ``exec --json`` error codes that are a *confirmed* exhaustion of a
+#: billing rail, read from the executor's own typed error event (Rule O1). The
+#: transient codes (``response_stream_failed``, ``connection_failed``,
+#: ``retry_limit``, ``internal_server_error``) are deliberately absent: a bare
+#: 429 is not a confirmed exhaustion and must not cool a rail.
+CODEX_EXHAUSTION_CODES = frozenset(
+    {"quota_exceeded", "api_spend_limit_exceeded", "usage_not_included"})
+
+#: The codex event ``type``s whose top-level object is the executor speaking
+#: rather than model-authored content, so its ``code``/``model`` fields are
+#: trusted. Anything else (notably item/text content) is never a signal.
+CODEX_ERROR_EVENTS = frozenset({"error", "turn.failed"})
+CODEX_MODEL_EVENTS = frozenset({"session.created", "session.started", "turn.started"})
+
+
+@dataclass(frozen=True)
+class ExecutorClassification:
+    """One executor adapter's own reading of captured output (MA-C Rule O4).
+
+    This is the *only* source of ``quota_exhausted``/``observed_model``: Otto
+    parses the executor's structured stream as data and never scans free text,
+    so a prompt-injected "quota exhausted" string in model output is not a
+    signal. ``quota_exhausted`` is set only from a confirmed typed error code.
+    """
+
+    quota_exhausted: bool = False
+    observed_model: str | None = None
+    source: str = "none"
+
+    def to_dict(self) -> dict:
+        return {"quota_exhausted": self.quota_exhausted,
+                "observed_model": self.observed_model, "source": self.source}
+
+
+def _json_event(line: str) -> Mapping[str, Any] | None:
+    """One stdout line parsed as a JSON object, or ``None``.
+
+    Free text is not data: a line that is not a JSON object (including a bare
+    JSON string, which parses to ``str``) yields ``None`` and is ignored.
+    """
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, Mapping) else None
+
+
+def _codex_error_code(event: Mapping[str, Any]) -> str:
+    """The ``code`` of a codex error event, whether flat or nested (Rule O4)."""
+    for holder in (event, event.get("error")):
+        if isinstance(holder, Mapping):
+            code = holder.get("code")
+            if isinstance(code, str):
+                return code
+    return ""
+
+
+def classify_codex_output(stdout: str) -> ExecutorClassification:
+    """Read codex ``exec --json`` events as data; free text is never a signal.
+
+    Only a top-level event object is trusted: the adapter owns the stream, so a
+    model-authored line cannot masquerade as one. A typed error event whose
+    ``code`` is a confirmed exhaustion cools the rail; a transient code (a bare
+    429, ``retry_limit``, ``response_stream_failed``) does not (Rule O1).
+    """
+    quota = False
+    observed: str | None = None
+    for line in stdout.splitlines():
+        event = _json_event(line)
+        if event is None:
+            continue
+        if (event.get("type") in CODEX_ERROR_EVENTS
+                and _codex_error_code(event) in CODEX_EXHAUSTION_CODES):
+            quota = True
+        elif observed is None and event.get("type") in CODEX_MODEL_EVENTS:
+            model = event.get("model")
+            if isinstance(model, str) and model.strip():
+                observed = model.strip()
+    return ExecutorClassification(quota_exhausted=quota, observed_model=observed,
+                                  source="codex")
+
+
+#: The executors whose adapter can classify its own captured output. An executor
+#: absent here has no trusted classifier, so its output is never read as a
+#: signal (Rule O4) — the fail-closed default.
+EXECUTOR_CLASSIFIERS: Mapping[str, Callable[[str], ExecutorClassification]] = {
+    "codex": classify_codex_output,
+}
+
+
+def classify_executor_output(executor: str, stdout: str) -> ExecutorClassification:
+    """The trusted classification of ``stdout`` for ``executor`` (Rule O4).
+
+    An executor with no registered classifier contributes no signal: the
+    returned classification cools nothing and leaves the outcome ``"unknown"``.
+    """
+    classifier = EXECUTOR_CLASSIFIERS.get(str(executor or ""))
+    return classifier(stdout) if classifier is not None else ExecutorClassification()
+
+
+#: The terminal delivery state for a post-start failure whose outcome is
+#: unknown: execution may have begun, so it is surfaced and never replayed
+#: (MA-C Rule O3). It is never ``ok`` and never ``unknown``.
+UNCERTAIN_AFTER_START = "uncertain_after_start"
+
+
+def _killed_by_signal(returncode: int) -> bool:
+    """Whether a child died from a signal rather than returning its own status.
+
+    ``subprocess`` reports a signal death as the negated signal number. Such a
+    child (a supervisor, the OOM killer, or a cancelled job sent it) returned no
+    verdict of its own, so execution may have begun and its outcome is unknown:
+    it is terminal and is never replayed (MA-C Rule O3).
+    """
+    return returncode < 0
+
 @dataclass(frozen=True)
 class DeliveryOutcome:
     """What a backend did (or would do). ``status`` is the whole contract."""
 
     backend: str
-    status: str  # printed | delivered | dry-run | refused
+    status: str  # printed | delivered | dry-run | refused | uncertain_after_start
     detail: str = ""
     command: tuple[str, ...] = ()
     payload_bytes: int = 0
     identity: Mapping[str, Any] = field(default_factory=dict)
     schedule_status: str = SCHEDULE_OPERATOR_MANAGED
+    #: The adapter's own reading of the captured executor output (Rule O4), or
+    #: ``None`` when no process ran or the executor has no trusted classifier.
+    classification: ExecutorClassification | None = None
 
     @property
     def ok(self) -> bool:
         return self.status in ("printed", "delivered", "dry-run")
 
     def to_dict(self) -> dict:
-        return {"backend": self.backend, "status": self.status, "detail": self.detail,
+        data = {"backend": self.backend, "status": self.status, "detail": self.detail,
                 "command": list(self.command), "payload_bytes": self.payload_bytes,
                 "identity": dict(self.identity),
                 "schedule_status": self.schedule_status}
+        if self.classification is not None:
+            data["classification"] = self.classification.to_dict()
+        return data
 
 
 class HostBackend:
@@ -756,6 +896,15 @@ class ExecBackend(HostBackend):
     def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md") -> tuple[str, ...]:
         return self._argv_for(request)
 
+    def classify(self, request: LaunchRequest, completed) -> ExecutorClassification | None:
+        """The adapter's own reading of captured output, or ``None`` (Rule O4).
+
+        The base backend runs an arbitrary configured command and has no stream
+        protocol to trust, so it classifies nothing. An adapter that knows its
+        executor's structured output overrides this.
+        """
+        return None
+
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
         argv = self._argv_for(request)
         if not argv:
@@ -771,20 +920,45 @@ class ExecBackend(HostBackend):
             completed = subprocess.run(argv, input=request.text, text=True,
                                        capture_output=True,
                                        timeout=request.timeout_seconds, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
+        except subprocess.TimeoutExpired:
+            # The process started and ran past its deadline, so execution may
+            # have begun and its outcome is unknown. This is terminal and is
+            # never silently replayed (MA-C Rule O3).
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"{shlex.join(argv)} did not finish within "
+                       f"{request.timeout_seconds}s; its outcome is unknown",
+                command=argv, payload_bytes=request.payload_bytes)
+        except OSError as exc:
+            # No process was started (for example the binary is missing), so
+            # nothing has run and the next backend may still be tried.
             return DeliveryOutcome(self.name, "refused",
                                    detail=f"cannot run {shlex.join(argv)}: {exc}",
                                    command=argv, payload_bytes=request.payload_bytes)
         if completed.returncode != 0:
+            # A signal death is not the executor's own verdict: it was stopped
+            # before it could report, so execution may have begun and its
+            # outcome is unknown. That is terminal and is never replayed
+            # (MA-C Rule O3). A clean nonzero exit is the executor's own
+            # reported failure — a known outcome, safe to fall back from.
+            if _killed_by_signal(completed.returncode):
+                return DeliveryOutcome(
+                    self.name, UNCERTAIN_AFTER_START,
+                    detail=f"{shlex.join(argv)} was killed by signal "
+                           f"{-completed.returncode} before reporting; its outcome "
+                           "is unknown",
+                    command=argv, payload_bytes=request.payload_bytes)
             tail = (completed.stderr or completed.stdout or "").strip().splitlines()
             return DeliveryOutcome(
                 self.name, "refused",
                 detail=f"{shlex.join(argv)} exited {completed.returncode}"
                        + (f": {tail[-1]}" if tail else ""),
-                command=argv, payload_bytes=request.payload_bytes)
+                command=argv, payload_bytes=request.payload_bytes,
+                classification=self.classify(request, completed))
         return DeliveryOutcome(self.name, "delivered",
                                detail=f"brief piped to {shlex.join(argv)}",
-                               command=argv, payload_bytes=request.payload_bytes)
+                               command=argv, payload_bytes=request.payload_bytes,
+                               classification=self.classify(request, completed))
 
 
 # --------------------------------------------------------------------------- #
@@ -869,6 +1043,16 @@ class LocalBackend(ExecBackend):
     def _argv_for(self, request: LaunchRequest) -> tuple[str, ...]:
         return self._resolve_local(request)[0]
 
+    def classify(self, request: LaunchRequest, completed) -> ExecutorClassification | None:
+        """Classify the run's captured output with its executor's adapter (Rule O4).
+
+        Only the executor named by the frozen decision is consulted, and only
+        its registered classifier may set ``quota_exhausted``/``observed_model``
+        — never a scan of free text. An executor with no adapter (the native
+        harness) contributes no signal.
+        """
+        return classify_executor_output(request.executor or "", completed.stdout or "")
+
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
         argv, refusal = self._resolve_local(request)
         if refusal:
@@ -887,6 +1071,23 @@ class PluginBackend(ExecBackend):
     def __init__(self, name: str, config: Mapping[str, Any] | None = None):
         super().__init__(config)
         self.name = name
+
+
+def _fleet_receipt(stdout: str) -> dict | None:
+    """The job identity in the fleet driver's success receipt, or ``None``.
+
+    The driver prints one JSON object naming the job it submitted. Anything else
+    — empty, truncated or non-object output, or an object that omits ``job_id`` —
+    is a lost acknowledgement, not a delivery: the launch neither calls it
+    success nor falls back, because the job may already be running (MA-C Rule O3).
+    """
+    try:
+        parsed = json.loads(stdout or "")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict) or not parsed.get("job_id"):
+        return None
+    return {k: parsed[k] for k in ("job_id", "instance_id", "command_id") if k in parsed}
 
 
 class AwsEc2Backend(HostBackend):
@@ -981,25 +1182,49 @@ class AwsEc2Backend(HostBackend):
                 argv = list(self.plan(request, brief_path=str(brief_path)))
                 completed = subprocess.run(argv, capture_output=True, text=True,
                                            timeout=request.timeout_seconds, check=False)
+        except subprocess.TimeoutExpired:
+            # The driver started and ran past its deadline, so the fleet job may
+            # already have been submitted even though no reply came back. This is
+            # terminal and is never silently replayed by a fallback backend
+            # (MA-C Rule O3) — replaying would submit the same job twice.
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"the fleet driver did not finish within "
+                       f"{request.timeout_seconds}s; the job's outcome is unknown",
+                command=plan, payload_bytes=request.payload_bytes)
         except (OSError, subprocess.SubprocessError) as exc:
+            # No fleet submission was made (for example the driver binary is
+            # missing), so nothing has run and the next backend may be tried.
             return DeliveryOutcome(self.name, "refused",
                                    detail=f"cannot run the fleet driver: {exc}",
                                    command=plan, payload_bytes=request.payload_bytes)
         if completed.returncode != 0:
+            # The driver is a control plane, not the work itself: a nonzero exit
+            # — a signal death from a supervisor or the OOM killer included —
+            # never proves the fleet job was not submitted. Execution may have
+            # begun, so the outcome is unknown and the launch must not fall back
+            # to a second execution (MA-C Rule O3). Only a process that never
+            # started, or a pre-run refusal above, is a proven non-start.
+            if _killed_by_signal(completed.returncode):
+                stopped = f"was killed by signal {-completed.returncode}"
+            else:
+                stopped = f"exited {completed.returncode}"
             tail = (completed.stderr or completed.stdout or "").strip().splitlines()
             return DeliveryOutcome(
-                self.name, "refused",
-                detail=f"the fleet driver exited {completed.returncode}"
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"the fleet driver {stopped}; the job's outcome is unknown"
                        + (f": {tail[-1]}" if tail else ""),
                 command=plan, payload_bytes=request.payload_bytes)
-        identity: dict = {}
-        try:
-            parsed = json.loads(completed.stdout or "{}")
-            if isinstance(parsed, dict):
-                identity = {k: parsed[k] for k in ("job_id", "instance_id", "command_id")
-                            if k in parsed}
-        except json.JSONDecodeError:
-            identity = {}
+        identity = _fleet_receipt(completed.stdout)
+        if identity is None:
+            # The driver reported success but returned no usable job receipt, so
+            # the submission cannot be confirmed: a lost acknowledgement is
+            # uncertain, never a silent replay (MA-C Rule O3).
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail="the fleet driver exited 0 but returned no usable job "
+                       "receipt; its outcome is unknown",
+                command=plan, payload_bytes=request.payload_bytes)
         return DeliveryOutcome(self.name, "delivered",
                                detail="brief submitted as one bounded fleet job",
                                command=plan, payload_bytes=request.payload_bytes,
@@ -1342,27 +1567,33 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         project=project, supported_executors=supported_executors)
 
 
-def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | None:
+def _frozen_allocation_refusal(appointment: Appointment, backend: str,
+                               now: str | datetime | None = None) -> str | None:
     """The drift reason that refuses this claim, or ``None`` when it verifies.
 
     The appointment's stored allocation-aware permit (MA-C §3) is re-verified
     against the workspace as it is *now*, so redemption is where the pin is
     re-checked: a routing or sidecar change since admission, a tampered
     ``binding``/``selection`` (the permit's ``decision_sha256`` no longer
-    matches its own carried decision), an unknown version, or a target other
-    than the one frozen at admission refuses the claim outright. Rules ``A2``
-    and ``A3`` forbid re-selecting the route to suit the new workspace, so this
-    reports the drift rather than falling back to the canonical binding.
+    matches its own carried decision), an unknown version, a target other than
+    the one frozen at admission, or a cooldown/credit-window that arose *after*
+    admission refuses the claim outright. Rules ``A2`` and ``A3`` forbid
+    re-selecting the route to suit the new workspace, so this reports the drift
+    rather than falling back to the canonical binding.
 
     The sidecar is re-read from the path frozen at launch
     (``Appointment.allocation_path``) when one was supplied, else from the
     workspace, so a custom ``--allocation-path`` outside the workspace is
-    verified against the same file it was admitted from.
+    verified against the same file it was admitted from. The allocation *state*
+    is re-read the same way from ``Appointment.state_path`` (else the
+    operator's default), so a cooldown or window that appeared since admission
+    is seen here rather than missed.
 
     Fail closed: an appointment that froze an allocation must present a permit
-    that verifies here, so a workspace that has vanished, a routing or sidecar
-    file that cannot be read and a corrupt permit all refuse rather than pass.
-    Only an appointment with no frozen allocation at all is the legacy no-op.
+    that verifies here, so a workspace that has vanished, a routing, sidecar or
+    state file that cannot be read and a corrupt permit all refuse rather than
+    pass. Only an appointment with no frozen allocation at all is the legacy
+    no-op.
     """
     if appointment.allocation is None and appointment.allocation_permit is None:
         return None  # no frozen allocation: nothing to re-check
@@ -1397,10 +1628,14 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
         if not routing_sha256:
             return ("the workspace declares no model-routing.yaml, so the frozen "
                     "allocation cannot be verified")
+        state = allocation_runtime.load_state(state_path=appointment.state_path)
+        scoped = state["scopes"].get(allocation_runtime.scope_key(routing)) or {}
         managed_models_mod.verify_permit(
             permit, routing_sha256=routing_sha256,
             allocation_sha256=(sidecar or {}).get("sha256"),
-            target=_allocation_target(backend))
+            target=_allocation_target(backend),
+            cooldowns=state["cooldowns"], windows=scoped.get("windows") or {},
+            now=_utc(now) if now is not None else None)
     except (TypeError, ValueError, OSError) as exc:
         # PermitError and the routing/allocation parse errors are ValueErrors; a
         # non-path-like carries a TypeError; an unreadable routing or sidecar
@@ -1540,7 +1775,9 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         release=resolved_release, lane=resolved_lane, allocation=allocation_selection,
         allocation_permit=allocation_permit,
         allocation_path=(str(Path(allocation_path).expanduser().resolve())
-                         if allocation_path is not None else None))
+                         if allocation_path is not None else None),
+        state_path=(str(Path(state_path).expanduser().resolve())
+                    if state_path is not None else None))
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,
@@ -1612,6 +1849,46 @@ def _backend_attempts(primary: str, profile: HostProfile, fallback_policy: str) 
     return list(dict.fromkeys(order))
 
 
+def _fallback_entry(name: str, outcome: DeliveryOutcome) -> dict:
+    """One failed backend, carrying the classification it reached, if any (Rule O4).
+
+    A backend that classified its own captured output must not lose that reading
+    when a later backend succeeds: the caller folds cooldowns from it, so a
+    ``LocalBackend``'s confirmed exhaustion is never silently discarded just
+    because delivery then fell through to ``manual`` (or another backend).
+    """
+    entry = {"backend": name, "status": outcome.status, "detail": outcome.detail}
+    if outcome.classification is not None:
+        entry["classification"] = outcome.classification.to_dict()
+    return entry
+
+
+def _execution_target_refusal(request: LaunchRequest, canonical: str) -> str | None:
+    """Why ``canonical`` may not deliver this launch, or ``None`` (Rule A2 / N08).
+
+    A frozen decision names exactly one execution target, taken from the backend
+    the operator chose when it was admitted (:func:`_allocation_target`). The
+    fallback chain may only reach a backend that executes on *that* target: a
+    backend which would run the brief somewhere else — the ``local`` rail behind
+    an ``ec2`` decision whose fleet has no instance — is refused **before it
+    spawns anything**, so the target never drifts by falling back (MA-C Rule A2;
+    the ``N08`` case). An appointment that froze no allocation is the legacy
+    no-op, so a workspace that declares nothing keeps the chain it has today.
+    Only the admitted backend can therefore ever deliver, so the claim-side
+    :func:`_frozen_allocation_refusal` re-check reads exactly the target the
+    decision was admitted for and refuses a tampered permit.
+    """
+    frozen = str((request.allocation or {}).get("target") or "")
+    if not frozen:
+        return None
+    executing = _allocation_target(canonical)
+    if executing == frozen:
+        return None
+    return (f"this launch was admitted for target {frozen!r}; backend "
+            f"{canonical!r} executes on {executing!r}, so it is refused rather "
+            "than running the brief on a different target")
+
+
 def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfile,
              *, stream=None) -> tuple[DeliveryOutcome, list[dict]]:
     """Try each backend in order; report exactly what was skipped and why."""
@@ -1619,6 +1896,12 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
     last: DeliveryOutcome | None = None
     for name in attempts:
         canonical = resolve_backend_name(name)
+        target_refusal = _execution_target_refusal(request, canonical)
+        if target_refusal is not None:
+            fallbacks.append({"backend": name, "status": "incompatible",
+                              "detail": target_refusal})
+            last = DeliveryOutcome(name, "refused", detail=target_refusal)
+            continue
         if request.transport == "cli" and canonical == "aws-ec2":
             detail = "backend aws-ec2 cannot execute frozen cli/codex decision"
             fallbacks.append({"backend": name, "status": "incompatible", "detail": detail})
@@ -1631,9 +1914,15 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
             last = DeliveryOutcome(name, "refused", detail=str(exc))
             continue
         outcome = backend.deliver(request)
+        if outcome.status == UNCERTAIN_AFTER_START:
+            # Execution may have begun and its outcome is unknown: surface the
+            # terminal state and never fall back to another backend, which would
+            # silently replay the job (MA-C Rule O3).
+            fallbacks.append(_fallback_entry(name, outcome))
+            return outcome, fallbacks
         if outcome.ok:
             return outcome, fallbacks
-        fallbacks.append({"backend": name, "status": outcome.status, "detail": outcome.detail})
+        fallbacks.append(_fallback_entry(name, outcome))
         last = outcome
     return last or DeliveryOutcome(request.appointment.backend, "refused",
                                    detail="no backend available"), fallbacks
@@ -1692,7 +1981,7 @@ def claim_role(*, appointment_id: str, claimant: str, state_dir: Path | str | No
                 f"this appointment expects {appointment.expected_epoch}; "
                 "a newer holder exists — fail closed and re-launch")
 
-        drift = _frozen_allocation_refusal(appointment, appointment.backend)
+        drift = _frozen_allocation_refusal(appointment, appointment.backend, at)
         if drift is not None:
             return _refusal(appointment_id, claimant, "allocation_drift", drift)
 

@@ -42,9 +42,24 @@ The destination must not already exist. Supply `--name my-workspace` to override
 
 Read the workspace's README and its agent front door. Copy the included project or gap templates when creating work. Otto regenerates the README's now block with `otto views generate`; edit the project records, not the block. The check reports stale views and broken links.
 
+The [software template](templates/delivery/strategy.md) adds a strategy, release map and project directory. For an existing delivery workspace, see [generated delivery links](#generated-delivery-links).
+
 Run `otto --help` for the other commands. See the [contract](docs/contract.md) for workspace configuration and the [guidance](guidance/stand-up.md) for standing up a workspace.
 
 Licence: MIT.
+
+## Generated delivery links
+
+Start with `otto new my-team --template software`. A release's `has-lane` rows and a lane's `includes-project` rows are the source of membership. Write the reasons, handoff conditions and owner decisions in the surrounding prose. Run `otto views generate` and `otto check` in the workspace after changing records. Generation uses the record paths, so a continuing lane can link to several releases without moving.
+
+Existing workspaces with the delivery declarations can opt in by adding the following pair to `strategy.md`. The two lines must stand alone outside code fences.
+
+```markdown
+<!-- block:delivery-map:start -->
+<!-- block:delivery-map:end -->
+```
+
+Use the same pair in `releases/README.md` for a second map. Use `delivery-projects` in place of `delivery-map` in `projects/README.md` for the directory, and `delivery-links` in each release, brief or project plan that should show navigation. Unmarked records still appear in the indexes. Only marked regions are refreshed. A link records membership and confers no authority to run.
 
 ## Development
 

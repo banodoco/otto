@@ -197,6 +197,20 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(readme.read_text(encoding="utf-8"),
                          "# My own README\n\nNo generated block.\n")
 
+    def test_new_workspace_ships_the_inert_allocation_example(self):
+        from otto.templates import ALLOCATION_EXAMPLE, allocation_example
+        self.new("--template", "projects")
+        example = self.root / ALLOCATION_EXAMPLE
+        self.assertTrue(example.is_file())
+        self.assertEqual(example.read_bytes(), allocation_example())
+        # Inert: Otto only ever loads `model-allocation.yaml`, so a fresh
+        # workspace activates nothing, and the neutral example names no
+        # Codex-first rail that would enrol it in Otto Dev's policy.
+        self.assertFalse((self.root / "model-allocation.yaml").exists())
+        self.assertNotIn(b"codex-astra", example.read_bytes())
+        self.assertIn(ALLOCATION_EXAMPLE, starter_files())
+        self.assertEqual(self.command("check"), (0, "", ""))
+
 
     def write_selected_starter(self, *, vision=True):
         self.root.mkdir()

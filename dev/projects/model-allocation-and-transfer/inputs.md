@@ -4,7 +4,7 @@
 
 ## Planning evidence
 
-**Scope decision:** Pending — Owner requested on 19 December 2026 to prefer free weekly Codex allocation before AWS Bedrock spillover, support flexible credit windows / spoken overrides / newly invented task types, and establish an Otto Dev project for cross-workspace transfer. Initial engine PR #568 is open; revised plan (`MA-1b`, `MA-C`, `MA-2`–`MA-7b`, `RS1`, `R`) awaits owner sign-off on open decisions below.
+**Scope decision:** Pending — Owner requested on 19 December 2026 to prefer free weekly Codex allocation before AWS Bedrock spillover, support flexible credit windows / spoken overrides / newly invented task types, and establish an Otto Dev project for cross-workspace transfer. The [initial engine](https://github.com/banodoco/otto/pull/568) has merged. See the [owner decisions](#owner-decisions) for open items.
 
 **Prior art:** Inspected `otto/runtime/routing.py` (1104 lines, `_MAX_DEPTH=2` YAML subset, closed `ROUTE_FIELDS`, exact 10-field canonical binding contract), `otto/runtime/brief.py` (`render_brief`), `otto/runtime/launch.py` (`ExecBackend`, `LocalBackend`, `_deliver`, `launch_role`), `otto/managed_models.py` (`permit_fragment`), `otto/templates.py` (`workspace_files`), `otto/checks.py`, `otto/calibration/{controller.py,cli.py,models.py,providers.py}`, `pyproject.toml`, `deploy/aws/driver/ec2_cli.py`, `personal-relay/relay/{otto_routing.py,fleet.py,lanes.py}`, `personal-relay/otto_tools/{aws_tick.py,brief.py}`, and `personal-relay/tests/test_relay.py`. Negative findings: (a) changing `model:` in `model-routing.yaml` breaks `sync-omp`, `ShippedDocumentsTests`, and `personal-relay`'s closed-key vendored reader; (b) `examples/model-allocation.yaml` is not packaged in wheel data (`pyproject.toml`); (c) `ExecBackend.deliver()` discards stdout on success and keeps only 1 error line on failure; (d) `otto/calibration/cli.py` currently passes `arm_model` as `observed_model`; (e) Astrid's downstream `routing_sha256`/`managed_profile` admission verifier file was not present in the inspected local Astrid checkout and must be identified before `MA-4` verifier wiring.
 
@@ -31,7 +31,7 @@
 
 **Review rounds:** Recommended allowance (awaiting owner approval): **`RS1` = 1 round** (independent `review` route after `MA-C`, `MA-4`, and `MA-5` to protect `MA-6`/`MA-7a`/`MA-7b` from a flawed admission, execution, or outcome contract) + **`R` = 1 round** (independent `review` route at final cross-consumer completion). Neither prior planning sense-check consumes a delivery review round.
 
-**Run start:** Pending — PR #568 (`MA-1`) is open for review/merge. `MA-1b`, `MA-C`, and `MA-2`–`MA-7b` are queued and not authorized to start.
+**Run start:** The [19 December lane decision](../../releases/organisations/briefs/runtime-and-allocation.md) supersedes the initial launch wait. Check the [task table](tasks.md) and current dispatcher before any new assignment.
 **Contract (MA-C):** Authored — the versioned frozen execution, managed-admission, outcome and calibration-provenance contract is [`contract.md`](contract.md), prepared on `runtime-and-allocation/ma-c` from `main@d0eb377` (Otto `d0eb3775714513accd155825ba89aaab6acbc8ee`). It fixes the ten-key canonical binding, the frozen `{binding, selection}` envelope with both hashes, the permit legacy/aggregate rule, the six-rung resolution ladder and its hardness, global-per-billing-identity cooldown scoping, the outcome taxonomy, and the `arm_model`/`frozen_selection`/`observed_model` split; it adopts the recommended option for the two open `MA-C` owner decisions below pending the owner's tick and the `RS1` review. It is a design candidate: no implementation, merge, pin or release.
 
 ## Owner decisions
@@ -65,3 +65,15 @@
 - [Gap: Operational state reflects reality](../../gaps/operational-state-reflects-reality.md)
 - [Gap: Workspaces carry generic code](../../gaps/workspaces-carry-generic-code.md)
 - [Gap: New organisation needs a copy](../../gaps/new-organisation-needs-a-copy.md)
+
+## Review
+
+**`RS1` (frozen execution, admission and outcome contract), round 1 of 1 — HOLD** ([#590/7901248304](https://github.com/banodoco/otto/issues/590#issuecomment-7901248304)). Independent read-only verdict on `main@adece1f`; five blocking findings, all in the frozen contract ([contract.md](contract.md)) and its `otto/runtime/launch.py` / `otto/runtime/allocation.py` implementation:
+
+1. **[BLOCKING — O3] Post-start replay.** `otto/runtime/launch.py` treats every nonzero exit as a retryable refusal, so a fleet driver killed after submission but before returning its receipt can trigger a second, local execution. Required: prove a post-submit signal or a lost acknowledgement yields `uncertain_after_start` and exactly one invocation, reserving fallback for proven non-starts.
+2. **[BLOCKING — N08] Target check uses the original backend.** A native EC2 decision can run locally when no instance is configured, then the appointment's original backend is checked at claim. Required: prove mismatched execution targets refuse before spawning, even with fallback allowed.
+3. **[BLOCKING — P02] Configured argv bypasses the freeze.** Any same-binary Codex command or explicit native command is accepted unchanged, so `codex exec --model other` can override the admitted model and drop the JSON protocol and read-only sandbox. Required: prove the actual argv preserves the frozen settings or refuses before execution, for both transports.
+4. **[BLOCKING — O1] Unknown identity can pause billing.** Literal `"unknown"` is accepted as a model and treated as substitution against a concrete request. Required: prove the contract's unknown sentinel and a missing identity both produce `unknown` without cooldown.
+5. **[BLOCKING] Late-drift requirements conflict.** [plan.md](plan.md) requires refusal; [contract.md](contract.md) allows execution unchanged. Required: reconcile the authoritative rule and demonstrate both late changes at claim without reselection.
+
+`MA-6`, `MA-7a` and `MA-7b` remain gated pending disposition of these findings, which are defects against the merged cards' own focused proof, not new scope. The single reserved `RS1` round is spent.

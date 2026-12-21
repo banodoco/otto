@@ -1,16 +1,21 @@
 # Organisational communication
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-organisational-communication; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Organisational communication
 
 **Goal:** A fresh agent can see what it owes, what it is waiting for and where to reply, even after a board rolls over or a role changes hands.
 
 **Status:** active
 
-**Owner:** boards-hosts-orchestrator
+**Owner:** `boards-hosts-orchestrator`, the boards-and-hosts lane owner (RS1 ACCEPTED at [#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243))
 
 **Estimate:** One read-only pilot first. Size the remaining work from the mismatches it finds.
 
-**Waiting on:** RS1 (first card on boards-and-hosts #176).
+**Waiting on:** RS1, now ACCEPTED ([#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243)).
 
 [Try two conversations offline](first-turn.md) · [Code and project map](evidence/coverage.md) · [Decisions](inputs.md#owner-decisions) · [Tasks](tasks.md)
 

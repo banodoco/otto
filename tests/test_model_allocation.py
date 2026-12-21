@@ -54,7 +54,8 @@ from otto import managed_models as managed_mod
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
 DEV_ALLOCATION = REPO / "dev" / "model-allocation.yaml"
-EXAMPLE_ALLOCATION = REPO / "examples" / "model-allocation.yaml"
+#: The wheel-packaged inert example, written into every fresh workspace.
+EXAMPLE_ALLOCATION = REPO / "otto" / "starter" / "model-allocation.example.yaml"
 
 #: The portable conformance fixture: one workspace declaring a custom task-type
 #: route (`video_qa`) purely in YAML, with its sidecar and a pinning agent file.
@@ -181,6 +182,47 @@ class AllocationTestCase(unittest.TestCase):
                    "capabilities": LOCAL_WITH_CLI, "target": "local", "now": NOW}
         options.update(kwargs)
         return select_route(route, **options)
+
+
+class StateWriteFailureTests(AllocationTestCase):
+    """Rule O5: a failed state write surfaces, never passes as a cooldown."""
+
+    @unittest.skipIf(os.geteuid() == 0, "a read-only directory needs a non-root user")
+    def test_a_failed_state_write_is_a_state_error_never_a_raw_oserror(self):
+        read_only = self.root / "read-only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
+
+        with self.assertRaises(allocation_mod.AllocationStateError):
+            allocation_mod.pause_billing(
+                "aws", duration=timedelta(hours=1),
+                state_path=read_only / "state.json")
+
+
+class NoOpOutcomeTests(AllocationTestCase):
+    """Rule O5: an outcome that pauses nothing touches no disk."""
+
+    DECISION = {"billing": "codex-subscription", "requested_model": "gpt-6.3-astra"}
+
+    @unittest.skipIf(os.geteuid() == 0, "a read-only directory needs a non-root user")
+    def test_a_no_op_outcome_creates_no_state_and_tolerates_a_read_only_dir(self):
+        read_only = self.root / "read-only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
+        target = read_only / "state.json"
+
+        unknown = record_outcome(self.DECISION, state_path=target, now=NOW)
+        self.assertEqual(unknown, {"version": allocation_mod.OUTCOME_VERSION,
+                                   "action": "unknown", "billing": "codex-subscription"})
+        ok = record_outcome(self.DECISION, observed_model="gpt-6.3-astra",
+                            state_path=target, now=NOW)
+        self.assertEqual(ok, {"version": allocation_mod.OUTCOME_VERSION, "action": "ok",
+                              "billing": "codex-subscription", "observed": "gpt-6.3-astra"})
+        self.assertFalse(target.exists())
+        self.assertEqual(list(read_only.iterdir()), [])
+
 
 
 # --------------------------------------------------------------------------- #
@@ -867,9 +909,10 @@ class OutcomeTests(AllocationTestCase):
     def test_a_quota_refusal_cools_the_rail_down(self):
         outcome = record_outcome(self.DECISION, quota_exhausted=True, state_path=self.state,
                                  now=NOW)
-        self.assertEqual(outcome, {"action": "cooldown", "billing": "codex-subscription",
-                                  "reason": "quota_exhausted",
-                                  "until": format_time(NOW + timedelta(hours=6))})
+        self.assertEqual(outcome, {"version": allocation_mod.OUTCOME_VERSION,
+                                   "action": "cooldown", "billing": "codex-subscription",
+                                   "reason": "quota_exhausted",
+                                   "until": format_time(NOW + timedelta(hours=6))})
         self.assertEqual(load_state(state_path=self.state)["cooldowns"]["codex-subscription"]["until"],
                          format_time(NOW + timedelta(hours=6)))
 
@@ -877,6 +920,7 @@ class OutcomeTests(AllocationTestCase):
         outcome = record_outcome(self.DECISION, observed_model="gpt-6.2", state_path=self.state,
                                  now=NOW)
         self.assertEqual(outcome["action"], "cooldown_mismatch")
+        self.assertEqual(outcome["version"], allocation_mod.OUTCOME_VERSION)
         self.assertEqual(outcome["requested"], "gpt-6.3-astra")
         self.assertEqual(outcome["observed"], "gpt-6.2")
         self.assertEqual(outcome["until"], format_time(NOW + timedelta(hours=6)))
@@ -910,7 +954,9 @@ class OutcomeTests(AllocationTestCase):
             with self.subTest(observed=observed):
                 outcome = record_outcome(self.DECISION, observed_model=observed,
                                          state_path=self.state, now=NOW)
-                self.assertEqual(outcome, {"action": "unknown", "billing": "codex-subscription"})
+                self.assertEqual(outcome, {"version": allocation_mod.OUTCOME_VERSION,
+                                           "action": "unknown",
+                                           "billing": "codex-subscription"})
         self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
 
     def test_a_full_decision_is_accepted(self):
@@ -935,6 +981,103 @@ class OutcomeTests(AllocationTestCase):
     def test_an_outcome_without_a_billing_is_refused(self):
         with self.assertRaises(AllocationError):
             record_outcome({}, observed_model="anything", state_path=self.state, now=NOW)
+
+
+# --------------------------------------------------------------------------- #
+# The fleet collector (MA-5 Rules O2/O4)
+# --------------------------------------------------------------------------- #
+class CollectorTests(AllocationTestCase):
+    """One fold per job ID (Rule O2); only a trusted classification cools (O4)."""
+
+    DECISION = {"billing": "codex-subscription", "requested_model": "gpt-6.3-astra"}
+
+    def collect(self, job, *, quota=False, observed=None, **kwargs):
+        return allocation_mod.collect_outcome(
+            job, self.DECISION,
+            classification={"quota_exhausted": quota, "observed_model": observed,
+                            "source": "codex"},
+            state_path=self.state, now=NOW, **kwargs)
+
+    def until(self):
+        return load_state(state_path=self.state)["cooldowns"]["codex-subscription"]["until"]
+
+    def test_a_confirmed_exhaustion_cools_the_rail_once(self):
+        first = self.collect("job-1", quota=True)
+        self.assertEqual((first["action"], first["collected"]), ("cooldown", True))
+        self.assertEqual(first["until"], format_time(NOW + timedelta(hours=6)))
+        self.assertEqual(self.until(), format_time(NOW + timedelta(hours=6)))
+
+    def test_a_repeated_poll_of_one_job_is_a_no_op(self):
+        self.collect("job-1", quota=True)
+        # A second poll — even much later — folds nothing and never extends.
+        again = self.collect("job-1", quota=True)
+        self.assertEqual(again["action"], "cooldown")
+        self.assertFalse(again["collected"])
+        self.assertEqual(self.until(), format_time(NOW + timedelta(hours=6)))
+
+    def test_distinct_jobs_each_fold(self):
+        self.collect("job-1", quota=True)
+        second = self.collect("job-2", observed="gpt-6.2")
+        self.assertTrue(second["collected"])
+        self.assertEqual(second["action"], "cooldown_mismatch")
+        self.assertEqual(sorted(load_state(state_path=self.state)["collected"]),
+                         ["job-1", "job-2"])
+
+    def test_an_unclassified_job_cools_nothing(self):
+        outcome = self.collect("job-1")
+        self.assertEqual((outcome["action"], outcome["collected"]), ("unknown", True))
+        self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
+
+    def test_a_classification_must_be_well_typed(self):
+        with self.assertRaises(AllocationError):
+            allocation_mod.collect_outcome("job-1", self.DECISION,
+                                           classification={"quota_exhausted": "yes"},
+                                           state_path=self.state, now=NOW)
+
+    def test_a_collected_ledger_round_trips(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(raw["version"], 1)
+        self.assertEqual(raw["collected"]["job-1"]["action"], "cooldown")
+        self.assertEqual(raw["collected"]["job-1"]["billing"], "codex-subscription")
+        self.assertEqual(load_state(state_path=self.state), raw)
+
+    def test_an_unknown_collected_key_is_refused(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        raw["collected"]["job-1"]["smuggled"] = "x"
+        self.state.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(AllocationStateError):
+            load_state(state_path=self.state)
+
+    def test_a_non_string_job_id_is_refused_not_coerced(self):
+        # ``None``/``True``/``123`` must never fold under ``"None"``/``"True"``/
+        # ``"123"``: every missing id would collide on one key, so refuse it.
+        for bad in (None, True, 123):
+            with self.assertRaises(AllocationError):
+                allocation_mod.collect_outcome(
+                    bad, self.DECISION,
+                    classification={"quota_exhausted": False, "observed_model": None},
+                    state_path=self.state, now=NOW)
+        self.assertFalse(self.state.exists())
+
+    def test_a_replay_keeps_the_records_own_source(self):
+        self.collect("job-1", quota=True)
+        again = allocation_mod.collect_outcome(
+            "job-1", self.DECISION,
+            classification={"quota_exhausted": True, "observed_model": None,
+                            "source": "impostor"},
+            state_path=self.state, now=NOW)
+        self.assertFalse(again["collected"])
+        self.assertEqual(again["source"], "codex")
+
+    def test_a_bogus_stored_action_is_refused(self):
+        self.collect("job-1", quota=True)
+        raw = json.loads(self.state.read_text(encoding="utf-8"))
+        raw["collected"]["job-1"]["action"] = "BOGUS_ACTION"
+        self.state.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(AllocationStateError):
+            load_state(state_path=self.state)
 
 # --------------------------------------------------------------------------- #
 # The portable conformance fixture
@@ -1074,6 +1217,9 @@ class PermitTests(AllocationTestCase):
         return Appointment(**fields)
 
     def frozen(self, permit, **overrides):
+        # Pin the appointment to *this* fixture's state file, so redemption
+        # reads exactly the state a test wrote instead of the operator's.
+        overrides.setdefault("state_path", str(self.state))
         return self.appointment(allocation=permit["selection"],
                                 allocation_permit=permit, **overrides)
 
@@ -1324,6 +1470,185 @@ class PermitTests(AllocationTestCase):
         self.assertTrue(claimed["ok"], claimed)
         self.assertEqual(claimed["state"], "redeemed")
 
+    # -- late drift at claim (Rule A2, MA-5f.5) ---------------------------- #
+
+    def test_a_late_cooldown_refuses_the_claim_without_reselecting(self):
+        """Rule A2: a rail paused after admission is refused, never re-selected."""
+        _, permit = self.aware()
+        self.assertEqual(permit["selection"]["source"], "configured_preference")
+        self.assertEqual(permit["selection"]["billing"], "vendor-cli-plan")
+        pause_billing(permit["selection"]["billing"], until=format_time(LATER),
+                      state_path=self.state, now=NOW)
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertFalse(claimed["ok"], claimed)
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("late drift", claimed["detail"])
+        self.assertIn("paused", claimed["detail"])
+
+    def test_a_late_credit_window_refuses_the_claim_without_reselecting(self):
+        """Rule A2: a window that appears after admission is refused, not followed."""
+        _, permit = self.aware()
+        self.assertEqual(permit["selection"]["chosen"], "cli-rail")
+        set_window("late", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertFalse(claimed["ok"], claimed)
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("late drift", claimed["detail"])
+        self.assertIn("native-rail", claimed["detail"])
+
+    def test_a_decision_frozen_on_a_window_refuses_once_it_lapses(self):
+        """A decision admitted *for* a window is stale the moment that window ends."""
+        set_window("spring", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file()
+        self.assertEqual(decision["selection"]["source"], "credit_window")
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+        set_window("spring", {"review": "native-rail"}, until=format_time(EARLIER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertFalse(claimed["ok"], claimed)
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("late drift", claimed["detail"])
+
+    def test_an_unchanged_state_still_claims(self):
+        _, permit = self.aware()
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_an_expired_cooldown_is_not_drift_and_still_claims(self):
+        """Rule A2 bounds drift to a *live* change: an expired pause is no drift."""
+        _, permit = self.aware()
+        pause_billing(permit["selection"]["billing"], until=format_time(EARLIER),
+                      state_path=self.state, now=EARLIER)
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+
+    def test_a_hard_pin_is_not_refused_by_a_late_window(self):
+        """Only rungs 4-6 are window-sensitive; a pin outranks every window."""
+        decision = self.select_file(route="review", model="spare")
+        self.assertEqual(decision["selection"]["source"], "explicit")
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+        set_window("late", {"review": "cli-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+
+    def test_a_hard_pin_is_not_refused_by_two_active_windows(self):
+        """Defect 1: a pin outranks every window, so two active windows are no drift."""
+        set_window("first", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        set_window("second", {"review": "metered-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file(route="review", model="spare")
+        self.assertEqual(decision["selection"]["source"], "explicit")
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+
+    def test_a_window_skipped_for_a_paused_billing_stays_admitted_until_it_resumes(self):
+        """Defect 2: a window the ladder already skipped is no drift while it stays skipped."""
+        resume = "vendor-b"
+        pause_billing(resume, until=format_time(LATER), state_path=self.state, now=NOW)
+        set_window("spring", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file()
+        self.assertEqual(decision["selection"]["source"], "configured_preference")
+        self.assertEqual(decision["selection"]["chosen"], "cli-rail")
+        self.assertEqual([item["rail"] for item in decision["selection"]["skipped"]],
+                         ["native-rail"])
+        self.assertIn("is paused until",
+                      decision["selection"]["skipped"][0]["reason"])
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        admitted = self.claim(self.frozen(permit, appointment_id="appt-paused"))
+        self.assertTrue(admitted["ok"], admitted)
+
+        resume_billing(resume, state_path=self.state)
+        refused = self.claim(self.frozen(permit, appointment_id="appt-resumed",
+                                         expected_epoch=1))
+
+        self.assertFalse(refused["ok"], refused)
+        self.assertEqual(refused["reason"], "allocation_drift")
+        self.assertIn("late drift", refused["detail"])
+
+    def test_a_window_skipped_for_target_capability_is_not_drift_on_that_target(self):
+        """Defect 2: on ``ec2`` a CLI promo window is skipped at admission and stays skipped."""
+        set_window("cli-promo", {"review": "cli-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file(target="ec2", capabilities=EC2)
+        self.assertEqual(decision["selection"]["source"], "configured_preference")
+        self.assertEqual(decision["selection"]["chosen"], "native-rail")
+        self.assertIn("credit window 'cli-promo'",
+                      decision["selection"]["skipped"][0]["reason"])
+        self.assertIn("is not supported on 'ec2'",
+                      decision["selection"]["skipped"][0]["reason"])
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        claimed = self.claim(self.frozen(permit, backend="aws-ec2"))
+
+        self.assertTrue(claimed["ok"], claimed)
+
+    # -- the verifier refuses the drift when the live state is supplied ----- #
+
+    def test_verify_permit_refuses_a_live_cooldown_on_the_frozen_billing(self):
+        _, permit = self.aware()
+        cooldowns = {permit["selection"]["billing"]: {
+            "until": format_time(LATER), "reason": "", "set_at": format_time(NOW)}}
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(permit, target="local", cooldowns=cooldowns, now=NOW)
+        self.assertIn("late drift", str(caught.exception))
+
+    def test_verify_permit_admits_when_the_supplied_cooldown_has_expired(self):
+        decision, permit = self.aware()
+        expired = {permit["selection"]["billing"]: {
+            "until": format_time(EARLIER), "reason": "", "set_at": format_time(EARLIER)}}
+
+        self.assertEqual(self.verify(permit, target="local", cooldowns=expired, now=NOW),
+                         decision["selection"])
+
+    def test_verify_permit_refuses_a_live_window_that_moved_the_route(self):
+        _, permit = self.aware()
+        windows = {"w": {"routes": {"review": "native-rail"},
+                         "until": format_time(LATER), "reason": "",
+                         "set_at": format_time(NOW)}}
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(permit, target="local", windows=windows, now=NOW)
+        self.assertIn("late drift", str(caught.exception))
+
+    def test_verify_permit_leaves_state_it_is_not_given_unverified(self):
+        """``None`` skips a half rather than inventing a drift from nothing."""
+        decision, permit = self.aware()
+
+        self.assertEqual(self.verify(permit, target="local"), decision["selection"])
+
     # -- a frozen custom sidecar path is re-read on redemption (Rule P1-4) -- #
 
     def launch_from(self, allocation_path):
@@ -1337,6 +1662,7 @@ class PermitTests(AllocationTestCase):
         result = launch_role(
             role="worker", target="qa-lane", workspace=workspace, backend="manual",
             state_dir=state_dir, allocation_path=allocation_path,
+            state_path=self.state,
             role_text="Worker", posture_text="Posture", dry_run=True)
         self.assertTrue(result["ok"], result)
         return state_dir, result["appointment"]

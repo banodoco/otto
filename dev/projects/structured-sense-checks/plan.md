@@ -1,5 +1,10 @@
 # Structured sense-checks
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-structured-sense-checks; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Templates](../../releases/organisations/briefs/templates.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Structured sense-checks
 
 **Goal:**

@@ -62,6 +62,12 @@ PACKAGE_ROOT = _resource_root(Path(__file__))
 COMMON = ("plan.md", "inputs.md", "tasks.md")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
+#: The neutral, inert allocation example every fresh workspace receives beside
+#: its routing file. Otto's readers only ever load ``model-allocation.yaml``, so
+#: this example changes nothing until a workspace copies it to that name:
+#: packaging and ``otto new``/``setup``/``upgrade`` can hand it out without ever
+#: activating a rail policy, and Otto Dev's Codex-first policy is never shipped.
+ALLOCATION_EXAMPLE = "model-allocation.example.yaml"
 
 
 @dataclass(frozen=True)
@@ -1166,6 +1172,9 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
+    from .delivery_navigation import LINKS, block, enabled, marked
+    if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
+        lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)
     files["tasks.md"] = _seed_referenced_tasks(files["tasks.md"], manifest, files, shape)
     if ("kinds", "project") in workspace.source_map.locations and "pack_templates" not in workspace.paths:
@@ -1397,7 +1406,8 @@ _HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
                                         ("hub", "1"): _HUB_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
-               "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
+               "agent/stand-up.md", ALLOCATION_EXAMPLE,
+               "gaps/templates/gap.md", "vision.md")
 _VISION_PATHS = (
     ("subject.md", "vision/templates/subject.md"),
     ("aspiration.md", "vision/templates/aspiration.md"),
@@ -1542,6 +1552,7 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
     files = {path.relative_to(starter).as_posix(): path.read_bytes()
              for path in sorted(starter.rglob("*"))
              if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+    # Starter resources include the inert allocation example by their own glob.
     _select_vision(files, vision, package_root, projects=True)
     return MappingProxyType(files)
 
@@ -1591,6 +1602,15 @@ def _select_vision(files: dict[str, bytes], vision: bool, package_root: Path, *,
                "Read the workspace README and the relevant project.")
 
 
+def allocation_example() -> bytes:
+    """The packaged neutral sidecar example, exactly as shipped.
+
+    It lives in the starter tree, so ``otto new`` writes it from ``_BASE_PATHS``
+    and this accessor feeds ``otto setup``/``otto upgrade`` the same bytes.
+    """
+    return (_STARTER_ROOT / ALLOCATION_EXAMPLE).read_bytes()
+
+
 def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True) -> dict[str, bytes]:
     """Project the Foundation resources for fresh creation only."""
     paths = _BASE_PATHS
@@ -1605,6 +1625,17 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
         # pipeline instead of an empty skeleton.
         for source, target in entry.copies:
             files[target] = (PACKAGE_ROOT / source).read_bytes()
+        if selection.name == "software":
+            from .delivery_navigation import MAP, PROJECTS, block
+            # These are fresh workspace seeds from the existing delivery/* inventory.
+            # Older software@1 inventories remain readable during upgrade preview.
+            delivery = PACKAGE_ROOT / "templates/delivery"
+            files["strategy.md"] = (delivery / "strategy.md").read_bytes()
+            files["releases/README.md"] = (delivery / "navigation.md").read_bytes()
+            files["README.md"] += b"\nSee the [strategy and releases](strategy.md) for the delivery plan.\n"
+            for target, name, heading in (("projects/README.md", PROJECTS, "Project allocation"),
+                                          ("releases/README.md", MAP, "Release map")):
+                files[target] += (f"\n## {heading}\n\n[Strategy](../strategy.md)\n\n" + block(name)).encode()
         for fragment in entry.declarations:
             files["otto.toml"] += b"\n" + (PACKAGE_ROOT / fragment).read_bytes()
         files["otto.toml"] += (

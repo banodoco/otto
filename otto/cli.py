@@ -14,8 +14,9 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import (ORGANISATION_CATALOGUE, PACKAGE_ROOT, create_project,
-                        organisation_selection, workspace_files)
+from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
+                        allocation_example, create_project, organisation_selection,
+                        workspace_files)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -25,7 +26,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
+            "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -171,6 +172,19 @@ def _parser() -> argparse.ArgumentParser:
                                  help="contract declaration JSON")
     contract_verify.add_argument("--json", action="store_true",
                                  help="print the verdict as JSON")
+    broker = commands.add_parser(
+        "broker", help="verify a server-side custody decision offline, or export its schema")
+    broker_commands = broker.add_subparsers(dest="broker_command", required=True)
+    broker_schema = broker_commands.add_parser(
+        "schema", help="print the custody-decision JSON schema the owner-gated broker deploys from")
+    broker_schema.add_argument("--out", type=Path,
+                               help="write the schema here (default: stdout)")
+    broker_verify = broker_commands.add_parser(
+        "verify", help="decide one custody request against the four custody invariants")
+    broker_verify.add_argument("--decision", type=Path, required=True,
+                               help="the decision document (JSON); '-' reads stdin")
+    broker_verify.add_argument("--json", action="store_true",
+                               help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -282,6 +296,11 @@ def _parser() -> argparse.ArgumentParser:
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
     from .health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
+
+    board_outstanding = board_commands.add_parser(
+        "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
+    from .correspondence import add_arguments as add_outstanding_arguments
+    add_outstanding_arguments(board_outstanding)
 
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
@@ -1633,6 +1652,11 @@ def _upgrade_command(args) -> int:
     files = {relative: edited} if edited != raw else {}
     updates = {relative: {"before": identity, "owner": args.owner,
                           "authority": args.authority}} if files else {}
+    # Hand an existing workspace the inert example once; never observe or
+    # overwrite a copy it already holds, so local rail edits survive a pin bump.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
                    reviewed_updates=updates, protected_paths=protected)
     if args.apply is None:
@@ -1672,6 +1696,12 @@ def _setup_command(args) -> int:
         raise ValueError("setup context must be a JSON object of canonical references and observations")
     files = {".github/ISSUE_TEMPLATE/intake.md":
              (Path(__file__).resolve().parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
+    # The inert example is supplied once, on adoption only, and never re-read or
+    # replaced afterwards: an existing copy of any content is left exactly as the
+    # workspace holds it.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     if args.ci:
         if not package["verified_tag_commit"]:
             raise ValueError("CI setup requires an exact verified release pin; candidate alone is not a pin")
@@ -1717,8 +1747,19 @@ def _new_project(args) -> int:
     if not (root / "otto.toml").is_file():
         raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
     template = args.template or "standard"
-    target = create_project(load_workspace(root), args.slug, template=template, title=args.title)
+    from .delivery_navigation import enabled, refresh_after_creation
+    workspace = load_workspace(root)
+    navigation = enabled(workspace.root)
+    target = create_project(workspace, args.slug, template=template, title=args.title)
     print(f"Created project {args.slug} from the {template} template: {target}")
+    if navigation:
+        # The pack now exists. A projection failure is recoverable and must
+        # never be reported as a refused creation or retried as a second pack.
+        try:
+            refresh_after_creation(load_workspace(root), target)
+        except (OSError, ValueError) as exc:
+            print(f"Project created, delivery links need attention: {exc}. "
+                  "Run `otto views generate` and `otto check` in the workspace.", file=sys.stderr)
     return 0
 
 
@@ -2295,6 +2336,48 @@ def _contract(args) -> int:
     else:
         print(render_verdict(verdict), end="")
     return 0 if verdict["compatible"] else 1
+
+
+def _broker_command(args) -> int:
+    """`otto broker`: verify a server-side custody decision offline (C12-2).
+
+    Custody is the broker's, not the client's: this verb reads one decision the
+    owner-gated broker would produce and answers it against the four custody
+    invariants, entirely offline. It names no repository, account, ARN or
+    credential and makes no GitHub or AWS call, so the contract, its schema and
+    its verification land in-repo while the AWS deploy stays owner-gated.
+    ``schema`` exports the decision JSON schema the broker is deployed from, so a
+    caller can validate against the same shape ``verify`` reads; ``verify`` exits
+    ``0`` only on an admitted decision, ``1`` on a refusal, and ``2`` on input it
+    cannot read, and never infers a pass from an absent reason.
+    """
+    from .broker import decision_schema, render_decision, verify
+
+    if args.broker_command == "schema":
+        payload = json.dumps(decision_schema(), indent=2, sort_keys=True) + "\n"
+        if args.out is None:
+            print(payload, end="")
+        else:
+            args.out.write_text(payload, encoding="utf-8")
+        return 0
+
+    try:
+        raw = (sys.stdin.read() if str(args.decision) == "-"
+               else args.decision.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
+        return 2
+    try:
+        decision = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"otto broker verify: the decision is not readable JSON: {exc}", file=sys.stderr)
+        return 2
+    verdict = verify(decision)
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_decision(verdict), end="")
+    return 0 if verdict["ok"] else 1
 
 
 def _gh(args) -> int:
@@ -3088,6 +3171,8 @@ def main(argv: list[str] | None = None) -> int:
             return _graph(args)
         if args.command == "contract":
             return _contract(args)
+        if args.command == "broker":
+            return _broker_command(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
@@ -3102,6 +3187,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
+            if args.board_command == "outstanding":
+                from .correspondence import run_outstanding_command
+                return run_outstanding_command(args)
             return _board_command(args)
         if args.command == "launch":
             return _launch_command(args)

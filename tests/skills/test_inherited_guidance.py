@@ -49,6 +49,24 @@ PACKAGE_DOCUMENTS = {
     "workstreams/calibration-run",
     "workstreams/calibration-review",
     "workstreams/switching-models",
+    "workstreams/technical-philosophy",
+    "workstreams/codebase-inventory",
+    "workstreams/codebase-inventory/phase-0-extract",
+    "workstreams/codebase-inventory/phase-0a-freshness-and-schema",
+    "workstreams/codebase-inventory/phase-1-registry",
+    "workstreams/codebase-inventory/phase-2-slice-populate",
+    "workstreams/codebase-inventory/phase-3-reconcile-and-render",
+    "workstreams/codebase-inventory/phase-3b-audit-and-extra-signals",
+    "workstreams/codebase-inventory/tools/README",
+    "workstreams/architecture-audit-and-refactor-lane",
+    "workstreams/architecture-audit-and-refactor-lane/convergence-loop",
+    "workstreams/architecture-audit-and-refactor-lane/core-doc-amendments",
+    "workstreams/architecture-audit-and-refactor-lane/craft-loop",
+    "workstreams/architecture-audit-and-refactor-lane/dossier-templates",
+    "workstreams/architecture-audit-and-refactor-lane/dual-model-critique",
+    "workstreams/architecture-audit-and-refactor-lane/lane-pack-handoff",
+    "workstreams/architecture-audit-and-refactor-lane/narrow-facts-template",
+    "workstreams/architecture-audit-and-refactor-lane/tools/README",
 }
 PACKAGE_SKILLS = {
     "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
@@ -56,6 +74,8 @@ PACKAGE_SKILLS = {
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
     "otto-declare-a-command", "otto-farm-worker-tasks",
     "otto-calibration-capture", "otto-calibration-run", "otto-calibration-review",
+    "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",
+    "otto-technical-philosophy",
 }
 DECLARATION = """version = 1
 [workspace]

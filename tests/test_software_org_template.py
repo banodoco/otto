@@ -157,6 +157,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
             if "[otto]" not in text:
                 text += '\n[otto]\ncommit = "' + "1" * 40 + '"\n'
             declaration.write_text(text)
+            self.command("--root", root, "views", "generate")
             original = self.snapshot(root)
 
             # A same-version, procedure-only change: no workspace file moves.

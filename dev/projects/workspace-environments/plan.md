@@ -1,5 +1,10 @@
 # Workspace environments
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-workspace-environments; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Run a workspace independently](../../releases/workspace-independence.md) (draft) → [Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft)
+<!-- block:delivery-links:end -->
+
 **Project:** Workspace environments
 
 **Goal:** A fresh or returning agent can verify and, when authorised, prepare the environment for a specific assignment without inheriting another workspace's tools or changing anyone's work.
@@ -11,6 +16,8 @@
 **Estimate:** Size the remaining work after WE-1. Stop there if the existing package and guidance suffice.
 
 **Waiting on:** Owner allocation and scope decision. Proposed follow-up to the [Templates lane](../../releases/organisations/briefs/templates.md), outside current releases. No implementation or live switch is authorised.
+
+**Proposed destination:** [Workspace independence · Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft). WE-1 can gather evidence during SW-10 if approved. Close the investigation there if the existing checks suffice.
 
 ## Outcome and scope
 
