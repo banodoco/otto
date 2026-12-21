@@ -61,7 +61,7 @@ class ReviewLimits(unittest.TestCase):
         self.assertEqual(MANIFEST["shared-github-reads"]["stops"], ("R",))
         self.assertNotIn("shared-github-reads", limits.DECLARATIONS)
         self.assertEqual(compare(pack("shared-github-reads"), pack("shared-github-reads"), FINAL),
-                         {"R": (0, 1)})
+                         {"R": (1, 1)})
 
     def test_undeclared_pack_is_refused_rather_than_skipped(self):
         with self.assertRaises(ValueError):
