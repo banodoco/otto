@@ -187,6 +187,34 @@ class CustodyTestCase(CoordinationTestCase):
         self.assertEqual(CUSTODY_TTL_SECONDS, 3600.0)
         self.assertEqual(CUSTODY_ROLE, "lead-custody")
 
+    def test_a_reverted_custody_admits_the_fallback_lead(self):
+        store = self.store()
+        store.take_custody("interactive-lead", now=1000.0, ttl_seconds=60.0)
+        revert = store.sweep_expired_custody(now=1100.0, fallback="fallback-lead")
+        self.assertIsNotNone(revert)
+        # The reverted lease's account names the fallback holder, so the fallback
+        # Lead is admitted rather than locked out by the departed holder's account.
+        self.assertEqual(revert.lease.account, "fallback-lead")
+        lease = store.take_custody("fallback-lead", now=1101.0)
+        self.assertEqual(lease.account, "fallback-lead")
+        self.assertEqual(store.read().custody.session, "fallback-lead")
+
+    def test_a_released_custody_is_not_swept_as_expired(self):
+        store = self.store()
+        lease = store.take_custody("interactive-lead", now=1000.0, ttl_seconds=160.0)
+        released = store.release_custody(lease, now=1120.0)  # before expires_at = 1160
+        self.assertEqual(released.released_at, 1120.0)
+        # An explicitly released lease is not an expiry: the sweep reverts nothing.
+        self.assertIsNone(store.sweep_expired_custody(now=1125.0, fallback="fallback-lead"))
+        self.assertEqual(store.read().custody.session, "interactive-lead")
+
+    def test_renewing_with_an_invalid_ttl_or_now_refuses_in_the_seam_vocabulary(self):
+        store = self.store()
+        lease = store.take_custody("interactive-lead", now=1000.0)
+        for kwargs in ({"now": 1001.0, "ttl_seconds": 0.0}, {"now": "soon"}):
+            with self.assertRaises(CoordinationRefused):
+                store.renew_custody(lease, **kwargs)
+
 
 class ConflictTestCase(CoordinationTestCase):
     def test_a_conditional_push_conflict_refuses_rather_than_overwrites(self):

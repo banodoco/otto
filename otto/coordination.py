@@ -377,20 +377,26 @@ class CoordinationStore:
         return released
 
     def sweep_expired_custody(self, *, now: float, fallback: str,
+                              fallback_account: str | None = None,
                               board: str | None = None) -> CustodyRevert | None:
         """Revert an expired custody to the fallback Lead, with a rendered handoff.
 
-        Returns ``None`` while custody is held or absent; otherwise hands custody
-        to ``fallback`` at the next generation and returns the revert and its
-        :func:`otto.hosts.issue_handoff.render_handoff` fragment.
+        Returns ``None`` while custody is held, absent or already released (an
+        explicitly released lease is not an expiry); otherwise hands custody to
+        ``fallback`` at the next generation and returns the revert and its
+        :func:`otto.hosts.issue_handoff.render_handoff` fragment. The reverted
+        lease's account defaults to ``fallback`` itself, so ``take_custody`` by
+        that same holder is admitted rather than refused.
         """
         sha, doc = self._load()
         custody = doc.custody
-        if custody is None or custody.live(now):
+        if custody is None or custody.released_at is not None or custody.live(now):
             return None
+        holder = wake._text(fallback, "fallback")
+        account = holder if fallback_account is None else wake._text(fallback_account, "fallback_account")
         reverted = wake.Lease(
-            role=CUSTODY_ROLE, session=wake._text(fallback, "fallback"),
-            account=custody.account, generation=custody.generation + 1,
+            role=CUSTODY_ROLE, session=holder, account=account,
+            generation=custody.generation + 1,
             wake_generation=custody.wake_generation, wake_id=custody.wake_id,
             acquired_at=now, ttl_seconds=custody.ttl_seconds, predecessor=custody.session)
         new = replace(doc, generation=doc.generation + 1, custody=reverted, updated_at=now)
@@ -443,13 +449,18 @@ class CoordinationStore:
 
     def _renew(self, current: wake.Lease | None, lease: wake.Lease, *,
                now: float, ttl_seconds: float | None) -> wake.Lease:
+        """Extend one live lease, refused through this seam's own vocabulary."""
         current = self._fence(current, lease)
-        if not current.live(now):
-            raise CoordinationRefused(
-                f"lease generation {current.generation} ended at {current.expires_at:.0f} "
-                f"(now {now:.0f}); an expired holder never acts")
-        ttl = current.ttl_seconds if ttl_seconds is None else ttl_seconds
-        return replace(current, acquired_at=now, ttl_seconds=ttl)
+        try:
+            now = wake._number(now, "now")
+            if not current.live(now):
+                raise CoordinationRefused(
+                    f"lease generation {current.generation} ended at {current.expires_at:.0f} "
+                    f"(now {now:.0f}); an expired holder never acts")
+            ttl = current.ttl_seconds if ttl_seconds is None else ttl_seconds
+            return replace(current, acquired_at=now, ttl_seconds=ttl)
+        except wake.WakeRefused as exc:
+            raise CoordinationRefused(str(exc)) from exc
 
     def _render_revert(self, previous: wake.Lease, reverted: wake.Lease,
                        board: str | None, ref: str) -> str:
