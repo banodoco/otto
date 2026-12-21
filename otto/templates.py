@@ -267,11 +267,33 @@ class _TemplateBindings:
         return names
 
     @cached_property
-    def guidance(self):
+    def _documents(self):
         from .skills.documents import discover_documents
-        docs = discover_documents(self.workspace.root, self.workspace.skill_config,
+        return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   include_replaced=True)
-        return {doc.canonical_id: doc for doc in docs}
+
+    @cached_property
+    def guidance(self):
+        return {doc.canonical_id: doc for doc in self._documents}
+
+    def effective_workstream(self, path: Path) -> Path:
+        """Redirect an authored reference through a permitted replacement.
+
+        Reverse navigation (`otto.workstreams.guidance_uses`) resolves a replaced
+        document to its replacement; the manifest must name the same procedure or
+        the two readers disagree about authority (TM R1.6). A context that cannot
+        resolve the guidance inventory has no reverse navigation to disagree with,
+        so the authored reference stands.
+        """
+        try:
+            documents = self._documents
+        except (OSError, ValueError):
+            return path
+        document = next((doc for doc in documents if doc.path == path), None)
+        if document is None:
+            return path
+        selected = self.guidance.get(document.replaced_by or document.canonical_id)
+        return selected.path if selected is not None else path
 
 
 def _dependencies(data, key, source, name, bindings):
@@ -366,6 +388,8 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
     else:
         workstream = _relative(owner_root, address, where,
                                f"template {name}: workstream must resolve inside {owner_label}")
+        if bindings is not None:
+            workstream = bindings.effective_workstream(workstream)
     if workstream.suffix != ".md":
         _error(where, f"template {name}: workstream must name a Markdown document")
     if not _file(workstream, where):
