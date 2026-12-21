@@ -267,11 +267,33 @@ class _TemplateBindings:
         return names
 
     @cached_property
-    def guidance(self):
+    def _documents(self):
         from .skills.documents import discover_documents
-        docs = discover_documents(self.workspace.root, self.workspace.skill_config,
+        return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   include_replaced=True)
-        return {doc.canonical_id: doc for doc in docs}
+
+    @cached_property
+    def guidance(self):
+        return {doc.canonical_id: doc for doc in self._documents}
+
+    def effective_workstream(self, path: Path) -> Path:
+        """Redirect an authored reference through a permitted replacement.
+
+        Reverse navigation (`otto.workstreams.guidance_uses`) resolves a replaced
+        document to its replacement; the manifest must name the same procedure or
+        the two readers disagree about authority (TM R1.6). A context that cannot
+        resolve the guidance inventory has no reverse navigation to disagree with,
+        so the authored reference stands.
+        """
+        try:
+            documents = self._documents
+        except (OSError, ValueError):
+            return path
+        document = next((doc for doc in documents if doc.path == path), None)
+        if document is None:
+            return path
+        selected = self.guidance.get(document.replaced_by or document.canonical_id)
+        return selected.path if selected is not None else path
 
 
 def _dependencies(data, key, source, name, bindings):
@@ -366,6 +388,8 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
     else:
         workstream = _relative(owner_root, address, where,
                                f"template {name}: workstream must resolve inside {owner_label}")
+        if bindings is not None:
+            workstream = bindings.effective_workstream(workstream)
     if workstream.suffix != ".md":
         _error(where, f"template {name}: workstream must name a Markdown document")
     if not _file(workstream, where):
@@ -1361,6 +1385,21 @@ _SOFTWARE_REPLACEABLE = (
     "otto:workstreams/plan", "otto:workstreams/release-qualification",
     "otto:workstreams/start-session", "otto:workstreams/switching-models",
 )
+# SW R1.1: the packaged dispatch transitions the software selection installs as
+# its own declared transitions. Each declares `[state] reader =
+# "software.lifecycle"` and binds only record kinds the software organisation
+# declares (project, lane). The manifests' declared readers are asserted in
+# tests/test_sw_r1_1_lifecycle_reader.py, so a new lifecycle manifest cannot
+# ship uninstalled and unaccounted for.
+_SOFTWARE_TRANSITIONS = (
+    "project-claim", "project-complete", "project-move", "project-new",
+    "project-ready", "review-start", "review-verdict", "task-close", "task-new",
+)
+# `chunk-admit` also declares `software.lifecycle`, but binds a `chunk` record
+# kind the software organisation does not declare. Installing it would either
+# strand a dangling binding or smuggle the loop/chunks project's kind into this
+# organisation, so it is deliberately out of scope until that ownership lands.
+_SOFTWARE_TRANSITION_EXCLUSIONS = ("chunk-admit",)
 _SOFTWARE_V1 = OrganisationTemplate(
     version="1",
     project_templates=("standard", "loop"),
@@ -1368,8 +1407,11 @@ _SOFTWARE_V1 = OrganisationTemplate(
     documents=("guidance/**/*.md", "templates/contribution/*",
                "templates/delivery/*", "templates/dispatch/*"),
     replaceable=_SOFTWARE_REPLACEABLE,
-    declarations=("templates/delivery/declarations.toml",),
-    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
+    declarations=("templates/delivery/declarations.toml",
+                  "templates/delivery/transitions.toml"),
+    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),
+            *((f"templates/dispatch/{name}.toml", f"transitions/{name}.toml")
+              for name in _SOFTWARE_TRANSITIONS)),
 )
 # The portfolio hub. A Hub workspace is the control plane for many
 # repositories: it declares which workspaces exist, which channel carries a

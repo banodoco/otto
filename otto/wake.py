@@ -141,6 +141,7 @@ __all__ = [
     "WakeRequest",
     "WakeRoute",
     "WakeSeam",
+    "WakeTarget",
     "WakeUnresolved",
     "acknowledge_checkpoint",
     "add_arguments",
@@ -523,6 +524,84 @@ def check_trusted_sender(comment: TriggerComment, *, trusted_senders: Any) -> st
             f"sender {comment.author!r} is not a trusted sender for comment "
             f"{comment.comment_id}")
     return comment.author
+
+
+#: The signed target an invalidation names is an exact REST path of the form
+#: ``/repos/{owner}/{name}[/...]``. The repository is the first two segments;
+#: the rest binds an issue (``/issues/{N}`` or ``/issues/{N}/comments``) or a
+#: comment (``/issues/comments/{id}``). Anything else -- a path that names no
+#: repository, an empty, ``.`` or ``..`` segment, a query string or a fragment --
+#: is refused rather than trusted.
+@dataclass(frozen=True)
+class WakeTarget:
+    """The repository, issue and comment a signed target names.
+
+    ``issue`` and ``comment_id`` are ``None`` when the target does not name one
+    (a bare repository, or a clean subpath this seam does not bind), so a bind
+    holds a request to exactly what the signature proves and never invents the
+    rest.
+    """
+
+    repository: str
+    issue: int | None = None
+    comment_id: int | None = None
+
+
+def _target_number(rest: list[str], text: str) -> int:
+    if len(rest) != 1 or not rest[0].isdigit() or int(rest[0]) < 1:
+        raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+    return int(rest[0])
+
+
+def _parse_target(endpoint: Any) -> WakeTarget:
+    """Parse the signed target, or refuse anything a request cannot be bound to.
+
+    The path must be a clean ``/repos/{owner}/{name}[/...]`` REST path: no query
+    string, no fragment, and no empty, ``.`` or ``..`` segment. ``..`` in
+    particular is refused because ``/repos/o/n/../evil/...`` would otherwise
+    resolve its repository by prefix and smuggle a second path past the bind.
+    """
+    text = _text(endpoint, "endpoint")
+    if "?" in text or "#" in text:
+        raise WakeRefused(
+            f"the wake envelope names a target with a query or fragment: {text!r}")
+    segments = text.split("/")
+    if segments[0] != "" or segments[1:2] != ["repos"] or len(segments) < 4:
+        raise WakeRefused(f"the wake envelope names no repository target: {text!r}")
+    for segment in segments[2:]:
+        if segment in ("", ".", ".."):
+            raise WakeRefused(
+                f"the wake envelope names a target with an empty or traversal "
+                f"segment: {text!r}")
+    rest = segments[4:]
+    issue: int | None = None
+    comment_id: int | None = None
+    if rest[:1] == ["issues"]:
+        if rest[1:2] == ["comments"]:
+            comment_id = _target_number(rest[2:], text)
+        elif rest[1:2] and rest[1].isdigit():
+            issue = int(rest[1])
+            tail = rest[2:]
+            if tail == ["comments"]:
+                pass
+            elif tail[:1] == ["comments"]:
+                comment_id = _target_number(tail[1:], text)
+            elif tail:
+                raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+        else:
+            raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+    return WakeTarget(repository=f"{segments[2]}/{segments[3]}", issue=issue,
+                      comment_id=comment_id)
+
+
+#: The issue a comment's HTML URL names, so a signed ``/issues/{N}`` can be
+#: confirmed against the comment actually read (``.../issues/{N}#issuecomment-...``).
+_URL_ISSUE = re.compile(r"/issues/(?P<issue>[0-9]+)(?:[#/?]|$)")
+
+
+def _issue_of(url: Any) -> int | None:
+    match = _URL_ISSUE.search(str(url or ""))
+    return int(match.group("issue")) if match else None
 
 
 @dataclass(frozen=True)
@@ -1013,8 +1092,11 @@ class WakeSeam:
         """
         now = self._now(now)
         event = self._verify_envelope(envelope)
+        target = self._bind_envelope(event, request)
+
         trigger = read_trigger_comment(self.reader, repository=request.repository,
                                        comment_id=request.comment_id)
+        self._bind_trigger_issue(target, request, trigger)
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
         checkpoint = self._checkpoint_state(request.attempt_id)
         tail = self._tail(request)
@@ -1071,6 +1153,68 @@ class WakeSeam:
             "delivery_id": event.delivery_id, "generation": event.generation,
             "representation": event.representation,
         }
+
+    def _bind_envelope(self, event: dict[str, Any] | None,
+                       request: WakeRequest) -> WakeTarget | None:
+        """Bind a verified event to the dispatch it authorises, or refuse.
+
+        A verified envelope proves *an* event was signed by a trusted sender;
+        it does not prove the request the caller supplied is the one that
+        event was issued for. The signed account, repository and comment must
+        therefore match the request's -- and the signed issue too, whenever the
+        request names one -- or a valid event for one dispatch could be
+        replayed with a request naming another and a different trusted comment.
+        Every one of these checks runs before any read and before the lease is
+        joined, so a mismatch leaves the role unclaimed and the store unwritten.
+
+        The target is returned so ``boot`` can confirm a signed issue the
+        request did not name against the comment actually read (see
+        :meth:`_bind_trigger_issue`) -- still before the lease is joined.
+
+        No envelope is no binding: a caller that carried no signed
+        invalidation is already treated as generation 1 by ``boot``.
+        """
+        if event is None:
+            return None
+        if event["account"] != request.account:
+            raise WakeRefused(
+                f"the wake envelope is signed for account {event['account']!r}, "
+                f"not the request's {request.account!r}")
+        target = _parse_target(event["endpoint"])
+        if target.repository != request.repository:
+            raise WakeRefused(
+                f"the wake envelope names target {target.repository!r}, "
+                f"not the request's {request.repository!r}")
+        if target.comment_id is not None and target.comment_id != request.comment_id:
+            raise WakeRefused(
+                f"the wake envelope names comment {target.comment_id}, "
+                f"not the request's {request.comment_id}")
+        if target.issue is not None and request.root_issue and target.issue != request.root_issue:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, "
+                f"not the request's root issue {request.root_issue}")
+        return target
+
+    def _bind_trigger_issue(self, target: WakeTarget | None, request: WakeRequest,
+                            trigger: TriggerComment) -> None:
+        """Confirm a signed issue the request did not name, from the read comment.
+
+        A request carrying no ``root_issue`` cannot be matched against a signed
+        ``/issues/{N}`` before the read; instead the fetched trigger comment's own
+        URL must name the same issue, or the boot refuses -- still before the
+        lease is joined, so nothing is claimed.
+        """
+        if target is None or target.issue is None or request.root_issue:
+            return
+        issue = _issue_of(trigger.url)
+        if issue is None:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, but the triggering "
+                f"comment names no issue to confirm it")
+        if issue != target.issue:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, but the triggering "
+                f"comment is on issue {issue}")
 
     def _checkpoint_state(self, attempt_id: str) -> dict[str, Any]:
         if not attempt_id:
@@ -1658,8 +1802,11 @@ def _event_secret(args) -> str | bytes | None:
 def _build_seam(args) -> WakeSeam:
     from .shared_reads import SharedReadCoordinator, shared_board_reader
 
-    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir,
-                                 scope=args.account)
+    # The cache scope is the host's own credential context, never the caller's
+    # ``--account`` label: a scope taken from the request would let two tokens
+    # claiming one account share a cache. ``default_board_reader`` derives it
+    # from ``board_credential_scope()`` and refuses a host with no context.
+    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir)
     store = worker_checkpoint.CheckpointStore(args.manifests) if args.manifests else None
     return WakeSeam(reader=reader, lease_store=LeaseStore(args.lease_store),
                     checkpoint_store=store, trusted_senders=args.trusted_sender,

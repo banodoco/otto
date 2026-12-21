@@ -6,7 +6,7 @@ This optional integration runs from a source checkout. It is separate from the P
 
 ## Attach to an issue
 
-With authenticated `gh` and OMP, from this directory run `omp -e "$PWD/adapters/omp/index.ts"`. In the new session use `/issue attach owner/repo#42`, `/issue trust alice`, then `/issue watch comments --from alice`. Check `/issue status` or stop with `/issue detach`. Local mode polls paginated history. Large fleets should share reads.
+With authenticated `gh` and OMP, from this directory run `omp -e "$PWD/adapters/omp/index.ts"`. In the new session use `/issue attach owner/repo#42`, `/issue trust alice`, then `/issue watch comments --from alice` (or `--to chairman` to admit only comments whose Otto envelope addresses that name). Check `/issue status` or stop with `/issue detach`. Local mode reads one `since`-windowed comments page per poll, fetches events only for `label`/`all`, and diffs by id. Large fleets should share reads.
 
 ## Use an assigned Astrid Dev board
 

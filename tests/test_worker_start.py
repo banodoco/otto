@@ -106,6 +106,10 @@ def _intent(snapshot, choice, worker, host, manifest):
                 or history[-2].attempt != history[-3].event_id):
             raise ValueError("incomplete custody history")
         predecessor = history[-2].attempt
+        prior = resolve_actor(snapshot.actors, history[-3].data["holder"],
+                              snapshot.scope.project_of(choice.task))
+        if prior is not None and worker.binding_generation <= prior.binding_generation:
+            raise ValueError("replacement must advance the worker generation")
     board = event.evidence.native
     return _Intent(
         workspace=snapshot.scope.workspace, issue=f"{board.repository}#{board.issue}",
@@ -358,3 +362,29 @@ class FirstLaunch(unittest.TestCase):
         self.assertEqual((receipt["attempt_id"], receipt["resource_id"]), ("reserve-a2", "private-b"))
         self.assertEqual(receipt["predecessor"], old.attempt_id)
         self.assertEqual(self.rig.snapshot().tasks[TASK].holder, worker)
+
+    def test_replacement_cannot_reuse_the_predecessor_generation(self):
+        old = self.first_intent()
+        # E04 includes the observed start and confirmed stop/release for the
+        # original g1 holder. A confirmed second reservation that still names
+        # the predecessor's own g1 generation must be refused before any launch
+        # intent is recorded; the g2 takeover above stays accepted.
+        self.rig.at("2026-12-10T10:00:59Z")
+        self.rig.set_events(self.events)
+        plan = self.rig.plan()
+        ids = OperationIds("alloc-a2", "ticket-a2", "reserve-a2")
+        pending = self.rig.commit(plan, "claim-a2", ids=ids).receipt
+        same = deepcopy(self.events[0])
+        same.update(event_id=ids.event_id, attempt=ids.event_id)
+        same["data"].update(operation_id="claim-a2", admission_ticket=ids.admission_ticket)
+        same["observed_source"]["created_at"] = "2026-12-10T10:01:00Z"
+        self.rig.at("2026-12-10T10:01:01Z")
+        self.rig.set_events([*self.events, same])
+        self.reconcile(pending)
+        self.rig.restart()
+        choice = plan.choice()
+        self.assertEqual(choice.holder.binding_generation, self.worker.binding_generation)
+        with self.assertRaisesRegex(ValueError, "advance the worker generation"):
+            _record_intent(self.rig, choice, self.worker, "host-b")
+        self.assertFalse((self.rig.root / (ids.event_id + ".json")).exists())
+        self.assertIsNone(old.predecessor)

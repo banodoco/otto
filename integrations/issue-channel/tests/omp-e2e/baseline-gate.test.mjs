@@ -61,7 +61,7 @@ test('issue: waitForPolls counts whole poll cycles, not one subresource read', {
 
   assert.ok(await driver.waitForPolls(1, { timeout: 20000 }), 'a whole poll must be observed')
   assert.ok(
-    completePolls(driver.hs.ghInvocations()) >= 1,
+    completePolls(driver.hs.ghInvocations(), driver.config.mode) >= 1,
     'the gate must imply a completed poll, not one in-flight read',
   )
   assert.equal(driver.turnCount(), 0, 'observing the baseline must not spend tokens')

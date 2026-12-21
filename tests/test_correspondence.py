@@ -593,5 +593,103 @@ class SafeResponseTests(unittest.TestCase):
         self.assertEqual(report["discrepancies"], [])
 
 
+class AdmissibilityTests(unittest.TestCase):
+    """R finding 2: an inadmissible or future reply is not evidence and cannot
+    discharge the recipient's ask; an eligible, timely reply still can."""
+
+    def test_a_reply_observed_after_now_cannot_discharge_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        future = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103,
+                     datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc), segment=91)
+        report = outstanding([ask, future], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(
+            [r["message_id"] for r in rows_by_group(report, "needs-reply")],
+            ["delivery-1"])
+
+    def test_an_inadmissible_reply_cannot_discharge_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        bad = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                      to_session="manager-1", kind="DECISION",
+                      reply_to="delivery-1"), 103, when(3), segment=91,
+                  classification=boards.FILTERED_WRONG_RUN)
+        report = outstanding([ask, bad], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(
+            [r["message_id"] for r in rows_by_group(report, "needs-reply")],
+            ["delivery-1"])
+
+    def test_an_eligible_timely_reply_still_discharges_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+
+
+class UnboundReaderTests(unittest.TestCase):
+    """R finding 4: an unbound reader sees the exact session restriction and an
+    explicit hold, never an instruction to answer a session it does not hold."""
+
+    def test_unbound_reader_sees_the_original_session_and_a_hold(self):
+        ask = obs(msg("delivery-1", to_session="lead-1"), 101, when(1))
+        report = outstanding([ask], health_settings(), role="lead", run="delivery",
+                             now=NOW)
+        row = rows_by_group(report, "needs-reply")[0]
+        self.assertIn("lead-1", row["reason_open"])
+        self.assertIn("unbound", row["reason_open"])
+        self.assertIn("hold", row["reason_open"])
+
+
+class RenderedCommandTests(unittest.TestCase):
+    """R finding 1: the run brief's rendered read command must parse and reach the
+    reader with the intended assignment, not just the opening link."""
+
+    ROOT = Path(__file__).resolve().parent.parent / "dev"
+
+    def test_the_rendered_command_parses_and_reaches_the_reader(self):
+        from otto.runtime.brief import _render_layer_envelope
+        text = _render_layer_envelope(
+            role="orchestrator", route="N", worktree="w", branch="b",
+            repo_dir=None, base_sha="deadbeef", standing_grant=None,
+            lead_board="banodoco/otto#174", rulings=[], board="banodoco/otto#176",
+            lane="boards-and-hosts", model="m")
+        line = next(ln for ln in text.splitlines() if "board outstanding" in ln)
+        # The exact spelling the brief renders: a positional owner/repo#number ref.
+        self.assertIn("otto board outstanding banodoco/otto#176", line)
+
+        captured = {}
+        observed = [obs(msg("delivery-1"), 101, when(1))]
+
+        def fake_collect(reader, **kwargs):
+            captured.update(kwargs)
+            return observed, {}
+
+        out = io.StringIO()
+        with patch("otto.boards.default_board_reader", lambda **k: object()), \
+                patch("otto.health.collect_from_board", fake_collect), \
+                redirect_stdout(out):
+            code = main(["--root", str(self.ROOT), "board", "outstanding",
+                         "banodoco/otto#176", "--to", "lead", "--run", "delivery",
+                         "--json"])
+        self.assertEqual(captured.get("repository"), "banodoco/otto")
+        self.assertEqual(captured.get("root_issue"), 176)
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertEqual([r["message_id"] for r in payload["rows"]
+                          if r["group"] == "needs-reply"], ["delivery-1"])
+
+    def test_a_ref_conflicting_with_flags_is_refused(self):
+        from otto.correspondence import _resolve_board_target
+        args = type("A", (), {"ref": "banodoco/otto#176", "repo": "other/repo",
+                              "issue": 1})()
+        with self.assertRaises(CorrespondenceError):
+            _resolve_board_target(args)
+
+
 if __name__ == "__main__":
     unittest.main()

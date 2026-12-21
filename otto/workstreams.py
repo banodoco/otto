@@ -422,10 +422,12 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
         for key in (selected.canonical_id, *selected.extension_chain):
             uses.setdefault(key, set()).add(use)
 
-    # Read the same shallow manifest paths as TM-3, without triggering its
-    # command/check factories or recursively discovering guidance.
-    selection = data.get("organisation")
-    entry = templates.ORGANISATION_CATALOGUE[selection["name"]] if selection else None
+    # Enumerate the same manifests creation admits: `templates.discover_templates`
+    # (and `_manifest_paths`) resolves every package and workspace manifest, so
+    # reverse navigation must not narrow the inventory to a selected organisation's
+    # declared `project_templates` -- that default is not an admission boundary and
+    # omitting a manifest here would leave the manifest reader and generated
+    # backlinks disagreeing about authority (TM R1.6).
     for owner, folder, origin in (
         (package, package / "templates", "otto"),
         (root, root / data.get("paths", {}).get("templates", "templates"), local),
@@ -434,8 +436,6 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
             continue
         where = SourceLocation(folder.name, 1)
         for path in templates._manifest_paths(owner, folder, origin, where):
-            if origin == "otto" and entry and path.parent.name not in entry.project_templates:
-                continue
             manifest, _ = read_declaration(path)
             source = f"{origin}:resource/{path.relative_to(owner).as_posix()}"
             if not isinstance(manifest.get("workstream"), str) or manifest.get("name") != path.parent.name:
