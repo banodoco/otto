@@ -10,6 +10,7 @@ The directory uses the project status and every declared release and lane, inclu
 <!-- Generated view: delivery-projects-index; sources: release, lane and project records. Do not edit. -->
 | Project | Release → lane |
 | --- | --- |
+| [Actor agenda](actor-agenda/plan.md) (queued) | No lane declared |
 | [Agent hosts and boards](agent-hosts-and-boards/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Adopt the workspace delivery release in astrid-dev](astrid-dev-adoption/plan.md) (queued) | No lane declared |
 | [AWS worker environment](aws-worker-environment/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
