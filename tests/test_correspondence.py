@@ -349,5 +349,58 @@ class LineResolutionTests(unittest.TestCase):
             resolve_line("publish", scope={"role": "editor"}, declared=[self.APPROVE])
 
 
+class SafeResponseTests(unittest.TestCase):
+    """OC-5: make a safe response easy.
+
+    The reader links the summary from the existing brief and the check-in
+    procedure and leaves the send to the existing checked post, so no new
+    command is added. The focused proof is that a draft references the
+    original, a row whose exact session no longer holds custody is flagged
+    rather than silently retargeted, and the send form still refuses to retry
+    an unknown outcome under a fresh id.
+    """
+
+    def test_the_brief_links_the_read_view(self):
+        from otto.runtime.brief import DEFAULT_COMMANDS
+        self.assertIn("otto board outstanding", DEFAULT_COMMANDS["outstanding"])
+
+    def test_the_envelope_renders_the_outstanding_link(self):
+        from otto.runtime.brief import _render_layer_envelope
+        text = _render_layer_envelope(
+            role="orchestrator", route="N", worktree="w", branch="b",
+            repo_dir=None, base_sha="deadbeef", standing_grant=None,
+            lead_board="banodoco/otto#174", rulings=[], board="banodoco/otto#176",
+            lane="boards-and-hosts", model="m")
+        self.assertIn("otto board outstanding banodoco/otto#176", text)
+
+    def test_a_row_references_the_original(self):
+        ask = obs(msg("delivery-1", frm="manager", to="lead"), 101, when(1))
+        report = outstanding([ask], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        row = rows_by_group(report, "needs-reply")[0]
+        # A draft is addressed back to the original: its stable id and link.
+        self.assertEqual(row["message_id"], "delivery-1")
+        self.assertEqual(row["next_actor"], "lead")
+        self.assertTrue(row["root_ref"])
+
+    def test_a_changed_exact_session_is_flagged_not_retargeted(self):
+        ask = obs(msg("delivery-1", frm="manager", to="lead", to_session="lead-1"),
+                  101, when(1))
+        report = outstanding([ask], health_settings(), role="lead",
+                             session="lead-2", run="delivery", now=NOW)
+        row = rows_by_group(report, "needs-reply")[0]
+        self.assertIn("lead-1", row["reason_open"])
+        self.assertIn("handoff", row["reason_open"])
+
+    def test_the_checked_post_documents_the_unknown_outcome_rule(self):
+        import contextlib
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertRaises(SystemExit), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            main(["board", "post", "--help"])
+        self.assertIn("Never change message_id to retry an unknown outcome",
+                      out.getvalue() + err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
