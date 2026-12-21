@@ -531,9 +531,14 @@ class GoverningBriefTests(unittest.TestCase):
     def test_one_lane_with_two_current_releases_resolves_no_brief(self):
         # Two current releases both carry the same live lane: the pair the lane
         # was launched from is ambiguous, so fail closed rather than return the
-        # first edge's brief.
+        # first edge's brief. The lane brief is authored once, so the two
+        # releases differ only in which carries the lane edge.
         self.lane(release="current", lane="alpha", status="active", project="alpha")
-        self.lane(release="second", lane="alpha", status="active", project="alpha")
+        (self.root / "releases" / "second.md").write_text(
+            "# Release\n\n**Status:** active\n\n## Relationships\n\n"
+            "| Relation | Target | Role |\n| --- | --- | --- |\n"
+            "| has-lane | lane:alpha | delivery |\n", encoding="utf-8")
+        self.workspace = load_workspace(self.root)
         state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
         self.assertNotIn("brief", state.values)
 
