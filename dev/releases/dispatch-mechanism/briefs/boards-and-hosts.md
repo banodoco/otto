@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-boards-and-hosts; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) · [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) · [Organisational communication](../../../projects/organisational-communication/plan.md)
+[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) · [Comms lines and CLI](../../../projects/comms-lines-and-cli/plan.md) · [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) · [Organisational communication](../../../projects/organisational-communication/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** boards-and-hosts
@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**State:** running — active, launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
+**State:** running — active, launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Four projects run in this lane: agent hosts and boards, declared workspace shapes, **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026 — admit `RS1` on the orchestrator's very next wake, alongside HB and DS), and **comms lines and CLI** (`comms-lines-and-cli`, placed by the owner on 21 December 2026 with one closing `R` stop at most one round — admit nothing before its own sense-check and the orchestrator's `GO`).
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
@@ -36,6 +36,7 @@ Board post, read and watch, with checks at write time, are released. Host adapte
 | [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, on route S, run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` by the dispatcher. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
 | [Organisational communication](../../../projects/organisational-communication/plan.md) | After HB-10, alongside DS. RS1 first. | `project/organisational-communication` from main |
 | [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, on route S, run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` by the dispatcher. Then by its own cards. | `project/declared-workspace-shapes` from main |
+| [Comms lines and CLI](../../../projects/comms-lines-and-cli/plan.md) | **Placed, not started:** the owner's placement of 21 December 2026. `CL-1` waits on the pack's own sense-check (Claude Opus 5.5 architecture and taste, Codex GPT-6.3 Astra formal, both read-only) and the orchestrator's `GO`; its cards queue behind the lane's current work and change nothing the other projects wait on. | `project/comms-lines-and-cli` from main |
 
 Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins the other lane waits on.
 
@@ -45,6 +46,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - [Agent hosts and boards tasks](../../../projects/agent-hosts-and-boards/tasks.md)
 - [Declared workspace shapes tasks](../../../projects/declared-workspace-shapes/tasks.md)
 - [Organisational communication tasks](../../../projects/organisational-communication/tasks.md)
+- [Comms lines and CLI tasks](../../../projects/comms-lines-and-cli/tasks.md)
 
 ## How it runs
 
@@ -127,4 +129,5 @@ The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](htt
 | includes-project | project:agent-hosts-and-boards | included |
 | includes-project | project:declared-workspace-shapes | included |
 | includes-project | project:organisational-communication | included |
+| includes-project | project:comms-lines-and-cli | included |
 

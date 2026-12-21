@@ -94,13 +94,13 @@
 # --- comms-lines-and-cli (owner's placement, 21 December 2026) --------------
 # Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
 # on the boards-and-hosts lane (#176) with one closing R stop and at most one
-# round. This amendment declares the pack here so it cannot drop silently out
-# of coverage, and the records PR that adds dev/projects/comms-lines-and-cli
-# records the stop itself as `stops = ["R"], routes = ["S"], counters = false`
-# -- the single-R uncounted form this file groups a closing R stop under, since
-# a counted pack's inputs declaration is fixed to name an RS1 stop this pack
-# does not have. The stop is declared with the pack rather than here because
-# the guard reads a declared pack's records at the trusted base
-# (`git show <base>:dev/projects/<slug>/inputs.md`), and a pack whose records
-# first appear in a pull request cannot be read at the base ahead of them.
-"comms-lines-and-cli" = { stops = [] }
+# round, and that allowance is recorded in the pack's inputs.md. The declared
+# stop is the single-R uncounted form this file groups a closing R stop under
+# (`counters = true` fixes the inputs declaration to name an RS1 stop this pack
+# does not have). The entry was added by its own policy amendment (#717), ahead
+# of this records PR: the guard reads a declared pack's records at the trusted
+# base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack whose
+# records first appear in a pull request cannot be read there, and the
+# amendment declares it here rather than letting it drop silently out of
+# coverage. This records PR declares the stop itself.
+"comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
