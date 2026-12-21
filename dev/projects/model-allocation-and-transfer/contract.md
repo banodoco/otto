@@ -66,7 +66,7 @@ Four documents are fixed here. The **canonical route binding** is frozen and unv
 
 **Rule A1 (freeze once).** The decision is taken **once**, in `launch._allocation_decision()`, *before* the brief is rendered, and the same `decision` object flows to the brief, the appointment and the executor argv. A consumer that cannot reach the frozen decision must refuse, never re-run `select_route`.
 
-**Rule A2 (no silent reselection after admission).** A cooldown, credit window or rail unavailability that arises *after* the decision is frozen does **not** cause a re-selection. The frozen `binding` is executed as-is, or the launch refuses. (The ladder's "skip and try the next candidate" behaviour applies only *during* `select_route`, before any decision is returned.)
+**Rule A2 (refuse on late drift; never silent reselection).** A cooldown, credit window or rail unavailability that arises *after* the decision is frozen does **not** cause a re-selection, and it is **not** silently executed either: the launch **refuses**. The frozen `binding` is executed as-is only while the live allocation state still points at it, so a claim re-reads the state (`Appointment.state_path`, else the operator default) and refuses when (a) the frozen `billing` identity is now paused, or (b) a credit window now active for the route names a target other than the frozen `chosen` — the change the ladder would have resolved differently, reported instead of reselected. (The ladder's "skip and try the next candidate" behaviour applies only *during* `select_route`, before any decision is returned.) Enforced at `managed_models.verify_permit`; this is the rule `plan.md` Completion 3 requires, and it is not relaxed to "execute as-is".
 
 **Rule A3 (both hash keys are always present).** An allocation-aware permit's `selection` carries **both** `routing_sha256` and `allocation_sha256` as keys. `routing_sha256` is always a digest; `allocation_sha256` is the sidecar digest, or `null` when the workspace has no sidecar at admission. A consumer must distinguish `null` (*no sidecar — a canonical-only decision*) from a **mismatch** (a sidecar was present at admission and its digest differs now, or a sidecar has appeared where there was none — Rule P3).
 
@@ -188,7 +188,7 @@ Each rule above names one code site that enforces it. This is the contract's "re
 | --- | --- | --- |
 | B1/B2 | `allocation._envelope`, `brief.render_brief`, `launch.LocalBackend` | — (shape) |
 | A1 | `launch._allocation_decision` | `AllocationError` caught → launch refuses |
-| A2 | `allocation.select_route` (returns frozen once) | — |
+| A2 | `managed_models.verify_permit` (re-checked at claim against live state) | permit refused |
 | A3/P2/P3/P4 | `managed_models` verifier (`MA-4`) | permit refused |
 | L1/L2 | `allocation.select_route` steps 1–6 | `AllocationUnavailableError` / `AllocationError` |
 | L3 | `allocation.scope_key`, `_scope_of` | project isolation |
@@ -219,7 +219,7 @@ Proof obligations for the cards that consume this contract — not tests run her
 | P04 allocation-aware permit | `routing_sha256` + `allocation_sha256` both match → admit | MA-4 |
 | N05 hash mismatch | `allocation_sha256` ≠ present sidecar, **or** `null` with a sidecar now present → refuse, no reselection | MA-4 |
 | N06 tampered envelope | Any `binding`/`selection` byte altered → refuse | MA-4 |
-| N07 late drift | Cooldown/window appears after freeze → frozen binding still executed, or refusal; never reselect | MA-4 |
+| N07 late drift | Cooldown appears, or a credit window changes, after freeze → **refuse** at claim; never reselect, never execute the stale choice | MA-4 |
 | N08 target mismatch | Frozen `selection.target` ≠ executing target → refuse | MA-4 |
 | N09 confirmed exhaustion | `quota_exhausted=True` → cools only the affected billing key | MA-5 |
 | N10 confirmed substitution | `observed_model` ≠ requested → cools only that billing key | MA-5 |

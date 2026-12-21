@@ -27,8 +27,9 @@ from otto.runtime import routing as routing_mod
 from otto.runtime import allocation as allocation_runtime
 
 __all__ = ["RESERVED_KEYS", "ALLOCATION_PERMIT_KEY", "PERMIT_VERSION", "BINDING_FIELDS",
-           "SELECTION_FIELDS", "PERMIT_KEYS", "PermitError", "load_profile", "assignment",
-           "instructions", "permit_fragment", "frozen_permit", "verify_permit", "main"]
+           "SELECTION_FIELDS", "PERMIT_KEYS", "WINDOW_SENSITIVE_SOURCES", "PermitError",
+           "load_profile", "assignment", "instructions", "permit_fragment",
+           "frozen_permit", "verify_permit", "main"]
 
 #: Profile keys that are structure rather than routes.
 RESERVED_KEYS = ("name", "path", "sha256", "default_route", "defaults_by_role",
@@ -61,6 +62,14 @@ SELECTION_FIELDS = ("version", "route", "source", "chosen", "executor", "billing
 #: A permit carrying a ``version`` key must carry all of them (MA-C Rule P3).
 PERMIT_KEYS = ("version", ALLOCATION_PERMIT_KEY, "binding", "selection",
                "decision_sha256")
+
+
+#: The ``select_route`` sources a later credit window can displace: rung 4 (the
+#: window itself), rung 5 (a configured preference) and rung 6 (canonical). The
+#: three hard sources — an explicit pin and the project/workspace overrides —
+#: outrank every window, so a window that appears after admission never changes
+#: what they chose, and Rule A2's window half is not checked for them.
+WINDOW_SENSITIVE_SOURCES = ("credit_window", "configured_preference", "canonical")
 
 
 class PermitError(ValueError):
@@ -236,7 +245,69 @@ def frozen_permit(*, routing_sha256, managed_profile, binding, selection):
     }
 
 
-def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None):
+def _deadline_passed(entry, *, now) -> bool:
+    """True when ``entry`` carries an ``until`` deadline ``now`` has reached."""
+    until = entry.get("until") if isinstance(entry, Mapping) else None
+    if not until:
+        return False
+    return now >= allocation_runtime.parse_time(until)
+
+
+def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
+    """Why the frozen ``selection`` drifted since admission, or ``None``.
+
+    Rule A2 (tightened by ``MA-5f.5``): a cooldown or credit-window change that
+    *arises after* the decision was frozen is **refused**, never silently
+    re-selected. The frozen ``binding`` is executed as-is only while the live
+    allocation state still points at it, so this compares the state a claim
+    reads now against the decision the permit froze:
+
+    * a cooldown on the frozen ``billing`` identity that is active now — the
+      chosen rail was admitted clear and is now paused;
+    * a credit window now active for the route whose target differs from the
+      frozen ``chosen`` — a window the ladder would now prefer over a
+      ``canonical``/``configured_preference`` decision, or instead of a
+      ``credit_window`` decision whose window moved or lapsed.
+
+    ``cooldowns`` is the live state's ``cooldowns`` mapping and ``windows`` the
+    workspace scope's ``windows`` mapping; ``None`` for either skips that half of
+    the check, so a caller that cannot read the state leaves it unverified
+    rather than inventing a drift. A route a hard source pinned is not
+    window-checked: no window outranks an explicit pin or an override.
+    """
+    billing = selection.get("billing")
+    if cooldowns is not None:
+        entry = cooldowns.get(billing) if isinstance(cooldowns, Mapping) else None
+        if isinstance(entry, Mapping) and not _deadline_passed(entry, now=now):
+            return (f"late drift: billing {billing!r} was admitted clear but is "
+                    f"now paused until {entry.get('until')!r}; the launch refuses "
+                    f"rather than re-selecting")
+    if not isinstance(windows, Mapping):
+        return None
+    route = selection.get("route")
+    active = sorted(
+        (name, entry["routes"][route]) for name, entry in windows.items()
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("routes"), Mapping)
+        and route in entry["routes"]
+        and not _deadline_passed(entry, now=now))
+    if len(active) > 1:
+        return (f"late drift: credit windows "
+                f"{', '.join(name for name, _ in active)} are all active for route "
+                f"{route!r}; the launch refuses rather than re-selecting")
+    now_target = active[0][1] if active else None
+    if selection.get("source") in WINDOW_SENSITIVE_SOURCES:
+        frozen_target = (selection.get("chosen")
+                         if selection.get("source") == "credit_window" else None)
+        if now_target != frozen_target:
+            return (f"late drift: route {route!r} was frozen on {frozen_target!r} "
+                    f"but the live credit window now names {now_target!r}; the "
+                    f"launch refuses rather than re-selecting")
+    return None
+
+
+def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None,
+                  cooldowns=None, windows=None, now=None):
     """Verify one managed permit against the workspace it is presented to.
 
     ``routing_sha256`` is the *current* workspace's routing-document digest and
@@ -247,13 +318,20 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
     so a sidecar that appeared or vanished since admission is drift too.
     ``target`` is the executing target (``launch._allocation_target``).
 
+    ``cooldowns`` and ``windows`` are the live allocation state the claim reads
+    (``allocation.load_state`` — the global ``cooldowns`` mapping and the
+    workspace scope's ``windows`` mapping) and ``now`` the instant to evaluate
+    their deadlines at. Supplied, a cooldown or credit-window change that arose
+    **after** admission is refused (Rule A2, tightened); ``None`` skips that
+    half, so a caller that cannot reach the state leaves it unverified.
+
     A permit **without** a ``version`` key is the pre-contract two-key legacy
     selector (Rule P2): it is checked against the routing hash alone, never
     consults a sidecar, and any other key on it is refused. An
     allocation-aware permit additionally refuses a drifted sidecar, a shape
     that disagrees with itself, a ``decision_sha256`` that does not match its
-    own carried ``binding``/``selection`` (Rule P4) and a target other than the
-    one frozen at admission.
+    own carried ``binding``/``selection`` (Rule P4), a target other than the one
+    frozen at admission, and late cooldown/window drift.
 
     Returns the frozen ``selection`` for an allocation-aware permit, else
     ``None``. Raises :class:`PermitError` — never falls back to canonical.
@@ -338,6 +416,12 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
         raise PermitError(
             f"target drifted: permit was frozen for {selection['target']!r}, "
             f"this launch executes on {target!r}")
+    moment = allocation_runtime.utcnow() if now is None \
+        else (allocation_runtime.parse_time(now) if isinstance(now, str) else now)
+    drift = _late_drift_reason(
+        selection, cooldowns=cooldowns, windows=windows, now=moment)
+    if drift is not None:
+        raise PermitError(drift)
     return dict(selection)
 
 

@@ -371,6 +371,13 @@ class Appointment:
     #: the workspace's ``model-allocation.yaml`` (absent) and refuse a
     #: legitimately undrifted appointment. Written only when present.
     allocation_path: str | None = None
+    #: The explicit allocation-state path the launch froze its decision against,
+    #: when one was supplied (``--state-path``), or ``None`` when the operator's
+    #: default state file was read. Redemption re-reads the *same* state to
+    #: detect a cooldown or credit window that arose after admission (Rule A2):
+    #: a custom path would otherwise resolve to the default file and miss the
+    #: drift. Written only when present.
+    state_path: str | None = None
 
     @property
     def slot(self) -> str:
@@ -409,6 +416,8 @@ class Appointment:
             data["allocation_permit"] = self.allocation_permit
         if self.allocation_path is not None:
             data["allocation_path"] = self.allocation_path
+        if self.state_path is not None:
+            data["state_path"] = self.state_path
         return data
 
     @classmethod
@@ -1506,27 +1515,33 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         project=project, supported_executors=supported_executors)
 
 
-def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | None:
+def _frozen_allocation_refusal(appointment: Appointment, backend: str,
+                               now: str | datetime | None = None) -> str | None:
     """The drift reason that refuses this claim, or ``None`` when it verifies.
 
     The appointment's stored allocation-aware permit (MA-C §3) is re-verified
     against the workspace as it is *now*, so redemption is where the pin is
     re-checked: a routing or sidecar change since admission, a tampered
     ``binding``/``selection`` (the permit's ``decision_sha256`` no longer
-    matches its own carried decision), an unknown version, or a target other
-    than the one frozen at admission refuses the claim outright. Rules ``A2``
-    and ``A3`` forbid re-selecting the route to suit the new workspace, so this
-    reports the drift rather than falling back to the canonical binding.
+    matches its own carried decision), an unknown version, a target other than
+    the one frozen at admission, or a cooldown/credit-window that arose *after*
+    admission refuses the claim outright. Rules ``A2`` and ``A3`` forbid
+    re-selecting the route to suit the new workspace, so this reports the drift
+    rather than falling back to the canonical binding.
 
     The sidecar is re-read from the path frozen at launch
     (``Appointment.allocation_path``) when one was supplied, else from the
     workspace, so a custom ``--allocation-path`` outside the workspace is
-    verified against the same file it was admitted from.
+    verified against the same file it was admitted from. The allocation *state*
+    is re-read the same way from ``Appointment.state_path`` (else the
+    operator's default), so a cooldown or window that appeared since admission
+    is seen here rather than missed.
 
     Fail closed: an appointment that froze an allocation must present a permit
-    that verifies here, so a workspace that has vanished, a routing or sidecar
-    file that cannot be read and a corrupt permit all refuse rather than pass.
-    Only an appointment with no frozen allocation at all is the legacy no-op.
+    that verifies here, so a workspace that has vanished, a routing, sidecar or
+    state file that cannot be read and a corrupt permit all refuse rather than
+    pass. Only an appointment with no frozen allocation at all is the legacy
+    no-op.
     """
     if appointment.allocation is None and appointment.allocation_permit is None:
         return None  # no frozen allocation: nothing to re-check
@@ -1561,10 +1576,14 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
         if not routing_sha256:
             return ("the workspace declares no model-routing.yaml, so the frozen "
                     "allocation cannot be verified")
+        state = allocation_runtime.load_state(state_path=appointment.state_path)
+        scoped = state["scopes"].get(allocation_runtime.scope_key(routing)) or {}
         managed_models_mod.verify_permit(
             permit, routing_sha256=routing_sha256,
             allocation_sha256=(sidecar or {}).get("sha256"),
-            target=_allocation_target(backend))
+            target=_allocation_target(backend),
+            cooldowns=state["cooldowns"], windows=scoped.get("windows") or {},
+            now=_utc(now) if now is not None else None)
     except (TypeError, ValueError, OSError) as exc:
         # PermitError and the routing/allocation parse errors are ValueErrors; a
         # non-path-like carries a TypeError; an unreadable routing or sidecar
@@ -1704,7 +1723,9 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         release=resolved_release, lane=resolved_lane, allocation=allocation_selection,
         allocation_permit=allocation_permit,
         allocation_path=(str(Path(allocation_path).expanduser().resolve())
-                         if allocation_path is not None else None))
+                         if allocation_path is not None else None),
+        state_path=(str(Path(state_path).expanduser().resolve())
+                    if state_path is not None else None))
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,
@@ -1876,7 +1897,7 @@ def claim_role(*, appointment_id: str, claimant: str, state_dir: Path | str | No
                 f"this appointment expects {appointment.expected_epoch}; "
                 "a newer holder exists — fail closed and re-launch")
 
-        drift = _frozen_allocation_refusal(appointment, appointment.backend)
+        drift = _frozen_allocation_refusal(appointment, appointment.backend, at)
         if drift is not None:
             return _refusal(appointment_id, claimant, "allocation_drift", drift)
 
