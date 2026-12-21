@@ -267,20 +267,26 @@ class RunRecordTests(unittest.TestCase):
                 ids.add(intervention["id"])
         self.assertEqual(len(ids), len(interventions))
 
-    def test_run_record_verification_is_pending_on_a_durable_trigger(self):
+    def test_run_record_verification_is_verified_on_a_durable_trigger(self):
         verification = self.record["verification"]
-        self.assertEqual(verification["status"], "pending")
-        self.assertIsNone(verification["outcome"])
+        self.assertEqual(verification["status"], "verified")
+        self.assertEqual(verification["outcome"], "improved")
         self.assertIn("+3h", verification["due_after"])
         self.assertIn(verification["scheduler"],
                       ("otto schedule", "launchd", "personal-relay"))
         self.assertEqual(
             {delta["intervention_id"] for delta in verification["metric_deltas"]},
             {intervention["id"] for intervention in self.record["interventions"]})
+        for delta in verification["metric_deltas"]:
+            with self.subTest(delta=delta["intervention_id"]):
+                self.assertIsNotNone(delta["observed"])
+                self.assertIsNotNone(delta["delta"])
         for intervention in self.record["interventions"]:
             with self.subTest(id=intervention["id"]):
-                self.assertEqual(intervention["verification"]["status"], "pending")
-                self.assertIsNone(intervention["verification"]["outcome"])
+                self.assertEqual(intervention["verification"]["status"], "verified")
+                self.assertEqual(intervention["verification"]["outcome"], "improved")
+                self.assertIsNotNone(
+                    intervention["mechanical_metric"]["observed_value"])
 
     def test_run_record_keeps_the_nested_subagent_meta_lesson(self):
         lessons = self.record["meta_lessons"]
