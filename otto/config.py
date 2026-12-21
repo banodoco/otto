@@ -34,7 +34,7 @@ from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
     _validate_generated_header,
 )
-from .repos import REF_PATTERN, RepositoryRegistry
+from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -415,6 +415,34 @@ class UnverifiedRuntime(ValueError):
     """A workspace declared repositories but no runtime to prepare them."""
 
 
+def _setup_command_reason(command: str) -> str | None:
+    """Why ``command`` cannot run as one unprivileged setup command, else ``None``.
+
+    The one validator the declaration loader and the preflight boundary share, so
+    a workspace cannot declare a command a controller cannot pass to a process: a
+    blank command, a multi-line command, a command carrying control characters
+    (an escaped NUL from a TOML basic string included) and a privileged first
+    token are each refused. Fail-closed — an unusable command never verifies.
+    """
+
+    if not command.strip():
+        return "must be a nonempty string"
+    if "\n" in command or "\r" in command:
+        return "must be one line"
+    if _CONTROL.search(command):
+        return "must not contain control characters"
+    if command.split()[0] in _PRIVILEGE:
+        return "must run unprivileged"
+    return None
+
+
+def _undeclared_repository(ref: object) -> UnlistedRepository:
+    """The WR-1 preflight refusal, naming the actionable ``repos`` field."""
+
+    return UnlistedRepository(
+        f"repository {ref!r} is not declared under 'repos' in otto.toml; "
+        "a controller cannot start from an undeclared repository")
+
 @dataclass(frozen=True)
 class RuntimePreflight:
     """The facts a controller starts from: the declared repositories and runtime.
@@ -431,7 +459,10 @@ class RuntimePreflight:
     def require(self, repository: str) -> str:
         """The exact declared repository, or a refusal — never a guess."""
 
-        return self.repositories.require(repository)
+        try:
+            return self.repositories.require(repository)
+        except UnlistedRepository:
+            raise _undeclared_repository(repository) from None
 
 
 def preflight_runtime(workspace: "Workspace",
@@ -440,7 +471,8 @@ def preflight_runtime(workspace: "Workspace",
 
     Refuses a repository the declaration does not name
     (:class:`~otto.repos.UnlistedRepository`) and a declared repository set
-    whose ``[runtime].setup_cmd`` is absent or blank (:class:`UnverifiedRuntime`) — the
+    whose ``[runtime].setup_cmd`` is absent, blank or unusable
+    (:class:`UnverifiedRuntime`) — the
     bare-``python3`` fallback this declaration removes. Reads only the
     workspace's own declaration: no network, no cloud call, no write.
     """
@@ -451,9 +483,18 @@ def preflight_runtime(workspace: "Workspace",
             f"{type(repositories).__name__}")
     registry = workspace.repositories
     for ref in repositories:
-        registry.require(ref)
+        try:
+            registry.require(ref)
+        except UnlistedRepository:
+            raise _undeclared_repository(ref) from None
     runtime = workspace.runtime
-    if registry.refs and not (runtime.setup_cmd or "").strip():
+    if runtime.setup_cmd is not None:
+        reason = _setup_command_reason(runtime.setup_cmd)
+        if reason:
+            raise UnverifiedRuntime(
+                f"workspace declares an unusable runtime.setup_cmd ({reason}); "
+                "a controller cannot start from an undeclared runtime")
+    if registry.refs and runtime.setup_cmd is None:
         raise UnverifiedRuntime(
             "workspace declares repositories but no usable runtime.setup_cmd; "
             "a controller cannot start from an undeclared runtime")
@@ -1833,10 +1874,9 @@ class _Validator:
         if "setup_cmd" in table:
             location = key + ("setup_cmd",)
             setup_cmd = self.string(table["setup_cmd"], location)
-            if "\n" in setup_cmd or "\r" in setup_cmd:
-                self.fail(location, "runtime.setup_cmd must be one line")
-            if setup_cmd.split()[0] in _PRIVILEGE:
-                self.fail(location, "runtime.setup_cmd must run unprivileged")
+            reason = _setup_command_reason(setup_cmd)
+            if reason:
+                self.fail(location, f"runtime.setup_cmd {reason}")
         return RuntimeConfig(isolation=isolation, capabilities=capabilities,
                              git_lfs=git_lfs, setup_cmd=setup_cmd)
 
