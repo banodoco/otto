@@ -1003,19 +1003,43 @@ CODEX_SANDBOXES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full
 MODEL_FLAGS: tuple[str, ...] = ("--model", "-m")
 #: The flags a configured codex command names its sandbox with.
 SANDBOX_FLAGS: tuple[str, ...] = ("--sandbox", "-s")
+#: Codex flags that turn sandboxing off entirely. Refused whatever the decision
+#: froze: a command that runs unsandboxed is not the command the decision admitted.
+CODEX_SANDBOX_BYPASS_FLAGS: tuple[str, ...] = (
+    "--dangerously-bypass-approvals-and-sandbox", "--yolo",
+)
+#: Codex flags that widen the approval mode to ``workspace-write``. Refused against
+#: a frozen ``read-only`` decision, whose sandbox they silently override.
+CODEX_SANDBOX_WIDENING_FLAGS: tuple[str, ...] = ("--full-auto", "--approve-for-me")
 
 
 def _flag_values(argv: Sequence[str], flags: Sequence[str]) -> list[str]:
-    """Every value given to one of ``flags`` (``--model x`` or ``--model=x``)."""
+    """Every value given to one of ``flags`` before the end-of-options ``--``.
+
+    ``--model x`` and ``--model=x`` both count. A flag spelled after ``--`` is a
+    positional argument that never takes effect, so it is not read as one.
+    """
     values: list[str] = []
     for index, token in enumerate(argv):
+        if token == "--":
+            break
         for flag in flags:
             if token == flag:
-                if index + 1 < len(argv):
+                if index + 1 < len(argv) and argv[index + 1] != "--":
                     values.append(argv[index + 1])
             elif token.startswith(f"{flag}="):
                 values.append(token[len(flag) + 1:])
     return values
+
+
+def _flag_named(argv: Sequence[str], flag: str) -> bool:
+    """Whether ``flag`` is a real option -- named before the end-of-options ``--``."""
+    for token in argv:
+        if token == "--":
+            return False
+        if token == flag or token.startswith(f"{flag}="):
+            return True
+    return False
 
 
 def _frozen_command_refusal(request: LaunchRequest, configured: Sequence[str]) -> str | None:
@@ -1025,11 +1049,14 @@ def _frozen_command_refusal(request: LaunchRequest, configured: Sequence[str]) -
     unchecked — it is a second, silent decision: ``codex exec --model other`` would
     run under a model nobody admitted and drop the ``--json`` protocol and the
     read-only sandbox the decision froze (the ``P02`` case). The frozen settings
-    therefore have the last word: the command's **actual argv** must name the frozen
-    model, and (for a ``cli`` rail) carry the codex ``--json`` protocol and a sandbox
-    no wider than the frozen one. Anything else is refused **before it spawns**,
-    never silently corrected. A request that froze no model is the unchanged legacy
-    no-op, so a workspace that declares nothing keeps today's behaviour.
+    therefore have the last word: **every** model value the command names must equal
+    the frozen one, and (for a ``cli`` rail) the command must carry the codex
+    ``--json`` protocol, name no sandbox wider than the frozen one, and pass neither a
+    sandbox-bypass nor a freeze-widening flag. Options are read only up to the
+    end-of-options ``--``, so a flag spelled as a positional argument is not honoured.
+    Anything else is refused **before it spawns**, never silently corrected. A request
+    that froze no model is the unchanged legacy no-op, so a workspace that declares
+    nothing keeps today's behaviour.
     """
     if not request.model:
         return None
@@ -1040,29 +1067,44 @@ def _frozen_command_refusal(request: LaunchRequest, configured: Sequence[str]) -
               else request.model)
     command = shlex.join(configured)
     named = _flag_values(configured, MODEL_FLAGS)
-    if frozen not in named:
-        under = repr(named[0]) if named else "none"
+    if not named:
         return (f"the frozen decision names model {frozen!r}, but the configured "
-                f"command {command} names {under}; refusing rather than running the "
+                f"command {command} names none; refusing rather than running the "
                 "brief under a different model")
+    for value in named:
+        if value != frozen:
+            return (f"the frozen decision names model {frozen!r}, but the configured "
+                    f"command {command} names {value!r}; refusing rather than running "
+                    "the brief under a different model")
     if request.transport != "cli":
         return None
-    if "--json" not in configured:
+    if not _flag_named(configured, "--json"):
         return (f"the configured command {command} omits the codex '--json' protocol "
                 "the frozen decision requires; refusing rather than running without "
                 "structured output")
+    for flag in CODEX_SANDBOX_BYPASS_FLAGS:
+        if _flag_named(configured, flag):
+            return (f"the configured command {command} passes {flag}, which turns the "
+                    "sandbox off entirely; refusing rather than running the brief "
+                    "unsandboxed")
+    if request.read_only:
+        for flag in CODEX_SANDBOX_WIDENING_FLAGS:
+            if _flag_named(configured, flag):
+                return (f"the configured command {command} passes {flag}, which widens "
+                        "the frozen 'read-only' sandbox to 'workspace-write'; refusing")
     frozen_sandbox = "read-only" if request.read_only else "workspace-write"
     sandboxes = _flag_values(configured, SANDBOX_FLAGS)
     if not sandboxes:
         return (f"the configured command {command} names no sandbox, so it cannot "
                 f"prove the frozen {frozen_sandbox!r} sandbox")
-    if sandboxes[0] not in CODEX_SANDBOXES:
-        return (f"the configured command {command} names the unknown sandbox "
-                f"{sandboxes[0]!r}; refusing rather than running under a sandbox the "
-                "frozen decision cannot vouch for")
-    if CODEX_SANDBOXES.index(sandboxes[0]) > CODEX_SANDBOXES.index(frozen_sandbox):
-        return (f"the configured command {command} runs sandbox {sandboxes[0]!r}, "
-                f"wider than the frozen {frozen_sandbox!r}")
+    for sandbox in sandboxes:
+        if sandbox not in CODEX_SANDBOXES:
+            return (f"the configured command {command} names the unknown sandbox "
+                    f"{sandbox!r}; refusing rather than running under a sandbox the "
+                    "frozen decision cannot vouch for")
+        if CODEX_SANDBOXES.index(sandbox) > CODEX_SANDBOXES.index(frozen_sandbox):
+            return (f"the configured command {command} runs sandbox {sandbox!r}, "
+                    f"wider than the frozen {frozen_sandbox!r}")
     return None
 
 
