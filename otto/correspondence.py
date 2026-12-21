@@ -101,70 +101,108 @@ def _guard_entry(state, *, resolution=None, authority=None, coverage="unknown"):
             "coverage": coverage}
 
 
+def _native_key(run, native):
+    """The explicit board identity a guard joins on: ``(run, "native", issue, comment)``.
+
+    Dispatch's ``subject.event_id`` and the board's ``message_id`` are two ID
+    systems; the contract forbids inferring that they coincide ("One exchange,
+    one accountable answer"). The only sound join is the evidence reference
+    (``EventEvidence.native`` / ``ScopeSignal.opening_native``) that points at
+    the exact board comment. ``None`` means no mapping is available, so the
+    caller holds rather than falling back to ordinary mail."""
+    if isinstance(native, Mapping):
+        issue, comment = native.get("issue"), native.get("comment")
+    else:
+        issue = getattr(native, "issue", None)
+        comment = getattr(native, "comment", None)
+    if run is None or issue is None or comment is None:
+        return None
+    return (run, "native", issue, comment)
+
+
 def _object_guard(signal):
     opening = getattr(signal, "opening_event", None)
-    subject = getattr(signal, "subject", None)
-    run = getattr(opening, "run", None)
-    event_id = getattr(subject, "event_id", None)
-    if run is None or event_id is None:
-        return None
+    evidence = getattr(opening, "evidence", None)
+    native = getattr(evidence, "native", None) or getattr(signal, "opening_native", None)
     resolution = getattr(signal, "resolution", None)
-    return (run, event_id), _guard_entry(
+    guard = _guard_entry(
         "resolved" if resolution is not None else "open",
         resolution=getattr(resolution, "event_id", None),
         authority=getattr(signal, "resolution_authority", None),
         coverage=getattr(signal, "coverage", "unknown"))
+    return _native_key(getattr(opening, "run", None), native), guard
 
 
 def _mapping_guard(entry):
     if not isinstance(entry, Mapping):
-        return None
+        return None, None
     opening = entry.get("opening_event") or {}
-    subject = entry.get("subject") or {}
-    run = opening.get("run") if isinstance(opening, Mapping) else None
-    event_id = subject.get("event_id") if isinstance(subject, Mapping) else None
-    if run is None or event_id is None:
-        return None
+    native = entry.get("native") or entry.get("opening_native")
+    if native is None and isinstance(opening, Mapping):
+        evidence = opening.get("evidence")
+        if isinstance(evidence, Mapping):
+            native = evidence.get("native")
     resolution = entry.get("resolution")
-    return (run, event_id), _guard_entry(
+    guard = _guard_entry(
         "resolved" if resolution is not None else "open",
         resolution=(resolution or {}).get("event_id")
         if isinstance(resolution, Mapping) else None,
         authority=entry.get("resolution_authority"),
         coverage=entry.get("coverage", "unknown"))
+    run = opening.get("run") if isinstance(opening, Mapping) else None
+    return _native_key(run, native), guard
+
+
+class GuardIndex(dict):
+    """Board identity -> guard entry, plus ``unmapped`` guards.
+
+    ``unmapped`` holds guards whose required evidence mapping is unavailable;
+    the reader must surface them and hold rather than clear on ordinary mail."""
+
+    def __init__(self, *args, unmapped=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.unmapped = tuple(unmapped)
 
 
 def guarded_resolutions(snapshot):
-    """Index a supplied snapshot's guarded threads by ``(run, message_id)``.
+    """Index a supplied snapshot's guarded threads by their board identity.
 
     Accepts a ``DispatchSnapshot`` (object with ``scope_signals``) or its JSON
-    projection: either ``{"scope_signals": [...]}`` in the dataclass field
-    names, or a flat ``{"<run>|<message_id>": {...}}`` guard map. No dispatcher
-    is imported and no network read happens here."""
+    projection: either ``{"scope_signals": [...]}`` in the dataclass field names,
+    or a flat ``{"<run>|<message_id>": {...}}`` guard map whose key is the
+    caller's declared board identity. Dispatch ``subject.event_id`` is never used
+    as a board ``message_id``: the object form joins on the explicit evidence
+    reference (``EventEvidence.native``/``opening_native``). A guard with no
+    usable mapping is returned in ``GuardIndex.unmapped``. No dispatcher is
+    imported and no network read happens here."""
+    index = GuardIndex()
     if snapshot is None:
-        return {}
-    out = {}
+        return index
     if isinstance(snapshot, Mapping):
         flat = snapshot.get("guarded")
         if isinstance(flat, Mapping):
             for key, value in flat.items():
                 value = value or {}
                 run, _, message_id = str(key).partition("|")
-                out[(run, message_id)] = _guard_entry(
+                index[(run, message_id)] = _guard_entry(
                     value.get("state", "open"), resolution=value.get("resolution"),
                     authority=value.get("authority"),
                     coverage=value.get("coverage", "unknown"))
-            return out
+            return index
         for entry in snapshot.get("scope_signals") or ():
-            identity = _mapping_guard(entry)
-            if identity is not None:
-                out[identity[0]] = identity[1]
-        return out
+            key, guard = _mapping_guard(entry)
+            if key is None:
+                index.unmapped = (*index.unmapped, guard)
+            else:
+                index[key] = guard
+        return index
     for signal in getattr(snapshot, "scope_signals", ()) or ():
-        identity = _object_guard(signal)
-        if identity is not None:
-            out[identity[0]] = identity[1]
-    return out
+        key, guard = _object_guard(signal)
+        if key is None:
+            index.unmapped = (*index.unmapped, guard)
+        else:
+            index[key] = guard
+    return index
 
 
 def _verified(item):
@@ -225,6 +263,20 @@ def _discrepancy(message, guard, thread):
         "coverage": guard["coverage"], "evidence": [thread.opener.evidence],
         "next_action": ("reconcile the guarded thread with its authority; the "
                         "original ask stays open until dispatch resolves it"),
+    }
+
+
+def _unmapped_discrepancy(guard):
+    """A guarded subject with no board evidence mapping: hold, never clear."""
+    return {
+        "message_id": "unmapped-guard", "run": None,
+        "subject": "guarded subject with no board evidence mapping",
+        "health": "no board thread aligned",
+        "dispatch": guard["state"], "authority": guard["authority"],
+        "coverage": guard["coverage"], "evidence": [],
+        "next_action": ("supply the dispatch evidence mapping (opening native "
+                        "reference) before clearing; the guard cannot be aligned "
+                        "to a board thread"),
     }
 
 
@@ -320,7 +372,14 @@ def outstanding(observations, settings, *, role, session=None, run=None,
         if identity in seen:
             continue
         seen.add(identity)
+        opener = thread.opener
+        # Join only through the caller's declared board identity (flat map) or
+        # the explicit evidence reference (object form); dispatch ``event_id``
+        # is never assumed to be a board ``message_id``.
         guard = guarded.get(identity)
+        if guard is None:
+            guard = guarded.get((message.run, "native",
+                                 opener.segment_issue, opener.comment_id))
         answered = thread.answer is not None or thread.supersession is not None
         if guard is not None:
             if guard["state"] == "resolved":
@@ -343,6 +402,15 @@ def outstanding(observations, settings, *, role, session=None, run=None,
     rows.sort(key=lambda r: (GROUPS.index(r.group), r.order))
     coverage, notes = _coverage(run, matched_run, excluded_runs, unverified,
                                 missing_sources)
+    # A guard whose evidence mapping is unavailable cannot be aligned to a board
+    # thread, so it may hide an open ask: hold (never all-clear) and surface it.
+    if guarded.unmapped:
+        coverage = "partial"
+        notes.append(f"{len(guarded.unmapped)} guarded subject(s) carry no "
+                     "evidence mapping to a board thread; hold until each is "
+                     "aligned")
+        discrepancies.extend(_unmapped_discrepancy(guard)
+                             for guard in guarded.unmapped)
     report = {
         "schema": 1, "observed_at": now.isoformat(),
         "scope": settings_run_scope(observations, expected_run=run,

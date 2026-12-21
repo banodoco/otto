@@ -162,20 +162,90 @@ class GuardedThreadTests(unittest.TestCase):
         self.assertEqual(report["rows"], [])
         self.assertTrue(report["all_clear"])
 
-    def test_guarded_resolutions_accepts_dataclass_and_mapping(self):
+    def _object_snapshot(self, *, event_id, native, resolution=None):
+        return {"scope_signals": [{
+            "subject": {"event_id": event_id},
+            "opening_event": {"run": "delivery",
+                              "evidence": {"native": native}},
+            "resolution": resolution, "resolution_authority": None,
+            "coverage": "complete"}]}
+
+    def test_distinct_ids_still_hold_the_guarded_ask(self):
+        # R finding 3: the dispatch ``subject.event_id`` (``evt-7f3``) is a
+        # different ID system from the board ``message_id`` (``delivery-1``); the
+        # guard joins through the explicit native evidence reference, never by
+        # assuming the two coincide.
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        snapshot = self._object_snapshot(
+            event_id="evt-7f3",
+            native={"repository": "banodoco/otto", "issue": 90, "comment": 101})
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW, snapshot=snapshot)
+        self.assertEqual(len(rows_by_group(report, "needs-reply")), 1)
+        self.assertEqual(len(report["discrepancies"]), 1)
+        self.assertFalse(report["all_clear"])
+
+    def test_object_form_resolution_is_authoritative(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        snapshot = self._object_snapshot(
+            event_id="evt-7f3",
+            native={"repository": "banodoco/otto", "issue": 90, "comment": 101},
+            resolution={"event_id": "evt-resolved"})
+        report = outstanding([ask], health_settings(), role="lead", run="delivery",
+                             now=NOW, snapshot=snapshot)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+    def test_guarded_resolutions_joins_by_evidence_not_subject_id(self):
         class Signal:
             def __init__(self):
-                self.opening_event = type("E", (), {"run": "delivery"})()
-                self.subject = type("S", (), {"event_id": "delivery-1"})()
+                self.opening_event = type("E", (), {
+                    "run": "delivery",
+                    "evidence": type("V", (), {"native": type("N", (), {
+                        "repository": "banodoco/otto", "issue": 90,
+                        "comment": 101})()})(),
+                })()
+                self.subject = type("S", (), {"event_id": "evt-7f3"})()
                 self.resolution = None
                 self.resolution_authority = None
                 self.coverage = "complete"
 
-        class Snap:
-            scope_signals = (Signal(),)
+        index = guarded_resolutions(type("Snap", (), {"scope_signals": (Signal(),)})())
+        self.assertEqual(index[("delivery", "native", 90, 101)]["state"], "open")
+        self.assertEqual(index.unmapped, ())
 
-        self.assertEqual(guarded_resolutions(Snap())["delivery", "delivery-1"]["state"],
-                         "open")
+    def test_guarded_resolutions_holds_when_the_mapping_is_unavailable(self):
+        class Signal:
+            opening_event = type("E", (), {"run": "delivery"})()
+            subject = type("S", (), {"event_id": "evt-7f3"})()
+            resolution = None
+            resolution_authority = None
+            coverage = "complete"
+
+        index = guarded_resolutions(type("Snap", (), {"scope_signals": (Signal(),)})())
+        self.assertEqual(dict(index), {})
+        self.assertEqual(len(index.unmapped), 1)
+
+    def test_an_unmapped_guard_holds_even_a_health_answered_ask(self):
+        # Health would clear this ask, but the snapshot guards a subject it cannot
+        # align to a board thread: the reader must hold, never all-clear.
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        snapshot = {"scope_signals": [{"subject": {"event_id": "evt-7f3"},
+                                       "opening_event": {"run": "delivery"}}]}
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW, snapshot=snapshot)
+        self.assertEqual(report["coverage"], "partial")
+        self.assertTrue(any("no evidence mapping" in n for n in report["notes"]))
+        self.assertEqual(len(report["discrepancies"]), 1)
+        self.assertFalse(report["all_clear"])
+
+    def test_flat_map_is_the_callers_declared_board_identity(self):
         self.assertEqual(
             guarded_resolutions(self._snapshot("resolved"))[("delivery", "delivery-1")]["state"],
             "resolved")
