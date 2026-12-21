@@ -915,6 +915,14 @@ def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
 #: on any binding it cannot provide.
 SOFTWARE_DISPATCH_EXPORT = "software_dispatch_rules"
 
+#: The optional workspace-adapter export that supplies the ``[dispatch]`` board
+#: reader -- the invocation-local ``hb_reader`` factory ``bind_dispatch_rules``
+#: memoizes -- for a workspace whose ``rules = "packaged:software"``. It lets a
+#: workspace (or a test rig) point the packaged dispatch composition at a
+#: non-``gh`` transport without an edit to ``otto/dispatch_ports.py``. Absent,
+#: the packaged factory keeps ``boards.default_board_reader()``.
+SOFTWARE_BOARD_READER_EXPORT = "software_board_reader"
+
 
 def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
     """The workspace adapter's optional ``[dispatch]`` port registry, or empty."""
@@ -932,6 +940,20 @@ def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
     raise workspace.source_map.error(
         ("adapters", "module"),
         f"export {SOFTWARE_DISPATCH_EXPORT!r} must return a rule registry")
+
+
+def _adapter_board_reader(workspace: Workspace):
+    """The workspace adapter's optional ``software_board_reader`` factory, or None."""
+    if workspace.config.adapters is None or workspace._module is None:
+        return None
+    export = getattr(workspace._module, SOFTWARE_BOARD_READER_EXPORT, None)
+    if export is None:
+        return None
+    if not callable(export):
+        raise workspace.source_map.error(
+            ("adapters", "module"),
+            f"export {SOFTWARE_BOARD_READER_EXPORT!r} must be an invocation-local reader factory")
+    return export
 
 
 def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
@@ -958,7 +980,8 @@ def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
         from .dispatch_ports import bind_dispatch_rules
         supplied = _adapter_dispatch_registry(workspace)
         dispatch = bind_command_rules(
-            bind_dispatch_rules(workspace, register_command_decisions(supplied)))
+            bind_dispatch_rules(workspace, register_command_decisions(supplied),
+                                hb_reader=_adapter_board_reader(workspace)))
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(

@@ -462,9 +462,12 @@ def _authority_state(snapshot_reader, invocation):
         values["session"] = session
         values["allowed"] = tuple(role_pair(actor) for actor in allowed_actors(session))
     else:
-        scope = f"project:{invocation.arguments.get('project')}"
-        values["allowed"] = tuple(role_pair(binding.key) for binding in snapshot.actors
-                                  if scope in binding.scopes)
+        name = project_name(invocation.arguments)
+        scope = f"project:{name}" if name else None
+        values["allowed"] = (
+            tuple(role_pair(binding.key) for binding in snapshot.actors
+                  if scope in binding.scopes)
+            if scope is not None else ())
     return StateRead(values, tuple(value.findings))
 
 

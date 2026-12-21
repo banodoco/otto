@@ -699,6 +699,14 @@ class DispatchAuthorityTests(unittest.TestCase):
         state = self.reader()(self.invocation("project-claim", project="alpha"))
         self.assertEqual(state.values["allowed"], (role_pair(self.key),))
 
+    def test_prefixed_project_ref_resolves_the_same_allow(self):
+        # ``project_name`` accepts an already-prefixed ``project:alpha``; the
+        # scope must not become ``project:project:alpha`` and silently empty it.
+        bare = self.reader()(self.invocation("project-claim", project="alpha"))
+        prefixed = self.reader()(self.invocation("project-claim", project="project:alpha"))
+        self.assertEqual(prefixed.values["allowed"], (role_pair(self.key),))
+        self.assertEqual(prefixed.values["allowed"], bare.values["allowed"])
+
     def test_no_dispatch_binding_leaves_authority_unset(self):
         reader = software_lifecycle_reader(self.workspace)
         state = reader(self.invocation("project-claim", project="alpha"))
@@ -751,6 +759,46 @@ class SoftwarePolicyTests(unittest.TestCase):
         state = self.reader(policy)(self.invocation("review-start", project="alpha", task="R"))
         self.assertIn("software-policy", {g.code for g in state.findings})
         self.assertNotIn("required_review", state.values)
+
+
+class SoftwareBoardReaderSeamTests(unittest.TestCase):
+    """SW R1.1 (Option A, item (d)): the packaged factory forwards the seam.
+
+    ``bind_dispatch_rules`` accepts an invocation-local ``hb_reader`` factory
+    so a workspace can drive the packaged dispatch composition over a non-``gh``
+    transport. The packaged software factory has no adapter seam of its own, so
+    it reads the optional ``software_board_reader`` adapter export and passes it
+    through; absent, ``bind_dispatch_rules`` keeps its production default.
+    """
+
+    def workspace(self, module):
+        config = SimpleNamespace(
+            dispatch=SimpleNamespace(manifest="transitions/manifest.toml"),
+            adapters=SimpleNamespace(module="reader.py"))
+        return SimpleNamespace(config=config, _module=module, root=Path("."))
+
+    def captured_reader(self, module):
+        from unittest.mock import patch
+
+        from otto import declarations
+        seen = {}
+
+        def fake_bind(workspace, registry, **kwargs):
+            seen.update(kwargs)
+            return registry
+
+        with patch("otto.dispatch_ports.bind_dispatch_rules", fake_bind), \
+             patch("otto.dispatch_commands.bind_command_rules", lambda registry: registry):
+            declarations._packaged_software_rules(self.workspace(module))
+        return seen.get("hb_reader")
+
+    def test_exported_board_reader_is_forwarded_as_hb_reader(self):
+        sentinel = lambda: "reader"  # noqa: E731 - the factory identity is the point
+        module = SimpleNamespace(software_board_reader=sentinel)
+        self.assertIs(self.captured_reader(module), sentinel)
+
+    def test_absent_export_keeps_the_production_default(self):
+        self.assertIsNone(self.captured_reader(SimpleNamespace()))
 
 
 if __name__ == "__main__":
