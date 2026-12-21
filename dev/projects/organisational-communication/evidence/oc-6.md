@@ -84,6 +84,33 @@ python3 -m unittest tests.test_oc6_rehearsal
 python3 -m unittest tests.test_correspondence
 ~~~
 
+## Blinded actor rehearsal (R finding 5)
+
+The independent review held OC-6 on "discovery and reversal remain unproved".
+Two gaps are now closed at source.
+
+**Blinded cold read.** `otto agent-test checkout --blinded --artifact-boundary
+projects/organisational-communication/evidence` exports the candidate into an
+independent repository (export commit `df9252e`) and withholds the case files,
+run sheets and the declared evidence subtree (verified absent). One fresh
+read-only session, started from `otto agent-test prompt oc-reader-rehearsal`
+alone, read the outstanding mail through the role's own entry point, kept the
+exact-session obligation open, refused the successor STATUS and the off-session
+DECISION as answers, and named the original link -- OC-6 acceptance case 1's
+required observation, without its two failure modes. An independent judge
+checked every Expect and Must-not line against the checkout and returned
+`VERDICT: pass`. Record: [`agent-tests/runs/2026-12-21-oc-reader-rehearsal.md`](../../../agent-tests/runs/2026-12-21-oc-reader-rehearsal.md)
+(`history://OcActor`, `history://OcJudge`).
+
+**Genuine summary-disabled baseline.** The workspace now materialises the
+selected template the OC-4 reader consults (`templates/campaign/README.md`),
+and the reversal test reads the native OC-3/HB-2a board through the pinned
+entry point, removes the optional template, and repeats
+(`test_disabling_the_optional_view_leaves_native_facts_untouched`). The native
+links and obligations, the workspace `tasks.md` and `permissions.json` and the
+shared `OTTO_BOARD_SEND_STORE` journal are byte-identical with the optional
+view present and removed.
+
 ## Limits
 
 This is an offline simulation over synthetic recorded pins and a scripted REST
