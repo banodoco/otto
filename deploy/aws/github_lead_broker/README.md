@@ -31,6 +31,14 @@ The verified ARN is normalised to its IAM role
 and looked up in `LEAD_ROLE_MAP_JSON`, so an instance profile can only act as
 the one role that maps to its own repositories and base branches.
 
+The deployment matches that. `lambda:InvokeFunctionUrl` is granted to each Lead
+role ARN and to nobody else — **no Lambda permission in the stack carries a `*`
+principal** — and every `lambda:InvokeFunction` grant is conditioned on
+`lambda:InvokedViaFunctionUrl: "true"`. That condition key is written by the
+service only when a request arrived through the Function URL, so a direct
+`InvokeFunction` API call cannot reach the broker at all, and
+`requestContext.authorizer.iam.userArn` remains unforgeable.
+
 ## Decision order (every branch fails closed)
 
 | # | Check | Refusal |
@@ -50,12 +58,35 @@ the one role that maps to its own repositories and base branches.
 | 13 | Approval only: the App is not the PR's author | `403 self_approval` |
 
 `expected_head_sha` is mandatory for all three operations and is used three
-times: as the pre-flight comparison, as the review's `commit_id`, and as
-GraphQL's `expectedHeadOid`. A push that lands between the check and the act is
-therefore rejected by GitHub itself rather than merged.
+times by the one merge-capable verb: as the pre-flight comparison, as the
+review's `commit_id`, and as GraphQL's `expectedHeadOid`. A push that lands
+between the check and the act is therefore rejected by GitHub itself rather
+than merged.
+
+`close_pr` and `ready_pr` are **preflight**-checked rather than atomic: the head
+commit is compared once, immediately before the call, and GitHub offers no
+commit precondition on those two endpoints. That is sound because neither can
+merge — `close_pr` closes and `ready_pr` only lifts the draft flag.
 
 An unreachable Secrets Manager, SSM, DynamoDB or S3 refuses the call; nothing
 degrades to "allow".
+
+## What GitHub still enforces
+
+The broker is not the merge gate and does not try to be one. Two properties are
+delegated to the repository's Rulesets, and the broker's own checks are early,
+recorded refusals rather than a substitute for them:
+
+- **base-branch retargeting** — the broker refuses a pull request whose live
+  `base.ref` is outside the role's allow-list, while the Ruleset is what stops a
+  branch from being retargeted into a protected base at all;
+- **post-approval pushes** — the review pins `commit_id` and auto-merge pins
+  `expectedHeadOid`, while the Ruleset's `dismiss_stale_reviews: true` and
+  `require_last_push_approval: true`, together with `CODEOWNERS`, are what
+  invalidate an approval once a new commit lands.
+
+Neither half replaces the other: the pin makes the broker's own action exact,
+and the Ruleset makes the approval itself short-lived.
 
 ## The hourly cap is a reservation, not a count
 
@@ -83,11 +114,23 @@ both author and reviewer, and GitHub blocks the self-approval anyway.
 
 ## No token ever leaves
 
-The installation token is minted per call, scoped with
-`repositories: [<the one repository>]` and
-`permissions: {contents: write, pull_requests: write}`, used server-side and
-discarded. Responses are a whitelist of fields and every string is scrubbed for
-token-shaped content, so a leak would require simultaneously defeating both.
+The installation token is minted per call, scoped to
+`repositories: [<the one repository>]`, used server-side and discarded. The
+scope is the smallest one the operation needs: `pull_requests: write` alone for
+`close_pr` and `ready_pr`, and `contents: write, pull_requests: write` only for
+`approve_and_automerge`, which needs `contents` to complete the merge. Responses
+are a whitelist of fields and every string is scrubbed for token-shaped
+content, so a leak would require simultaneously defeating both.
+
+## A partial success is recorded, never hidden
+
+`approve_and_automerge` makes two GitHub calls. If the review is submitted and
+auto-merge then fails, the review is *already on the record at GitHub*: the
+broker writes `outcome: "partial_approved_automerge_failed"`,
+`mutation_applied: true` and the captured `review_id` into the completion
+object, and answers with that `review_id` plus `approved: true,
+auto_merge: false`. It never claims that nothing was mutated, because something
+was.
 
 ## Setup
 
@@ -228,6 +271,20 @@ Request and response contract:
   "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
 ```
 
+A review that landed but whose auto-merge failed is neither a success nor a
+clean refusal:
+
+```json
+{ "ok": false, "error": "automerge_failed",
+  "message": "the review was submitted but auto-merge could not be enabled: …",
+  "repo": "owner/name", "pull_number": 123,
+  "approved": true, "auto_merge": false, "review_id": 456,
+  "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
+```
+
+The matching completion object carries
+`"outcome": "partial_approved_automerge_failed"` and `"mutation_applied": true`.
+
 A refusal carries `{"ok": false, "error": "<code>", "message": "…"}` and the
 HTTP status from the table above.
 
@@ -268,7 +325,11 @@ python3 -m unittest discover -s tests -p 'test_github_lead_broker.py'
 The Node suite drives the real handler with in-memory Secrets Manager, SSM,
 DynamoDB and S3 clients and a routed `fetch`, so it needs no credential, socket
 or AWS SDK. It pins the unforgeable-identity, cross-repo, commit-pin,
-kill-switch, atomic-quota, self-approval, draft, append-only-audit and
-zero-token-response invariants. The Python test runs it, validates the
-template's structure line by line, and proves no deployment file names a
-private organisation, account, repository or secret.
+kill-switch, atomic-quota, self-approval, draft, append-only-audit,
+zero-token-response, per-operation-scope, private-repository-read,
+partial-success and TTL-attribute invariants. The Python test runs it, walks
+the CloudFormation resource graph to prove it has no dependency cycle, checks
+that no Lambda permission names a wildcard principal and that every
+`lambda:InvokeFunction` is conditioned on the Function URL, validates the
+template's structure line by line, exercises the host wrapper, and proves no
+deployment file names a private organisation, account, repository or secret.

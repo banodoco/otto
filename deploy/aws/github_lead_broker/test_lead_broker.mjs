@@ -24,12 +24,19 @@
  *    and outcome;
  * 7. an approval is refused for a draft pull request and for the App's own
  *    pull request, so the App can never be author and reviewer;
- * 8. no GitHub token of any kind appears in a response.
+ * 8. no GitHub token of any kind appears in a response;
+ * 9. the installation token carries only the scopes the operation needs, and
+ *    the pull request read is authenticated, so a private repository works;
+ * 10. a review that lands but whose auto-merge fails is recorded as
+ *    `partial_approved_automerge_failed` and its `review_id` is returned, so a
+ *    partial success is never reported as "no mutation";
+ * 11. the quota row stamps the same `ttl` attribute the table expires on.
  */
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import {
   callerArn,
@@ -43,6 +50,7 @@ import {
   roleNameOf,
   slugOf,
   OPERATIONS,
+  QUOTA_TTL_ATTRIBUTE,
   SHA_PATTERN,
 } from "./index.mjs";
 
@@ -122,6 +130,7 @@ function world(opts = {}) {
     githubCalls,
     events,
     quota,
+    quotaInputs: [],
     secretReads: 0,
     paramReads: 0,
   };
@@ -165,6 +174,7 @@ function world(opts = {}) {
       if (cmd.input.TableName !== baseEnv().QUOTA_TABLE) {
         throw new Error(`unexpected quota table ${cmd.input.TableName}`);
       }
+      stores.quotaInputs.push(cmd.input);
       const key = cmd.input.Key.pk.S;
       const max = Number(cmd.input.ExpressionAttributeValues[":max"].N);
       const current = quota.get(key) ?? 0;
@@ -216,7 +226,12 @@ function world(opts = {}) {
       body: {
         data: {
           enablePullRequestAutoMerge: {
-            pullRequest: { number: 7, autoMergeRequest: { enabledAt: "2026-01-02T03:04:06Z", mergeMethod: "SQUASH" } },
+            pullRequest: {
+              number: 7,
+              autoMergeRequest: opt(opts, "automergeEmpty", false)
+                ? null
+                : { enabledAt: "2026-01-02T03:04:06Z", mergeMethod: "SQUASH" },
+            },
           },
         },
       },
@@ -234,15 +249,23 @@ function world(opts = {}) {
     events.push(`github:${method} ${url}`);
     let route = null;
     if (url === GRAPHQL) {
-      if (opts.graphqlErrors) {
-        return { ok: true, status: 200, async text() { return JSON.stringify({ errors: opts.graphqlErrors }); } };
+      const isAutoMerge = Boolean(body && body.includes("enablePullRequestAutoMerge"));
+      // Per-mutation failures, so a failure can be injected *after* the review
+      // has already landed on GitHub.
+      const errors = isAutoMerge ? opts.automergeErrors : opts.graphqlErrors;
+      if (errors) {
+        return { ok: true, status: 200, async text() { return JSON.stringify({ errors }); } };
       }
-      route = body && body.includes("enablePullRequestAutoMerge") ? routes.automerge : routes.ready;
+      route = isAutoMerge ? routes.automerge : routes.ready;
     } else if (url.endsWith("/app")) {
       route = routes.app;
     } else if (url.endsWith("/installation")) {
       route = routes.installation;
     } else if (url.endsWith("/access_token")) {
+      // GitHub's endpoint is `access_tokens` (plural); the singular spelling is
+      // a 404. Fail closed, so a regression to the old path cannot pass.
+      throw new Error(`singular /access_token path invoked: ${url}`);
+    } else if (url.endsWith("/access_tokens")) {
       route = routes.token;
     } else if (url.endsWith("/reviews")) {
       route = routes.review;
@@ -548,7 +571,9 @@ test("the token that mints the review is scoped to the one repository", async ()
   const { handler, stores } = world();
   const response = await handler(iamEvent(ASSUMED_A, request()));
   assert.equal(response.statusCode, 200);
-  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_token"));
+  // The plural path, and only the plural path: `access_token` would 404.
+  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+  assert.match(tokenCall.url, /\/app\/installations\/4242\/access_tokens$/);
   assert.deepEqual(JSON.parse(tokenCall.body), {
     repositories: [REPO.split("/")[1]],
     permissions: { contents: "write", pull_requests: "write" },
@@ -558,6 +583,35 @@ test("the token that mints the review is scoped to the one repository", async ()
   const graph = stores.githubCalls.find((call) => call.url === GRAPHQL);
   assert.match(graph.body, new RegExp(`"expectedHeadOid":"${SHA}"`));
   assert.match(graph.body, /"mergeMethod":"SQUASH"/);
+});
+
+test("the pull request read is authenticated, so a private repository works", async () => {
+  for (const operation of ["approve_and_automerge", "close_pr", "ready_pr"]) {
+    const { handler, stores } = world({ draft: false });
+    const response = await handler(iamEvent(ASSUMED_A, request({ operation })));
+    assert.equal(response.statusCode, 200, operation);
+    const reads = stores.githubCalls.filter((call) => call.method === "GET" && /\/pulls\/\d+$/.test(call.url));
+    assert.ok(reads.length >= 1, operation);
+    for (const read of reads) {
+      assert.equal(read.method, "GET", operation);
+      assert.equal(read.headers.authorization, `Bearer ${TOKEN}`, operation);
+    }
+  }
+});
+
+test("no call is ever made to the singular /access_token path", async () => {
+  const { handler, stores } = world();
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 200);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/access_token")), false);
+});
+
+test("closing and readying request only pull_requests:write", async () => {
+  for (const operation of ["close_pr", "ready_pr"]) {
+    const { handler, stores } = world({ draft: true });
+    assert.equal((await handler(iamEvent(ASSUMED_A, request({ operation })))).statusCode, 200);
+    const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+    assert.deepEqual(JSON.parse(tokenCall.body).permissions, { pull_requests: "write" }, operation);
+  }
 });
 
 /* ------------------------------------------------------------------ *
@@ -960,15 +1014,15 @@ test("a GitHub failure is reported without echoing credentials", async () => {
   assert.equal(response.body.includes(TOKEN), false);
   assert.equal(response.body.includes("PRIVATE KEY"), false);
   // The minted token was never used, because the installation lookup failed first.
-  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/access_token")), false);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/access_tokens")), false);
   // The attempt is still on the record, and the quota was still spent.
   assert.equal(stores.auditWrites.length, 2);
   assert.equal(stores.quota.get(QUOTA_KEY), 1);
 });
 
 test("a GraphQL error is surfaced without echoing the query or credentials", async () => {
-  const { handler } = world({ graphqlErrors: [{ message: "Pull request is not mergeable" }] });
-  const response = await handler(iamEvent(ASSUMED_A, request()));
+  const { handler } = world({ draft: true, graphqlErrors: [{ message: "Pull request is not mergeable" }] });
+  const response = await handler(iamEvent(ASSUMED_A, request({ operation: "ready_pr" })));
   assert.equal(response.statusCode, 502);
   const payload = JSON.parse(response.body);
   assert.equal(payload.error, "github_error");
@@ -989,4 +1043,74 @@ test("a pull request with no author is refused rather than assumed safe", async 
   assert.equal(response.statusCode, 502);
   assert.equal(JSON.parse(response.body).error, "github_error");
   assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+/* ------------------------------------------------------------------ *
+ * Partial success, and the TTL attribute
+ * ------------------------------------------------------------------ */
+
+test("a failed auto-merge after a successful approval is recorded, not hidden", async () => {
+  const { handler, stores, objects } = world({
+    automergeErrors: [{ message: "Pull request is not mergeable" }],
+  });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.error, "automerge_failed");
+  assert.equal(payload.approved, true);
+  assert.equal(payload.auto_merge, false);
+  assert.equal(payload.review_id, 999);
+
+  // The review really was submitted before auto-merge failed.
+  const review = stores.githubCalls.find((call) => call.url.endsWith("/reviews"));
+  assert.ok(review, "the approval reached GitHub");
+  assert.equal(JSON.parse(review.body).event, "APPROVE");
+  assert.equal(JSON.parse(review.body).commit_id, SHA);
+
+  // The completion object says exactly what happened, and cannot be mistaken
+  // for "nothing was mutated".
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "partial_approved_automerge_failed");
+  assert.equal(result.error, "automerge_failed");
+  assert.equal(result.mutation_applied, true);
+  assert.equal(result.review_id, 999);
+  assert.equal(result.head_sha, SHA);
+  assert.equal(stores.auditWrites.length, 2);
+});
+
+test("an auto-merge that silently enables nothing is reported the same way", async () => {
+  const { handler, objects } = world({ automergeEmpty: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "automerge_failed");
+  assert.equal(payload.approved, true);
+  assert.equal(payload.review_id, 999);
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "partial_approved_automerge_failed");
+  assert.equal(result.mutation_applied, true);
+});
+
+test("a refused approval that never reached GitHub records no partial success", async () => {
+  const { handler, objects } = world({ reviewStatus: 422 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "denied");
+  assert.equal(result.mutation_applied, false);
+  assert.equal(result.review_id, null);
+});
+
+test("the quota row stamps the ttl attribute the table is configured to expire", async () => {
+  const { handler, stores } = world();
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 200);
+  const input = stores.quotaInputs[0];
+  assert.ok(Object.values(input.ExpressionAttributeNames).includes(QUOTA_TTL_ATTRIBUTE));
+
+  // The table's TimeToLiveSpecification must name the same attribute, or the
+  // rows would accumulate forever.
+  const template = readFileSync(new URL("./template.yaml", import.meta.url), "utf8");
+  const declared = /TimeToLiveSpecification:\s*\n\s*AttributeName:\s*(\S+)/.exec(template)?.[1];
+  assert.equal(declared, QUOTA_TTL_ATTRIBUTE);
 });

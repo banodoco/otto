@@ -104,8 +104,11 @@ Parameters:
     Type: CommaDelimitedList
     Description: >-
       IAM role names, one per Lead host, for example "otto-lead-a,otto-lead-b".
-      A role is created for each with the invoke-URL permission on this
-      function only, and must also appear in LeadRoleMapJson.
+      A role is created for each; it may invoke this function's URL only (the
+      role ARN is the permission's principal, never "*"), a bare
+      InvokeFunction is additionally conditioned on
+      lambda:InvokedViaFunctionUrl, and the name must also appear in
+      LeadRoleMapJson.
   LeadRoleMapJson:
     Type: String
     Description: >-
@@ -160,6 +163,17 @@ Parameters:
     Description: >-
       When "true", the audit bucket carries a policy denying every delete to
       every principal, so a recorded attempt cannot be removed.
+  FunctionName:
+    Type: String
+    Default: otto-lead-github-broker
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: "[a-zA-Z0-9-_]+"
+    Description: >-
+      Name of the broker Lambda; it is also the CloudWatch log group name
+      ("/aws/lambda/<name>"). Naming it once here is what keeps the log group,
+      the function and the execution role from referencing each other, which
+      would otherwise be a dependency cycle CloudFormation rejects.
   LambdaLogRetentionDays:
     Type: Number
     Default: 90
@@ -272,8 +286,9 @@ Resources:
         SSEEnabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-      # The broker stamps a `ttl` attribute, so old counters expire on their
-      # own instead of accumulating one item per Lead per hour forever.
+      # The broker stamps the same `ttl` attribute this table is configured to
+      # expire (`QUOTA_TTL_ATTRIBUTE` in index.mjs), so old counters vanish on
+      # their own instead of accumulating one row per Lead per hour forever.
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
@@ -284,16 +299,21 @@ Resources:
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub "/aws/lambda/${LeadBrokerFunction}"
+      # Parameterised, not `!Sub "/aws/lambda/${LeadBrokerFunction}"`: reading
+      # the function here would make the log group depend on the function while
+      # the function depends on the log group, a cycle CloudFormation rejects.
+      LogGroupName: !Sub "/aws/lambda/${FunctionName}"
       RetentionInDays: !Ref LambdaLogRetentionDays
 
   LeadBrokerFunction:
     Type: AWS::Lambda::Function
     DependsOn: LogGroup
     Properties:
-      # `aws cloudformation package` uploads this directory and rewrites the
-      # reference to S3; nothing is inlined and no bucket is named here.
-      Code: github_lead_broker/
+      FunctionName: !Ref FunctionName
+      # `aws cloudformation package` resolves this relative to this template,
+      # so `./` is this directory -- the one that holds index.mjs. Nothing is
+      # inlined and no bucket is named here.
+      Code: ./
       Handler: index.handler
       Runtime: nodejs20.x
       Architectures: [arm64]
@@ -358,7 +378,9 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub "${LogGroup.Arn}:*"
+                # Keyed off the name parameter, never off the log group, so no
+                # cycle forms between this role and the function it serves.
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${FunctionName}:*"
 
   LeadBrokerFunctionUrl:
     Type: AWS::Lambda::Url
@@ -367,23 +389,20 @@ Resources:
       AuthType: AWS_IAM
       InvokeMode: BUFFERED
 
-  # An IAM-authenticated Function URL still needs a resource policy granting
-  # the URL invoke action; SigV4 then authenticates the caller and the broker
-  # authorizes the verified ARN against its own role map. No source restriction
-  # is added here on purpose: an unnecessary condition that never matches would
-  # deny every Lead instead of failing open, and the account the caller may
-  # belong to is pinned by LEAD_TRUSTED_ACCOUNT_ID inside the function.
-  LeadBrokerFunctionUrlPermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref LeadBrokerFunction
-      Action: lambda:InvokeFunctionUrl
-      FunctionUrlAuthType: AWS_IAM
-      Principal: "*"
+  # An IAM-authenticated Function URL still needs a resource policy granting the
+  # URL invoke action; SigV4 then authenticates the caller and the broker
+  # authorizes the verified ARN against its own role map. The permission is
+  # generated per Lead inside the loop below, so its principal is always a named
+  # role ARN -- never "*" -- and the account a caller may belong to is pinned by
+  # LEAD_TRUSTED_ACCOUNT_ID inside the function.
 
   # ---------------------------------------------------------------- #
-  # One role and instance profile per Lead host
+  # One role, one instance profile and one invoke permission per Lead
   # ---------------------------------------------------------------- #
+  # Every principal here is named: no `*` appears in any Lambda permission, and
+  # plain `lambda:InvokeFunction` is granted only when the call arrived through
+  # the Function URL, so a direct InvokeFunction API call cannot reach the
+  # broker and `requestContext.authorizer.iam.userArn` stays unforgeable.
   Fn::ForEach::LeadRoles:
     - LeadName
     - !Ref LeadRoleNames
@@ -412,18 +431,31 @@ Resources:
                       StringEquals:
                         lambda:FunctionUrlAuthType: AWS_IAM
                   - Sid: InvokeBrokerFunction
-                    # Plain InvokeFunction is allowed too, but the broker
-                    # refuses an invocation that carries no verified caller
-                    # ARN, so the Function URL stays the only usable path.
+                    # A bare InvokeFunction carries no verified caller ARN, so
+                    # it is allowed only when the request arrived through the
+                    # Function URL: `lambda:InvokedViaFunctionUrl` is set by the
+                    # service on that path and cannot be set by a caller.
                     Effect: Allow
                     Action: lambda:InvokeFunction
                     Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      Bool:
+                        lambda:InvokedViaFunctionUrl: "true"
       LeadInstanceProfile${LeadName}:
         Type: AWS::IAM::InstanceProfile
         Properties:
           InstanceProfileName: !Ref LeadName
           Roles:
             - !Ref "LeadRole${LeadName}"
+      # The Function URL's resource policy, one per Lead role ARN. There is no
+      # wildcard principal in any Lambda permission this stack creates.
+      LeadBrokerFunctionUrlPermission${LeadName}:
+        Type: AWS::Lambda::Permission
+        Properties:
+          FunctionName: !Ref LeadBrokerFunction
+          Action: lambda:InvokeFunctionUrl
+          FunctionUrlAuthType: AWS_IAM
+          Principal: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"
 
 Outputs:
   BrokerFunctionUrl:

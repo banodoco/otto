@@ -82,6 +82,97 @@ PSEUDO = frozenset(
 )
 
 
+def uncommented(text):
+    """Drop ``#`` comments, so a comment can neither create nor hide a reference."""
+    return "\n".join(re.sub(r"(?:^|\s)#.*$", "", line) for line in text.splitlines())
+
+
+def blocks(text, type_name):
+    """Every resource block whose ``Type:`` is ``type_name``, keyed to its id."""
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        if line.strip() != f"Type: {type_name}":
+            continue
+        type_indent = len(line) - len(line.lstrip())
+        start = index
+        for above in range(index - 1, -1, -1):
+            candidate = lines[above]
+            indent = len(candidate) - len(candidate.lstrip())
+            if candidate.strip() and indent < type_indent and candidate.rstrip().endswith(":"):
+                start = above
+                break
+        identifier = re.match(r"^(\s*)(-\s+)?\S", lines[start])
+        id_indent = len(identifier.group(1)) + (2 if identifier.group(2) else 0)
+        end = index + 1
+        while end < len(lines):
+            candidate = lines[end]
+            if candidate.strip():
+                indent = len(candidate) - len(candidate.lstrip())
+                if indent <= id_indent:
+                    break
+            end += 1
+        found.append("\n".join(lines[start:end]))
+    return found
+
+
+def action_statements(text, action):
+    """Every policy statement whose ``Action:`` is exactly ``action``."""
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        if not re.match(rf"^\s+(?:- )?Action: {re.escape(action)}\s*$", line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        end = index + 1
+        while end < len(lines):
+            candidate = lines[end]
+            if candidate.strip():
+                inner = len(candidate) - len(candidate.lstrip())
+                if inner < indent or (inner <= indent and candidate.lstrip().startswith("- ")):
+                    break
+            end += 1
+        found.append("\n".join(lines[index:end]))
+    return found
+
+
+def top_level_resources(text):
+    """Map every logical id under ``Resources:`` to the text of its block."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line == "Resources:")
+    found = {}
+    name = None
+    body = []
+    for line in lines[start + 1:]:
+        match = re.match(r"^  (\S+):\s*$", line)
+        if match:
+            if name is not None:
+                found[name] = "\n".join(body)
+            name = match.group(1)
+            body = []
+        elif line and not line.startswith(" "):
+            break
+        else:
+            body.append(line)
+    if name is not None:
+        found[name] = "\n".join(body)
+    return found
+
+
+def referenced_names(block):
+    """Every name a block reads via ``!Ref``, ``!GetAtt``, ``!Sub`` or ``DependsOn``."""
+    names = set()
+    for pattern in (r"![Rr]ef[ \t]+\"?([^\s,;'\"\]}]+)",
+                    r"![Gg]etAtt[ \t]+\"?([^\s,;'\"\]}]+)"):
+        for raw in re.findall(pattern, block):
+            names.add(raw.split(".")[0])
+    for raw in re.findall(r"DependsOn:\s*\[?([^\n\]]+)", block):
+        names.update(piece.strip().strip("\"'") for piece in raw.split(","))
+    for raw in re.findall(r"\$\{([^}]+)\}", block):
+        names.add(raw.split(".")[0])
+    return {name for name in names if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name)}
+
+
 def run(argv, **kwargs):
     """Run ``argv`` with a clean environment and capture its text streams."""
     environment = {
@@ -186,7 +277,7 @@ class TemplateTests(unittest.TestCase):
             "GitHubLeadAppId", "LeadRoleNames", "LeadRoleMapJson",
             "TrustedAccountId", "KillSwitchParameterName", "QuotaTableName",
             "MaxApprovalsPerHour", "DefaultMergeMethod", "AuditPrefix",
-            "EnforceAppendOnlyAudit", "LambdaLogRetentionDays",
+            "EnforceAppendOnlyAudit", "FunctionName", "LambdaLogRetentionDays",
             "ReservedConcurrency",
         }
         self.assertEqual(expected - self.parameters, set())
@@ -202,20 +293,51 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("FunctionUrlAuthType: AWS_IAM", self.text)
         self.assertNotIn("AuthType: NONE", self.text)
         self.assertNotIn("FunctionUrlAuthType: NONE", self.text)
-        # Once for the URL permission, once per generated Lead role.
+        # Once in the Lead role policy, once in each generated URL permission.
         self.assertGreaterEqual(self.text.count("Action: lambda:InvokeFunctionUrl"), 2)
-        permission = self.text.split("LeadBrokerFunctionUrlPermission:", 1)[1]
-        self.assertIn("Action: lambda:InvokeFunctionUrl", permission)
-        self.assertIn("FunctionUrlAuthType: AWS_IAM", permission)
-        # No source restriction, which would deny every caller instead of the
-        # ones the broker's own allow-list rejects.
-        self.assertNotIn("SourceAccount", permission)
-        self.assertNotIn("SourceArn", permission)
+
+    def test_no_lambda_permission_names_a_wildcard_principal(self) -> None:
+        permissions = blocks(uncommented(self.text), "AWS::Lambda::Permission")
+        self.assertGreaterEqual(len(permissions), 1, "the Function URL needs a permission")
+        for permission in permissions:
+            self.assertIn("Action: lambda:InvokeFunctionUrl", permission)
+            self.assertIn("FunctionUrlAuthType: AWS_IAM", permission)
+            # A `*` principal would let any account invoke the URL; every one of
+            # these is scoped to one named Lead role ARN instead.
+            self.assertNotIn('Principal: "*"', permission)
+            self.assertRegex(
+                permission,
+                r'Principal: !Sub "arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:role/',
+            )
+
+    def test_the_url_permission_is_generated_per_lead_role(self) -> None:
+        loop = self.text.split("Fn::ForEach::LeadRoles:", 1)[1]
+        self.assertIn("LeadBrokerFunctionUrlPermission${LeadName}:", loop)
+        self.assertIn("Type: AWS::Lambda::Permission", loop)
+        self.assertNotIn('Principal: "*"', loop)
+        # No standalone wildcard permission is left outside the loop.
+        outside = self.text.split("Fn::ForEach::LeadRoles:", 1)[0]
+        self.assertNotIn("AWS::Lambda::Permission", outside)
+
+    def test_every_plain_invoke_is_conditioned_on_the_function_url(self) -> None:
+        statements = action_statements(uncommented(self.text), "lambda:InvokeFunction")
+        self.assertGreaterEqual(len(statements), 1)
+        for statement in statements:
+            # `lambda:InvokedViaFunctionUrl` is written by the service on the
+            # Function URL path and cannot be set by a caller, so a bare
+            # InvokeFunction API call can never reach the broker.
+            self.assertIn("Bool:", statement)
+            self.assertIn('lambda:InvokedViaFunctionUrl: "true"', statement)
 
     def test_the_function_is_node_20_with_local_code(self) -> None:
         self.assertIn("Runtime: nodejs20.x", self.text)
         self.assertIn("Handler: index.handler", self.text)
-        self.assertIn("Code: github_lead_broker/", self.text)
+        match = re.search(r"^\s*Code:\s*(\S+)\s*$", self.text, re.MULTILINE)
+        self.assertIsNotNone(match)
+        # `aws cloudformation package` resolves the path relative to this
+        # template, so it must name this directory itself: `github_lead_broker/`
+        # would look for a nested copy that does not exist.
+        self.assertEqual((PACKAGE / match.group(1)).resolve(), PACKAGE.resolve())
         # No inline code and no named bucket: `aws cloudformation package` fills it.
         self.assertNotIn("ZipFile", self.text)
         self.assertNotIn("S3Bucket", self.text)
@@ -229,15 +351,15 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("Type: CommaDelimitedList", self.text)
 
     def test_a_lead_role_may_only_invoke_this_function_url(self) -> None:
-        policy = self.text.split("Fn::ForEach::LeadRoles:", 1)[1].split("\nOutputs:", 1)[0]
-        self.assertIn("Action: lambda:InvokeFunctionUrl", policy)
-        self.assertIn("lambda:FunctionUrlAuthType: AWS_IAM", policy)
-        self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", policy)
-        # A Lead host holds this role and nothing else: no secret, no bucket,
-        # no second function.
-        for wider in ("secretsmanager:", "s3:", "ssm:", "iam:", "kms:",
-                      "lambda:*", "Resource: \"*\""):
-            self.assertNotIn(wider, policy, wider)
+        role = self.text.split("Fn::ForEach::LeadRoles:", 1)[1]
+        role = role.split("LeadInstanceProfile${LeadName}:", 1)[0]
+        actions = sorted(re.findall(r"^\s+(?:- )?Action:\s*(\S+)\s*$", role, re.MULTILINE))
+        # The EC2 trust policy, and nothing but the two invoke actions.
+        self.assertEqual(actions, ["lambda:InvokeFunction", "lambda:InvokeFunctionUrl",
+                                   "sts:AssumeRole"])
+        self.assertIn("lambda:FunctionUrlAuthType: AWS_IAM", role)
+        self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", role)
+        self.assertIn('lambda:InvokedViaFunctionUrl: "true"', role)
 
     def test_the_broker_policy_can_append_to_the_audit_log_but_not_delete(self) -> None:
         role = self.text.split("BrokerExecutionRole:", 1)[1].split("LeadBrokerFunctionUrl:", 1)[0]
@@ -290,6 +412,54 @@ class TemplateTests(unittest.TestCase):
         # A literal ARN with a real account would name the deploying account.
         self.assertNotIn("arn:aws:iam::", self.text)
         self.assertNotIn("arn:aws:lambda:", self.text)
+
+    def test_the_log_group_name_does_not_reference_the_function(self) -> None:
+        """A log group that read the function would close a CFN dependency circle."""
+        groups = blocks(uncommented(self.text), "AWS::Logs::LogGroup")
+        self.assertEqual(len(groups), 1)
+        self.assertIn('LogGroupName: !Sub "/aws/lambda/${FunctionName}"', groups[0])
+        self.assertNotIn("LeadBrokerFunction", groups[0])
+
+    def test_the_resource_graph_has_no_cycle(self) -> None:
+        resources = top_level_resources(uncommented(self.text))
+        self.assertIn("LeadBrokerFunction", resources)
+        self.assertGreaterEqual(len(resources), 8)
+        edges = {
+            name: {ref for ref in referenced_names(block) if ref in resources and ref != name}
+            for name, block in resources.items()
+        }
+        # Depth-first search for a back edge. CloudFormation rejects a template
+        # whose resources reference each other in a circle, so the graph the
+        # deployment describes must be acyclic.
+        WHITE, GREY, BLACK = 0, 1, 2
+        colour = dict.fromkeys(resources, WHITE)
+        cycle = None
+        for root in resources:
+            if colour[root] != WHITE:
+                continue
+            colour[root] = GREY
+            stack = [(root, iter(sorted(edges[root])))]
+            path = [root]
+            while stack and cycle is None:
+                node, children = stack[-1]
+                advanced = False
+                for child in children:
+                    if colour[child] == GREY:
+                        cycle = " -> ".join(path[path.index(child):] + [child])
+                        break
+                    if colour[child] == WHITE:
+                        colour[child] = GREY
+                        path.append(child)
+                        stack.append((child, iter(sorted(edges[child]))))
+                        advanced = True
+                        break
+                if not advanced and cycle is None:
+                    colour[node] = BLACK
+                    stack.pop()
+                    path.pop()
+            if cycle is not None:
+                break
+        self.assertIsNone(cycle, f"CloudFormation dependency cycle: {cycle}")
 
 
 class OverlayTests(unittest.TestCase):
@@ -376,6 +546,35 @@ class OverlayTests(unittest.TestCase):
             with self.subTest(url=url):
                 result = self.overlay("--dry-run", "pr", "merge", "1", url=url)
                 self.assertEqual(result.returncode, 2, result.stdout)
+
+    def test_the_broker_url_must_be_a_lambda_function_url(self) -> None:
+        # A URL that is not a Lambda Function URL must never be signed: the
+        # request would carry this host's own credentials.
+        for url in ("https://evil.example.com/",
+                    "https://abc.lambda-url.eu-west-1.on.aws.evil.example.com/",
+                    "https://abc.lambda-url.eu-west-1.amazonaws.com/",
+                    "https://abc.lambda-url.eu-west-1.on.aws /"):
+            with self.subTest(url=url):
+                result = self.overlay("--dry-run", "pr", "merge", "1", url=url)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("lambda-url", result.stderr)
+
+    def test_a_lambda_function_url_is_accepted_with_or_without_a_slash(self) -> None:
+        for url in ("https://abc.lambda-url.eu-west-1.on.aws/",
+                    "https://abc.lambda-url.eu-west-1.on.aws"):
+            with self.subTest(url=url):
+                result = self.overlay("--dry-run", "pr", "merge", "1", url=url)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_python_runs_isolated_and_never_follows_a_redirect(self) -> None:
+        text = OVERLAY.read_text(encoding="utf-8")
+        # `-I` keeps the working directory off `sys.path`, so a file dropped
+        # beside the checkout cannot be imported in place of a stdlib module.
+        self.assertIn("python3 -I -", text)
+        self.assertIn("urllib.request.HTTPRedirectHandler", text)
+        self.assertIn("redirect_request", text)
+        self.assertIn("OPENER = urllib.request.build_opener(", text)
+        self.assertNotIn("urllib.request.urlopen(", text)
 
     def test_an_unknown_option_is_refused(self) -> None:
         result = self.overlay("--dry-run", "--admin", "pr", "merge", "1")

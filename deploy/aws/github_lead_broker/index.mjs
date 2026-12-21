@@ -26,8 +26,11 @@
  * - an `assumed-role/<Role>/<session>` ARN is normalised to its IAM role and
  *   looked up in `LEAD_ROLE_MAP_JSON`, so an instance profile can only ever
  *   act as the one role that maps to its own repositories and base branches;
- * - the deployment additionally scopes the URL's resource policy to those same
- *   role ARNs, and grants `lambda:InvokeFunction` to nobody at all.
+ * - the deployment grants the URL invoke action only to those same role ARNs
+ *   (never a wildcard principal), and conditions every `lambda:InvokeFunction`
+ *   grant on `lambda:InvokedViaFunctionUrl: "true"`, so the SigV4-verified
+ *   Function URL -- and the caller ARN AWS writes from it -- is the only
+ *   reachable path and a bare `InvokeFunction` API call can never reach here.
  *
  * ## Fail-closed order of decisions
  *
@@ -49,6 +52,37 @@
  * Every branch is closed on error: an unreachable Secrets Manager, SSM,
  * DynamoDB or S3 denies the call instead of allowing it.
  *
+ * ## What GitHub still enforces
+ *
+ * The broker is not the merge gate and does not try to be one. Two properties
+ * neither it nor any caller can fully guarantee by pinning are delegated to
+ * the repository's Rulesets:
+ *
+ * - **base-branch retargeting**: the broker refuses a pull request whose live
+ *   `base.ref` is outside the role's allow-list, and the Ruleset is what stops
+ *   a branch from being retargeted into a protected base at all;
+ * - **post-approval pushes**: the review is pinned with `commit_id` and
+ *   auto-merge with `expectedHeadOid`, and the Ruleset's
+ *   `dismiss_stale_reviews: true` and `require_last_push_approval: true`
+ *   (together with `CODEOWNERS`) are what invalidate an approval once a new
+ *   commit lands. Neither half is a substitute for the other.
+ *
+ * `close_pr` and `ready_pr` are **preflight**-SHA-checked, not atomic: the
+ * head commit is compared once, immediately before the call, and the mutation
+ * itself carries no commit pin because GitHub offers none on those endpoints.
+ * That is acceptable because neither can merge -- `close_pr` only closes and
+ * `ready_pr` only lifts the draft flag. The one merge-capable act,
+ * `approve_and_automerge`, is pinned at GitHub itself three times over.
+ *
+ * ## Partial success is recorded, never hidden
+ *
+ * `approve_and_automerge` makes two GitHub calls. If the review is submitted
+ * and auto-merge then fails, the review is already on the record at GitHub, so
+ * the completion object is written with
+ * `outcome: "partial_approved_automerge_failed"`, `mutation_applied: true` and
+ * the captured `review_id`, and the response reports that `review_id` with
+ * `approved: true, auto_merge: false` rather than pretending nothing happened.
+ *
  * ## Quota, not counting
  *
  * The cap is enforced by a conditional `UpdateItem` (`ADD count :1` with
@@ -60,10 +94,13 @@
  *
  * ## No token ever leaves
  *
- * The installation token is minted per call, scoped to the single repository
- * with `contents: write` and `pull_requests: write`, used server-side and
- * discarded. Responses are a whitelist of fields and every string is scrubbed
- * for token-shaped content, so a leak would require defeating both.
+ * The installation token is minted per call, scoped to the single repository,
+ * used server-side and discarded. The scope is the smallest one the operation
+ * needs: `pull_requests: write` alone for `close_pr` and `ready_pr`, and
+ * `contents: write, pull_requests: write` only for `approve_and_automerge`,
+ * which needs `contents` to complete the merge. Responses are a whitelist of
+ * fields and every string is scrubbed for token-shaped content, so a leak
+ * would require defeating both.
  *
  * ## Offline proof
  *
@@ -89,6 +126,13 @@ const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** DynamoDB attribute names, so no reserved word has to be spelled out. */
 const QUOTA_COUNT = "#count";
 const QUOTA_EXPIRY = "#expires";
+
+/**
+ * The DynamoDB TTL attribute every counter row stamps. It MUST equal the quota
+ * table's `TimeToLiveSpecification.AttributeName` in `template.yaml`, or the
+ * rows would never expire; the Node suite asserts the two spellings agree.
+ */
+export const QUOTA_TTL_ATTRIBUTE = "ttl";
 
 /**
  * Content that must never appear in a response: GitHub App/installation/user
@@ -512,22 +556,25 @@ class GitHub {
   }
 
   /**
-   * Mint an installation token limited to one repository and the two write
-   * scopes the broker needs.
+   * Mint an installation token limited to one repository and to exactly the
+   * write scopes the caller's operation needs.
    *
-   * @param {{jwt: string, repository: string}} params
+   * GitHub's endpoint is `/app/installations/<id>/access_tokens` (plural); the
+   * singular spelling is a 404, and the Node suite fails closed on it.
+   *
+   * @param {{jwt: string, repository: string, permissions: Record<string, string>}} params
    */
-  async installationToken({ jwt, repository }) {
+  async installationToken({ jwt, repository, permissions }) {
     const installation = await this.rest("GET", `/repos/${repository}/installation`, { token: jwt });
     if (!installation || installation.id === undefined) {
       throw new Refusal(502, "github_error", "GitHub did not return an installation for this repository");
     }
     const name = repository.split("/")[1];
-    const granted = await this.rest("POST", `/app/installations/${installation.id}/access_token`, {
+    const granted = await this.rest("POST", `/app/installations/${installation.id}/access_tokens`, {
       token: jwt,
       body: {
         repositories: [name],
-        permissions: { contents: "write", pull_requests: "write" },
+        permissions,
       },
     });
     if (!granted || typeof granted.token !== "string" || granted.token === "") {
@@ -570,11 +617,17 @@ class GitHub {
   }
 
   /**
+   * Read one pull request (base ref, head commit, author, draft flag, node id).
+   *
+   * The installation token is sent on this read as well: the repository may be
+   * private, and an unauthenticated GET would report 404 instead of the fields
+   * the eligibility checks below depend on.
+   *
    * @param {string} repository
    * @param {number} pullNumber
    */
   pull(repository, pullNumber) {
-    return this.rest("GET", `/repos/${repository}/pulls/${pullNumber}`);
+    return this.rest("GET", `/repos/${repository}/pulls/${pullNumber}`, { token: this.token });
   }
 
   /**
@@ -773,7 +826,7 @@ export function createHandler(deps) {
           Key: { pk: { S: key } },
           UpdateExpression: `SET ${QUOTA_EXPIRY} = :ttl ADD ${QUOTA_COUNT} :one`,
           ConditionExpression: `attribute_not_exists(${QUOTA_COUNT}) OR ${QUOTA_COUNT} < :max`,
-          ExpressionAttributeNames: { [QUOTA_COUNT]: "count", [QUOTA_EXPIRY]: "expires_at" },
+          ExpressionAttributeNames: { [QUOTA_COUNT]: "count", [QUOTA_EXPIRY]: QUOTA_TTL_ATTRIBUTE },
           ExpressionAttributeValues: {
             ":one": { N: "1" },
             ":max": { N: String(config.maxApprovalsPerHour) },
@@ -835,8 +888,14 @@ export function createHandler(deps) {
     let headSha = null;
     let author = null;
 
-    /** The completion record, written after the decision on every audited path. */
-    async function writeCompletion(outcome, error, mutationApplied) {
+    /**
+     * The completion record, written after the decision on every audited path.
+     *
+     * `extra` carries outcome-specific fields (today: `review_id`), so a
+     * partial success can be recorded precisely instead of being flattened
+     * into a bare "denied".
+     */
+    async function writeCompletion(outcome, error, mutationApplied, extra = {}) {
       if (!prefix) return true;
       const key = `${prefix}${stamp}-${requestId}.result.json`;
       try {
@@ -859,7 +918,9 @@ export function createHandler(deps) {
           outcome,
           error: error ?? null,
           mutation_applied: mutationApplied === true,
+          review_id: null,
           elapsed_ms: now() - started,
+          ...extra,
         });
         return true;
       } catch (writeError) {
@@ -949,11 +1010,19 @@ export function createHandler(deps) {
         );
       }
 
-      // 8. Review eligibility.
+      // 8. Review eligibility. The read itself is authenticated, so a private
+      //    repository is described rather than reported as missing.
       const app = await loadApp();
       const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
       const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
-      await github.installationToken({ jwt, repository: request.repo });
+      // The token carries only the scopes this operation can use: closing and
+      // readying need nothing but `pull_requests: write`, and only the
+      // merge-capable verb is granted `contents: write` as well.
+      const permissions =
+        request.operation === "approve_and_automerge"
+          ? { contents: "write", pull_requests: "write" }
+          : { pull_requests: "write" };
+      await github.installationToken({ jwt, repository: request.repo, permissions });
 
       const pull = await github.pull(request.repo, request.pullNumber);
       const liveSha = pull?.head?.sha;
@@ -966,6 +1035,10 @@ export function createHandler(deps) {
       if (typeof author !== "string" || author === "") {
         throw new Refusal(502, "github_error", "GitHub did not return a pull request author");
       }
+      // The live base branch is read from GitHub, never from the caller, and
+      // must be one this role may merge into. A retarget into a protected base
+      // is additionally impossible because the repository's Ruleset pins the
+      // base branch; this check refuses it early and on the record.
       if (!lead.base_branches.includes(baseRef)) {
         throw new Refusal(
           403,
@@ -973,6 +1046,11 @@ export function createHandler(deps) {
           "the pull request targets a base branch this lead role cannot merge",
         );
       }
+      // Preflight pin. approve_and_automerge then has GitHub enforce the same
+      // pin again (review `commit_id`, auto-merge `expectedHeadOid`), and the
+      // Ruleset's `dismiss_stale_reviews` / `require_last_push_approval`
+      // invalidate the approval if a commit lands after it. close_pr and
+      // ready_pr stop here, which is sound: neither can merge.
       if (liveSha !== request.expectedHeadSha) {
         throw new Refusal(409, "head_sha_mismatch", "the pull request head moved; re-read the commit id and retry", {
           live_head_sha: liveSha,
@@ -1004,8 +1082,11 @@ export function createHandler(deps) {
         throw new Refusal(502, "github_error", "GitHub did not return a pull request node id");
       }
 
-      // 9. Act, pinning the commit again wherever GitHub accepts a pin.
+      // 9. Act. approve_and_automerge is the only merge-capable verb and the
+      //    only one that pins the commit again at GitHub; close_pr and ready_pr
+      //    are preflight-checked above and carry no commit precondition.
       const note = request.reason === "" ? "" : `\n\n${request.reason}`;
+      const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
       let outcome = {};
       let applied = true;
 
@@ -1016,17 +1097,66 @@ export function createHandler(deps) {
           commitId: request.expectedHeadSha,
           body: `Approved by the Lead GitHub broker for ${lead.slug}.${note}`.trim(),
         });
-        const queued = await github.enableAutoMerge({
-          nodeId,
-          headSha: request.expectedHeadSha,
-          mergeMethod: lead.merge_method ?? config.mergeMethod,
-        });
-        const autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest;
-        if (!autoMerge) {
-          throw new Refusal(502, "github_error", "GitHub did not enable auto-merge");
+        const reviewId = review?.id ?? null;
+
+        // From here the review exists at GitHub. If auto-merge then fails the
+        // approval stands, so both the completion object and the response must
+        // say so rather than reporting that nothing was mutated.
+        let autoMerge = null;
+        let autoMergeFailure = null;
+        try {
+          const queued = await github.enableAutoMerge({
+            nodeId,
+            headSha: request.expectedHeadSha,
+            mergeMethod: lead.merge_method ?? config.mergeMethod,
+          });
+          autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest ?? null;
+          if (!autoMerge) autoMergeFailure = "GitHub did not enable auto-merge";
+        } catch (error) {
+          autoMergeFailure = redact(error?.message ?? error);
         }
+
+        if (autoMergeFailure) {
+          const recorded = await writeCompletion(
+            "partial_approved_automerge_failed",
+            "automerge_failed",
+            true,
+            { review_id: reviewId },
+          );
+          log({
+            event: "partial_approved_automerge_failed",
+            operation: request.operation,
+            repo: request.repo,
+            pull_number: request.pullNumber,
+            review_id: reviewId,
+            error: autoMergeFailure,
+            elapsed_ms: now() - started,
+          });
+          return respond(502, {
+            ok: false,
+            error: "automerge_failed",
+            message: `the review was submitted but auto-merge could not be enabled: ${autoMergeFailure}`,
+            operation: request.operation,
+            repo: request.repo,
+            pull_number: request.pullNumber,
+            base_branch: baseRef,
+            head_sha: request.expectedHeadSha,
+            author,
+            approved: true,
+            auto_merge: false,
+            review_id: reviewId,
+            lead: { role_arn: roleArn, slug: lead.slug },
+            quota,
+            audit: {
+              intent_key: intentKey,
+              result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+              result_written: recorded,
+            },
+          });
+        }
+
         outcome = {
-          review_id: review?.id ?? null,
+          review_id: reviewId,
           review_state: review?.state ?? null,
           auto_merge: true,
           merge_method: autoMerge.mergeMethod ?? lead.merge_method ?? config.mergeMethod,
@@ -1068,11 +1198,7 @@ export function createHandler(deps) {
         author,
         lead: { role_arn: roleArn, slug: lead.slug },
         github: outcome,
-        quota: {
-          key: quotaKey,
-          used: quotaUsed,
-          cap: config.maxApprovalsPerHour,
-        },
+        quota,
         audit: {
           intent_key: intentKey,
           result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,

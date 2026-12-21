@@ -21,6 +21,11 @@
 # `git ls-remote <remote> refs/pull/<n>/head` -- the last two need no write
 # access and the ls-remote form needs no credential at all.
 #
+# The URL is validated against the Lambda Function URL shape before anything is
+# signed, Python runs in isolated mode (`-I`, so nothing in the working
+# directory can be imported), and no HTTP redirect is ever followed -- a
+# redirect would hand this host's SigV4 Authorization header to another host.
+#
 # Configuration (from the environment or the flags):
 #   OTTO_LEAD_BROKER_URL  the broker Function URL          (or --url)
 #   OTTO_LEAD_REPO        owner/name                       (or --repo)
@@ -104,10 +109,13 @@ esac
 [ "$number" -ge 1 ] || die_usage "pull number must be positive"
 
 [ -n "$url" ] || die_usage "no broker URL: set OTTO_LEAD_BROKER_URL or pass --url"
-case "$url" in
-    https://*) ;;
-    *) die_usage "broker URL must be https" ;;
-esac
+# Only a Lambda Function URL is ever a broker. Pinning the shape keeps a
+# mistyped or hostile OTTO_LEAD_BROKER_URL from being signed and sent
+# somewhere else with the host's own credentials attached.
+broker_url_pattern='^https://[a-z0-9-]+\.lambda-url\.[a-z0-9-]+\.on\.aws(/|$)'
+if [[ ! "$url" =~ $broker_url_pattern ]]; then
+    die_usage "broker URL must look like https://<id>.lambda-url.<region>.on.aws[/], got '${url}'"
+fi
 
 if [ -z "$repo" ]; then
     origin="$(git config --get remote.origin.url 2>/dev/null || true)"
@@ -158,7 +166,7 @@ OTTO_SHA="$sha" \
 OTTO_REASON="$reason" \
 OTTO_URL="$url" \
 OTTO_DRY_RUN="$dry_run" \
-python3 - <<'PY'
+python3 -I - <<'PY'
 """Sign one broker request with SigV4 and print the broker's answer.
 
 Standard library only: the AWS CLI's `s3`/`lambda` commands cannot be pointed
@@ -177,6 +185,20 @@ import urllib.request
 from datetime import datetime, timezone
 
 
+class RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would send the SigV4 Authorization header to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.URLError(
+            f"the broker answered with a redirect to {newurl}; refusing to follow it"
+        )
+
+
+# Every request this script makes goes through one opener that never follows a
+# redirect, so credentials can only ever reach the URL that was validated.
+OPENER = urllib.request.build_opener(RefuseRedirect)
+
+
 def env(name, default=""):
     return os.environ.get(name, default)
 
@@ -190,7 +212,7 @@ def imds(path, token=None):
     request = urllib.request.Request(f"http://169.254.169.254{path}")
     if token:
         request.add_header("X-aws-ec2-metadata-token", token)
-    with urllib.request.urlopen(request, timeout=2) as response:
+    with OPENER.open(request, timeout=2) as response:
         return response.read().decode("utf-8")
 
 
@@ -201,7 +223,7 @@ def instance_role_credentials():
     )
     token_request.add_header("X-aws-ec2-metadata-token-ttl-seconds", "300")
     try:
-        with urllib.request.urlopen(token_request, timeout=2) as response:
+        with OPENER.open(token_request, timeout=2) as response:
             token = response.read().decode("utf-8")
     except Exception as error:  # noqa: BLE001 - any failure means "no credentials here"
         fail(f"no credentials: set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY or run on a host with an instance profile ({error})")
@@ -311,7 +333,7 @@ def main():
         request.add_header(name, headers[name])
 
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with OPENER.open(request, timeout=30) as response:
             body = response.read().decode("utf-8")
             status = response.status
     except urllib.error.HTTPError as error:
