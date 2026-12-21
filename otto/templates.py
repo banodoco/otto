@@ -82,6 +82,7 @@ class DocumentRequirement:
 class TemplateManifest:
     name: str
     workstream: Path
+    reference: str
     anchor: str | None
     documents: tuple[DocumentRequirement, ...]
     location: SourceLocation
@@ -277,23 +278,22 @@ class _TemplateBindings:
         return {doc.canonical_id: doc for doc in self._documents}
 
     def effective_workstream(self, path: Path) -> Path:
-        """Redirect an authored reference through a permitted replacement.
+        """Resolve an authored owner-relative reference to its effective document.
 
-        Reverse navigation (`otto.workstreams.guidance_uses`) resolves a replaced
-        document to its replacement; the manifest must name the same procedure or
-        the two readers disagree about authority (TM R1.6). A context that cannot
-        resolve the guidance inventory has no reverse navigation to disagree with,
-        so the authored reference stands.
+        The manifest must name the same procedure reverse navigation
+        (`otto.workstreams.guidance_uses`) resolves, or the two readers disagree
+        about authority (TM R1.6). Both call `effective_document` -- the one
+        replacement resolver -- so an authored reference and its replacement
+        resolve identically across selection, validation and reverse navigation.
+        A context that cannot build the inventory (creation and template
+        discovery run before guidance is installed) raises here instead of
+        silently keeping a stale authored file.
         """
-        try:
-            documents = self._documents
-        except (OSError, ValueError):
-            return path
-        document = next((doc for doc in documents if doc.path == path), None)
+        from .skills.documents import effective_document
+        document = next((doc for doc in self._documents if doc.path == path), None)
         if document is None:
             return path
-        selected = self.guidance.get(document.replaced_by or document.canonical_id)
-        return selected.path if selected is not None else path
+        return effective_document(document, self.guidance).path
 
 
 def _dependencies(data, key, source, name, bindings):
@@ -327,6 +327,7 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
 
 def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
                    bindings: _TemplateBindings | None) -> TemplateManifest:
+    from .skills.documents import effective_document
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -384,7 +385,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         doc = guidance.get(address)
         if doc is None or doc.kind != "workstream":
             _error(where, f"template {name}: unknown workstream {address!r}")
-        workstream = guidance[doc.replaced_by or address].path
+        workstream = effective_document(doc, guidance).path
     else:
         workstream = _relative(owner_root, address, where,
                                f"template {name}: workstream must resolve inside {owner_label}")
@@ -455,7 +456,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
                        else f"is missing heading '## {heading}'")
             _error(where, f"template {name}: document source {example} {message}")
         documents.append(DocumentRequirement(normalized, example_path, tuple(required), field))
-    return TemplateManifest(name, workstream, anchor if separator else None,
+    return TemplateManifest(name, workstream, reference, anchor if separator else None,
                             tuple(documents), source.location(("name",)), path, owner_root,
                             kind, commands, checks)
 

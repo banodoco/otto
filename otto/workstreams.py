@@ -384,6 +384,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
     from .config import read_declaration
     from .ids import SourceLocation
     from .skills.builder import _real_anchors
+    from .skills.documents import effective_document
 
     root = root.resolve()
     data = _workspace_data(root)
@@ -410,7 +411,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
                 if path.suffix == ".md" and any(path.is_relative_to(folder) for folder in sources):
                     raise ValueError(f"{source}: missing guidance source {ref!r}")
                 return
-        selected = by_id[doc.replaced_by or doc.canonical_id]
+        selected = effective_document(doc, by_id)
         if sep and anchor not in _real_anchors(selected.body):
             raise ValueError(f"{source}: missing heading {anchor!r} in {selected.canonical_id}")
         if selected.kind != "workstream":
