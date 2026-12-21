@@ -9,7 +9,7 @@
 
 **Status:** active
 
-**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
+**State:** running — started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
 
 **Owner:** POM
 
@@ -106,7 +106,7 @@ due_minutes = [52]
 scope = "Dispatch-mechanism release lead (board #174)"
 resource_policy = "Local session; wakes owned by the relay; opens no chats"
 board = "banodoco/otto#174"
-trusted = ["peteromallet"]
+trusted = ["peteromallet", "astrid-worker-c954b8f9"]
 wake = true
 wake_owner = "relay"
 ```

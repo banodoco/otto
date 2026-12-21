@@ -465,7 +465,7 @@ UNKNOWN = "UNKNOWN"
 #: The states in which a recipient is live and may be woken.
 LIVE_STATES = frozenset({"running", "active"})
 #: Types that already wake their recipient by design, so `--interrupt` is a no-op.
-INTERRUPT_TYPES = frozenset({"REQUEST", "BLOCKED"})
+INTERRUPT_TYPES = frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"})
 #: The default promotion window and cap: at most this many `--interrupt` promotions
 #: per recipient per window, so a promoted post can never become an off-cron loop.
 INTERRUPT_WINDOW_SECONDS = 3600.0

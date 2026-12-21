@@ -19,7 +19,7 @@ from otto import boards
 from otto.boards import (
     ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
     FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-    INFORMATIONAL, INTERRUPT_CAP, UNKNOWN, BoardFormatError, BoardMessage,
+    INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage,
     BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult,
     RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
     format_message, initial_delivery_state, interrupt_gate, issue_types,
@@ -2278,6 +2278,19 @@ class RecipientLiveness(unittest.TestCase):
         self.assertIn("rate cap", refusal)
         self.assertIsNone(interrupt_gate("STATUS", interrupt=True, reason="paged",
                                          recent=INTERRUPT_CAP - 1))
+
+    def test_native_interrupt_types_need_no_promotion(self):
+        """DECISION/TOOL-FAULT/REQUEST/BLOCKED/NACK already wake: `--interrupt` is a no-op."""
+        self.assertEqual(INTERRUPT_TYPES,
+                         frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"}))
+        for message_type in ("DECISION", "TOOL-FAULT"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        for message_type in ("REQUEST", "BLOCKED", "NACK"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        # A genuinely non-interrupt type still needs a reason to be promoted.
+        self.assertIsNotNone(interrupt_gate("STATUS", interrupt=True, reason=None))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
+**State:** running — active, launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
@@ -70,7 +70,7 @@ due_minutes = [17, 47]
 scope = "Boards-and-hosts lane (board #176)"
 resource_policy = "No browser relay; runs and invokes native route-S reviews on EC2 via AWS Bedrock (dev/model-routing.yaml); opens no chats"
 board = "banodoco/otto#176"
-trusted = ["peteromallet"]
+trusted = ["peteromallet", "astrid-worker-c954b8f9"]
 wake = true
 wake_owner = "relay"
 ```

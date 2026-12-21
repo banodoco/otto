@@ -366,6 +366,26 @@ class WakeOwner(unittest.TestCase):
         self.assertEqual(len(slots(brief(block))["slots"]), 1)
 
 
+class RealLaneBriefs(unittest.TestCase):
+    """The lane briefs under dev/ derive their live routes once the State token runs."""
+
+    def test_the_lane_briefs_derive_a_relay_wake_owner_route(self):
+        root = Path(__file__).resolve().parents[1]
+        table = derive_routes_from_paths(
+            [root / "dev/releases/dispatch-mechanism.md",
+             root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"],
+            default_check_in="3h")
+        by_role = {route["role"]: route for route in table["routes"]}
+        self.assertEqual(set(by_role), {"otto-lead", "boards-hosts-orchestrator"})
+        self.assertEqual(by_role["otto-lead"]["board"], "banodoco/otto#174")
+        self.assertEqual(by_role["boards-hosts-orchestrator"]["board"],
+                         "banodoco/otto#176")
+        for role, route in by_role.items():
+            with self.subTest(role=role):
+                self.assertEqual(route["wake_owner"], "relay")
+                self.assertIn("astrid-worker-c954b8f9", route["trusted"])
+
+
 class FeedsPlanSchedule(unittest.TestCase):
     def test_the_derived_table_feeds_plan_schedule_unchanged(self):
         table = slots(brief(GOOD))
