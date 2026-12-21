@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 import os
+from collections.abc import Mapping
 
 from otto.markdown import frontmatter, headings, section, markdown_heading_anchors
 from . import SkillConfig
@@ -426,6 +427,21 @@ def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocumen
                          + (f": {choices}" if choices else ""))
     return matches[0]
 
+
+def effective_document(document: AgentDocument,
+                       by_id: Mapping[str, AgentDocument]) -> AgentDocument:
+    """Return the document that stands for ``document`` after permitted replacements.
+
+    A replaced original resolves to its replacement; an effective document
+    resolves to itself. This is the one resolver the manifest reader
+    (``otto.templates``), selection, validation and reverse navigation
+    (``otto.workstreams``) share, so they cannot disagree about which procedure
+    an authored reference names (TM R1.6). ``by_id`` must be the inventory built
+    with ``include_replaced=True``; a ``replaced_by`` target is present by
+    construction, so a miss is a broken inventory and raises rather than
+    silently falling back.
+    """
+    return by_id[document.replaced_by or document.canonical_id]
 
 
 def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str, *,

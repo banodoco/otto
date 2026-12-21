@@ -357,7 +357,13 @@ class ManifestTests(TemplateFixture):
     def test_research_manifest_specimen_requires_no_new_feature(self):
         specimen = Path(__file__).parent / "fixtures/marketing/templates/research/template.toml"
         self.write("templates/research/template.toml", specimen.read_text(encoding="utf-8"))
-        self.write("agent/shared/workstreams/research.md", WORKSTREAM)
+        self.write("agent/shared/workstreams/research.md",
+                   "---\ndescription: The local research procedure.\n---\n"
+                   "# Research\n\n## When to use\nWhen a research record is opened.\n\n"
+                   "## Outcome\nOne synthesised answer that cites its sources.\n\n"
+                   "## Inputs\nThe open question and the gathered sources.\n\n"
+                   "## Procedure\nGather the sources, weigh them, then record the findings.\n\n"
+                   "## Completion\nThe findings cite every source that was used.\n")
         findings = "# Findings\n## Question\n## Sources\n## Findings\n## Next decision\n"
         self.write("templates/research/findings.md", findings)
         self.pack(template="research")

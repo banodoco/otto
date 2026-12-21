@@ -230,6 +230,7 @@ A proposed film.
             templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
             workspace=load_workspace(self.root))
         self.assertEqual(manifest.workstream, local)
+        self.assertEqual(manifest.reference, "guidance/workstreams/plan.md#procedure")
         self.assertEqual(self.show("draft")["extends_id"], target)
         self.assertIn("Superseded", self.show(source)["body"])
         original = templates.PACKAGE_ROOT / "guidance/workstreams/plan.md"
@@ -331,3 +332,45 @@ sha256 = "{pin.sha256}"
         page = self.show("otto:workstreams/release-lane-delivery")
         self.assertIn(f"Template [{manifest.name}]", page["body"])
         self.assertIn("otto:workstreams/release-lane-delivery#procedure", page["body"])
+
+    def test_standard_and_loop_references_agree_with_reverse_navigation(self):
+        # TM R1.6: both shipped owner-relative references -- standard's `plan`
+        # and loop's `iterate` -- must resolve, through a permitted replacement,
+        # to the same effective procedure the manifest reader names and reverse
+        # navigation indexes, with the authored reference kept for inspection.
+        self.put("otto.toml", CONFIG + (
+            '[guidance.replacements]\n'
+            '"otto:workstreams/plan" = "workspace:studio:shared/workstreams/brief"\n'
+            '"otto:workstreams/iterate" = "workspace:studio:shared/workstreams/cycle"\n'))
+        brief = self.put("handbook/shared/workstreams/brief.md", stream("Prepare the brief", "skill: true\n"))
+        cycle = self.put("handbook/shared/workstreams/cycle.md", stream("Live loops", "skill: true\n"))
+        workspace = load_workspace(self.root)
+        for name, effective, authored, rule in (
+            ("standard", brief, "guidance/workstreams/plan.md#procedure",
+             "workspace:studio:shared/workstreams/brief#procedure"),
+            ("loop", cycle, "guidance/workstreams/iterate.md#live-loops",
+             "workspace:studio:shared/workstreams/cycle#live-loops"),
+        ):
+            with self.subTest(template=name):
+                manifest = templates.load_manifest(
+                    templates.PACKAGE_ROOT / f"templates/{name}/template.toml",
+                    templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+                    workspace=workspace)
+                self.assertEqual(manifest.workstream, effective)
+                self.assertEqual(manifest.reference, authored)
+                page = self.show(rule.partition("#")[0])
+                self.assertIn(f"Template [{name}]", page["body"])
+                self.assertIn(rule, page["body"])
+
+    def test_a_broken_inventory_refuses_instead_of_keeping_the_authored_reference(self):
+        # TM R1.6: when a permitted replacement cannot be resolved the manifest
+        # reader must refuse, not silently keep the authored file and so disagree
+        # with reverse navigation, which cannot resolve the inventory either.
+        self.put("otto.toml", CONFIG + (
+            '\n[guidance.replacements]\n'
+            '"otto:workstreams/plan" = "workspace:studio:shared/workstreams/absent"\n'))
+        with self.assertRaisesRegex(ValueError, "invalid guidance replacement"):
+            templates.load_manifest(
+                templates.PACKAGE_ROOT / "templates/standard/template.toml",
+                templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+                workspace=load_workspace(self.root))

@@ -228,6 +228,25 @@ ACTIVITY_VALUES = (ACTIVITY_ACTIVE, ACTIVITY_WAITING, ACTIVITY_IDLE)
 ACTIVITY_MESSAGE_TYPE = "STATUS"
 
 
+# OTTO-WR-4: two optional headers carry the escalation vocabulary. A
+# ``TOOL-FAULT`` names its own dedup key (``sha256(host + error_signature)``)
+# so a repeated machinery fault posts once; a ``DECISION`` may declare the
+# checkable outcome it expects (``expect:``) so the next sweep can verify a
+# 1-tick ``ACK``/``NACK``. Both are routing labels, never proof or authority.
+FAULT_MESSAGE_TYPE = "TOOL-FAULT"
+FAULT_KEY_FIELD = "fault_key"
+EXPECT_MESSAGE_TYPE = "DECISION"
+EXPECT_FIELD = "expect"
+_FAULT_KEY_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def fault_key(host: str, error_signature: str) -> str:
+    """The stable dedup key for one machinery fault: ``sha256(host + error_signature)``."""
+    if not isinstance(host, str) or not isinstance(error_signature, str):
+        raise BoardFormatError("a fault key requires a host and an error signature")
+    return hashlib.sha256((host + error_signature).encode("utf-8")).hexdigest()
+
+
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 _HEADER = (
@@ -240,8 +259,11 @@ _HEADER = (
     ("type", "message_type"),
     ("reply_to", "reply_to"),
     ("activity", "activity"),
+    ("fault_key", FAULT_KEY_FIELD),
+    ("expect", EXPECT_FIELD),
 )
-_OPTIONAL = frozenset({"from_session", "to_session", "activity"})
+_OPTIONAL = frozenset({"from_session", "to_session", "activity",
+                       FAULT_KEY_FIELD, EXPECT_FIELD})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 
 
@@ -261,6 +283,8 @@ class BoardMessage:
     from_session: str | None = None
     to_session: str | None = None
     activity: str | None = None
+    fault_key: str | None = None
+    expect: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -289,6 +313,18 @@ def _validate_header(header, extra_types):
             raise BoardFormatError(
                 f"unknown activity {activity!r}: expected one of "
                 + ", ".join(ACTIVITY_VALUES))
+    fault = header.get(FAULT_KEY_FIELD)
+    if fault is not None:
+        if header["type"] != FAULT_MESSAGE_TYPE:
+            raise BoardFormatError(
+                f"{FAULT_KEY_FIELD} is only valid on a {FAULT_MESSAGE_TYPE} message")
+        if not _FAULT_KEY_HEX.fullmatch(fault):
+            raise BoardFormatError(
+                f"invalid board header field {FAULT_KEY_FIELD!r}: "
+                "expected a sha256 hex digest")
+    if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
+        raise BoardFormatError(
+            f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -388,7 +424,9 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
 
 COMMENTS_CAP = 2500
 _INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK"})
-_DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED"})
+# OTTO-WR-4: a NACK rejects a DECISION and is wake-worthy; an ACK only
+# acknowledges receipt and is not.
+_DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})
 _PAGE_SIZE = 100
 _MAX_SEGMENTS = 100
 
