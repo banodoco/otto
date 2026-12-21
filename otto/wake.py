@@ -1421,8 +1421,13 @@ class WakeRoute:
             raise WakeRefused("a route's generation must be an integer >= 1")
         if not isinstance(self.wake, bool):
             raise WakeRefused("a route's wake must be true or false")
-        if self.wake_owner not in ("relay", "controller"):
-            raise WakeRefused("a route's wake_owner must be 'relay' or 'controller'")
+        if self.wake_owner not in ("relay", "controller", "manual"):
+            raise WakeRefused("a route's wake_owner must be 'relay', 'controller' or 'manual'")
+        if self.wake_owner == "manual" and self.wake:
+            # A manual owner is a human's act; nothing may derive an automatic
+            # wake for it, so the contradiction fails closed rather than waking.
+            raise WakeRefused("a manual wake owner is never an automatic wake; "
+                              "declare wake = false")
         if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
             raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
         trusted = tuple(_route_text(login, "trusted login")
