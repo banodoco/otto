@@ -400,6 +400,14 @@ def read_lifecycle(invocation):
     values: dict[str, object] = {"project": name, "project_ref": f"project:{name}"}
     if all((pack_dir / document).is_file() for document in _DOCUMENTS):
         revision = pack_revision(pack_dir)
+        # The live revision is the evidence record's ``source`` default, and
+        # the current state value ``#current-source`` compares it against. A
+        # pack document cannot embed its own digest, so a workspace that keeps
+        # the revision it attested the pack at exports it through
+        # ``software_policy``; ``software_lifecycle_reader`` then overrides the
+        # record field, leaving this live value in place, so the guard compares
+        # an attested revision against the current pack rather than a value
+        # against itself.
         fields["source"] = revision
         values["source"] = revision
     # Pack-local facts only: what this workspace has authored or is about to
@@ -556,6 +564,52 @@ def _policy_state(workspace, snapshot_reader, invocation):
     return StateRead(dict(mapping), ())
 
 
+def _attested_source(workspace, snapshot_reader, invocation):
+    """The source revision a workspace attests for this pack, or ``None``.
+
+    ``#current-source`` (``project-ready``, ``project-claim``, ``project-move``,
+    ``project-complete``, ``review-start`` and ``task-close``) compares the
+    evidence record's ``source`` field against the live ``pack_revision``. A
+    pack document cannot embed its own digest, so ``read_lifecycle`` supplies
+    the live revision as the record default; a workspace that keeps the
+    revision it attested the pack at exports it through ``software_policy`` as
+    ``source``. That export stays optional here -- it is never required for a
+    command that reads no policy state -- so an absent or unreadable export
+    leaves the live revision in place rather than refusing.
+    """
+    export = _policy_export(workspace)
+    if export is None or snapshot_reader is None:
+        return None
+    try:
+        value = snapshot_reader(invocation)
+        session = _session(value.values["dispatch_ports"], value.values["snapshot"], invocation)
+        mapping = export(invocation, session)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        return None
+    if not isinstance(mapping, Mapping):
+        return None
+    source = mapping.get("source")
+    return source if isinstance(source, str) and source else None
+
+
+def _attest_source(lifecycle, source):
+    """The state with its evidence record's ``source`` field set to ``source``.
+
+    Only the record field changes: the state's own ``source`` value keeps the
+    live ``pack_revision``, so ``#current-source`` compares an attested
+    revision against the current pack instead of a value to itself.
+    """
+    from dataclasses import replace
+
+    from .declarations import RecordHandle, StateRead
+    values = dict(lifecycle.values)
+    handle = values.get("evidence")
+    if isinstance(handle, RecordHandle) and handle.record is not None:
+        record = replace(handle.record, fields={**handle.record.fields, "source": source})
+        values["evidence"] = replace(handle, record=record)
+    return StateRead(values, lifecycle.findings)
+
+
 def software_lifecycle_reader(workspace, snapshot_reader=None):
     """The installed ``software.lifecycle`` reader (SW R1.1).
 
@@ -586,6 +640,9 @@ def software_lifecycle_reader(workspace, snapshot_reader=None):
             if authority is not None:
                 lifecycle = StateRead({**authority.values, **lifecycle.values},
                                       (*authority.findings, *lifecycle.findings))
+        attested = _attested_source(workspace, snapshot_reader, invocation)
+        if attested is not None:
+            lifecycle = _attest_source(lifecycle, attested)
         policy = _policy_state(workspace, snapshot_reader, invocation)
         lifecycle = StateRead({**policy.values, **lifecycle.values},
                               (*lifecycle.findings, *policy.findings))

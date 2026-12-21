@@ -857,6 +857,84 @@ class SoftwarePolicyTests(unittest.TestCase):
         self.assertNotIn("required_review", state.values)
 
 
+class AttestedSourceTests(unittest.TestCase):
+    """SW R1.1 (item d): ``#current-source`` is non-vacuous under the reader.
+
+    A pack cannot embed its own digest, so ``read_lifecycle`` defaults the
+    evidence record's ``source`` to the live ``pack_revision``. A workspace that
+    keeps the revision it attested the pack at exports it through
+    ``software_policy``; the reader then overrides the record field only, so the
+    installed ``#current-source`` guard compares the attested revision (the
+    record field) against the live ``pack_revision`` (the state value) instead
+    of a value against itself.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        self.pack = self.root / "projects/alpha"
+        self.pack.mkdir(parents=True)
+        for name in ("plan.md", "inputs.md", "tasks.md"):
+            (self.pack / name).write_text(f"# alpha {name}\n", encoding="utf-8")
+        from otto.dispatch_capacity import CapacityStore
+        # The policy export is called with a TD ``Session``; only the store
+        # port's type identity is read here, so an uninitialised instance is
+        # enough to satisfy ``command_port``'s isinstance check.
+        self.store = object.__new__(CapacityStore)
+        self.ports = SimpleNamespace(
+            manifest=SimpleNamespace(bindings={
+                "command_inputs": "example.command-inputs",
+                "command_store": "example.command-store"}),
+            rules={"example.command-inputs": lambda _: CommandInputs(
+                       ActorKey("role:example/dispatcher", "s1", 1)),
+                   "example.command-store": lambda _: self.store})
+
+    def reader(self, policy):
+        module = SimpleNamespace() if policy is None else SimpleNamespace(software_policy=policy)
+        workspace = SimpleNamespace(root=self.root, _module=module)
+        snapshot_reader = lambda invocation: StateRead(
+            {"snapshot": SimpleNamespace(actors=()), "dispatch_ports": self.ports})
+        return software_lifecycle_reader(workspace, snapshot_reader)
+
+    def invocation(self, command, **arguments):
+        return Invocation(command, self.root, arguments)
+
+    def current_source_guard(self, state):
+        # The installed ``templates/dispatch/project-ready.toml#current-source``
+        # guard, evaluated over the reader's own state.
+        from otto.builtins import guard
+        return guard("field-in",
+                     {"record": state.values["evidence"], "field": "source",
+                      "values": [state.values["source"]]},
+                     "templates/dispatch/project-ready.toml#current-source")
+
+    def test_no_export_keeps_the_live_default_and_passes(self):
+        state = self.reader(None)(self.invocation("project-ready", project="alpha"))
+        self.assertEqual(state.values["source"],
+                         state.values["evidence"].record.fields["source"])
+        self.assertEqual(self.current_source_guard(state), [])
+
+    def test_an_attested_revision_denies_a_changed_pack(self):
+        def policy(invocation, session):
+            return {"source": "f" * 64}
+
+        state = self.reader(policy)(self.invocation("project-ready", project="alpha"))
+        self.assertEqual(state.values["source"], pack_revision(self.pack))
+        self.assertEqual(state.values["evidence"].record.fields["source"], "f" * 64)
+        denied = self.current_source_guard(state)
+        self.assertEqual([gate.code for gate in denied], ["field-in-denied"])
+        self.assertEqual(denied[0].source,
+                         "templates/dispatch/project-ready.toml#current-source")
+
+    def test_a_matching_attested_revision_passes(self):
+        def policy(invocation, session):
+            return {"source": pack_revision(self.pack)}
+
+        state = self.reader(policy)(self.invocation("project-ready", project="alpha"))
+        self.assertEqual(self.current_source_guard(state), [])
+
+
 class SoftwareBoardReaderSeamTests(unittest.TestCase):
     """SW R1.1 (Option A, item (d)): the packaged factory forwards the seam.
 
