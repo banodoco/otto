@@ -173,7 +173,15 @@ def _verified(item):
 
 def _handoff_note(message_session, session):
     """A named session restriction is displayed, never silently retargeted."""
-    if message_session is None or session is None or message_session == session:
+    if message_session is None:
+        return None
+    if session is None:
+        # The ask names an exact session but the reader is unbound: surface the
+        # restriction and hold, rather than telling the role to answer in its own
+        # name. An unbound replacement sees the original session and the hold.
+        return (f"exact session {message_session}; this reader is unbound — hold "
+                "and confirm the addressed session before answering")
+    if message_session == session:
         return None
     return f"exact session {message_session}; confirm handoff to {session}"
 
@@ -282,6 +290,14 @@ def outstanding(observations, settings, *, role, session=None, run=None,
     dispatch snapshot (object or JSON mapping). ``sources`` names the boards
     read; ``missing_sources`` names declared boards that could not be read."""
     now = _utc(now) or datetime.now(timezone.utc)
+    # Same admissibility and as-of rules health applies, before any ask is
+    # joined: an inadmissible observation, or one observed after the evaluation
+    # time, is never evidence and cannot discharge an ask. An eligible, timely
+    # reply still can.
+    observations = tuple(
+        item for item in observations
+        if getattr(item, "eligible", True)
+        and (item.observed_at is None or item.observed_at <= now))
     if not role:
         raise CorrespondenceError("outstanding: a role (--to) is required")
     guarded = guarded_resolutions(snapshot)
@@ -372,6 +388,10 @@ def render_outstanding(report):
 
 
 def add_arguments(parser):
+    parser.add_argument(
+        "ref", nargs="?",
+        help="board reference: owner/repo#number or a GitHub issue URL (live mode; "
+             "alternative to --repo/--issue)")
     parser.add_argument("--fixture", type=Path,
                         help="JSON fixture board with observed_at times (offline mode)")
     parser.add_argument("--repo", help="owner/name of the board repository (live mode)")
@@ -397,6 +417,33 @@ def add_arguments(parser):
     parser.add_argument("--json", action="store_true")
 
 
+def _resolve_board_target(args):
+    """Resolve a board from a positional ``owner/repo#number`` ref, or --repo/--issue.
+
+    ``otto board outstanding {ref} --to <role> --run <run-id>`` is the command the
+    run brief renders (``runtime/brief.py`` DEFAULT_COMMANDS), so the ref spelling
+    must reach the reader with the same repository and root issue the flags would
+    supply."""
+    repo = getattr(args, "repo", None)
+    issue = getattr(args, "issue", None)
+    ref = getattr(args, "ref", None)
+    if ref:
+        from .hosts.session_index import parse_board_url
+        try:
+            ref_repo, ref_issue = parse_board_url(ref)
+        except ValueError as exc:
+            raise CorrespondenceError(str(exc)) from exc
+        if (repo and repo != ref_repo) or (issue and issue != ref_issue):
+            raise CorrespondenceError(
+                f"board outstanding: board ref {ref!r} conflicts with --repo/--issue")
+        repo, issue = ref_repo, ref_issue
+    if not (repo and issue):
+        raise CorrespondenceError(
+            "board outstanding needs --fixture, or a board reference "
+            "(owner/repo#number) or --repo/--issue")
+    return repo, issue
+
+
 def run_outstanding_command(args):
     import json
     from .health import (board_type_extensions, collect_from_board, load_fixture,
@@ -407,13 +454,15 @@ def run_outstanding_command(args):
     if getattr(args, "fixture", None) is not None:
         observations = load_fixture(args.fixture, extra_types=extra_types)
     else:
-        if not (args.repo and args.issue and args.run):
+        repo, issue = _resolve_board_target(args)
+        if not args.run:
             raise CorrespondenceError(
-                "board outstanding needs --fixture, or --repo/--issue/--run")
+                "board outstanding needs --fixture, or a board reference "
+                "(owner/repo#number) with --run")
         from .boards import default_board_reader
         observations, _ = collect_from_board(
-            default_board_reader(cache_dir=args.cache_dir), repository=args.repo,
-            root_issue=args.issue, run=args.run, logical_board=args.board,
+            default_board_reader(cache_dir=args.cache_dir), repository=repo,
+            root_issue=issue, run=args.run, logical_board=args.board,
             extra_types=extra_types, trusted_authors=args.trusted_author)
     snapshot = None
     if getattr(args, "snapshot", None) is not None:
