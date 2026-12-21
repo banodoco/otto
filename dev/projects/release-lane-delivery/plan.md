@@ -1,5 +1,10 @@
 # Reusable release and lane delivery
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-release-lane-delivery; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Complete workspace delivery](../../releases/workspace-delivery.md) (done) → [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md) (done)
+<!-- block:delivery-links:end -->
+
 **Project:** Reusable release and lane delivery
 
 **Goal:** A new or upgraded Otto workspace can prepare a release, organize existing projects into lanes, execute their tasks through inherited guidance, qualify the result and adopt the completed workflow without an Astrid checkout or a copied policy tree.

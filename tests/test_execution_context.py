@@ -183,7 +183,8 @@ class ExecutionContextTests(unittest.TestCase):
         self.assertEqual(CONTEXT_SCHEMA_VERSION, "execution-context/1")
         self.assertEqual(DISPATCH_MODES, ("manual", "programmatic"))
         self.assertEqual(BRIEF_ROLES,
-                         ("lead", "orchestrator", "manager", "worker", "reviewer"))
+                         ("lead", "orchestrator", "manager", "worker", "reviewer",
+                          "chairman"))
         self.assertEqual(ROLE_ALIASES["lead"], "leader")
         self.assertEqual(canonical_role("lead"), "leader")
         self.assertEqual(LANE_ROLES, ("lead", "orchestrator", "manager"))

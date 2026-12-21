@@ -210,6 +210,11 @@ FALLBACK_ROLES: dict[str, str] = {
         "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
         "and deliver a verified candidate with its proof attached.\n"
     ),
+    "chairman": (
+        "# Role: chairman\n\n"
+        "Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the\n"
+        "fleet and its lanes honest, and rule on the decisions no lane can make.\n"
+    ),
 }
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core

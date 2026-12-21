@@ -19,7 +19,7 @@ Read [otto.toml](../otto.toml) for the actual names and paths of the records. Th
 
 Our local names are plan → plan; task → task; issue → issue; board → board; grouping → release, with lanes coordinating projects. Tasks remain cards inside canonical project packs. A release can be prepared before its lanes; a declared lane needs a release and projects, while unassigned backlog projects remain valid. Full active-run and qualification guards are delivery-project work; the current graph check proves structure only.
 
-Use [triage](shared/workstreams/triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. Refresh the README's now view with `otto views generate` after changing records.
+Use [triage](shared/workstreams/triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. After changing records, run `python3 -m otto.cli --root dev views generate` from the repository root. This refreshes the README, release maps, project allocation and navigation links. The released v0.5.0 pin only refreshes the README.
 
 For a proposed change to an existing project, follow [the strategy’s amendment procedure](../strategy.md#keep-plans-usable-as-work-changes). When the installed pin predates the skill, read `guidance/workstreams/amend-plan.md` at the accepted Otto repository revision.
 

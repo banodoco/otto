@@ -1,5 +1,10 @@
 # Lane brief — Templates
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-templates; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Organisation templates](../../../projects/organisation-templates/plan.md) · [Software development template](../../../projects/software-development-template/plan.md) · [Structured sense-checks](../../../projects/structured-sense-checks/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** templates
 
 **Release:** [organisations](../../organisations.md)

@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / "deploy" / "aws"))
 
 from driver import ec2_cli  # noqa: E402  (imported from the deploy tree)
 from driver import ec2_fleet_transport as fleet  # noqa: E402
+from driver.job_store import JobRecord, JobStore, default_jobs_path  # noqa: E402
 from otto.runtime import allocation as allocation_mod  # noqa: E402
 
 LAUNCHER_DIR = ROOT / "deploy" / "aws" / "driver"
@@ -55,7 +56,7 @@ DOC_PLACEHOLDER_ACCOUNT = "123456" + "789012"
 #: The files this change owns; they must carry no ARN literal at all. The
 #: adapter hands the driver a decoded ``otto-ec2`` handle, never an ARN.
 LAUNCHER_FILES = ("__init__.py", "ec2_cli.py", "ec2_fleet_transport.py",
-                  "ec2_task_driver.py", "README.md")
+                  "ec2_task_driver.py", "job_store.py", "README.md")
 
 FORBIDDEN_LITERALS = (
     ("private key block", re.compile("-----" + "BEGIN")),
@@ -444,7 +445,8 @@ class OperationTests(unittest.TestCase):
 class ErrorTests(unittest.TestCase):
     def test_a_fleet_error_becomes_a_refusal_with_its_reason_code(self):
         recorder = Recorder({"error": {"code": "busy", "message": "no free host"}})
-        transport = fleet.Ec2FleetTransport(config(), invoker=recorder)
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=recorder, retry=fleet.RetryPolicy(max_attempts=1))
         with self.assertRaises(fleet.FleetRefused) as caught:
             transport.status(INSTANCE_ID)
         self.assertEqual(caught.exception.reason_code, "busy")
@@ -773,7 +775,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("OTTO_AWS_FLEET_FUNCTION", err)
 
     def test_a_refused_request_exits_two(self):
-        transport = self.transport({"error": {"code": "busy", "message": "no host"}})
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Recorder({"error": {"code": "busy", "message": "no host"}}),
+            retry=fleet.RetryPolicy(max_attempts=1))
         code, out, err = self.run_cli(["status", "--instance-id", INSTANCE_ID], transport=transport)
         self.assertEqual(code, 2)
         self.assertIn("no host", err)
@@ -873,8 +877,8 @@ class SecretHygieneTests(unittest.TestCase):
         self.assertEqual({path.name for path in self.files()},
                          {"__init__.py", "client.py", "ec2_cli.py",
                           "ec2_parity.py", "ec2_fleet_transport.py",
-                          "ec2_task_driver.py", "errors.py", "ledger.py",
-                          "model.py", "README.md", "transport.py"})
+                          "ec2_task_driver.py", "errors.py", "job_store.py",
+                          "ledger.py", "model.py", "README.md", "transport.py"})
 
 
 class CollectTests(unittest.TestCase):
@@ -952,6 +956,257 @@ class CollectTests(unittest.TestCase):
             ec2_cli._captured_output({"stdout": "", "output": "x", "messages": "y"}), "x")
         self.assertEqual(ec2_cli._captured_output({"stdout": "", "output": ""}), "")
         self.assertEqual(ec2_cli._captured_output({"messages": "m"}), "m")
+
+
+class Sequenced:
+    """An injected ``invoker`` that returns a script of responses, then repeats."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.invocations: list[fleet.Invocation] = []
+
+    def __call__(self, invocation):
+        self.invocations.append(invocation)
+        return self.responses[min(len(self.invocations) - 1, len(self.responses) - 1)]
+
+
+class Clock:
+    """A deterministic ``sleeper``/``random_source`` pair for retry proofs."""
+
+    def __init__(self, random_value: float = 0.5) -> None:
+        self.slept: list[float] = []
+        self.random_value = random_value
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def random(self) -> float:
+        return self.random_value
+
+
+#: The fleet function's own words for a lost DynamoDB lock: one global lock
+#: serialises every action, so 4-5 parallel project lanes meet it by design.
+BUSY_STRING = {"ok": False, "error": fleet.BUSY_MESSAGE}
+
+
+class SessionProviderTests(unittest.TestCase):
+    """The client family that writes a job's session is not interchangeable."""
+
+    def test_the_codex_models_are_the_codex_client_family(self):
+        for model in ("codex-modal", "codex-bedrock", "codex-astra"):
+            self.assertEqual(fleet.session_provider(model), "codex")
+        for model in ("gcp/google/gemini-3.5-flash-lite", "provider/model-x", "codex"):
+            self.assertEqual(fleet.session_provider(model), "omp")
+
+    def test_the_codex_set_is_the_built_in_models_plus_any_named_in_the_environment(self):
+        self.assertEqual(fleet.codex_models(env={}), fleet.CODEX_MODELS)
+        self.assertIn("codex-astra", fleet.codex_models(env={}))
+        extended = fleet.codex_models(env={"OTTO_AWS_CODEX_MODELS": "vendor/codex-x, codex-astra"})
+        self.assertIn("vendor/codex-x", extended)
+        self.assertIn("codex-astra", extended)
+        self.assertEqual(fleet.session_provider("vendor/codex-x", codex=extended), "codex")
+
+
+class RetryPolicyTests(unittest.TestCase):
+    def test_attempts_count_the_first_try_and_disable_retries_at_one(self):
+        self.assertTrue(fleet.RetryPolicy().enabled)
+        self.assertFalse(fleet.RetryPolicy(max_attempts=1).enabled)
+
+    def test_the_backoff_doubles_up_to_the_ceiling_and_is_jittered(self):
+        policy = fleet.RetryPolicy(max_attempts=9, base_delay=1.0, max_delay=8.0, jitter=0.5)
+        self.assertEqual([policy.delay(n, lambda: 0.5) for n in range(6)],
+                         [1.0, 2.0, 4.0, 8.0, 8.0, 8.0])
+        capped = fleet.RetryPolicy(max_attempts=2, base_delay=4.0, max_delay=4.0, jitter=0.5)
+        self.assertEqual(capped.delay(0, lambda: 0.0), 2.0)
+        self.assertEqual(capped.delay(0, lambda: 1.0), 6.0)
+
+    def test_an_invalid_policy_is_refused(self):
+        for bad in (0, -1, True, 1.5, "3"):
+            with self.subTest(max_attempts=bad):
+                with self.assertRaises(fleet.ValidationError):
+                    fleet.RetryPolicy(max_attempts=bad)
+        with self.assertRaises(fleet.ValidationError):
+            fleet.RetryPolicy(base_delay=10.0, max_delay=1.0)
+        with self.assertRaises(fleet.ValidationError):
+            fleet.RetryPolicy(jitter=-0.1)
+
+
+class TransientRetryTests(unittest.TestCase):
+    """A transient ``Fleet busy`` refusal changed nothing, so it is retried."""
+
+    def test_a_transient_string_refusal_is_retried_then_succeeds(self):
+        clock = Clock()
+        invoker = Sequenced([BUSY_STRING, BUSY_STRING, {"ok": True, "hosts": []}])
+        transport = fleet.Ec2FleetTransport(config(), invoker=invoker,
+                                            sleeper=clock.sleep, random_source=clock.random)
+        self.assertEqual(transport.list_hosts(), {"ok": True, "hosts": []})
+        self.assertEqual(len(invoker.invocations), 3)
+        self.assertEqual(len(clock.slept), 2)
+        # Identical payload each attempt: a retry can never start a second job.
+        self.assertEqual(len({inv.payload for inv in invoker.invocations}), 1)
+
+    def test_a_persistent_transient_refusal_stops_after_the_cap(self):
+        clock = Clock()
+        invoker = Sequenced([BUSY_STRING])
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=invoker, sleeper=clock.sleep, random_source=clock.random,
+            retry=fleet.RetryPolicy(max_attempts=4, base_delay=0.0))
+        with self.assertRaises(fleet.FleetRefused) as caught:
+            transport.list_hosts()
+        self.assertTrue(caught.exception.transient)
+        self.assertEqual(len(invoker.invocations), 4)
+        self.assertEqual(len(clock.slept), 3)
+
+    def test_a_non_transient_refusal_is_never_retried(self):
+        clock = Clock()
+        invoker = Sequenced([{"error": {"code": "validation-error", "message": "bad"}}])
+        transport = fleet.Ec2FleetTransport(config(), invoker=invoker, sleeper=clock.sleep)
+        with self.assertRaises(fleet.FleetRefused):
+            transport.list_hosts()
+        self.assertEqual(len(invoker.invocations), 1)
+        self.assertEqual(clock.slept, [])
+
+    def test_a_busy_refusal_is_transient_however_it_is_spelled(self):
+        cases = ({"error": {"code": "busy", "message": "no free host"}},
+                 {"error": {"code": "ConditionalCheckFailedException", "message": "x"}},
+                 BUSY_STRING,
+                 {"error": "SSM not online. Retry shortly"})
+        for payload in cases:
+            with self.subTest(payload=payload):
+                transport = fleet.Ec2FleetTransport(
+                    config(), invoker=Sequenced([payload]),
+                    retry=fleet.RetryPolicy(max_attempts=1))
+                with self.assertRaises(fleet.FleetRefused) as caught:
+                    transport.status(INSTANCE_ID)
+                self.assertTrue(caught.exception.transient, payload)
+
+    def test_a_plain_message_refusal_carries_an_inferred_reason_code(self):
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Sequenced([BUSY_STRING]),
+            retry=fleet.RetryPolicy(max_attempts=1))
+        with self.assertRaises(fleet.FleetRefused) as caught:
+            transport.list_hosts()
+        self.assertEqual(caught.exception.reason_code, "fleet-busy")
+        self.assertIn("Fleet busy", str(caught.exception))
+
+
+class JobStoreTests(unittest.TestCase):
+    def test_rows_round_trip_and_a_repeat_replaces_the_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs.json"
+            store = JobStore(path)
+            self.assertIsNone(store.get(JOB_ID))
+            store.record(JobRecord(job_id=JOB_ID, model="m", provider="omp"))
+            store.record(JobRecord(job_id=JOB_ID, model="m2", provider="codex"))
+            self.assertEqual([row.provider for row in store.rows()], ["codex"])
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+    def test_a_malformed_store_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "jobs.json"
+            path.write_text('{"version": 99, "jobs": {}}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                JobStore(path).rows()
+
+    def test_the_default_path_honours_the_environment(self):
+        self.assertEqual(default_jobs_path(env={"OTTO_AWS_JOBS_FILE": "/tmp/x.json"}),
+                         Path("/tmp/x.json"))
+        self.assertTrue(str(default_jobs_path(env={})).endswith("jobs.json"))
+
+
+class ResumeGuardTests(unittest.TestCase):
+    """A ``--resume-job`` whose session came from another client is refused.
+
+    A standalone case, not a ``CliTests`` subclass: the guard is proved through
+    the real command line with only the transport and the local store injected.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.jobs_file = Path(directory.name) / "jobs.json"
+
+    def run_cli(self, argv, **kwargs):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ec2_cli.main(argv, **kwargs)
+        return code, out.getvalue(), err.getvalue()
+
+    def run_detached(self, model, extra=()):
+        argv = ["run", "--instance-id", INSTANCE_ID, "--prompt", "carry on",
+                "--model", model, "--minutes", "30", "--workspace", "home",
+                "--jobs-file", str(self.jobs_file), "--detach", *extra]
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Recorder({"ok": True, "job_id": JOB_ID,
+                                        "command_id": COMMAND_ID}))
+        code, out, err = self.run_cli(argv, transport=transport)
+        return code, out, err, transport
+
+    def test_a_launch_records_the_client_family_of_the_job(self):
+        code, _, err, _ = self.run_detached("codex-astra")
+        self.assertEqual(code, 0, err)
+        record = JobStore(self.jobs_file).get(JOB_ID)
+        self.assertEqual((record.provider, record.model), ("codex", "codex-astra"))
+
+    def test_resuming_within_the_same_client_family_is_allowed(self):
+        self.run_detached("codex-astra")
+        code, _, err, transport = self.run_detached("codex-bedrock", ["--resume-job", JOB_ID])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(transport._invoker.last_payload["prompt"],
+                         f"{fleet.RESUME_JOB_HEADER}{JOB_ID}\ncarry on")
+
+    def test_resuming_across_client_families_is_refused_before_any_request(self):
+        self.run_detached("codex-astra")
+        code, out, err, transport = self.run_detached("provider/omp-model", ["--resume-job", JOB_ID])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("not interchangeable", err)
+        self.assertEqual(transport._invoker.invocations, [])
+
+    def test_the_override_permits_a_cross_client_resume_with_a_warning(self):
+        self.run_detached("codex-astra")
+        code, _, err, transport = self.run_detached(
+            "provider/omp-model", ["--resume-job", JOB_ID, "--allow-cross-provider-resume"])
+        self.assertEqual(code, 0)
+        self.assertIn("not interchangeable", err)
+        self.assertEqual(transport._invoker.last_payload["prompt"].splitlines()[0],
+                         f"{fleet.RESUME_JOB_HEADER}{JOB_ID}")
+
+    def test_a_declared_resume_provider_is_checked_without_a_local_row(self):
+        code, _, err, transport = self.run_detached(
+            "provider/omp-model", ["--resume-job", JOB_ID, "--resume-provider", "codex"])
+        self.assertEqual(code, 2)
+        self.assertIn("not interchangeable", err)
+        self.assertEqual(transport._invoker.invocations, [])
+
+    def test_an_unknown_resume_job_warns_but_proceeds(self):
+        code, _, err, transport = self.run_detached("provider/omp-model", ["--resume-job", JOB_ID])
+        self.assertEqual(code, 0)
+        self.assertIn("not in the local job store", err)
+
+    def test_run_help_lists_the_retry_and_resume_flags(self):
+        parser = ec2_cli.build_parser()
+        subparsers = next(a for a in parser._actions
+                          if isinstance(a, argparse._SubParsersAction))
+        run_options = {opt for action in subparsers.choices["run"]._actions
+                       for opt in action.option_strings}
+        for flag in ("--resume-provider", "--allow-cross-provider-resume", "--jobs-file",
+                     "--no-retry", "--retry-attempts", "--retry-base-delay"):
+            self.assertIn(flag, run_options)
+
+    def test_the_retry_flags_and_environment_resolve_a_policy(self):
+        parser = ec2_cli.build_parser()
+        self.assertEqual(
+            ec2_cli.retry_policy_from_args(parser.parse_args(["list"])).max_attempts,
+            fleet.DEFAULT_RETRY_ATTEMPTS)
+        self.assertEqual(
+            ec2_cli.retry_policy_from_args(parser.parse_args(["list", "--no-retry"])).max_attempts, 1)
+        self.assertEqual(
+            ec2_cli.retry_policy_from_args(
+                parser.parse_args(["list", "--retry-attempts", "9"])).max_attempts, 9)
+        self.assertEqual(
+            ec2_cli.retry_policy_from_args(
+                parser.parse_args(["list"]), {"OTTO_AWS_RETRY_ATTEMPTS": "7"}).max_attempts, 7)
 
 
 if __name__ == "__main__":

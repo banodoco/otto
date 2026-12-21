@@ -1,5 +1,10 @@
 # Workspace runtime and coordination
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-workspace-runtime-and-coordination; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
+<!-- block:delivery-links:end -->
+
 **Project:** Workspace runtime and coordination
 
 **Goal:**
@@ -13,7 +18,7 @@
 
 **Estimate:** TBD — size WR-1 first and re-estimate from its measured floor.
 
-**Waiting on:** Lane launch and assignment. Start after the [lane brief](../../releases/organisations/briefs/runtime-and-allocation.md) records a holder. A card may rely on a command or check only after verifying it in the installed pin.
+**Waiting on:** The [lane brief](../../releases/organisations/briefs/runtime-and-allocation.md) records the 19 December launch. Check the current assignment and [task prerequisites](tasks.md) before starting each card. A card may rely on a command or check only after verifying it in the installed pin.
 
 ## Outcome and scope
 

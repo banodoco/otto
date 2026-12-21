@@ -1,5 +1,10 @@
 # Milestones and unified calendar
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-milestones-calendar; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Milestones and unified calendar
 
 **Goal:** Any Otto workspace can track significant time-bound outcomes, typed delivery state and dependencies in its existing records and see them in a unified calendar; Astrid Marketing adopts the same mechanism without duplicating Posts or adding a local scheduler.

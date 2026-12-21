@@ -70,8 +70,16 @@ class CatalogueTests(unittest.TestCase):
                 self.assertEqual(workspace.config.organisation, selection)
                 for path in entry.starter_paths:
                     self.assertTrue((root / path).is_file(), path)
-                for path in ("projects/templates", "templates", ".github/workflows", "releases"):
+                for path in ("projects/templates", "templates", ".github/workflows"):
                     self.assertFalse((root / path).exists(), path)
+                releases = root / "releases"
+                if name == "software":
+                    # The navigation index is seeded, but no release records are.
+                    self.assertEqual(list(releases.iterdir()), [releases / "README.md"])
+                    self.assertIn("<!-- block:delivery-map:start -->",
+                                  (releases / "README.md").read_text(encoding="utf-8"))
+                else:
+                    self.assertFalse(releases.exists())
                 inventory = templates.discover_templates(workspace)
                 for project in entry.project_templates:
                     manifest = inventory[project]

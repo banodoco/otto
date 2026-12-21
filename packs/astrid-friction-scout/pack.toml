@@ -1,0 +1,28 @@
+# Provisional v1 manifest for the Astrid friction-scout pack.
+#
+# Deliberately minimal. The ratified `pack.toml` v1 contract is owned by
+# `dev/projects/interoperable-packs/` (PK-1) and has not been published yet, so
+# this file carries only the keys PK-1 has already decided: `version`,
+# `applies_to` and `requires.capabilities`. Nothing reads this file at runtime;
+# `tests/test_astrid_friction_scout_pack.py` is its only consumer, and the test
+# fails on any key added here before PK-1 ratifies it.
+#
+# Why this pack sits at the repository root and not under `otto/`: PK-3 creates
+# the pure `otto/packs.py` data layer (see PK-3 in
+# `dev/projects/interoperable-packs/tasks.md`), and an `otto/packs/` package
+# would shadow that module. PK-14 (`packs/desloppify/`) and PK-17
+# (`packs/cost-accounting/`) fix the same repository-root `packs/` layout, so
+# this pack matches them rather than inventing a fourth convention.
+version = 1
+
+# A template-scoped pack: an Astrid-shaped software organisation hosts it. A hub
+# or projects organisation is refused at selection time rather than sharing it.
+applies_to = ["software"]
+
+[requires]
+# The three host-template capabilities the scout procedure actually consumes:
+# release records and their gates (`releases`), the declared check registry
+# (`checks`) and declared boards (`boards`). Nothing else is listed, and a host
+# that cannot provide one of them fails closed at selection time (PK-1) rather
+# than silently downgrading the procedure.
+capabilities = ["releases", "checks", "boards"]

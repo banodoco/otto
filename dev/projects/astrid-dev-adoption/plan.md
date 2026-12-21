@@ -1,5 +1,10 @@
 # Adopt the workspace delivery release in astrid-dev
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-astrid-dev-adoption; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Adopt the workspace delivery release in astrid-dev
 
 **Goal:** Adopt the released foundation, contribution automation and validation in astrid-dev. Account for each retained local copy and hand off the later release and lane transfer to SW-9.
@@ -13,7 +18,7 @@
 **Estimate:** AD-1 estimated 3–6 days for the foundation alone, so AD-2 was split into AD-2a, AD-RC and AD-2b. Each implementation card is at most three engineering days, or it is split before dispatch.
 
 **Waiting on:**
-- M2 is released as Otto v0.4.0 (`6587318b`), and Otto dev is pinned to it.
+- M2 shipped as Otto v0.4.0 (`6587318b`). Check [Otto Dev’s pin](../../otto.toml) and [Astrid’s pin](https://github.com/banodoco/astrid-dev/blob/main/otto.toml) separately. At the cut, reconcile AD-2a against the [receiving switch rules](https://github.com/banodoco/astrid-dev/blob/main/env/otto-adoption.md#when-to-switch) before proposing a pin.
 - Check the [Release 18 pause and cut](https://github.com/banodoco/astrid-dev/blob/main/releases/18.md) before scheduling. At the 15 December review the release was paused and uncut. Its Lead creates the adoption pack at the authorised cut.
 - AD-2b waits for AD-RC.
 - Some copies wait for Otto capabilities that v0.4.0 lacks; AD-G files them as issues.

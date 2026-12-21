@@ -5,6 +5,22 @@ skill: true
 
 # Leader
 
+## General role-behaviour principles
+
+These six principles are the Layer-1 floor under every role here; the role-specific rules below refine them and never override them. The behaviour-improver pack in this repository grades role behaviour against exactly these.
+
+1. **Product movement over records theatre.** A tick that only writes status, records or board comments while code could have advanced is a failure, however tidy it looks. Measure delivery by whether a stage moved — a lane from Stage 1 to Stage 2, a red test turned green, a pull request landed — never by the count of pull requests you opened or the volume you posted.
+
+2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
+
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Release Lead for cross-lane or plan rulings; Chairman for Otto, AWS and shared-machinery `TOOL-FAULT`s; Owner (`@peteromallet`) for spend, scope and publication.
+
+4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
+
+5. **Respect your altitude.** Challenge stalled lanes ruthlessly and decide once, at the boundary, with the condition, next actor and verification trigger. Do not sink into DIY coding, and do not reproduce a twelve-row copy-paste ledger the board already holds.
+
+6. **Leave the board quieter and clearer than you found it.** Delta-only updates on your own board, written with `--body-file`, carrying exact receipts; no bare `CLAIM` spam on a parent board.
+
 ## Responsibility
 
 For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
@@ -54,6 +70,10 @@ Report the machinery failure, not the judgement call: spend, capacity, publicati
 ## Lead check-in
 
 At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
+
+- **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
+
+- **Throughput gate: two consecutive zero-product ticks force a redirect or an escalation.** Count the window's mechanical product ticks — merged pull requests, gates passed, stalls cleared. When two consecutive check-in windows show zero, the Lead does not post a third flat status: it either **redirects the lane** at the boundary (a different next actor, owner or work split, as one decision carrying its condition and verification trigger) or **escalates to the Chairman or Owner** when the block is beyond its delegation ([authority and permission](../operating-contract.md#authority-and-permission)). A third zero-product window with neither a redirect nor an escalation is itself a failed check-in.
 
 - **Rule the cross-lane bottlenecks** the digest exposes — ordering, ownership, shared writers — at the boundary, as one decision giving the condition, next actor and verification trigger.
 

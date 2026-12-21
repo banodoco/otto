@@ -1,5 +1,10 @@
 # Declared transitions
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-declared-transitions; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Declared transitions
 
 **Goal:** Any Otto workspace declares its guarded commands as configuration over Otto's transition engine: what must be true, what changes, what is sent. Workspace Python is kept only for genuinely local named rules. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way on one released Otto.
@@ -10,7 +15,7 @@
 
 **Estimate:** Provisional 5–8 engineering days for the first slice: the contract, declaration bodies, one astrid-dev command family and the Marketing launch, all against one integrated candidate. The remaining astrid-dev commands are re-estimated after DT-5 from the callbacks that actually remain. External waits are separate from effort: Plan 117 landing, the owner's approvals, a Friday, and credentials.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. DT-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. DT-1 starts natively on route S via AWS Bedrock `aws/us.openai.gpt-6.3-astra`; N build cards run as Modal DeepSeek workers and X/S cards and reviews run natively on EC2 via AWS Bedrock (`dev/model-routing.yaml`). Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 

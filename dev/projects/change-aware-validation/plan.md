@@ -1,5 +1,10 @@
 # Fast, change-aware workspace checks
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-change-aware-validation; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Complete workspace delivery](../../releases/workspace-delivery.md) (done) → [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md) (done)
+<!-- block:delivery-links:end -->
+
 **Project:** Fast, change-aware workspace checks
 
 **Goal:** A workspace PR runs the smallest set of checks and tests that can prove its changed behavior, with an explainable selection, a safe full-suite fallback, and a much shorter merge gate.

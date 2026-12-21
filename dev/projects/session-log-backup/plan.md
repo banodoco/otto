@@ -1,5 +1,10 @@
 # Main and subagent log backup
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-session-log-backup; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Main and subagent log backup
 
 **Goal:** Find and restore an entire authorized OMP conversation tree and its diagnostics after the original machine has disappeared.

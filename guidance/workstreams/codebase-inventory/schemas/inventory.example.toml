@@ -1,0 +1,93 @@
+# inventory.example.toml — run configuration for the deterministic inventory pipeline.
+#
+# Copy this file to <workspace>/inventory.toml and edit the values for your
+# checkout, then pass it to every phase script:
+#
+#   python3 tools/extract_baseline.py --config inventory.toml
+#   python3 tools/run_phase0.py      --config inventory.toml
+#   python3 tools/build_frozen_registry.py    --config inventory.toml
+#   python3 tools/validate_frozen_registry.py --config inventory.toml
+#   python3 tools/reconcile_inventory.py      --config inventory.toml
+#   python3 tools/verify_inventory.py         --config inventory.toml
+#   python3 tools/extract_extra_signals.py    --config inventory.toml
+#
+# Every value is optional: an omitted value falls back to a neutral default
+# relative to the current working directory, and any value may be overridden on
+# the command line with --src-dir / --work-dir / --out-dir / --as-of.
+# Precedence is always: command-line flag > this file > built-in default.
+
+# The framework repository being inventoried, and the commit it is studied at.
+[target]
+# Path to the framework checkout whose git history and objects the run reads.
+repo = "/path/to/otto"
+# Git ref the framework is examined at (a branch, tag or SHA).
+ref = "origin/main"
+# Optional Otto commit pinned for the record; "" when the framework is its own pin.
+pin = ""
+
+# Where the pipeline reads and writes.
+[paths]
+# Read-only source snapshots (``git archive`` materialisations), one subdirectory
+# per source: otto/, astrid-dev/, astrid-marketing-main/, astrid-marketing-v05/.
+src_dir = "/path/to/otto-inventory-src"
+# Intermediate artifacts: baseline.json, phase0.json, frozen_registry.json, slices/.
+work_dir = "/path/to/otto-inventory-work"
+# Emitted datasets: otto-inventory.json, the CSV exports, the HTML explorer.
+out_dir = "/path/to/otto-inventory"
+
+# The reference clock. When set, "as of" dates (recent-commit windows, the
+# generated_for stamp) are computed from it and a run is reproducible. When
+# omitted it defaults to the current date in UTC.
+[run]
+as_of = "2026-12-20"
+
+# One entry per consumer repository the inventory measures against a framework pin.
+# The same names are used across the pipeline: astrid_dev, mkt_main, mkt_adopt,
+# otto_dev, personal_relay, second_rm.
+[[consumers]]
+name = "astrid_dev"
+repo = "/path/to/astrid-dev-contrib"
+ref = "origin/main"
+pin = "d0eb3775714513accd155825ba89aaab6acbc8ee"
+role = "consumer"
+subdir = ""
+
+[[consumers]]
+name = "mkt_main"
+repo = "/path/to/astrid-marketing-main"
+ref = "origin/main"
+pin = "2c444949cf8a691431345c2199ca7df08ca8b65c"
+role = "consumer"
+subdir = ""
+
+[[consumers]]
+name = "mkt_adopt"
+repo = "/path/to/astrid-marketing-v05"
+ref = "refs/remotes/origin/adoption/v0.5.0"
+pin = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
+role = "consumer"
+subdir = ""
+
+[[consumers]]
+name = "otto_dev"
+repo = "/path/to/otto"
+ref = "origin/main"
+pin = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
+role = "first-party-workspace"
+subdir = "dev/"
+
+[[consumers]]
+name = "personal_relay"
+repo = "/path/to/personal-relay"
+ref = "HEAD"
+pin = "c2667fc1ec7e7ea4250663c79b329faba223397c"
+role = "consumer"
+subdir = ""
+
+[[consumers]]
+name = "second_rm"
+repo = "/path/to/2nd-Renaissance-Man"
+ref = "HEAD"
+pin = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
+role = "consumer"
+subdir = ""

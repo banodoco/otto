@@ -4,6 +4,10 @@
 
 ## Planning evidence
 
+**20 December 2026 scope update.** The owner requested an Accountant reporting to the Chairman, investigations into deviations and scheduled reviews as a principal example for interoperable packs. [CA-9](accountant.md) specifies the role and evidence. The [collector and validation limits](tools/README.md) belong to this project pending pack integration. No production schedule, new host access or activation was approved.
+
+**Correction to O5 #2 below.** The observed Modal model API charges have separate input, cached input and output token lines. Use the actual resource and endpoint billing basis. Only allocate GPU capacity when there is a capacity bill. Do not price the same work a second time as GPU hours. D3 still governs credit pools and allocation policy.
+
 **Scope decision:** Pending owner approval (D1–D8). A standalone backlog project or next-release lane (`cost-accounting`) inside `banodoco/otto`, cleanly separated from `managed-workers` / `fleet-operations` (#422)'s 7-project graph and split into 3 decoupled phases so the local value (~80%) ships without waiting on AWS infra-repo ownership (D4).
 
 **Prior art:** `otto/usage.py` (HB-5), `otto/hosts/session_index.py` (SR-1), `dev/releases/managed-workers/issues.md` (section *Accounting after a run*), `@oh-my-pi/omp-stats@17.4.0`, `astrid-dev/scripts/glm_runner.py`, and `personal-relay/relay/daemon.py`'s 10-minute sweep.

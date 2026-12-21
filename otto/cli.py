@@ -297,6 +297,11 @@ def _parser() -> argparse.ArgumentParser:
     from .health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
 
+    board_outstanding = board_commands.add_parser(
+        "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
+    from .correspondence import add_arguments as add_outstanding_arguments
+    add_outstanding_arguments(board_outstanding)
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -1742,8 +1747,19 @@ def _new_project(args) -> int:
     if not (root / "otto.toml").is_file():
         raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
     template = args.template or "standard"
-    target = create_project(load_workspace(root), args.slug, template=template, title=args.title)
+    from .delivery_navigation import enabled, refresh_after_creation
+    workspace = load_workspace(root)
+    navigation = enabled(workspace.root)
+    target = create_project(workspace, args.slug, template=template, title=args.title)
     print(f"Created project {args.slug} from the {template} template: {target}")
+    if navigation:
+        # The pack now exists. A projection failure is recoverable and must
+        # never be reported as a refused creation or retried as a second pack.
+        try:
+            refresh_after_creation(load_workspace(root), target)
+        except (OSError, ValueError) as exc:
+            print(f"Project created, delivery links need attention: {exc}. "
+                  "Run `otto views generate` and `otto check` in the workspace.", file=sys.stderr)
     return 0
 
 
@@ -3171,6 +3187,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
+            if args.board_command == "outstanding":
+                from .correspondence import run_outstanding_command
+                return run_outstanding_command(args)
             return _board_command(args)
         if args.command == "launch":
             return _launch_command(args)
