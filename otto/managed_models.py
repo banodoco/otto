@@ -253,6 +253,42 @@ def _deadline_passed(entry, *, now) -> bool:
     return now >= allocation_runtime.parse_time(until)
 
 
+def _skipped_window(skipped, *, name, rail):
+    """The ``skipped`` entry for credit window ``name`` targeting ``rail``, or ``None``.
+
+    ``allocation.select_route`` records a passed-over window as ``credit window
+    <name>: <why>`` against the rail it named, so a window is identified by its
+    name *and* its target: a window that now names a different rail is a
+    different jump, not the one the frozen decision passed over.
+    """
+    prefix = f"credit window {name!r}:"
+    for item in skipped:
+        if not isinstance(item, Mapping) or item.get("rail") != rail:
+            continue
+        reason = item.get("reason")
+        if isinstance(reason, str) and reason.startswith(prefix):
+            return item
+    return None
+
+
+def _skip_still_holds(entry, *, cooldowns, now) -> bool:
+    """Whether a window's recorded skip reason still holds at ``now``.
+
+    ``allocation._unusable`` skips a window for exactly one of two reasons: its
+    rail cannot run on this target, or its billing is paused. The capability
+    reason is a static property of the rail on the target the permit was frozen
+    for — the target did not change, so it still holds; a billing pause holds
+    only while that billing is paused *now*, so a window whose billing cleared
+    since admission has become usable and is drift.
+    """
+    reason = entry.get("reason")
+    if "is paused until" not in (reason or ""):
+        return True
+    billing = entry.get("billing")
+    cooldown = cooldowns.get(billing) if isinstance(cooldowns, Mapping) else None
+    return isinstance(cooldown, Mapping) and not _deadline_passed(cooldown, now=now)
+
+
 def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
     """Why the frozen ``selection`` drifted since admission, or ``None``.
 
@@ -264,16 +300,19 @@ def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
 
     * a cooldown on the frozen ``billing`` identity that is active now — the
       chosen rail was admitted clear and is now paused;
-    * a credit window now active for the route whose target differs from the
-      frozen ``chosen`` — a window the ladder would now prefer over a
-      ``canonical``/``configured_preference`` decision, or instead of a
-      ``credit_window`` decision whose window moved or lapsed.
+    * a credit window now active for the route that the ladder would *now*
+      prefer over the frozen decision — a window that moved or lapsed under a
+      ``credit_window`` decision, or, under a ``configured_preference`` or
+      ``canonical`` decision, a window the decision did not record as skipped
+      or whose recorded skip no longer holds.
 
     ``cooldowns`` is the live state's ``cooldowns`` mapping and ``windows`` the
     workspace scope's ``windows`` mapping; ``None`` for either skips that half of
     the check, so a caller that cannot read the state leaves it unverified
-    rather than inventing a drift. A route a hard source pinned is not
-    window-checked: no window outranks an explicit pin or an override.
+    rather than inventing a drift. A route a hard source (an explicit pin, a
+    project override or an owner override) pinned is never window-checked: no
+    window outranks a pin or an override, so the frozen decision stands whatever
+    the windows are now — two active windows included.
     """
     billing = selection.get("billing")
     if cooldowns is not None:
@@ -283,6 +322,12 @@ def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
                     f"now paused until {entry.get('until')!r}; the launch refuses "
                     f"rather than re-selecting")
     if not isinstance(windows, Mapping):
+        return None
+    source = selection.get("source")
+    if source not in WINDOW_SENSITIVE_SOURCES:
+        # An explicit pin, a project override or an owner override is hard: no
+        # live window outranks it, so the frozen decision is admitted whatever
+        # the windows are now.
         return None
     route = selection.get("route")
     active = sorted(
@@ -295,14 +340,25 @@ def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
         return (f"late drift: credit windows "
                 f"{', '.join(name for name, _ in active)} are all active for route "
                 f"{route!r}; the launch refuses rather than re-selecting")
-    now_target = active[0][1] if active else None
-    if selection.get("source") in WINDOW_SENSITIVE_SOURCES:
-        frozen_target = (selection.get("chosen")
-                         if selection.get("source") == "credit_window" else None)
+    if source == "credit_window":
+        frozen_target = selection.get("chosen")
+        now_target = active[0][1] if active else None
         if now_target != frozen_target:
             return (f"late drift: route {route!r} was frozen on {frozen_target!r} "
                     f"but the live credit window now names {now_target!r}; the "
                     f"launch refuses rather than re-selecting")
+        return None
+    # ``configured_preference``/``canonical``: the ladder passed over every
+    # window that applied at admission and recorded why. A window live now that
+    # the decision did not record — or whose recorded skip no longer holds —
+    # would win the ladder today, so the frozen decision has drifted.
+    skipped = selection.get("skipped") or ()
+    for name, now_target in active:
+        entry = _skipped_window(skipped, name=name, rail=now_target)
+        if entry is None or not _skip_still_holds(entry, cooldowns=cooldowns, now=now):
+            return (f"late drift: credit window {name!r} now names {now_target!r} "
+                    f"for route {route!r}, which the frozen decision did not skip; "
+                    f"the launch refuses rather than re-selecting")
     return None
 
 

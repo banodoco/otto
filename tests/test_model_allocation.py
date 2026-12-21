@@ -1551,6 +1551,69 @@ class PermitTests(AllocationTestCase):
 
         self.assertTrue(claimed["ok"], claimed)
 
+    def test_a_hard_pin_is_not_refused_by_two_active_windows(self):
+        """Defect 1: a pin outranks every window, so two active windows are no drift."""
+        set_window("first", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        set_window("second", {"review": "metered-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file(route="review", model="spare")
+        self.assertEqual(decision["selection"]["source"], "explicit")
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        claimed = self.claim(self.frozen(permit))
+
+        self.assertTrue(claimed["ok"], claimed)
+
+    def test_a_window_skipped_for_a_paused_billing_stays_admitted_until_it_resumes(self):
+        """Defect 2: a window the ladder already skipped is no drift while it stays skipped."""
+        resume = "vendor-b"
+        pause_billing(resume, until=format_time(LATER), state_path=self.state, now=NOW)
+        set_window("spring", {"review": "native-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file()
+        self.assertEqual(decision["selection"]["source"], "configured_preference")
+        self.assertEqual(decision["selection"]["chosen"], "cli-rail")
+        self.assertEqual([item["rail"] for item in decision["selection"]["skipped"]],
+                         ["native-rail"])
+        self.assertIn("is paused until",
+                      decision["selection"]["skipped"][0]["reason"])
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        admitted = self.claim(self.frozen(permit, appointment_id="appt-paused"))
+        self.assertTrue(admitted["ok"], admitted)
+
+        resume_billing(resume, state_path=self.state)
+        refused = self.claim(self.frozen(permit, appointment_id="appt-resumed",
+                                         expected_epoch=1))
+
+        self.assertFalse(refused["ok"], refused)
+        self.assertEqual(refused["reason"], "allocation_drift")
+        self.assertIn("late drift", refused["detail"])
+
+    def test_a_window_skipped_for_target_capability_is_not_drift_on_that_target(self):
+        """Defect 2: on ``ec2`` a CLI promo window is skipped at admission and stays skipped."""
+        set_window("cli-promo", {"review": "cli-rail"}, until=format_time(LATER),
+                   scope=str(self.routing_path), state_path=self.state, now=NOW)
+        decision = self.select_file(target="ec2", capabilities=EC2)
+        self.assertEqual(decision["selection"]["source"], "configured_preference")
+        self.assertEqual(decision["selection"]["chosen"], "native-rail")
+        self.assertIn("credit window 'cli-promo'",
+                      decision["selection"]["skipped"][0]["reason"])
+        self.assertIn("is not supported on 'ec2'",
+                      decision["selection"]["skipped"][0]["reason"])
+        permit = managed_mod.permit_fragment(
+            {"sha256": self.current_hashes()[0], "name": "fixture"},
+            allocation=decision["selection"], binding=decision["binding"])
+
+        claimed = self.claim(self.frozen(permit, backend="aws-ec2"))
+
+        self.assertTrue(claimed["ok"], claimed)
+
     # -- the verifier refuses the drift when the live state is supplied ----- #
 
     def test_verify_permit_refuses_a_live_cooldown_on_the_frozen_billing(self):
