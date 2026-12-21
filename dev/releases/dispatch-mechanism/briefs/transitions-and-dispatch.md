@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-transitions-and-dispatch; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Declared transitions](../../../projects/declared-transitions/plan.md) · [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md)
+[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Declared transitions](../../../projects/declared-transitions/plan.md) · [Momentum and stall visibility](../../../projects/momentum-and-stall-visibility/plan.md) · [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** transitions-and-dispatch
