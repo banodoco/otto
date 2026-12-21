@@ -25,9 +25,11 @@ from otto.ids import RecordRef, SourceLocation
 from otto.records import Record, load_records
 from otto.software_lifecycle import pack_revision
 from otto.templates import create_project, project_template_files, read_task_rows
+from otto.dispatch_ports import HBPort
+from otto.dispatch_types import ActorBinding
 from otto.transitions import Decision, Gate, invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
-from test_dispatch_commands import FIXTURES, Fixture, HOLDER_KEY
+from test_dispatch_commands import FIXTURES, Authority, Fixture, HOLDER_KEY, ORCHESTRATOR
 from test_dispatch_events import TASK
 
 
@@ -635,19 +637,27 @@ class PackagedWorkspace(Fixture):
 
     def _write_workspace(self):
         import json
-        from test_dispatch_events import EXTRA
+        from test_dispatch_events import EXTRA, SRC
         root = self.rig.root
-        (root / "transitions/dispatch").mkdir(parents=True)
-        (root / "transitions/dispatch/manifest.toml").write_text(
-            manifest_toml(self.raw), encoding="utf-8")
+        # ``Rig`` parsed its in-memory manifest from ``SRC``, and the declared
+        # manifest path is part of the dispatch config identity the capacity
+        # store compares, so the authored workspace declares the same
+        # directory and file. Transition commands live beside it.
+        declared = Path(SRC)
+        directory = declared.parent.parent
+        (root / declared.parent).mkdir(parents=True, exist_ok=True)
+        for name in CUSTODY:
+            (root / directory / (name + ".toml")).write_bytes(
+                (RESOURCES.parent / "dispatch" / (name + ".toml")).read_bytes())
+        (root / declared).write_text(manifest_toml(self.raw), encoding="utf-8")
         types = "".join(f"{name} = {json.dumps(value)}\n"
                         for name, value in sorted(EXTRA.items()))
         (root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
             '[adapters]\nmodule = "reader.py"\n'
             '[boards.types]\n' + types +
-            '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n'
-            '[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n',
+            f'[transitions]\ndirectory = "{directory.as_posix()}"\nrules = "packaged:software"\n'
+            f'[dispatch]\nmanifest = "{declared.as_posix()}"\n',
             encoding="utf-8")
         (root / "reader.py").write_text(READER_MODULE, encoding="utf-8")
         FIXTURES[str(root)] = self
@@ -655,7 +665,7 @@ class PackagedWorkspace(Fixture):
 
     def select(self):
         for name in SOFTWARE:
-            path = Path("transitions", name + ".toml")
+            path = Path("fixture", name + ".toml")
             (self.root / path).write_bytes(
                 (RESOURCES.parent / "dispatch" / path.name).read_bytes())
         self.refresh()
@@ -707,6 +717,68 @@ class PackagedWorkspace(Fixture):
             return run, [(test, "pass") for test in CHECKS]
 
         return (binding,), read_receipt, read_results
+
+    def governing_lane(self, release, lane, status, project):
+        """Author one release+lane record pair the record graph resolves."""
+        folder = self.root / "releases" / release / "briefs"
+        folder.mkdir(parents=True, exist_ok=True)
+        (self.root / f"releases/{release}.md").write_text(
+            f"# Release\n\n**Status:** {status}\n\n## Relationships\n\n"
+            f"{TABLE}| has-lane | lane:{lane} | delivery |\n")
+        path = folder / f"{lane}.md"
+        path.write_text(f"# Lane\n\n**Status:** {status}\n\n## Relationships\n\n"
+                        f"{TABLE}| includes-project | project:{project} | included |\n")
+        self.refresh()
+        return path
+
+    def add_role(self, key, role_name):
+        """Bind an actor of ``role_name`` scoped to the project (SW R1.1 item (d)).
+
+        The packaged reader resolves ``allowed`` from the dispatch snapshot's
+        actor bindings, so a scenario needing a non-dispatcher authority authors
+        the binding rather than the old fixture's ``allowed`` list.
+        """
+        binding = ActorBinding(key, (key.session_ref,), "fixture-" + role_name, role_name,
+                               key.session_ref, ("project:alpha",), "authority:" + role_name)
+        self.rig.world.actors += (binding,)
+        self.rig.world.binding = replace(self.rig.world.binding,
+            trusted_authors=(*self.rig.world.binding.trusted_authors, binding.provider_author))
+        self.rig.world.authority = Authority(self.rig.world.actors, lambda: self.rig.world.cards)
+        self.actor = key
+        return binding
+
+    def unbound(self):
+        """Rewrite the workspace to an adapter binding no ``software.lifecycle``.
+
+        SW R1.1 item (d): a workspace that selects the software declarations but
+        declares no reader for them must fail with ``unknown state reader``
+        rather than inherit an implicit one.
+        """
+        (self.root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
+            '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "fixture"\n'
+            'rules = "rules"\n', encoding="utf-8")
+        (self.root / "reader.py").write_text(
+            "from test_dispatch_commands import fixture_registry\n"
+            "def rules(workspace):\n    return fixture_registry(workspace)\n", encoding="utf-8")
+        self.refresh()
+
+    def author_inputs(self, **labels):
+        """Rewrite only ``inputs.md``, preserving the claimed ``plan.md`` and rows.
+
+        A scenario that advances one authored field -- an amendment, a verdict --
+        must not reset the progress the declared effect already wrote into
+        ``tasks.md``, so it states just the pack's ``inputs.md`` and re-attests.
+        """
+        self.pack.mkdir(parents=True, exist_ok=True)
+        (self.pack / "inputs.md").write_text(_doc("inputs.md", **labels), encoding="utf-8")
+        self.facts["source"] = self.revision()
+        self.refresh()
+
+    def brief_revision(self):
+        release = self.root / "releases/current.md"
+        lane = self.root / "releases/current/briefs/alpha.md"
+        return sha256(release.read_bytes() + b"\0" + lane.read_bytes()).hexdigest()
 
     def refresh(self):
         self.workspace = load_workspace(self.root)
@@ -803,6 +875,14 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.fx = PackagedWorkspace(self)
         self.fx.select()
         self.fx.set_dispatcher(DISPATCHER)
+        # The packaged dispatch composition posts through HB's own transport.
+        # Point it at the rig's recorded transport, exactly as the adapter
+        # rules rig does through ``prepare_board_post=fixture.prepare``.
+        patcher = patch.object(
+            HBPort, "prepare",
+            lambda hb, binding, message, sender: self.fx.prepare(binding, message, sender))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_command(self, name, *args, dry_run=False):
         self.fx.refresh()
@@ -891,3 +971,147 @@ class PackagedLifecycleTests(unittest.TestCase):
         f.facts["source"] = f.revision()
         self.refused(self.run_command("project-claim", "alpha"), "field-in-denied", "#project-state")
         self.assertFalse(f.rig.sent)
+
+    def test_explicit_selection_and_missing_local_reader(self):
+        f = PackagedWorkspace(self)
+        self.assertEqual({d.name for d in discover(f.workspace)[0]}, set(CUSTODY))
+        f.select()
+        declarations, errors = discover(f.workspace)
+        self.assertFalse(errors)
+        self.assertEqual({d.name for d in declarations}, set(SOFTWARE + CUSTODY))
+        self.assertFalse(validate_declarations(f.workspace, declarations))
+        # A guard ID stays locatable across edits to the surrounding TOML.
+        for declaration in declarations:
+            if declaration.state_reader == "software.lifecycle":
+                path = f"templates/dispatch/{declaration.name}.toml"
+                for guard in declaration.guards:
+                    self.assertEqual(guard["source"], f"{path}#{guard['id']}")
+                if declaration.effects:
+                    self.assertEqual(declaration.authority["source"], f"{path}#authority")
+        # A workspace selecting the software declarations but binding no reader
+        # for them has no implicit software authority or fallback.
+        f.unbound()
+        result = invoke(f.workspace, "project-new", ("alpha", "Example"))
+        self.assertIn("fixture/project-new.toml:", result.errors[0])
+        self.assertIn("unknown state reader", result.errors[0])
+        self.assertFalse(f.pack.exists())
+
+    def test_move_needs_a_receiving_decision_and_preserves_history(self):
+        f = self.fx
+        create_project(f.workspace, "sibling")
+        old = f.governing_lane("previous", "old", "historical", "alpha")
+        active = f.governing_lane("current", "next", "active", "sibling")
+        move = {"From": "old", "To": "next", "Move decision": "carry-1",
+                "Remaining work": "A-1", "Continuation": HEAD}
+        plan = _doc("plan.md", Status="active", Owner="manager-1")
+        f.author_pack(plan=plan, inputs=_doc("inputs.md", **move), tasks=_tasks())
+        args = ("project-move", "alpha", "old", "next")
+        # A dispatcher holds no move authority; only a lead or orchestrator may
+        # relocate a project out of a historical lane.
+        self.refused(self.run_command(*args), "authority-denied")
+        self.assertNotIn("project:alpha", active.read_text())
+        f.add_role(ORCHESTRATOR, "orchestrator")
+        self.refused(self.run_command(*args), "field-missing")
+        f.author_pack(plan=plan, inputs=_doc("inputs.md", **move, Received="accepted carry-1"),
+                      tasks=_tasks())
+        original = old.read_bytes(), f.revision()
+        self.success(self.run_command(*args))
+        self.assertEqual((old.read_bytes(), f.revision()), original)
+        self.assertEqual(active.read_text().count("project:alpha"), 1)
+        self.assertIn("project:sibling", active.read_text())
+        self.assertEqual({str(edge.source) for edge in load_records(f.workspace).relationships
+                          if str(edge.target) == "project:alpha"}, {"lane:old", "lane:next"})
+        other = f.governing_lane("later", "other", "active", "sibling")
+        f.author_pack(plan=plan, inputs=_doc("inputs.md", **{**move, "To": "other",
+                      "Received": "accepted carry-1"}), tasks=_tasks())
+        self.refused(self.run_command("project-move", "alpha", "old", "other"),
+                     "field-in-denied", "#unallocated")
+        self.assertNotIn("project:alpha", other.read_text())
+
+    def insert_task(self):
+        """Insert ``A-2`` through the installed ``task-new``, then wire its card.
+
+        The accepted amendment is authored prose: the manifests read the pack's
+        ``**Amendment:**`` and ``**Brief:**`` fields, and the reader resolves the
+        governing brief from the project's live lane.
+        """
+        f = self.fx
+        self.started()
+        self.success(self.run_command("project-ready", "alpha"))
+        self.success(self.run_command("project-claim", "alpha"))
+        lane = f.governing_lane("current", "alpha", "active", "alpha")
+        labels = {"Scope decision": "lib", "Prior art": "existing interface",
+                  "Approach": "the packaged reader", "Challenge": "no material risk",
+                  "Taste / UX check": "no user-visible surface",
+                  "Proof and limits": "consumer loads the pack",
+                  "Review rounds": "one final round", "Run start": "start-1",
+                  "Board": "board:alpha", "Holder": "manager-1", "Task": "A-2",
+                  "Lane": "alpha", "Outcome": "A-2 Check consumers", "Route": "N",
+                  "Depends": "A-1", "Proof": "test import", "Brief": f.brief_revision()}
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
+                      inputs=_doc("inputs.md", **labels), tasks=_tasks())
+        args = ("task-new", "alpha", "A-2", "alpha")
+        self.refused(self.run_command(*args), "field-missing", "#amendment")
+        release = f.root / "releases/current.md"
+        release.write_text(release.read_text() + "\n## Rulings\n\nRuling 2 adds alpha/A-2.\n")
+        lane.write_text(lane.read_text() + "\n## Scope\n\nInclude alpha/A-2 under ruling 2.\n")
+        amended = {**labels, "Amendment": "release and lane ruling 2"}
+        f.author_inputs(**amended)
+        self.refused(self.run_command(*args), "field-in-denied", "#accepted-brief")
+        f.author_inputs(**{**amended, "Brief": f.brief_revision()})
+        membership = lane.read_bytes()
+        self.success(self.run_command(*args))
+        f.author_inputs(**{**amended, "Brief": f.brief_revision(),
+                           "Outcome": "A-2 Duplicate under a new title"})
+        self.refused(self.run_command(*args), "field-in-denied", "#unused-id")
+        self.assertEqual(membership, lane.read_bytes())
+        rows = read_task_rows(f.tasks.read_text())
+        self.assertEqual([(r.task_id, r.progress) for r in rows], [("A-1", "[ ]"), ("A-2", "[ ]")])
+        self.assertFalse(f.rig.sent)
+
+        # Feed the actual inserted row and dependency to TD's existing card port.
+        added = rows[1]
+        new = "task:alpha/" + added.task_id
+        world = f.rig.world
+        world.cards += (replace(card(new, row_order=1),
+            source=f"projects/alpha/tasks.md:{added.line}",
+            dependencies=("task:alpha/" + added.depends_on,)),)
+        world.graph = replace(world.graph, project_tasks={"project:alpha": (TASK, new)})
+        world.observation = replace(world.observation, cards=world.cards, scope=world.graph)
+        return new, added.line
+
+    def test_amendment_keeps_the_ordinary_readiness_and_custody_gates(self):
+        new, line = self.insert_task()
+        f = self.fx
+        snap = f.snapshot()
+        for scope in ("project:alpha", "lane:alpha"):
+            self.assertEqual([(r.task, r.readiness) for r in readiness_view(snap, scope)],
+                             [(TASK, "READY"), (new, "WAITING")])
+        self.assertIsNone(snap.tasks[new].holder)
+        self.refused(self.run_command("task-ready", new), "task-not-ready",
+                     f"projects/alpha/tasks.md:{line}")
+        self.refused(self.run_command("task-claim", new, "--session", DISPATCHER.ref,
+                     "--holder", HOLDER, "--request", "fixture", "--operation", "added"),
+                     "task-not-ready")
+        self.success(self.run_command("task-ready", TASK))
+        f.actor = HOLDER_KEY
+        self.refused(f.claim(), "actor-not-allowed")
+        self.assertFalse(f.rig.sent)
+        f.actor = DISPATCHER
+        self.success(f.claim())
+        state = f.snapshot().tasks[TASK]
+        self.assertEqual(state.holder, HOLDER_KEY)
+        self.refused(f.claim(operation="another"), "custody-conflict")
+        self.refused(f.release(attempt="another"), "stale-attempt")
+        self.success(f.release(attempt=state.attempt))
+        self.assertIsNone(f.snapshot().tasks[TASK].holder)
+
+    def test_inserted_work_is_claimable_after_its_dependency_lands(self):
+        new, _ = self.insert_task()
+        f = self.fx
+        f.history()
+        self.success(f.accept())
+        self.success(self.run_command("task-ready", new))
+        self.success(self.run_command("task-claim", new, "--session", DISPATCHER.ref,
+                     "--holder", HOLDER, "--request", "fixture", "--operation", "added"))
+        self.assertEqual(f.snapshot().tasks[new].holder, HOLDER_KEY)

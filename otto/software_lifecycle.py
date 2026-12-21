@@ -459,6 +459,11 @@ _CLOSE_STEP = "declare [dispatch] and export software_proofs"
 _POLICY_COMMANDS = frozenset({"task-close", "review-start", "review-verdict"})
 _POLICY_STEP = "export software_policy(invocation, session)"
 
+#: The installed manifest whose task argument names an EXISTING row whose
+#: custody the authority facts resolve. ``task-new`` and the ``review-*`` pair
+#: also name a task, but resolve ``allowed`` from the project scope instead.
+_CUSTODY_COMMAND = "task-close"
+
 
 def _refuse(lifecycle, code, message, source, step):
     """The pack state plus one located refusal finding."""
@@ -506,10 +511,13 @@ def _authority_state(snapshot_reader, invocation):
     ``dispatch_ports`` come from the workspace's declared ``[dispatch]``
     binding -- the same session ``dispatch.command`` builds. The full
     ``dispatch.command`` reader also computes a claim/accept plan and so needs a
-    task argument; the five project-scoped manifests (``project-new``,
-    ``project-ready``, ``project-claim``, ``project-move``, ``project-complete``)
-    name no task, so this composes the authority facts without the plan and
-    resolves ``allowed`` from the actors bound to the invocation's scope.
+    task argument; the project-scoped manifests name no task, so this composes
+    the authority facts without the plan and resolves ``allowed`` from the
+    actors bound to the invocation's scope. Only ``task-close`` resolves custody
+    from an existing row: ``task-new`` names the row it is about to create (no
+    custody exists yet) and the ``review-*`` pair authorize by role, so all
+    three resolve ``allowed`` from the project scope like the project-scoped
+    manifests.
     """
     from dataclasses import replace
 
@@ -522,19 +530,17 @@ def _authority_state(snapshot_reader, invocation):
     inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
     values = {"snapshot": snapshot, "dispatch": snapshot, "dispatch_ports": ports,
               "actor": role_pair(inputs.actor)}
-    if invocation.arguments.get("task") is not None:
-        # The manifest names the row id positionally (``task-close``, ``task-new``,
-        # ``review-*``); TD resolves custody from the canonical TaskRef, exactly as
+    name = project_name(invocation.arguments)
+    row = invocation.arguments.get("task")
+    if invocation.command == _CUSTODY_COMMAND and row is not None:
+        # ``task-close`` resolves custody from the canonical TaskRef, exactly as
         # ``software_close_state`` does, so the project is prefixed back on.
-        name = project_name(invocation.arguments)
-        row = invocation.arguments["task"]
         task_ref = f"task:{name}/{row}" if name else row
         session = _session(ports, snapshot, replace(
             invocation, arguments={**invocation.arguments, "task": task_ref}))
         values["session"] = session
         values["allowed"] = tuple(role_pair(actor) for actor in allowed_actors(session))
     else:
-        name = project_name(invocation.arguments)
         scope = f"project:{name}" if name else None
         values["allowed"] = (
             tuple(role_pair(binding.key) for binding in snapshot.actors
