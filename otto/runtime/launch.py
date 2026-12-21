@@ -787,6 +787,17 @@ def classify_executor_output(executor: str, stdout: str) -> ExecutorClassificati
 #: (MA-C Rule O3). It is never ``ok`` and never ``unknown``.
 UNCERTAIN_AFTER_START = "uncertain_after_start"
 
+
+def _killed_by_signal(returncode: int) -> bool:
+    """Whether a child died from a signal rather than returning its own status.
+
+    ``subprocess`` reports a signal death as the negated signal number. Such a
+    child (a supervisor, the OOM killer, or a cancelled job sent it) returned no
+    verdict of its own, so execution may have begun and its outcome is unknown:
+    it is terminal and is never replayed (MA-C Rule O3).
+    """
+    return returncode < 0
+
 @dataclass(frozen=True)
 class DeliveryOutcome:
     """What a backend did (or would do). ``status`` is the whole contract."""
@@ -916,6 +927,18 @@ class ExecBackend(HostBackend):
                                    detail=f"cannot run {shlex.join(argv)}: {exc}",
                                    command=argv, payload_bytes=request.payload_bytes)
         if completed.returncode != 0:
+            # A signal death is not the executor's own verdict: it was stopped
+            # before it could report, so execution may have begun and its
+            # outcome is unknown. That is terminal and is never replayed
+            # (MA-C Rule O3). A clean nonzero exit is the executor's own
+            # reported failure — a known outcome, safe to fall back from.
+            if _killed_by_signal(completed.returncode):
+                return DeliveryOutcome(
+                    self.name, UNCERTAIN_AFTER_START,
+                    detail=f"{shlex.join(argv)} was killed by signal "
+                           f"{-completed.returncode} before reporting; its outcome "
+                           "is unknown",
+                    command=argv, payload_bytes=request.payload_bytes)
             tail = (completed.stderr or completed.stdout or "").strip().splitlines()
             return DeliveryOutcome(
                 self.name, "refused",
@@ -1041,6 +1064,23 @@ class PluginBackend(ExecBackend):
         self.name = name
 
 
+def _fleet_receipt(stdout: str) -> dict | None:
+    """The job identity in the fleet driver's success receipt, or ``None``.
+
+    The driver prints one JSON object naming the job it submitted. Anything else
+    — empty, truncated or non-object output, or an object that omits ``job_id`` —
+    is a lost acknowledgement, not a delivery: the launch neither calls it
+    success nor falls back, because the job may already be running (MA-C Rule O3).
+    """
+    try:
+        parsed = json.loads(stdout or "")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict) or not parsed.get("job_id"):
+        return None
+    return {k: parsed[k] for k in ("job_id", "instance_id", "command_id") if k in parsed}
+
+
 class AwsEc2Backend(HostBackend):
     """``aws-ec2`` (alias ``aws``): submit the brief as a bounded EC2 fleet job.
 
@@ -1150,20 +1190,32 @@ class AwsEc2Backend(HostBackend):
                                    detail=f"cannot run the fleet driver: {exc}",
                                    command=plan, payload_bytes=request.payload_bytes)
         if completed.returncode != 0:
+            # The driver is a control plane, not the work itself: a nonzero exit
+            # — a signal death from a supervisor or the OOM killer included —
+            # never proves the fleet job was not submitted. Execution may have
+            # begun, so the outcome is unknown and the launch must not fall back
+            # to a second execution (MA-C Rule O3). Only a process that never
+            # started, or a pre-run refusal above, is a proven non-start.
+            if _killed_by_signal(completed.returncode):
+                stopped = f"was killed by signal {-completed.returncode}"
+            else:
+                stopped = f"exited {completed.returncode}"
             tail = (completed.stderr or completed.stdout or "").strip().splitlines()
             return DeliveryOutcome(
-                self.name, "refused",
-                detail=f"the fleet driver exited {completed.returncode}"
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"the fleet driver {stopped}; the job's outcome is unknown"
                        + (f": {tail[-1]}" if tail else ""),
                 command=plan, payload_bytes=request.payload_bytes)
-        identity: dict = {}
-        try:
-            parsed = json.loads(completed.stdout or "{}")
-            if isinstance(parsed, dict):
-                identity = {k: parsed[k] for k in ("job_id", "instance_id", "command_id")
-                            if k in parsed}
-        except json.JSONDecodeError:
-            identity = {}
+        identity = _fleet_receipt(completed.stdout)
+        if identity is None:
+            # The driver reported success but returned no usable job receipt, so
+            # the submission cannot be confirmed: a lost acknowledgement is
+            # uncertain, never a silent replay (MA-C Rule O3).
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail="the fleet driver exited 0 but returned no usable job "
+                       "receipt; its outcome is unknown",
+                command=plan, payload_bytes=request.payload_bytes)
         return DeliveryOutcome(self.name, "delivered",
                                detail="brief submitted as one bounded fleet job",
                                command=plan, payload_bytes=request.payload_bytes,
