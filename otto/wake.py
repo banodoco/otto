@@ -952,6 +952,12 @@ class TurnOneBrief:
     #: ready/pending/unknown/conflict/unsupported/refused): the prior attempt
     #: that was never acknowledged, read back from canonical state.
     journal: tuple[Mapping[str, Any], ...] = ()
+    #: The role's reachability directory (Opus 5.5 invariant 3): the declared
+    #: recipients a fresh session may message, drawn from structured rows.
+    directory: tuple[Mapping[str, Any], ...] = ()
+    #: Held ``STATUS``/``CLAIM`` check-ins, deduplicated by
+    #: ``(repo, issue, comment_id)``, surfaced to the recipient on wake.
+    held_check_ins: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -963,6 +969,8 @@ class TurnOneBrief:
             "hooks": list(self.hooks),
             "layers": dict(self.layers),
             "journal": [dict(entry) for entry in self.journal],
+            "directory": [dict(entry) for entry in self.directory],
+            "held_check_ins": [dict(entry) for entry in self.held_check_ins],
         }
 
     def render(self) -> str:
@@ -1008,6 +1016,25 @@ class TurnOneBrief:
                 lines.append(text.rstrip("\n"))
         else:
             lines.append("(no rendered brief layers)")
+        lines.append("--- who you can message ---")
+        if self.directory:
+            for recipient in self.directory:
+                detail = (f"{recipient.get('role', '?')}  "
+                          f"wake_owner {recipient.get('wake_owner') or 'relay'}  "
+                          f"state {recipient.get('state') or 'UNKNOWN'}")
+                board = recipient.get("board")
+                lines.append(f"{detail}  {board}" if board else detail)
+        else:
+            lines.append("(no declared directory)")
+        lines.append("--- held check-ins (deduped by repo, issue, comment_id) ---")
+        if self.held_check_ins:
+            for entry in self.held_check_ins:
+                lines.append(
+                    f"{entry.get('repo', '')}#{entry.get('issue', '')} "
+                    f"comment {entry.get('comment_id', '-')} "
+                    f"{entry.get('type') or entry.get('message_type') or 'STATUS'}")
+        else:
+            lines.append("(none held)")
         lines.append("--- hooks ---")
         lines.append("fleet-operations hooks declared: "
                      + (", ".join(self.hooks) if self.hooks else "(none)"))
@@ -1120,7 +1147,10 @@ class WakeSeam:
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
         checkpoint = self._checkpoint_state(request.attempt_id)
         tail = self._tail(request)
-        layers = self._brief_layers(request)
+        rendered = self._brief_render(request)
+        layers = dict(rendered.get("layers") or {})
+        directory = tuple(rendered.get("directory") or ())
+        held_check_ins = tuple(rendered.get("held_check_ins") or ())
         journal = self._journal(request)
         lease = self.leases.acquire(
             role=request.role, session=request.session, account=request.account,
@@ -1137,7 +1167,8 @@ class WakeSeam:
             role=lease.role, session=lease.session, account=lease.account,
             generation=lease.generation, wake_id=lease.wake_id, trigger=trigger,
             board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names(),
-            layers=layers, journal=journal)
+            layers=layers, journal=journal,
+            directory=directory, held_check_ins=held_check_ins)
         return Wake(lease=lease, trigger=trigger, brief=brief, event=event,
                     hooks=self.hooks.declared(), hook_results=hook_results)
 
@@ -1258,13 +1289,15 @@ class WakeSeam:
                           role=request.role, session=request.session,
                           limit=request.tail_limit)
 
-    def _brief_layers(self, request: WakeRequest) -> dict[str, str]:
-        """The workspace's ``render_brief`` layers for this role, or ``{}``.
+    def _brief_render(self, request: WakeRequest) -> dict[str, Any]:
+        """The workspace's ``render_brief`` result for this role, or ``{}``.
 
         The renderer is a whole replacement for the workspace's declaration:
         it is handed the request and returns a ``render_brief`` result. A
         renderer that refuses (``ok`` false) stops the boot rather than handing
         a fresh session a brief with no scope -- the seam's fail-closed rule.
+        ``boot`` reads the four layers and the reachability rows (the role
+        directory and the held check-ins) from the one result.
         """
         if self.renderer is None:
             return {}
@@ -1274,8 +1307,7 @@ class WakeSeam:
         if not rendered.get("ok"):
             reasons = ", ".join(str(reason) for reason in rendered.get("reasons") or ())
             raise WakeRefused(f"the brief renderer refused: {reasons or 'no reason given'}")
-        layers = rendered.get("layers")
-        return dict(layers) if isinstance(layers, Mapping) else {}
+        return dict(rendered)
 
     def _journal(self, request: WakeRequest) -> tuple[dict[str, Any], ...]:
         """The board's unresolved delivery-journal entries, as plain dicts.
@@ -1332,14 +1364,13 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: the HB-3 slot row (``schedules._row``) plus the three fields a route adds
-#: (``board``, ``trusted``, ``wake``). A row carrying anything else is refused
-#: rather than read, so a second declaration cannot be smuggled in beside the
-#: first -- and a machine identity is not a route field at all.
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``). A row carrying anything
+#: else is refused rather than read, so a second declaration cannot be smuggled
+#: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake"})
+                          "board", "trusted", "wake", "wake_owner"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 
@@ -1378,6 +1409,7 @@ class WakeRoute:
     board: str
     trusted: tuple[str, ...] = ()
     wake: bool = True
+    wake_owner: str = "relay"
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1389,6 +1421,8 @@ class WakeRoute:
             raise WakeRefused("a route's generation must be an integer >= 1")
         if not isinstance(self.wake, bool):
             raise WakeRefused("a route's wake must be true or false")
+        if self.wake_owner not in ("relay", "controller"):
+            raise WakeRefused("a route's wake_owner must be 'relay' or 'controller'")
         if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
             raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
         trusted = tuple(_route_text(login, "trusted login")
@@ -1416,7 +1450,8 @@ class WakeRoute:
         return cls(role=route["role"], run=route["run"], binding_id=route["binding_id"],
                    generation=route["generation"], session=route["session"],
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
-                   wake=route.get("wake", True))
+                   wake=route.get("wake", True),
+                   wake_owner=str(route.get("wake_owner") or "relay"))
 
     @property
     def repository(self) -> str:

@@ -15,9 +15,11 @@ from otto.cli import main
 from otto.config import DEFAULT_CHECK_IN
 from otto.hosts.schedule import plan_schedule
 from otto.runtime.schedules import (
+    DEFAULT_WAKE_OWNER,
     OPT_OUT,
     RUNNING,
     SCHEMA_VERSION,
+    WAKE_OWNERS,
     derive_from_paths,
     derive_routes,
     derive_routes_from_paths,
@@ -331,6 +333,57 @@ class Routes(unittest.TestCase):
             missing = derive_routes_from_paths([Path(tmp, "absent.md")], default_check_in="3h")
         self.assertEqual(table["routes"][0]["source"], str(path))
         self.assertEqual(missing, empty_routes())
+
+
+class WakeOwner(unittest.TestCase):
+    """Opus 5.5 invariant 1: one declared wake owner per route, ``relay`` by default."""
+
+    def test_an_undeclared_wake_owner_defaults_to_relay(self):
+        route = routes(brief(GOOD_ROUTE))["routes"][0]
+        self.assertEqual(route["wake_owner"], DEFAULT_WAKE_OWNER)
+        self.assertEqual(route["wake_owner"], "relay")
+        self.assertEqual(WAKE_OWNERS, ("relay", "controller"))
+
+    def test_an_explicit_controller_wake_owner_is_projected(self):
+        block = GOOD_ROUTE + 'wake_owner = "controller"\n'
+        self.assertEqual(routes(brief(block))["routes"][0]["wake_owner"], "controller")
+
+    def test_an_explicit_relay_wake_owner_is_projected(self):
+        block = GOOD_ROUTE + 'wake_owner = "relay"\n'
+        self.assertEqual(routes(brief(block))["routes"][0]["wake_owner"], "relay")
+
+    def test_an_unknown_wake_owner_fails_closed(self):
+        for bad in ('wake_owner = "otto"\n', 'wake_owner = "RELAY"\n',
+                    "wake_owner = true\n", 'wake_owner = ["relay"]\n',
+                    'wake_owner = ""\n'):
+            with self.subTest(case=bad.strip()):
+                self.assertEqual(routes(brief(GOOD_ROUTE + bad)), empty_routes())
+
+    def test_a_slot_may_declare_a_wake_owner_without_becoming_a_route(self):
+        # wake_owner is a route key; a boardless running brief stays a slot.
+        block = GOOD + 'wake_owner = "relay"\n'
+        self.assertEqual(routes(brief(block)), empty_routes())
+        self.assertEqual(len(slots(brief(block))["slots"]), 1)
+
+
+class RealLaneBriefs(unittest.TestCase):
+    """The lane briefs under dev/ derive their live routes once the State token runs."""
+
+    def test_the_lane_briefs_derive_a_relay_wake_owner_route(self):
+        root = Path(__file__).resolve().parents[1]
+        table = derive_routes_from_paths(
+            [root / "dev/releases/dispatch-mechanism.md",
+             root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"],
+            default_check_in="3h")
+        by_role = {route["role"]: route for route in table["routes"]}
+        self.assertEqual(set(by_role), {"otto-lead", "boards-hosts-orchestrator"})
+        self.assertEqual(by_role["otto-lead"]["board"], "banodoco/otto#174")
+        self.assertEqual(by_role["boards-hosts-orchestrator"]["board"],
+                         "banodoco/otto#176")
+        for role, route in by_role.items():
+            with self.subTest(role=role):
+                self.assertEqual(route["wake_owner"], "relay")
+                self.assertIn("astrid-worker-c954b8f9", route["trusted"])
 
 
 class FeedsPlanSchedule(unittest.TestCase):

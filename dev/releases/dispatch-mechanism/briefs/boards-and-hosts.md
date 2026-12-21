@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
+**State:** running — active, launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
@@ -52,6 +52,28 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` cards run on Bedrock Sonnet 5.5, and `S` cards and every review run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` (`dev/model-routing.yaml`). No browser is used.
 - **Initial cards:** HB-1 and DS-1 are route S and run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra`, which the dispatcher starts on the orchestrator's `GO` (owner, 10 December 2026, replacing Claude cloud workers). HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main. The bootstrap's Claude cloud session and its `ds-1-worker` do not apply to this lane.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
+- **Wake declaration:** one canonical `otto-schedule` block declares this lane's
+  wake once, in Git (C9-1/WR-5). Its `wake_owner = "relay"` names `personal-relay`
+  as the single waker while it owns wakes, so `otto-controller` can never
+  double-wake the lane during a later cutover. Liveness is the brief's canonical
+  `**State:**` leading token; the block activates only while that token is exactly
+  `running`.
+
+```otto-schedule
+role = "boards-hosts-orchestrator"
+run = "otto-organisations-2026-12"
+binding_id = "boards-hosts-orchestrator-binding"
+generation = 1
+session = "boards-hosts-orchestrator"
+timezone = "Europe/Berlin"
+due_minutes = [17, 47]
+scope = "Boards-and-hosts lane (board #176)"
+resource_policy = "No browser relay; runs and invokes native route-S reviews on EC2 via AWS Bedrock (dev/model-routing.yaml); opens no chats"
+board = "banodoco/otto#176"
+trusted = ["peteromallet", "astrid-worker-c954b8f9"]
+wake = true
+wake_owner = "relay"
+```
 - **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; `X`, `S` and review sessions run natively on EC2 at the release page's cap (owner, 9 December 2026). A native `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a native session or an Ember worker wrote it.
 - **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2a/HB-2b, HB-3 and HB-4 land on main as soon as each is accepted.

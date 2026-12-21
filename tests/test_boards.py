@@ -19,11 +19,12 @@ from otto import boards
 from otto.boards import (
     ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
     FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-    INFORMATIONAL, BoardFormatError, BoardMessage, BoardReadError,
-    ConditionalBoardReader, DeliveryOutcome, FetchResult, acknowledge,
-    board_types, capture_watermark, format_message, initial_delivery_state,
-    issue_types, load_delivery_state, parse_message, read_board, save_delivery_state,
-    watch_board,
+    INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage,
+    BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult,
+    RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
+    format_message, initial_delivery_state, interrupt_gate, issue_types,
+    load_delivery_state, parse_message, read_board, recipient_state,
+    save_delivery_state, wake_decision, watch_board,
 )
 
 
@@ -2226,6 +2227,70 @@ class BoundBoardJournalOrderTests(unittest.TestCase):
             self.assertEqual(raw[0]["receipt"], "receipt-correction")
             self.assertNotEqual(raw[0]["attempt_id"], original["attempt_id"])
             self.assertEqual(store.journal_get("slot", "original", original["digest"], 1), original)
+
+
+class RecipientLiveness(unittest.TestCase):
+    """Opus 5.5 invariant 2: UNKNOWN never wakes, drift warns, interrupts gate."""
+
+    def test_a_missing_state_is_unknown_never_live(self):
+        for value in (None, "", "   "):
+            with self.subTest(value=value):
+                state = recipient_state(value, age_seconds=37 * 60)
+                self.assertEqual(state.state, UNKNOWN)
+                self.assertFalse(state.live)
+                self.assertEqual(state.label, "UNKNOWN @37m")
+
+    def test_known_liveness_is_normalized(self):
+        for value in ("running", "active", "ACTIVE"):
+            with self.subTest(value=value):
+                self.assertTrue(recipient_state(value).live)
+        self.assertFalse(recipient_state("paused").live)
+
+    def test_unknown_posts_normally_but_never_speculatively_wakes(self):
+        wakes, reason = wake_decision(recipient_state(None, age_seconds=30))
+        self.assertFalse(wakes)
+        self.assertIn("no speculative wake", reason)
+        self.assertIn("UNKNOWN @30s", reason)
+
+    def test_a_live_recipient_may_be_woken_and_a_paused_one_may_not(self):
+        self.assertTrue(wake_decision(recipient_state("running"))[0])
+        self.assertFalse(wake_decision(recipient_state("paused"))[0])
+
+    def test_drift_warns_only_when_a_live_snapshot_changed(self):
+        self.assertIsNone(drift_warning(recipient_state("running"),
+                                        recipient_state("running")))
+        self.assertIsNone(drift_warning(recipient_state(None), recipient_state("paused")))
+        warning = drift_warning(recipient_state("running"), recipient_state("paused"))
+        self.assertIn("drifted", warning)
+        self.assertIn("running", warning)
+        self.assertIn("paused", warning)
+
+    def test_interrupt_gate_requires_a_reason_for_a_promoted_type(self):
+        self.assertIsNone(interrupt_gate("REQUEST", interrupt=True, reason=None))
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=False, reason=None))
+        refusal = interrupt_gate("STATUS", interrupt=True, reason="  ")
+        self.assertIn("--reason", refusal)
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=True, reason="owner paged"))
+
+    def test_interrupt_gate_enforces_the_rate_cap(self):
+        refusal = interrupt_gate("STATUS", interrupt=True, reason="paged",
+                                 recent=INTERRUPT_CAP)
+        self.assertIn("rate cap", refusal)
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=True, reason="paged",
+                                         recent=INTERRUPT_CAP - 1))
+
+    def test_native_interrupt_types_need_no_promotion(self):
+        """DECISION/TOOL-FAULT/REQUEST/BLOCKED/NACK already wake: `--interrupt` is a no-op."""
+        self.assertEqual(INTERRUPT_TYPES,
+                         frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"}))
+        for message_type in ("DECISION", "TOOL-FAULT"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        for message_type in ("REQUEST", "BLOCKED", "NACK"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        # A genuinely non-interrupt type still needs a reason to be promoted.
+        self.assertIsNotNone(interrupt_gate("STATUS", interrupt=True, reason=None))
 
 
 if __name__ == "__main__":

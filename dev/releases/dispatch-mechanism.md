@@ -9,7 +9,7 @@
 
 **Status:** active
 
-**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
+**State:** running — started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
 
 **Owner:** POM
 
@@ -88,6 +88,28 @@ Both lanes use [Amend an existing plan](../../guidance/workstreams/amend-plan.md
 | `boards-hosts-orchestrator` | :17 and :47 |
 | `boards-hosts-manager`, the dispatcher | :27 and :57 |
 | `otto-lead` | :52, hourly |
+
+**Wake declaration.** One canonical `otto-schedule` block declares the Lead's wake
+once, in Git (C9-1/WR-5). Its `wake_owner = "relay"` names `personal-relay` as the
+single waker while it owns wakes, so `otto-controller` can never double-wake the
+Lead during a later cutover. Liveness is this brief's canonical `**State:**`
+leading token; the block activates only while that token is exactly `running`.
+
+```otto-schedule
+role = "otto-lead"
+run = "otto-organisations-2026-12"
+binding_id = "otto-lead-binding"
+generation = 1
+session = "otto-lead"
+timezone = "Europe/Berlin"
+due_minutes = [52]
+scope = "Dispatch-mechanism release lead (board #174)"
+resource_policy = "Local session; wakes owned by the relay; opens no chats"
+board = "banodoco/otto#174"
+trusted = ["peteromallet", "astrid-worker-c954b8f9"]
+wake = true
+wake_owner = "relay"
+```
 
 **Capacity** (owner, 8 December 2026; updated to native routing). Two pools, counted separately:
 - **Initial cards** (DT-1, TD-1a, HB-1 and DS-1) each run natively on EC2, started by the lane's dispatcher and not the orchestrator, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes. DT-1 and HB-1 are read-only; DS-1's prototype writes are limited to its task branch and disposable consumer copies, never Otto or consumer main.

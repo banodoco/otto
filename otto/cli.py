@@ -276,6 +276,12 @@ def _parser() -> argparse.ArgumentParser:
     board_post.add_argument("--reconcile", action="store_true",
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
+    board_post.add_argument("--interrupt", action="store_true",
+                            help="promote a non-interrupt type (STATUS/ACK) so it wakes its "
+                                 "recipient; requires --reason. Callers that track recent "
+                                 "promotions also apply the per-recipient rate cap")
+    board_post.add_argument("--reason",
+                            help="why a non-interrupt --interrupt post wakes; required")
 
     board_ensure = board_commands.add_parser(
         "ensure", help="provision one scope's board from its binding (HB-11)",
@@ -2458,6 +2464,17 @@ def _board_post(args) -> int:
     raw = (sys.stdin.read() if args.message_file == Path("-")
            else args.message_file.read_text(encoding="utf-8"))
     message = parse_message(raw, extra_types=extra_types)
+    # Opus 5.5 invariant 2: `--interrupt` promotes a non-interrupt type so it
+    # wakes its recipient, but only with an explicit --reason (and within the
+    # caller's rate cap). A refused promotion never posts, so it cannot wake.
+    refusal = boards.interrupt_gate(message.message_type,
+                                    interrupt=bool(getattr(args, "interrupt", False)),
+                                    reason=getattr(args, "reason", None))
+    if refusal:
+        raise ValueError(refusal)
+    if getattr(args, "interrupt", False):
+        print(f"otto board post: --interrupt promoting {message.message_type} — "
+              f"{args.reason}", file=sys.stderr)
     effect = post_message(args.repo, args.issue, message, run=args.run,
                           actor=args.actor, actor_session=args.actor_session,
                           extra_types=extra_types, reconcile=args.reconcile,

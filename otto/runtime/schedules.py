@@ -26,6 +26,7 @@ declares its wake by carrying **exactly one** fenced block whose info string is
     board = "banodoco/otto#590"       # optional; a route's assignment→board link
     trusted = ["peteromallet"]        # optional; the wake trust set (author logins)
     wake = true                       # optional; false reads the board but never wakes
+    wake_owner = "relay"              # optional; "relay" (default) or "controller"
     ```
 
 Liveness is bound to the brief's **canonical Markdown state**, never to a second
@@ -62,14 +63,17 @@ manufactured from a guess. The module authors no schedule, installs nothing, rea
 no host and calls no model. Standard library only (Python 3.11+).
 
 ``derive_routes`` projects the **same** block to the assignment's reachability: the
-mailbox (``session``), the trust set (``trusted``) and wake eligibility (``wake``),
-plus the assignment→board link (``board``, ``owner/repo#N``). A route exists iff the
-brief's canonical state is running **and** it declares a board, so the three route keys
-are optional in the block but a running brief that declares no ``board`` is a scheduled
-slot, not a route. Eligibility is the Git state alone: a paused, done or retired brief
-yields no route whether its issue is closed or reopened, so a reopened issue can never
-resurrect a retired assignment. A route names a role, never a machine — its ``session``
-is a mailbox label and an EC2 instance id is refused.
+mailbox (``session``), the trust set (``trusted``), wake eligibility (``wake``) and
+the single wake owner (``wake_owner``), plus the assignment→board link (``board``,
+``owner/repo#N``). ``wake_owner`` is ``relay`` (default) or ``controller``; a route
+declares exactly one so a later cutover to ``otto-controller`` can never double-wake a
+lane still on the other. A route exists iff the brief's canonical state is running
+**and** it declares a board, so the route keys are optional in the block but a running
+brief that declares no ``board`` is a scheduled slot, not a route. Eligibility is the
+Git state alone: a paused, done or retired brief yields no route whether its issue is
+closed or reopened, so a reopened issue can never resurrect a retired assignment. A
+route names a role, never a machine — its ``session`` is a mailbox label and an EC2
+instance id is refused.
 """
 
 from __future__ import annotations
@@ -94,11 +98,21 @@ OPT_OUT = "none"
 REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
+#: The two wake owners a route may name: ``relay`` (today's behaviour, the
+#: ``personal-relay`` host owns every wake) and ``controller`` (``otto-controller``
+#: owns the wake). A route declares exactly one, so a later cutover can never
+#: double-wake a lane still on the other.
+WAKE_OWNERS = ("relay", "controller")
+
+#: The wake owner an undeclared route resolves to — today's behaviour.
+DEFAULT_WAKE_OWNER = "relay"
+
 #: The complete ``otto-schedule`` key set — the required fields plus the optional ones
 #: (``state``, ``check_in``, ``schedule`` for the slot; ``host`` for the static
-#: same-host refusal; ``board``, ``trusted``, ``wake`` for the route). Any other key
-#: is a schema error, never a forward-compatible extra.
-OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted", "wake")
+#: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner`` for the route).
+#: Any other key is a schema error, never a forward-compatible extra.
+OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted",
+                   "wake", "wake_owner")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -378,6 +392,21 @@ def _wake(value: object) -> bool:
     return True if value is _MISSING else value
 
 
+def _wake_owner(value: object) -> str:
+    """A route's single wake owner: ``relay`` (default) or ``controller``.
+
+    ``wake_owner`` names the one component allowed to wake the role, so a later
+    cutover to ``otto-controller`` can never double-wake a lane that still
+    declares ``relay``. An undeclared owner resolves to today's behaviour
+    (:data:`DEFAULT_WAKE_OWNER`); any other value is unreadable and fails closed.
+    """
+    if value is _MISSING:
+        return DEFAULT_WAKE_OWNER
+    if value not in WAKE_OWNERS:
+        raise ValueError("wake_owner must be 'relay' or 'controller'")
+    return value
+
+
 def _route(source: str, data: dict, default_check_in: str) -> dict:
     """One assignment route from one parsed declaration, or raise (never guess)."""
     route = _row(source, data, default_check_in)
@@ -385,6 +414,7 @@ def _route(source: str, data: dict, default_check_in: str) -> dict:
     route["board"] = _board(data.get("board"))
     route["trusted"] = _trusted(data.get("trusted", []))
     route["wake"] = _wake(data.get("wake", _MISSING))
+    route["wake_owner"] = _wake_owner(data.get("wake_owner", _MISSING))
     return route
 
 
