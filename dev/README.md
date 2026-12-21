@@ -13,6 +13,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 ### Active projects
 
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
+- [Comms lines and CLI](projects/comms-lines-and-cli/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
 - [Live improvement loop](projects/live-improvement-loop/plan.md)
