@@ -284,6 +284,41 @@ def _current_lanes(workspace, name: str) -> str:
     return str(sum(1 for edge in memberships if records[edge.source].status in CURRENT))
 
 
+def _governing_brief(workspace, name: str) -> str | None:
+    """The accepted brief revision a project's live lane is running under.
+
+    ``task-new``'s ``#accepted-brief`` guard compares the brief it read
+    against this revision, so a task whose brief has advanced since the pack
+    recorded it is refused rather than admitted on a stale citation. The
+    revision is the release document plus the lane brief it carries, exactly
+    the pair the lane was launched from; a project with no live lane resolves
+    no brief, so the guard refuses instead of fabricating one.
+    """
+    from .delivery_guards import CURRENT, _graph
+    from .ids import RecordRef
+    from .relationships import RelationshipError
+
+    try:
+        records, index = _graph(workspace)
+    except (RelationshipError, OSError, ValueError):
+        return None
+    for membership in index.incoming(RecordRef("project", name), "includes-project"):
+        lane = records.get(membership.source)
+        if lane is None or lane.status not in CURRENT:
+            continue
+        for edge in index.incoming(membership.source, "has-lane"):
+            release = records.get(edge.source)
+            if release is None:
+                continue
+            release_path = Path(workspace.root) / release.source.path
+            lane_path = Path(workspace.root) / lane.source.path
+            if release_path.is_file() and lane_path.is_file():
+                digest = hashlib.sha256(release_path.read_bytes())
+                digest.update(b"\0" + lane_path.read_bytes())
+                return digest.hexdigest()
+    return None
+
+
 def _completion_errors(invocation, name: str):
     """``_project_done`` errors for this project, or ``None`` when it is unread."""
     from dataclasses import replace
@@ -345,7 +380,9 @@ def read_lifecycle(invocation):
     path = f"projects/{name}/inputs.md"
     # The argument carries the identity; the pack carries the evidence.
     fields["project"] = name
-    values: dict[str, object] = {"project": name}
+    # The canonical project ref the manifests' row keys and board targets
+    # name; the argument carries the identity, the pack carries the evidence.
+    values: dict[str, object] = {"project": name, "project_ref": f"project:{name}"}
     if all((pack_dir / document).is_file() for document in _DOCUMENTS):
         revision = pack_revision(pack_dir)
         fields["source"] = revision
@@ -358,6 +395,9 @@ def read_lifecycle(invocation):
         fields["occupancy"] = "vacant" if _is_vacant(pack_dir) else "occupied"
     elif invocation.command == "task-new":
         fields["matches"] = _task_matches(pack_dir, invocation.arguments.get("task"))
+        brief = _governing_brief(workspace, name)
+        if brief is not None:
+            values["brief"] = brief
     elif invocation.command == "project-move":
         fields["current-lanes"] = _current_lanes(workspace, name)
     elif invocation.command == "project-complete":

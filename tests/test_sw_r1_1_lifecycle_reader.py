@@ -17,6 +17,7 @@ import tempfile
 import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,7 +32,8 @@ from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
                                      owner_decision_findings, pack_revision,
                                      read_lifecycle, software_lifecycle_reader)
 from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
-                            _SOFTWARE_TRANSITIONS, organisation_selection)
+                            _SOFTWARE_TRANSITIONS, create_project,
+                            organisation_selection)
 from otto.transitions import invoke
 from otto import cli
 
@@ -444,7 +446,78 @@ class LifecyclePackFactTests(unittest.TestCase):
         self.assertIn("completion-errors", state.values["evidence"].record.fields)
         self.assertIn("incomplete", {finding.code for finding in state.findings})
 
+    def test_project_ref_is_the_canonical_project_ref(self):
+        state = self.read("task-new", project="demo", task="T-1", lane="lane")
+        self.assertEqual(state.values["project_ref"], "project:demo")
 
+
+
+
+
+class GoverningBriefTests(unittest.TestCase):
+    """SW R1.1: ``task-new``'s ``brief`` resolves from the live lane's documents.
+
+    ``#accepted-brief`` compares the brief the pack records against the
+    revision of the release and lane brief the project's live lane runs under,
+    so a task admitted on a superseded brief is refused. A project with no live
+    lane resolves no brief, and the guard refuses rather than fabricating one.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.outer = Path(self._dir.name)
+        self.root = self.outer / "work"
+        subprocess.run(["git", "init", "-q", str(self.outer)], check=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["new", str(self.root), "--template", "software"])
+        self.assertEqual(code, 0, err.getvalue() + out.getvalue())
+        self.workspace = load_workspace(self.root)
+        create_project(self.workspace, "alpha")
+        self.workspace = load_workspace(self.root)
+
+    def lane(self, release="current", lane="alpha", status="active", project="alpha"):
+        folder = self.root / "releases" / release / "briefs"
+        folder.mkdir(parents=True, exist_ok=True)
+        (self.root / f"releases/{release}.md").write_text(
+            f"# Release\n\n**Status:** {status}\n\n## Relationships\n\n"
+            "| Relation | Target | Role |\n| --- | --- | --- |\n"
+            f"| has-lane | lane:{lane} | delivery |\n", encoding="utf-8")
+        path = folder / f"{lane}.md"
+        path.write_text(
+            f"# Lane\n\n**Status:** {status}\n\n## Relationships\n\n"
+            "| Relation | Target | Role |\n| --- | --- | --- |\n"
+            f"| includes-project | project:{project} | included |\n", encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+        return path
+
+    def read(self, command, **arguments):
+        return read_lifecycle(Invocation(command, self.root, arguments, (), self.workspace))
+
+    def test_brief_is_the_live_lane_brief_revision(self):
+        lane = self.lane()
+        release = self.root / "releases" / "current.md"
+        expected = sha256(release.read_bytes() + b"\0" + lane.read_bytes()).hexdigest()
+        state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
+        self.assertEqual(state.values["brief"], expected)
+
+    def test_an_advanced_brief_changes_the_revision(self):
+        lane = self.lane()
+        first = self.read("task-new", project="alpha", task="T-1", lane="alpha").values["brief"]
+        lane.write_text(lane.read_text() + "\n## Scope\n\nInclude alpha/T-1.\n", encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+        second = self.read("task-new", project="alpha", task="T-1", lane="alpha").values["brief"]
+        self.assertNotEqual(first, second)
+
+    def test_a_historical_lane_resolves_no_brief(self):
+        self.lane(status="historical")
+        state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
+        self.assertNotIn("brief", state.values)
+
+    def test_no_live_lane_resolves_no_brief(self):
+        state = self.read("task-new", project="alpha", task="T-1", lane="alpha")
+        self.assertNotIn("brief", state.values)
 
 
 class SoftwareSelectionBindingTests(unittest.TestCase):
