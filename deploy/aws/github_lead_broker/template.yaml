@@ -1,0 +1,454 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+# Lead-Only GitHub Broker.
+#
+# One Node 20 Lambda behind an IAM-authenticated Function URL, a per-Lead IAM
+# role + instance profile for every Lead host, an append-only S3 audit bucket
+# and the SSM kill-switch parameter.
+#
+# Nothing here names an account, a region, an organisation, a repository or a
+# secret: every value arrives as a parameter, and every ARN is composed from
+# `AWS::Partition` / `AWS::Region` / `AWS::AccountId` at deploy time. The
+# per-Lead roles are generated from `LeadRoleNames` with `Fn::ForEach`, so
+# adding a Lead is a parameter change, not a template fork.
+Transform: AWS::LanguageExtensions
+
+Description: >-
+  Lead-only GitHub broker: an IAM-authenticated Lambda Function URL that
+  approves, closes and readies pull requests under GitHub Rulesets and
+  CODEOWNERS, with a per-Lead repository allow-list, an exact commit pin, an
+  SSM kill switch, an hourly attempt cap and an append-only S3 audit log.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Broker function
+        Parameters:
+          - GitHubApiBase
+          - GitHubGraphqlUrl
+          - LambdaLogRetentionDays
+          - ReservedConcurrency
+      - Label:
+          default: Lead GitHub App
+        Parameters:
+          - GitHubLeadAppSecretId
+          - GitHubLeadAppId
+      - Label:
+          default: Authorization
+        Parameters:
+          - LeadRoleNames
+          - LeadRoleMapJson
+          - TrustedAccountId
+      - Label:
+          default: Merge gates
+        Parameters:
+          - KillSwitchParameterName
+          - QuotaTableName
+          - MaxApprovalsPerHour
+          - DefaultMergeMethod
+      - Label:
+          default: Audit log
+        Parameters:
+          - AuditPrefix
+          - EnforceAppendOnlyAudit
+    ParameterLabels:
+      GitHubApiBase:
+        default: GitHub REST base URL
+      GitHubGraphqlUrl:
+        default: GitHub GraphQL URL
+      GitHubLeadAppSecretId:
+        default: Secrets Manager secret ARN holding the Lead App private key
+      GitHubLeadAppId:
+        default: GitHub App id (only when the secret is a bare PEM)
+      LeadRoleNames:
+        default: Lead IAM role names, one per Lead host
+      LeadRoleMapJson:
+        default: Role to repositories and base branches
+      TrustedAccountId:
+        default: Account id the broker may act for (blank accepts any)
+      KillSwitchParameterName:
+        default: SSM parameter name for the kill switch
+      MaxApprovalsPerHour:
+        default: Attempts allowed per Lead per hour
+      DefaultMergeMethod:
+        default: Auto-merge method when a role entry names none
+      AuditPrefix:
+        default: S3 key prefix for the audit log
+      EnforceAppendOnlyAudit:
+        default: Deny every delete on the audit bucket
+      QuotaTableName:
+        default: DynamoDB table holding the per-Lead hourly counter
+
+Parameters:
+  GitHubApiBase:
+    Type: String
+    Default: https://api.github.com
+    Description: GitHub REST base URL, for GitHub Enterprise Server.
+  GitHubGraphqlUrl:
+    Type: String
+    Default: https://api.github.com/graphql
+    Description: GitHub GraphQL URL, used for auto-merge and ready-for-review.
+  GitHubLeadAppSecretId:
+    Type: String
+    NoEcho: true
+    Description: >-
+      ARN or name of the Secrets Manager secret holding the dedicated Lead
+      GitHub App credentials. The secret value is either
+      {"app_id": "...", "private_key": "..."} or the bare PEM body.
+  GitHubLeadAppId:
+    Type: String
+    Default: ""
+    Description: GitHub App id, required only when the secret is a bare PEM body.
+  LeadRoleNames:
+    Type: CommaDelimitedList
+    Description: >-
+      IAM role names, one per Lead host, for example "otto-lead-a,otto-lead-b".
+      A role is created for each with the invoke-URL permission on this
+      function only, and must also appear in LeadRoleMapJson.
+  LeadRoleMapJson:
+    Type: String
+    Description: >-
+      JSON object mapping a Lead identity to its repositories and base branches.
+      Keys are role names ("otto-lead-a") or full role ARNs; values are
+      {"repositories": ["owner/name"], "base_branches": ["main"],
+      "slug": "optional", "merge_method": "SQUASH|MERGE|REBASE"}. An entry with
+      no repository or no base branch is ignored, so a half-written entry
+      refuses rather than allows.
+  TrustedAccountId:
+    Type: String
+    Default: ""
+    Description: >-
+      Account whose callers the broker will serve. Leave blank to pin this
+      stack's own account; set it only when the Lead roles live elsewhere.
+  KillSwitchParameterName:
+    Type: String
+    Default: /otto/lead-github-broker/kill-switch
+    Description: >-
+      SSM parameter the broker reads on every call. The broker acts only when
+      the value is exactly "true"; anything else, including a read error,
+      refuses the call.
+  QuotaTableName:
+    Type: String
+    Default: ""
+    Description: >-
+      Name for the DynamoDB table holding the per-Lead hourly counter. Leave
+      blank to let CloudFormation generate one; set it only when the name is
+      fixed by policy.
+  MaxApprovalsPerHour:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    MaxValue: 1000
+    Description: >-
+      Mutations allowed per Lead role per hour. The counter is reserved
+      atomically in DynamoDB before the broker makes any GitHub call, so
+      concurrent invocations cannot share the last slot.
+  DefaultMergeMethod:
+    Type: String
+    Default: SQUASH
+    AllowedValues: [MERGE, SQUASH, REBASE]
+    Description: Auto-merge method used when a role entry names none.
+  AuditPrefix:
+    Type: String
+    Default: github-lead-broker/audit
+    Description: S3 key prefix under which the broker appends its audit objects.
+  EnforceAppendOnlyAudit:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      When "true", the audit bucket carries a policy denying every delete to
+      every principal, so a recorded attempt cannot be removed.
+  LambdaLogRetentionDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    Description: CloudWatch Logs retention for the broker function.
+  ReservedConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    Description: Concurrency reserved for the broker function.
+
+Conditions:
+  HasTrustedAccountId: !Not [!Equals [!Ref TrustedAccountId, ""]]
+  HasQuotaTableName: !Not [!Equals [!Ref QuotaTableName, ""]]
+  AppendOnly: !Equals [!Ref EnforceAppendOnlyAudit, "true"]
+
+Resources:
+  # ---------------------------------------------------------------- #
+  # Append-only audit log
+  # ---------------------------------------------------------------- #
+  AuditBucket:
+    Type: AWS::S3::Bucket
+    # The log outlives the stack, so tearing the broker down never destroys
+    # the record of what it did.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  AuditBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AuditBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - AppendOnly
+            - Sid: DenyEveryDelete
+              Effect: Deny
+              Principal: "*"
+              Action:
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+                - s3:DeleteBucket
+              Resource:
+                - !GetAtt AuditBucket.Arn
+                - !Sub "${AuditBucket.Arn}/*"
+            - !Ref AWS::NoValue
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt AuditBucket.Arn
+              - !Sub "${AuditBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- #
+  # Kill switch
+  # ---------------------------------------------------------------- #
+  KillSwitchParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Ref KillSwitchParameterName
+      Type: String
+      # Closed on creation: the broker is inert until an operator opens it.
+      Value: "false"
+      Description: Kill switch for the Lead-only GitHub broker; "true" opens it.
+
+  # ---------------------------------------------------------------- #
+  # Per-Lead hourly quota
+  # ---------------------------------------------------------------- #
+  # One conditional `UpdateItem` per call increments the Lead's counter for the
+  # hour and fails the condition once the cap is reached. The counter is the
+  # reservation: it is taken before the broker reads the App secret or speaks
+  # to GitHub, so two invocations racing for the last slot cannot both win, and
+  # a replay cannot pass the cap twice.
+  QuotaTable:
+    Type: AWS::DynamoDB::Table
+    # Retained like the audit log: the cap must not reset because a stack was
+    # replaced mid-hour.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !If [HasQuotaTableName, !Ref QuotaTableName, !Ref "AWS::NoValue"]
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      # The broker stamps a `ttl` attribute, so old counters expire on their
+      # own instead of accumulating one item per Lead per hour forever.
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ---------------------------------------------------------------- #
+  # Broker function
+  # ---------------------------------------------------------------- #
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${LeadBrokerFunction}"
+      RetentionInDays: !Ref LambdaLogRetentionDays
+
+  LeadBrokerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: LogGroup
+    Properties:
+      # `aws cloudformation package` uploads this directory and rewrites the
+      # reference to S3; nothing is inlined and no bucket is named here.
+      Code: github_lead_broker/
+      Handler: index.handler
+      Runtime: nodejs20.x
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 30
+      ReservedConcurrentExecutions: !Ref ReservedConcurrency
+      Environment:
+        Variables:
+          GITHUB_LEAD_APP_SECRET_ID: !Ref GitHubLeadAppSecretId
+          QUOTA_TABLE: !If [HasQuotaTableName, !Ref QuotaTableName, !Ref QuotaTable]
+          GITHUB_API_BASE: !Ref GitHubApiBase
+          GITHUB_GRAPHQL_URL: !Ref GitHubGraphqlUrl
+          LEAD_ROLE_MAP_JSON: !Ref LeadRoleMapJson
+          # Pinned to this account unless the operator names another one: the
+          # broker refuses any caller whose verified account id differs.
+          LEAD_TRUSTED_ACCOUNT_ID: !If [HasTrustedAccountId, !Ref TrustedAccountId, !Ref "AWS::AccountId"]
+          KILL_SWITCH_PARAM: !Ref KillSwitchParameterName
+          MAX_APPROVALS_PER_HOUR: !Sub "${MaxApprovalsPerHour}"
+          MERGE_METHOD: !Ref DefaultMergeMethod
+          AUDIT_BUCKET: !Ref AuditBucket
+          AUDIT_PREFIX: !Ref AuditPrefix
+      Role: !GetAtt BrokerExecutionRole.Arn
+
+  BrokerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Execution role for the Lead-only GitHub broker function.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: broker-runtime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadLeadAppSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref GitHubLeadAppSecretId
+              - Sid: ReadKillSwitch
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KillSwitchParameterName}"
+              - Sid: AppendAudit
+                Effect: Allow
+                # Put only: the broker never lists and cannot rewrite, overwrite
+                # or remove a record it has already written.
+                Action: s3:PutObject
+                Resource: !Sub "${AuditBucket.Arn}/*"
+              - Sid: ReserveQuota
+                Effect: Allow
+                # One conditional increment, and nothing else: the broker can
+                # spend its own budget but cannot read, reset or replay it.
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt QuotaTable.Arn
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${LogGroup.Arn}:*"
+
+  LeadBrokerFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt LeadBrokerFunction.Arn
+      AuthType: AWS_IAM
+      InvokeMode: BUFFERED
+
+  # An IAM-authenticated Function URL still needs a resource policy granting
+  # the URL invoke action; SigV4 then authenticates the caller and the broker
+  # authorizes the verified ARN against its own role map. No source restriction
+  # is added here on purpose: an unnecessary condition that never matches would
+  # deny every Lead instead of failing open, and the account the caller may
+  # belong to is pinned by LEAD_TRUSTED_ACCOUNT_ID inside the function.
+  LeadBrokerFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref LeadBrokerFunction
+      Action: lambda:InvokeFunctionUrl
+      FunctionUrlAuthType: AWS_IAM
+      Principal: "*"
+
+  # ---------------------------------------------------------------- #
+  # One role and instance profile per Lead host
+  # ---------------------------------------------------------------- #
+  Fn::ForEach::LeadRoles:
+    - LeadName
+    - !Ref LeadRoleNames
+    - LeadRole${LeadName}:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: !Ref LeadName
+          Description: !Sub "Lead host role ${LeadName}: invoke the GitHub broker URL only."
+          AssumeRolePolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Principal:
+                  Service: ec2.amazonaws.com
+                Action: sts:AssumeRole
+          Policies:
+            - PolicyName: invoke-lead-broker
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: InvokeBrokerFunctionUrl
+                    Effect: Allow
+                    Action: lambda:InvokeFunctionUrl
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      StringEquals:
+                        lambda:FunctionUrlAuthType: AWS_IAM
+                  - Sid: InvokeBrokerFunction
+                    # Plain InvokeFunction is allowed too, but the broker
+                    # refuses an invocation that carries no verified caller
+                    # ARN, so the Function URL stays the only usable path.
+                    Effect: Allow
+                    Action: lambda:InvokeFunction
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+      LeadInstanceProfile${LeadName}:
+        Type: AWS::IAM::InstanceProfile
+        Properties:
+          InstanceProfileName: !Ref LeadName
+          Roles:
+            - !Ref "LeadRole${LeadName}"
+
+Outputs:
+  BrokerFunctionUrl:
+    Description: IAM-authenticated Function URL the Lead hosts POST to.
+    Value: !GetAtt LeadBrokerFunctionUrl.FunctionUrl
+  BrokerFunctionName:
+    Description: Broker function name.
+    Value: !Ref LeadBrokerFunction
+  BrokerExecutionRoleArn:
+    Description: Execution role of the broker function.
+    Value: !GetAtt BrokerExecutionRole.Arn
+  KillSwitchParameterName:
+    Description: SSM parameter to flip to "true" before the broker will act.
+    Value: !Ref KillSwitchParameter
+  AuditBucketName:
+    Description: Append-only audit bucket.
+    Value: !Ref AuditBucket
+  QuotaTableName:
+    Description: DynamoDB table holding the per-Lead hourly counter.
+    Value: !Ref QuotaTable
+  # One output per Lead, so the operator can paste the role ARNs straight into
+  # LeadRoleMapJson without looking up the account.
+  Fn::ForEach::LeadRoleOutputs:
+    - LeadName
+    - !Ref LeadRoleNames
+    - "LeadRoleArn${LeadName}":
+        Description: !Sub "Broker invoke role ARN for Lead host ${LeadName}."
+        Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"

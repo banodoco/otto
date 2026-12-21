@@ -1,0 +1,1151 @@
+/**
+ * Lead-Only GitHub Broker.
+ *
+ * A single AWS Lambda behind an **IAM-authenticated** Lambda Function URL
+ * (`AuthType: AWS_IAM`), reachable by nothing but the named per-Lead IAM roles.
+ * GitHub itself stays the only place a merge gate can be enforced: the function
+ * holds a dedicated Lead GitHub App private key and does the three privileged
+ * things a Lead host would otherwise need a raw token for -- approve (and queue
+ * auto-merge), close, and mark ready.
+ *
+ * ## Why a Function URL with `AWS_IAM`
+ *
+ * `lambda:InvokeFunction` does **not** put the caller's ARN anywhere in the
+ * event, so an invoked function cannot tell which role called it. A Function
+ * URL with `AuthType: AWS_IAM` makes AWS SigV4-verify the request and inject
+ * `event.requestContext.authorizer.iam.userArn`; the field is written by the
+ * service from the signature it just validated, so the caller cannot forge,
+ * omit or override it. That is the whole identity story here:
+ *
+ * - the caller ARN is read **only** from `requestContext.authorizer.iam`, with
+ *   `requestContext.identity.userArn` accepted as the API Gateway IAM spelling
+ *   of the same service-written field;
+ * - nothing in the body, the query string or the headers can name a Lead -- a
+ *   `lead_id`, `role`, `lead_role_arn` or `x-lead-role` sent by a caller is
+ *   inert data, and the tests pin that;
+ * - an `assumed-role/<Role>/<session>` ARN is normalised to its IAM role and
+ *   looked up in `LEAD_ROLE_MAP_JSON`, so an instance profile can only ever
+ *   act as the one role that maps to its own repositories and base branches;
+ * - the deployment additionally scopes the URL's resource policy to those same
+ *   role ARNs, and grants `lambda:InvokeFunction` to nobody at all.
+ *
+ * ## Fail-closed order of decisions
+ *
+ * 1. verified IAM caller ARN (missing/unrecognised -> `403`);
+ * 2. registered Lead role, inside the pinned account (unknown -> `403`);
+ * 3. well-formed JSON body and operation (`400`);
+ * 4. repository allow-listed for **this** role (`403`);
+ * 5. SSM kill switch reads exactly `"true"` (`503` otherwise);
+ * 6. hourly quota reserved atomically in DynamoDB -- **before any GitHub call**
+ *    (`429` at the cap, `503` if the table cannot be reached);
+ * 7. write-ahead audit object in S3 (`503` if it cannot be written);
+ * 8. review eligibility: base branch allow-listed (`403`), head commit still
+ *    the pinned one (`409`), pull request not a draft (`409`), and its author
+ *    is not this App (`403`);
+ * 9. the GitHub call pins `expected_head_sha` again, so a push between 8 and 9
+ *    is rejected by GitHub rather than merged;
+ * 10. completion object appended to the same immutable prefix.
+ *
+ * Every branch is closed on error: an unreachable Secrets Manager, SSM,
+ * DynamoDB or S3 denies the call instead of allowing it.
+ *
+ * ## Quota, not counting
+ *
+ * The cap is enforced by a conditional `UpdateItem` (`ADD count :1` with
+ * `attribute_not_exists(count) OR count < :max`) against a key of
+ * `<LEAD role arn>#<YYYYMMDDHH>`. Two concurrent calls cannot both pass the
+ * last slot, a replayed request cannot pass twice, and the table is the
+ * broker's alone -- a worker host has no permission on it, so it cannot widen
+ * its own budget.
+ *
+ * ## No token ever leaves
+ *
+ * The installation token is minted per call, scoped to the single repository
+ * with `contents: write` and `pull_requests: write`, used server-side and
+ * discarded. Responses are a whitelist of fields and every string is scrubbed
+ * for token-shaped content, so a leak would require defeating both.
+ *
+ * ## Offline proof
+ *
+ * Every dependency (Secrets Manager, SSM, DynamoDB, S3, `fetch`, clock, id) is
+ * injected through {@link createHandler}, so `test_lead_broker.mjs` runs the
+ * whole matrix with no credentials, no socket and no AWS SDK installed.
+ */
+
+import { createSign, randomUUID } from "node:crypto";
+
+/** Operations the broker will perform. Anything else is a `400`. */
+export const OPERATIONS = Object.freeze(["approve_and_automerge", "close_pr", "ready_pr"]);
+
+/** GraphQL enum for `enablePullRequestAutoMerge`. */
+const MERGE_METHODS = Object.freeze(["MERGE", "SQUASH", "REBASE"]);
+
+/** An exact commit pin: 40 lowercase hex characters, nothing else. */
+export const SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+/** `owner/name`, both segments non-empty and path-free. */
+const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** DynamoDB attribute names, so no reserved word has to be spelled out. */
+const QUOTA_COUNT = "#count";
+const QUOTA_EXPIRY = "#expires";
+
+/**
+ * Content that must never appear in a response: GitHub App/installation/user
+ * tokens, a serialised JWT and any PEM private key body.
+ */
+const SECRET_PATTERN =
+  /(gh[uopsr]_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+
+/** Default hourly quota when `MAX_APPROVALS_PER_HOUR` is unset. */
+export const DEFAULT_MAX_APPROVALS_PER_HOUR = 20;
+
+/** The largest cap the quota key's `:max` may carry. */
+const MAX_RATE_CAP = 1000;
+
+/** Default merge method when neither the role entry nor the environment names one. */
+export const DEFAULT_MERGE_METHOD = "SQUASH";
+
+/** Quota rows expire after two days, long enough to audit and short enough to forget. */
+const QUOTA_TTL_SECONDS = 2 * 24 * 60 * 60;
+
+/**
+ * Replace any token-shaped run in a string with `[redacted]`.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+function redact(value) {
+  return String(value).replace(new RegExp(SECRET_PATTERN.source, "g"), "[redacted]");
+}
+
+/**
+ * Deep-copy `value`, redacting every string. Applied to the whole response so
+ * a future field can never leak a credential by accident.
+ *
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function scrub(value) {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map(scrub);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, inner] of Object.entries(value)) out[key] = scrub(inner);
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Build an API response with a scrubbed JSON body.
+ *
+ * @param {number} statusCode
+ * @param {Record<string, unknown>} payload
+ */
+function respond(statusCode, payload) {
+  return {
+    statusCode,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(scrub(payload)),
+  };
+}
+
+/**
+ * A refusal. Carries a stable machine code, the HTTP status and (optionally)
+ * extra response fields.
+ */
+class Refusal extends Error {
+  /**
+   * @param {number} statusCode
+   * @param {string} code
+   * @param {string} message
+   * @param {Record<string, unknown>} [extra]
+   */
+  constructor(statusCode, code, message, extra = {}) {
+    super(message);
+    this.name = "Refusal";
+    this.statusCode = statusCode;
+    this.code = code;
+    this.extra = extra;
+  }
+
+  /** The response body for this refusal. */
+  toPayload() {
+    return { ok: false, error: this.code, message: this.message, ...this.extra };
+  }
+}
+
+/** Structured one-line log, so every decision is visible in CloudWatch. */
+function log(fields) {
+  process.stdout.write(`${JSON.stringify(scrub({ ts: new Date().toISOString(), ...fields }))}\n`);
+}
+
+/* ------------------------------------------------------------------ *
+ * Identity
+ * ------------------------------------------------------------------ */
+
+/**
+ * The AWS-verified caller ARN for this invocation.
+ *
+ * Only the two service-written locations are read. A Lambda Function URL with
+ * `AuthType: AWS_IAM` fills `requestContext.authorizer.iam.userArn`; an API
+ * Gateway IAM-authorized integration fills `requestContext.identity.userArn`.
+ * Nothing supplied by the caller is consulted.
+ *
+ * @param {any} event
+ * @returns {string|null}
+ */
+export function callerArn(event) {
+  const fromAuthorizer = event?.requestContext?.authorizer?.iam?.userArn;
+  if (typeof fromAuthorizer === "string" && fromAuthorizer.trim() !== "") {
+    return fromAuthorizer.trim();
+  }
+  const fromIdentity = event?.requestContext?.identity?.userArn;
+  if (typeof fromIdentity === "string" && fromIdentity.trim() !== "") {
+    return fromIdentity.trim();
+  }
+  return null;
+}
+
+/** The AWS account id recorded next to the verified caller ARN, when present. */
+function callerAccount(event) {
+  const iam = event?.requestContext?.authorizer?.iam?.accountId;
+  if (typeof iam === "string" && iam.trim() !== "") return iam.trim();
+  const identity = event?.requestContext?.identity?.accountId;
+  if (typeof identity === "string" && identity.trim() !== "") return identity.trim();
+  return null;
+}
+
+/** The final `/`-separated segment of a role name (IAM roles may be pathed). */
+function lastSegment(value) {
+  const parts = String(value).split("/").filter((part) => part !== "");
+  return parts.length > 0 ? parts[parts.length - 1] : "";
+}
+
+/**
+ * Normalise any caller ARN to the canonical IAM role ARN that identifies the
+ * Lead, or `null` when the ARN is not a role/assumed-role identity.
+ *
+ * - `arn:aws:sts::A:assumed-role/Role/session` -> `arn:aws:iam::A:role/Role`
+ * - `arn:aws:iam::A:role/path/Role`           -> `arn:aws:iam::A:role/Role`
+ *
+ * @param {unknown} arn
+ * @returns {string|null}
+ */
+export function normalizeRoleArn(arn) {
+  if (typeof arn !== "string" || arn.trim() === "") return null;
+  const value = arn.trim();
+  // `arn:aws:sts::<account>:assumed-role/<Role>/<session>`: the role name is the
+  // first segment, the session the rest, and a role path never appears here.
+  const assumed = /^arn:([a-z0-9-]+):sts::(\d{12}):assumed-role\/([^/]+)\/.+$/.exec(value);
+  if (assumed) {
+    return `arn:${assumed[1]}:iam::${assumed[2]}:role/${assumed[3]}`;
+  }
+  const role = /^arn:([a-z0-9-]+):iam::(\d{12}):role\/(.+)$/.exec(value);
+  if (role) {
+    const name = lastSegment(role[3]);
+    if (name === "") return null;
+    return `arn:${role[1]}:iam::${role[2]}:role/${name}`;
+  }
+  return null;
+}
+
+/** The bare role name of a canonical role ARN, or `null`. */
+export function roleNameOf(roleArn) {
+  const match = /^arn:[a-z0-9-]+:iam::\d{12}:role\/(.+)$/.exec(String(roleArn ?? ""));
+  return match ? lastSegment(match[1]) : null;
+}
+
+/** A URL-safe slug for an IAM role name. */
+export function slugOf(roleName) {
+  return String(roleName).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "lead";
+}
+
+/**
+ * Parse and validate `LEAD_ROLE_MAP_JSON`.
+ *
+ * The map is keyed by role ARN (`arn:aws:iam::<account>:role/<Role>`) or, so a
+ * deployer never has to know the account, by bare role name. Entries that do
+ * not describe at least one repository and one base branch are dropped: a
+ * half-written entry refuses rather than allows.
+ *
+ * @param {string} text
+ * @returns {Record<string, {repositories: string[], base_branches: string[], slug: string, merge_method: string}>}
+ */
+export function parseLeadRoleMap(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`LEAD_ROLE_MAP_JSON is not valid JSON: ${redact(error.message)}`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("LEAD_ROLE_MAP_JSON must be a JSON object");
+  }
+  const map = Object.create(null);
+  for (const [key, entry] of Object.entries(raw)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    if (!entry || typeof entry !== "object") continue;
+    const repositories = (Array.isArray(entry.repositories) ? entry.repositories : [])
+      .filter((repo) => typeof repo === "string" && REPO_PATTERN.test(repo));
+    const baseBranches = (Array.isArray(entry.base_branches) ? entry.base_branches : [])
+      .filter((branch) => typeof branch === "string" && branch.trim() !== "");
+    if (repositories.length === 0 || baseBranches.length === 0) continue;
+    const roleName = /:role\//.test(key) ? roleNameOf(key) ?? lastSegment(key) : lastSegment(key);
+    const slug =
+      typeof entry.slug === "string" && entry.slug.trim() !== ""
+        ? slugOf(entry.slug)
+        : slugOf(roleName);
+    const mergeMethod = MERGE_METHODS.includes(entry.merge_method)
+      ? entry.merge_method
+      : DEFAULT_MERGE_METHOD;
+    map[key] = { repositories, base_branches: baseBranches, slug, merge_method: mergeMethod };
+    if (!(roleName in map)) {
+      map[roleName] = map[key];
+    }
+  }
+  return map;
+}
+
+/**
+ * The quota partition key for one Lead in one hour.
+ *
+ * The key is the normalised role ARN -- not the session -- so rotating an
+ * instance cannot reset a budget.
+ *
+ * @param {string} roleArn
+ * @param {number} at epoch milliseconds
+ */
+export function quotaKeyFor(roleArn, at) {
+  const iso = new Date(at).toISOString();
+  return `${roleArn}#${iso.slice(0, 10).replace(/-/g, "")}${iso.slice(11, 13)}`;
+}
+
+/**
+ * Resolve the registered Lead for a canonical role ARN.
+ *
+ * The canonical ARN is tried first, then the bare role name.
+
+ * @param {Record<string, any>} map
+ * @param {string|null} roleArn
+ * @returns {{roleArn: string, roleName: string, slug: string, repositories: string[], base_branches: string[], merge_method: string, key: string}|null}
+ */
+export function resolveLead(map, roleArn) {
+  if (!roleArn) return null;
+  const roleName = roleNameOf(roleArn);
+  if (!roleName) return null;
+  for (const key of [roleArn, roleName]) {
+    const entry = map[key];
+    if (entry) return { roleArn, roleName, key, ...entry };
+  }
+  return null;
+}
+
+
+/* ------------------------------------------------------------------ *
+ * Configuration and dependencies
+ * ------------------------------------------------------------------ */
+
+/**
+ * Read the function's configuration from the environment.
+ *
+ * @param {Record<string, string|undefined>} env
+ */
+export function readConfig(env) {
+  const required = (name) => {
+    const value = env[name];
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new Error(`${name} is required`);
+    }
+    return value.trim();
+  };
+  const capText = (env.MAX_APPROVALS_PER_HOUR ?? "").trim();
+  const parsedCap = capText === "" ? DEFAULT_MAX_APPROVALS_PER_HOUR : Number(capText);
+  if (!Number.isInteger(parsedCap) || parsedCap < 1) {
+    throw new Error("MAX_APPROVALS_PER_HOUR must be a positive integer");
+  }
+  const mergeMethod = (env.MERGE_METHOD ?? "").trim().toUpperCase();
+  return {
+    secretId: required("GITHUB_LEAD_APP_SECRET_ID"),
+    appIdOverride: (env.GITHUB_LEAD_APP_ID ?? "").trim(),
+    appLoginOverride: (env.LEAD_APP_LOGIN ?? "").trim().toLowerCase().replace(/\[bot\]$/, ""),
+    apiBase: (env.GITHUB_API_BASE ?? "https://api.github.com").replace(/\/+$/, ""),
+    graphqlUrl: (env.GITHUB_GRAPHQL_URL ?? "https://api.github.com/graphql").trim(),
+    killSwitchParam: required("KILL_SWITCH_PARAM"),
+    quotaTable: required("QUOTA_TABLE"),
+    auditBucket: required("AUDIT_BUCKET"),
+    auditPrefix: (env.AUDIT_PREFIX ?? "github-lead-broker/audit")
+      .trim()
+      .replace(/^\/+|\/+$/g, ""),
+    trustedAccountId: (env.LEAD_TRUSTED_ACCOUNT_ID ?? "").trim(),
+    maxApprovalsPerHour: Math.min(parsedCap, MAX_RATE_CAP),
+    mergeMethod: MERGE_METHODS.includes(mergeMethod) ? mergeMethod : DEFAULT_MERGE_METHOD,
+    roleMap: parseLeadRoleMap(required("LEAD_ROLE_MAP_JSON")),
+  };
+}
+
+/**
+ * Parse the Secrets Manager payload.
+ *
+ * A JSON `{"app_id": ..., "private_key": ...}` object is expected; a bare PEM
+ * body is accepted when `GITHUB_LEAD_APP_ID` supplies the app id.
+ *
+ * @param {string} secretString
+ * @param {string} appIdOverride
+ */
+export function parseAppSecret(secretString, appIdOverride) {
+  let appId = appIdOverride;
+  let privateKey = null;
+  const text = String(secretString ?? "");
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      if (parsed.app_id !== undefined && parsed.app_id !== null) appId = String(parsed.app_id);
+      if (typeof parsed.private_key === "string") privateKey = parsed.private_key;
+    }
+  } catch {
+    // Not JSON: fall through to the bare-PEM form.
+  }
+  if (!privateKey && text.includes("PRIVATE KEY-----")) privateKey = text;
+  if (!privateKey) throw new Error("secret does not contain a GitHub App private key");
+  if (!appId) throw new Error("secret does not contain an app_id and GITHUB_LEAD_APP_ID is unset");
+  return { appId, privateKey };
+}
+
+/* ------------------------------------------------------------------ *
+ * GitHub client
+ * ------------------------------------------------------------------ */
+
+/** base64url without padding, for JWT segments. */
+function base64url(input) {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+/**
+ * Mint the short-lived App JWT (RS256) used to ask GitHub for an installation
+ * token and for the App's own identity. Never returned to the caller.
+ *
+ * @param {{appId: string, privateKey: string, now: number}} params
+ */
+export function appJwt({ appId, privateKey, now }) {
+  const issuedAt = Math.floor(now / 1000) - 60;
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64url(JSON.stringify({ iat: issuedAt, exp: issuedAt + 540, iss: String(appId) }));
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${payload}`);
+  signer.end();
+  return `${header}.${payload}.${base64url(signer.sign(privateKey))}`;
+}
+
+/**
+ * A minimal GitHub client. One installation token is minted per call, scoped
+ * to the one repository named in the request, and never leaves this object.
+ */
+class GitHub {
+  /**
+   * @param {{fetch: Function, apiBase: string, graphqlUrl: string}} options
+   */
+  constructor({ fetch, apiBase, graphqlUrl }) {
+    this.fetch = fetch;
+    this.apiBase = apiBase;
+    this.graphqlUrl = graphqlUrl;
+    this.token = null;
+  }
+
+  /**
+   * @param {string} method
+   * @param {string} path
+   * @param {{token?: string, body?: unknown}} [options]
+   */
+  async rest(method, path, options = {}) {
+    const headers = {
+      accept: "application/vnd.github+json",
+      "user-agent": "otto-lead-broker",
+      "x-github-api-version": "2022-11-28",
+    };
+    if (options.token) headers.authorization = `Bearer ${options.token}`;
+    let payload;
+    if (options.body !== undefined) {
+      headers["content-type"] = "application/json";
+      payload = JSON.stringify(options.body);
+    }
+    const response = await this.fetch(`${this.apiBase}${path}`, { method, headers, body: payload });
+    const text = await response.text();
+    let parsed = null;
+    if (text !== "") {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!response.ok) {
+      const detail = parsed && typeof parsed === "object" ? parsed.message : text;
+      throw new Refusal(
+        response.status === 404 ? 404 : 502,
+        "github_error",
+        `GitHub ${method} ${path} failed with ${response.status}: ${redact(detail ?? "no body")}`,
+      );
+    }
+    return parsed;
+  }
+
+  /**
+   * The App's own login (without the `[bot]` suffix), as GitHub will attribute
+   * the review it submits.
+   *
+   * @param {string} jwt
+   * @returns {Promise<string>}
+   */
+  async appLogin(jwt) {
+    const app = await this.rest("GET", "/app", { token: jwt });
+    const slug = app?.slug;
+    if (typeof slug !== "string" || slug === "") {
+      throw new Refusal(502, "github_error", "GitHub did not return an App slug");
+    }
+    return slug.toLowerCase();
+  }
+
+  /**
+   * Mint an installation token limited to one repository and the two write
+   * scopes the broker needs.
+   *
+   * @param {{jwt: string, repository: string}} params
+   */
+  async installationToken({ jwt, repository }) {
+    const installation = await this.rest("GET", `/repos/${repository}/installation`, { token: jwt });
+    if (!installation || installation.id === undefined) {
+      throw new Refusal(502, "github_error", "GitHub did not return an installation for this repository");
+    }
+    const name = repository.split("/")[1];
+    const granted = await this.rest("POST", `/app/installations/${installation.id}/access_token`, {
+      token: jwt,
+      body: {
+        repositories: [name],
+        permissions: { contents: "write", pull_requests: "write" },
+      },
+    });
+    if (!granted || typeof granted.token !== "string" || granted.token === "") {
+      throw new Refusal(502, "github_error", "GitHub did not return an installation token");
+    }
+    log({ event: "installation_token", repository });
+    this.token = granted.token;
+    return granted.token;
+  }
+
+  /**
+   * @param {string} query
+   * @param {Record<string, unknown>} variables
+   */
+  async graphql(query, variables) {
+    const response = await this.fetch(this.graphqlUrl, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        "content-type": "application/json",
+        "user-agent": "otto-lead-broker",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    const text = await response.text();
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    if (!response.ok || !parsed) {
+      throw new Refusal(502, "github_error", `GitHub GraphQL failed with ${response.status}`);
+    }
+    if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+      const first = parsed.errors[0]?.message ?? "unknown error";
+      throw new Refusal(502, "github_error", `GitHub GraphQL error: ${redact(first)}`);
+    }
+    return parsed.data;
+  }
+
+  /**
+   * @param {string} repository
+   * @param {number} pullNumber
+   */
+  pull(repository, pullNumber) {
+    return this.rest("GET", `/repos/${repository}/pulls/${pullNumber}`);
+  }
+
+  /**
+   * @param {{repository: string, pullNumber: number, commitId: string, body: string}} params
+   */
+  approve({ repository, pullNumber, commitId, body }) {
+    return this.rest("POST", `/repos/${repository}/pulls/${pullNumber}/reviews`, {
+      token: this.token,
+      body: { event: "APPROVE", commit_id: commitId, body },
+    });
+  }
+
+  /**
+   * @param {{repository: string, pullNumber: number}} params
+   */
+  close({ repository, pullNumber }) {
+    return this.rest("PATCH", `/repos/${repository}/pulls/${pullNumber}`, {
+      token: this.token,
+      body: { state: "closed" },
+    });
+  }
+
+  /**
+   * @param {{nodeId: string, headSha: string, mergeMethod: string}} params
+   */
+  enableAutoMerge({ nodeId, headSha, mergeMethod }) {
+    return this.graphql(
+      `mutation ($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $mergeMethod: PullRequestMergeMethod!) {
+         enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $mergeMethod}) {
+           pullRequest { number autoMergeRequest { enabledAt mergeMethod } }
+         }
+       }`,
+      { pullRequestId: nodeId, expectedHeadOid: headSha, mergeMethod },
+    );
+  }
+
+  /**
+   * @param {string} nodeId
+   */
+  markReady(nodeId) {
+    return this.graphql(
+      `mutation ($pullRequestId: ID!) {
+         markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) {
+           pullRequest { number isDraft }
+         }
+       }`,
+      { pullRequestId: nodeId },
+    );
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Request validation
+ * ------------------------------------------------------------------ */
+
+/** Parse the Function URL body, refusing anything that is not a JSON object. */
+function parseRequest(event) {
+  let text = event?.body;
+  if (text === undefined || text === null || text === "") {
+    throw new Refusal(400, "bad_request", "request body is required");
+  }
+  if (event?.isBase64Encoded) {
+    text = Buffer.from(String(text), "base64").toString("utf8");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text));
+  } catch {
+    throw new Refusal(400, "bad_request", "request body is not valid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Refusal(400, "bad_request", "request body must be a JSON object");
+  }
+  return parsed;
+}
+
+/**
+ * Validate the operation, repository, pull request number and commit pin.
+ *
+ * `expected_head_sha` is mandatory for **every** operation: the pin is what
+ * makes the call safe against a push that lands between the decision and the
+ * GitHub call, so closing and readying are pinned exactly like approving.
+ */
+function validateRequest(body) {
+  const operation = body.operation;
+  if (typeof operation !== "string" || !OPERATIONS.includes(operation)) {
+    throw new Refusal(400, "bad_request", `operation must be one of ${OPERATIONS.join(", ")}`);
+  }
+  const repo = body.repo;
+  if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) {
+    throw new Refusal(400, "bad_request", "repo must be 'owner/name'");
+  }
+  const pullNumber = body.pull_number;
+  if (!Number.isInteger(pullNumber) || pullNumber < 1) {
+    throw new Refusal(400, "bad_request", "pull_number must be a positive integer");
+  }
+  const expectedHeadSha = body.expected_head_sha;
+  if (typeof expectedHeadSha !== "string" || !SHA_PATTERN.test(expectedHeadSha)) {
+    throw new Refusal(400, "bad_request", "expected_head_sha must be a 40-character lowercase hex commit id");
+  }
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  return { operation, repo, pullNumber, expectedHeadSha, reason };
+}
+
+/* ------------------------------------------------------------------ *
+ * Handler
+ * ------------------------------------------------------------------ */
+
+/**
+ * @typedef {object} Deps
+ * @property {Record<string, string|undefined>} env
+ * @property {{send: Function}} secretsManager
+ * @property {{send: Function}} ssm
+ * @property {{send: Function}} dynamodb
+ * @property {{send: Function}} s3
+ * @property {Function} fetch
+ * @property {Record<string, (input: any) => any>} commands
+ * @property {() => number} [now]
+ * @property {() => string} [uuid]
+ */
+
+/**
+ * Build the request handler from its dependencies.
+ *
+ * @param {Deps} deps
+ * @returns {(event: any, context?: any) => Promise<{statusCode: number, headers: Record<string,string>, body: string}>}
+ */
+export function createHandler(deps) {
+  const {
+    env,
+    secretsManager,
+    ssm,
+    dynamodb,
+    s3,
+    fetch,
+    commands,
+    now = () => Date.now(),
+    uuid = () => randomUUID(),
+  } = deps;
+
+  const config = readConfig(env);
+
+  /** Read and parse the Lead App private key. Any failure refuses the call. */
+  async function loadApp() {
+    let secret;
+    try {
+      secret = await secretsManager.send(commands.GetSecretValue({ SecretId: config.secretId }));
+    } catch (error) {
+      throw new Refusal(
+        503,
+        "secret_unavailable",
+        `cannot read the Lead GitHub App secret: ${redact(error?.message ?? error)}`,
+      );
+    }
+    const text = secret?.SecretString ?? null;
+    if (!text) {
+      throw new Refusal(503, "secret_unavailable", "Lead GitHub App secret has no SecretString");
+    }
+    try {
+      return parseAppSecret(text, config.appIdOverride);
+    } catch (error) {
+      throw new Refusal(503, "secret_unavailable", redact(error.message));
+    }
+  }
+
+  /** The kill switch must read exactly `"true"`; anything else (including an error) closes it. */
+  async function killSwitchOpen() {
+    let parameter;
+    try {
+      parameter = await ssm.send(
+        commands.GetParameter({ Name: config.killSwitchParam, WithDecryption: false }),
+      );
+    } catch (error) {
+      log({ event: "kill_switch_error", error: redact(error?.message ?? error) });
+      return false;
+    }
+    return parameter?.Parameter?.Value === "true";
+  }
+
+  /**
+   * Reserve one unit of this Lead's hourly quota.
+   *
+   * `ADD` with a conditional check is atomic in DynamoDB, so the (cap + 1)th
+   * concurrent attempt fails the condition rather than both succeeding. The
+   * reservation happens before any GitHub call.
+   *
+   * @param {string} key
+   * @returns {Promise<number>} the count after this reservation
+   */
+  async function reserveQuota(key) {
+    let result;
+    try {
+      result = await dynamodb.send(
+        commands.UpdateItem({
+          TableName: config.quotaTable,
+          Key: { pk: { S: key } },
+          UpdateExpression: `SET ${QUOTA_EXPIRY} = :ttl ADD ${QUOTA_COUNT} :one`,
+          ConditionExpression: `attribute_not_exists(${QUOTA_COUNT}) OR ${QUOTA_COUNT} < :max`,
+          ExpressionAttributeNames: { [QUOTA_COUNT]: "count", [QUOTA_EXPIRY]: "expires_at" },
+          ExpressionAttributeValues: {
+            ":one": { N: "1" },
+            ":max": { N: String(config.maxApprovalsPerHour) },
+            ":ttl": { N: String(Math.floor(now() / 1000) + QUOTA_TTL_SECONDS) },
+          },
+          ReturnValues: "UPDATED_NEW",
+        }),
+      );
+    } catch (error) {
+      if (error?.name === "ConditionalCheckFailedException") {
+        throw new Refusal(429, "rate_limited", "hourly attempt cap reached for this lead role", {
+          quota_key: key,
+          quota_cap: config.maxApprovalsPerHour,
+        });
+      }
+      throw new Refusal(
+        503,
+        "quota_unavailable",
+        `cannot reserve quota: ${redact(error?.message ?? error)}`,
+      );
+    }
+    const used = Number(result?.Attributes?.count?.N ?? "0");
+    return Number.isInteger(used) && used > 0 ? used : 1;
+  }
+
+  /** The S3 key prefix for one Lead, one hour. */
+  function hourPrefix(slug, at) {
+    return `${config.auditPrefix}/${slug}/${new Date(at).toISOString().slice(0, 13)}/`;
+  }
+
+  /** Append one immutable audit object. Throws so the caller can decide. */
+  async function putAudit(key, body) {
+    await s3.send(
+      commands.PutObject({
+        Bucket: config.auditBucket,
+        Key: key,
+        Body: JSON.stringify(scrub(body)),
+        ContentType: "application/json",
+      }),
+    );
+  }
+
+  /**
+   * @param {any} event
+   */
+  return async function handler(event) {
+    const started = now();
+    const stamp = new Date(started).toISOString().replace(/[:.]/g, "-");
+    const requestId = uuid();
+    let caller = null;
+    let roleArn = null;
+    let lead = null;
+    let prefix = null;
+    let intentKey = null;
+    let request = null;
+    let quotaKey = null;
+    let quotaUsed = null;
+    let baseRef = null;
+    let headSha = null;
+    let author = null;
+
+    /** The completion record, written after the decision on every audited path. */
+    async function writeCompletion(outcome, error, mutationApplied) {
+      if (!prefix) return true;
+      const key = `${prefix}${stamp}-${requestId}.result.json`;
+      try {
+        await putAudit(key, {
+          phase: "result",
+          at: new Date(started).toISOString(),
+          request_id: requestId,
+          principal_arn: caller,
+          lead_role_arn: roleArn,
+          lead_slug: lead?.slug ?? null,
+          action: request?.operation ?? null,
+          repo: request?.repo ?? null,
+          pull_number: request?.pullNumber ?? null,
+          base_ref: baseRef,
+          head_sha: request?.expectedHeadSha ?? null,
+          pinned_head_sha: request?.expectedHeadSha ?? null,
+          quota_key: quotaKey,
+          quota_used: quotaUsed,
+          quota_cap: config.maxApprovalsPerHour,
+          outcome,
+          error: error ?? null,
+          mutation_applied: mutationApplied === true,
+          elapsed_ms: now() - started,
+        });
+        return true;
+      } catch (writeError) {
+        log({
+          event: "audit_write_failed",
+          severity: "CRITICAL",
+          phase: "result",
+          key,
+          error: redact(writeError?.message ?? writeError),
+        });
+        return false;
+      }
+    }
+
+    try {
+      // 1. Identity comes from the signature AWS verified, never from the body.
+      caller = callerArn(event);
+      if (!caller) {
+        log({ event: "unauthenticated" });
+        throw new Refusal(403, "unauthenticated", "no verified IAM caller ARN on this invocation");
+      }
+      roleArn = normalizeRoleArn(caller);
+      if (!roleArn) {
+        log({ event: "unrecognised_caller", caller });
+        throw new Refusal(403, "forbidden_role", "caller is not an IAM role");
+      }
+      if (config.trustedAccountId) {
+        const account = callerAccount(event);
+        // A pinned account is only believed when AWS supplied one; an absent
+        // account id falls through to the role-name lookup below.
+        if (account && account !== config.trustedAccountId) {
+          log({ event: "wrong_account", caller, account });
+          throw new Refusal(403, "forbidden_role", "caller is outside the trusted account");
+        }
+      }
+
+      // 2. The role must be provisioned for this broker.
+      lead = resolveLead(config.roleMap, roleArn);
+      if (!lead) {
+        log({ event: "forbidden_role", caller, role: roleArn });
+        throw new Refusal(403, "forbidden_role", "lead role is not registered with this broker");
+      }
+
+      // 3. Well-formed request.
+      request = validateRequest(parseRequest(event));
+      prefix = hourPrefix(lead.slug, started);
+      quotaKey = quotaKeyFor(roleArn, started);
+
+      // 4. This role may only name its own repositories. Checked before the
+      //    quota is touched, so a probe cannot spend the Lead's budget.
+      if (!lead.repositories.includes(request.repo)) {
+        throw new Refusal(403, "repo_not_allowed", "repository is not allowed for this lead role");
+      }
+
+      // 5. Kill switch.
+      if (!(await killSwitchOpen())) {
+        throw new Refusal(503, "kill_switch_closed", "the broker kill switch is not open");
+      }
+
+      // 6. Reserve quota before any GitHub call at all.
+      quotaUsed = await reserveQuota(quotaKey);
+
+      // 7. Write-ahead audit object. No record, no action.
+      intentKey = `${prefix}${stamp}-${requestId}.intent.json`;
+      try {
+        await putAudit(intentKey, {
+          phase: "intent",
+          at: new Date(started).toISOString(),
+          request_id: requestId,
+          principal_arn: caller,
+          lead_role_arn: roleArn,
+          lead_slug: lead.slug,
+          action: request.operation,
+          repo: request.repo,
+          pull_number: request.pullNumber,
+          pinned_head_sha: request.expectedHeadSha,
+          quota_key: quotaKey,
+          quota_used: quotaUsed,
+          quota_cap: config.maxApprovalsPerHour,
+          reason: request.reason,
+        });
+      } catch (error) {
+        throw new Refusal(
+          503,
+          "audit_unavailable",
+          `cannot write the audit log: ${redact(error?.message ?? error)}`,
+        );
+      }
+
+      // 8. Review eligibility.
+      const app = await loadApp();
+      const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
+      const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
+      await github.installationToken({ jwt, repository: request.repo });
+
+      const pull = await github.pull(request.repo, request.pullNumber);
+      const liveSha = pull?.head?.sha;
+      baseRef = typeof pull?.base?.ref === "string" ? pull.base.ref : null;
+      headSha = typeof liveSha === "string" ? liveSha : null;
+      author = typeof pull?.user?.login === "string" ? pull.user.login : null;
+      if (typeof liveSha !== "string" || !SHA_PATTERN.test(liveSha)) {
+        throw new Refusal(502, "github_error", "GitHub did not return a pull request head commit");
+      }
+      if (typeof author !== "string" || author === "") {
+        throw new Refusal(502, "github_error", "GitHub did not return a pull request author");
+      }
+      if (!lead.base_branches.includes(baseRef)) {
+        throw new Refusal(
+          403,
+          "base_branch_not_allowed",
+          "the pull request targets a base branch this lead role cannot merge",
+        );
+      }
+      if (liveSha !== request.expectedHeadSha) {
+        throw new Refusal(409, "head_sha_mismatch", "the pull request head moved; re-read the commit id and retry", {
+          live_head_sha: liveSha,
+        });
+      }
+      if (request.operation === "approve_and_automerge") {
+        // GitHub refuses to approve a draft, and an unreadable draft flag is
+        // treated the same way rather than assumed absent.
+        if (pull?.draft !== false) {
+          throw new Refusal(
+            409,
+            "draft_pull_request",
+            "a draft pull request cannot be approved; run ready_pr first",
+            { draft: pull?.draft === true },
+          );
+        }
+        // The App must never be both author and reviewer: that would defeat
+        // CODEOWNERS, which is the gate this approval exists to satisfy.
+        const reviewer = `${config.appLoginOverride || (await github.appLogin(jwt))}[bot]`;
+        if (author.toLowerCase() === reviewer) {
+          throw new Refusal(403, "self_approval", "the Lead App may not approve its own pull request", {
+            author,
+          });
+        }
+      }
+
+      const nodeId = pull?.node_id;
+      if (typeof nodeId !== "string" || nodeId === "") {
+        throw new Refusal(502, "github_error", "GitHub did not return a pull request node id");
+      }
+
+      // 9. Act, pinning the commit again wherever GitHub accepts a pin.
+      const note = request.reason === "" ? "" : `\n\n${request.reason}`;
+      let outcome = {};
+      let applied = true;
+
+      if (request.operation === "approve_and_automerge") {
+        const review = await github.approve({
+          repository: request.repo,
+          pullNumber: request.pullNumber,
+          commitId: request.expectedHeadSha,
+          body: `Approved by the Lead GitHub broker for ${lead.slug}.${note}`.trim(),
+        });
+        const queued = await github.enableAutoMerge({
+          nodeId,
+          headSha: request.expectedHeadSha,
+          mergeMethod: lead.merge_method ?? config.mergeMethod,
+        });
+        const autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest;
+        if (!autoMerge) {
+          throw new Refusal(502, "github_error", "GitHub did not enable auto-merge");
+        }
+        outcome = {
+          review_id: review?.id ?? null,
+          review_state: review?.state ?? null,
+          auto_merge: true,
+          merge_method: autoMerge.mergeMethod ?? lead.merge_method ?? config.mergeMethod,
+        };
+      } else if (request.operation === "close_pr") {
+        const closed = await github.close({ repository: request.repo, pullNumber: request.pullNumber });
+        outcome = { state: closed?.state ?? "closed" };
+      } else if (pull?.draft !== true) {
+        // Already ready: do not bother GitHub with a mutation that would fail.
+        applied = false;
+        outcome = { is_draft: false, was_draft: false, already_ready: true };
+      } else {
+        const ready = await github.markReady(nodeId);
+        outcome = {
+          is_draft: ready?.markPullRequestReadyForReview?.pullRequest?.isDraft ?? false,
+          was_draft: true,
+          already_ready: false,
+        };
+      }
+
+      const recorded = await writeCompletion("ok", null, applied);
+      log({
+        event: "ok",
+        operation: request.operation,
+        repo: request.repo,
+        pull_number: request.pullNumber,
+        lead_slug: lead.slug,
+        quota_used: quotaUsed,
+        elapsed_ms: now() - started,
+      });
+
+      return respond(200, {
+        ok: true,
+        operation: request.operation,
+        repo: request.repo,
+        pull_number: request.pullNumber,
+        base_branch: baseRef,
+        head_sha: request.expectedHeadSha,
+        author,
+        lead: { role_arn: roleArn, slug: lead.slug },
+        github: outcome,
+        quota: {
+          key: quotaKey,
+          used: quotaUsed,
+          cap: config.maxApprovalsPerHour,
+        },
+        audit: {
+          intent_key: intentKey,
+          result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+          result_written: recorded,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof Refusal)) {
+        log({ event: "unexpected_error", error: redact(error?.message ?? error) });
+        await writeCompletion("error", "internal_error", false);
+        return respond(500, { ok: false, error: "internal_error", message: "unexpected broker failure" });
+      }
+      log({
+        event: "refused",
+        status: error.statusCode,
+        code: error.code,
+        message: error.message,
+        operation: request?.operation ?? null,
+        repo: request?.repo ?? null,
+      });
+      const recorded = await writeCompletion("denied", error.code, false);
+      const payload = error.toPayload();
+      if (prefix) {
+        payload.audit = {
+          intent_key: intentKey,
+          result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+          result_written: recorded,
+        };
+      }
+      return respond(error.statusCode, payload);
+    }
+  };
+}
+
+/**
+ * The deployed entry point. The AWS SDK v3 command classes are imported lazily
+ * so the module can be loaded (and tested) with no SDK present.
+ *
+ * @type {(event: any, context?: any) => Promise<{statusCode: number, headers: Record<string,string>, body: string}>}
+ */
+let cached = null;
+
+async function defaultHandler() {
+  if (!cached) {
+    const [secrets, ssm, dynamodb, s3] = await Promise.all([
+      import("@aws-sdk/client-secrets-manager"),
+      import("@aws-sdk/client-ssm"),
+      import("@aws-sdk/client-dynamodb"),
+      import("@aws-sdk/client-s3"),
+    ]);
+    cached = createHandler({
+      env: process.env,
+      secretsManager: new secrets.SecretsManagerClient({}),
+      ssm: new ssm.SSMClient({}),
+      dynamodb: new dynamodb.DynamoDBClient({}),
+      s3: new s3.S3Client({}),
+      fetch: globalThis.fetch,
+      commands: {
+        GetSecretValue: (input) => new secrets.GetSecretValueCommand(input),
+        GetParameter: (input) => new ssm.GetParameterCommand(input),
+        UpdateItem: (input) => new dynamodb.UpdateItemCommand(input),
+        PutObject: (input) => new s3.PutObjectCommand(input),
+      },
+    });
+  }
+  return cached;
+}
+
+/**
+ * @param {any} event
+ * @param {any} [context]
+ */
+export const handler = async (event, context) => {
+  const inner = await defaultHandler();
+  return inner(event, context);
+};

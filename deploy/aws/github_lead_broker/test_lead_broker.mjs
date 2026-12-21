@@ -1,0 +1,992 @@
+/**
+ * Security-invariant proof for the Lead-Only GitHub Broker.
+ *
+ * `index.mjs` takes every dependency through an injection point, so this suite
+ * drives the real handler with an in-memory Secrets Manager, SSM, DynamoDB and
+ * S3 and a routed `fetch`. No credential, socket, account or AWS SDK is
+ * involved; the RSA key is generated in-process for the JWT signature only.
+ *
+ * The invariants pinned here, in the order the module enforces them:
+ *
+ * 1. identity is the AWS-verified caller ARN, and a caller-supplied
+ *    `lead_id`/`role`/`lead_role_arn` cannot elevate or replace it;
+ * 2. only a registered Lead role is served, and a role may name only its own
+ *    repositories and base branches;
+ * 3. `expected_head_sha` is mandatory, must be 40 lowercase hex, and must
+ *    equal the live head commit, so a push between decision and action is
+ *    refused rather than acted on;
+ * 4. the SSM kill switch must read exactly `"true"`;
+ * 5. the hourly quota is reserved atomically in DynamoDB before any GitHub
+ *    call, so concurrent calls cannot both take the last slot and a replay
+ *    cannot pass twice;
+ * 6. the write-ahead audit object is written before GitHub is touched, and the
+ *    completion object records principal, base ref, head SHA, action, quota key
+ *    and outcome;
+ * 7. an approval is refused for a draft pull request and for the App's own
+ *    pull request, so the App can never be author and reviewer;
+ * 8. no GitHub token of any kind appears in a response.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+
+import {
+  callerArn,
+  createHandler,
+  normalizeRoleArn,
+  parseAppSecret,
+  parseLeadRoleMap,
+  quotaKeyFor,
+  readConfig,
+  resolveLead,
+  roleNameOf,
+  slugOf,
+  OPERATIONS,
+  SHA_PATTERN,
+} from "./index.mjs";
+
+/** `opts.x ?? fallback` cannot express "absent"; this can. */
+function opt(opts, key, fallback) {
+  return key in opts ? opts[key] : fallback;
+}
+
+/* ------------------------------------------------------------------ *
+ * Fixtures
+ * ------------------------------------------------------------------ */
+
+/** Documentation-range account id; never a real one. */
+const ACCOUNT = "123456789012";
+const ROLE_A = `arn:aws:iam::${ACCOUNT}:role/otto-lead-a`;
+/** What a Function URL call from an EC2 instance profile actually carries. */
+const ASSUMED_A = `arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-a/i-0abcde1234567890`;
+const ROLE_B = `arn:aws:iam::${ACCOUNT}:role/otto-lead-b`;
+const ASSUMED_B = `arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-b/i-0abcde1234567890`;
+const REPO = "example-org/example-repo";
+const OTHER_REPO = "example-org/other-repo";
+const SHA = "a".repeat(40);
+const MOVED_SHA = "c".repeat(40);
+const TOKEN = `ghs_${"0".repeat(36)}`;
+const NOW = Date.parse("2026-01-02T03:04:05.678Z");
+const HOUR = "2026010203";
+const API = "https://api.github.example";
+const GRAPHQL = "https://api.github.example/graphql";
+const APP_SLUG = "otto-lead-broker";
+const APP_LOGIN = `${APP_SLUG}[bot]`;
+const AUTHOR = "some-human";
+
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const PRIVATE_KEY_PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const SECRET_JSON = JSON.stringify({ app_id: "424242", private_key: PRIVATE_KEY_PEM });
+
+const commands = {
+  GetSecretValue: (input) => ({ __op: "GetSecretValue", input }),
+  GetParameter: (input) => ({ __op: "GetParameter", input }),
+  UpdateItem: (input) => ({ __op: "UpdateItem", input }),
+  PutObject: (input) => ({ __op: "PutObject", input }),
+};
+
+function baseEnv(extra = {}) {
+  return {
+    GITHUB_LEAD_APP_SECRET_ID: "lead-broker/app",
+    KILL_SWITCH_PARAM: "/example/lead-broker/kill-switch",
+    QUOTA_TABLE: "lead-broker-quota",
+    AUDIT_BUCKET: "lead-broker-audit",
+    AUDIT_PREFIX: "audit",
+    GITHUB_API_BASE: API,
+    GITHUB_GRAPHQL_URL: GRAPHQL,
+    LEAD_ROLE_MAP_JSON: JSON.stringify({
+      [ROLE_A]: { repositories: [REPO], base_branches: ["main"], slug: "otto-lead-a" },
+      [ROLE_B]: { repositories: [OTHER_REPO], base_branches: ["main", "release"], slug: "Otto-Lead/B" },
+    }),
+    ...extra,
+  };
+}
+
+/**
+ * One in-memory world: an append-only object store, an atomic quota table, a
+ * kill-switch parameter, a secret and a routed GitHub. `opts` forces failures
+ * for the fail-closed cases, and `events` records the order of side effects.
+ */
+function world(opts = {}) {
+  const objects = new Map();
+  const auditWrites = [];
+  const githubCalls = [];
+  const quota = new Map();
+  const events = [];
+  const ids = [];
+
+  const stores = {
+    objects,
+    auditWrites,
+    githubCalls,
+    events,
+    quota,
+    secretReads: 0,
+    paramReads: 0,
+  };
+
+  const s3 = {
+    async send(cmd) {
+      if (opts.s3Fails) throw new Error("s3 unavailable");
+      if (cmd.__op === "PutObject") {
+        const phase = String(cmd.input.Key).endsWith(".result.json") ? "result" : "intent";
+        if (opts.failResultWrite && phase === "result") {
+          throw new Error("s3 rejected the completion record");
+        }
+        objects.set(cmd.input.Key, JSON.parse(cmd.input.Body));
+        auditWrites.push(cmd.input.Key);
+        events.push(`audit:${phase}`);
+        return {};
+      }
+      throw new Error(`unexpected s3 op ${cmd.__op}`);
+    },
+  };
+
+  const ssm = {
+    async send(cmd) {
+      stores.paramReads += 1;
+      events.push("kill-switch");
+      if (opts.ssmFails) throw new Error("ssm unavailable");
+      if (cmd.__op !== "GetParameter") throw new Error(`unexpected ssm op ${cmd.__op}`);
+      if (opts.killSwitchMissing) return {};
+      return { Parameter: { Name: cmd.input.Name, Value: opts.killSwitch ?? "true" } };
+    },
+  };
+
+  // A faithful stand-in for `ADD count :1` with
+  // `attribute_not_exists(count) OR count < :max`: the failure mode this
+  // suite relies on is the real one.
+  const dynamodb = {
+    async send(cmd) {
+      events.push("quota");
+      if (opts.quotaFails) throw new Error("dynamodb unavailable");
+      if (cmd.__op !== "UpdateItem") throw new Error(`unexpected dynamodb op ${cmd.__op}`);
+      if (cmd.input.TableName !== baseEnv().QUOTA_TABLE) {
+        throw new Error(`unexpected quota table ${cmd.input.TableName}`);
+      }
+      const key = cmd.input.Key.pk.S;
+      const max = Number(cmd.input.ExpressionAttributeValues[":max"].N);
+      const current = quota.get(key) ?? 0;
+      if (current >= max) {
+        const failure = new Error("The conditional request failed");
+        failure.name = "ConditionalCheckFailedException";
+        throw failure;
+      }
+      quota.set(key, current + 1);
+      return { Attributes: { count: { N: String(current + 1) } } };
+    },
+  };
+
+  const secretsManager = {
+    async send(cmd) {
+      stores.secretReads += 1;
+      events.push("secret");
+      if (opts.secretFails) throw new Error("secrets unavailable");
+      if (cmd.__op !== "GetSecretValue") throw new Error(`unexpected secrets op ${cmd.__op}`);
+      if (opts.secretString === undefined) return { SecretString: SECRET_JSON };
+      return opts.secretString === null ? {} : { SecretString: opts.secretString };
+    },
+  };
+
+  function pullBody() {
+    return {
+      number: 7,
+      node_id: "PR_kwDOexample",
+      state: "open",
+      draft: opt(opts, "draft", false),
+      user: { login: opt(opts, "author", AUTHOR) },
+      head: { sha: opt(opts, "headSha", SHA) },
+      base: { ref: opt(opts, "baseRef", "main") },
+    };
+  }
+
+  const routes = {
+    app: { status: opts.appStatus ?? 200, body: opts.appStatus ? { message: "Bad credentials" } : { slug: APP_SLUG } },
+    installation: {
+      status: opts.installationStatus ?? 200,
+      body: opts.installationStatus ? { message: "Resource not accessible by integration" } : { id: 4242 },
+    },
+    token: { status: 200, body: { token: TOKEN, expires_at: "2026-01-02T04:04:05Z" } },
+    pull: { status: opts.pullStatus ?? 200, body: opts.pullStatus ? { message: "Not Found" } : pullBody() },
+    review: { status: opts.reviewStatus ?? 200, body: opts.reviewStatus ? { message: "Unprocessable" } : { id: 999, state: "APPROVED" } },
+    close: { status: 200, body: { state: "closed" } },
+    automerge: {
+      status: 200,
+      body: {
+        data: {
+          enablePullRequestAutoMerge: {
+            pullRequest: { number: 7, autoMergeRequest: { enabledAt: "2026-01-02T03:04:06Z", mergeMethod: "SQUASH" } },
+          },
+        },
+      },
+    },
+    ready: {
+      status: 200,
+      body: { data: { markPullRequestReadyForReview: { pullRequest: { number: 7, isDraft: false } } } },
+    },
+  };
+
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? init.body : null;
+    githubCalls.push({ url, method, headers: init.headers ?? {}, body });
+    events.push(`github:${method} ${url}`);
+    let route = null;
+    if (url === GRAPHQL) {
+      if (opts.graphqlErrors) {
+        return { ok: true, status: 200, async text() { return JSON.stringify({ errors: opts.graphqlErrors }); } };
+      }
+      route = body && body.includes("enablePullRequestAutoMerge") ? routes.automerge : routes.ready;
+    } else if (url.endsWith("/app")) {
+      route = routes.app;
+    } else if (url.endsWith("/installation")) {
+      route = routes.installation;
+    } else if (url.endsWith("/access_token")) {
+      route = routes.token;
+    } else if (url.endsWith("/reviews")) {
+      route = routes.review;
+    } else if (method === "PATCH" && /\/pulls\/\d+$/.test(url)) {
+      route = routes.close;
+    } else if (method === "GET" && /\/pulls\/\d+$/.test(url)) {
+      route = routes.pull;
+    }
+    if (!route) throw new Error(`unrouted GitHub call: ${method} ${url}`);
+    return {
+      ok: route.status < 400,
+      status: route.status,
+      async text() {
+        return JSON.stringify(route.body);
+      },
+    };
+  };
+
+  const env = { ...baseEnv(), ...(opts.envOverrides ?? {}) };
+  const handler = createHandler({
+    env,
+    secretsManager,
+    ssm,
+    dynamodb,
+    s3,
+    fetch,
+    commands,
+    now: () => NOW,
+    uuid: () => {
+      const id = `id-${ids.length}`;
+      ids.push(id);
+      return id;
+    },
+  });
+
+  return { handler, stores, objects, auditWrites, githubCalls, quota, events };
+}
+
+/** The `event` a Function URL with `AuthType: AWS_IAM` delivers. */
+function iamEvent(roleArn, body, extra = {}) {
+  return {
+    version: "2.0",
+    routeKey: "$default",
+    rawPath: "/",
+    rawQueryString: "",
+    headers: { "content-type": "application/json" },
+    requestContext: {
+      accountId: ACCOUNT,
+      authorizer: { iam: { accessKey: "ASIAEXAMPLE", accountId: ACCOUNT, userArn: roleArn } },
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    isBase64Encoded: false,
+    ...extra,
+  };
+}
+
+function request(overrides = {}) {
+  return {
+    operation: "approve_and_automerge",
+    repo: REPO,
+    pull_number: 7,
+    expected_head_sha: SHA,
+    ...overrides,
+  };
+}
+
+/** The write-ahead prefix for one Lead in the fixture's frozen hour. */
+function hourPrefix(slug) {
+  return `audit/${slug}/${new Date(NOW).toISOString().slice(0, 13)}/`;
+}
+
+function seedQuota(quota, roleArn, count) {
+  quota.set(`${roleArn}#${HOUR}`, count);
+}
+
+const QUOTA_KEY = `${ROLE_A}#${HOUR}`;
+
+/* ------------------------------------------------------------------ *
+ * 1. Unforgeable identity
+ * ------------------------------------------------------------------ */
+
+test("caller ARN is read only from the AWS-written request context", () => {
+  assert.equal(callerArn(iamEvent(ASSUMED_A, {})), ASSUMED_A);
+  assert.equal(callerArn({ requestContext: { authorizer: { iam: { userArn: "  " } } } }), null);
+  assert.equal(callerArn({ requestContext: { identity: { userArn: ASSUMED_A } } }), ASSUMED_A);
+  assert.equal(callerArn({}), null);
+  assert.equal(callerArn(undefined), null);
+  // A header, a body field or an authorizer-shaped query payload is inert.
+  assert.equal(
+    callerArn({ headers: { "x-lead-role": ASSUMED_A }, requestContext: { authorizer: { iam: { userArn: 42 } } } }),
+    null,
+  );
+});
+
+test("normalizeRoleArn canonicalises assumed-role and pathed role ARNs", () => {
+  assert.equal(normalizeRoleArn(`arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-a/i-0abc`), ROLE_A);
+  assert.equal(normalizeRoleArn(`arn:aws:iam::${ACCOUNT}:role/otto-lead-a`), ROLE_A);
+  assert.equal(normalizeRoleArn(`arn:aws:iam::${ACCOUNT}:role/team/otto-lead-a`), ROLE_A);
+  assert.equal(
+    normalizeRoleArn(`arn:aws-us-gov:iam::${ACCOUNT}:role/otto-lead-a`),
+    `arn:aws-us-gov:iam::${ACCOUNT}:role/otto-lead-a`,
+  );
+  assert.equal(normalizeRoleArn(`arn:aws:iam::${ACCOUNT}:user/someone`), null);
+  assert.equal(normalizeRoleArn(`arn:aws:sts::${ACCOUNT}:assumed-role/`), null);
+  assert.equal(normalizeRoleArn(`arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-a`), null);
+  assert.equal(normalizeRoleArn(""), null);
+  assert.equal(normalizeRoleArn(null), null);
+  assert.equal(roleNameOf(ROLE_A), "otto-lead-a");
+  assert.equal(roleNameOf("not-an-arn"), null);
+  assert.equal(slugOf("Otto-Lead/A"), "otto-lead-a");
+});
+
+test("the quota key is the role ARN and the hour, never the session", () => {
+  assert.equal(quotaKeyFor(ROLE_A, NOW), QUOTA_KEY);
+  assert.equal(
+    quotaKeyFor(ROLE_A, NOW),
+    quotaKeyFor(ROLE_A, NOW + 60_000),
+    "a session cannot move the key inside the hour",
+  );
+  assert.notEqual(quotaKeyFor(ROLE_A, NOW), quotaKeyFor(ROLE_A, NOW + 3_600_000));
+});
+
+test("a caller-supplied lead_id, role or role ARN cannot elevate", async () => {
+  const { handler, stores } = world();
+  // The event claims Lead B, but the signature says Lead A.
+  const event = iamEvent(ASSUMED_A, {
+    ...request({ repo: OTHER_REPO }),
+    lead_id: "otto-lead-b",
+    role: "otto-lead-b",
+    lead_role_arn: ROLE_B,
+    authorizer: { iam: { userArn: ROLE_B } },
+  });
+  const response = await handler(event);
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "repo_not_allowed");
+  assert.equal(stores.githubCalls.length, 0);
+  assert.equal(stores.quota.size, 0, "a forbidden repository spends no quota");
+});
+
+test("an unregistered role is refused before anything is written", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(`arn:aws:iam::${ACCOUNT}:role/some-other-role`, request()));
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "forbidden_role");
+  assert.equal(stores.auditWrites.length, 0);
+  assert.equal(stores.secretReads, 0);
+  assert.equal(stores.paramReads, 0);
+  assert.equal(stores.quota.size, 0);
+});
+
+test("an invocation with no service-written identity is refused", async () => {
+  const { handler } = world();
+  const response = await handler({ body: JSON.stringify(request()), requestContext: { authorizer: {} } });
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "unauthenticated");
+});
+
+test("a pinned trusted account rejects an ARN from another account", async () => {
+  const { handler } = world({ envOverrides: { LEAD_TRUSTED_ACCOUNT_ID: "999988887777" } });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "forbidden_role");
+});
+
+test("the trusted account accepts its own caller", async () => {
+  const { handler } = world({ envOverrides: { LEAD_TRUSTED_ACCOUNT_ID: ACCOUNT } });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+});
+
+/* ------------------------------------------------------------------ *
+ * 2. Allow-list
+ * ------------------------------------------------------------------ */
+
+test("parseLeadRoleMap drops half-written entries and unknown keys", () => {
+  const map = parseLeadRoleMap(
+    JSON.stringify({
+      [ROLE_A]: { repositories: [REPO], base_branches: ["main"] },
+      "otto-lead-b": { repositories: [], base_branches: ["main"] },
+      "otto-lead-c": { repositories: [REPO], base_branches: [] },
+      "otto-lead-d": { repositories: ["not a repo"], base_branches: ["main"] },
+      __proto__: { repositories: [REPO], base_branches: ["main"] },
+    }),
+  );
+  assert.ok(map[ROLE_A]);
+  assert.equal(map[ROLE_A].slug, "otto-lead-a");
+  assert.equal(map["otto-lead-b"], undefined);
+  assert.equal(map["otto-lead-c"], undefined);
+  assert.equal(map["otto-lead-d"], undefined);
+  assert.equal(Object.getPrototypeOf(map), null);
+  assert.equal(resolveLead(map, ROLE_A).repositories[0], REPO);
+  assert.equal(resolveLead(map, `arn:aws:iam::${ACCOUNT}:role/nope`), null);
+  assert.throws(() => parseLeadRoleMap("{"), /LEAD_ROLE_MAP_JSON is not valid JSON/);
+  assert.throws(() => parseLeadRoleMap("[]"), /must be a JSON object/);
+});
+
+test("a lead role cannot act on another lead's repository", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request({ repo: OTHER_REPO })));
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "repo_not_allowed");
+  assert.equal(stores.githubCalls.length, 0);
+  // The refusal is still recorded, so a probe leaves a trace.
+  assert.equal(stores.auditWrites.length, 1);
+  assert.match(stores.auditWrites[0], /\.result\.json$/);
+});
+
+test("a lead role cannot target a base branch outside its allow-list", async () => {
+  const { handler, stores } = world({ baseRef: "release" });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "base_branch_not_allowed");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+test("the bare-role-name spelling of the map is honoured", async () => {
+  const { handler } = world({
+    envOverrides: {
+      LEAD_ROLE_MAP_JSON: JSON.stringify({
+        "otto-lead-b": { repositories: [OTHER_REPO], base_branches: ["main"], slug: "Otto-Lead/B" },
+      }),
+    },
+  });
+  const response = await handler(iamEvent(ASSUMED_B, request({ repo: OTHER_REPO })));
+  assert.equal(response.statusCode, 200);
+  assert.equal(JSON.parse(response.body).lead.slug, "otto-lead-b");
+});
+
+/* ------------------------------------------------------------------ *
+ * 3. Request shape and the commit pin
+ * ------------------------------------------------------------------ */
+
+test("the operation set is exactly the three broker verbs", () => {
+  assert.deepEqual([...OPERATIONS], ["approve_and_automerge", "close_pr", "ready_pr"]);
+});
+
+test("a malformed body is a 400 and touches nothing", async () => {
+  const { handler, stores } = world();
+  for (const body of ["", "{", "[]", "null", "42"]) {
+    const response = await handler(iamEvent(ASSUMED_A, body));
+    assert.equal(response.statusCode, 400, `body ${JSON.stringify(body)}`);
+  }
+  assert.equal(stores.auditWrites.length, 0);
+  assert.equal(stores.githubCalls.length, 0);
+  assert.equal(stores.quota.size, 0);
+});
+
+test("a base64-encoded Function URL body is decoded", async () => {
+  const { handler } = world();
+  const event = iamEvent(ASSUMED_A, "");
+  event.body = Buffer.from(JSON.stringify(request()), "utf8").toString("base64");
+  event.isBase64Encoded = true;
+  assert.equal((await handler(event)).statusCode, 200);
+});
+
+test("an unknown operation is a 400", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request({ operation: "merge_now" })));
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).message, /operation must be one of/);
+  assert.equal(stores.auditWrites.length, 0);
+});
+
+test("repo, pull number and commit pin are validated before anything happens", async () => {
+  const { handler, stores } = world();
+  const bad = [
+    request({ repo: "no-slash" }),
+    request({ repo: "owner/" }),
+    request({ repo: "owner/na me" }),
+    request({ pull_number: 0 }),
+    request({ pull_number: "7" }),
+    request({ pull_number: 1.5 }),
+    request({ expected_head_sha: undefined }),
+    request({ expected_head_sha: "" }),
+    request({ expected_head_sha: SHA.toUpperCase() }),
+    request({ expected_head_sha: SHA.slice(0, 39) }),
+    request({ expected_head_sha: `${SHA}0` }),
+    request({ expected_head_sha: "z".repeat(40) }),
+    request({ expected_head_sha: 12345 }),
+  ];
+  for (const body of bad) {
+    const response = await handler(iamEvent(ASSUMED_A, body));
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(JSON.parse(response.body).error, "bad_request");
+  }
+  assert.equal(stores.auditWrites.length, 0);
+  assert.equal(stores.githubCalls.length, 0);
+  assert.ok(SHA_PATTERN.test(SHA));
+});
+
+test("a PR whose head moved is refused and never approved", async () => {
+  const { handler, stores } = world({ headSha: MOVED_SHA });
+  const response = await handler(iamEvent(ASSUMED_A, request({ expected_head_sha: SHA })));
+  assert.equal(response.statusCode, 409);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "head_sha_mismatch");
+  assert.equal(payload.live_head_sha, MOVED_SHA);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+  assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+});
+
+test("the token that mints the review is scoped to the one repository", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_token"));
+  assert.deepEqual(JSON.parse(tokenCall.body), {
+    repositories: [REPO.split("/")[1]],
+    permissions: { contents: "write", pull_requests: "write" },
+  });
+  const review = stores.githubCalls.find((call) => call.url.endsWith("/reviews"));
+  assert.equal(JSON.parse(review.body).commit_id, SHA);
+  const graph = stores.githubCalls.find((call) => call.url === GRAPHQL);
+  assert.match(graph.body, new RegExp(`"expectedHeadOid":"${SHA}"`));
+  assert.match(graph.body, /"mergeMethod":"SQUASH"/);
+});
+
+/* ------------------------------------------------------------------ *
+ * 4. Kill switch
+ * ------------------------------------------------------------------ */
+
+test("the kill switch blocks the call unless it reads exactly true", async () => {
+  for (const [opts, label] of [
+    [{ killSwitchMissing: true }, "missing parameter"],
+    [{ killSwitch: "false" }, "explicit false"],
+    [{ killSwitch: "FALSE" }, "wrong case"],
+    [{ killSwitch: "1" }, "truthy string"],
+    [{ killSwitch: "true " }, "padded"],
+  ]) {
+    const { handler, stores } = world(opts);
+    const response = await handler(iamEvent(ASSUMED_A, request()));
+    assert.equal(response.statusCode, 503, label);
+    assert.equal(JSON.parse(response.body).error, "kill_switch_closed", label);
+    assert.equal(stores.githubCalls.length, 0, label);
+    assert.equal(stores.quota.size, 0, `${label}: a closed switch spends no quota`);
+  }
+});
+
+test("an SSM failure closes the kill switch rather than opening it", async () => {
+  const { handler, stores } = world({ ssmFails: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 503);
+  assert.equal(JSON.parse(response.body).error, "kill_switch_closed");
+  assert.equal(stores.githubCalls.length, 0);
+});
+
+test("the kill switch is read for every call, before any GitHub traffic", async () => {
+  const { handler, stores } = world();
+  await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(stores.paramReads, 1);
+  assert.equal(stores.secretReads, 1);
+  assert.ok(stores.githubCalls.length > 0);
+});
+
+/* ------------------------------------------------------------------ *
+ * 5. Atomic quota
+ * ------------------------------------------------------------------ */
+
+test("quota is reserved atomically before any GitHub call", async () => {
+  const { handler, stores, events, quota } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+  const firstGithub = events.findIndex((event) => event.startsWith("github:"));
+  assert.ok(firstGithub > -1);
+  assert.ok(events.indexOf("quota") < firstGithub, events.join(" -> "));
+  assert.ok(events.indexOf("audit:intent") < firstGithub, events.join(" -> "));
+  assert.deepEqual([...quota.keys()], [QUOTA_KEY]);
+  assert.equal(quota.get(QUOTA_KEY), 1);
+});
+
+test("concurrent calls cannot both take the last slot", async () => {
+  const { handler, stores } = world({ envOverrides: { MAX_APPROVALS_PER_HOUR: "3" } });
+  const responses = await Promise.all(
+    Array.from({ length: 8 }, () => handler(iamEvent(ASSUMED_A, request()))),
+  );
+  const statuses = responses.map((response) => response.statusCode);
+  assert.equal(statuses.filter((status) => status === 200).length, 3, statuses.join(","));
+  assert.equal(statuses.filter((status) => status === 429).length, 5, statuses.join(","));
+  assert.equal(stores.quota.get(QUOTA_KEY), 3, "the counter never exceeds the cap");
+  assert.equal(stores.githubCalls.filter((call) => call.url.endsWith("/reviews")).length, 3);
+});
+
+test("a replayed request cannot pass the cap twice", async () => {
+  const { handler } = world({ envOverrides: { MAX_APPROVALS_PER_HOUR: "1" } });
+  const event = iamEvent(ASSUMED_A, request());
+  assert.equal((await handler(event)).statusCode, 200);
+  const replay = await handler(event);
+  assert.equal(replay.statusCode, 429);
+  assert.equal(JSON.parse(replay.body).error, "rate_limited");
+  assert.equal(JSON.parse(replay.body).quota_cap, 1);
+});
+
+test("quota is counted per Lead role and per hour", async () => {
+  const { handler, quota } = world({ envOverrides: { MAX_APPROVALS_PER_HOUR: "1" } });
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 200);
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 429);
+  // Lead B has its own budget, and its own repository.
+  assert.equal((await handler(iamEvent(ASSUMED_B, request({ repo: OTHER_REPO })))).statusCode, 200);
+  assert.equal(quota.get(`${ROLE_A}#${HOUR}`), 1);
+  assert.equal(quota.get(`${ROLE_B}#${HOUR}`), 1);
+  assert.equal(quota.size, 2);
+});
+
+test("an unreachable quota table refuses the call", async () => {
+  const { handler, stores } = world({ quotaFails: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 503);
+  assert.equal(JSON.parse(response.body).error, "quota_unavailable");
+  assert.equal(stores.githubCalls.length, 0);
+  assert.equal(stores.secretReads, 0, "nothing is read once quota cannot be reserved");
+});
+
+test("MAX_APPROVALS_PER_HOUR is honoured and defaults to 20", async () => {
+  assert.equal(readConfig(baseEnv()).maxApprovalsPerHour, 20);
+  assert.equal(readConfig(baseEnv({ MAX_APPROVALS_PER_HOUR: "3" })).maxApprovalsPerHour, 3);
+  assert.throws(() => readConfig(baseEnv({ MAX_APPROVALS_PER_HOUR: "0" })), /positive integer/);
+  assert.throws(() => readConfig(baseEnv({ MAX_APPROVALS_PER_HOUR: "many" })), /positive integer/);
+});
+
+/* ------------------------------------------------------------------ *
+ * 6. Append-only audit
+ * ------------------------------------------------------------------ */
+
+test("write-ahead intent plus completion record carry every audited field", async () => {
+  const { handler, stores, objects } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request({ reason: "RS1 passed" })));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.audit.result_written, true);
+  assert.equal(stores.auditWrites.length, 2);
+  assert.equal(stores.auditWrites[0], payload.audit.intent_key);
+  assert.equal(stores.auditWrites[1], payload.audit.result_key);
+  assert.match(payload.audit.intent_key, /\.intent\.json$/);
+  assert.match(payload.audit.result_key, /\.result\.json$/);
+  assert.ok(payload.audit.intent_key.startsWith(hourPrefix("otto-lead-a")));
+
+  const intent = objects.get(payload.audit.intent_key);
+  assert.equal(intent.phase, "intent");
+  assert.equal(intent.principal_arn, ASSUMED_A);
+  assert.equal(intent.lead_role_arn, ROLE_A);
+  assert.equal(intent.lead_slug, "otto-lead-a");
+  assert.equal(intent.action, "approve_and_automerge");
+  assert.equal(intent.repo, REPO);
+  assert.equal(intent.pull_number, 7);
+  assert.equal(intent.pinned_head_sha, SHA);
+  assert.equal(intent.quota_key, QUOTA_KEY);
+  assert.equal(intent.quota_used, 1);
+  assert.equal(intent.reason, "RS1 passed");
+
+  const result = objects.get(payload.audit.result_key);
+  assert.equal(result.phase, "result");
+  assert.equal(result.outcome, "ok");
+  assert.equal(result.principal_arn, ASSUMED_A);
+  assert.equal(result.action, "approve_and_automerge");
+  assert.equal(result.base_ref, "main");
+  assert.equal(result.head_sha, SHA);
+  assert.equal(result.quota_key, QUOTA_KEY);
+  assert.equal(result.quota_used, 1);
+  assert.equal(result.quota_cap, 20);
+  assert.equal(result.mutation_applied, true);
+  assert.equal(result.request_id, intent.request_id);
+});
+
+test("a refused call still leaves both audit records behind", async () => {
+  const { handler, objects } = world({ killSwitch: "false" });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 503);
+  const records = [...objects.values()];
+  assert.equal(records.length, 1, "the switch is refused before the write-ahead record");
+  assert.equal(records[0].outcome, "denied");
+  assert.equal(records[0].error, "kill_switch_closed");
+  assert.equal(records[0].mutation_applied, false);
+});
+
+test("a failure after the write-ahead record leaves both", async () => {
+  const { handler, objects } = world({ reviewStatus: 422 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const phases = [...objects.values()].map((record) => record.phase).sort();
+  assert.deepEqual(phases, ["intent", "result"]);
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "denied");
+  assert.equal(result.error, "github_error");
+});
+
+test("the audit log is written before GitHub is touched, and cannot be skipped", async () => {
+  const { handler, stores } = world({ s3Fails: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 503);
+  assert.equal(JSON.parse(response.body).error, "audit_unavailable");
+  assert.equal(stores.githubCalls.length, 0);
+  assert.equal(stores.secretReads, 0, "the secret is not read when the audit log is unavailable");
+});
+
+test("a failed completion write does not fail a call GitHub already accepted", async () => {
+  const { handler, stores, objects } = world({ failResultWrite: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.audit.result_written, false);
+  assert.equal(payload.audit.result_key, null);
+  assert.match(payload.audit.intent_key, /\.intent\.json$/);
+  assert.equal(objects.size, 1);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), true);
+});
+
+/* ------------------------------------------------------------------ *
+ * 7. No self-approval, no drafts
+ * ------------------------------------------------------------------ */
+
+test("the App can never approve its own pull request", async () => {
+  const { handler, stores } = world({ author: APP_LOGIN });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 403);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "self_approval");
+  assert.equal(payload.author, APP_LOGIN);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+  assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+  // The App's own login came from GitHub, not from configuration.
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/app")), true);
+});
+
+test("self-approval is refused case-insensitively", async () => {
+  const { handler } = world({ author: `${APP_SLUG.toUpperCase()}[BOT]` });
+  assert.equal((await handler(iamEvent(ASSUMED_A, request()))).statusCode, 403);
+});
+
+test("closing or readying the App's own pull request stays possible", async () => {
+  for (const operation of ["close_pr", "ready_pr"]) {
+    const { handler } = world({ author: APP_LOGIN, draft: true });
+    const response = await handler(iamEvent(ASSUMED_A, request({ operation })));
+    assert.equal(response.statusCode, 200, operation);
+  }
+});
+
+test("LEAD_APP_LOGIN pins the reviewer identity without asking GitHub", async () => {
+  const { handler, stores } = world({
+    author: "my-lead-app[bot]",
+    envOverrides: { LEAD_APP_LOGIN: "my-lead-app" },
+  });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "self_approval");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/app")), false);
+});
+
+test("a draft pull request is never approved", async () => {
+  const { handler, stores } = world({ draft: true });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 409);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "draft_pull_request");
+  assert.equal(payload.draft, true);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+test("an unreadable draft flag is treated as a draft", async () => {
+  const { handler, stores } = world({ draft: undefined });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 409);
+  assert.equal(JSON.parse(response.body).error, "draft_pull_request");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+test("ready_pr on an already-ready pull request is an honest no-op", async () => {
+  const { handler, stores } = world({ draft: false });
+  const response = await handler(iamEvent(ASSUMED_A, request({ operation: "ready_pr" })));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.github.already_ready, true);
+  assert.equal(payload.github.was_draft, false);
+  assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+});
+
+test("an App without a slug is refused rather than trusted", async () => {
+  const { handler, stores } = world({ appStatus: 401 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  assert.equal(JSON.parse(response.body).error, "github_error");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+/* ------------------------------------------------------------------ *
+ * 8. No token ever leaves
+ * ------------------------------------------------------------------ */
+
+test("no GitHub token can appear in a response", async () => {
+  const { handler, stores } = world();
+  for (const body of [request(), request({ operation: "close_pr" }), request({ operation: "ready_pr" })]) {
+    const response = await handler(iamEvent(ASSUMED_A, body));
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.includes(TOKEN), false);
+    assert.equal(response.body.includes("ghs_"), false);
+    assert.equal(response.body.includes("PRIVATE KEY"), false);
+    assert.equal(response.body.includes("Bearer"), false);
+    assert.equal(JSON.parse(response.body).token, undefined);
+  }
+  assert.ok(stores.githubCalls.length >= 3, "the calls actually reached GitHub");
+});
+
+test("a token-shaped string echoed back through reason is redacted", async () => {
+  const { handler } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request({ reason: `leaked ${TOKEN} here` })));
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.includes(TOKEN), false);
+});
+
+/* ------------------------------------------------------------------ *
+ * The three operations
+ * ------------------------------------------------------------------ */
+
+test("approve_and_automerge approves at the pinned commit and enables auto-merge", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.operation, "approve_and_automerge");
+  assert.equal(payload.head_sha, SHA);
+  assert.equal(payload.base_branch, "main");
+  assert.equal(payload.author, AUTHOR);
+  assert.equal(payload.github.review_id, 999);
+  assert.equal(payload.github.auto_merge, true);
+  assert.equal(payload.github.merge_method, "SQUASH");
+  assert.deepEqual(payload.lead, { role_arn: ROLE_A, slug: "otto-lead-a" });
+  assert.deepEqual(payload.quota, { key: QUOTA_KEY, used: 1, cap: 20 });
+  const review = stores.githubCalls.find((call) => call.url.endsWith("/reviews"));
+  assert.equal(review.method, "POST");
+  assert.equal(review.headers.authorization, `Bearer ${TOKEN}`);
+});
+
+test("close_pr closes the pinned pull request", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, request({ operation: "close_pr" })));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.operation, "close_pr");
+  assert.equal(payload.github.state, "closed");
+  const patch = stores.githubCalls.find((call) => call.method === "PATCH");
+  assert.equal(JSON.parse(patch.body).state, "closed");
+  assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+});
+
+test("ready_pr marks a draft pull request ready for review", async () => {
+  const { handler, stores } = world({ draft: true });
+  const response = await handler(iamEvent(ASSUMED_A, request({ operation: "ready_pr" })));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.operation, "ready_pr");
+  assert.equal(payload.github.was_draft, true);
+  assert.equal(payload.github.is_draft, false);
+  assert.equal(payload.github.already_ready, false);
+  const graph = stores.githubCalls.find((call) => call.url === GRAPHQL);
+  assert.match(graph.body, /markPullRequestReadyForReview/);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
+
+test("close_pr and ready_pr still require the commit pin", async () => {
+  for (const operation of ["close_pr", "ready_pr"]) {
+    for (const sha of [undefined, SHA.toUpperCase(), SHA.slice(0, 8)]) {
+      const { handler, stores } = world();
+      const response = await handler(iamEvent(ASSUMED_A, request({ operation, expected_head_sha: sha })));
+      assert.equal(response.statusCode, 400, `${operation} ${sha}`);
+      assert.equal(stores.githubCalls.length, 0);
+      assert.equal(stores.quota.size, 0);
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * Configuration and failure handling
+ * ------------------------------------------------------------------ */
+
+test("readConfig requires the kill switch, quota table, audit bucket, secret and role map", () => {
+  for (const missing of ["GITHUB_LEAD_APP_SECRET_ID", "KILL_SWITCH_PARAM", "QUOTA_TABLE",
+                         "AUDIT_BUCKET", "LEAD_ROLE_MAP_JSON"]) {
+    const env = baseEnv();
+    delete env[missing];
+    assert.throws(() => readConfig(env), new RegExp(`${missing} is required`), missing);
+  }
+  assert.equal(readConfig(baseEnv({ AUDIT_PREFIX: "/audit/" })).auditPrefix, "audit");
+  assert.equal(readConfig(baseEnv()).apiBase, API);
+  assert.equal(readConfig(baseEnv()).appLoginOverride, "");
+  assert.equal(readConfig(baseEnv({ LEAD_APP_LOGIN: "My-App[bot]" })).appLoginOverride, "my-app");
+});
+
+test("parseAppSecret accepts JSON, a bare PEM with an app id, and refuses the rest", () => {
+  assert.equal(parseAppSecret(SECRET_JSON, "").appId, "424242");
+  assert.equal(parseAppSecret(PRIVATE_KEY_PEM, "777").appId, "777");
+  assert.equal(parseAppSecret(PRIVATE_KEY_PEM, "777").privateKey, PRIVATE_KEY_PEM);
+  assert.throws(() => parseAppSecret(PRIVATE_KEY_PEM, ""), /app_id/);
+  assert.throws(() => parseAppSecret("nothing useful", "777"), /private key/);
+  assert.throws(() => parseAppSecret(null, "777"), /private key/);
+});
+
+test("an unreadable secret or an empty one refuses the call", async () => {
+  for (const opts of [{ secretFails: true }, { secretString: null }, { secretString: "{}" }]) {
+    const { handler, stores } = world(opts);
+    const response = await handler(iamEvent(ASSUMED_A, request()));
+    assert.equal(response.statusCode, 503, JSON.stringify(opts));
+    assert.equal(JSON.parse(response.body).error, "secret_unavailable");
+    assert.equal(stores.githubCalls.length, 0);
+  }
+});
+
+test("a GitHub failure is reported without echoing credentials", async () => {
+  const { handler, stores } = world({ installationStatus: 403 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "github_error");
+  assert.match(payload.message, /Resource not accessible by integration/);
+  assert.equal(response.body.includes(TOKEN), false);
+  assert.equal(response.body.includes("PRIVATE KEY"), false);
+  // The minted token was never used, because the installation lookup failed first.
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/access_token")), false);
+  // The attempt is still on the record, and the quota was still spent.
+  assert.equal(stores.auditWrites.length, 2);
+  assert.equal(stores.quota.get(QUOTA_KEY), 1);
+});
+
+test("a GraphQL error is surfaced without echoing the query or credentials", async () => {
+  const { handler } = world({ graphqlErrors: [{ message: "Pull request is not mergeable" }] });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "github_error");
+  assert.match(payload.message, /Pull request is not mergeable/);
+  assert.equal(response.body.includes(TOKEN), false);
+});
+
+test("a pull request GitHub declines to describe is refused, not silently passed", async () => {
+  const { handler } = world({ pullStatus: 404 });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 404);
+  assert.equal(JSON.parse(response.body).error, "github_error");
+});
+
+test("a pull request with no author is refused rather than assumed safe", async () => {
+  const { handler, stores } = world({ author: null });
+  const response = await handler(iamEvent(ASSUMED_A, request()));
+  assert.equal(response.statusCode, 502);
+  assert.equal(JSON.parse(response.body).error, "github_error");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false);
+});
