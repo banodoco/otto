@@ -297,6 +297,11 @@ def _parser() -> argparse.ArgumentParser:
     from .health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
 
+    board_outstanding = board_commands.add_parser(
+        "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
+    from .correspondence import add_arguments as add_outstanding_arguments
+    add_outstanding_arguments(board_outstanding)
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -3182,6 +3187,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
+            if args.board_command == "outstanding":
+                from .correspondence import run_outstanding_command
+                return run_outstanding_command(args)
             return _board_command(args)
         if args.command == "launch":
             return _launch_command(args)
