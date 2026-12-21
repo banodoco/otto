@@ -297,6 +297,13 @@ class FoundationAcceptanceTests(unittest.TestCase):
                         # local package links to the authored workspace.
                         self.assertFalse((root / ".generated/skills/otto-plan").exists())
                         self.assertEqual((root / ".generated/skills/otto-dev-plan/repo").resolve(), root)
+                    elif root == marketing:
+                        # An unmanaged empty-base workspace keeps inherited
+                        # guidance available (stand-up) but activates no inherited
+                        # role or workstream, so Otto's plan package is not
+                        # generated there.
+                        self.assertFalse((root / ".generated/skills/otto-plan").exists())
+                        self.assertEqual((root / ".generated/skills/otto-stand-up/repo").resolve(), assets)
                     else:
                         self.assertEqual((root / ".generated/skills/otto-plan/repo").resolve(), assets)
                     self.assertEqual(authored(root), before, "discovery rewrote local source")

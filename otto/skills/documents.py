@@ -614,11 +614,15 @@ def discover_documents(root: Path, config: SkillConfig, *,
     # build a configuration without a selection; an empty selection activates no
     # inherited role or workstream, while every document stays available here.
     activation = config.activation
-    if activation is not None:
-        for identifier, doc in tuple(by_id.items()):
-            chosen = (doc.kind not in ("role", "workstream") or doc.origin != "otto"
-                      or identifier in activation)
-            by_id[identifier] = replace(doc, active=doc.effective and chosen)
+    for identifier, doc in tuple(by_id.items()):
+        # ``None`` keeps the legacy unmanaged behaviour: every available document
+        # is active, but a replaced document never is — its local replacement
+        # stands in for it. An explicit selection activates only the chosen
+        # inherited call sites; everything else stays available for inspection.
+        chosen = (activation is None
+                  or doc.kind not in ("role", "workstream") or doc.origin != "otto"
+                  or identifier in activation)
+        by_id[identifier] = replace(doc, active=doc.effective and chosen)
     for binding in role_bindings(effective):
         unknown = set(binding.roles) - roles.keys()
         if unknown:
