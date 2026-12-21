@@ -27,9 +27,24 @@ The correct receiver has an addressed, evidence-linked record, the cursor and ou
 
 ## Message routing
 
-- **Where to post.** Your own updates go on your own board; a worker or reviewer without a board posts to its creator on the creator's board. A message about a plan goes on that plan's board. Use the accepted run's explicit recipient-board registry where it binds routing. Reply where the message was posted.
-- **Chain.** The Lead addresses orchestrators. An orchestrator addresses its manager. A manager relays to packet sessions. Peer orchestrators may post on each other's boards about shared code.
-- Post each logical message once, to one addressee; follow [boards](boards.md#message-format) for identity and replay. Use [check-in](check-in.md#report-by-role) for continuing versus milestone reporting.
+Resolve recipients and destinations from the tools, never from a list kept here. Your
+rendered Turn-1 brief carries the **role directory**: each recipient role with its
+canonical board, whether it is reached by an **interrupt** (`DECISION`, `REQUEST`,
+`TOOL-FAULT`, `BLOCKED`) or only a **check-in** (`STATUS`, `CLAIM`, `RECEIPT`, `NOTE`,
+or any `to: all`), its loop-free reroute chain (`target -> accountable Lead -> Chairman
+-> BLOCKED`) and its observed delivery state. Read a board by cursor with `otto board
+read`, post with `otto board post`, read your own slot and cadence from `otto schedules`,
+and read your outstanding mail -- including any held check-in -- with `otto board
+outstanding`. The directory is projected from the brief's derived routes and its
+governing relations, so no lane is named by a literal issue number.
+
+Route by the role fields, never a raw `session_*` id: an addressed interrupt is read at
+the recipient's next natural turn, and a check-in wakes no one. Your own updates go on
+your own board; a worker or reviewer without a board posts to its creator on the
+creator's board, and a message about a plan goes on that plan's board. Post each logical
+message once, to one addressee; follow [boards](boards.md#message-format) for identity
+and replay. Use [check-in](check-in.md#report-by-role) for continuing versus milestone
+reporting.
 
 ## Record decisions
 

@@ -135,7 +135,8 @@ def _object_guard(signal):
 
 def _mapping_guard(entry):
     if not isinstance(entry, Mapping):
-        return None, None
+        # A malformed entry still carries a guard: surface it, never drop it.
+        return None, _guard_entry("open")
     opening = entry.get("opening_event") or {}
     native = entry.get("native") or entry.get("opening_native")
     if native is None and isinstance(opening, Mapping):
@@ -191,10 +192,10 @@ def guarded_resolutions(snapshot):
             return index
         for entry in snapshot.get("scope_signals") or ():
             key, guard = _mapping_guard(entry)
-            if key is None:
-                index.unmapped = (*index.unmapped, guard)
-            else:
+            if key is not None:
                 index[key] = guard
+            elif guard is not None:
+                index.unmapped = (*index.unmapped, guard)
         return index
     for signal in getattr(snapshot, "scope_signals", ()) or ():
         key, guard = _object_guard(signal)
@@ -333,7 +334,7 @@ def _coverage(run, matched_run, excluded_runs, unverified, missing_sources):
 
 def outstanding(observations, settings, *, role, session=None, run=None,
                 board=None, now=None, snapshot=None, sources=(),
-                missing_sources=()):
+                missing_sources=(), board_repo=None):
     """Outstanding correspondence for one assignment, grouped and deduplicated.
 
     ``observations`` is one normalised set (``load_fixture`` offline or
@@ -411,6 +412,8 @@ def outstanding(observations, settings, *, role, session=None, run=None,
                      "aligned")
         discrepancies.extend(_unmapped_discrepancy(guard)
                              for guard in guarded.unmapped)
+    held = held_checkins(observations, role=role, run=run, repo=board_repo,
+                         now=now, seen=seen)
     report = {
         "schema": 1, "observed_at": now.isoformat(),
         "scope": settings_run_scope(observations, expected_run=run,
@@ -422,6 +425,7 @@ def outstanding(observations, settings, *, role, session=None, run=None,
                    for group in GROUPS},
         "rows": [row.to_dict() for row in rows],
         "discrepancies": discrepancies,
+        "held_checkins": held,
         "sources": sorted(sources),
     }
     report["all_clear"] = (coverage == "complete" and not rows
@@ -450,6 +454,9 @@ def render_outstanding(report):
     for item in report["discrepancies"]:
         lines.append(f"discrepancy [{item['dispatch']}] {item['message_id']}: "
                      f"health={item['health']}; next: {item['next_action']}")
+    for item in report.get("held_checkins", ()):
+        lines.append(f"held check-in {item['message_id']} ({item['kind']}): "
+                     f"{item['reason_open']} · {item['root_ref']}")
     if report["all_clear"]:
         lines.append("all clear: no outstanding mail on complete coverage")
     return "\n".join(lines) + "\n"
@@ -519,10 +526,12 @@ def run_outstanding_command(args):
 
     settings = load_settings(args.root, settings_file=args.settings)
     extra_types = board_type_extensions(args.root)
+    board_repo = None
     if getattr(args, "fixture", None) is not None:
         observations = load_fixture(args.fixture, extra_types=extra_types)
     else:
         repo, issue = _resolve_board_target(args)
+        board_repo = repo
         if not args.run:
             raise CorrespondenceError(
                 "board outstanding needs --fixture, or a board reference "
@@ -538,7 +547,8 @@ def run_outstanding_command(args):
     report = outstanding(
         observations, settings, role=args.recipient_role,
         session=args.to_session, run=args.run, board=args.board, now=args.now,
-        snapshot=snapshot, sources=args.source, missing_sources=args.missing_source)
+        snapshot=snapshot, sources=args.source, missing_sources=args.missing_source,
+        board_repo=board_repo)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -718,3 +728,199 @@ def resolve_line(purpose, *, scope, candidates=(), declared=()):
             f"resolve_line: destination {destination!r} is outside the sender's "
             f"governed boards at {_owner(source)}")
     return Resolution(purpose, recipient, destination, forms, via, source)
+
+
+# --------------------------------------------------------------------------- #
+# Phase B -- the role directory and the bounded reroute chain.
+#
+# A fresh session must find every recipient from its rendered Turn-1 brief and
+# ``otto board outstanding`` alone: no role document owns a board list and no
+# lane is named by a literal issue number. The projection below is pure and
+# offline-safe -- it joins the derived assignment routes (``derive_routes`` over
+# the lane briefs) with the relative lines a scope resolves (``resolve_line``)
+# and classifies each role's mail. Delivery state is *observed*, never guessed:
+# with no controller evidence it is ``UNKNOWN``.
+# --------------------------------------------------------------------------- #
+
+#: Types that interrupt a live, off-turn session when addressed to it.
+INTERRUPT_TYPES = ("DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED")
+#: Types a bound session reads on its next natural turn (a ``to: all`` too).
+CHECKIN_TYPES = ("STATUS", "CLAIM", "RECEIPT", "NOTE")
+#: Delivery states a route may report; ``UNKNOWN`` is the offline default.
+DELIVERY_STATES = ("LIVE_INTERRUPT", "SCHEDULED_CHECKIN", "STOPPED_WAKEABLE",
+                   "PAUSED", "COMPLETED")
+UNKNOWN_DELIVERY = "UNKNOWN"
+#: The terminal hop of a reroute chain when no live holder remains.
+BLOCKED = "BLOCKED"
+
+
+def message_semantics(message_type, *, to_role=None):
+    """``"interrupt"``, ``"check-in"`` or ``None`` for one board message type.
+
+    An addressed ``interrupt`` type wakes a live session off-turn. A ``to: all``
+    broadcast is always a ``check-in`` -- read on each recipient's next natural
+    turn, waking no one -- as is every other declared type here. A type the
+    vocabulary does not declare has no semantics (``None``), never a guess."""
+    if to_role in (None, "all"):
+        return "check-in"
+    if message_type in INTERRUPT_TYPES:
+        return "interrupt"
+    if message_type in CHECKIN_TYPES:
+        return "check-in"
+    return None
+
+
+def reroute_chain(target, *, lead_of=None, chairman="chairman", blocked=BLOCKED):
+    """The loop-free ``PAUSED + INTERRUPT`` reroute chain for one paused target.
+
+    A paused target that still owes an interrupt reroutes
+    ``target -> accountable Lead -> Chairman -> BLOCKED``. ``lead_of`` names the
+    accountable Lead for a role (a mapping or a callable); a hop already on the
+    chain, or an absent Lead, is skipped, so a cyclic or mis-declared relation
+    can never loop and the chain always ends in ``blocked``."""
+    if not target:
+        raise CorrespondenceError("reroute_chain: a target role is required")
+    lead = lead_of(target) if callable(lead_of) else (lead_of or {}).get(target)
+    chain = [target]
+    for role in (lead, chairman, blocked):
+        if role and role not in chain:
+            chain.append(role)
+    if chain[-1] != blocked:
+        chain.append(blocked)
+    return tuple(chain)
+
+
+def _route_rows(routes):
+    """Normalise ``derive_routes``' result (a mapping or a list) to plain rows."""
+    if isinstance(routes, Mapping):
+        routes = routes.get("routes") or ()
+    return [dict(route) for route in routes if isinstance(route, Mapping)]
+
+
+def _directory_lead(role, scope):
+    """The accountable Lead a role escalates to, resolved via ``resolve_line``.
+
+    The scope's relative ``roles``/``boards`` tables decide it; a scope that
+    maps no ``parent`` term yields ``None`` (the chain then skips to the
+    Chairman), never a guessed role."""
+    scope = dict(scope or {})
+    try:
+        resolved = resolve_line("ask", scope={**scope, "role": role},
+                                candidates=(Recipient("parent", "parent"),))
+    except CorrespondenceError:
+        return None
+    return None if resolved is None else resolved.recipient
+
+
+def _route_delivery(route, observed=()):
+    """The observed delivery state of one route, or ``UNKNOWN`` with no evidence."""
+    for record in observed or ():
+        entry = dict(record) if isinstance(record, Mapping) else {}
+        if entry.get("binding_id") != route.get("binding_id"):
+            continue
+        if entry.get("generation") not in (None, route.get("generation")):
+            continue
+        if entry.get("state") in DELIVERY_STATES:
+            return entry["state"]
+    return UNKNOWN_DELIVERY
+
+
+@dataclass(frozen=True)
+class DirectoryRow:
+    """One recipient in the role directory: role, board, reach and reroute."""
+
+    role: str
+    board: str | None
+    sessions: tuple
+    reach: str
+    reroute: tuple
+    delivery: str
+    source: str | None = None
+
+    def to_dict(self):
+        return {"role": self.role, "board": self.board,
+                "sessions": list(self.sessions), "reach": self.reach,
+                "reroute": list(self.reroute), "delivery": self.delivery,
+                "source": self.source}
+
+
+def role_directory(routes, *, scope=None, observed=(), chairman="chairman"):
+    """The role directory a fresh session renders, from routes and relations.
+
+    Pure and offline-safe. ``routes`` is ``derive_routes``' ``{"routes": [...]}``
+    (or its list); ``scope`` holds the relative ``roles``/``boards`` tables a
+    sender resolves through. One row per assignment role carries the recipient
+    role, the canonical board, the reach (``interrupt`` when the route's ``wake``
+    is enabled, else ``check-in``), the loop-free reroute chain and the observed
+    delivery state (``UNKNOWN`` with no controller evidence)."""
+    rows = []
+    for route in _route_rows(routes):
+        role = route.get("role")
+        if not role:
+            continue
+        rows.append(DirectoryRow(
+            role=role,
+            board=route.get("board"),
+            sessions=tuple(s for s in (route.get("session"),) if s),
+            reach="interrupt" if route.get("wake", True) else "check-in",
+            reroute=reroute_chain(
+                role, lead_of=lambda r: _directory_lead(r, scope),
+                chairman=chairman),
+            delivery=_route_delivery(route, observed),
+            source=route.get("source")))
+    rows.sort(key=lambda row: (row.role, row.board or ""))
+    return {"version": 1, "rows": [row.to_dict() for row in rows]}
+
+
+def render_directory(directory):
+    lines = [f"role directory: {len(directory['rows'])} role(s)"]
+    for row in directory["rows"]:
+        lines.append(f"- {row['role']} -> {row['board'] or 'no board'} "
+                     f"[{row['reach']}, {row['delivery']}]: reroute "
+                     + " -> ".join(row["reroute"]))
+    return "\n".join(lines) + "\n"
+
+
+def held_checkins(observations, *, role, run=None, repo=None, now=None, seen=()):
+    """Held check-ins for ``role``, deduplicated by board-native identity.
+
+    A continuing role's ``STATUS``/``CLAIM`` -- or a ``to: all`` broadcast -- is
+    surfaced on wake, so a fresh session inherits the last one instead of losing
+    it at a handoff. Rows dedupe on ``(repo, issue, comment_id)``, so the same
+    comment read through two subscriptions is one row, and on the logical
+    ``(run, message_id)`` identity ``seen`` already holds. The newest observation
+    per identity wins; a row carries no obligation (``next_actor`` is ``-``)."""
+    now = _utc(now) or datetime.now(timezone.utc)
+    seen = set(seen)
+    latest = {}
+    for item in observations:
+        message = item.message
+        if message is None or message.message_type not in CHECKIN_TYPES:
+            continue
+        if message.to_role not in (role, "all"):
+            continue
+        if not getattr(item, "eligible", True):
+            continue
+        if item.observed_at is not None and item.observed_at > now:
+            continue
+        if run is not None and message.run != run:
+            continue
+        if (message.run, message.message_id) in seen:
+            continue
+        latest[(repo, item.segment_issue, item.comment_id)] = item
+    rows = []
+    for item in latest.values():
+        message = item.message
+        rows.append({
+            "group": "held", "direction": "held",
+            "message_id": message.message_id, "run": message.run,
+            "kind": message.message_type,
+            "subject": f"{message.from_role} -> {message.to_role}",
+            "opened_at": item.observed_at.isoformat() if item.observed_at else None,
+            "reason_open": "held check-in; read on wake before acting",
+            "next_actor": "-", "root_ref": item.evidence,
+            "evidence": [item.evidence], "guarded": None,
+            "coverage": "unknown" if item.observed_at is None else "complete",
+            "verified": _verified(item), "exception": False})
+    rows.sort(key=lambda row: (row["opened_at"] or "", row["message_id"]))
+    return rows
