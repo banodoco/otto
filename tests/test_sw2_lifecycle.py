@@ -37,6 +37,43 @@ REASON = "No intermediate stop applies under the accepted plan"
 HEAD = "a" * 40
 
 
+def _toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f'"{key}" = {_toml_value(item)}'
+                               for key, item in value.items()) + "}"
+    raise TypeError(f"cannot serialise {value!r}")
+
+
+def manifest_toml(manifest):
+    """The rig's TD manifest dict as the nested TOML ``load_manifest`` reads.
+
+    A workspace that declares ``[dispatch] manifest`` names a file, so the
+    rig's in-memory manifest the packaged rules factory resolves must be dumped
+    to disk. Scalars stay at top level; every other mapping is one table and
+    every list of mappings one array of tables, matching ``MANIFEST`` in
+    ``tests/test_dispatch_config.py``.
+    """
+    lines = [f"{key} = {_toml_value(value)}"
+             for key, value in manifest.items() if not isinstance(value, (dict, list))]
+    for key, value in manifest.items():
+        if isinstance(value, dict):
+            lines.append(f"\n[{key}]")
+            lines += [f"{name} = {_toml_value(item)}" for name, item in value.items()]
+        elif isinstance(value, list):
+            for entry in value:
+                lines.append(f"\n[[{key}]]")
+                lines += [f"{name} = {_toml_value(item)}" for name, item in entry.items()]
+    return "\n".join(lines) + "\n"
+
+
 class SoftwareWorkspace(Fixture):
     def __init__(self, test):
         super().__init__(test, cards=[card()])
@@ -437,3 +474,30 @@ class LifecycleTests(unittest.TestCase):
         self.refused(self.run_command("project-move", "alpha", "old", "other"),
                      "field-in-denied", "#unallocated")
         self.assertNotIn("project:alpha", other.read_text())
+
+
+class ManifestSerialisationTests(unittest.TestCase):
+    """SW R1.1 item (d) D1: the rig's TD manifest serialises to a loadable TOML.
+
+    A workspace that declares ``[dispatch] manifest`` names a file, so the
+    rig's in-memory manifest must reach disk before the packaged rules factory
+    can resolve the ``fixture.*`` bindings against it. This pins the serialiser
+    to ``load_manifest`` so D2-D5 can stand the factory up over the rig.
+    """
+
+    def test_the_dumped_manifest_parses_to_the_same_declarations(self):
+        from otto.config import DeclarationSourceMap
+        from otto.dispatch_config import load_manifest, parse_manifest
+        fx = SoftwareWorkspace(self)
+        raw = fx.raw
+        path = fx.root / "transitions/dispatch/manifest.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(manifest_toml(raw), encoding="utf-8")
+        loaded = load_manifest(path, display_path="transitions/dispatch/manifest.toml")
+        expected = parse_manifest(raw, DeclarationSourceMap(raw["bindings"]["source"], {}))
+        self.assertEqual(loaded.bindings, expected.bindings)
+        self.assertEqual(loaded.forms.board_types, expected.forms.board_types)
+        self.assertEqual(set(loaded.statuses), set(expected.statuses))
+        self.assertEqual([move.id for move in loaded.moves],
+                         [move.id for move in expected.moves])
+        self.assertEqual(set(loaded.decision_kinds), set(expected.decision_kinds))
