@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .health import FIXTURE_CLASSIFICATION, ask_threads, settings_run_scope
+from .ids import SourceLocation
 
 # Reporting lines are read in this order, so a reader sees its obligations
 # first, its own waiting requests next and subscribed reports last.
@@ -427,3 +428,159 @@ def run_outstanding_command(args):
         print(render_outstanding(report), end="")
     # Never clear on partial coverage or an outstanding row or discrepancy.
     return 0 if report["all_clear"] else 1
+
+
+# --------------------------------------------------------------------------- #
+# OC-4 -- resolve a purpose to a relative recipient and destination.
+#
+# "Resolve only ambiguous lines": a sender's ``purpose`` is resolved against its
+# scope from the selected relationship and template readers first. A scope that
+# yields exactly one recipient and destination resolves from those alone; a
+# declared line is consulted only to break a genuine tie, so removing a
+# declaration restores the derived behaviour and no schema is added. Ambiguity,
+# a cycle (self-escalation) and an attempt to widen authority past the scope's
+# governed boards all refuse, naming the responsible source. Nothing here posts
+# or reads the network; the caller supplies the resolved bindings as data, as
+# ``outstanding`` does.
+# --------------------------------------------------------------------------- #
+LINE_PURPOSES = ("report", "ask", "coordinate", "exception", "approve")
+#: Purposes that must reach someone other than the sender; a line resolving one
+#: of these back to the sender is a cycle, not a valid route.
+_ESCALATING = frozenset({"ask", "exception", "approve"})
+
+
+@dataclass(frozen=True)
+class Recipient:
+    """One recipient/destination pair the existing readers yield for a scope.
+
+    ``recipient`` and ``destination`` may be relative terms (``self``,
+    ``parent``, ``peer:<name>``, ``campaign``) resolved through ``scope``, or
+    already-concrete values. ``source`` is the record the pair was read from."""
+
+    recipient: str
+    destination: str
+    forms: tuple = ()
+    source: SourceLocation | None = None
+
+
+@dataclass(frozen=True)
+class Line:
+    """A declared optional line, consulted only to break a tie."""
+
+    purpose: str
+    recipient: str
+    destination: str
+    forms: tuple = ()
+    source: SourceLocation | None = None
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """The one recipient and destination a purpose resolves to in a scope."""
+
+    purpose: str
+    recipient: str
+    destination: str
+    forms: tuple
+    via: str
+    source: SourceLocation | None = None
+
+    def to_dict(self):
+        source = self.source
+        return {"purpose": self.purpose, "recipient": self.recipient,
+                "destination": self.destination, "forms": list(self.forms),
+                "via": self.via,
+                "source": None if source is None else f"{source.path}:{source.line}"}
+
+
+def _owner(source):
+    return "the scope binding" if source is None else f"{source.path}:{source.line}"
+
+
+def _term(value, table, fallback):
+    """Resolve one relative term through ``table``; an unknown relative term is
+    ``None`` and a bare concrete name is itself."""
+    if value in table:
+        return table[value]
+    if value == "self" and fallback is not None:
+        return fallback
+    return None if ":" in value else value
+
+
+def _resolve_pair(pair, scope):
+    roles = scope.get("roles") or {}
+    boards = scope.get("boards") or {}
+    recipient = _term(pair.recipient, roles, scope.get("role"))
+    destination = _term(pair.destination, boards, scope.get("board"))
+    if recipient is None:
+        raise CorrespondenceError(
+            f"resolve_line: unknown recipient {pair.recipient!r} at {_owner(pair.source)}")
+    if destination is None:
+        raise CorrespondenceError(
+            f"resolve_line: unknown destination rule {pair.destination!r} "
+            f"at {_owner(pair.source)}")
+    return recipient, destination, tuple(pair.forms or ())
+
+
+def _outcomes(pairs, scope):
+    """Distinct ``(recipient, destination)`` a set of pairs resolves to, keeping
+    the first-seen forms and the responsible source for each."""
+    out = {}
+    for pair in pairs:
+        recipient, destination, forms = _resolve_pair(pair, scope)
+        out.setdefault((recipient, destination), (forms, pair.source))
+    return out
+
+
+def _ambiguous(purpose, count, resolved):
+    sources = ", ".join(sorted(_owner(source) for _, source in resolved.values()))
+    return CorrespondenceError(
+        f"resolve_line: {purpose!r} resolves to {count} recipients in this scope; "
+        f"the responsible sources are {sources}")
+
+
+def resolve_line(purpose, *, scope, candidates=(), declared=()):
+    """Resolve ``purpose`` for a sender, or ``None`` for prior behaviour.
+
+    ``scope`` describes the sender: ``role`` and ``board``, a ``roles`` table of
+    relative recipient terms (``parent``, ``peer:<name>``), a ``boards`` table
+    of destination rules (``own``, ``parent``, ``campaign``) and ``governs``,
+    the boards the sender may address. ``candidates`` are the pairs the selected
+    relationship and template readers yield for this scope; ``declared`` are any
+    optional lines. Derivation wins when it is unambiguous; a declared line is
+    consulted only to break a tie. Returns ``None`` when nothing applies."""
+    if purpose not in LINE_PURPOSES:
+        raise CorrespondenceError(
+            f"resolve_line: unknown purpose {purpose!r}; expected one of "
+            + ", ".join(LINE_PURPOSES))
+    derived = _outcomes((c for c in candidates if getattr(c, "purpose", purpose) == purpose),
+                        scope)
+    lines = [line for line in declared if line.purpose == purpose]
+    declared_map = _outcomes(lines, scope)
+    if len(derived) == 1:
+        (recipient, destination), (forms, source) = next(iter(derived.items()))
+        via = "derived"
+    elif len(derived) > 1:
+        matches = [key for key in declared_map if key in derived]
+        if len(matches) != 1:
+            raise _ambiguous(purpose, len(derived), derived)
+        (recipient, destination) = matches[0]
+        forms, source = declared_map[matches[0]]
+        via = "declared"
+    elif len(declared_map) == 1:
+        (recipient, destination), (forms, source) = next(iter(declared_map.items()))
+        via = "declared"
+    elif len(declared_map) > 1:
+        raise _ambiguous(purpose, len(declared_map), declared_map)
+    else:
+        return None
+    if purpose in _ESCALATING and recipient == scope.get("role"):
+        raise CorrespondenceError(
+            f"resolve_line: {purpose!r} would escalate to the sender itself "
+            f"({recipient!r}) at {_owner(source)}")
+    governs = tuple(scope.get("governs") or ())
+    if governs and destination not in governs:
+        raise CorrespondenceError(
+            f"resolve_line: destination {destination!r} is outside the sender's "
+            f"governed boards at {_owner(source)}")
+    return Resolution(purpose, recipient, destination, forms, via, source)
