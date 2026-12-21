@@ -453,6 +453,116 @@ _NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
                                 FILTERED_UNKNOWN_TYPE})
 
 
+# --- Opus 5.5 invariant 2: recipient liveness, post-time drift, interrupt gate ---
+# A post is always delivered; these seams decide only whether the *same* act may
+# also wake the recipient, and refuse a speculative wake when the reader could
+# not reach the recipient's controller. Pure over their inputs: no store, no
+# timer, no network. A relay or the `otto board post` verb supplies the live
+# observation and acts on the returned reason.
+
+#: The one state meaning the controller was unreachable when the state was read.
+UNKNOWN = "UNKNOWN"
+#: The states in which a recipient is live and may be woken.
+LIVE_STATES = frozenset({"running", "active"})
+#: Types that already wake their recipient by design, so `--interrupt` is a no-op.
+INTERRUPT_TYPES = frozenset({"REQUEST", "BLOCKED"})
+#: The default promotion window and cap: at most this many `--interrupt` promotions
+#: per recipient per window, so a promoted post can never become an off-cron loop.
+INTERRUPT_WINDOW_SECONDS = 3600.0
+INTERRUPT_CAP = 3
+
+
+def _age(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return f"{int(seconds)}s"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m"
+    return f"{int(seconds // 3600)}h"
+
+
+@dataclass(frozen=True)
+class RecipientState:
+    """A recipient's live wake state, with the age of an ``UNKNOWN`` observation.
+
+    ``UNKNOWN`` means the controller was unreachable when the state was read, not
+    that the recipient is stopped: a post is always delivered, and the recipient
+    still sees it on its next natural turn.
+    """
+
+    state: str
+    age_seconds: float | None = None
+    detail: str = ""
+
+    @property
+    def label(self) -> str:
+        if self.state == UNKNOWN and self.age_seconds is not None:
+            return f"{UNKNOWN} @{_age(self.age_seconds)}"
+        return self.state
+
+    @property
+    def live(self) -> bool:
+        return self.state.lower() in LIVE_STATES
+
+
+def recipient_state(state: str | None, *, age_seconds: float | None = None,
+                    detail: str = "") -> RecipientState:
+    """Normalize a read recipient state; a missing one is ``UNKNOWN``, never live."""
+    if not isinstance(state, str) or not state.strip():
+        return RecipientState(UNKNOWN, age_seconds, detail)
+    return RecipientState(state.strip(), age_seconds, detail)
+
+
+def wake_decision(recipient: RecipientState) -> tuple[bool, str]:
+    """Whether a delivered post may also wake its recipient, with the reason.
+
+    ``UNKNOWN`` (controller unreachable) posts normally and NEVER speculatively
+    wakes or boots: a speculative boot could double-run a live job. The reason
+    is one line, so a caller can print it verbatim as the explicit warning.
+    """
+    if recipient.state == UNKNOWN:
+        return False, (f"recipient state {recipient.label}: post delivered, "
+                       "no speculative wake")
+    if recipient.live:
+        return True, f"recipient state {recipient.label} is live"
+    return False, f"recipient state {recipient.label} is not wakeable"
+
+
+def drift_warning(snapshot: RecipientState, live: RecipientState) -> str | None:
+    """Warn when the live state at post time drifted from the Turn-1 snapshot.
+
+    ``None`` when the two agree, or when the snapshot was already ``UNKNOWN`` (a
+    snapshot that never saw a live state cannot drift); otherwise a one-line
+    warning naming both, so a post is never silently sent on a stale view.
+    """
+    if snapshot.state == live.state or snapshot.state == UNKNOWN:
+        return None
+    return (f"recipient state drifted since the Turn-1 brief: was {snapshot.label}, "
+            f"now {live.label}")
+
+
+def interrupt_gate(message_type: str, *, interrupt: bool, reason: str | None,
+                   recent: int = 0, window_seconds: float = INTERRUPT_WINDOW_SECONDS,
+                   cap: int = INTERRUPT_CAP) -> str | None:
+    """The refusal for an ``--interrupt`` promotion, or ``None`` when allowed.
+
+    ``--interrupt`` promotes a non-interrupt type (``STATUS``, ``ACK``) so it
+    wakes its recipient, but only with a nonempty ``--reason`` and within the
+    rate cap: at most ``cap`` promotions per ``window_seconds`` per recipient.
+    A type that already interrupts is unchanged whatever the flags say.
+    """
+    if not interrupt or message_type in INTERRUPT_TYPES:
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return ("--interrupt of a non-interrupt type needs --reason: a promoted "
+                f"{message_type} must say why it wakes its recipient")
+    if recent >= cap:
+        return (f"--interrupt rate cap reached ({recent}/{cap} in "
+                f"{int(window_seconds // 60)}m): a promoted {message_type} waits "
+                "for the recipient's next turn")
+    return None
+
+
 class BoardReadError(ValueError):
     """A board observation is incomplete or unverifiable; never an empty board."""
 

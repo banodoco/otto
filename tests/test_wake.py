@@ -326,6 +326,83 @@ class FreshSessionContextTests(unittest.TestCase):
         self.assertIn("# Role: chairman", rendered["layers"]["role_posture"])
 
 
+class ReachabilityDirectoryTests(unittest.TestCase):
+    """Opus 5.5 invariant 3: the directory renders offline; held check-ins dedupe."""
+
+    ROWS = [
+        {"role": "otto-lead", "board": f"{REPO}#174", "wake_owner": "relay",
+         "session": "otto-lead"},
+        {"role": "boards-hosts-orchestrator", "board": f"{REPO}#176",
+         "wake_owner": "relay", "session": "boards-hosts-orchestrator"},
+    ]
+
+    def test_render_directory_names_each_recipient_and_degrades_offline(self):
+        from otto.runtime.brief import render_directory
+
+        text = render_directory(self.ROWS, {"otto-lead": "active"})
+        self.assertIn("Who you can message", text)
+        self.assertIn(f"`otto-lead` — board `{REPO}#174` — wake owner `relay` — "
+                      "state `active`", text)
+        self.assertIn("state `UNKNOWN`", text)  # a map miss is never silent
+
+    def test_render_directory_of_nothing_says_so(self):
+        from otto.runtime.brief import render_directory
+
+        self.assertIn("none declared", render_directory([]))
+
+    def test_a_malformed_directory_row_is_refused_not_dropped(self):
+        from otto.runtime.brief import render_directory
+
+        with self.assertRaises(TypeError):
+            render_directory(["otto-lead"])
+
+    def test_held_check_ins_dedupe_by_repo_issue_comment_id(self):
+        from otto.runtime.brief import dedupe_held_check_ins, render_held_check_ins
+
+        entries = [
+            {"repo": REPO, "issue": 590, "comment_id": 7, "type": "CLAIM", "from": "a"},
+            {"repo": REPO, "issue": 590, "comment_id": 7, "type": "CLAIM", "from": "a"},
+            {"repo": REPO, "issue": 176, "comment_id": 7, "type": "STATUS", "from": "b"},
+        ]
+        self.assertEqual(len(dedupe_held_check_ins(entries)), 2)
+        text = render_held_check_ins(entries)
+        self.assertEqual(text.count("comment `7`"), 2)
+        self.assertIn(f"{REPO}#590", text)
+        self.assertIn(f"{REPO}#176", text)
+
+    def test_render_brief_embeds_the_directory_and_held_check_ins(self):
+        from otto.runtime.brief import render_brief
+
+        rendered = render_brief(
+            role="orchestrator", lane="boards-and-hosts", board=f"{REPO}#176",
+            lead_board=f"{REPO}#174", directory=self.ROWS, delivery_state={},
+            held_check_ins=[{"repo": REPO, "issue": 176, "comment_id": 9,
+                             "type": "CLAIM", "from": "boards-hosts-orchestrator"}])
+        self.assertTrue(rendered["ok"])
+        envelope = rendered["layers"]["envelope"]
+        self.assertIn("Who you can message", envelope)
+        self.assertIn("state `UNKNOWN`", envelope)
+        self.assertIn("Held check-ins", envelope)
+        self.assertEqual(rendered["held_check_ins"][0]["comment_id"], 9)
+
+    def test_turn_one_brief_surfaces_the_directory_and_held_check_ins(self):
+        def renderer(_request):
+            return {"ok": True, "layers": {"envelope": "x"}, "directory": self.ROWS,
+                    "held_check_ins": [{"repo": REPO, "issue": 590, "comment_id": 7,
+                                        "type": "CLAIM"}]}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader(),
+                          renderer=renderer).boot(request(), now=1000.0)
+            text = booted.render()
+            self.assertIn("--- who you can message ---", text)
+            self.assertIn("otto-lead", text)
+            self.assertIn("--- held check-ins (deduped by repo, issue, comment_id) ---",
+                          text)
+            self.assertIn(f"{REPO}#590 comment 7 CLAIM", text)
+            self.assertEqual(booted.brief.to_dict()["held_check_ins"][0]["comment_id"], 7)
+
+
 class TrustedSenderTests(unittest.TestCase):
     def comment(self, author="otto-lead"):
         return wake.read_trigger_comment(trigger_reader(author=author),
