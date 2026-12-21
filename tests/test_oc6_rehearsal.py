@@ -38,6 +38,14 @@ RUN = "delivery"
 BOARD = "dispatch"
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 
+#: The selected template each workspace materialises; the OC-4 declared line
+#: lives on line 3 and only breaks a tie.
+TEMPLATE_TEXT = """\
+# Campaign approval
+
+- approve: approver -> campaign
+"""
+
 
 def role_mail(message_id, *, frm="manager", to="lead", kind="REQUEST",
               reply_to=None, body="", run=RUN):
@@ -417,12 +425,32 @@ class WorkspaceRehearsalTests(unittest.TestCase):
         (workspace / "tasks.md").write_text("| OC-6 | rehearse | X |\n", encoding="utf-8")
         (workspace / "permissions.json").write_text(
             json.dumps({"writer": "fixture-poster"}), encoding="utf-8")
+        # The selected template the OC-4 reader consults: a real file in the
+        # tree, not a SourceLocation fabricated by the test.
+        campaign = workspace / "templates" / "campaign"
+        campaign.mkdir(parents=True)
+        (campaign / "README.md").write_text(
+            TEMPLATE_TEXT, encoding="utf-8")
         if dispatch:
             (workspace / "dispatch.json").write_text(json.dumps({
                 "guarded": {"delivery|delivery-1": {
                     "state": "open", "authority": "dispatch-lead",
                     "coverage": "complete"}}}), encoding="utf-8")
         return workspace
+
+    def _declared_line(self, workspace, purpose="approve"):
+        """Read the declared OC-4 line from the workspace's materialised template."""
+        text = (workspace / "templates" / "campaign" / "README.md").read_text(
+            encoding="utf-8")
+        for number, row in enumerate(text.splitlines(), start=1):
+            prefix = f"- {purpose}:"
+            if row.startswith(prefix):
+                recipient, destination = (part.strip()
+                                          for part in row[len(prefix):].split("->"))
+                return Line(purpose=purpose, recipient=recipient,
+                            destination=destination,
+                            source=SourceLocation("templates/campaign/README.md", number))
+        self.fail(f"no declared {purpose!r} line in the materialised template")
 
     def _dev_board(self):
         """Workspace D: an exact-session delivery ask with a guarded answer."""
@@ -440,6 +468,13 @@ class WorkspaceRehearsalTests(unittest.TestCase):
             comment(92, 202, role_mail("delivery-4")),
         ])
         return board
+
+    def _native_links(self, board):
+        """The native OC-3/HB-2a read through the pinned entry point."""
+        observations, _ = collect_from_board(board.reader(), repository=REPO,
+                                             root_issue=90, run=RUN)
+        return observations, [(o.message.run, o.message.message_id, o.evidence)
+                              for o in observations if o.message is not None]
 
     # -- the card's cold/warm comparison, over the real reader -------------
     def test_cold_and_warm_reads_agree_and_account_for_every_request(self):
@@ -486,29 +521,34 @@ class WorkspaceRehearsalTests(unittest.TestCase):
         self.assertEqual(stats["cache_hits"], 0)
         self.assertTrue(stats["cache_misses"] >= 1)
 
-    # -- the case-6 removal/rollback check ---------------------------------
-    def test_removing_the_optional_policy_and_summary_leaves_native_facts_untouched(self):
+    # -- the case-6 genuine reversal ---------------------------------------
+    def test_disabling_the_optional_view_leaves_native_facts_untouched(self):
         board = self._dev_board()
         task_before = (self.dev / "tasks.md").read_bytes()
         perm_before = (self.dev / "permissions.json").read_bytes()
         journal_before = self.store.read_bytes()
-        observations, _ = collect_from_board(board.reader(), repository=REPO,
-                                             root_issue=90, run=RUN)
-        # The optional OC-4 line only breaks a tie; the derived resolution -- the
-        # native permission -- is identical with and without it.
+        # Baseline: the pre-existing OC-3/HB-2a read through the pinned entry
+        # point, with the selected template present -- not the optional view.
+        baseline, baseline_links = self._native_links(board)
+        # The optional OC-4 line is read from the materialised template and only
+        # breaks a tie: the derived resolution is identical with and without it.
         scope = {"role": "editor", "board": "campaign-a",
                  "boards": {"campaign": "campaign-a"}, "governs": ("campaign-a",)}
         derived = [Recipient(recipient="approver", destination="campaign",
-                             source=SourceLocation("templates/campaign/README.md", 12))]
-        declared = [Line(purpose="approve", recipient="approver", destination="campaign",
-                         source=SourceLocation("templates/campaign/README.md", 12))]
-        with_line = resolve_line("approve", scope=scope, candidates=derived, declared=declared)
+                             source=SourceLocation("templates/campaign/README.md", 3))]
+        with_line = resolve_line("approve", scope=scope, candidates=derived,
+                                 declared=[self._declared_line(self.campaign)])
         without_line = resolve_line("approve", scope=scope, candidates=derived)
         self.assertEqual(with_line.to_dict(), without_line.to_dict())
         self.assertEqual(with_line.via, "derived")
+        # Disable the optional view: remove the selected template, then repeat
+        # the native read. The native obligations and links are unchanged.
+        (self.dev / "templates" / "campaign" / "README.md").unlink()
+        _, again_links = self._native_links(board)
+        self.assertEqual(again_links, baseline_links)
         # Removing the optional summary leaves the same rows, links and counts.
-        bare = outstanding(observations, health_settings(), role="lead", run=RUN, now=NOW)
-        with_sources = outstanding(observations, health_settings(), role="lead", run=RUN,
+        bare = outstanding(baseline, health_settings(), role="lead", run=RUN, now=NOW)
+        with_sources = outstanding(baseline, health_settings(), role="lead", run=RUN,
                                    now=NOW, sources=("successor-board=90",))
         self.assertEqual(links(bare), links(with_sources))
         self.assertEqual(bare["counts"], with_sources["counts"])
