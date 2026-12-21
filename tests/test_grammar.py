@@ -9,7 +9,7 @@ wording and source keys that downstream reviewers and tests already rely on.
 import unittest
 
 from otto.config import parse_declaration
-from otto.declarations import F, Shape, check, _parse_declaration
+from otto.declarations import DECLARATION, F, Shape, check, _parse_declaration
 
 
 def _source(text, display="otto.toml"):
@@ -44,6 +44,24 @@ class GrammarIsDataTests(unittest.TestCase):
         self.assertEqual(Shape(("a", "b"), ("a",)), Shape(("a", "b"), ("a",)))
         with self.assertRaises(Exception):
             F("str").kind = "int"
+
+    def test_unknown_kind_is_refused_at_construction(self):
+        with self.assertRaises(ValueError) as caught:
+            F("nope")
+        self.assertIn("nope", str(caught.exception))
+
+    def test_bare_names_and_typed_specs_are_both_carried(self):
+        shape = Shape((("version", F("int")), "name"), ("version",))
+        fields = dict(shape.fields)
+        self.assertEqual(fields["version"], F("int"))
+        self.assertEqual(fields["name"], F("value"))
+
+    def test_declaration_grammar_carries_field_specs(self):
+        fields = dict(DECLARATION.fields)
+        self.assertEqual(fields["version"], F("int"))
+        self.assertTrue(fields["description"].line)
+        self.assertEqual(DECLARATION.required,
+                         ("version", "name", "description", "arguments"))
 
 
 class CheckEnvelopeTests(unittest.TestCase):
@@ -87,6 +105,24 @@ class CheckEnvelopeTests(unittest.TestCase):
                           source=_source(text))
         self.assertEqual(errors[0].source.path, "otto.toml")
         self.assertEqual(errors[0].source.line, 2)
+
+    def test_integer_is_strict_and_rejects_bool(self):
+        source = _source("x = 1\n")
+        value, errors = check(7, F("int"), key=("count",), source=source)
+        self.assertEqual((value, errors), (7, []))
+        value, errors = check("7", F("int"), key=("count",), source=source)
+        self.assertEqual((value, [e.message for e in errors]),
+                         (0, ["must be an integer"]))
+        _, errors = check(True, F("int"), key=("count",), source=source)
+        self.assertEqual([e.message for e in errors], ["must be an integer"])
+
+    def test_boolean_accepts_only_bool(self):
+        source = _source("x = 1\n")
+        value, errors = check(False, F("bool"), key=("flag",), source=source)
+        self.assertEqual((value, errors), (False, []))
+        value, errors = check(1, F("bool"), key=("flag",), source=source)
+        self.assertEqual((value, [e.message for e in errors]),
+                         (False, ["must be a boolean"]))
 
 
 class DeclarationGrammarTests(unittest.TestCase):

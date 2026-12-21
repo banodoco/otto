@@ -46,28 +46,52 @@ def _loc(source: DeclarationSourceMap, key) -> SourceLocation:
 
 def _err(source: DeclarationSourceMap, key, message: str) -> LocatedError:
     return LocatedError(_loc(source, key), message)
+
+
+_VALID_KINDS = frozenset({"value", "str", "int", "bool", "array"})
+
+
 @dataclass(frozen=True)
 class F:
     """One field of a structural grammar.
 
     ``kind`` is the TOML shape the field must take: ``"value"`` (unconstrained),
     ``"str"``, ``"int"``, ``"bool"`` or ``"array"``. ``nonempty`` and ``line``
-    tighten a string (or every string in an array). A field is data — the one
-    walker in :func:`check` is its only reader — so a grammar edit is a
-    declaration edit and never a second code path.
+    tighten a string (or every string in an array); an unknown ``kind`` is
+    refused at construction. A field is data — the one walker in :func:`check`
+    is its only reader — so a grammar edit is a declaration edit and never a
+    second code path.
     """
 
     kind: str = "value"
     nonempty: bool = True
     line: bool = False
 
+    def __post_init__(self):
+        if self.kind not in _VALID_KINDS:
+            raise ValueError(f"unknown field kind {self.kind!r}")
+
 
 @dataclass(frozen=True)
 class Shape:
-    """A closed table grammar: the allowed field names and the required ones."""
+    """A closed table grammar: each field's name and its typed spec.
+
+    ``fields`` is an ordered sequence of ``(name, spec)`` pairs, ``spec`` an
+    :class:`F` leaf or a nested :class:`Shape`; a bare ``str`` name is carried
+    as the unconstrained ``F("value")``. ``required`` names the fields that must
+    be present. The walker reads only the names (for the unknown/missing
+    envelope); the specs are the grammar's own per-field description, which a
+    generator reads — no second code path.
+    """
 
     fields: tuple = ()
     required: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "fields", tuple(
+            (entry, F("value")) if isinstance(entry, str) else (entry[0], entry[1])
+            for entry in self.fields))
+        object.__setattr__(self, "required", tuple(self.required))
 
 
 def _label(key) -> str:
@@ -80,18 +104,19 @@ def check(data, grammar, *, key=(), source=None, errors=None):
     Walks ``data`` against ``grammar`` — a :class:`Shape` for a table or an
     :class:`F` for a leaf — appending located errors to ``errors`` and returning
     ``(value, errors)``, where ``value`` is the structurally usable value
-    (``{}``, ``()`` or ``""`` where the shape refused). ``check`` is strictly
-    structural: the ordered semantic passes run once over its result, never here,
-    so the ``(declaration_or_None, located_errors)`` order, wording and source
-    keys are preserved.
+    (``{}``, ``()``, ``""``, ``0`` or ``False`` where the shape refused).
+    ``check`` is strictly structural: the ordered semantic passes run once over
+    its result, never here, so the ``(declaration_or_None, located_errors)``
+    order, wording and source keys are preserved.
     """
     errs = [] if errors is None else errors
     if isinstance(grammar, Shape):
         if not isinstance(data, dict):
             errs.append(_err(source, key, f"{_label(key)} must be a table"))
             return {}, errs
+        names = tuple(name for name, _ in grammar.fields)
         for name in data:
-            if name not in grammar.fields:
+            if name not in names:
                 errs.append(_err(source, key + (name,), f"unknown key {name!r}"))
         for name in grammar.required:
             if name not in data:
@@ -103,6 +128,16 @@ def check(data, grammar, *, key=(), source=None, errors=None):
             return "", errs
         if grammar.line and any(c in data for c in "\r\n"):
             errs.append(_err(source, key, "must be one line"))
+        return data, errs
+    if grammar.kind == "int":
+        if not isinstance(data, int) or isinstance(data, bool):
+            errs.append(_err(source, key, "must be an integer"))
+            return 0, errs
+        return data, errs
+    if grammar.kind == "bool":
+        if not isinstance(data, bool):
+            errs.append(_err(source, key, "must be a boolean"))
+            return False, errs
         return data, errs
     if grammar.kind == "array":
         if not isinstance(data, list) or (grammar.nonempty and not all(
@@ -116,8 +151,12 @@ def check(data, grammar, *, key=(), source=None, errors=None):
 _STRING = F("str")
 _DESCRIPTION = F("str", line=True)
 _STRING_ARRAY = F("array")
-DECLARATION = Shape(tuple(sorted(TOP_KEYS)),
-                    ("version", "name", "description", "arguments"))
+_DECLARATION_TYPED = {"version": F("int"), "name": _STRING,
+                      "description": _DESCRIPTION}
+DECLARATION = Shape(
+    tuple((name, _DECLARATION_TYPED.get(name, F("value")))
+          for name in sorted(TOP_KEYS)),
+    ("version", "name", "description", "arguments"))
 _BINDING_ANY = Shape(("name", "kind"))
 
 
