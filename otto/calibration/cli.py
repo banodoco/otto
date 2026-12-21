@@ -306,7 +306,11 @@ def _record_campaign(ledger, result: dict, manifest: dict) -> dict:
             tokens=row.get("tokens"),
             cost_usd=row.get("estimated_cost_usd"),
             cost_known=row.get("estimated_cost_usd") is not None,
-            observed_model=row.get("arm_model"),
+            arm_model=row.get("arm_model"),
+            observed_model=row.get("observed_model"),
+            flag=row.get("flag"),
+            frozen_selection=row.get("frozen_selection"),
+            allocation_sha256=row.get("allocation_sha256"),
             tree_sha256=row.get("tree_sha256"),
         )
     return {"db": str(ledger.db_path), "campaign_id": campaign_id, "trials": len(trials)}

@@ -39,6 +39,9 @@ __all__ = [
     "VALID_SHIP",
     "VALID_FAILURE_CLASS",
     "VALID_VS_REF",
+    "PROVENANCE_FLAGS",
+    "UNKNOWN_OBSERVED",
+    "provenance_flag",
     "ArmSpec",
     "CheckSpec",
     "RubricSpec",
@@ -98,6 +101,38 @@ VALID_VS_REF: tuple[str, ...] = (
     "weaker",
     "broken",
 )
+
+#: Provenance flag of a trial (Rule K2): ``substituted`` (a model divergence on
+#: the admitted target) outranks ``spilled`` (a target divergence); a clean run
+#: is ``none``.  A trial carries a single value, never a set.
+PROVENANCE_FLAGS: tuple[str, ...] = ("none", "substituted", "spilled")
+
+#: The literal sentinel recorded when the executor reported no model identity.
+#: ``observed_model`` carries this string rather than ``None``/NULL.
+UNKNOWN_OBSERVED = "unknown"
+
+
+def provenance_flag(arm_model: str, observed_model: str, *,
+                    admitted_target: str | None = None,
+                    observed_target: str | None = None) -> str:
+    """Rule K2: one flag per trial, precedence ``substituted`` > ``spilled`` > ``none``.
+
+    ``substituted`` — the executor independently reported a model (not the
+    :data:`UNKNOWN_OBSERVED` sentinel) that
+    :func:`otto.runtime.allocation.models_match` rejects against the requested
+    ``arm_model`` (a *model* divergence on the admitted target).  ``spilled`` —
+    the run executed on a target other than the admitted one (a *target*
+    divergence, independent of the model).  Otherwise ``none``.
+    """
+    observed = str(observed_model if observed_model is not None else "").strip()
+    if observed and observed.lower() != UNKNOWN_OBSERVED:
+        from ..runtime import allocation
+        if not allocation.models_match(arm_model, observed):
+            return "substituted"
+    if (admitted_target is not None and observed_target is not None
+            and str(admitted_target) != str(observed_target)):
+        return "spilled"
+    return "none"
 
 
 def _as_tuple(value: Any, *, what: str) -> tuple[Any, ...]:
@@ -614,6 +649,10 @@ class RunOutcome:
     arm: str
     arm_provider: str = ""
     arm_model: str = ""
+    observed_model: str = UNKNOWN_OBSERVED
+    frozen_selection: dict | None = None
+    allocation_sha256: str | None = None
+    flag: str = "none"
     kind: str = "implementation"
     turn: TurnRecord | None = None
     integrity_status: str = "incomplete"
@@ -635,6 +674,12 @@ class RunOutcome:
             )
         object.__setattr__(self, "turn", _resolve_turn(self.turn))
         object.__setattr__(self, "tokens", {str(k): int(v) for k, v in dict(self.tokens).items()})
+        observed = str(self.observed_model if self.observed_model is not None else "").strip()
+        object.__setattr__(self, "observed_model", observed or UNKNOWN_OBSERVED)
+        if self.flag not in PROVENANCE_FLAGS:
+            raise ValueError(f"RunOutcome.flag {self.flag!r} not in {PROVENANCE_FLAGS}")
+        if self.frozen_selection is not None:
+            object.__setattr__(self, "frozen_selection", dict(self.frozen_selection))
 
     @property
     def manual(self) -> bool:
@@ -664,6 +709,11 @@ class RunOutcome:
             "arm": self.arm,
             "arm_provider": self.arm_provider,
             "arm_model": self.arm_model,
+            "observed_model": self.observed_model,
+            "frozen_selection": (
+                dict(self.frozen_selection) if self.frozen_selection is not None else None),
+            "allocation_sha256": self.allocation_sha256,
+            "flag": self.flag,
             "kind": self.kind,
             "turn": self.turn.to_dict() if self.turn is not None else None,
             "integrity_status": self.integrity_status,

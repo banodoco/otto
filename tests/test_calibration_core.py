@@ -42,9 +42,12 @@ from otto.calibration.models import (
     JudgeProvenance,
     JudgeVerdict,
     RubricSpec,
+    PROVENANCE_FLAGS,
+    UNKNOWN_OBSERVED,
     RunOutcome,
     TurnRecord,
     compute_experiment_sha256,
+    provenance_flag,
 )
 from otto.calibration import snapshot
 
@@ -453,6 +456,55 @@ class ModelTests(unittest.TestCase):
             ["judge_ship_no"],
         )
         self.assertIn("turn", outcome.to_dict())
+
+    def test_provenance_flag_separates_a_substitution_from_a_match(self) -> None:
+        # A provider prefix and a trailing date stamp are not a substitution.
+        self.assertEqual(provenance_flag("gpt-6.3-astra", "openai/gpt-6.3-astra"), "none")
+        self.assertEqual(provenance_flag("gpt-6.3-astra", "gpt-6.3-astra-20260101"), "none")
+        # A different model is a substitution; the unknown sentinel is not.
+        self.assertEqual(
+            provenance_flag("gpt-6.3-astra", "openai/gpt-6.2-borealis"), "substituted")
+        self.assertEqual(provenance_flag("gpt-6.3-astra", UNKNOWN_OBSERVED), "none")
+        self.assertEqual(provenance_flag("gpt-6.3-astra", ""), "none")
+
+    def test_provenance_flag_ranks_a_substitution_above_a_spill(self) -> None:
+        # Both divergences at once: the model divergence wins (K2 precedence).
+        self.assertEqual(
+            provenance_flag("m1", "m2", admitted_target="local", observed_target="ec2"),
+            "substituted")
+        # A target divergence alone is a spill.
+        self.assertEqual(
+            provenance_flag("m1", "m1", admitted_target="local", observed_target="ec2"),
+            "spilled")
+        # The admitted target ran the admitted model: clean.
+        self.assertEqual(
+            provenance_flag("m1", "m1", admitted_target="local", observed_target="local"),
+            "none")
+        self.assertEqual(PROVENANCE_FLAGS, ("none", "substituted", "spilled"))
+
+    def test_run_outcome_records_provenance_separately(self) -> None:
+        outcome = RunOutcome(
+            case_id="a", arm="demo", arm_model="gpt-6.3-astra",
+            observed_model="openai/gpt-6.2-borealis", flag="substituted",
+            frozen_selection={"arm": "demo", "model": "gpt-6.3-astra"},
+            allocation_sha256=None,
+            integrity_status="ok", turn=TurnRecord(completed=True),
+        )
+        payload = outcome.to_dict()
+        # The requested pin and what ran are never conflated.
+        self.assertEqual(payload["arm_model"], "gpt-6.3-astra")
+        self.assertEqual(payload["observed_model"], "openai/gpt-6.2-borealis")
+        self.assertEqual(payload["flag"], "substituted")
+        self.assertEqual(payload["frozen_selection"], {"arm": "demo", "model": "gpt-6.3-astra"})
+        self.assertIsNone(payload["allocation_sha256"])
+        # A fresh outcome with no observation says so, and refuses a bad flag.
+        self.assertEqual(RunOutcome(case_id="a", arm="demo").observed_model, UNKNOWN_OBSERVED)
+        self.assertEqual(RunOutcome(case_id="a", arm="demo").flag, "none")
+        with self.assertRaises(ValueError):
+            RunOutcome(case_id="a", arm="demo", flag="maybe")
+        # A mapping round-trip preserves the separated identity.
+        self.assertEqual(
+            RunOutcome.from_mapping(payload).observed_model, "openai/gpt-6.2-borealis")
 
     def test_judge_verdict_validates_vocabularies(self) -> None:
         verdict = JudgeVerdict(
