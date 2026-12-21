@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 #
-# gh_lead_overlay.sh -- the three `gh pr` verbs a Lead host is allowed to run,
-# without ever holding a GitHub token.
+# gh_lead_overlay.sh -- the `gh pr` and `gh issue comment` verbs a Lead host is
+# allowed to run, without ever holding a GitHub token.
 #
 # On a Lead box, `gh` is either absent or read-only: the repository's merge
 # gates are enforced by GitHub Rulesets and CODEOWNERS, and the only actor
-# allowed to approve, close or ready a pull request is the dedicated Lead
-# GitHub App living in Secrets Manager on the broker side. This script speaks
-# to that broker instead of to GitHub:
+# allowed to approve, close or ready a pull request, or to comment on an
+# allow-listed board issue, is the dedicated Lead GitHub App living in Secrets
+# Manager on the broker side. This script speaks to that broker instead of to
+# GitHub:
 #
-#   gh_lead_overlay.sh pr merge <number>   -> approve_and_automerge
-#   gh_lead_overlay.sh pr close <number>   -> close_pr
-#   gh_lead_overlay.sh pr ready <number>   -> ready_pr
+#   gh_lead_overlay.sh pr merge <number>       -> approve_and_automerge
+#   gh_lead_overlay.sh pr close <number>       -> close_pr
+#   gh_lead_overlay.sh pr ready <number>       -> ready_pr
+#   gh_lead_overlay.sh issue comment <number>  -> post_board_comment
 #
 # Every call is SigV4-signed with the host's own instance-profile credentials
 # and POSTed to the broker's IAM-authenticated Function URL, so the broker
@@ -30,6 +32,8 @@
 #   OTTO_LEAD_BROKER_URL  the broker Function URL          (or --url)
 #   OTTO_LEAD_REPO        owner/name                       (or --repo)
 #   OTTO_LEAD_HEAD_SHA    commit id to pin                 (or --sha)
+#   OTTO_LEAD_BODY        comment text            (or --body)
+#   OTTO_LEAD_BODY_FILE   read the comment from   (or --body-file; '-' is stdin)
 #   AWS_REGION / AWS_DEFAULT_REGION   defaults to the region in the URL
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
 #                         optional; otherwise the instance role is used
@@ -51,11 +55,14 @@ die_usage() {
 usage() {
     cat <<'USAGE'
 usage: gh_lead_overlay.sh [options] pr <merge|close|ready> <pull-number>
+       gh_lead_overlay.sh [options] issue comment <issue-number>
 
 options:
   --url URL        broker Function URL            (default $OTTO_LEAD_BROKER_URL)
   --repo, -R OWNER/NAME  repository              (default $OTTO_LEAD_REPO)
   --sha SHA        commit id to pin              (default $OTTO_LEAD_HEAD_SHA)
+  --body TEXT      comment to post                (or $OTTO_LEAD_BODY)
+  --body-file PATH read the comment from PATH     (or $OTTO_LEAD_BODY_FILE; '-' is stdin)
   --reason TEXT    note recorded with the call
   --dry-run        print the request that would be sent and stop
   -h, --help       this message
@@ -65,6 +72,9 @@ on PATH. `--auto` is the default (auto-merge is what `pr merge` requests) and
 `--delete-branch`/`-d` is handled by the repository, not the broker; both are
 accepted and ignored. `--squash`/`-s`, `--merge`/`-m` and `--rebase`/`-r` are
 accepted and ignored too: the merge method is fixed by the broker stack.
+
+`issue comment` posts one comment to a board the broker's role map allows; it
+carries no commit pin because it cannot merge.
 
 Exit codes: 0 success, 2 usage, 3 terminal refusal (do not retry), 4
 retryable transient error.
@@ -76,6 +86,8 @@ repo="${OTTO_LEAD_REPO:-}"
 sha="${OTTO_LEAD_HEAD_SHA:-}"
 reason=""
 dry_run="${OTTO_LEAD_DRY_RUN:-0}"
+comment_body="${OTTO_LEAD_BODY:-}"
+body_file="${OTTO_LEAD_BODY_FILE:-}"
 
 positional=()
 while [ "$#" -gt 0 ]; do
@@ -84,6 +96,8 @@ while [ "$#" -gt 0 ]; do
         --repo|-R) [ "$#" -ge 2 ] || die_usage "$1 needs a value"; repo="$2"; shift 2 ;;
         --sha|--expected-head-sha) [ "$#" -ge 2 ] || die_usage "$1 needs a value"; sha="$2"; shift 2 ;;
         --reason) [ "$#" -ge 2 ] || die_usage "--reason needs a value"; reason="$2"; shift 2 ;;
+        --body) [ "$#" -ge 2 ] || die_usage "--body needs a value"; comment_body="$2"; shift 2 ;;
+        --body-file) [ "$#" -ge 2 ] || die_usage "--body-file needs a value"; body_file="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --dry-run) dry_run=1; shift ;;
         # `gh pr merge --auto` asks for exactly what `pr merge` already does.
@@ -100,22 +114,45 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-[ "${#positional[@]}" -eq 3 ] || die_usage "expected 'pr <verb> <number>'"
-[ "${positional[0]}" = "pr" ] || die_usage "only 'pr' subcommands are served, got '${positional[0]}'"
+[ "${#positional[@]}" -eq 3 ] || die_usage "expected 'pr <verb> <number>' or 'issue comment <number>'"
 
-verb="${positional[1]}"
-case "$verb" in
-    merge) operation="approve_and_automerge" ;;
-    close) operation="close_pr" ;;
-    ready) operation="ready_pr" ;;
-    *) die_usage "unknown pull request verb '$verb'" ;;
+case "${positional[0]}" in
+    pr)
+        verb="${positional[1]}"
+        case "$verb" in
+            merge) operation="approve_and_automerge" ;;
+            close) operation="close_pr" ;;
+            ready) operation="ready_pr" ;;
+            *) die_usage "unknown pull request verb '$verb'" ;;
+        esac
+        number="${positional[2]}"
+        case "$number" in
+            ''|*[!0-9]*) die_usage "pull number must be digits, got '$number'" ;;
+        esac
+        [ "$number" -ge 1 ] || die_usage "pull number must be positive"
+        ;;
+    issue)
+        [ "${positional[1]}" = "comment" ] || die_usage "only 'issue comment' is served, got 'issue ${positional[1]}'"
+        operation="post_board_comment"
+        number="${positional[2]}"
+        case "$number" in
+            ''|*[!0-9]*) die_usage "issue number must be digits, got '$number'" ;;
+        esac
+        [ "$number" -ge 1 ] || die_usage "issue number must be positive"
+        if [ -n "$body_file" ]; then
+            if [ "$body_file" = "-" ]; then
+                comment_body="$(cat)"
+            else
+                [ -f "$body_file" ] || die_usage "no such body file: $body_file"
+                comment_body="$(cat -- "$body_file")"
+            fi
+        fi
+        [ -n "$comment_body" ] || die_usage "issue comment needs --body TEXT or --body-file PATH"
+        ;;
+    *)
+        die_usage "only 'pr' and 'issue comment' subcommands are served, got '${positional[0]}'"
+        ;;
 esac
-
-number="${positional[2]}"
-case "$number" in
-    ''|*[!0-9]*) die_usage "pull number must be digits, got '$number'" ;;
-esac
-[ "$number" -ge 1 ] || die_usage "pull number must be positive"
 
 [ -n "$url" ] || die_usage "no broker URL: set OTTO_LEAD_BROKER_URL or pass --url"
 # Only a Lambda Function URL is ever a broker. Pinning the shape keeps a
@@ -141,28 +178,31 @@ case "$repo" in
     *) die_usage "cannot tell which repository this is: pass --repo owner/name" ;;
 esac
 
-if [ -z "$sha" ]; then
-    if command -v gh >/dev/null 2>&1; then
-        sha="$(gh pr view "$number" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)"
+# A pull request is pinned by commit id; a board comment is not pinned at all
+# because it cannot merge, so the commit resolution is skipped for it.
+if [ "$operation" != "post_board_comment" ]; then
+    if [ -z "$sha" ]; then
+        if command -v gh >/dev/null 2>&1; then
+            sha="$(gh pr view "$number" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)"
+        fi
     fi
+    if [ -z "$sha" ]; then
+        # Ask GitHub itself, over HTTPS, for the pull request's current head. The
+        # local `origin` remote may point at a fork, a mirror or an internal host,
+        # so it must never be the source of the commit pin. No credential is
+        # prompted for: a public ref reads without one and anything else fails.
+        sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/${repo}.git" \
+            "refs/pull/${number}/head" 2>/dev/null | cut -f1 || true)"
+    fi
+    if [ -z "$sha" ]; then
+        printf '%s: cannot read the pull request head commit; pass --sha <40-hex>\n' "$PROG" >&2
+        exit 2
+    fi
+    case "$sha" in
+        *[!0-9a-f]*|'') printf '%s: commit id must be 40 lowercase hex characters, got %s\n' "$PROG" "$sha" >&2; exit 2 ;;
+    esac
+    [ "${#sha}" -eq 40 ] || { printf '%s: commit id must be 40 hex characters\n' "$PROG" >&2; exit 2; }
 fi
-if [ -z "$sha" ]; then
-    # Ask GitHub itself, over HTTPS, for the pull request's current head. The
-    # local `origin` remote may point at a fork, a mirror or an internal host,
-    # so it must never be the source of the commit pin. No credential is
-    # prompted for: a public ref reads without one and anything else fails.
-    sha="$(GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/${repo}.git" \
-        "refs/pull/${number}/head" 2>/dev/null | cut -f1 || true)"
-fi
-if [ -z "$sha" ]; then
-    printf '%s: cannot read the pull request head commit; pass --sha <40-hex>\n' "$PROG" >&2
-    exit 2
-fi
-case "$sha" in
-    *[!0-9a-f]*|'') printf '%s: commit id must be 40 lowercase hex characters, got %s\n' "$PROG" "$sha" >&2; exit 2 ;;
-esac
-[ "${#sha}" -eq 40 ] || { printf '%s: commit id must be 40 hex characters\n' "$PROG" >&2; exit 2; }
-
 command -v python3 >/dev/null 2>&1 || {
     printf '%s: python3 is required to sign the request\n' "$PROG" >&2
     exit 2
@@ -171,7 +211,9 @@ command -v python3 >/dev/null 2>&1 || {
 OTTO_OPERATION="$operation" \
 OTTO_REPO="$repo" \
 OTTO_NUMBER="$number" \
+OTTO_ISSUE="$number" \
 OTTO_SHA="$sha" \
+OTTO_COMMENT="$comment_body" \
 OTTO_REASON="$reason" \
 OTTO_URL="$url" \
 OTTO_DRY_RUN="$dry_run" \
@@ -257,16 +299,24 @@ def sign(key, message):
 
 def main():
     url = env("OTTO_URL")
-    payload = json.dumps(
-        {
-            "operation": env("OTTO_OPERATION"),
+    operation = env("OTTO_OPERATION")
+    if operation == "post_board_comment":
+        request = {
+            "operation": operation,
+            "repo": env("OTTO_REPO"),
+            "issue_number": int(env("OTTO_ISSUE")),
+            "comment": env("OTTO_COMMENT"),
+            "reason": env("OTTO_REASON"),
+        }
+    else:
+        request = {
+            "operation": operation,
             "repo": env("OTTO_REPO"),
             "pull_number": int(env("OTTO_NUMBER")),
             "expected_head_sha": env("OTTO_SHA"),
             "reason": env("OTTO_REASON"),
-        },
-        separators=(",", ":"),
-    ).encode("utf-8")
+        }
+    payload = json.dumps(request, separators=(",", ":")).encode("utf-8")
 
     if env("OTTO_DRY_RUN") == "1":
         # Everything the broker would be asked to do, and nothing else: no
@@ -395,6 +445,8 @@ def success_summary(operation, parsed):
         return f"closed pull request {parsed.get('pull_number')}"
     if operation == "ready_pr":
         return "already ready for review" if github.get("already_ready") else "marked ready for review"
+    if operation == "post_board_comment":
+        return f"commented on {parsed.get('repo')}#{parsed.get('issue_number')} (comment {parsed.get('comment_id')})"
     return "ok"
 
 

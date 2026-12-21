@@ -17,9 +17,10 @@ for the deployment, and it proves four things:
   DynamoDB counter for the hourly cap, an append-only audit bucket, and a
   broker policy that can write the log but never delete it and can spend its
   own quota but never read it back.
-* ``gh_lead_overlay.sh`` is a valid script and translates the ``gh pr`` verbs
-  the way the broker expects, including refusing anything that is not
-  ``pr merge|close|ready`` on a positive number with a pinned commit id.
+* ``gh_lead_overlay.sh`` is a valid script and translates the ``gh pr`` and
+  ``gh issue comment`` verbs the way the broker expects: it refuses anything
+  that is not ``pr merge|close|ready`` or ``issue comment`` on a positive
+  number, and requires a commit pin for every pull request verb.
 * Nothing deployable names an organisation, an account, a repository or a
   secret. The checkout is safe to publish.
 
@@ -241,10 +242,14 @@ class BrokerIdentityTests(unittest.TestCase):
                                 "headers['x-lead-role']", "headers[\"x-lead-role\"]"):
             self.assertNotIn(caller_supplied, self.source)
 
-    def test_the_three_operations_are_the_whole_surface(self) -> None:
-        self.assertIn(
-            'export const OPERATIONS = Object.freeze(["approve_and_automerge", "close_pr", "ready_pr"]);',
-            self.source,
+    def test_the_operation_surface_is_the_four_broker_verbs(self) -> None:
+        match = re.search(
+            r"export const OPERATIONS = Object\.freeze\(\[(.*?)\]\);", self.source, re.S
+        )
+        self.assertIsNotNone(match, "OPERATIONS must be a frozen literal array")
+        self.assertEqual(
+            re.findall(r'"([a-z_]+)"', match.group(1)),
+            ["approve_and_automerge", "close_pr", "ready_pr", "post_board_comment"],
         )
 
     def test_no_token_is_ever_serialised_into_a_response(self) -> None:
@@ -547,6 +552,44 @@ class OverlayTests(unittest.TestCase):
                 self.assertEqual(payload["pull_number"], 7)
                 self.assertEqual(payload["expected_head_sha"], "a" * 40)
 
+    def test_issue_comment_maps_to_post_board_comment(self) -> None:
+        result = self.overlay("--dry-run", "--repo", "example-org/example-repo",
+                              "issue", "comment", "174", "--body", "RS1 passed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["operation"], "post_board_comment")
+        self.assertEqual(payload["repo"], "example-org/example-repo")
+        self.assertEqual(payload["issue_number"], 174)
+        self.assertEqual(payload["comment"], "RS1 passed")
+        # A board comment carries no commit pin, because it cannot merge.
+        self.assertNotIn("expected_head_sha", payload)
+        self.assertNotIn("pull_number", payload)
+
+    def test_issue_comment_reads_the_body_from_a_file(self) -> None:
+        body = Path(self.scratch.name) / "comment.md"
+        body.write_text("line one\nline two\n", encoding="utf-8")
+        result = self.overlay("--dry-run", "--repo", "example-org/example-repo",
+                              "issue", "comment", "174", "--body-file", str(body))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["comment"], "line one\nline two")
+
+    def test_issue_comment_needs_a_body_and_a_positive_number(self) -> None:
+        for args in (("issue", "comment", "174"),
+                     ("issue", "comment", "0", "--body", "x"),
+                     ("issue", "comment", "abc", "--body", "x"),
+                     ("issue", "comment", "1.5", "--body", "x")):
+            with self.subTest(args=args):
+                result = self.overlay("--dry-run", "--repo", "example-org/example-repo", *args)
+                self.assertEqual(result.returncode, 2, result.stdout)
+
+    def test_a_board_comment_is_not_pinned_to_a_commit(self) -> None:
+        # The commit resolution is skipped for a board comment, so an
+        # unresolvable remote and an empty --sha cannot fail the call.
+        run(["git", "remote", "remove", "origin"], cwd=str(self.repo))
+        result = self.overlay("--dry-run", "--repo", "example-org/example-repo",
+                              "issue", "comment", "174", "--body", "x", sha="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_reason_is_carried_and_repo_can_be_overridden(self) -> None:
         result = self.overlay("--dry-run", "--repo", "other-org/other-repo",
                               "--reason", "RS1 passed", "pr", "close", "12")
@@ -556,8 +599,9 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(payload["reason"], "RS1 passed")
         self.assertEqual(payload["operation"], "close_pr")
 
-    def test_only_pr_verbs_are_served(self) -> None:
+    def test_only_the_served_verbs_reach_the_broker(self) -> None:
         for args in (("pr", "frobnicate", "1"), ("issue", "close", "1"),
+                     ("issue", "open", "1"), ("board", "comment", "1"),
                      ("pr", "merge"), ("pr", "merge", "1", "2")):
             with self.subTest(args=args):
                 result = self.overlay(*args)

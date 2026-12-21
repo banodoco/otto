@@ -4,9 +4,10 @@
  * A single AWS Lambda behind an **IAM-authenticated** Lambda Function URL
  * (`AuthType: AWS_IAM`), reachable by nothing but the named per-Lead IAM roles.
  * GitHub itself stays the only place a merge gate can be enforced: the function
- * holds a dedicated Lead GitHub App private key and does the three privileged
+ * holds a dedicated Lead GitHub App private key and does the four privileged
  * things a Lead host would otherwise need a raw token for -- approve (and queue
- * auto-merge), close, and mark ready.
+ * auto-merge), close, mark ready, and post one comment on an allow-listed
+ * board issue.
  *
  * ## Why a Function URL with `AWS_IAM`
  *
@@ -49,6 +50,12 @@
  *    is rejected by GitHub rather than merged;
  * 10. completion object appended to the same immutable prefix.
  *
+ * `post_board_comment` is the one verb that is not a pull request. It carries
+ * no commit pin -- it cannot merge -- and is pinned instead to a board the role
+ * lists (`owner/name#issue`): a board outside that allow-list is refused before
+ * the quota is touched, the board must still be open (`409`), and a comment
+ * whose response never arrives is recorded as an unknown write.
+ *
  * Every branch is closed on error: an unreachable Secrets Manager, SSM,
  * DynamoDB or S3 denies the call instead of allowing it.
  *
@@ -73,6 +80,9 @@
  * That is acceptable because neither can merge -- `close_pr` only closes and
  * `ready_pr` only lifts the draft flag. The one merge-capable act,
  * `approve_and_automerge`, is pinned at GitHub itself three times over.
+ *
+ * `post_board_comment` is checked against its board allow-list and posts one
+ * issue comment; it has no commit to pin and no merge to enable.
  *
  * ## Partial success is recorded, never hidden
  *
@@ -117,11 +127,11 @@
  *
  * The installation token is minted per call, scoped to the single repository,
  * used server-side and discarded. The scope is the smallest one the operation
- * needs: `pull_requests: write` alone for `close_pr` and `ready_pr`, and
+ * needs: `pull_requests: write` alone for `close_pr` and `ready_pr`,
  * `contents: write, pull_requests: write` only for `approve_and_automerge`,
- * which needs `contents` to complete the merge. Responses are a whitelist of
- * fields and every string is scrubbed for token-shaped content, so a leak
- * would require defeating both.
+ * which needs `contents` to complete the merge, and `issues: write` alone for
+ * `post_board_comment`. Responses are a whitelist of fields and every string is
+ * scrubbed for token-shaped content, so a leak would require defeating both.
  *
  * ## Offline proof
  *
@@ -130,10 +140,15 @@
  * whole matrix with no credentials, no socket and no AWS SDK installed.
  */
 
-import { createSign, randomUUID } from "node:crypto";
+import { createHash, createSign, randomUUID } from "node:crypto";
 
 /** Operations the broker will perform. Anything else is a `400`. */
-export const OPERATIONS = Object.freeze(["approve_and_automerge", "close_pr", "ready_pr"]);
+export const OPERATIONS = Object.freeze([
+  "approve_and_automerge",
+  "close_pr",
+  "ready_pr",
+  "post_board_comment",
+]);
 
 /** GraphQL enum for `enablePullRequestAutoMerge`. */
 const MERGE_METHODS = Object.freeze(["MERGE", "SQUASH", "REBASE"]);
@@ -143,6 +158,15 @@ export const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 /** `owner/name`, both segments non-empty and path-free. */
 const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * One board: `owner/name#issue`, where the issue number is a positive integer
+ * with no leading zero. A role may comment only on the boards it lists.
+ */
+const BOARD_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*#[1-9][0-9]*$/;
+
+/** GitHub's own limit on a comment body; anything longer is refused up front. */
+export const MAX_COMMENT_LENGTH = 65536;
 
 /** DynamoDB attribute names, so no reserved word has to be spelled out. */
 const QUOTA_COUNT = "#count";
@@ -230,8 +254,10 @@ const REFUSAL_HINTS = Object.freeze({
   forbidden_role: { retryable: false, next_action: "stop and wait for an operator to register this role" },
   bad_request: { retryable: false, next_action: "fix the request fields and send a well-formed body" },
   repo_not_allowed: { retryable: false, next_action: "stop; this lead role may not act on that repository" },
+  board_not_allowed: { retryable: false, next_action: "stop; this lead role may not comment on that board" },
   base_branch_not_allowed: { retryable: false, next_action: "stop; this lead role may not merge into that base branch" },
   pull_request_not_open: { retryable: false, next_action: "do not retry; PR is already merged or closed" },
+  issue_not_open: { retryable: false, next_action: "do not retry; the board issue is already closed" },
   head_sha_mismatch: { retryable: false, next_action: "re-review PR head before re-running" },
   draft_pull_request: { retryable: false, next_action: "run ready_pr at the same commit, then approve" },
   self_approval: { retryable: false, next_action: "stop; the Lead App may not approve its own pull request" },
@@ -241,6 +267,7 @@ const REFUSAL_HINTS = Object.freeze({
   secret_unavailable: { retryable: true, next_action: "retry shortly; the Lead App secret is unreadable" },
   audit_unavailable: { retryable: true, next_action: "retry shortly; the audit bucket is unreachable" },
   approval_outcome_unknown: { retryable: false, next_action: "inspect PR reviews on GitHub before retrying" },
+  comment_outcome_unknown: { retryable: false, next_action: "inspect the issue comments on GitHub before retrying" },
   automerge_failed: { retryable: false, next_action: "inspect the review and auto-merge state on GitHub before retrying" },
   github_error: { retryable: false, next_action: "stop; GitHub did not answer as expected" },
   internal_error: { retryable: false, next_action: "stop; the broker hit an unexpected failure" },
@@ -383,7 +410,7 @@ export function slugOf(roleName) {
  * half-written entry refuses rather than allows.
  *
  * @param {string} text
- * @returns {Record<string, {repositories: string[], base_branches: string[], slug: string, merge_method: string}>}
+ * @returns {Record<string, {repositories: string[], base_branches: string[], boards: string[], slug: string, merge_method: string}>}
  */
 export function parseLeadRoleMap(text) {
   let raw;
@@ -404,6 +431,10 @@ export function parseLeadRoleMap(text) {
     const baseBranches = (Array.isArray(entry.base_branches) ? entry.base_branches : [])
       .filter((branch) => typeof branch === "string" && branch.trim() !== "");
     if (repositories.length === 0 || baseBranches.length === 0) continue;
+    // A board allow-list is optional, and a role that lists none may post no
+    // comment: the absent list refuses rather than allows.
+    const boards = (Array.isArray(entry.boards) ? entry.boards : [])
+      .filter((board) => typeof board === "string" && BOARD_PATTERN.test(board));
     const roleName = /:role\//.test(key) ? roleNameOf(key) ?? lastSegment(key) : lastSegment(key);
     const slug =
       typeof entry.slug === "string" && entry.slug.trim() !== ""
@@ -412,7 +443,13 @@ export function parseLeadRoleMap(text) {
     const mergeMethod = MERGE_METHODS.includes(entry.merge_method)
       ? entry.merge_method
       : DEFAULT_MERGE_METHOD;
-    map[key] = { repositories, base_branches: baseBranches, slug, merge_method: mergeMethod };
+    map[key] = {
+      repositories,
+      base_branches: baseBranches,
+      boards,
+      slug,
+      merge_method: mergeMethod,
+    };
     if (!(roleName in map)) {
       map[roleName] = map[key];
     }
@@ -770,6 +807,29 @@ class GitHub {
       { pullRequestId: nodeId },
     );
   }
+
+  /**
+   * Read one issue (a board) so a closed or undescribed board is refused
+   * before any comment is posted.
+   *
+   * @param {string} repository
+   * @param {number} issueNumber
+   */
+  issue(repository, issueNumber) {
+    return this.rest("GET", `/repos/${repository}/issues/${issueNumber}`, { token: this.token });
+  }
+
+  /**
+   * Post one comment to an issue/board.
+   *
+   * @param {{repository: string, issueNumber: number, body: string}} params
+   */
+  commentOnIssue({ repository, issueNumber, body }) {
+    return this.rest("POST", `/repos/${repository}/issues/${issueNumber}/comments`, {
+      token: this.token,
+      body: { body },
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -813,6 +873,29 @@ function validateRequest(body) {
   if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) {
     throw new Refusal(400, "bad_request", "repo must be 'owner/name'");
   }
+  const reason = typeof body.reason === "string" ? body.reason : "";
+
+  // A board comment is not a pull request and carries no commit pin: it is
+  // pinned to an allow-listed board instead, and it cannot merge.
+  if (operation === "post_board_comment") {
+    const issueNumber = body.issue_number;
+    if (!Number.isInteger(issueNumber) || issueNumber < 1) {
+      throw new Refusal(400, "bad_request", "issue_number must be a positive integer");
+    }
+    const comment = body.comment;
+    if (typeof comment !== "string" || comment.trim() === "") {
+      throw new Refusal(400, "bad_request", "comment must be a non-empty string");
+    }
+    if (comment.length > MAX_COMMENT_LENGTH) {
+      throw new Refusal(
+        400,
+        "bad_request",
+        `comment must be at most ${MAX_COMMENT_LENGTH} characters`,
+      );
+    }
+    return { operation, repo, reason, issueNumber, comment, pullNumber: null, expectedHeadSha: null };
+  }
+
   const pullNumber = body.pull_number;
   if (!Number.isInteger(pullNumber) || pullNumber < 1) {
     throw new Refusal(400, "bad_request", "pull_number must be a positive integer");
@@ -821,8 +904,7 @@ function validateRequest(body) {
   if (typeof expectedHeadSha !== "string" || !SHA_PATTERN.test(expectedHeadSha)) {
     throw new Refusal(400, "bad_request", "expected_head_sha must be a 40-character lowercase hex commit id");
   }
-  const reason = typeof body.reason === "string" ? body.reason : "";
-  return { operation, repo, pullNumber, expectedHeadSha, reason };
+  return { operation, repo, pullNumber, expectedHeadSha, reason, issueNumber: null, comment: null };
 }
 
 /* ------------------------------------------------------------------ *
@@ -985,6 +1067,7 @@ export function createHandler(deps) {
     let baseRef = null;
     let headSha = null;
     let author = null;
+    let commentSha = null;
 
     /**
      * The completion record, written after the decision on every audited path.
@@ -1012,6 +1095,8 @@ export function createHandler(deps) {
           base_ref: baseRef,
           head_sha: request?.expectedHeadSha ?? null,
           pinned_head_sha: request?.expectedHeadSha ?? null,
+          issue_number: request?.issueNumber ?? null,
+          comment_sha256: commentSha,
           quota_key: quotaKey,
           quota_used: quotaUsed,
           quota_cap: config.maxApprovalsPerHour,
@@ -1066,12 +1151,22 @@ export function createHandler(deps) {
 
       // 3. Well-formed request.
       request = validateRequest(parseRequest(event));
+      commentSha = request.comment
+        ? createHash("sha256").update(request.comment, "utf8").digest("hex")
+        : null;
       prefix = hourPrefix(lead.slug, started);
       quotaKey = quotaKeyFor(roleArn, started);
 
-      // 4. This role may only name its own repositories. Checked before the
-      //    quota is touched, so a probe cannot spend the Lead's budget.
-      if (!lead.repositories.includes(request.repo)) {
+      // 4. This role may only name what it is allowed to touch: its own
+      //    repositories for a pull request, and its own boards for a comment.
+      //    Checked before the quota is touched, so a probe cannot spend the
+      //    Lead's budget.
+      if (request.operation === "post_board_comment") {
+        const boards = Array.isArray(lead.boards) ? lead.boards : [];
+        if (!boards.includes(`${request.repo}#${request.issueNumber}`)) {
+          throw new Refusal(403, "board_not_allowed", "issue is not a board this lead role may comment on");
+        }
+      } else if (!lead.repositories.includes(request.repo)) {
         throw new Refusal(403, "repo_not_allowed", "repository is not allowed for this lead role");
       }
 
@@ -1097,6 +1192,8 @@ export function createHandler(deps) {
           repo: request.repo,
           pull_number: request.pullNumber,
           pinned_head_sha: request.expectedHeadSha,
+          issue_number: request.issueNumber,
+          comment_sha256: commentSha,
           quota_key: quotaKey,
           quota_used: quotaUsed,
           quota_cap: config.maxApprovalsPerHour,
@@ -1110,20 +1207,117 @@ export function createHandler(deps) {
         );
       }
 
-      // 8. Review eligibility. The read itself is authenticated, so a private
-      //    repository is described rather than reported as missing.
+      // 8. Load the App and mint a token scoped to exactly what this operation
+      //    can use: `pull_requests: write` alone for closing and readying,
+      //    `contents: write, pull_requests: write` only for the merge-capable
+      //    verb, and `issues: write` alone for a board comment.
       const app = await loadApp();
       const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
       const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
-      // The token carries only the scopes this operation can use: closing and
-      // readying need nothing but `pull_requests: write`, and only the
-      // merge-capable verb is granted `contents: write` as well.
       const permissions =
         request.operation === "approve_and_automerge"
           ? { contents: "write", pull_requests: "write" }
-          : { pull_requests: "write" };
+          : request.operation === "post_board_comment"
+            ? { issues: "write" }
+            : { pull_requests: "write" };
       await github.installationToken({ jwt, repository: request.repo, permissions });
 
+      const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
+
+      // 9. A board comment is not a pull request: it is eligibility-checked and
+      //    posted here, then returns. None of the pull-request machinery below
+      //    can run for it, so the new verb cannot reach a merge path.
+      if (request.operation === "post_board_comment") {
+        const issue = await github.issue(request.repo, request.issueNumber);
+        if (!issue || typeof issue.number !== "number") {
+          throw new Refusal(502, "github_error", "GitHub did not describe the board issue");
+        }
+        if (issue.state !== "open") {
+          throw new Refusal(409, "issue_not_open", "the board issue is closed", {
+            state: typeof issue.state === "string" ? issue.state : null,
+          });
+        }
+        let posted;
+        try {
+          posted = await github.commentOnIssue({
+            repository: request.repo,
+            issueNumber: request.issueNumber,
+            body: request.comment,
+          });
+        } catch (error) {
+          // A 4xx is GitHub rejecting the comment, so nothing was written. A
+          // 5xx or a transport failure may hide a comment GitHub already
+          // recorded, so the outcome is unknown rather than "nothing happened".
+          const rejectedUpstream =
+            error instanceof Refusal &&
+            typeof error.upstreamStatus === "number" &&
+            error.upstreamStatus < 500;
+          if (rejectedUpstream) throw error;
+          const recorded = await writeCompletion(
+            "unknown_after_comment_request",
+            "comment_outcome_unknown",
+            "unknown",
+          );
+          log({
+            event: "unknown_after_comment_request",
+            operation: request.operation,
+            repo: request.repo,
+            issue_number: request.issueNumber,
+            error: redact(error?.message ?? error),
+            elapsed_ms: now() - started,
+          });
+          return respond(502, {
+            ok: false,
+            error: "comment_outcome_unknown",
+            message:
+              "the comment request did not complete and GitHub may have recorded it; inspect the issue comments before retrying",
+            retryable: false,
+            next_action: "inspect the issue comments on GitHub before retrying",
+            operation: request.operation,
+            repo: request.repo,
+            issue_number: request.issueNumber,
+            comment_id: null,
+            lead: { role_arn: roleArn, slug: lead.slug },
+            quota,
+            audit: {
+              intent_key: intentKey,
+              result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+              result_written: recorded,
+            },
+          });
+        }
+        const commentId = posted?.id ?? null;
+        const recorded = await writeCompletion("ok", null, true, { comment_id: commentId });
+        log({
+          event: "ok",
+          operation: request.operation,
+          repo: request.repo,
+          issue_number: request.issueNumber,
+          lead_slug: lead.slug,
+          quota_used: quotaUsed,
+          elapsed_ms: now() - started,
+        });
+        return respond(200, {
+          ok: true,
+          operation: request.operation,
+          repo: request.repo,
+          issue_number: request.issueNumber,
+          comment_id: commentId,
+          comment_url: typeof posted?.html_url === "string" ? posted.html_url : null,
+          lead: { role_arn: roleArn, slug: lead.slug },
+          github: { state: "commented", comment_id: commentId },
+          quota,
+          audit: {
+            intent_key: intentKey,
+            result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+            result_written: recorded,
+          },
+        });
+      }
+
+      // 10. Review eligibility (pull requests). The read itself is
+      //     authenticated, so a private repository is described rather than
+      //     reported as missing.
       const pull = await github.pull(request.repo, request.pullNumber);
       const liveSha = pull?.head?.sha;
       baseRef = typeof pull?.base?.ref === "string" ? pull.base.ref : null;
@@ -1194,11 +1388,10 @@ export function createHandler(deps) {
         throw new Refusal(502, "github_error", "GitHub did not return a pull request node id");
       }
 
-      // 9. Act. approve_and_automerge is the only merge-capable verb and the
-      //    only one that pins the commit again at GitHub; close_pr and ready_pr
-      //    are preflight-checked above and carry no commit precondition.
+      // 11. Act. approve_and_automerge is the only merge-capable verb and the
+      //     only one that pins the commit again at GitHub; close_pr and ready_pr
+      //     are preflight-checked above and carry no commit precondition.
       const note = request.reason === "" ? "" : `\n\n${request.reason}`;
-      const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
       let outcome = {};
       let applied = true;
 

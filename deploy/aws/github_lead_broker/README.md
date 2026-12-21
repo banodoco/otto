@@ -1,8 +1,9 @@
 # Lead-only GitHub broker
 
-A single AWS Lambda that performs the three privileged GitHub operations a
-Lead needs — **approve and queue auto-merge**, **close**, and **mark ready for
-review** — so a Lead host never holds a GitHub token of any kind.
+A single AWS Lambda that performs the four privileged GitHub operations a
+Lead needs — **approve and queue auto-merge**, **close**, **mark ready for
+review**, and **post one comment on an allow-listed board** — so a Lead host
+never holds a GitHub token of any kind.
 
 GitHub stays the only place a merge gate can be enforced. The repository's
 Rulesets and `CODEOWNERS` decide what may merge; this broker only supplies the
@@ -13,7 +14,7 @@ one approval the ruleset requires, and can do nothing else.
 | `index.mjs` | The Lambda: identity, allow-list, kill switch, atomic quota, audit log, GitHub calls |
 | `test_lead_broker.mjs` | `node:test` proof of every security invariant, fully offline |
 | `template.yaml` | CloudFormation: function, `AWS_IAM` Function URL, per-Lead roles, quota table, audit bucket, kill switch |
-| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready` a Lead host runs (see the PATH shim below) |
+| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready` and `gh issue comment` a Lead host runs (see the PATH shim below) |
 | `../../tests/aws/test_github_lead_broker.py` | Runs the Node suite, validates the template, proves nothing private is baked in |
 
 ## How identity works
@@ -46,16 +47,16 @@ service only when a request arrived through the Function URL, so a direct
 | 1 | Verified IAM caller ARN present | `403 unauthenticated` |
 | 2 | Caller role registered in `LEAD_ROLE_MAP_JSON` | `403 forbidden_role` |
 | 3 | Caller account is the pinned one | `403 forbidden_role` |
-| 4 | Body is JSON with a known operation, `owner/name` repo, positive `pull_number`, 40-hex `expected_head_sha` | `400 bad_request` |
-| 5 | Repository is allow-listed for this role | `403 repo_not_allowed` |
+| 4 | Body is JSON with a known operation and an `owner/name` repo. A pull request verb also needs a positive `pull_number` and a 40-hex `expected_head_sha`; a board comment needs a positive `issue_number` and a non-empty `comment` | `400 bad_request` |
+| 5 | The operation's target is allow-listed for this role — the repository for a pull request, or the board `owner/name#issue` for a comment | `403 repo_not_allowed` / `403 board_not_allowed` |
 | 6 | SSM kill switch reads exactly `"true"` | `503 kill_switch_closed` |
 | 7 | Hourly counter reserved — atomic, before any GitHub call | `429 rate_limited` / `503 quota_unavailable` |
 | 8 | Write-ahead audit object reaches S3 | `503 audit_unavailable` |
 | 9 | App credentials resolve from Secrets Manager | `503 secret_unavailable` |
-| 10 | Live PR is described (head commit and author present) | `502 github_error` |
-| 11 | Live PR is still **open** | `409 pull_request_not_open` |
-| 12 | Live PR base branch is allow-listed for this role | `403 base_branch_not_allowed` |
-| 13 | Live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
+| 10 | Pull request only: the live PR is described (head commit and author present) | `502 github_error` |
+| 11 | The live PR — or, for a comment, the live board issue — is still **open** | `409 pull_request_not_open` / `409 issue_not_open` |
+| 12 | Pull request only: the live PR base branch is allow-listed for this role | `403 base_branch_not_allowed` |
+| 13 | Pull request only: the live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
 | 14 | Approval only: the PR is not a draft | `409 draft_pull_request` |
 | 15 | Approval only: the App is not the PR's author | `403 self_approval` |
 
@@ -66,7 +67,7 @@ whether to retry. `409 head_sha_mismatch` is a terminal
 `STOP: PR head moved after verification; re-review new commits before
 approving`: the request can never succeed against the commit you looked at.
 
-`expected_head_sha` is mandatory for all three operations. The one
+`expected_head_sha` is mandatory for the three pull request verbs. The one
 merge-capable verb pins it at GitHub itself — as the pre-flight comparison, as
 the review's `commit_id`, and as GraphQL's `expectedHeadOid` (or the REST
 `sha` on the clean-status direct merge below). A push that lands between the
@@ -76,6 +77,12 @@ check and the act is therefore rejected by GitHub itself rather than merged.
 commit is compared once, immediately before the call, and GitHub offers no
 commit precondition on those two endpoints. That is sound because neither can
 merge — `close_pr` closes and `ready_pr` only lifts the draft flag.
+
+`post_board_comment` carries no commit pin at all, because it cannot merge. It
+is pinned instead to a board the role lists, and the board must still be open
+(`409 issue_not_open`). It is the only verb that touches no pull request: it is
+checked and returns before any of the merge machinery runs, so it cannot reach
+a merge path.
 
 An unreachable Secrets Manager, SSM, DynamoDB or S3 refuses the call; nothing
 degrades to "allow".
@@ -127,10 +134,11 @@ both author and reviewer, and GitHub blocks the self-approval anyway.
 The installation token is minted per call, scoped to
 `repositories: [<the one repository>]`, used server-side and discarded. The
 scope is the smallest one the operation needs: `pull_requests: write` alone for
-`close_pr` and `ready_pr`, and `contents: write, pull_requests: write` only for
-`approve_and_automerge`, which needs `contents` to complete the merge. Responses
-are a whitelist of fields and every string is scrubbed for token-shaped
-content, so a leak would require simultaneously defeating both.
+`close_pr` and `ready_pr`, `contents: write, pull_requests: write` only for
+`approve_and_automerge`, which needs `contents` to complete the merge, and
+`issues: write` alone for `post_board_comment`. Responses are a whitelist of
+fields and every string is scrubbed for token-shaped content, so a leak would
+require simultaneously defeating both.
 
 ## A partial success is recorded, never hidden
 
@@ -172,7 +180,8 @@ saying it rejected the review and nothing was written, so that is a plain
 On the repository's organisation create a **new GitHub App** (the App is the
 actor GitHub sees on every review):
 
-- Permissions: **Contents: Read and write**, **Pull requests: Read and write**.
+- Permissions: **Contents: Read and write**, **Pull requests: Read and write**,
+  and **Issues: Read and write** (the last is what `post_board_comment` needs).
 - Install it on **only** the repositories the Leads may merge.
 - Generate a private key; the `.pem` is downloaded once.
 
@@ -284,11 +293,16 @@ deploy/aws/github_lead_broker/gh_lead_overlay.sh pr merge 123 --sha <verified-pr
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr ready 123 --sha "$SHA"
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr close 123 --sha "$SHA"
 
+deploy/aws/github_lead_broker/gh_lead_overlay.sh issue comment 174 --body "RS1 passed"
+deploy/aws/github_lead_broker/gh_lead_overlay.sh issue comment 174 --body-file /tmp/status.md
+
 `--sha` must be the head commit you actually reviewed, taken from
 `gh pr view 123 --json headRefOid`. It is a pin, not a convenience: if the PR
 head has moved since you looked, the broker refuses with
 `409 head_sha_mismatch` and never approves the new commits for you. Do not
-`git rev-parse HEAD` your local checkout — that says nothing about the PR.
+`git rev-parse HEAD` your local checkout — that says nothing about the PR. The
+`issue comment` form takes no `--sha`: the board is the pin, and the board must
+be one the role lists.
 
 The script SigV4-signs the request with the host's own instance-profile
 credentials, so the broker learns the caller's role from AWS. It resolves the
@@ -306,6 +320,8 @@ prints the exact request and stops.
 | `OTTO_LEAD_BROKER_URL` | The broker Function URL to POST to (or `--url`). Must match the Lambda Function URL shape; anything else is refused before signing. |
 | `OTTO_LEAD_REPO` | `owner/name` to act on (or `--repo`/`-R`); falls back to `remote.origin.url`. |
 | `OTTO_LEAD_HEAD_SHA` | The commit to pin (or `--sha`); otherwise resolved from `gh pr view` / `git ls-remote`. |
+| `OTTO_LEAD_BODY` | Comment text for `issue comment` (or `--body`). |
+| `OTTO_LEAD_BODY_FILE` | Read the comment from a file for `issue comment` (or `--body-file`; `-` reads stdin). |
 | `OTTO_LEAD_DRY_RUN` | `1` prints the request and stops without signing or connecting. |
 | `AWS_REGION` / `AWS_DEFAULT_REGION` | Signing region; defaults to the region in the broker URL. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Optional; when unset the host's instance profile is used via IMDSv2. |
@@ -316,20 +332,22 @@ prints the exact request and stops.
 terminally (do not retry), `4` the broker refused transiently (safe to retry
 later). On success the script prints a one-line summary to stderr —
 `approved + merged <sha>`, `approved + auto-merge queued (waiting on required
-checks/CODEOWNERS)`, `closed pull request <n>`, or `marked ready for review` —
-and the full JSON response to stdout.
+checks/CODEOWNERS)`, `closed pull request <n>`, `marked ready for review`, or
+`commented on <repo>#<issue> (comment <id>)` — and the full JSON response to
+stdout.
 
 ### Installing the `gh` PATH shim
 
 On a Lead box, `gh` should never be able to merge, approve or close a pull
 request: those are the broker's job. Install a shim named `gh` earlier on
-`PATH` than the real binary, so a Lead's `gh pr merge|close|ready` is served by
-the broker and everything else still works. Create it in a directory near the
-front of `PATH` (for example `/usr/local/bin/gh`):
+`PATH` than the real binary, so a Lead's `gh pr merge|close|ready` and
+`gh issue comment` are served by the broker and everything else still works.
+Create it in a directory near the front of `PATH` (for example
+`/usr/local/bin/gh`):
 
 ```sh
 #!/usr/bin/env bash
-# /usr/local/bin/gh -- route the three privileged verbs to the broker.
+# /usr/local/bin/gh -- route the privileged verbs to the broker.
 set -euo pipefail
 OVERLAY=/opt/otto/deploy/aws/github_lead_broker/gh_lead_overlay.sh
 case "${1:-}" in
@@ -338,6 +356,14 @@ case "${1:-}" in
       merge|close|ready)
         shift
         exec "$OVERLAY" pr "$@"
+        ;;
+    esac
+    ;;
+  issue)
+    case "${2:-}" in
+      comment)
+        shift
+        exec "$OVERLAY" issue "$@"
         ;;
     esac
     ;;
@@ -364,6 +390,17 @@ Request and response contract:
   "reason": "optional note recorded in the audit log" }
 ```
 
+A board comment is the fourth operation; it names an issue instead of a pull
+request and carries no commit pin:
+
+```json
+{ "operation": "post_board_comment",
+  "repo": "owner/name",
+  "issue_number": 174,
+  "comment": "the comment body to post",
+  "reason": "optional note recorded in the audit log" }
+```
+
 ```json
 { "ok": true,
   "operation": "approve_and_automerge",
@@ -376,6 +413,22 @@ Request and response contract:
   "quota": { "key": "<role-arn>#2026010203", "used": 1, "cap": 20 },
   "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
 ```
+
+A board comment answers with the comment GitHub created:
+
+```json
+{ "ok": true,
+  "operation": "post_board_comment",
+  "repo": "owner/name", "issue_number": 174,
+  "comment_id": 456, "comment_url": "https://github.com/owner/name/issues/174#issuecomment-456",
+  "lead": { "role_arn": "…", "slug": "OttoLeadRole" },
+  "github": { "state": "commented", "comment_id": 456 },
+  "quota": { "key": "<role-arn>#2026010203", "used": 1, "cap": 20 },
+  "audit": { "intent_key": "…", "result_key": "…", "result_written": true } }
+```
+
+The comment text is never echoed back and never stored raw: the audit objects
+carry its SHA-256 in `comment_sha256`, not the body.
 
 When GitHub reports the pull request as already clean, the broker merges it
 directly and `github` instead carries `{ "state": "merged", "merge_sha": "…",
@@ -407,6 +460,10 @@ not as a failure that changed nothing:
   "next_action": "inspect PR reviews on GitHub before retrying",
   "approved": "unknown", "auto_merge": false, "review_id": null }
 ```
+
+A board comment whose response never arrived is the same shape, with
+`error: "comment_outcome_unknown"` and `"comment_id": null`, and its completion
+object records `outcome: "unknown_after_comment_request"`.
 
 Every refusal carries `{"ok": false, "error": "<code>", "message": "…",
 "retryable": <bool>, "next_action": "…"}` and the HTTP status from the table
@@ -454,7 +511,9 @@ or AWS SDK. It pins the unforgeable-identity, cross-repo, commit-pin,
 open-PR, kill-switch, atomic-quota, self-approval, draft, append-only-audit,
 zero-token-response, per-operation-scope, private-repository-read,
 clean-status-direct-merge, queued-auto-merge, unacknowledged-approval,
-machine-actionable-refusal and TTL-attribute invariants. The Python test runs
+board-allow-list, issue-open, comment-scope, comment-digest-not-body,
+unacknowledged-comment, machine-actionable-refusal and TTL-attribute
+invariants. The Python test runs
 it, walks the CloudFormation resource graph to prove it has no dependency
 cycle, checks that no Lambda permission names a wildcard principal, that every
 `lambda:InvokeFunction` *allow* is conditioned on the Function URL and that a

@@ -42,7 +42,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
@@ -82,6 +82,10 @@ const OTHER_REPO = "example-org/other-repo";
 const SHA = "a".repeat(40);
 const MOVED_SHA = "c".repeat(40);
 const TOKEN = `ghs_${"0".repeat(36)}`;
+/** One board issue the fixture's lead role may comment on. */
+const BOARD_NUMBER = 174;
+/** What GitHub returns for the comment it just created. */
+const COMMENT_ID = 555001;
 const NOW = Date.parse("2026-01-02T03:04:05.678Z");
 const HOUR = "2026010203";
 const API = "https://api.github.example";
@@ -111,7 +115,12 @@ function baseEnv(extra = {}) {
     GITHUB_API_BASE: API,
     GITHUB_GRAPHQL_URL: GRAPHQL,
     LEAD_ROLE_MAP_JSON: JSON.stringify({
-      [ROLE_A]: { repositories: [REPO], base_branches: ["main"], slug: "otto-lead-a" },
+      [ROLE_A]: {
+        repositories: [REPO],
+        base_branches: ["main"],
+        boards: [`${REPO}#${BOARD_NUMBER}`],
+        slug: "otto-lead-a",
+      },
       [ROLE_B]: { repositories: [OTHER_REPO], base_branches: ["main", "release"], slug: "Otto-Lead/B" },
     }),
     ...extra,
@@ -251,6 +260,21 @@ function world(opts = {}) {
       status: 200,
       body: { data: { markPullRequestReadyForReview: { pullRequest: { number: 7, isDraft: false } } } },
     },
+    issue: {
+      status: opts.issueStatus ?? 200,
+      body: opts.issueStatus
+        ? { message: "Not Found" }
+        : { number: BOARD_NUMBER, state: opt(opts, "issueState", "open"), title: "board" },
+    },
+    comment: {
+      status: opts.commentStatus ?? 201,
+      body: opts.commentStatus
+        ? { message: "Unprocessable Entity" }
+        : {
+            id: COMMENT_ID,
+            html_url: `https://github.com/${REPO}/issues/${BOARD_NUMBER}#issuecomment-${COMMENT_ID}`,
+          },
+    },
   };
 
   const fetch = async (url, init = {}) => {
@@ -283,6 +307,13 @@ function world(opts = {}) {
       // still have recorded it, which is the unacknowledged-write case.
       if (opts.reviewTimeout) throw new Error("The operation was aborted due to timeout");
       route = routes.review;
+    } else if (method === "POST" && /\/issues\/\d+\/comments$/.test(url)) {
+      // A transport failure after the comment POST left the host: GitHub may
+      // still have recorded it, which is the unacknowledged-write case.
+      if (opts.commentTimeout) throw new Error("The operation was aborted due to timeout");
+      route = routes.comment;
+    } else if (method === "GET" && /\/issues\/\d+$/.test(url)) {
+      route = routes.issue;
     } else if (method === "PUT" && /\/pulls\/\d+\/merge$/.test(url)) {
       route = routes.merge;
     } else if (method === "PATCH" && /\/pulls\/\d+$/.test(url)) {
@@ -344,6 +375,17 @@ function request(overrides = {}) {
     repo: REPO,
     pull_number: 7,
     expected_head_sha: SHA,
+    ...overrides,
+  };
+}
+
+/** One board-comment request, pinned to the fixture's allow-listed board. */
+function boardRequest(overrides = {}) {
+  return {
+    operation: "post_board_comment",
+    repo: REPO,
+    issue_number: BOARD_NUMBER,
+    comment: "RS1 passed; carry WR-2 to R.",
     ...overrides,
   };
 }
@@ -514,8 +556,13 @@ test("the bare-role-name spelling of the map is honoured", async () => {
  * 3. Request shape and the commit pin
  * ------------------------------------------------------------------ */
 
-test("the operation set is exactly the three broker verbs", () => {
-  assert.deepEqual([...OPERATIONS], ["approve_and_automerge", "close_pr", "ready_pr"]);
+test("the operation set is exactly the four broker verbs", () => {
+  assert.deepEqual([...OPERATIONS], [
+    "approve_and_automerge",
+    "close_pr",
+    "ready_pr",
+    "post_board_comment",
+  ]);
 });
 
 test("a malformed body is a 400 and touches nothing", async () => {
@@ -982,6 +1029,168 @@ test("close_pr and ready_pr still require the commit pin", async () => {
       assert.equal(stores.quota.size, 0);
     }
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * The board comment (post_board_comment)
+ * ------------------------------------------------------------------ */
+
+test("post_board_comment posts one comment to the allow-listed board", async () => {
+  const { handler, stores } = world();
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 200, response.body);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.operation, "post_board_comment");
+  assert.equal(payload.repo, REPO);
+  assert.equal(payload.issue_number, BOARD_NUMBER);
+  assert.equal(payload.comment_id, COMMENT_ID);
+  assert.equal(payload.github.state, "commented");
+  assert.deepEqual(payload.lead, { role_arn: ROLE_A, slug: "otto-lead-a" });
+  assert.equal(payload.quota.key, QUOTA_KEY);
+  // The comment text is never reflected back in the response.
+  assert.equal(payload.comment, undefined);
+
+  // The token is scoped to exactly the one operation: issues: write.
+  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+  assert.deepEqual(JSON.parse(tokenCall.body), {
+    repositories: [REPO.split("/")[1]],
+    permissions: { issues: "write" },
+  });
+  // The board is read authenticated, then the comment is posted with the body.
+  const read = stores.githubCalls.find((call) => call.method === "GET" && /\/issues\/\d+$/.test(call.url));
+  assert.equal(read.headers.authorization, `Bearer ${TOKEN}`);
+  const post = stores.githubCalls.find(
+    (call) => call.method === "POST" && /\/issues\/\d+\/comments$/.test(call.url),
+  );
+  assert.equal(post.headers.authorization, `Bearer ${TOKEN}`);
+  assert.deepEqual(JSON.parse(post.body), { body: "RS1 passed; carry WR-2 to R." });
+});
+
+test("a board comment never reaches the pull request or GraphQL endpoints", async () => {
+  const { handler, stores } = world();
+  assert.equal((await handler(iamEvent(ASSUMED_A, boardRequest()))).statusCode, 200);
+  const paths = stores.githubCalls.map((call) => call.url);
+  assert.equal(paths.some((url) => /\/pulls\//.test(url)), false);
+  assert.equal(paths.some((url) => url.endsWith("/reviews")), false);
+  assert.equal(paths.some((url) => url === GRAPHQL), false);
+});
+
+test("the audit records the comment digest and never the comment text", async () => {
+  const { handler, objects } = world();
+  const body = "line one\nline two";
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest({ comment: body })));
+  const payload = JSON.parse(response.body);
+  const intent = objects.get(payload.audit.intent_key);
+  assert.equal(intent.action, "post_board_comment");
+  assert.equal(intent.issue_number, BOARD_NUMBER);
+  assert.equal(intent.pull_number, null);
+  assert.equal(intent.comment_sha256, createHash("sha256").update(body, "utf8").digest("hex"));
+  assert.equal(intent.comment, undefined);
+  const result = objects.get(payload.audit.result_key);
+  assert.equal(result.outcome, "ok");
+  assert.equal(result.mutation_applied, true);
+  assert.equal(result.comment_id, COMMENT_ID);
+});
+
+test("a board outside the role's allow-list is refused before anything happens", async () => {
+  for (const body of [
+    boardRequest({ issue_number: 999 }),
+    boardRequest({ repo: OTHER_REPO, issue_number: BOARD_NUMBER }),
+  ]) {
+    const { handler, stores } = world();
+    const response = await handler(iamEvent(ASSUMED_A, body));
+    assert.equal(response.statusCode, 403, JSON.stringify(body));
+    assert.equal(JSON.parse(response.body).error, "board_not_allowed");
+    assert.equal(stores.githubCalls.length, 0);
+    assert.equal(stores.quota.size, 0);
+    assert.equal(stores.auditWrites.length, 1);
+    assert.match(stores.auditWrites[0], /\.result\.json$/);
+  }
+});
+
+test("a role with no boards can post no comment", async () => {
+  const { handler, stores } = world();
+  const response = await handler(
+    iamEvent(ASSUMED_B, boardRequest({ repo: OTHER_REPO, issue_number: 590 })),
+  );
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "board_not_allowed");
+  assert.equal(stores.githubCalls.length, 0);
+});
+
+test("a board comment needs a positive issue number and a non-empty body", async () => {
+  const { handler, stores } = world();
+  for (const body of [
+    boardRequest({ issue_number: 0 }),
+    boardRequest({ issue_number: -1 }),
+    boardRequest({ issue_number: "174" }),
+    boardRequest({ issue_number: 1.5 }),
+    boardRequest({ issue_number: undefined }),
+    boardRequest({ comment: undefined }),
+    boardRequest({ comment: "" }),
+    boardRequest({ comment: "   " }),
+    boardRequest({ comment: 42 }),
+    boardRequest({ comment: "x".repeat(65537) }),
+  ]) {
+    const response = await handler(iamEvent(ASSUMED_A, body));
+    assert.equal(response.statusCode, 400, JSON.stringify(body).slice(0, 60));
+    assert.equal(JSON.parse(response.body).error, "bad_request");
+  }
+  assert.equal(stores.auditWrites.length, 0);
+  assert.equal(stores.githubCalls.length, 0);
+});
+
+test("the kill switch blocks a board comment like any other call", async () => {
+  const { handler, stores } = world({ killSwitch: "false" });
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 503);
+  assert.equal(JSON.parse(response.body).error, "kill_switch_closed");
+  assert.equal(stores.githubCalls.length, 0);
+});
+
+test("a closed board is refused before any comment is posted", async () => {
+  const { handler, stores } = world({ issueState: "closed" });
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 409);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.error, "issue_not_open");
+  assert.equal(payload.state, "closed");
+  assert.equal(payload.retryable, false);
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/comments")), false);
+});
+
+test("a board GitHub cannot describe is refused, not silently passed", async () => {
+  const { handler, stores } = world({ issueStatus: 404 });
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 404);
+  assert.equal(JSON.parse(response.body).error, "github_error");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/comments")), false);
+});
+
+test("a comment whose response never arrived is recorded as an unknown outcome", async () => {
+  const { handler, objects } = world({ commentTimeout: true });
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 502);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.error, "comment_outcome_unknown");
+  assert.equal(payload.retryable, false);
+  assert.equal(payload.next_action, "inspect the issue comments on GitHub before retrying");
+  assert.equal(payload.comment_id, null);
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "unknown_after_comment_request");
+  assert.equal(result.mutation_applied, "unknown");
+});
+
+test("a comment GitHub rejects with a 4xx is a plain refusal, not an unknown write", async () => {
+  const { handler, objects } = world({ commentStatus: 422 });
+  const response = await handler(iamEvent(ASSUMED_A, boardRequest()));
+  assert.equal(response.statusCode, 502);
+  assert.equal(JSON.parse(response.body).error, "github_error");
+  const result = [...objects.values()].find((record) => record.phase === "result");
+  assert.equal(result.outcome, "denied");
+  assert.equal(result.mutation_applied, false);
 });
 
 /* ------------------------------------------------------------------ *
