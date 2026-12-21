@@ -793,16 +793,27 @@ def _dispatch_turn(
     return turn
 
 
-def _observed_identity(turn: TurnRecord) -> str:
-    """Rule K2: the single model the executor independently reported, else ``unknown``.
+def _observed_identity(turn: TurnRecord, arm_model: str) -> str:
+    """Rule K2: the model the executor independently reported, else ``unknown``.
 
     A turn's ``observed`` set names every ``provider/model`` its transcript
-    reported.  Exactly one distinct selector is that model; none — or several,
-    which no single identity can name — is the literal :data:`UNKNOWN_OBSERVED`
-    sentinel, so what ran is recorded independently of the arm's requested pin.
+    reported.  One distinct selector is that model.  Several -- a mid-run
+    fallback or substitution -- must never be laundered behind ``"unknown"``: a
+    selector that :func:`allocation.models_match` rejects against the requested
+    ``arm_model`` is the divergence, and it is that offending selector (never
+    ``"unknown"``) which is recorded; several selectors that all match the pin
+    is the first reported identity.  Only an empty observation is ``"unknown"``.
     """
-    observed = tuple(dict.fromkeys(str(item) for item in (turn.observed or ())))
-    return observed[0] if len(observed) == 1 else UNKNOWN_OBSERVED
+    from ..runtime import allocation
+    observed = tuple(dict.fromkeys(
+        str(item).strip() for item in (turn.observed or ())
+        if not allocation.is_unknown_identity(item)))
+    if not observed:
+        return UNKNOWN_OBSERVED
+    for item in observed:
+        if not allocation.models_match(arm_model, item):
+            return item
+    return observed[0]
 
 
 def _aggregate_turns(records: Sequence[TurnRecord]) -> TurnRecord:
@@ -1003,6 +1014,21 @@ def _run_unit(
     subagent_usage: dict | None = None
     subagent_tokens: dict[str, int] = {}
 
+    # Rule K20: freeze the arm's admitted selection exactly once, up front, so a
+    # post-freeze change to the environment (REPLAY_THINKING / REPLAY_OLLAMA_MODEL)
+    # can never re-resolve what the pin admitted. ``arm_model``/``arm_provider``
+    # are read off the frozen record; an unresolvable pin refuses, never substitutes.
+    frozen_selection: dict | None = None
+    arm_model = str(spec.model or "")
+    arm_provider = spec.provider
+    try:
+        frozen_selection = providers.arm_metadata(arm)
+    except Exception as exc:  # an unavailable pin refuses; it is never substituted
+        error = f"{type(exc).__name__}: {exc}"
+    else:
+        arm_model = str(frozen_selection.get("model") or spec.model or "")
+        arm_provider = str(frozen_selection.get("provider") or spec.provider)
+
     # A live task never runs inference before its red/green control has passed:
     # an uncalibrated task would only produce infra noise.
     if controls is not None and not controls.get("ok"):
@@ -1111,16 +1137,16 @@ def _run_unit(
         except Exception as exc:  # infra failures are data, never a crash
             error = f"{type(exc).__name__}: {exc}"
 
-    observed_model = _observed_identity(turn)
+    observed_model = _observed_identity(turn, arm_model)
     outcome = RunOutcome(
         case_id=case.id,
         arm=arm,
-        arm_provider=spec.provider,
-        arm_model=spec.model,
+        arm_provider=arm_provider,
+        arm_model=arm_model,
         observed_model=observed_model,
-        frozen_selection=providers.arm_metadata(arm),
+        frozen_selection=frozen_selection,
         allocation_sha256=None,
-        flag=provenance_flag(spec.model, observed_model),
+        flag=provenance_flag(arm_model, observed_model),
         kind=case.kind,
         turn=turn,
         integrity_status=turn.integrity_status if error is None else "infra_error",

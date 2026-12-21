@@ -23,7 +23,9 @@ from pathlib import Path
 from unittest import mock
 
 from otto.calibration import card, cli as calibrate_cli, controller, ec2, judge, providers
-from otto.calibration.models import (AcceptancePolicy, CaseSpec, CheckSpec, Corpus, RubricSpec)
+from otto.calibration.models import (
+    AcceptancePolicy, CaseSpec, CheckSpec, Corpus, RubricSpec, TurnRecord,
+    UNKNOWN_OBSERVED, provenance_flag)
 from otto.cli import _parser, main as otto_main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1687,6 +1689,69 @@ class CampaignGradingTests(unittest.TestCase):
                     status = otto_main(argv)
                 self.assertEqual(status, 0, stderr.getvalue())
                 self.assertTrue(json.loads(stdout.getvalue()))
+
+    # -- provenance (Rules K18-K20) -----------------------------------------
+    def test_a_multi_model_turn_records_the_substitution_not_unknown(self):
+        """Rule K2/K19: several observed selectors never launder a substitution."""
+        pin = "gpt-6.3-astra"
+        # A single selector that matches the pin is the identity (prefix/date tolerated).
+        self.assertEqual(
+            controller._observed_identity(
+                TurnRecord(observed=("replay-openai/gpt-6.3-astra",)), pin),
+            "replay-openai/gpt-6.3-astra")
+        # No independent observation at all is the sentinel.
+        self.assertEqual(
+            controller._observed_identity(TurnRecord(observed=()), pin), UNKNOWN_OBSERVED)
+        # A mid-run fallback reports two models; the offending selector is recorded,
+        # never ``unknown``, so the trial is flagged substituted (Rule K19).
+        turn = TurnRecord(
+            observed=("replay-openai/gpt-6.3-astra", "replay-openai/gpt-6.2-borealis"))
+        identity = controller._observed_identity(turn, pin)
+        self.assertEqual(identity, "replay-openai/gpt-6.2-borealis")
+        self.assertEqual(provenance_flag(pin, identity), "substituted")
+
+    def test_the_frozen_selection_is_recorded_once_before_execution(self):
+        """Rule K20: a post-freeze env change never re-resolves what the pin admitted."""
+        os.environ.pop("REPLAY_THINKING", None)
+        self.addCleanup(os.environ.pop, "REPLAY_THINKING", None)
+        self.assertEqual(providers.thinking_for("kimi"), "high")
+        real_turn = self._turn
+
+        def turn(arm, source, prompt, out, timeout, live, **kwargs):
+            os.environ["REPLAY_THINKING"] = "medium"  # mutated after the freeze
+            return real_turn(arm, source, prompt, out, timeout, live, **kwargs)
+
+        with mock.patch.object(controller.providers, "run_omp_turn", side_effect=turn):
+            self._run()
+        (row,) = self._rows()
+        self.assertEqual(row["frozen_selection"]["thinking"], "high",
+                         "the frozen selection must be resolved before execution, once")
+        self.assertEqual(row["arm_model"], providers.arm_spec("kimi").model)
+        self.assertEqual(providers.thinking_for("kimi"), "medium", "the env really moved")
+
+    def test_an_unavailable_pinned_arm_refuses_and_never_substitutes(self):
+        """Rule K1/K18: an unresolvable arm pin refuses; it is never substituted."""
+        os.environ.pop("REPLAY_OLLAMA_MODEL", None)
+        self.addCleanup(os.environ.pop, "REPLAY_OLLAMA_MODEL", None)
+        run_omp_turn = controller.providers.run_omp_turn
+        corpus = self._corpus()
+        # The ollama arm's pin is an env-provided tag; with none set the unit
+        # refuses and executes nothing -- it never falls back to another model.
+        record = controller._run_unit(
+            corpus=corpus, case=corpus.cases["t1"], repo=self.repo, arm="qwen", trial=0,
+            run_dir=self.tmp / "run-qwen", mode="dispatch", live=False, timeout=60,
+            pin=None, policy=AcceptancePolicy())
+        self.assertEqual(run_omp_turn.call_count, 0,
+                         "an unavailable pin must never execute a substitute")
+        self.assertEqual(record["integrity_status"], "infra_error")
+        self.assertIn("REPLAY_OLLAMA_MODEL", str(record["error"]))
+        self.assertEqual(record["observed_model"], UNKNOWN_OBSERVED)
+        self.assertEqual(record["flag"], "none")
+        # An unknown arm name refuses the plan outright, too.
+        with self.assertRaises(ValueError):
+            controller.run_campaign(corpus, repo=self.repo, arms=["kimi"],
+                                    out=self.tmp / "run-unknown",
+                                    units=[("t1", "no-such-arm", 0)])
 
 
 if __name__ == "__main__":

@@ -1635,6 +1635,23 @@ class LedgerProvenanceTest(unittest.TestCase):
             for column in ("arm_model", "observed_model", "flag", "allocation_sha256"):
                 self.assertIn(column, header)
 
+    def test_the_row_decodes_frozen_selection_and_refuses_a_bad_flag(self) -> None:
+        """The frozen selection decodes like every ``*_json`` column; an undeclared flag is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with CalibrationLedger(Path(tmp) / "ledger.sqlite3") as ledger:
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="demo",
+                    trial_index=0, arm_model="gpt-6.3-astra", observed_model="gpt-6.2-borealis",
+                    flag="substituted",
+                    frozen_selection={"arm": "demo", "model": "gpt-6.3-astra"})
+                row = ledger.query_rows()[0]
+                self.assertEqual(row["frozen_selection"],
+                                 {"arm": "demo", "model": "gpt-6.3-astra"})
+                with self.assertRaises(ValueError):
+                    ledger.upsert_trial(
+                        campaign_id="c", experiment_sha256="e", task_id="t2", arm="demo",
+                        trial_index=0, flag="not-a-real-flag")
+
 
 # --------------------------------------------------------------------------- #
 # Card cost rollups

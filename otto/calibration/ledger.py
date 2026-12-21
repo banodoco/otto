@@ -14,6 +14,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .models import PROVENANCE_FLAGS
+
 DEFAULT_LEDGER_PATH = Path.home() / ".local/state/otto-calibration/ledger.sqlite3"
 
 
@@ -308,6 +310,8 @@ class CalibrationLedger:
         thinking: str | None = None,
         tree_sha256: str | None = None,
     ) -> None:
+        if flag is not None and flag not in PROVENANCE_FLAGS:
+            raise ValueError(f"trial flag {flag!r} not in {PROVENANCE_FLAGS}")
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._conn.execute(
@@ -635,7 +639,8 @@ class CalibrationLedger:
         for key in ("timed_out", "visible_ok", "hidden_ok", "objective_pass",
                     "cost_known", "test_weakening", "accepted"):
             out[key] = _from_int(out.get(key))
-        for key in ("tokens_json", "veto_reasons_json", "subagent_tokens_json", "judge_tokens_json"):
+        for key in ("tokens_json", "veto_reasons_json", "subagent_tokens_json",
+                    "judge_tokens_json", "frozen_selection_json"):
             raw = out.get(key)
             if raw is not None:
                 try:
