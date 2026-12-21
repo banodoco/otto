@@ -162,6 +162,6 @@ on the example, and that every relative link resolves.
 | [workstreams/verify-impact-after-3h.md](workstreams/verify-impact-after-3h.md) | The durable `+3h or N role actions` verification and its five outcomes |
 | [references/rubric-and-taxonomy.md](references/rubric-and-taxonomy.md) | The A-F rubric, the Root-Cause x Intervention matrix and the four soft signals |
 | [references/run-record-schema.json](references/run-record-schema.json) | The provisional Run record schema, `additionalProperties` still true |
-| [examples/2026-12-20-run-001.md](examples/2026-12-20-run-001.md) | Run #1: eighteen roles graded, three interventions, verification pending |
+| [examples/2026-12-20-run-001.md](examples/2026-12-20-run-001.md) | Run #1: eighteen roles graded, three interventions, verification verified `improved` at `+3h` |
 | [examples/2026-12-20-run-001.json](examples/2026-12-20-run-001.json) | The same run as a machine-readable record |
 | [tests/test_behaviour_improver_pack.py](../../tests/test_behaviour_improver_pack.py) | The contract test for the manifest, the documents, the examples and the layout |
