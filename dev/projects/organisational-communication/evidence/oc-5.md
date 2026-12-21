@@ -18,7 +18,10 @@ condition — *"prefer a deep link and the existing form … omit a new command"
   `otto board outstanding` and the existing checked post's rule: one stable
   `message_id`, `--reply-to` the original, never a fresh `message_id` to retry an
   unknown outcome.
-- `tests/test_correspondence.py::SafeResponseTests` — the focused proof below.
+- `tests/test_correspondence.py::CheckedPostTests` — the checked post driven
+  over a fake GitHub REST transport and a durable send store: this is the real
+  send proof below, not a `--help` text check.
+- `tests/test_correspondence.py::SafeResponseTests` — the read-view proof.
 
 ## Why no composer
 
@@ -37,16 +40,19 @@ command.
 | --- | --- |
 | A draft references the original | The needs-reply row carries the original `message_id`, its `root_ref` link and the accountable `next_actor`; the post form requires `--reply-to` that id |
 | A draft flags stale custody | A row whose exact session no longer holds custody names the old session and "confirm handoff" instead of retargeting silently |
-| A draft refuses an unknown outcome retry | The checked post form documents "Never change message_id to retry an unknown outcome"; the read view never advances delivery state |
+| A draft refuses an unknown outcome retry | `CheckedPostTests`: an unknown outcome (the provider created the comment, the reply was lost) is refused a retry under a changed payload — `operation-collision`, with no network call — and `reconcile` recovers the exact original without a second post |
 | The summary is linked from the brief | The runtime envelope renders `otto board outstanding <board>`; `DEFAULT_COMMANDS["outstanding"]` names the read view |
-| A repeated fault creates no second escalation | Unchanged: a guarded thread keeps the dispatch result authoritative (OC-3) and an escalation rule fires once per material change ([contract](../contract.md#from-reading-to-a-response)) |
+| A repeated fault creates no second escalation | `SafeResponseTests.test_a_repeated_fault_creates_no_second_escalation`: one guarded fault — one run plus its opening message id — observed on two segments yields one row, one guard and one count, never a mirrored second escalation; a guarded thread keeps the dispatch result authoritative (OC-3) |
 
-Cases live in `tests/test_correspondence.py::SafeResponseTests`; the read view
-itself is proved by the OC-3 cases in the same file.
+Cases live in `tests/test_correspondence.py`: `CheckedPostTests` drives the real
+checked post over the fake transport; `SafeResponseTests` proves the read view
+and the repeated fault; the reader itself is proved by the OC-3 cases in the
+same file.
 
 ## Reproduce
 
 ~~~sh
+python3 -m unittest tests.test_correspondence.CheckedPostTests  # the real checked post
 python3 -m unittest tests.test_correspondence
 python3 -m otto.cli --root dev board outstanding \
   --fixture dev/projects/organisational-communication/evidence/delivery.json \
@@ -55,7 +61,9 @@ python3 -m otto.cli --root dev board outstanding \
 
 ## Limits
 
-This adds no authentication, no transport and no send. It links the read view and
-the proof; a caller still reads relationship and template sources and checks
-permission. Removing the two link lines restores the prior brief and procedure
-with no other change.
+This adds no authentication, no transport and no send. The send proof runs
+against a fake GitHub REST transport and a temporary durable send store, so it
+exercises the real routing and safe-send code without a network or a live board.
+It links the read view and the proof; a caller still reads relationship and
+template sources and checks permission. Removing the two link lines restores the
+prior brief and procedure with no other change.

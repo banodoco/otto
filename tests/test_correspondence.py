@@ -9,17 +9,22 @@ reader and an optional dispatch snapshot and posts nothing.
 
 import io
 import json
+import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from otto.boards import ACTIONABLE, BoardMessage
+from otto import boards, effects
+from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
+                         FetchResult)
 from otto.cli import main
 from otto.correspondence import (
     CorrespondenceError, Line, Recipient, guarded_resolutions, outstanding,
     render_outstanding, resolve_line)
-from otto.health import ObservedMessage, health_settings
+from otto.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
@@ -349,16 +354,193 @@ class LineResolutionTests(unittest.TestCase):
             resolve_line("publish", scope={"role": "editor"}, declared=[self.APPROVE])
 
 
-class SafeResponseTests(unittest.TestCase):
-    """OC-5: make a safe response easy.
+REPO = "example/board-repo"
 
-    The reader links the summary from the existing brief and the check-in
-    procedure and leaves the send to the existing checked post, so no new
-    command is added. The focused proof is that a draft references the
-    original, a row whose exact session no longer holds custody is flagged
-    rather than silently retargeted, and the send form still refuses to retry
-    an unknown outcome under a fresh id.
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = json.dumps(payload).encode()
+
+    def read(self):
+        return self._payload
+
+
+class CheckedPostTests(unittest.TestCase):
+    """OC-5: the safe response is the real checked board post.
+
+    A draft is formed from the read view and sent through the existing
+    ``otto board post`` form over a fake GitHub REST transport and a durable
+    send store, so the proof is the send itself rather than its ``--help``.
+    An unknown outcome is refused a retry under a changed payload and is
+    recovered by ``reconcile`` without a second post; a due check-in posts
+    once and is read back by the parent under the same reference.
     """
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.store_path = self.root / "shared-send.sqlite"
+        self.comments = []
+        self.calls = []
+        self.next_comment = 500
+        self.lose_comment = False
+        env = patch.dict(os.environ, {
+            "OTTO_BOARD_SEND_STORE": str(self.store_path),
+            "OTTO_BOARD_POSTER": "fixture-poster",
+            "GH_TOKEN": "fixture-token"})
+        env.start()
+        self.addCleanup(env.stop)
+        transport = patch.object(effects.http.client, "HTTPSConnection",
+                                 side_effect=self._connection)
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    # -- the fake GitHub REST transport the checked post writes through -------
+    def _connection(self, host, timeout):
+        test = self
+
+        class HTTPS:
+            def request(self, method, endpoint, body=None, headers=None):
+                status, payload = test._respond(
+                    method, endpoint, json.loads(body) if body is not None else None)
+                self._response = _FakeResponse(status, payload)
+
+            def getresponse(self):
+                return self._response
+
+            def close(self):
+                pass
+
+        return HTTPS()
+
+    def _issue(self):
+        return {"number": 7, "id": 9007, "body": "Board root", "title": "Board",
+                "labels": [], "comments": len(self.comments),
+                "repository_url": "https://api.github.com/repos/" + REPO,
+                "html_url": f"https://github.com/{REPO}/issues/7",
+                "user": {"login": "fixture-poster"}}
+
+    def _comment(self, comment_id, body):
+        return {"id": comment_id, "body": body, "user": {"login": "fixture-poster"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{comment_id}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+                "created_at": "2026-12-17T01:00:00Z",
+                "updated_at": "2026-12-17T01:00:00Z"}
+
+    def _respond(self, method, endpoint, payload):
+        self.calls.append((method, endpoint))
+        path, _, query = endpoint.partition("?")
+        if method == "GET":
+            if path == "/user":
+                return 200, {"login": "fixture-poster"}
+            if path == f"/repos/{REPO}/issues/7":
+                return 200, self._issue()
+            if path == f"/repos/{REPO}/issues/7/comments":
+                page = 1
+                for pair in query.split("&"):
+                    if pair.startswith("page="):
+                        page = int(pair.split("=")[1])
+                return 200, self.comments[100 * (page - 1):100 * page]
+            parts = path.rsplit("/", 1)
+            readback = (f"/repos/{REPO}/issues/comments",
+                        f"/repos/{REPO}/issues/7/comments")
+            if len(parts) == 2 and parts[0] in readback:
+                native = int(parts[1])
+                for item in self.comments:
+                    if item["id"] == native:
+                        return 200, dict(item)
+                return 404, {}
+            self.fail(f"unexpected GET {endpoint}")
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, f"/repos/{REPO}/issues/7/comments")
+        item = self._comment(self.next_comment, payload["body"])
+        self.next_comment += 1
+        self.comments.append(item)
+        if self.lose_comment:  # the provider created it; the reply was lost
+            self.lose_comment = False
+            return 503, {}
+        return 201, dict(item)
+
+    # -- the checked post form ----------------------------------------------
+    def _message(self, message_id, body):
+        return BoardMessage("run-1", message_id, "worker", "manager", "REQUEST",
+                            None, body, from_session="worker-session",
+                            to_session="manager-session")
+
+    def _effect(self, message_id, body="due check-in\n", *, reconcile=False):
+        return boards.post_message(REPO, 7, self._message(message_id, body),
+                                   run="run-1", actor="worker",
+                                   actor_session="worker-session",
+                                   logical_board="logical-1", reconcile=reconcile)
+
+    def _post(self, message_id, body="due check-in\n", **kwargs):
+        effect = self._effect(message_id, body, **kwargs)
+        self.assertTrue(effect.needed())
+        result = effect.apply()
+        self.assertIsNotNone(effect.confirmed_result())
+        return result, effect.confirmed_result()
+
+    def _posts(self):
+        return sum(method == "POST" for method, _ in self.calls)
+
+    def _reader(self):
+        creds = effects._board_credentials(effects.Destination(
+            "github", f"/repos/{REPO}/issues/7", "fixture-poster", "fixture-poster"))
+        return ConditionalBoardReader(
+            lambda endpoint, etag: FetchResult(
+                200, None, effects._api("GET", endpoint, credentials=creds)),
+            scope="oc5", cache_dir=None)
+
+    def test_unknown_outcome_retry_is_refused_and_reconcile_does_not_resend(self):
+        self._post("fault-1")
+        self.assertEqual(len(self.comments), 1)
+        # An unknown outcome: the provider created the comment, the reply was lost.
+        self.lose_comment = True
+        first = self._effect("fault-2")
+        with self.assertRaises(ValueError):
+            first.apply()
+        self.assertIsNone(first.confirmed_result())
+        self.assertEqual(len(self.comments), 2)
+        posts = self._posts()
+        # Retrying the unknown outcome under a changed payload is refused
+        # before any network call.
+        with self.assertRaisesRegex(ValueError, "operation-collision"):
+            self._effect("fault-2", "changed\n").apply()
+        self.assertEqual(self._posts(), posts)
+        # Reconcile recovers the exact original without a second post.
+        replay, confirmed = self._post("fault-2", reconcile=True)
+        self.assertIsNone(replay)
+        self.assertIn("/issues/7#issuecomment-", confirmed["url"])
+        self.assertEqual(self._posts(), posts)
+        self.assertEqual(len(self.comments), 2)
+
+    def test_a_due_check_in_posts_once_and_the_parent_reads_the_same_reference(self):
+        _, confirmed = self._post("checkin-1")
+        self.assertEqual(self._posts(), 1)
+        # The identical message re-issued is the same operation: no second post.
+        replay, again = self._post("checkin-1", reconcile=True)
+        self.assertIsNone(replay)
+        self.assertEqual(again["url"], confirmed["url"])
+        self.assertEqual(self._posts(), 1)
+        self.assertEqual(len(self.comments), 1)
+        # The parent reads the exact original reference back through the reader.
+        observations, _ = collect_from_board(self._reader(), repository=REPO,
+                                             root_issue=7, run="run-1",
+                                             logical_board="logical-1")
+        report = outstanding(observations, health_settings(), role="manager",
+                             run="run-1", now=NOW)
+        rows = rows_by_group(report, "needs-reply")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["message_id"], "checkin-1")
+        self.assertEqual(rows[0]["root_ref"],
+                         f"https://github.com/{REPO}/issues/7#issuecomment-500")
+        self.assertEqual(rows[0]["next_actor"], "manager")
+
+
+class SafeResponseTests(unittest.TestCase):
+    """OC-5: make a safe response easy — the read view and the repeated fault."""
 
     def test_the_brief_links_the_read_view(self):
         from otto.runtime.brief import DEFAULT_COMMANDS
@@ -392,14 +574,23 @@ class SafeResponseTests(unittest.TestCase):
         self.assertIn("lead-1", row["reason_open"])
         self.assertIn("handoff", row["reason_open"])
 
-    def test_the_checked_post_documents_the_unknown_outcome_rule(self):
-        import contextlib
-        out, err = io.StringIO(), io.StringIO()
-        with self.assertRaises(SystemExit), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            main(["board", "post", "--help"])
-        self.assertIn("Never change message_id to retry an unknown outcome",
-                      out.getvalue() + err.getvalue())
+    def test_a_repeated_fault_creates_no_second_escalation(self):
+        # One guarded fault — one run plus its opening message id — observed
+        # on two segments collapses to a single obligation: the repair is
+        # escalated once, never mirrored as a second row or a second guard.
+        first = obs(msg("fault-1", frm="worker", to="manager"), 201, when(1))
+        again = obs(msg("fault-1", frm="worker", to="manager"), 251, when(2),
+                    segment=91)
+        snapshot = {"guarded": {"delivery|fault-1": {
+            "state": "open", "authority": "machinery", "coverage": "complete"}}}
+        report = outstanding([first, again], health_settings(), role="manager",
+                             run="delivery", now=NOW, snapshot=snapshot)
+        rows = rows_by_group(report, "needs-reply")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["message_id"], "fault-1")
+        self.assertEqual(rows[0]["guarded"], "open")
+        self.assertEqual(report["counts"]["needs-reply"], 1)
+        self.assertEqual(report["discrepancies"], [])
 
 
 if __name__ == "__main__":
