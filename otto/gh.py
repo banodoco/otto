@@ -13,9 +13,10 @@ it cheap, and both have a single home here:
   overall timeout and a wait for the reported rate-limit reset.
 
 Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
-endpoint, written atomically so concurrent processes on one machine share them
-safely. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1` prints a
-one-line `304`/`200` count to stderr when the process exits.
+`(credential, endpoint)`, written atomically so concurrent processes on one
+machine share them safely — two tokens on one host never share an ETag or a
+cached body. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1`
+prints a one-line `304`/`200` count to stderr when the process exits.
 """
 from __future__ import annotations
 
@@ -29,10 +30,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
+from . import github_budget as budget
 from .effects import _repository_name
 
 STATS = {"304": 0, "200": 0}
@@ -44,6 +47,26 @@ _STATUS = re.compile(r"HTTP/\S+\s+(\d{3})")
 _REPORTED = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure",
              "PENDING": "pending", "EXPECTED": "pending"}
 _GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+_CACHE_SCOPES: dict[str, str] = {}
+# The scope probe (a `gh` CLI round trip) runs once, not once per reader.
+_CACHE_LOCK = threading.Lock()
+
+
+class GitHubUnavailable(RuntimeError):
+    """A dashboard read the shared budget could not complete.
+
+    The read is ``unknown`` — throttled, exhausted or stopped by the reserve —
+    never an empty result, so a caller never mistakes a bounded-out read for
+    "nothing found". A definite refusal (a bad credential or a missing
+    resource) instead raises :class:`github_budget.GitHubBudgetError`.
+    """
+
+
+# The dashboard operations ``otto/github_budget.py`` names, so a caller can
+# validate its label before spending: task flow, pulse and readiness are REST
+# core reads, the pull-request checks rollup is one GraphQL point spend and a
+# search is its own metered bucket.
+DASHBOARD_OPERATIONS = tuple(budget.OPERATION_BUDGET)
 
 ROLLUP_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining resetAt }
@@ -75,32 +98,35 @@ def cache_dir() -> Path:
     return Path(base) / "otto" / "gh-etag"
 
 
-def _entry_path(endpoint: str) -> Path:
-    return cache_dir() / (hashlib.sha256(endpoint.encode("utf-8")).hexdigest() + ".json")
+def _entry_path(scope: str, endpoint: str) -> Path:
+    key = f"{scope}\x00{endpoint}"
+    return cache_dir() / (hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json")
 
 
-def _load(endpoint: str):
-    """The cached {etag, body} for `endpoint`, or None when absent or unusable."""
+def _load(scope: str, endpoint: str):
+    """The cached {etag, body} for `(scope, endpoint)`, or None when unusable."""
     try:
-        entry = json.loads(_entry_path(endpoint).read_text(encoding="utf-8"))
+        entry = json.loads(_entry_path(scope, endpoint).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if (not isinstance(entry, dict) or entry.get("endpoint") != endpoint
+    if (not isinstance(entry, dict) or entry.get("scope") != scope
+            or entry.get("endpoint") != endpoint
             or not isinstance(entry.get("etag"), str) or not entry["etag"]
             or "body" not in entry):
         return None
     return entry
 
 
-def _store(endpoint: str, etag: str, body) -> None:
+def _store(scope: str, endpoint: str, etag: str, body) -> None:
     directory = cache_dir()
     try:
         directory.mkdir(parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
-                json.dump({"endpoint": endpoint, "etag": etag, "body": body}, file)
-            os.replace(temporary, _entry_path(endpoint))
+                json.dump({"scope": scope, "endpoint": endpoint, "etag": etag, "body": body},
+                          file)
+            os.replace(temporary, _entry_path(scope, endpoint))
         except BaseException:
             try:
                 os.unlink(temporary)
@@ -124,18 +150,30 @@ def _prune(directory: Path) -> None:
             pass
 
 
-def _parse(stdout: str):
-    """(status, etag, body text) from `gh api -i` output."""
+def _parse_headers(stdout: str):
+    """(status, etag, body text, headers) from `gh api -i` output."""
     parts = re.split(r"\r?\n\r?\n", stdout, maxsplit=1)
     head, body = parts[0], parts[1] if len(parts) > 1 else ""
     lines = head.splitlines()
     match = _STATUS.match(lines[0]) if lines else None
     status = int(match[1]) if match else None
     etag = None
+    headers: dict[str, str] = {}
     for line in lines[1:]:
         name, sep, value = line.partition(":")
-        if sep and name.strip().lower() == "etag":
-            etag = value.strip()
+        if not sep:
+            continue
+        name, value = name.strip(), value.strip()
+        if name.lower() == "etag":
+            etag = value
+        if name:
+            headers[name] = value
+    return status, etag, body, headers
+
+
+def _parse(stdout: str):
+    """(status, etag, body text) from `gh api -i` output."""
+    status, etag, body, _headers = _parse_headers(stdout)
     return status, etag, body
 
 
@@ -156,13 +194,123 @@ def _run(command, text=""):
         raise ValueError(f"gh {' '.join(command[1:])} could not complete") from exc
 
 
-def read(endpoint: str, *, run=None):
-    """GET a GitHub REST endpoint as parsed JSON; free when it has not changed."""
+def _check_endpoint(endpoint: str) -> None:
     if (not isinstance(endpoint, str) or not endpoint.startswith("/")
             or any(character.isspace() or not character.isprintable() for character in endpoint)):
         raise ValueError("endpoint must be a printable slash-prefixed REST path")
+
+
+def _rest_reply(endpoint: str, run, scope: str):
+    """One `gh api` REST GET as a budget :class:`github_budget.Reply`.
+
+    A 200 payload is the parsed body and a 304 payload the cached body, so the
+    free revalidation still serves the last good body and the cache and the
+    ``304``/``200`` counters are updated exactly as on the plain path. The
+    response's rate-limit headers are carried through, so the budget observes
+    the shared quota. Any other status is returned unreconciled — the budget,
+    not this function, classifies and bounds it — and a missing status line
+    (``gh`` itself failed, e.g. exit 4 on a broker host) reports as a transient
+    502 so a bounded retry still applies.
+    """
+    cached = _load(scope, endpoint) if enabled() else None
+    command = ["gh", "api", "--hostname", "github.com", "--include"]
+    if cached is not None:
+        command += ["-H", f"If-None-Match: {cached['etag']}"]
+    command.append(endpoint)
+    result = run(command)
+    status, etag, body, headers = _parse_headers(result.stdout or "")
+    if status == 304 and cached is not None:
+        STATS["304"] += 1
+        try:
+            os.utime(_entry_path(scope, endpoint))
+        except OSError:
+            pass
+        return budget.Reply(304, headers, cached["body"])
+    if status == 200:
+        try:
+            parsed = json.loads(body)
+        except ValueError as exc:
+            raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
+        STATS["200"] += 1
+        if etag and enabled():
+            _store(scope, endpoint, etag, parsed)
+        return budget.Reply(200, headers, parsed)
+    return budget.Reply(status if status is not None else 502, headers, None)
+
+
+def _cache_scope(scope: str | None) -> str:
+    """The credential partition a cached ETag and body are keyed under.
+
+    An explicit ``scope`` wins. Otherwise the running credential context is
+    used — ``otto/boards.py::board_credential_scope`` — so a raw ``GH_TOKEN``
+    (or ``GITHUB_TOKEN``) hashes to its own label and a host whose ``gh`` CLI
+    is the credential resolves once to its installation label. Resolved labels
+    are memoized per raw-token value, so the ``gh`` probe runs once and two
+    tokens on one host still keep two partitions. A host with no resolvable
+    context falls back to one host-level label rather than refuse: the plain
+    read must still work, and there is no second credential to keep it from.
+    """
+    if scope:
+        return scope
+    from .boards import BoardReadError, board_credential_scope
+    key = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    label = _CACHE_SCOPES.get(key)
+    if label is None:
+        with _CACHE_LOCK:
+            label = _CACHE_SCOPES.get(key)
+            if label is None:
+                try:
+                    label = board_credential_scope()
+                except BoardReadError:
+                    label = "ctx-unknown"
+                _CACHE_SCOPES[key] = label
+    return label
+
+
+def _credential(scope: str | None):
+    """This host's credential-partitioned budget (see ``otto/github_budget.py``).
+
+    The scope defaults to the same credential fingerprint the board reader
+    already caches under (``otto/boards.py::board_credential_scope``), so two
+    credentials on one host keep two budgets and neither spends the other's
+    quota.
+    """
+    if scope is None:
+        from .boards import board_credential_scope
+        scope = board_credential_scope()
+    return budget.for_credential(scope)
+
+
+def read(endpoint: str, *, run=None, operation: str | None = None,
+         control: bool = False, scope: str | None = None):
+    """GET a GitHub REST endpoint as parsed JSON; free when it has not changed.
+
+    With no ``operation`` this is the plain cached GET: the ETag makes an
+    unchanged read free and any failure raises ``ValueError``. When
+    ``operation`` names a dashboard operation (``task-flow``, ``pulse``,
+    ``ready``, ``pr-checks`` or ``search`` — ``DASHBOARD_OPERATIONS``) the read
+    is admitted against that operation's budget on this host's credential: a
+    read the budget could not complete raises :class:`GitHubUnavailable` with
+    its disposition, never an empty result, and the credential's reserve keeps
+    the last slice for a control read.
+
+    Either way the cached ETag and body are keyed by the credential (see
+    :func:`_cache_scope`), so a second token on one host never sends or
+    receives the first token's validator or cached body.
+    """
+    _check_endpoint(endpoint)
     run = run or _run
-    cached = _load(endpoint) if enabled() else None
+    if operation is not None:
+        scope = _cache_scope(scope)
+        outcome = _credential(scope).read(
+            operation, lambda: _rest_reply(endpoint, run, scope), control=control)
+        if not outcome.known:
+            raise GitHubUnavailable(f"gh read {operation} incomplete: {outcome.reason}")
+        return outcome.payload
+    cached = None
+    if enabled():
+        scope = _cache_scope(scope)
+        cached = _load(scope, endpoint)
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -173,7 +321,7 @@ def read(endpoint: str, *, run=None):
         # gh exits 1 on a 304; the status line, not the exit code, says what happened.
         STATS["304"] += 1
         try:
-            os.utime(_entry_path(endpoint))
+            os.utime(_entry_path(scope, endpoint))
         except OSError:
             pass
         return cached["body"]
@@ -185,7 +333,7 @@ def read(endpoint: str, *, run=None):
         raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
     STATS["200"] += 1
     if etag and enabled():
-        _store(endpoint, etag, parsed)
+        _store(scope, endpoint, etag, parsed)
     return parsed
 
 
@@ -261,12 +409,60 @@ def _rollup(payload, repository: str, number: int) -> dict:
     }
 
 
-def checks(repository: str, number: int, *, run=None) -> dict:
-    """One batched GraphQL request: a pull request's current check rollup."""
+def _graphql_limits(payload) -> dict:
+    """GitHub's reported GraphQL point budget, as meter headers for the budget.
+
+    The rollup query already asks for ``rateLimit``; mapping it onto the same
+    header names the REST path uses lets one budget observe both transports.
+    An unparseable or absent block leaves the budget unobserved for this reply,
+    never zero.
+    """
+    data = payload.get("data") if isinstance(payload, dict) else None
+    limit = data.get("rateLimit") if isinstance(data, dict) else None
+    if not isinstance(limit, dict):
+        return {}
+    headers: dict[str, str] = {}
+    if isinstance(limit.get("remaining"), int) and not isinstance(limit["remaining"], bool):
+        headers["x-ratelimit-remaining"] = str(limit["remaining"])
+    reset = limit.get("resetAt")
+    if isinstance(reset, str):
+        try:
+            headers["x-ratelimit-reset"] = str(
+                datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            pass
+    return headers
+
+
+def checks(repository: str, number: int, *, run=None, operation: str | None = None,
+           control: bool = False, scope: str | None = None) -> dict:
+    """One batched GraphQL request: a pull request's current check rollup.
+
+    With ``operation`` set (``pr-checks`` names this caller) the request is
+    admitted against the GraphQL budget on this host's credential, and the
+    rollup's reported ``cost``/``remaining`` feed the budget; an incomplete read
+    raises :class:`GitHubUnavailable` rather than reporting an empty rollup.
+    """
     owner, name = _repository_name(repository).split("/")
     number = _number(number)
     body = json.dumps({"query": ROLLUP_QUERY,
                        "variables": {"owner": owner, "name": name, "number": number}})
+    if operation is not None:
+        def request():
+            result = (run or _run)(
+                ["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
+            if result.returncode:
+                return budget.Reply(502, {}, None)
+            try:
+                payload = json.loads(result.stdout or "")
+            except ValueError as exc:
+                raise ValueError("gh api graphql returned invalid JSON") from exc
+            return budget.Reply(200, _graphql_limits(payload), payload)
+
+        outcome = _credential(scope).read(operation, request, control=control)
+        if not outcome.known:
+            raise GitHubUnavailable(f"gh checks {operation} incomplete: {outcome.reason}")
+        return _rollup(outcome.payload, repository, number)
     result = (run or _run)(["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
     if result.returncode:
         raise ValueError(f"gh api graphql failed (exit {result.returncode})")
@@ -291,18 +487,23 @@ def _delay(rollup: dict, interval: float, clock) -> float:
 
 
 def watch(repository: str, number: int, *, interval: float = 60.0, timeout: float = 1800.0,
-          sleep=time.sleep, clock=time.time, run=None) -> dict:
+          sleep=time.sleep, clock=time.time, run=None, operation: str | None = None,
+          control: bool = False, scope: str | None = None) -> dict:
     """Poll a pull request's checks until they finish or the timeout elapses.
 
     The first rollup is immediate. While it is pending, polls are at least
     `interval` apart (60 s, as astrid-dev's own merge-when-green uses), never a
     tight loop, and a poll that reports the rate limit exhausted waits for the
     reported reset instead. The result is the last rollup seen; a still-pending
-    one means the timeout elapsed first.
+    one means the timeout elapsed first. When ``operation`` is given each poll
+    is admitted against that operation's budget (``pr-checks`` names this
+    caller) on ``scope``'s credential, so a watched rollup spends the shared
+    GraphQL budget rather than the whole poll loop bypassing it.
     """
     interval = _positive(interval, "poll interval")
     deadline = clock() + _positive(timeout, "timeout")
-    run = run or checks
+    run = run or (lambda repo, num: checks(repo, num, operation=operation,
+                                           control=control, scope=scope))
     while True:
         rollup = run(repository, number)
         if rollup["state"] != "pending":

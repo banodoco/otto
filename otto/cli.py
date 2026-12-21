@@ -128,14 +128,19 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    from .gh import DASHBOARD_OPERATIONS
     gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
     gh_commands = gh.add_subparsers(dest="gh_command", required=True)
     gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
     gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_read.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                         help="admit this read against the named dashboard operation's shared budget")
     gh_checks = gh_commands.add_parser(
         "checks", help="one batched rollup of a pull request's checks, not one call per check")
     gh_checks.add_argument("repository", help="owner/name")
     gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                           help="admit each poll against the named dashboard operation's shared budget")
     gh_checks.add_argument("--watch", action="store_true",
                            help="poll until the checks finish or --timeout elapses")
     gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
@@ -2383,10 +2388,13 @@ def _broker_command(args) -> int:
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
-        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        print(json.dumps(gh.read(args.endpoint, operation=args.operation),
+                         ensure_ascii=False, indent=2))
         return 0
-    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
-              if args.watch else gh.checks(args.repository, args.number))
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval,
+                       timeout=args.timeout, operation=args.operation)
+              if args.watch
+              else gh.checks(args.repository, args.number, operation=args.operation))
     print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
           else gh.format_rollup(rollup))
     return gh.STATES[rollup["state"]]

@@ -16,7 +16,8 @@ Otto
 * ``otto/boards.py`` memoizes reads per invocation. The disk cache keys
   bodies by credential scope and exact endpoint, including the page.
   Independent readers still revalidate each cached body via the gh CLI.
-* ``otto/gh.py`` keys its REST cache by endpoint alone. Each call revalidates.
+* ``otto/gh.py`` keys its REST cache by ``(credential, endpoint)``. Each call
+  revalidates; two tokens on one host never share an ETag or a cached body.
   Its GraphQL rollup sends a fresh POST and bypasses that cache.
 * ``otto/effects.py`` uses direct HTTPS for authoritative writes and
   readback. These requests bypass both caches.
@@ -300,7 +301,7 @@ class PaginationTests(SharedReadsTestCase):
 
 
 class DirectGhReadTests(SharedReadsTestCase):
-    """``otto/gh.py read``: endpoint-only ETag cache, no credential scope."""
+    """``otto/gh.py read``: an ETag cache partitioned by credential."""
 
     ENDPOINT = "/repos/example/scratch/pulls/1"
 
@@ -322,14 +323,19 @@ class DirectGhReadTests(SharedReadsTestCase):
         self.assertTrue(all("If-None-Match" in " ".join(call) for call in run.calls))
         self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (READERS, 1))
 
-    def test_the_gh_cache_is_endpoint_only_not_credential_scoped(self):
+    def test_the_gh_cache_is_credential_scoped_across_tokens(self):
         run = FakeGhRun({self.ENDPOINT: {"number": 1}})
         with patch.dict(os.environ, {"GH_TOKEN": "token-a"}):
-            gh.read(self.ENDPOINT, run=run)
+            self.assertEqual(gh.read(self.ENDPOINT, run=run), {"number": 1})
         with patch.dict(os.environ, {"GH_TOKEN": "token-b"}):
-            gh.read(self.ENDPOINT, run=run)  # revalidates token-a's entry
+            self.assertEqual(gh.read(self.ENDPOINT, run=run), {"number": 1})
         self.assertEqual(len(run.calls), 2)
-        self.assertIn("If-None-Match", " ".join(run.calls[1]))
+        # token-b is a different credential: it never sends token-a's validator
+        # and never receives token-a's cached body, so its read is a cold 200.
+        self.assertNotIn("If-None-Match", " ".join(run.calls[1]))
+        self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (0, 2))
+        # Two credentials, two partitions of the same endpoint.
+        self.assertEqual(len(list(gh.cache_dir().glob("*.json"))), 2)
 
 
 class SearchTests(SharedReadsTestCase):
