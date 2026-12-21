@@ -633,6 +633,56 @@ class InvalidationOrderingTests(SharedReadTestCase):
         self.assertEqual(coordinator.fetches, 2)
 
 
+class CrossReaderInvalidationTests(SharedReadTestCase):
+    """An invalidation or sweep reaches every reader sharing the coordinator.
+
+    Two long-lived readers on one account share one coordinator (the receiver
+    model: one shared read, many sessions). When one reader sees a signed
+    invalidation, or a receiver runs its staggered sweep, the other must not
+    keep serving a page the coordinator has already dropped -- clearing only
+    the caller's own memo would leave a sibling on a stale page.
+    """
+
+    def _pair(self, transport):
+        coordinator = SharedReadCoordinator()
+        cache = self.cache / "pair"
+        first = self.reader(transport, coordinator, cache_dir=cache)
+        second = self.reader(transport, coordinator, cache_dir=cache)
+        return coordinator, first, second
+
+    def test_a_signed_invalidation_reaches_every_reader(self):
+        transport = BoardTransport([_comment(1)])
+        coordinator, first, second = self._pair(transport)
+        self.assertEqual(len(first.get_json(COMMENTS_PAGE)), 1)
+        self.assertEqual(len(second.get_json(COMMENTS_PAGE)), 1)
+        # one shared observation so far: the second reader cost no request
+        self.assertEqual(transport.endpoints(), [COMMENTS_PAGE])
+
+        transport.add(_comment(2))                 # the board changed
+        first.invalidate_endpoint(COMMENTS_PAGE)   # a signed event names it
+        # the second reader never cleared its own memo, yet must observe it
+        self.assertEqual(len(second.get_json(COMMENTS_PAGE)), 2)
+        self.assertEqual(transport.endpoints(), [COMMENTS_PAGE, COMMENTS_PAGE])
+        self.assertEqual(coordinator.fetches, 2)
+
+    def test_a_receiver_sweep_reaches_a_sibling_reader(self):
+        coordinator = SharedReadCoordinator()
+        transport = BoardTransport([_comment(1)])
+        cache = self.cache / "sweep"
+        reader = self.reader(transport, coordinator, cache_dir=cache)
+        receiver = SharedBoardReceiver(reader, account=ACCOUNT, repository=BOARD_REPO,
+                                       root_issue=BOARD_ISSUE, run="run-1")
+        receiver.bind("mgr-1", role="manager")
+        sibling = self.reader(transport, coordinator, cache_dir=cache)
+        self.assertEqual(len(sibling.get_json(COMMENTS_PAGE)), 1)
+
+        transport.add(_comment(2))   # a change whose event never arrived
+        receiver.reconcile()         # the staggered sweep
+        self.assertEqual(len(sibling.get_json(COMMENTS_PAGE)), 2)
+        self.assertEqual(coordinator.sweeps, 1)
+        self.assertEqual(coordinator.fetches, 2)
+
+
 class SignedEventTests(SharedReadTestCase):
     """A signed event invalidates exactly its read; a forgery is refused."""
 
