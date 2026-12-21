@@ -22,6 +22,7 @@ from otto.dispatch_state import task_ready_predicate
 from otto.dispatch_views import readiness_view
 from otto.ids import RecordRef, SourceLocation
 from otto.records import Record, load_records
+from otto.software_lifecycle import pack_revision
 from otto.templates import create_project, project_template_files, read_task_rows
 from otto.transitions import Decision, Gate, invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
@@ -569,7 +570,7 @@ def software_policy(invocation, session):
     fx = _fx(invocation.workspace)
     return {"required_review": fx.required_review, "open_progress": "[ ]",
             "review_reason": __REASON__, "head": fx.head, "request": fx.request,
-            "report": fx.report}
+            "report": fx.report, "source": fx.facts.get("source")}
 
 
 def software_proofs(invocation, session):
@@ -590,6 +591,7 @@ class PackagedWorkspace(Fixture):
         self.root = self.rig.root
         self.pack = self.root / "projects/alpha"
         self.tasks = self.pack / "tasks.md"
+        self.facts = {}
         self.required_review = "no-review"
         self.request = None
         self.report = None
@@ -631,18 +633,33 @@ class PackagedWorkspace(Fixture):
                 (RESOURCES.parent / "dispatch" / path.name).read_bytes())
         self.refresh()
 
-    def author_pack(self):
+    def revision(self):
+        return pack_revision(self.pack)
+
+    def author_pack(self, plan=None, inputs=None, tasks=None, attest=True):
+        """Author ``projects/alpha/{plan,inputs,tasks}.md`` and attest the read.
+
+        The packaged ``software.lifecycle`` reader composes its evidence record
+        from these documents alone, so a scenario states the pack it authored
+        rather than injecting state. ``attest`` records the revision this
+        fixture read the pack at -- the value ``#current-source`` compares
+        against the live revision. A scenario that authors without attesting
+        is refused exactly as a stale workspace would be.
+        """
         self.pack.mkdir(parents=True, exist_ok=True)
-        (self.pack / "plan.md").write_text(
+        (self.pack / "plan.md").write_text(plan if plan is not None else
             "# Alpha\n\n**Status:** active\n**Review:** no-review\n"
             f"**Reason:** {REASON}\n", encoding="utf-8")
         (self.pack / "inputs.md").write_text(
-            "# Inputs\n\n**Scope decision:** lib\n", encoding="utf-8")
-        (self.pack / "tasks.md").write_text(
+            inputs if inputs is not None else "# Inputs\n\n**Scope decision:** lib\n",
+            encoding="utf-8")
+        (self.pack / "tasks.md").write_text(tasks if tasks is not None else
             "# Tasks — Alpha\n\n"
             "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
             "| --- | --- | --- | --- | --- | --- |\n"
             "| A-1 Build | N | — | lib | test build | [ ] |\n", encoding="utf-8")
+        if attest:
+            self.facts["source"] = self.revision()
         self.refresh()
 
     def packaged_proofs(self, invocation, session):
