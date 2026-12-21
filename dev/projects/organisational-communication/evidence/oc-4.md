@@ -22,7 +22,8 @@ Resolution is **derivation-first**: exactly one derived pair resolves from the
 relations alone; a declared line is consulted only to break a tie; no pair and
 no line returns `None` (prior behaviour). Refusals keep the responsible source:
 an unknown relative term, two competing recipients (ambiguity), a line that
-escalates to the sender itself (a cycle), and a destination outside the
+escalates to the sender itself (a cycle), a reserved relative term the scope's
+tables do not map, an explicit empty `governs`, and a destination outside the
 sender's governed boards (authority widening) each raise a
 `CorrespondenceError` naming the authored location.
 
@@ -45,6 +46,8 @@ resolve through existing relations, so the schema is left alone:
 | Ambiguity fails with the responsible source named | Two derived pairs ⇒ refusal naming both authored locations |
 | A cycle fails with the responsible source named | `ask` resolving to the sender ⇒ refusal naming the source |
 | Widening authority fails with the responsible source named | A destination outside `governs` ⇒ refusal naming the source |
+| A reserved relative term the tables do not map is refused | Unmapped `parent` (recipient) and `campaign` (destination) ⇒ refusal naming the source |
+| An explicit empty `governs` is refused | `governs: ()` addresses no board, so any destination ⇒ refusal naming the source |
 
 Cases live in `tests/test_correspondence.py::LineResolutionTests`.
 

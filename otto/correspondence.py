@@ -438,15 +438,23 @@ def run_outstanding_command(args):
 # yields exactly one recipient and destination resolves from those alone; a
 # declared line is consulted only to break a genuine tie, so removing a
 # declaration restores the derived behaviour and no schema is added. Ambiguity,
-# a cycle (self-escalation) and an attempt to widen authority past the scope's
-# governed boards all refuse, naming the responsible source. Nothing here posts
-# or reads the network; the caller supplies the resolved bindings as data, as
-# ``outstanding`` does.
+# a cycle (self-escalation), an attempt to widen authority past the scope's
+# governed boards, and a reserved relative term the scope's tables do not map all
+# refuse, naming the responsible source; so does an explicit empty ``governs``.
+# Nothing here posts or reads the network; the caller supplies the resolved
+# bindings as data, as ``outstanding`` does.
 # --------------------------------------------------------------------------- #
 LINE_PURPOSES = ("report", "ask", "coordinate", "exception", "approve")
 #: Purposes that must reach someone other than the sender; a line resolving one
 #: of these back to the sender is a cycle, not a valid route.
 _ESCALATING = frozenset({"ask", "exception", "approve"})
+
+#: Relative recipient terms the ``roles`` table must map; ``self`` alone may
+#: fall back to the sender's own role.
+_RECIPIENT_TERMS = frozenset({"self", "parent"})
+#: Relative destination rules the ``boards`` table must map; ``own`` alone may
+#: fall back to the sender's own board.
+_DESTINATION_TERMS = frozenset({"own", "parent", "campaign"})
 
 
 @dataclass(frozen=True)
@@ -497,21 +505,30 @@ def _owner(source):
     return "the scope binding" if source is None else f"{source.path}:{source.line}"
 
 
-def _term(value, table, fallback):
-    """Resolve one relative term through ``table``; an unknown relative term is
-    ``None`` and a bare concrete name is itself."""
+def _term(value, table, own_term, fallback, reserved):
+    """Resolve one relative term through ``table``.
+
+    A mapped term wins; otherwise ``own_term`` (``self`` for a recipient, ``own``
+    for a destination) uses the sender's own role or board when the scope
+    supplies one. A reserved relative term left unmapped, or a relative
+    ``name:...`` term, is ``None`` so the caller refuses it instead of resolving
+    the literal; a bare concrete name is itself."""
     if value in table:
         return table[value]
-    if value == "self" and fallback is not None:
+    if value == own_term and fallback is not None:
         return fallback
-    return None if ":" in value else value
+    if ":" in value or value in reserved:
+        return None
+    return value
 
 
 def _resolve_pair(pair, scope):
     roles = scope.get("roles") or {}
     boards = scope.get("boards") or {}
-    recipient = _term(pair.recipient, roles, scope.get("role"))
-    destination = _term(pair.destination, boards, scope.get("board"))
+    recipient = _term(pair.recipient, roles, "self", scope.get("role"),
+                      _RECIPIENT_TERMS)
+    destination = _term(pair.destination, boards, "own", scope.get("board"),
+                        _DESTINATION_TERMS)
     if recipient is None:
         raise CorrespondenceError(
             f"resolve_line: unknown recipient {pair.recipient!r} at {_owner(pair.source)}")
@@ -578,8 +595,8 @@ def resolve_line(purpose, *, scope, candidates=(), declared=()):
         raise CorrespondenceError(
             f"resolve_line: {purpose!r} would escalate to the sender itself "
             f"({recipient!r}) at {_owner(source)}")
-    governs = tuple(scope.get("governs") or ())
-    if governs and destination not in governs:
+    governs = scope.get("governs")
+    if governs is not None and destination not in tuple(governs):
         raise CorrespondenceError(
             f"resolve_line: destination {destination!r} is outside the sender's "
             f"governed boards at {_owner(source)}")

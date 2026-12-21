@@ -320,6 +320,30 @@ class LineResolutionTests(unittest.TestCase):
         self.assertIn("unknown recipient", str(caught.exception))
         self.assertIn("z.md:1", str(caught.exception))
 
+    def test_explicit_empty_governs_fails_closed(self):
+        scope = {"role": "editor", "board": "piece",
+                 "boards": {"own": "piece"}, "governs": ()}
+        candidates = [Recipient("owner", "own", source=SourceLocation("w.md", 5))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope, candidates=candidates)
+        self.assertIn("outside the sender's governed boards", str(caught.exception))
+        self.assertIn("w.md:5", str(caught.exception))
+
+    def test_unmapped_reserved_terms_are_refused(self):
+        scope = {"role": "editor", "board": "piece", "governs": ("piece",)}
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope,
+                         candidates=[Recipient("parent", "piece",
+                                               source=SourceLocation("r.md", 8))])
+        self.assertIn("unknown recipient 'parent'", str(caught.exception))
+        self.assertIn("r.md:8", str(caught.exception))
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope,
+                         candidates=[Recipient("owner", "campaign",
+                                               source=SourceLocation("d.md", 9))])
+        self.assertIn("unknown destination rule 'campaign'", str(caught.exception))
+        self.assertIn("d.md:9", str(caught.exception))
+
     def test_unknown_purpose_is_refused(self):
         with self.assertRaises(CorrespondenceError):
             resolve_line("publish", scope={"role": "editor"}, declared=[self.APPROVE])
