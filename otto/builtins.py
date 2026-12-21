@@ -22,6 +22,7 @@ from .declarations import (RecordHandle, RowHandle, _MISSING, _actor,
                            _find_tables)
 from .effects import _cell_value
 from .transitions import Effect, Gate
+from .outcomes import Refused
 
 GUARD_BUILTINS = frozenset({"field-in", "field-present", "actor-allowed",
                             "path-exists"})
@@ -43,12 +44,21 @@ OVERRIDABLE_GUARD_CODES = {
 }
 
 
-class Refusal(Exception):
-    """A built-in precondition failed; carries the refusal Gate."""
+class Refusal(Refused):
+    """A built-in precondition failed; carries the refusal Gate (P1-0b).
+
+    This is the named built-in carrier on the one outcome channel: it keeps
+    its name (so the two ``declarations.py`` boundary translations — the
+    effect-path ``_GateFailure(gate)`` and the record-path
+    ``ValueError(gate.message)`` — keep working until their atomic removal at
+    ``P3-4``) while becoming a ``Refused``/``ValueError`` so an intervening
+    ``except ValueError`` cannot silently lose it. ``str()`` is the gate
+    message, unchanged.
+    """
 
     def __init__(self, gate: Gate):
-        super().__init__(gate.message)
         self.gate = gate
+        super().__init__(gate.code, gate.message)
 
 
 def _present(bound, *names):
