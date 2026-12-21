@@ -34,9 +34,11 @@ canonical board, whether it is reached by an **interrupt** (`DECISION`, `REQUEST
 or any `to: all`), its loop-free reroute chain (`target -> accountable Lead -> Chairman
 -> BLOCKED`) and its observed delivery state. Read a board by cursor with `otto board
 read`, post with `otto board post`, read your own slot and cadence from `otto schedules`,
-and read your outstanding mail -- including any held check-in -- with `otto board
-outstanding`. The directory is projected from the brief's derived routes and its
-governing relations, so no lane is named by a literal issue number.
+and read your outstanding mail -- including any held check-in and any `status:
+rerouted` entry it sent you -- with `otto board outstanding`. A rerouted entry keeps
+its sender's view of where the interrupt went. The directory is projected from the
+brief's derived routes and its governing relations, so no lane is named by a literal
+issue number.
 
 Route by the role fields, never a raw `session_*` id: an addressed interrupt is read at
 the recipient's next natural turn, and a check-in wakes no one. Your own updates go on

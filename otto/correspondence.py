@@ -334,7 +334,7 @@ def _coverage(run, matched_run, excluded_runs, unverified, missing_sources):
 
 def outstanding(observations, settings, *, role, session=None, run=None,
                 board=None, now=None, snapshot=None, sources=(),
-                missing_sources=(), board_repo=None):
+                missing_sources=(), board_repo=None, lead_of=None):
     """Outstanding correspondence for one assignment, grouped and deduplicated.
 
     ``observations`` is one normalised set (``load_fixture`` offline or
@@ -356,6 +356,11 @@ def outstanding(observations, settings, *, role, session=None, run=None,
     guarded = guarded_resolutions(snapshot)
     seen, excluded_runs = set(), set()
     rows, discrepancies, unverified = [], [], 0
+    rerouted = rerouted_entries(observations, role=role, run=run,
+                                repo=board_repo, lead_of=lead_of, now=now)
+    # A rerouted entry is reported once, under its reroute status: drop it from
+    # the ordinary ask join so the sender sees the reroute, not a stale wait.
+    seen.update((row["run"], row["message_id"]) for row in rerouted)
     report_rows, report_excluded, report_unverified = _report_rows(
         observations, settings, role, run, seen)
     rows.extend(report_rows)
@@ -426,10 +431,11 @@ def outstanding(observations, settings, *, role, session=None, run=None,
         "rows": [row.to_dict() for row in rows],
         "discrepancies": discrepancies,
         "held_checkins": held,
+        "rerouted": rerouted,
         "sources": sorted(sources),
     }
     report["all_clear"] = (coverage == "complete" and not rows
-                           and not discrepancies)
+                           and not discrepancies and not rerouted)
     return report
 
 
@@ -457,6 +463,11 @@ def render_outstanding(report):
     for item in report.get("held_checkins", ()):
         lines.append(f"held check-in {item['message_id']} ({item['kind']}): "
                      f"{item['reason_open']} · {item['root_ref']}")
+    for item in report.get("rerouted", ()):
+        lines.append(f"rerouted {item['subject']} {item['message_id']} "
+                     f"({item['kind']}) status: {item['status']} -> "
+                     + " -> ".join(item["reroute"])
+                     + f": {item['reason_open']} · {item['root_ref']}")
     if report["all_clear"]:
         lines.append("all clear: no outstanding mail on complete coverage")
     return "\n".join(lines) + "\n"
@@ -752,6 +763,8 @@ DELIVERY_STATES = ("LIVE_INTERRUPT", "SCHEDULED_CHECKIN", "STOPPED_WAKEABLE",
 UNKNOWN_DELIVERY = "UNKNOWN"
 #: The terminal hop of a reroute chain when no live holder remains.
 BLOCKED = "BLOCKED"
+#: A delivery record's status once a timed-out recipient's interrupt rerouted.
+REROUTED = "rerouted"
 
 
 def message_semantics(message_type, *, to_role=None):
@@ -918,6 +931,64 @@ def held_checkins(observations, *, role, run=None, repo=None, now=None, seen=())
             "subject": f"{message.from_role} -> {message.to_role}",
             "opened_at": item.observed_at.isoformat() if item.observed_at else None,
             "reason_open": "held check-in; read on wake before acting",
+            "next_actor": "-", "root_ref": item.evidence,
+            "evidence": [item.evidence], "guarded": None,
+            "coverage": "unknown" if item.observed_at is None else "complete",
+            "verified": _verified(item), "exception": False})
+    rows.sort(key=lambda row: (row["opened_at"] or "", row["message_id"]))
+    return rows
+
+
+def _observation_status(item):
+    """An observation's observed delivery status, or ``None`` (never guessed).
+
+    The status is read from a ``status`` attribute -- an ``ObservedMessage`` a
+    later controller decorates -- or a ``status`` mapping key; a missing or
+    non-string status is ``None``, so nothing is inferred."""
+    status = getattr(item, "status", None)
+    if status is None and isinstance(item, Mapping):
+        status = item.get("status")
+    return status if isinstance(status, str) and status else None
+
+
+def rerouted_entries(observations, *, role, lead_of=None, run=None, repo=None,
+                     chairman="chairman", now=None):
+    """Entries ``role`` sent whose observed delivery status is ``rerouted``.
+
+    A timed-out recipient's interrupt is rerouted once along ``target ->
+    accountable Lead -> Chairman -> BLOCKED`` (``reroute_chain``); the entry
+    nonetheless stays in the *sender's* ``otto board outstanding``, carrying
+    ``status: rerouted`` and the chain it took, so a reroute never silently
+    drops the sender's mail. The status is *observed*, never guessed, and rows
+    dedupe on ``(repo, issue, comment_id)`` exactly as ``held_checkins`` does."""
+    now = _utc(now) or datetime.now(timezone.utc)
+    latest = {}
+    for item in observations:
+        message = item.message
+        if (message is None or _observation_status(item) != REROUTED
+                or message.from_role != role):
+            continue
+        if run is not None and message.run != run:
+            continue
+        if not getattr(item, "eligible", True):
+            continue
+        if item.observed_at is not None and item.observed_at > now:
+            continue
+        latest[(repo, item.segment_issue, item.comment_id)] = item
+    rows = []
+    for item in latest.values():
+        message = item.message
+        rows.append({
+            "group": "rerouted", "status": REROUTED, "direction": "rerouted",
+            "message_id": message.message_id, "run": message.run,
+            "kind": message.message_type,
+            "subject": f"{message.from_role} -> {message.to_role}",
+            "opened_at": item.observed_at.isoformat() if item.observed_at else None,
+            "reason_open": ("sent entry was rerouted: the addressed recipient is "
+                            "paused, so its interrupt rerouted along the "
+                            "accountable chain"),
+            "reroute": list(reroute_chain(message.to_role, lead_of=lead_of,
+                                          chairman=chairman)),
             "next_actor": "-", "root_ref": item.evidence,
             "evidence": [item.evidence], "guarded": None,
             "coverage": "unknown" if item.observed_at is None else "complete",

@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -22,9 +23,10 @@ from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
                          FetchResult)
 from otto.cli import main
 from otto.correspondence import (
-    CorrespondenceError, Line, Recipient, guarded_resolutions, held_checkins,
-    message_semantics, outstanding, render_directory, render_outstanding,
-    reroute_chain, resolve_line, role_directory)
+    REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions,
+    held_checkins, message_semantics, outstanding, render_directory,
+    render_outstanding, reroute_chain, rerouted_entries, resolve_line,
+    role_directory)
 from otto.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
@@ -43,6 +45,19 @@ def obs(message, comment_id, when, *, segment=90, author=None,
         message=message, comment_id=comment_id, segment_issue=segment,
         observed_at=when, author=author, classification=classification,
         body=message.body if message else "")
+
+
+@dataclass(frozen=True)
+class _ReroutedObservation(ObservedMessage):
+    """An ``ObservedMessage`` carrying the observed delivery ``status``."""
+
+    status: str | None = None
+
+
+def rerouted_obs(message, comment_id, when, *, status=REROUTED, segment=90):
+    return _ReroutedObservation(
+        message=message, comment_id=comment_id, segment_issue=segment,
+        observed_at=when, body=message.body if message else "", status=status)
 
 
 def when(hour, day=17):
@@ -843,6 +858,50 @@ class PhaseBDirectoryTests(unittest.TestCase):
         self.assertEqual([row["message_id"] for row in report["held_checkins"]],
                          ["delivery-3"])
         self.assertIn("held check-in delivery-3", render_outstanding(report))
+
+
+class RerouteStatusTests(unittest.TestCase):
+    """Invariant 2: a rerouted entry stays in the sender's outstanding view.
+
+    A timed-out recipient's interrupt reroutes once along ``target ->
+    accountable Lead -> Chairman -> BLOCKED``; the sender must still see the
+    entry, carrying ``status: rerouted`` and the chain it took, so a reroute
+    never silently drops the sender's mail.
+    """
+
+    def test_a_rerouted_entry_appears_in_the_sender_outstanding(self):
+        entry = rerouted_obs(
+            msg("delivery-11", frm="manager", to="lead", kind="REQUEST"),
+            111, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW,
+                             lead_of={"lead": "otto-lead"})
+        self.assertFalse(report["all_clear"])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-11"])
+        self.assertEqual(report["rerouted"][0]["status"], "rerouted")
+        self.assertEqual(report["rerouted"][0]["reroute"],
+                         ["lead", "otto-lead", "chairman", "BLOCKED"])
+        text = render_outstanding(report)
+        self.assertIn("status: rerouted", text)
+        self.assertIn("delivery-11", text)
+
+    def test_a_rerouted_entry_is_reported_once_not_as_a_stale_wait(self):
+        entry = rerouted_obs(
+            msg("delivery-12", frm="manager", to="lead", kind="REQUEST"),
+            112, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(rows_by_group(report, "waiting"), [])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-12"])
+
+    def test_a_settled_entry_is_never_reported_as_rerouted(self):
+        settled = obs(msg("delivery-13", frm="manager", to="lead"), 113, when(1))
+        report = outstanding([settled], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(report["rerouted"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
