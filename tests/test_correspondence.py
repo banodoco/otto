@@ -17,8 +17,10 @@ from pathlib import Path
 from otto.boards import ACTIONABLE, BoardMessage
 from otto.cli import main
 from otto.correspondence import (
-    CorrespondenceError, guarded_resolutions, outstanding, render_outstanding)
+    CorrespondenceError, Line, Recipient, guarded_resolutions, outstanding,
+    render_outstanding, resolve_line)
 from otto.health import ObservedMessage, health_settings
+from otto.ids import SourceLocation
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
 
@@ -215,6 +217,136 @@ class CommandTests(unittest.TestCase):
                          "2026-12-19T12:00:00Z", "--json"])
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out.getvalue())["all_clear"])
+
+
+class LineResolutionTests(unittest.TestCase):
+    """OC-4: resolve a purpose to a relative recipient and destination.
+
+    Derivation is preferred; a declared line breaks a genuine tie only. The
+    focused proof is that two campaigns with the same approver role resolve
+    independently, removing the line restores prior behaviour, and ambiguity,
+    cycles and authority widening each fail with the responsible source named.
+    """
+
+    # One declaration, resolved against two different campaign scopes.
+    APPROVE = Line(purpose="approve", recipient="approver", destination="campaign",
+                   forms=("REQUEST",),
+                   source=SourceLocation("templates/campaign/README.md", 12))
+
+    def _campaign(self, board):
+        return {"role": "editor", "board": board,
+                "boards": {"campaign": board}, "governs": (board,)}
+
+    def test_two_campaigns_with_same_approver_role_resolve_independently(self):
+        a = resolve_line("approve", scope=self._campaign("campaign-a"),
+                         declared=[self.APPROVE])
+        b = resolve_line("approve", scope=self._campaign("campaign-b"),
+                         declared=[self.APPROVE])
+        self.assertEqual(a.recipient, b.recipient)
+        self.assertEqual(a.recipient, "approver")
+        self.assertEqual(a.destination, "campaign-a")
+        self.assertEqual(b.destination, "campaign-b")
+        self.assertEqual(a.via, "declared")
+
+    def test_removing_the_line_restores_prior_behaviour(self):
+        scope = {"role": "lead", "board": "preview",
+                 "boards": {"own": "preview"}, "governs": ("preview",)}
+        self.assertIsNone(resolve_line("report", scope=scope))
+        self.assertIsNone(resolve_line("report", scope=scope, declared=[]))
+
+    def test_unambiguous_derivation_needs_no_declared_line(self):
+        scope = {"role": "manager", "board": "preview",
+                 "roles": {"parent": "lead"}, "boards": {"own": "preview"},
+                 "governs": ("preview",)}
+        derived = [Recipient(recipient="parent", destination="own",
+                             source=SourceLocation("roster.md", 4))]
+        resolved = resolve_line("report", scope=scope, candidates=derived)
+        self.assertEqual((resolved.recipient, resolved.destination, resolved.via),
+                         ("lead", "preview", "derived"))
+        # A declared line is ignored while the derivation stays unambiguous.
+        other = Line(purpose="report", recipient="owner", destination="own",
+                     source=SourceLocation("template.md", 3))
+        self.assertEqual(resolve_line("report", scope=scope, candidates=derived,
+                                      declared=[other]).to_dict(),
+                         resolved.to_dict())
+
+    def _rights_scope(self):
+        return {"role": "editor", "board": "piece",
+                "roles": {"peer:rights": "rights-lead"},
+                "boards": {"shared": "rights"}, "governs": ("piece", "rights")}
+
+    def test_ambiguous_derivation_names_its_sources(self):
+        candidates = [Recipient("peer:rights", "shared", source=SourceLocation("a.md", 3)),
+                      Recipient("owner", "shared", source=SourceLocation("b.md", 7))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("exception", scope=self._rights_scope(), candidates=candidates)
+        self.assertIn("a.md:3", str(caught.exception))
+        self.assertIn("b.md:7", str(caught.exception))
+
+    def test_a_declared_line_breaks_a_genuine_tie(self):
+        candidates = [Recipient("peer:rights", "shared", source=SourceLocation("a.md", 3)),
+                      Recipient("owner", "shared", source=SourceLocation("b.md", 7))]
+        pick = Line(purpose="exception", recipient="owner", destination="shared",
+                    source=SourceLocation("template.md", 20))
+        resolved = resolve_line("exception", scope=self._rights_scope(),
+                                candidates=candidates, declared=[pick])
+        self.assertEqual((resolved.recipient, resolved.via), ("owner", "declared"))
+
+    def test_self_escalation_cycle_is_refused(self):
+        scope = {"role": "editor", "board": "piece",
+                 "boards": {"own": "piece"}, "governs": ("piece",)}
+        candidates = [Recipient("self", "own", source=SourceLocation("x.md", 2))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("ask", scope=scope, candidates=candidates)
+        self.assertIn("escalate to the sender", str(caught.exception))
+        self.assertIn("x.md:2", str(caught.exception))
+
+    def test_widening_authority_is_refused(self):
+        scope = {"role": "editor", "board": "piece", "governs": ("piece",)}
+        candidates = [Recipient("owner", "owner-board",
+                                source=SourceLocation("y.md", 9))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("ask", scope=scope, candidates=candidates)
+        self.assertIn("outside the sender's governed boards", str(caught.exception))
+        self.assertIn("y.md:9", str(caught.exception))
+
+    def test_unknown_relative_term_names_its_source(self):
+        scope = {"role": "editor", "board": "piece",
+                 "boards": {"shared": "rights"}, "governs": ("rights",)}
+        candidates = [Recipient("peer:unknown", "shared",
+                                source=SourceLocation("z.md", 1))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("coordinate", scope=scope, candidates=candidates)
+        self.assertIn("unknown recipient", str(caught.exception))
+        self.assertIn("z.md:1", str(caught.exception))
+
+    def test_explicit_empty_governs_fails_closed(self):
+        scope = {"role": "editor", "board": "piece",
+                 "boards": {"own": "piece"}, "governs": ()}
+        candidates = [Recipient("owner", "own", source=SourceLocation("w.md", 5))]
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope, candidates=candidates)
+        self.assertIn("outside the sender's governed boards", str(caught.exception))
+        self.assertIn("w.md:5", str(caught.exception))
+
+    def test_unmapped_reserved_terms_are_refused(self):
+        scope = {"role": "editor", "board": "piece", "governs": ("piece",)}
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope,
+                         candidates=[Recipient("parent", "piece",
+                                               source=SourceLocation("r.md", 8))])
+        self.assertIn("unknown recipient 'parent'", str(caught.exception))
+        self.assertIn("r.md:8", str(caught.exception))
+        with self.assertRaises(CorrespondenceError) as caught:
+            resolve_line("report", scope=scope,
+                         candidates=[Recipient("owner", "campaign",
+                                               source=SourceLocation("d.md", 9))])
+        self.assertIn("unknown destination rule 'campaign'", str(caught.exception))
+        self.assertIn("d.md:9", str(caught.exception))
+
+    def test_unknown_purpose_is_refused(self):
+        with self.assertRaises(CorrespondenceError):
+            resolve_line("publish", scope={"role": "editor"}, declared=[self.APPROVE])
 
 
 if __name__ == "__main__":
