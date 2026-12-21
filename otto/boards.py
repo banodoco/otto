@@ -541,14 +541,16 @@ def board_credential_scope() -> str:
 
 
 class ConditionalBoardReader:
-    """Scoped conditional-GET reader: per-invocation memo plus a scoped cache.
+    """Scoped conditional-GET reader: a per-invocation memo plus a scoped cache.
 
     Each exact endpoint/page is cached under `(scope, endpoint)`. A 304 is
     usable only with a valid matching cached body. Within one command each
     endpoint is requested once. Failure is visible, never an empty board.
     An optional `coordinator` (see otto/shared_reads.py) coalesces equal reads
-    across readers and orders them against invalidations; without one, each
-    reader keeps only its own memo and cache.
+    across readers and orders them against invalidations. When one is present
+    it *is* the shared memo: the reader keeps no separate copy, so a signed
+    invalidation or a sweep from any reader sharing it is observed by every
+    one of them. Without one, each reader keeps only its own memo and cache.
     """
 
     def __init__(self, transport: Transport, *, scope: str,
@@ -630,7 +632,9 @@ class ConditionalBoardReader:
         A long-lived reader serving repeated polls (see otto/shared_reads.py)
         must not let one poll's memoized page hide a later change. The scoped
         ETag cache still revalidates conditionally, so the fresh observation
-        costs one conditional GET per page rather than a body download.
+        costs one conditional GET per page rather than a body download. With a
+        coordinator there is no reader-local memo to end; freshness is driven
+        entirely by that reader's invalidation and sweep (see ``get_json``).
         """
         self._memo.clear()
 
@@ -639,15 +643,18 @@ class ConditionalBoardReader:
 
         A coordinator, when configured, performs one upstream fetch for all
         simultaneous equal requests and rejects a response superseded by an
-        invalidation.
+        invalidation. It is also the *only* memo the reader keeps: routing
+        every read through it (rather than a reader-local copy) is what lets a
+        signed invalidation or a sweep from one reader reach every sibling
+        reader that shares the coordinator, instead of each serving a page
+        another reader had already superseded.
         """
+        if self._coordinator is not None:
+            return self._coordinator.read(
+                self.scope, endpoint, lambda _generation: self._fetch(endpoint))
         if endpoint in self._memo:
             return self._memo[endpoint]
-        if self._coordinator is None:
-            payload = self._fetch(endpoint)
-        else:
-            payload = self._coordinator.read(
-                self.scope, endpoint, lambda _generation: self._fetch(endpoint))
+        payload = self._fetch(endpoint)
         self._memo[endpoint] = payload
         return payload
 
