@@ -95,9 +95,10 @@ REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
 #: The complete ``otto-schedule`` key set — the required fields plus the optional ones
-#: (``state``, ``check_in``, ``schedule`` for the slot; ``board``, ``trusted``, ``wake``
-#: for the route). Any other key is a schema error, never a forward-compatible extra.
-OPTIONAL_FIELDS = ("state", "check_in", "schedule", "board", "trusted", "wake")
+#: (``state``, ``check_in``, ``schedule`` for the slot; ``host`` for the static
+#: same-host refusal; ``board``, ``trusted``, ``wake`` for the route). Any other key
+#: is a schema error, never a forward-compatible extra.
+OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted", "wake")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -224,7 +225,10 @@ def _row(source: str, data: dict, default_check_in: str) -> dict:
     if (not isinstance(check_in, str) or not check_in or check_in != check_in.strip()
             or len(check_in.splitlines()) != 1):
         raise ValueError("check_in must be one exact nonempty declared line")
-    return {
+    host = data.get("host")
+    if host is not None and (not isinstance(host, str) or not host or host != host.strip()):
+        raise ValueError("host must be one exact nonempty declared label")
+    row = {
         "source": source,
         **{name: _text(data, name) for name in
            ("role", "run", "binding_id", "session", "scope", "resource_policy")},
@@ -234,6 +238,9 @@ def _row(source: str, data: dict, default_check_in: str) -> dict:
         "due_minutes": _minutes(data.get("due_minutes")),
         "check_in": check_in,
     }
+    if host is not None:
+        row["host"] = host
+    return row
 
 
 def _declaration(text: str) -> dict | None:
@@ -293,7 +300,54 @@ def derive_slots(briefs: Iterable[tuple[str, str]], *, default_check_in: str) ->
         rows.append(row)
     rows.sort(key=lambda row: (row["run"], row["role"], row["binding_id"],
                                row["generation"], row["session"]))
+    try:
+        refuse_overlapping_slots(rows)
+    except ValueError:
+        # Two roles on one host sharing a minute cannot both be admitted.
+        return empty_table()
     return {"version": 1, "slots": rows}
+
+
+def overlap_conflicts(rows: Iterable[dict]) -> list[dict]:
+    """Named same-host overlapping slot pairs (WR-4 static refusal).
+
+    Two declared slots overlap when they name the same host and share at least
+    one due minute: one host cannot serve two roles in the same minute. A row
+    that declares no ``host`` is host-independent and never conflicts.
+    """
+    by_host: dict[str, list[dict]] = {}
+    for row in rows:
+        host = row.get("host")
+        if isinstance(host, str) and host:
+            by_host.setdefault(host, []).append(row)
+    conflicts: list[dict] = []
+    for host, group in sorted(by_host.items()):
+        ordered = sorted(group, key=lambda r: (str(r.get("role")), str(r.get("run"))))
+        for index, first in enumerate(ordered):
+            for second in ordered[index + 1:]:
+                shared = sorted(set(first["due_minutes"]) & set(second["due_minutes"]))
+                if shared:
+                    conflicts.append({
+                        "host": host,
+                        "first": {"role": first.get("role"), "run": first.get("run"),
+                                  "source": first.get("source")},
+                        "second": {"role": second.get("role"), "run": second.get("run"),
+                                   "source": second.get("source")},
+                        "minutes": shared,
+                    })
+    return conflicts
+
+
+def refuse_overlapping_slots(rows: Iterable[dict]) -> None:
+    """Raise, naming both slots, when two same-host slots share a minute."""
+    conflicts = overlap_conflicts(rows)
+    if conflicts:
+        first = conflicts[0]
+        raise ValueError(
+            f"overlapping same-host schedule on {first['host']!r}: "
+            f"{first['first']['role']!r} ({first['first']['source']}) and "
+            f"{first['second']['role']!r} ({first['second']['source']}) "
+            f"share minute(s) {first['minutes']}")
 
 
 def _mailbox(data: dict) -> str:
