@@ -246,7 +246,7 @@
         "source": "GitHub search is:pr is:merged merged:>=<window-start> across the release repositories",
         "direction": "up",
         "baseline_value": 1,
-        "observed_value": null,
+        "observed_value": 2,
         "could_move_if_idle": "Merges can still land from contributors outside the Lead's rulings, so a flat metric with a risen grade is recorded no-effect rather than improved."
       },
       "baseline": 1,
@@ -254,17 +254,39 @@
       "verification": {
         "due_after": "+3h or 20 role actions, whichever is later",
         "scheduler": "otto schedule",
-        "status": "pending",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
         "metric_deltas": [
           {
             "intervention_id": "RUN-001-1",
             "metric": "merged_pull_requests",
             "baseline": 1,
-            "observed": null,
-            "delta": null
+            "observed": 2,
+            "delta": 1
           }
         ],
-        "outcome": null
+        "readings": [
+          {
+            "name": "dead_session_refs",
+            "source": "to_session: dead session_011* references across the 11 Astrid boards",
+            "baseline": "5 of 9 lanes",
+            "observed": "0 of 9 lanes"
+          },
+          {
+            "name": "lead_diy_product_prs",
+            "source": "Lead-authored product and dispatch pull requests",
+            "baseline": 4,
+            "observed": 0
+          },
+          {
+            "name": "lead_status_max_lines",
+            "source": "Lead STATUS lines on boards #174 and #4341 after the fifteen-line delta-only cap",
+            "baseline": null,
+            "observed": 15
+          }
+        ],
+        "outcome": "improved",
+        "note": "The contract pull requests otto#667 (2026-12-20T23:49Z) and astrid-dev#5339 (2026-12-21T00:33Z) both merged inside the window, and both Leads adopted the fifteen-line delta-only STATUS live: otto-lead at #174/7897257723 and release-18-lead at #4341/7899106451."
       }
     },
     {
@@ -276,7 +298,7 @@
         "source": "otto board read over the Lead board, counting CLAIM comments with no subsequent push from that role",
         "direction": "down",
         "baseline_value": 16,
-        "observed_value": null,
+        "observed_value": 1,
         "could_move_if_idle": "A CLAIM count can fall by roles simply stopping to claim, which is why the gate also reads merged pull requests for the same window."
       },
       "baseline": 16,
@@ -284,17 +306,27 @@
       "verification": {
         "due_after": "+3h or 20 role actions, whichever is later",
         "scheduler": "otto schedule",
-        "status": "pending",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
         "metric_deltas": [
           {
             "intervention_id": "RUN-001-2",
             "metric": "bare_claim_count",
             "baseline": 16,
-            "observed": null,
-            "delta": null
+            "observed": 1,
+            "delta": -15
           }
         ],
-        "outcome": null
+        "readings": [
+          {
+            "name": "heredoc_mangled_posts",
+            "source": "Board posts mangled by unquoted heredocs across all 11 Astrid boards",
+            "baseline": 4,
+            "observed": 0
+          }
+        ],
+        "outcome": "improved",
+        "note": "The single remaining bare CLAIM is #5140/7896751320 at 23:32Z, posted before the v18 guardrails converged; the count is zero from 23:33Z onward. The per-lane --target and --body-file guardrails shipped in personal-relay v18 (SSM revision 89d0b998)."
       }
     },
     {
@@ -306,7 +338,7 @@
         "source": "Per-lane open duration of a blocked lane with no named next actor, from otto board read comment timestamps",
         "direction": "down",
         "baseline_value": 41.5,
-        "observed_value": null,
+        "observed_value": 0,
         "could_move_if_idle": "Stall hours can fall because a lane closed rather than unblocked, so the gate reads merged pull requests for the same lanes."
       },
       "baseline": 41.5,
@@ -314,49 +346,66 @@
       "verification": {
         "due_after": "+3h or 20 role actions, whichever is later",
         "scheduler": "otto schedule",
-        "status": "pending",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
         "metric_deltas": [
           {
             "intervention_id": "RUN-001-3",
             "metric": "stall_hours",
             "baseline": 41.5,
-            "observed": null,
-            "delta": null
+            "observed": 0,
+            "delta": -41.5
           }
         ],
-        "outcome": null
+        "readings": [
+          {
+            "name": "steerable_motion_merged_prs",
+            "source": "Merged pull requests onto astrid-agent release/18/plan-141 after the Direct Single-Writer cutover",
+            "baseline": 0,
+            "observed": 1
+          },
+          {
+            "name": "timeline_integration_merged_prs",
+            "source": "Merged pull requests onto astrid-dev closing RS1.1-RS1.11",
+            "baseline": 0,
+            "observed": 1
+          }
+        ],
+        "outcome": "improved",
+        "note": "steerable-motion turned round in ninety minutes after the Direct Single-Writer cutover (#4869/7897657155): astrid-agent#874 (141/EX-3) merged onto release/18/plan-141 at 9838dcdf, Steerable-Motion#103 (141/EX-8) opened CLEAN, and astrid-dev#5352/#5353 cleared its stale waits. timeline-integration broke its run of nine 'No product write' loops and landed astrid-dev#5351 (+436/-12, NF-1..NF-3 contract repairs closing RS1.1-RS1.11, merged 2026-12-21T02:06Z), with the Release 19 Lead direct-execution ruling at #5350 and #4076/7898875073. Both lanes were re-read for a restart and neither needed one."
       }
     }
   ],
   "verification": {
     "due_after": "+3h or 20 role actions, whichever is later",
     "scheduler": "otto schedule",
-    "status": "pending",
+    "verified_at": "2026-12-21T02:10:00Z",
+    "status": "verified",
     "metric_deltas": [
       {
         "intervention_id": "RUN-001-1",
         "metric": "merged_pull_requests",
         "baseline": 1,
-        "observed": null,
-        "delta": null
+        "observed": 2,
+        "delta": 1
       },
       {
         "intervention_id": "RUN-001-2",
         "metric": "bare_claim_count",
         "baseline": 16,
-        "observed": null,
-        "delta": null
+        "observed": 1,
+        "delta": -15
       },
       {
         "intervention_id": "RUN-001-3",
         "metric": "stall_hours",
         "baseline": 41.5,
-        "observed": null,
-        "delta": null
+        "observed": 0,
+        "delta": -41.5
       }
     ],
-    "outcome": null,
-    "restart_or_escalate": "Pending: on no-effect re-run root cause and intervene once with a different action type, then escalate on a second no-effect; on regressed restart or revert and escalate; on inconclusive extend the window exactly once; on verify-missed restart on a durable scheduler and escalate a missing scheduler to the Chairman."
+    "outcome": "improved",
+    "restart_or_escalate": "improved on all three interventions, so each closes and its metric stays a standing reading for the next run: no no-effect, regressed, inconclusive or verify-missed branch was taken. Both lanes read by intervention RUN-001-3 were re-read for a restart and neither needed one. Run #2 opens on the next 24-hour tick with steerable-motion and timeline-integration carried as standing readings."
   },
   "deferred": [
     {
@@ -373,6 +422,15 @@
       ],
       "status": "recorded",
       "note": "This is a current harness environment fact to re-check, never permanent doctrine: it is a property of which routes the organisation can pay for today. It becomes a reviewed edit to the pack only after the same pattern is confirmed across two or more runs."
+    },
+    {
+      "lesson": "inform-on-board was not sufficient on its own for steerable-motion: the lane's dispatch path (scripts/task_dispatch.py) carried five cascading faults, so the board inform only moved the lane once it was paired with Astrid's structural execution-mode switch (Direct Single-Writer). A lane graded on what looks like role passivity can be a harness fault wearing a behaviour costume.",
+      "evidence": "Intervention RUN-001-3 of run 2026-12-20-run-001 was verified improved after the Direct Single-Writer cutover on steerable-motion (#4869/7897657155) and timeline-integration (#4076): astrid-agent#874 merged onto release/18/plan-141 at 9838dcdf, Steerable-Motion#103 opened CLEAN, astrid-dev#5352/#5353 cleared the stale waits and astrid-dev#5351 closed RS1.1-RS1.11, with no session restart needed.",
+      "runs": [
+        "2026-12-20-run-001"
+      ],
+      "status": "recorded",
+      "note": "Recorded as a current harness environment fact to re-check, never permanent doctrine: it becomes a reviewed edit to this pack only once two or more runs show the same pairing of an inform with a structural execution-mode change."
     }
   ]
 }
