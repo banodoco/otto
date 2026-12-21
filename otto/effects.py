@@ -416,7 +416,11 @@ def _api(method, endpoint, payload=None, *, credentials):
     """
     if method not in ("GET", "POST", "PATCH") or not endpoint.startswith("/") or endpoint.startswith("//"):
         raise ValueError("invalid GitHub board request")
-    token = dict(credentials.values)["token"]
+    # The REST path owns exactly one secret component; a credential object
+    # without it belongs to another transport and is refused, never crashed on.
+    token = dict(credentials.values).get("token")
+    if not token:
+        raise SendError("credentials")
     connection = None
     try:
         connection = http.client.HTTPSConnection("api.github.com", timeout=60)
@@ -1246,8 +1250,10 @@ class _BoardRouter:
         # Historic marker-only evidence on an earlier segment cannot be
         # bypassed by selecting a new tail. A list miss is not reconciliation.
         for number, _ in segments:
-            transport = _BoardTransport(self.repo, _repository(self.repo) + f"/{number}/comments",
-                                        {"body": self.body}, self.marker, issues=False)
+            # The deployment's selected transport scans for the marker; a gh
+            # broker host holds no raw token for the REST path to read.
+            transport = _board_transport(self.repo, _repository(self.repo) + f"/{number}/comments",
+                                          {"body": self.body}, self.marker, issues=False)
             if transport.candidates(credentials):
                 raise ValueError("existing board marker lacks a matching authoritative attempt; reconcile custody")
 
