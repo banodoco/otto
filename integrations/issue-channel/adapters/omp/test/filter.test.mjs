@@ -43,6 +43,48 @@ test('mode and filters combine with AND', () => {
   assert.ok(!matchesCriteria(label, { mode: 'label', label: 'ready', by: 'carol' }));
 });
 
+const BOT = 'astrid-worker-c954b8f9[bot]';
+
+function botComment(id, body) {
+  return normalizeComment({ id, body, user: { login: BOT, type: 'Bot' }, created_at: '2026-12-21T00:00:00Z' }, ISSUE);
+}
+
+test('an envelope `to` filter admits only comments that address the reader', () => {
+  const criteria = { mode: 'comments', to: 'chairman' };
+  const trust = { trusted: [BOT], self: 'peteromallet' };
+  const admits = (id, body) => admit(botComment(id, body), criteria, trust);
+
+  // Canonical newline-separated header, a pipe-separated one-line header, a
+  // recipient list and case-insensitive matching all address the reader.
+  assert.ok(admits(1, 'run: r\nmessage_id: m\nfrom: lead\nto: chairman\ntype: REQUEST\n\nplease confirm'));
+  assert.ok(admits(2, 'run: r | message_id: m | from: lead | to: chairman | type: REQUEST'));
+  assert.ok(admits(3, 'to: owner; chairman\n\nlisted'));
+  assert.ok(admits(4, 'to: owner, Chairman\n\nlisted and cased'));
+  assert.ok(admits(5, 'to:   chairman  \n\npadded'));
+
+  // Addressed elsewhere, broadcast, a longer name or no envelope at all.
+  assert.ok(!admits(6, 'to: otto-lead\n\nnot for me'));
+  assert.ok(!admits(7, 'to: all\n\nbroadcast'));
+  assert.ok(!admits(8, 'to: chairman-2\n\nnot the same recipient'));
+  assert.ok(!admits(9, 'to: cochairman\n\nnot the same recipient'));
+  assert.ok(!admits(10, 'CLAIM lead@astrid-dev plan 145'));
+  assert.ok(!admits(11, 'plain prose with no envelope'));
+  // A `to:` after the blank line is body prose, not a header.
+  assert.ok(!admits(12, 'run: r\ntype: STATUS\n\nnote: to: chairman'));
+  // Header keys are case-sensitive, as Otto's parser requires.
+  assert.ok(!admits(13, 'To: chairman\n\ncapitalised key'));
+});
+
+test('a `to` filter still combines with trust, self and the other filters', () => {
+  const body = 'to: chairman\n\nping @chairman';
+  const criteria = { mode: 'comments', to: 'chairman', mentions: '@chairman' };
+  assert.ok(admit(botComment(1, body), criteria, { trusted: [BOT], self: 'peteromallet' }));
+  assert.ok(!admit(botComment(2, body), criteria, { trusted: ['someone-else'], self: 'peteromallet' }));
+  assert.ok(!admit(botComment(3, body), criteria, { trusted: [BOT], self: BOT }));
+  const from = { mode: 'comments', to: 'chairman', from: 'lead' };
+  assert.ok(!admit(botComment(4, body), from, { trusted: [BOT], self: 'peteromallet' }));
+});
+
 test('trust excludes self and untrusted actors', () => {
   const c = normalizeComment({ id: 1, body: '', user: { login: 'Alice' } }, ISSUE);
   assert.ok(isTrustedActor(c, { trusted: ['alice'], self: 'me' }));

@@ -71,6 +71,38 @@ test('bindingFromConfig carries modes, filters and pollSeconds', () => {
   assert.deepEqual(binding, { issue: 'o/r#42', name: 'manager', mode: 'comments', transport: 'local', pollSeconds: 30, from: 'alice', mentions: '@bob' });
 });
 
+test('accepts a comments-mode `to` recipient and carries it into the binding', () => {
+  const config = normalizeConfig({ ...base, to: 'chairman' });
+  assert.equal(config.to, 'chairman');
+  assert.equal(bindingFromConfig(config).to, 'chairman');
+  assert.equal(normalizeConfig({ ...base }).to, undefined, 'to is optional');
+
+  // The value is a board recipient name (NAME), never a login or a pattern.
+  assert.throws(() => normalizeConfig({ ...base, to: 'chairman 2' }), /to must be/);
+  assert.throws(() => normalizeConfig({ ...base, to: 'to:chairman' }), /to must be/);
+  assert.throws(() => normalizeConfig({ ...base, to: 42 }), /to must be a string/);
+
+  // Comments-only, like from/mentions.
+  assert.throws(() => normalizeConfig({ ...base, mode: 'label', label: 'ready', to: 'chairman' }), /comments mode/);
+  assert.throws(() => normalizeConfig({ ...base, mode: 'all', to: 'chairman' }), /comments mode|all mode/);
+  assert.throws(() => normalizeConfig({ version: 1, transport: 'hub', issue: 'o/r#1', name: 'm', mode: 'bot', trusted: ['a'], to: 'chairman' }), /hub transport/);
+});
+
+test('a launcher config with `to` and pollSeconds loads through loadConfigFile', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-issue-to-'));
+  const file = path.join(dir, 'to-config.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1, transport: 'local', issue: 'o/r#42', name: 'chairman', mode: 'comments',
+    to: 'chairman', trusted: ['astrid-worker-c954b8f9[bot]'], pollSeconds: 60,
+  }));
+  const config = loadConfigFile(file);
+  assert.equal(config.to, 'chairman');
+  assert.equal(config.pollSeconds, 60);
+  assert.deepEqual(bindingFromConfig(config), {
+    issue: 'o/r#42', name: 'chairman', mode: 'comments', transport: 'local', pollSeconds: 60, to: 'chairman',
+  });
+});
+
 test('readyRecord reflects readiness and optional error', () => {
   const binding = bindingFromConfig(normalizeConfig(base));
   assert.deepEqual(readyRecord({ ready: true, sessionId: 's', binding }), {

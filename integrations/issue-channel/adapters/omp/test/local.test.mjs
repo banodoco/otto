@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { GitHubGateway } from '../src/gh.mjs';
 import { DurableStore } from '../src/durable.mjs';
-import { watermarkOf, normalizeActivity, newerThan, toDelivery, pollLocal } from '../src/local.mjs';
+import { watermarkOf, normalizeActivity, newerThan, toDelivery, pollLocal, readsEvents, sinceWindow } from '../src/local.mjs';
 import { GitHubFake, comment, labelEvent, writeSessionFile } from './fakes.mjs';
 
 const SESSION = '01920000-0000-7000-8000-000000000002';
@@ -100,4 +100,68 @@ test('toDelivery carries the canonical issue, url and marker id', () => {
   assert.equal(d.kind, 'comment');
   assert.equal(d.content, 'body');
   assert.match(d.url, /issuecomment-7/);
+});
+
+test('watermarkOf records the newest comment time and an unobserved events stream', () => {
+  const at = (id, t) => ({ id, created_at: t });
+  assert.deepEqual(watermarkOf([at(1, '2026-01-01T00:00:00Z'), at(9, '2026-01-02T00:00:00Z')], []), {
+    comments: 9,
+    events: 0,
+    commentsSince: '2026-01-02T00:00:00Z',
+  });
+  // `null` events means the stream was never read, not that it was empty.
+  assert.deepEqual(watermarkOf([at(1, '2026-01-01T00:00:00Z')], null), { comments: 1, events: null, commentsSince: '2026-01-01T00:00:00Z' });
+  assert.deepEqual(watermarkOf([], null), { comments: 0, events: null });
+});
+
+test('sinceWindow rewinds a minute and refuses an unreadable anchor', () => {
+  assert.equal(sinceWindow('2026-01-01T00:00:00Z'), '2025-12-31T23:59:00.000Z');
+  assert.equal(sinceWindow(undefined), undefined);
+  assert.equal(sinceWindow('not-a-date'), undefined);
+});
+
+test('readsEvents is true only for the modes that act on label events', () => {
+  assert.equal(readsEvents('comments'), false);
+  assert.equal(readsEvents('label'), true);
+  assert.equal(readsEvents('all'), true);
+});
+
+test('comments mode polls one since-windowed page and never reads events', async () => {
+  const { store, gh, gateway } = setup();
+  const criteria = { mode: 'comments' };
+  gh.setComments([comment(1, 'alice', 'old')]);
+  gh.setEvents([labelEvent(1, 'alice', 'old-label')]);
+
+  const first = await pollLocal({ gateway, ref: REF }, { store, criteria, trust: ['alice'], self: 'me' });
+  assert.equal(first.baselineCaptured, true);
+  assert.equal(store.cursor.events, null, 'the events stream stays unbaselined in comments mode');
+  assert.equal(store.commentsSince, '2026-01-01T00:00:00Z');
+
+  // A steady poll costs exactly one request: a comments page bounded by `since`.
+  gh.calls.length = 0;
+  gh.setComments([comment(1, 'alice', 'old'), comment(2, 'alice', 'new')]);
+  const second = await pollLocal({ gateway, ref: REF }, { store, criteria, trust: ['alice'], self: 'me' });
+  assert.deepEqual(second.added.map((d) => d.eventId), [2]);
+  assert.equal(gh.calls.length, 1, 'one gh request per comments-mode poll');
+  assert.match(gh.calls[0].join(' '), /issues\/1\/comments\?per_page=100&since=2025-12-31T23%3A59%3A00\.000Z/);
+  assert.ok(!gh.calls.some((call) => call.join(' ').includes('/events')), 'comments mode never reads the events stream');
+});
+
+test('switching from comments to all adopts the label watermark instead of replaying it', async () => {
+  const { store, gh, gateway } = setup();
+  gh.setComments([comment(1, 'alice', 'old')]);
+  gh.setEvents([labelEvent(1, 'alice', 'old-label')]);
+  await pollLocal({ gateway, ref: REF }, { store, criteria: { mode: 'comments' }, trust: ['alice'], self: 'me' });
+
+  // The backlog that accrued while only comments were watched is never delivered.
+  gh.setEvents([labelEvent(1, 'alice', 'old-label'), labelEvent(2, 'alice', 'ready')]);
+  const adopted = await pollLocal({ gateway, ref: REF }, { store, criteria: ALL, trust: ['alice'], self: 'me' });
+  assert.deepEqual(adopted.added, []);
+  assert.deepEqual(store.cursor, { comments: 1, events: 2 });
+
+  // From then on label events are delivered as usual.
+  gh.setComments([comment(1, 'alice', 'old'), comment(2, 'alice', 'new')]);
+  gh.setEvents([labelEvent(3, 'alice', 'ready')]);
+  const next = await pollLocal({ gateway, ref: REF }, { store, criteria: ALL, trust: ['alice'], self: 'me' });
+  assert.deepEqual(next.added.map((d) => `${d.kind}:${d.eventId}`), ['comment:2', 'label:3']);
 });

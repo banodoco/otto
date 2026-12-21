@@ -67,6 +67,8 @@ test('parseWatchArgs parses modes and AND filters', () => {
   assert.deepEqual(parseWatchArgs('off', 'local'), { mode: 'off' });
   assert.deepEqual(parseWatchArgs('comments --from alice --mentions @bob', 'local'), { mode: 'comments', from: 'alice', mentions: '@bob' });
   assert.deepEqual(parseWatchArgs('comments --from=alice', 'local'), { mode: 'comments', from: 'alice' });
+  assert.deepEqual(parseWatchArgs('comments --to chairman', 'local'), { mode: 'comments', to: 'chairman' });
+  assert.deepEqual(parseWatchArgs('comments --to=release-17.plan_145', 'local'), { mode: 'comments', to: 'release-17.plan_145' });
   assert.deepEqual(parseWatchArgs('label ready --by alice', 'local'), { mode: 'label', label: 'ready', by: 'alice' });
 });
 
@@ -78,6 +80,9 @@ test('parseWatchArgs rejects wrong or unavailable combinations', () => {
   assert.throws(() => parseWatchArgs('bot', 'local'));
   assert.throws(() => parseWatchArgs('comments', 'hub'));
   assert.throws(() => parseWatchArgs('all --from alice', 'local'));
+  assert.throws(() => parseWatchArgs('label ready --to chairman', 'local'));
+  assert.throws(() => parseWatchArgs('comments --to "chairman 2"', 'local'));
+  assert.throws(() => parseWatchArgs('comments --to to:chairman', 'local'));
 });
 
 test('parseTrustArgs normalizes @ prefixes', () => {
