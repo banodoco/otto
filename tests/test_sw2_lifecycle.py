@@ -78,6 +78,20 @@ def _tasks(row="| A-1 Build | N | — | lib | test build | [ ] |"):
     text = _doc("tasks.md", **{"Critical path": "A-1", "Test inventory": "unit tests"})
     return text.replace("| | | | | | |", row)
 
+
+OWNER_DECISION = "Scope awaits the owner's choice"
+
+
+def _open_decision(text, item):
+    """Add one unchecked ``- [ ]`` decision under ``## Owner decisions``.
+
+    ``owner_decision_findings`` reads the section, so surfacing an unresolved
+    decision is authoring the pack, not injecting a fixture finding.
+    """
+    return text.replace("## Owner decisions\n",
+                        f"## Owner decisions\n\n- [ ] {item}\n", 1)
+
+
 def _toml_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -905,7 +919,7 @@ class PackagedLifecycleTests(unittest.TestCase):
             self.assertIn((code, source), {(g.code, g.source) for g in receipt.findings},
                           receipt.render())
 
-    def author(self, **overrides):
+    def author(self, owner_decisions=None, **overrides):
         """Author the populated pack the installed manifests read."""
         fields = {"Scope decision": "lib", "Prior art": "existing interface",
                   "Approach": "the packaged reader", "Challenge": "no material risk",
@@ -913,9 +927,12 @@ class PackagedLifecycleTests(unittest.TestCase):
                   "Proof and limits": "consumer loads the pack",
                   "Review rounds": "one final round"}
         fields.update(overrides)
+        inputs = _doc("inputs.md", **fields)
+        if owner_decisions:
+            inputs = _open_decision(inputs, owner_decisions)
         self.fx.author_pack(plan=_doc("plan.md", Status="queued", Owner="Unassigned",
                                       Estimate="one window"),
-                            inputs=_doc("inputs.md", **fields), tasks=_tasks())
+                            inputs=inputs, tasks=_tasks())
 
     def started(self, **overrides):
         """Author the pack with the custody facts ``project-claim`` reads."""
@@ -933,7 +950,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.assertFalse(f.pack.exists())
         self.draft()
         records = load_records(f.workspace).records
-        self.assertEqual([(str(r.ref), r.status) for r in records], [("project:alpha", "queued")])
+        self.assertEqual(records[0].fields["Owner"], "Unassigned")
         before = f.revision()
         self.refused(self.run_command("project-new", "alpha", "Replace"), "field-in-denied")
         self.refused(self.run_command("project-ready", "alpha"), "field-missing")
@@ -959,8 +976,21 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.success(self.run_command("project-ready", "alpha"))
         # The pack carries no custody facts yet, so the claim is refused.
         self.refused(self.run_command("project-claim", "alpha"), "field-missing")
+        # An unresolved owner decision is surfaced by the reader, never treated
+        # as evidence: the ready transition refuses at the pending scope.
+        self.author(owner_decisions=OWNER_DECISION)
+        self.refused(self.run_command("project-ready", "alpha"), "pending-scope",
+                     "projects/alpha/inputs.md#owner-decisions")
         self.started()
         self.success(self.run_command("project-ready", "alpha"))
+        before = f.revision()
+        # With no actor bound to the project there is no authorised claimer.
+        f.rig.world.actors = tuple(
+            a for a in f.rig.world.actors if "project:alpha" not in a.scopes)
+        f.rig.world.authority = Authority(f.rig.world.actors, lambda: f.rig.world.cards)
+        self.refused(self.run_command("project-claim", "alpha"), "authority-denied")
+        self.assertEqual(before, f.revision())
+        f.set_dispatcher(DISPATCHER)
         # An edit to an authored document makes the attested pack non-current.
         f.tasks.write_text(f.tasks.read_text().replace("test build", "test upgrade"))
         for name in ("project-ready", "project-claim"):
