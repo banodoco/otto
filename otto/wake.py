@@ -1197,14 +1197,16 @@ class WakeSeam:
 
     def _bind_trigger_issue(self, target: WakeTarget | None, request: WakeRequest,
                             trigger: TriggerComment) -> None:
-        """Confirm a signed issue the request did not name, from the read comment.
+        """Confirm a signed ``/issues/{N}`` against the comment actually read.
 
-        A request carrying no ``root_issue`` cannot be matched against a signed
-        ``/issues/{N}`` before the read; instead the fetched trigger comment's own
-        URL must name the same issue, or the boot refuses -- still before the
-        lease is joined, so nothing is claimed.
+        Whatever ``root_issue`` the request carries, the fetched trigger
+        comment's own URL must name the signed issue -- or the boot refuses,
+        still before the lease is joined, so nothing is claimed. Confirming it
+        even when ``root_issue`` already matches is what closes a cross-issue
+        replay: a signed event for one issue must not dispatch a request that
+        wakes on a comment belonging to another.
         """
-        if target is None or target.issue is None or request.root_issue:
+        if target is None or target.issue is None:
             return
         issue = _issue_of(trigger.url)
         if issue is None:
