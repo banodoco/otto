@@ -90,3 +90,17 @@
 "p3-strata-cli-and-pack-composition" = { stops = [] }
 "p4-headless-runtime-and-relay-boundary" = { stops = [] }
 "p5-peripheral-disposition-and-deletion" = { stops = [] }
+
+# --- comms-lines-and-cli (owner's placement, 21 December 2026) --------------
+# Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
+# on the boards-and-hosts lane (#176) with one closing R stop and at most one
+# round. This amendment declares the pack here so it cannot drop silently out
+# of coverage, and the records PR that adds dev/projects/comms-lines-and-cli
+# records the stop itself as `stops = ["R"], routes = ["S"], counters = false`
+# -- the single-R uncounted form this file groups a closing R stop under, since
+# a counted pack's inputs declaration is fixed to name an RS1 stop this pack
+# does not have. The stop is declared with the pack rather than here because
+# the guard reads a declared pack's records at the trusted base
+# (`git show <base>:dev/projects/<slug>/inputs.md`), and a pack whose records
+# first appear in a pull request cannot be read at the base ahead of them.
+"comms-lines-and-cli" = { stops = [] }
