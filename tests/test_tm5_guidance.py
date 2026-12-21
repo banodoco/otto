@@ -309,3 +309,25 @@ sha256 = "{pin.sha256}"
         self.assertIn("(default and effective)", role)
         self.assertIn("(not admitted by the selected organisation)", role)
         self.assertNotIn("(effective workspace override)", role)
+
+    def test_selected_organisation_indexes_every_manifest_creation_admits(self):
+        # TM R1.6: reverse navigation enumerated only the selected organisation's
+        # declared `project_templates`, while creation admits every package manifest
+        # (`discover_templates`). A manifest outside that default -- `release-train`,
+        # whose workstream is the packaged release-lane-delivery procedure -- therefore
+        # carried no backlink even though the manifest reader named it. Both readers
+        # must resolve the same manifest set and the same effective procedure.
+        pin = templates.organisation_selection("projects")
+        self.put("otto.toml", CONFIG + f'''
+[organisation]
+name = "{pin.name}"
+version = "{pin.version}"
+sha256 = "{pin.sha256}"
+''')
+        manifest = templates.discover_templates(load_workspace(self.root))["release-train"]
+        self.assertNotIn(manifest.name, templates.ORGANISATION_CATALOGUE[pin.name].project_templates)
+        self.assertEqual(manifest.workstream,
+                         templates.PACKAGE_ROOT / "guidance/workstreams/release-lane-delivery.md")
+        page = self.show("otto:workstreams/release-lane-delivery")
+        self.assertIn(f"Template [{manifest.name}]", page["body"])
+        self.assertIn("otto:workstreams/release-lane-delivery#procedure", page["body"])
