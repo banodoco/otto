@@ -673,6 +673,139 @@ class LaunchAllocationTests(LaunchAllocationCase):
 
         self.assertEqual(outcome.status, "refused")
 
+    def test_exec_backend_reports_a_signal_death_as_uncertain(self):
+        """A local executor killed by a signal returned no verdict of its own,
+        so it is ``uncertain_after_start`` and never replayed (Rule O3)."""
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.ExecBackend({"command": [sys.executable, "-c", kill]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("killed by signal", outcome.detail)
+        self.assertFalse(outcome.ok)
+
+    def test_a_signal_killed_local_executor_never_falls_back(self):
+        """The signal death reaches ``_deliver`` as terminal, so no later
+        backend replays the interrupted execution (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.ExecBackend({"command": [sys.executable, "-c", kill]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        class Replay(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain delivery")
+
+        def resolve(name, *, profile, stream=None):
+            return backend if launch_mod.resolve_backend_name(name) == "local" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["local"])
+
+    def test_a_local_executor_clean_failure_is_a_known_refusal(self):
+        """A clean nonzero exit is the executor's own reported failure — a known
+        outcome — so it stays a replayable refusal (contrast the signal death)."""
+        backend = launch_mod.ExecBackend(
+            {"command": [sys.executable, "-c", "import sys; sys.exit(3)"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("exited 3", outcome.detail)
+
+    def test_aws_backend_reports_a_signal_death_as_uncertain(self):
+        """A fleet driver killed after it may have submitted is terminal: the
+        launch must not fall back to a second, local execution (Rule O3)."""
+        kill = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", kill], "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("killed by signal", outcome.detail)
+
+    def test_a_nonzero_fleet_driver_exit_is_uncertain_not_replayed(self):
+        """The driver is a control plane: a nonzero exit never proves the fleet
+        job was not submitted, so it is terminal and never replayed (Rule O3)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "import sys; sys.exit(2)"],
+            "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        class Replay(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):  # pragma: no cover - must never run
+                raise AssertionError("a fallback ran after an uncertain fleet delivery")
+
+        def resolve(name, *, profile, stream=None):
+            return backend if launch_mod.resolve_backend_name(name) == "aws-ec2" else Replay()
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["aws-ec2", "local"], profile,
+                                                     stream=io.StringIO())
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertEqual([item["backend"] for item in fallbacks], ["aws-ec2"])
+
+    def test_a_lost_fleet_receipt_is_uncertain_not_delivered(self):
+        """A driver that reports success without a usable job receipt is a lost
+        acknowledgement: uncertain, never a delivery and never a replay (Rule O3)."""
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", "print('not json')"],
+            "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
+        self.assertIn("no usable job receipt", outcome.detail)
+
+    def test_a_fleet_driver_with_a_job_receipt_delivers(self):
+        """A parseable receipt naming the job is a delivery, carrying its identity."""
+        script = ("import json; "
+                  "print(json.dumps({'job_id': 'abc', 'instance_id': 'i-test'}))")
+        backend = launch_mod.AwsEc2Backend({
+            "cli": [sys.executable, "-c", script], "instance_id": "i-test"})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "delivered")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(outcome.identity.get("job_id"), "abc")
+
+    def test_aws_backend_still_refuses_a_pre_run_missing_instance(self):
+        """A refusal the backend proves before it runs anything stays replayable,
+        so fallback is reserved for genuine non-starts (Rule O3)."""
+        backend = launch_mod.AwsEc2Backend({"cli": [sys.executable, "-c", "pass"]})
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("no instance", outcome.detail)
+
     def test_aws_backend_reports_a_post_start_timeout_as_uncertain(self):
         """A fleet driver that overruns its deadline is ``uncertain_after_start``,
         not a replayable ``refused`` (Rule O3 on the highest-cost backend)."""
