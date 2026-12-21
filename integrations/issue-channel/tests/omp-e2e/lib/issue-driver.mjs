@@ -31,10 +31,22 @@ export function pollKinds(invocations) {
   return { comments, events }
 }
 
-/** Whole polls observed: a poll reads comments and events, so pair them up. */
-export function completePolls(invocations) {
+/**
+ * Does a local poll of this mode read the events stream? Per OMP-SPEC.md
+ * ("Cost") only `label` and `all` need `/events`; `comments` reads the comment
+ * tail alone, so its comment reads are already whole polls.
+ */
+export function readsEvents(mode) {
+  return mode === 'label' || mode === 'all'
+}
+
+/**
+ * Whole polls observed: a poll reads every stream its mode needs, so the count
+ * is its least-advanced stream.
+ */
+export function completePolls(invocations, mode = 'comments') {
   const { comments, events } = pollKinds(invocations)
-  return Math.min(comments, events)
+  return readsEvents(mode) ? Math.min(comments, events) : comments
 }
 
 /** Config v1 defaults matching OMP-SPEC.md, with `issue: o/r#42`. */
@@ -133,16 +145,17 @@ export class IssueDriver {
   /**
    * Wait until `n` *complete* issue-subresource polls have been observed.
    *
-   * One poll reads comments AND events; the fixture logs an invocation only
-   * after it has read the state file, so a whole cycle is the minimum evidence
-   * that the read behind the extension's watermark really happened. Counting a
-   * single subresource read (as this once did) is satisfied while the same
-   * poll's other read is still in flight, so a caller can inject an event into
-   * the very poll it is waiting on — which the extension then folds into its
-   * baseline and never delivers.
+   * A poll reads every stream its mode needs (`comments`, plus `/events` for
+   * `label`/`all`); the fixture logs an invocation only after it has read the
+   * state file, so a logged read is the minimum evidence that the read behind
+   * the extension's watermark really happened. Counting one in-flight read of a
+   * two-stream mode (as this once did) is satisfied while the same poll's other
+   * read is still in flight, so a caller can inject an event into the very poll
+   * it is waiting on — which the extension then folds into its baseline and
+   * never delivers.
    */
   async waitForPolls(n = 1, { timeout = 15000 } = {}) {
-    return waitFor(() => completePolls(this.hs.ghInvocations()) >= n, { timeout })
+    return waitFor(() => completePolls(this.hs.ghInvocations(), this.config?.mode) >= n, { timeout })
   }
 
   /**

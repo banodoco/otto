@@ -4,7 +4,7 @@
 // normalized snapshot back into the per-session state.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loginKey, isValidLogin, parseRefText, MODES } from './refs.mjs';
+import { loginKey, isValidLogin, parseRefText, NAME, MODES } from './refs.mjs';
 
 export const POLL_MIN = 1;
 export const POLL_MAX = 86400;
@@ -111,7 +111,7 @@ export function normalizeConfig(raw) {
   const out = { version: 1, transport, issue, name: name.trim(), mode };
 
   if (transport === 'local') {
-    for (const field of ['from', 'by', 'label']) {
+    for (const field of ['from', 'by', 'label', 'to']) {
       if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
         if (typeof raw[field] !== 'string') fail(`${field} must be a string`);
       }
@@ -119,6 +119,12 @@ export function normalizeConfig(raw) {
     if (raw.from !== undefined && raw.from !== null && raw.from !== '') out.from = optionalLogin(raw.from, 'from');
     if (raw.by !== undefined && raw.by !== null && raw.by !== '') out.by = optionalLogin(raw.by, 'by');
     if (raw.label !== undefined && raw.label !== null && raw.label !== '') out.label = raw.label;
+    // A board recipient name: the reader admits only comments whose Otto
+    // envelope addresses it, so the value is a name token, never a pattern.
+    if (raw.to !== undefined && raw.to !== null && raw.to !== '') {
+      if (!NAME.test(raw.to)) fail(`to must be a board recipient name matching ${NAME.source}`);
+      out.to = raw.to;
+    }
     if (raw.mentions !== undefined && raw.mentions !== null && raw.mentions !== '') {
       const m = String(raw.mentions).startsWith('@') ? String(raw.mentions) : `@${raw.mentions}`;
       if (!isValidLogin(m.slice(1))) fail('mentions must be @login');
@@ -126,10 +132,10 @@ export function normalizeConfig(raw) {
     }
     if (mode === 'label' && !out.label) fail('mode "label" requires a label name');
     if (mode !== 'label' && (out.label || out.by)) fail('label/by are only valid in label mode');
-    if (mode !== 'comments' && (out.from || out.mentions)) fail('from/mentions are only valid in comments mode');
+    if (mode !== 'comments' && (out.from || out.mentions || out.to)) fail('from/mentions/to are only valid in comments mode');
     if (mode === 'all' && out.from) fail('from filter is not supported in all mode');
   } else if (transport === 'hub') {
-    for (const field of ['from', 'mentions', 'label', 'by']) {
+    for (const field of ['from', 'mentions', 'label', 'by', 'to']) {
       if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
         fail(`${field} is not valid for hub transport`);
       }
@@ -138,7 +144,7 @@ export function normalizeConfig(raw) {
     // otto: a named board assignment. Local filters never apply; the assignment
     // fields are validated here and the strict board contract is re-checked when
     // the transport actually starts (adapters/omp/otto#validateOtto).
-    for (const field of ['from', 'mentions', 'label', 'by']) {
+    for (const field of ['from', 'mentions', 'label', 'by', 'to']) {
       if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
         fail(`${field} is not valid for otto transport`);
       }
@@ -198,6 +204,7 @@ export function bindingFromConfig(config) {
   if (config.from !== undefined) binding.from = config.from;
   if (config.mentions !== undefined) binding.mentions = config.mentions;
   if (config.label !== undefined) binding.label = config.label;
+  if (config.to !== undefined) binding.to = config.to;
   if (config.by !== undefined) binding.by = config.by;
   if (config.otto !== undefined) binding.otto = config.otto;
   return binding;
