@@ -1774,8 +1774,17 @@ class _Validator:
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
+        # The chosen operating model is the selected organisation's declared
+        # guidance. With no organisation selected nothing inherited is active, so
+        # its roles and workstreams stay available for inspection but ungenerated.
+        activated = frozenset(
+            "otto:" + relative[len("guidance/"):-len(".md")]
+            for relative in bundle.resources
+            if relative.startswith("guidance/") and relative.endswith(".md")
+        ) if organisation else frozenset()
         skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
                          replaceable=frozenset(bundle.entry.replaceable) if organisation else None,
+                         activation=activated,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)

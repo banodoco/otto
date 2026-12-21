@@ -91,6 +91,11 @@ class AgentDocument:
     extension_chain: tuple[str, ...] = ()
     children: tuple[str, ...] = ()
     masked_sha256: str | None = None
+    # Availability (``effective``) and activation are distinct. A role or
+    # workstream is active only when its organisation chose it — the selected
+    # template's declared operating model, or a document this workspace authors.
+    # Everything else stays available in the inventory for inspection.
+    active: bool = True
 
     @property
     def extends_id(self) -> str | None:
@@ -585,6 +590,19 @@ def discover_documents(root: Path, config: SkillConfig, *,
             chain.append(node)
         by_id[start] = replace(by_id[start], extension_chain=tuple(chain))
 
+    # Availability and activation stay separate. A role or workstream is active
+    # only when it is chosen: a document this workspace authors is a deliberate
+    # local choice, and an inherited document is active only when the selected
+    # organisation's declared operating model names it. ``None`` keeps the legacy
+    # unmanaged behaviour (every available document active) for callers that
+    # build a configuration without a selection; an empty selection activates no
+    # inherited role or workstream, while every document stays available here.
+    activation = config.activation
+    if activation is not None:
+        for identifier, doc in tuple(by_id.items()):
+            chosen = (doc.kind not in ("role", "workstream") or doc.origin != "otto"
+                      or identifier in activation)
+            by_id[identifier] = replace(doc, active=doc.effective and chosen)
     for binding in role_bindings(effective):
         unknown = set(binding.roles) - roles.keys()
         if unknown:
@@ -599,7 +617,7 @@ def document_provenance(doc: AgentDocument) -> dict:
         "id": doc.canonical_id, "origin": doc.origin, "path": doc.source_path,
         "kind": doc.kind, "owner": doc.owner, "title": doc.title,
         "description": doc.description, "skill": doc.skill,
-        "skill_name": doc.skill_name, "effective": doc.effective,
+        "skill_name": doc.skill_name, "effective": doc.effective, "active": doc.active,
         "package_version": doc.package_version,
         "declared_pin": ({"commit": doc.declared_pin[0], "tag": doc.declared_pin[1]}
                          if doc.declared_pin else None),

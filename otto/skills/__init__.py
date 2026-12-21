@@ -68,6 +68,11 @@ class SkillConfig:
     # Named additive overlays: (name, packaged target canonical ID, workspace source).
     overlays: tuple[tuple[str, str, str], ...] = field(default=(), kw_only=True)
     declared_pin: tuple[str, str | None] | None = field(default=None, kw_only=True)
+    # The canonical IDs of inherited guidance the selected organisation's
+    # operating model activates. ``None`` means no organisation is selected, so
+    # no inherited role or workstream is active: its text stays available in the
+    # package for inspection and becomes active only when chosen (TM-1 §4.1).
+    activation: frozenset[str] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*-", self.namespace):
@@ -100,6 +105,14 @@ class SkillConfig:
                 for pair in pairs):
             raise ValueError("guidance replacements must be pairs of canonical IDs")
         object.__setattr__(self, "replacements", tuple(tuple(pair) for pair in pairs))
+        activation = self.activation
+        if activation is not None:
+            if isinstance(activation, (str, bytes)) or not isinstance(
+                    activation, (tuple, list, set, frozenset)):
+                raise ValueError("activation must be a sequence of canonical IDs")
+            if any(not isinstance(value, str) or not value for value in activation):
+                raise ValueError("activation entries must be nonempty canonical IDs")
+            object.__setattr__(self, "activation", frozenset(activation))
         replaceable = self.replaceable
         if replaceable is not None:
             if isinstance(replaceable, (str, bytes)) or not isinstance(
