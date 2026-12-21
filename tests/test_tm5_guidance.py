@@ -8,9 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
-
+from otto.config import load_skill_config, load_workspace
 from otto import cli, templates, views
-from otto.config import load_skill_config
 from otto.skills.builder import expected_packages
 from otto.skills.documents import discover_documents
 from otto.workstreams import render_workstreams, select_workstreams
@@ -224,6 +223,13 @@ A proposed film.
         previous_skill = expected_packages(self.root, config)["studio-brief"][0]
         self.assertIn("Template [standard]", before["body"])
         self.assertIn(f"]({target}#procedure)", before["body"])
+        # TM R1.6: the manifest reader and reverse navigation must resolve the
+        # shipped owner-relative reference to the same effective procedure.
+        manifest = templates.load_manifest(
+            templates.PACKAGE_ROOT / "templates/standard/template.toml",
+            templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+            workspace=load_workspace(self.root))
+        self.assertEqual(manifest.workstream, local)
         self.assertEqual(self.show("draft")["extends_id"], target)
         self.assertIn("Superseded", self.show(source)["body"])
         original = templates.PACKAGE_ROOT / "guidance/workstreams/plan.md"
