@@ -996,6 +996,76 @@ def _executable_of(argv: Sequence[str]) -> str:
     return Path(argv[0]).name if argv else ""
 
 
+#: The codex sandbox settings, least to most permissive. A configured command may
+#: never run a frozen ``cli`` rail under a *wider* sandbox than the decision froze.
+CODEX_SANDBOXES: tuple[str, ...] = ("read-only", "workspace-write", "danger-full-access")
+#: The flags a configured command names its model with (long spelling first).
+MODEL_FLAGS: tuple[str, ...] = ("--model", "-m")
+#: The flags a configured codex command names its sandbox with.
+SANDBOX_FLAGS: tuple[str, ...] = ("--sandbox", "-s")
+
+
+def _flag_values(argv: Sequence[str], flags: Sequence[str]) -> list[str]:
+    """Every value given to one of ``flags`` (``--model x`` or ``--model=x``)."""
+    values: list[str] = []
+    for index, token in enumerate(argv):
+        for flag in flags:
+            if token == flag:
+                if index + 1 < len(argv):
+                    values.append(argv[index + 1])
+            elif token.startswith(f"{flag}="):
+                values.append(token[len(flag) + 1:])
+    return values
+
+
+def _frozen_command_refusal(request: LaunchRequest, configured: Sequence[str]) -> str | None:
+    """Why a configured command may not run this frozen decision, or ``None`` (Rule A2).
+
+    An explicit ``[backends.local].command`` is the operator's own argv, so — left
+    unchecked — it is a second, silent decision: ``codex exec --model other`` would
+    run under a model nobody admitted and drop the ``--json`` protocol and the
+    read-only sandbox the decision froze (the ``P02`` case). The frozen settings
+    therefore have the last word: the command's **actual argv** must name the frozen
+    model, and (for a ``cli`` rail) carry the codex ``--json`` protocol and a sandbox
+    no wider than the frozen one. Anything else is refused **before it spawns**,
+    never silently corrected. A request that froze no model is the unchanged legacy
+    no-op, so a workspace that declares nothing keeps today's behaviour.
+    """
+    if not request.model:
+        return None
+    # The id the rail's adapter would put on the command line: ``cli`` names the
+    # bare model id (a ``vendor/`` prefix stripped), the native harness the binding
+    # exactly as frozen.
+    frozen = (_routing.model_id_of(request.model) if request.transport == "cli"
+              else request.model)
+    command = shlex.join(configured)
+    named = _flag_values(configured, MODEL_FLAGS)
+    if frozen not in named:
+        under = repr(named[0]) if named else "none"
+        return (f"the frozen decision names model {frozen!r}, but the configured "
+                f"command {command} names {under}; refusing rather than running the "
+                "brief under a different model")
+    if request.transport != "cli":
+        return None
+    if "--json" not in configured:
+        return (f"the configured command {command} omits the codex '--json' protocol "
+                "the frozen decision requires; refusing rather than running without "
+                "structured output")
+    frozen_sandbox = "read-only" if request.read_only else "workspace-write"
+    sandboxes = _flag_values(configured, SANDBOX_FLAGS)
+    if not sandboxes:
+        return (f"the configured command {command} names no sandbox, so it cannot "
+                f"prove the frozen {frozen_sandbox!r} sandbox")
+    if sandboxes[0] not in CODEX_SANDBOXES:
+        return (f"the configured command {command} names the unknown sandbox "
+                f"{sandboxes[0]!r}; refusing rather than running under a sandbox the "
+                "frozen decision cannot vouch for")
+    if CODEX_SANDBOXES.index(sandboxes[0]) > CODEX_SANDBOXES.index(frozen_sandbox):
+        return (f"the configured command {command} runs sandbox {sandboxes[0]!r}, "
+                f"wider than the frozen {frozen_sandbox!r}")
+    return None
+
+
 class LocalBackend(ExecBackend):
     """``local``: pipe the brief to a local CLI (``omp`` unless configured)."""
 
@@ -1005,20 +1075,26 @@ class LocalBackend(ExecBackend):
     def _resolve_local(self, request: LaunchRequest) -> tuple[tuple[str, ...], str]:
         """The argv for one request and, when it cannot run, the refusal reason.
 
-        An explicit ``[backends.local].command`` always wins for a native
-        request, unchanged, and for a frozen ``cli`` rail it is honoured only
-        when its binary is that executor's own. Otherwise a ``cli`` rail is
-        built by its registered adapter, and a native request carrying a model
-        names it on the harness command line.
+        A ``cli`` rail is built by its registered adapter and a native request
+        carrying a model names it on the harness command line. An explicit
+        ``[backends.local].command`` is honoured only while it still executes the
+        frozen decision: its binary must be the ``cli`` rail's own executor, and
+        its actual argv must name the frozen model — with the codex ``--json``
+        protocol and a sandbox no wider than the frozen one — or it is refused
+        before it spawns anything (Rule A2; the ``P02`` case). A request that
+        froze no model keeps the historical behaviour.
         """
         configured = self.command()
         explicit = configured != tuple(self.default_command)
         if request.transport == "cli":
             if explicit:
-                if _executable_of(configured) == request.executor:
-                    return configured, ""
-                return (), (f"[backends.local].command {shlex.join(configured)} is not the "
-                            f"{request.executor!r} CLI the frozen rail names")
+                if _executable_of(configured) != request.executor:
+                    return (), (f"[backends.local].command {shlex.join(configured)} is not the "
+                                f"{request.executor!r} CLI the frozen rail names")
+                refusal = _frozen_command_refusal(request, configured)
+                if refusal:
+                    return (), refusal
+                return configured, ""
             adapter = LOCAL_CLI_ADAPTERS.get(request.executor)
             if adapter is None:
                 return (), (f"no delivery adapter is registered for executor "
@@ -1026,6 +1102,9 @@ class LocalBackend(ExecBackend):
                             "under a different model")
             return adapter(request), ""
         if explicit:
+            refusal = _frozen_command_refusal(request, configured)
+            if refusal:
+                return (), refusal
             return configured, ""
         if request.model:
             return (DEFAULT_LOCAL_EXECUTOR, "--model", request.model), ""
