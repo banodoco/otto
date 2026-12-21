@@ -45,6 +45,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import stat
 import tempfile
 import time
@@ -65,12 +66,42 @@ def _require(test: bool, code: str, detail: str) -> None:
         raise LimitError(f"{code}: {detail}")
 
 
-def _token(value: object, name: str) -> str:
-    """Return ``value`` as a non-empty, whitespace-free, printable token."""
+_SAFE_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+"""The identity spelling shared by a pool name and each limb of a request key.
 
-    _require(isinstance(value, str) and bool(value) and value == value.strip()
-             and value.isprintable(), "invalid-identity",
-             f"{name} must be a non-empty whitespace-free token")
+A token may not be empty, may not contain whitespace or a path separator, may
+not start with a dot and may not contain ``..``.  ``pool`` names the store's own
+files (``<root>/<pool>.json`` and ``.<pool>.lock``) and the request key joins
+its limbs with ``/``, so an unconstrained value could escape ``root`` or make
+two different identities collide on one key.
+"""
+
+
+def _token(value: object, name: str) -> str:
+    """Return ``value`` as a non-empty, path-safe identity token."""
+
+    _require(isinstance(value, str) and bool(value)
+             and value.isprintable()
+             and _SAFE_TOKEN.fullmatch(value) is not None
+             and ".." not in value, "invalid-identity",
+             f"{name} must be a non-empty token matching "
+             "[A-Za-z0-9][A-Za-z0-9._:-]* with no '..'")
+    return value
+
+
+def _key(value: object, name: str) -> str:
+    """Return ``value`` as a composed ``operation_id/attempt_id/generation`` key.
+
+    A stored key is the three validated identity limbs joined by ``/``, so it is
+    checked limb-by-limb: each is a token, and the fixed separator count keeps
+    ``"a/b"`` + ``"c"`` from colliding with ``"a"`` + ``"b/c"``.
+    """
+
+    parts = value.split("/") if isinstance(value, str) else []
+    _require(len(parts) == 3, "invalid-identity",
+             f"{name} must be an operation_id/attempt_id/generation key")
+    for part in parts:
+        _token(part, name)
     return value
 
 
@@ -109,9 +140,7 @@ class Access:
     def __post_init__(self) -> None:
         _token(self.pool, "pool")
         _count(self.slots, "slots")
-        _require(math.isfinite(self.expires_at), "invalid-time",
-                 "expires_at must be finite")
-        object.__setattr__(self, "expires_at", float(self.expires_at))
+        object.__setattr__(self, "expires_at", _moment(self.expires_at, "expires_at"))
 
     def expired(self, now: float) -> bool:
         """True once ``now`` has reached the grant's expiry."""
@@ -248,7 +277,7 @@ def _resource(entry: object) -> Resource:
     stopped_at = entry.get("stopped_at")
     confirmed = bool(entry.get("confirmed_stopped"))
     return Resource(
-        key=_token(entry.get("key"), "key"),
+        key=_key(entry.get("key"), "key"),
         admitted_at=_moment(entry.get("admitted_at"), "admitted_at"),
         stop_requested=bool(entry.get("stop_requested")),
         confirmed_stopped=confirmed,
@@ -270,6 +299,9 @@ class ProviderLimits:
         self._access = access
         self._path = os.path.join(self._root, f"{access.pool}.json")
         self._lock_path = os.path.join(self._root, f".{access.pool}.lock")
+        _require(os.path.dirname(self._path) == self._root
+                 and os.path.dirname(self._lock_path) == self._root,
+                 "invalid-identity", f"pool {access.pool!r} escapes the store root")
         os.makedirs(self._root, exist_ok=True)
         with _lock(self._lock_path):
             if os.path.exists(self._path):

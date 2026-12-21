@@ -233,6 +233,54 @@ class ProviderLimitsTest(unittest.TestCase):
         with self.assertRaises(LimitError):
             Access(pool="pool-a", slots=1, expires_at=float("inf"))
 
+    # ----- identity boundaries (traversal, delimiter, whitespace) --------
+
+    def test_pool_rejects_traversal_separators_and_whitespace(self):
+        for bad in ("../escape", "..", "a/b", "a\\b", "/abs", ".hidden",
+                    "a b", "a\tb", "a\nb", "a..b"):
+            with self.subTest(pool=bad):
+                with self.assertRaises(LimitError) as caught:
+                    Access(pool=bad, slots=1, expires_at=1_000.0)
+                self.assertIn("invalid-identity", str(caught.exception))
+
+    def test_escaped_pool_writes_nothing_outside_root(self):
+        with self.assertRaises(LimitError):
+            ProviderLimits(self.root, Access(pool="../escape", slots=1, expires_at=1_000.0))
+        self.assertFalse(Path(self.root).parent.joinpath("escape.json").exists(),
+                         "an escaped pool must not create a file")
+        self.assertEqual(list(Path(self.root).iterdir()), [])
+
+    def test_request_identity_rejects_separators_and_whitespace(self):
+        for bad in ("a/b", "a\\b", "a b", "..", ".x", "/", ""):
+            with self.subTest(value=bad):
+                with self.assertRaises(LimitError) as caught:
+                    LimitRequest(operation_id=bad, attempt_id="a1", generation=1)
+                self.assertIn("invalid-identity", str(caught.exception))
+                with self.assertRaises(LimitError):
+                    LimitRequest(operation_id="op-1", attempt_id=bad, generation=1)
+
+    def test_delimiter_collision_is_impossible(self):
+        # "a/b"+"c" would collide with "a"+"b/c" were the join delimiter
+        # unconstrained; both limb spellings are refused, so no two distinct
+        # identities can share one key.
+        with self.assertRaises(LimitError):
+            LimitRequest(operation_id="a/b", attempt_id="c", generation=1)
+        with self.assertRaises(LimitError):
+            LimitRequest(operation_id="a", attempt_id="b/c", generation=1)
+        self.assertEqual(LimitRequest("a", "b", 1).key, "a/b/1")
+
+    def test_valid_token_spellings_are_accepted(self):
+        for good in ("pool-a", "pool.a", "a:b", "A0._:-z"):
+            with self.subTest(pool=good):
+                Access(pool=good, slots=1, expires_at=1_000.0)
+
+    def test_access_expiry_rejects_bool_and_negative(self):
+        for bad in (True, False, -1, -0.5, float("nan"), float("inf")):
+            with self.subTest(expires_at=bad):
+                with self.assertRaises(LimitError) as caught:
+                    Access(pool="pool-a", slots=1, expires_at=bad)
+                self.assertIn("invalid-time", str(caught.exception))
+
     def test_render_reports_occupancy_and_orphans(self):
         limits = self.limits(slots=3)
         limits.admit(request("op-1"), now=100.0)
