@@ -1775,13 +1775,22 @@ class _Validator:
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
         # The chosen operating model is the selected organisation's declared
-        # guidance. With no organisation selected nothing inherited is active, so
-        # its roles and workstreams stay available for inspection but ungenerated.
-        activated = frozenset(
-            "otto:" + relative[len("guidance/"):-len(".md")]
-            for relative in bundle.resources
-            if relative.startswith("guidance/") and relative.endswith(".md")
-        ) if organisation else frozenset()
+        # guidance. With no organisation selected, an established workspace that
+        # already declares guidance replacements or overlays keeps the legacy
+        # inheritance so unreplaced inherited guidance stays active until it
+        # adopts a template; a fresh empty base activates nothing, so its
+        # inherited roles and workstreams stay available for inspection but are
+        # not generated until a template is deliberately chosen (TM-1 §4.1).
+        if organisation:
+            activated = frozenset(
+                "otto:" + relative[len("guidance/"):-len(".md")]
+                for relative in bundle.resources
+                if relative.startswith("guidance/") and relative.endswith(".md")
+            )
+        elif pairs or overlays:
+            activated = None
+        else:
+            activated = frozenset()
         skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
                          replaceable=frozenset(bundle.entry.replaceable) if organisation else None,
                          activation=activated,
