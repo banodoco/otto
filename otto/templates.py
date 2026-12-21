@@ -279,11 +279,17 @@ class _TemplateBindings:
     def effective_workstream(self, path: Path) -> Path:
         """Redirect an authored reference through a permitted replacement.
 
-        Reverse navigation (`otto.workstreams.guidance_uses`) already resolves a
-        replaced document to its replacement; the manifest must name the same
-        procedure or the two readers disagree about authority (TM R1.6).
+        Reverse navigation (`otto.workstreams.guidance_uses`) resolves a replaced
+        document to its replacement; the manifest must name the same procedure or
+        the two readers disagree about authority (TM R1.6). A context that cannot
+        resolve the guidance inventory has no reverse navigation to disagree with,
+        so the authored reference stands.
         """
-        document = next((doc for doc in self._documents if doc.path == path), None)
+        try:
+            documents = self._documents
+        except (OSError, ValueError):
+            return path
+        document = next((doc for doc in documents if doc.path == path), None)
         if document is None:
             return path
         selected = self.guidance.get(document.replaced_by or document.canonical_id)
