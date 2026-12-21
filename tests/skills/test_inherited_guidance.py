@@ -72,6 +72,7 @@ PACKAGE_SKILLS = {
     "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
+    "otto-sense-check",
     "otto-declare-a-command", "otto-farm-worker-tasks",
     "otto-calibration-capture", "otto-calibration-run", "otto-calibration-review",
     "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",

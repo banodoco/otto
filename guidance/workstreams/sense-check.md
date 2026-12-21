@@ -1,5 +1,6 @@
 ---
 description: Challenge a proposal before a consequential decision and record what the evidence changes.
+skill: true
 parent: otto:workstreams/plan
 applies_to: leader, orchestrator, manager
 ---
