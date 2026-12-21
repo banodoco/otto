@@ -45,6 +45,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Verifiable envelopes and Otto dev adoption](verifiable-envelopes-and-otto-dev-adoption/plan.md) (queued) | No lane declared |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (queued) | No lane declared |
 | [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
