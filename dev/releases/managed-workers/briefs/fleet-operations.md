@@ -1,5 +1,10 @@
 # Fleet operations
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-fleet-operations; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Managed workers](../../managed-workers.md) (active) · [AWS worker environment](../../../projects/aws-worker-environment/plan.md) · [Astrid Dev implementation and fleet qualification](../../../projects/fleet-qualification/plan.md) · [Managed worker retirement](../../../projects/managed-worker-retirement/plan.md) · [Managed worker startup](../../../projects/managed-worker-startup/plan.md) · [Session history and recovery](../../../projects/session-history-and-recovery/plan.md) · [Main and subagent log backup](../../../projects/session-log-backup/plan.md) · [Shared GitHub reads](../../../projects/shared-github-reads/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** fleet-operations
 
 **Release:** [managed-workers](../../managed-workers.md)

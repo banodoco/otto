@@ -46,7 +46,10 @@ python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --routing-file ./model-routing.yaml --minutes 30 --workspace home --detach
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file followup.md --model codex-astra --minutes 30 \
-    --workspace home --resume-job 0123456789abcdef0123456789abcdef --detach
+    --workspace home --resume-job 0123456789abcdef0123456789abcdef \
+    --resume-provider codex --detach
+python3 -m deploy.aws.driver.ec2_cli list --retry-attempts 8
+python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE --no-retry
 python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli outputs  --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli result --job-id 0123456789abcdef0123456789abcdef \
@@ -75,15 +78,102 @@ found through `--routing-file`, then `OTTO_MODEL_ROUTING`, then
 `<workspace>/model-routing.yaml`, then `~/.omp/agent/model-routing.yaml`.
 Routes, models and efforts are data: edit that YAML, never this driver.
 
-`--resume-job <32-hex>` continues an earlier job's session instead of starting
-empty: `run` prepends a `RESUME_JOB: <id>` first line to the prompt, and the
-worker copies that job's stored session into the new one, so the model resumes
-the exact prior conversation. The directive counts against the 3000-byte prompt
-limit, and a malformed id is refused before any request leaves the machine. A
-worker model such as `codex-astra` is named with `--model` like any other id.
+### Sessions: fresh on disk, or resumed
+
+A job starts with an empty session on the worker: `omp-job` creates a fresh
+`session.jsonl` and hands it to the client. `--resume-job <32-hex>` continues an
+earlier job instead — `run` prepends a `RESUME_JOB: <id>` first line to the
+prompt, and the worker copies that job's stored session file over the new one,
+so the model resumes the exact prior conversation. The directive counts against
+the 3000-byte prompt limit, and a malformed id is refused before any request
+leaves the machine. A worker model such as `codex-astra` is named with `--model`
+like any other id.
+
+A session is **client-specific**: `omp-job` runs a Codex client for
+`codex-modal`, `codex-bedrock` and `codex-astra`, and an Oh My Pi client
+otherwise, and the two write `session.jsonl` in different formats. Resuming one
+client's session under the other is the silent cross-provider parse crash this
+driver now prevents: every `run` records the client family of the job it
+launched in a local store (`--jobs-file`, else `OTTO_AWS_JOBS_FILE`, else
+`~/.local/state/otto-aws/jobs.json`), and a `--resume-job` whose recorded family
+differs from the new job's is **refused** before any request leaves the machine.
+Declare the source client with `--resume-provider codex|omp` when the job was
+launched from another machine, and override deliberately with
+`--allow-cross-provider-resume`, which warns and proceeds.
 
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
+
+## Concurrency: several lanes and `Fleet busy`
+
+The fleet function serialises **every** action behind one global DynamoDB lock.
+When 4-5 project lanes run at once they collide by design, and a lost race is
+answered with `Fleet busy. Retry shortly`. A refusal changed nothing — the lock
+is taken before any work — so the transport retries it automatically: up to
+`--retry-attempts` attempts (default 5, env `OTTO_AWS_RETRY_ATTEMPTS`) on an
+exponential backoff that starts at `--retry-base-delay` seconds (default 1, env
+`OTTO_AWS_RETRY_BASE_DELAY`), doubles each attempt, is capped at 30s and is
+jittered by half so the lanes do not resynchronise on the same instant. The
+retried request is byte-identical, so a retry can never start a second job.
+
+Pass `--no-retry` (or set `OTTO_AWS_RETRY_ATTEMPTS=1`) to fail on the first
+refusal instead. Only a transient refusal is retried — `Fleet busy`, a `busy`
+reason code, or a bare `Retry shortly`/`retry after EC2 propagation` message; a
+real refusal (bad arguments, an unknown job, a reserved name) is returned at
+once.
+
+## Worker-side promotion (`omp-setup.sh`, H1/H2/H7)
+
+The worker-side `omp-job` that enforces the runtime budget, uploads `$OMP_OUT`
+and reports a failed run's diagnostics is provisioned by `omp-setup.sh`. Review
+and version that change on `otto` `main`; **promotion of `omp-setup.sh` to the
+live S3 object is separately authorized** (with rollback and fresh-worker
+verification), so this repository never writes the live setup script on its own.
+The reviewed reference diff is `/tmp/action-r18-work/omp-setup-proposed.diff`; it
+carries four fixes:
+
+- **H1 — honour `--minutes`.** `omp-job` already derives its subprocess timeout
+  from `OMP_JOB_TIMEOUT` (bounded to 60-7400 seconds) instead of a hard-coded
+  1800; the remaining gap is that nothing sets it. The SSM document must export
+  `OMP_JOB_TIMEOUT` as `minutes * 60` to the child, so the driver, the host boot
+  timer and the worker all agree on one number.
+- **H2 — upload `$OMP_OUT` on every exit path.** The `$OMP_OUT` upload moves
+  into the runner's `finally` block, so a job that times out or exits non-zero
+  still uploads its artifacts instead of losing them.
+- **H2 — legible failure.** A non-zero exit returns the real exit code (not a
+  collapsed `1`) and sends a redacted stderr tail to the message stream and the
+  SSM-captured stdout, so `exit 1` is no longer opaque.
+- **H7 — a live mid-run surface.** A background sync re-uploads changed
+  `$OMP_OUT` files and `session.jsonl` on an interval, so control-plane
+  `outputs` is non-empty while a job is still `InProgress`.
+
+## Job budgets, Vertex segments and continuation safety
+
+`--minutes` is the job's runtime budget and travels with the request: `run`
+validates it to the fleet's `10`–`120` window and sends it as the `minutes`
+field the SSM document turns into the host's boot timer, so the host is never
+powered off before the job's own budget is spent. The worker-side `omp-job`
+subprocess timeout is wired from the same number through `OMP_JOB_TIMEOUT` (see
+the promotion section above). The launcher's own wait derives from the same
+number: without an explicit `--timeout`, `run` polls for `--minutes` × 60s plus
+a 300s drain margin, so a long job (`--minutes 90` = 5400s) is never abandoned
+at a fixed 1800s. Pass `--timeout` to wait for an exact deadline instead.
+
+**Vertex segments (H5 interim).** A Vertex OAuth token is minted with a finite
+lifetime and this driver does not refresh it in process. Until in-process
+refresh is demonstrated, bound each Vertex-backed segment to **≤55 minutes from
+a fresh mint**, checkpoint the job before the token can expire, then **resume
+serially under a valid lease with freshly minted credentials**. Never run two
+segments at once on one host.
+
+**Continuation safety (`#609`).** Resume needs **reconciled paid-call
+receipts**. `--resume-job` continues a session; it is **not exactly-once
+spend**, so a job that may have settled a paid call is reconciled before it is
+resumed, and an **unknown settlement stops the run** rather than retrying it.
+
+**Where to change the worker side.** The driver-side budget and the resume guard
+live here; the worker-side `omp-job` is provisioned by `omp-setup.sh` — see the
+promotion section above.
 
 ## Driving the fleet through the AW-3 seam
 
@@ -119,11 +209,18 @@ cover both providers:
   10–120 minutes, lease extensions to 10–480 minutes, workspaces and tool modes
   to closed sets, owner labels to a 1-40 character lowercase token, and job
   identities to a 32-hex token, so a retry with the same `job_id` is
-  idempotent.
+  idempotent. The `run` poll deadline is derived from `--minutes` plus a 300s
+  drain margin unless `--timeout` names an exact deadline.
 - **Guarded termination.** `terminate` requires `--confirm` to repeat the
   instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
   pushed branch is found even if the worker died before uploading `$OMP_OUT`.
+- **Guarded resume.** A `--resume-job` whose recorded client family differs from
+  the new job's is refused before any request is sent, so a cross-provider
+  session is never handed to the wrong client.
+- **Bounded, jittered retry.** Only a transient `Fleet busy` refusal is retried,
+  up to a bounded number of attempts; the re-sent request is byte-identical, so
+  a retry can never start a second job.
 - **Injectable seams.** Pass `invoker=` and `git_runner=` to exercise the whole
   surface offline; see `tests/aws/test_ec2_fleet_transport.py`.
 

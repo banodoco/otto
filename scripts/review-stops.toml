@@ -42,13 +42,6 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
-# Queued and unallocated on the transitions-and-dispatch lane: the pack declares
-# the two stops from its own chain -- RS1 reviews the domain-neutral contract,
-# R closes the integrated candidate -- but no run is authorized and the
-# allowance is still the open owner decision MV-D3, so it records them without
-# the legacy counters.
-"momentum-and-stall-visibility" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
-
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
@@ -76,3 +69,23 @@
 # decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
+
+# Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
+# remain open owner decisions in each pack's inputs.md, so they are declared
+# exempt here until the owner allocates them and records agreed stops (same
+# pattern as #621).
+"actor-agenda" = { stops = [] }
+"momentum-and-stall-visibility" = { stops = [] }
+"otto-controller" = { stops = [] }
+
+# --- architecture-consolidation lane (5 queued project packs) --------------
+# Queued and unallocated (not launched). Each pack proposes one RS<n>
+# plan-judgment stop plus one R landing stop, but the owner has not allocated
+# rounds, so they are declared exempt here until the owner records the agreed
+# stops -- the same pattern as structured-sense-checks and #621. This is a
+# policy amendment and lands ahead of the records PR that adds dev/projects.
+"p1-read-model-and-document-spine" = { stops = [] }
+"p2-decision-and-commit-boundary" = { stops = [] }
+"p3-strata-cli-and-pack-composition" = { stops = [] }
+"p4-headless-runtime-and-relay-boundary" = { stops = [] }
+"p5-peripheral-disposition-and-deletion" = { stops = [] }

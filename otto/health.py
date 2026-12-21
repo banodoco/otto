@@ -1261,6 +1261,41 @@ def _answered_by(observations, ask, settings):
     return None
 
 
+@dataclass(frozen=True)
+class AskThread:
+    """One opening ask joined to its declared answer and supersession.
+
+    Read-only projection shared by board health and the assignment reader
+    (OC-3), so the ordinary answer/supersession predicates stay in one place.
+    ``answer``/``supersession`` are the observations that discharge the ask
+    under the current settings, or None while it remains open."""
+
+    opener: ObservedMessage
+    answer: ObservedMessage | None = None
+    supersession: ObservedMessage | None = None
+
+    @property
+    def open(self):
+        return self.answer is None and self.supersession is None
+
+
+def ask_threads(observations, settings):
+    """Every declared ask joined to its declared answer and supersession.
+
+    Strictly read-only. The same ``_answered_by``/``_superseded_by`` rules that
+    drive ``_ask_findings`` decide which asks are discharged, so a caller never
+    re-derives them. An observation with no parsed message is not an ask."""
+    threads = []
+    for ask in _ordered(observations):
+        message = ask.message
+        if message is None or message.message_type not in settings.get("ask_types"):
+            continue
+        threads.append(AskThread(ask,
+                                 _answered_by(observations, ask, settings),
+                                 _superseded_by(observations, ask, settings)))
+    return tuple(threads)
+
+
 def _ask_findings(observations, settings, now):
     findings = []
     ask_types = set(settings.get("ask_types"))

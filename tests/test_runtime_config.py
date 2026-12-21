@@ -135,6 +135,15 @@ check_in = "30m"
         error = self.refused('\n[runtime]\nsetup_cmd = "make setup\\nmake test"\n')
         self.assertIn("must be one line", error.message)
 
+    def test_control_character_setup_command_is_refused(self):
+        # A TOML basic string escapes a NUL or ESC (\u0000, \u001b); the command
+        # then decodes nonblank but carries control bytes, so an unusable runtime
+        # is refused rather than verified.
+        for escape in ("\\u0000", "\\u001b"):
+            with self.subTest(escape=escape):
+                error = self.refused(f'\n[runtime]\nsetup_cmd = "make{escape}setup"\n')
+                self.assertIn("must not contain control characters", error.message)
+
     def test_git_lfs_must_be_a_boolean(self):
         error = self.refused('\n[runtime]\ngit_lfs = "yes"\n')
         self.assertIn("must be a boolean", error.message)
@@ -230,8 +239,13 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertIn("runtime.setup_cmd", str(raised.exception))
 
     def test_an_undeclared_repository_is_refused(self):
-        with self.assertRaises(UnlistedRepository):
-            preflight_runtime(self.declared(), ["acme/other"])
+        workspace = self.declared()
+        with self.assertRaises(UnlistedRepository) as raised:
+            preflight_runtime(workspace, ["acme/other"])
+        self.assertIn("'repos'", str(raised.exception))
+        with self.assertRaises(UnlistedRepository) as direct:
+            preflight_runtime(workspace).require("acme/other")
+        self.assertIn("'repos'", str(direct.exception))
 
     def test_declared_repositories_and_runtime_verify(self):
         preflight = preflight_runtime(self.declared(), ["acme/app"])
@@ -260,6 +274,20 @@ class RuntimePreflightTests(unittest.TestCase):
                                        runtime=RuntimeConfig(setup_cmd="   ")))
         with self.assertRaises(UnverifiedRuntime):
             preflight_runtime(blank)
+
+    def test_an_unusable_programmatic_setup_command_is_refused(self):
+        # The loader refuses these, but a programmatic RuntimeConfig bypasses it:
+        # the preflight boundary must refuse them too, or a controller starts from
+        # a command it cannot pass to a process.
+        for command in ("make\x00setup", "make\nsetup", "sudo make setup"):
+            with self.subTest(command=command):
+                workspace = self.declared()
+                bad = dataclasses.replace(
+                    workspace,
+                    config=dataclasses.replace(
+                        workspace.config, runtime=RuntimeConfig(setup_cmd=command)))
+                with self.assertRaises(UnverifiedRuntime):
+                    preflight_runtime(bad)
 
 
 if __name__ == "__main__":

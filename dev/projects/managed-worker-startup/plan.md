@@ -1,5 +1,10 @@
 # Managed worker startup
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-managed-worker-startup; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Managed worker startup
 
 **Goal:** Start a fresh, authorized worker on an available host and account for its provider use until shutdown.

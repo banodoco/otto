@@ -1,5 +1,10 @@
 # Software development template
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-software-development-template; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Templates](../../releases/organisations/briefs/templates.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Software development template
 
 **Goal:** Offer a complete development workflow for workspaces that select it. Prove it in Otto dev first. A workspace can retain its own roles, reporting rules or operating model under the [organisation template contract](../organisation-templates/plan.md#outcome-and-scope). A team choosing the software template gets the following capabilities.

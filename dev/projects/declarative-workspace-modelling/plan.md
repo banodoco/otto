@@ -1,5 +1,10 @@
 # Declarative workspace modelling
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-declarative-workspace-modelling; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Declarative workspace modelling
 
 **Goal:** Make it easier for a workspace to describe its own legitimate record shapes, relationships and views without writing common framework code, while preserving the clarity and guarantees of existing Otto workspaces.
