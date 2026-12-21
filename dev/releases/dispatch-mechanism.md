@@ -139,7 +139,7 @@ The switches are astrid-dev changes. They land in astrid-dev's own releases, fro
   - model-usage recording (HB-5);
   - declared shapes beyond Marketing's needs (DS-11);
   - the remaining astrid-dev commands (DT-8);
-  - Otto dev's own lanes on the commands (HB-8, TD-5a).
+  - Otto dev's own lanes on the commands (HB-8, TD-5a);
   - comms lines and CLI (CL-1, CL-2, CL-3, CL-4a, CL-4b): it slips before any protected HB or DS row, and an external gate it misses is carried forward rather than delaying one.
 - The Lead reorders work within scope. Moving a promised outcome out of the release goes to the owner.
 
