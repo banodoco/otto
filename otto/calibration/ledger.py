@@ -46,6 +46,10 @@ _TRIAL_COLUMNS = (
     "subagent_cost_usd",
     "subagent_tokens_json",
     "observed_model",
+    "arm_model",
+    "flag",
+    "frozen_selection_json",
+    "allocation_sha256",
     "thinking",
     "tree_sha256",
 )
@@ -102,6 +106,10 @@ CREATE TABLE IF NOT EXISTS trials (
     subagent_cost_usd REAL,
     subagent_tokens_json TEXT,
     observed_model TEXT,
+    arm_model TEXT,
+    flag TEXT,
+    frozen_selection_json TEXT,
+    allocation_sha256 TEXT,
     thinking TEXT,
     tree_sha256 TEXT,
     PRIMARY KEY (campaign_id, experiment_sha256, task_id, arm, trial_index)
@@ -139,6 +147,10 @@ _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("trials", "actor_cost_usd", "REAL"),
     ("trials", "subagent_cost_usd", "REAL"),
     ("trials", "subagent_tokens_json", "TEXT"),
+    ("trials", "arm_model", "TEXT"),
+    ("trials", "flag", "TEXT"),
+    ("trials", "frozen_selection_json", "TEXT"),
+    ("trials", "allocation_sha256", "TEXT"),
     ("judgments", "judge_tokens_json", "TEXT"),
     ("judgments", "judge_cost_usd", "REAL"),
 )
@@ -288,6 +300,11 @@ class CalibrationLedger:
         subagent_tokens: Any = None,
         subagent_tokens_json: str | None = None,
         observed_model: str | None = None,
+        arm_model: str | None = None,
+        flag: str | None = None,
+        frozen_selection: Any = None,
+        frozen_selection_json: str | None = None,
+        allocation_sha256: str | None = None,
         thinking: str | None = None,
         tree_sha256: str | None = None,
     ) -> None:
@@ -300,8 +317,9 @@ class CalibrationLedger:
                      integrity_status, timed_out, visible_ok, hidden_ok, scope_status,
                      objective_pass, turns, seconds, tokens_json, cost_usd, cost_known,
                      actor_cost_usd, subagent_cost_usd, subagent_tokens_json,
-                     observed_model, thinking, tree_sha256)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     observed_model, arm_model, flag, frozen_selection_json, allocation_sha256,
+                     thinking, tree_sha256)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(campaign_id, experiment_sha256, task_id, arm, trial_index)
                 DO UPDATE SET
                     kind=COALESCE(excluded.kind, trials.kind),
@@ -319,6 +337,10 @@ class CalibrationLedger:
                     actor_cost_usd=COALESCE(excluded.actor_cost_usd, trials.actor_cost_usd),
                     subagent_cost_usd=COALESCE(excluded.subagent_cost_usd, trials.subagent_cost_usd),
                     subagent_tokens_json=COALESCE(excluded.subagent_tokens_json, trials.subagent_tokens_json),
+                    arm_model=COALESCE(excluded.arm_model, trials.arm_model),
+                    flag=COALESCE(excluded.flag, trials.flag),
+                    frozen_selection_json=COALESCE(excluded.frozen_selection_json, trials.frozen_selection_json),
+                    allocation_sha256=COALESCE(excluded.allocation_sha256, trials.allocation_sha256),
                     observed_model=COALESCE(excluded.observed_model, trials.observed_model),
                     thinking=COALESCE(excluded.thinking, trials.thinking),
                     tree_sha256=COALESCE(excluded.tree_sha256, trials.tree_sha256)
@@ -345,6 +367,10 @@ class CalibrationLedger:
                     subagent_cost_usd,
                     subagent_tokens_json if subagent_tokens_json is not None else _as_json(subagent_tokens),
                     observed_model,
+                    arm_model,
+                    flag,
+                    frozen_selection_json if frozen_selection_json is not None else _as_json(frozen_selection),
+                    allocation_sha256,
                     thinking,
                     tree_sha256,
                 ),

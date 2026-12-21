@@ -41,7 +41,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from . import providers, sandbox, snapshot
 from .models import (AcceptancePolicy, CaseSpec, CheckSpec, Corpus, RunOutcome, TurnRecord,
-                     compute_experiment_sha256)
+                     UNKNOWN_OBSERVED, compute_experiment_sha256, provenance_flag)
 from .proxy import AllowlistProxy
 
 #: Campaigns name themselves from the frozen experiment digest.
@@ -793,6 +793,18 @@ def _dispatch_turn(
     return turn
 
 
+def _observed_identity(turn: TurnRecord) -> str:
+    """Rule K2: the single model the executor independently reported, else ``unknown``.
+
+    A turn's ``observed`` set names every ``provider/model`` its transcript
+    reported.  Exactly one distinct selector is that model; none — or several,
+    which no single identity can name — is the literal :data:`UNKNOWN_OBSERVED`
+    sentinel, so what ran is recorded independently of the arm's requested pin.
+    """
+    observed = tuple(dict.fromkeys(str(item) for item in (turn.observed or ())))
+    return observed[0] if len(observed) == 1 else UNKNOWN_OBSERVED
+
+
 def _aggregate_turns(records: Sequence[TurnRecord]) -> TurnRecord:
     """Fold every replay turn into one record: worst integrity, summed cost.
 
@@ -1099,11 +1111,16 @@ def _run_unit(
         except Exception as exc:  # infra failures are data, never a crash
             error = f"{type(exc).__name__}: {exc}"
 
+    observed_model = _observed_identity(turn)
     outcome = RunOutcome(
         case_id=case.id,
         arm=arm,
         arm_provider=spec.provider,
         arm_model=spec.model,
+        observed_model=observed_model,
+        frozen_selection=providers.arm_metadata(arm),
+        allocation_sha256=None,
+        flag=provenance_flag(spec.model, observed_model),
         kind=case.kind,
         turn=turn,
         integrity_status=turn.integrity_status if error is None else "infra_error",
