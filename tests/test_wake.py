@@ -35,12 +35,16 @@ What is asserted here:
 Every test is offline: the reader, the driver and the clock are injected, so no
 token, socket or account is touched.
 """
+import hashlib
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
+
 
 from otto import boards, wake
 from otto.hosts import worker_checkpoint, worker_health
@@ -557,8 +561,9 @@ class EnvelopeTests(unittest.TestCase):
     def envelope(self, generation=3, sender="otto-lead"):
         from otto.shared_reads import sign_event
 
-        return sign_event(SECRET, account="acct-1", endpoint="/repos/x/y/issues/1/comments",
-                          sender=sender, delivery_id="dlv-1", generation=generation)
+        return sign_event(
+            SECRET, account="acct-1", endpoint=f"/repos/{REPO}/issues/1/comments",
+            sender=sender, delivery_id="dlv-1", generation=generation)
 
     def test_a_verified_envelope_carries_the_wake_generation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -590,6 +595,79 @@ class EnvelopeTests(unittest.TestCase):
                 seam(temporary, reader=trigger_reader(), secret=None).boot(
                     request(), envelope=self.envelope(), now=1000.0)
             self.assertIn("shared secret", str(caught.exception))
+
+    def test_an_event_for_another_account_cannot_dispatch_this_request(self):
+        """A signed event for one account never authorises another's request."""
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(account="acct-2"), envelope=self.envelope(), now=1000.0)
+            self.assertIn("signed for account 'acct-1'", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_an_event_for_another_target_cannot_dispatch_this_request(self):
+        """The signed target is bound to the request's repository."""
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(repository="other/repo"), envelope=self.envelope(), now=1000.0)
+            self.assertIn("names target 'banodoco/otto'", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_an_event_naming_no_repository_target_is_refused(self):
+        """An unprovable target is never accepted as a match."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint="/installation/repositories", sender="otto-lead",
+                              delivery_id="dlv-2", generation=4)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(request(), envelope=envelope, now=1000.0)
+            self.assertIn("names no repository target", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+
+
+class SharedReadScopeTests(unittest.TestCase):
+    """The wake reader's cache scope is the host's credential, never the label.
+
+    ``otto wake-role --account`` is a caller-supplied label. If the reader's
+    cache scope followed it, two different tokens claiming one account would
+    share cached board bodies. The production ``_build_seam`` therefore lets
+    ``default_board_reader`` derive the scope from the credential context
+    (``otto/boards.py:board_credential_scope``); these cases prove it.
+    """
+
+    def args(self, **overrides):
+        values = {
+            "role": "manager", "session": "sess-1", "account": "acct-1", "repo": REPO,
+            "comment_id": COMMENT_ID, "lease_store": Path("/tmp/wake-lease.json"),
+            "ttl_seconds": wake.DEFAULT_TTL_SECONDS, "trusted_sender": ["otto-lead"],
+            "cache_dir": None, "board_issue": 0, "run": "", "tail_limit": 10,
+            "manifests": None, "attempt_id": "", "envelope": None,
+            "event_secret_file": None, "health_observations": None, "state_dir": None,
+            "exit": False,
+        }
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def scope_for(self, token):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": token}):
+            return wake._build_seam(self.args()).reader.scope
+
+    def test_the_reader_scope_is_derived_from_the_credential_not_the_label(self):
+        scope = self.scope_for("token-a")
+        self.assertNotEqual(scope, "acct-1")
+        self.assertEqual(scope, "ctx-" + hashlib.sha256(b"token-a").hexdigest()[:16])
+
+    def test_two_tokens_claiming_one_account_get_isolated_scopes(self):
+        self.assertNotEqual(self.scope_for("token-a"), self.scope_for("token-b"))
 
 
 class SafeStopTests(unittest.TestCase):

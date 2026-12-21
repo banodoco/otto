@@ -525,6 +525,25 @@ def check_trusted_sender(comment: TriggerComment, *, trusted_senders: Any) -> st
     return comment.author
 
 
+#: The signed target an invalidation names is an exact REST path of the form
+#: ``/repos/{owner}/{name}/...``. Only that shape can be bound to a request's
+#: repository; anything else is refused rather than trusted.
+REPOSITORY_TARGET = re.compile(r"^/repos/([^/]+/[^/]+)(?:/|$)")
+
+
+def _repository_of(endpoint: Any) -> str:
+    """The ``owner/name`` a signed target addresses, or a refusal.
+
+    A target that names no repository cannot be bound to a request, so it is
+    refused: an unprovable target is never treated as a match.
+    """
+    text = _text(endpoint, "endpoint")
+    match = REPOSITORY_TARGET.match(text)
+    if match is None:
+        raise WakeRefused(f"the wake envelope names no repository target: {text!r}")
+    return match.group(1)
+
+
 @dataclass(frozen=True)
 class BoardTailEntry:
     """One already-classified comment in the board tail of a brief."""
@@ -1013,6 +1032,8 @@ class WakeSeam:
         """
         now = self._now(now)
         event = self._verify_envelope(envelope)
+        self._bind_envelope(event, request)
+
         trigger = read_trigger_comment(self.reader, repository=request.repository,
                                        comment_id=request.comment_id)
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
@@ -1071,6 +1092,33 @@ class WakeSeam:
             "delivery_id": event.delivery_id, "generation": event.generation,
             "representation": event.representation,
         }
+
+    def _bind_envelope(self, event: dict[str, Any] | None, request: WakeRequest) -> None:
+        """Bind a verified event to the dispatch it authorises, or refuse.
+
+        A verified envelope proves *an* event was signed by a trusted sender;
+        it does not prove the request the caller supplied is the one that
+        event was issued for. The signed account and target must therefore
+        match the request's, or a valid event for one account/target could be
+        replayed with a request naming another and a different trusted
+        comment. The check runs before any read and before the lease is
+        joined, so a mismatch leaves the role unclaimed and the store
+        unwritten.
+
+        No envelope is no binding: a caller that carried no signed
+        invalidation is already treated as generation 1 by ``boot``.
+        """
+        if event is None:
+            return
+        if event["account"] != request.account:
+            raise WakeRefused(
+                f"the wake envelope is signed for account {event['account']!r}, "
+                f"not the request's {request.account!r}")
+        target = _repository_of(event["endpoint"])
+        if target != request.repository:
+            raise WakeRefused(
+                f"the wake envelope names target {target!r}, "
+                f"not the request's {request.repository!r}")
 
     def _checkpoint_state(self, attempt_id: str) -> dict[str, Any]:
         if not attempt_id:
@@ -1658,8 +1706,11 @@ def _event_secret(args) -> str | bytes | None:
 def _build_seam(args) -> WakeSeam:
     from .shared_reads import SharedReadCoordinator, shared_board_reader
 
-    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir,
-                                 scope=args.account)
+    # The cache scope is the host's own credential context, never the caller's
+    # ``--account`` label: a scope taken from the request would let two tokens
+    # claiming one account share a cache. ``default_board_reader`` derives it
+    # from ``board_credential_scope()`` and refuses a host with no context.
+    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir)
     store = worker_checkpoint.CheckpointStore(args.manifests) if args.manifests else None
     return WakeSeam(reader=reader, lease_store=LeaseStore(args.lease_store),
                     checkpoint_store=store, trusted_senders=args.trusted_sender,
