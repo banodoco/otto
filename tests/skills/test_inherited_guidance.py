@@ -234,7 +234,9 @@ class RealPackageTests(unittest.TestCase):
         self.assertEqual(json.loads(output)["source"], (PACKAGE_ROOT / "docs/contract.md").read_text())
         self.assertEqual(snapshot(self.root), before)
         expected = expected_packages(self.root, self.config)
-        self.assertEqual(set(expected), PACKAGE_SKILLS | {"studio-local-draft", "studio-local-stand-up"})
+        # Availability is not activation: with no organisation selected only the
+        # workspace's own skills and the always-on stand-up front door generate.
+        self.assertEqual(set(expected), {"otto-stand-up", "studio-local-draft", "studio-local-stand-up"})
         build_packages(self.root, self.config)
         self.assertEqual(check_packages(self.root, self.config), [])
         output = self.root / self.config.output
@@ -253,8 +255,8 @@ class RealPackageTests(unittest.TestCase):
         local_fixture(foreign)
         other = load_skill_config(foreign)
         build_packages(foreign, other)
-        (destination / "otto-plan").symlink_to(
-            foreign / other.output / "otto-plan", target_is_directory=True)
+        (destination / "otto-stand-up").symlink_to(
+            foreign / other.output / "otto-stand-up", target_is_directory=True)
         build_packages(self.root, self.config)
         before = snapshot(destination)
         with self.assertRaisesRegex(ValueError, "foreign symlink"):
@@ -286,7 +288,12 @@ class ResolutionTests(unittest.TestCase):
         self.replacement.write_text(self.replacement.read_text() + "\n## Rules\nLocal procedure only.\n")
         self.package_id = "otto:workstreams/coordination"
         self.local_id = "workspace:studio:shared/workstreams/coordination"
-        self.config = replace(self.config, replacements=((self.package_id, self.local_id),))
+        # A chosen operating model names the inherited workstreams it activates;
+        # this synthetic package declares no organisation, so name them directly.
+        self.config = replace(self.config,
+                              replacements=((self.package_id, self.local_id),),
+                              activation=frozenset({"otto:workstreams/coordination",
+                                                    "otto:workstreams/check-in"}))
 
     def test_parent_follows_replacement_but_original_markdown_link_does_not(self):
         all_docs = discover_documents(self.root, self.config, include_replaced=True)
@@ -497,7 +504,7 @@ class InheritedWheelTests(unittest.TestCase):
             self.assertEqual(run(otto, "skills", "check", cwd=workspace), "")
             output = workspace / ".generated/skills"
             self.assertEqual({path.name for path in output.iterdir()},
-                             PACKAGE_SKILLS | {"studio-local-draft", "studio-local-stand-up"})
+                             {"otto-stand-up", "studio-local-draft", "studio-local-stand-up"})
             self.assertEqual((output / "otto-stand-up/repo").resolve(), installed_root)
             self.assertEqual((output / "studio-local-stand-up/repo").resolve(), workspace)
             target = output / "otto-stand-up/repo/docs/contract.md"
