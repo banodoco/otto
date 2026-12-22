@@ -539,6 +539,18 @@ def _field_rows(text: str, field: str):
     return header, fenced, body
 
 
+def _header_declared(workspace: Workspace, record: Record, kind: RecordKind) -> bool:
+    """Whether the source declares a live header selector, indented included.
+
+    Indented selectors (up to three spaces) are valid Markdown but never reach
+    ``Record.fields``, so the source is inspected before the unrelated-record
+    shortcut. Only the header reader can declare one.
+    """
+    return (kind.reader == "headers"
+            and bool(_field_rows(_read_source(workspace, record.source.path),
+                                 kind.template_field)[0]))
+
+
 def _header_selection(text: str, source: SourceLocation, kind: str) -> TemplateSelection | None:
     header, fenced, body = _field_rows(text, "Template")
     if len(header) > 1:
@@ -1044,12 +1056,15 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 source = SourceLocation(record.source.path, _h1(text))
                 selection = _selection(text, source)
             else:
-                # Leave unrelated records alone in workspaces with no template
-                # for this kind. Still diagnose an explicit wrong-kind selection.
-                if (not kind.pack and kind.name not in template_kinds
-                        and kind.template_field not in record.fields):
-                    continue
                 source = record.source
+                # Leave unrelated records alone in workspaces with no template
+                # for this kind, but inspect a valid header selector first: an
+                # explicit wrong-kind selection must still be refused at its
+                # authored line, even when the parsed fields omitted it.
+                if (not kind.pack and kind.name not in template_kinds
+                        and kind.template_field not in record.fields
+                        and not _header_declared(workspace, record, kind)):
+                    continue
                 selection = _record_selection(workspace, kind, record)
             if selection is None:
                 if not kind.pack:
