@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P4 `R` landing SHA on main; RS0-3 and RS0-5b owner rulings
+**Waiting on:** P4 `R` landing SHA on main; `RS0-3` and `RS0-5b` ruled (owner, 22 December 2026) — move the peripherals out, and decide each shared guidance target individually
 
 ## Outcome and scope
 
