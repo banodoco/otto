@@ -38,6 +38,10 @@ A temporary `DECISION` counts only with an `expires_at`; without one it is refus
 <!-- applies_to: leader, orchestrator, manager -->
 At most ten lines for routine STATUS; an unchanged Fast Pulse posts nothing rather than a one-line "no change". See [check-in](workstreams/check-in.md#report-by-role).
 
+## Programme sweep size
+<!-- applies_to: leader, orchestrator -->
+A programme sweep pass admits at most **twelve** fixes — **one repository per item** and **one release per item** — and records overflow for the next pass. The cap is a default, not a law: a workspace may narrow or widen it, and a wider cap never widens the sweep's authority ([the bounded programme sweep](workstreams/programme-triage.md#the-bounded-programme-sweep)).
+
 ## Scheduler offset
 <!-- applies_to: leader, orchestrator, manager -->
 A minute other than :30, unless the governing run binds an explicit schedule. Verify the actual wake path in [check-in](workstreams/check-in.md#prove-resume).

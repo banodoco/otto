@@ -1,14 +1,14 @@
 ---
 description: Route each cross-release item to one terminal home with a seven-step first-match rubric, then recalibrate the rubric against the placements it actually made.
 skill: true
-applies_to: initiative-lead, leader, orchestrator
+applies_to: leader
 ---
 
 # Programme triage
 
 ## When to use
 
-When a workspace runs two or more releases at once and cross-release items — friction-scout findings, contributor branches and pull requests, bug reports, gap intake — arrive faster than the releases that own them can absorb them. Run it as the routing half of the [bounded programme sweep](../roles/initiative-lead.md#the-bounded-programme-sweep), per item, as each item is grounded. Never reconstruct the queue from memory later; a home chosen at the end of the day is a guess about a run nobody can still read.
+When a workspace runs two or more releases at once and cross-release items — friction-scout findings, contributor branches and pull requests, bug reports, gap intake — arrive faster than the releases that own them can absorb them. Run it as the routing half of the [bounded programme sweep](#the-bounded-programme-sweep), per item, as each item is grounded. Never reconstruct the queue from memory later; a home chosen at the end of the day is a guess about a run nobody can still read.
 
 ## Outcome
 
@@ -16,7 +16,7 @@ Every item lands on exactly one terminal home, chosen by the **first rubric step
 
 ## Inputs
 
-The live front-door board and its items; the active releases, their lanes, plan records and quarantines; the open issues and pull requests that already cover a symptom; the friction-scout pack's routing-matrix guardrails where that pack is installed; and this rubric's own placement history, kept for the [calibration loop](#calibrating-the-rubric).
+The live front-door board and its items; the active releases, their lanes, plan records and quarantines; the open issues and pull requests that already cover a symptom; and this rubric's own placement history, kept for the [calibration loop](#calibrating-the-rubric).
 
 ## Procedure
 
@@ -28,16 +28,26 @@ Post one addressed `type: REQUEST` per routine pass on the front door, linking e
 
 Every item has one terminal home, its proof gate and its receiver; a home that was chosen but not yet written down is recorded as a claim left, not a placement. The week's placements are reconciled against the rubric, and a step is amended only at the calibration threshold in this document, never silently.
 
+## The bounded programme sweep
+
+Run the sweep as the programme's only intake and triage path, on the [check-in cadence](../settings.md#check-in-cadence), or on demand when a run is producing items faster than the releases that own them can absorb them.
+
+**Triage every item immediately** through the [first-match rubric](#the-first-match-rubric). Admit at most the [programme sweep size](../settings.md#programme-sweep-size) fixes per pass — twelve by default — **one repository per item** and **one release per item**, and record overflow for the next pass. Cross-release coherence decisions remain outside fix execution.
+
+**Red-first, always.** Require red-first proof against each admitted fix's base commit, then green against its candidate.
+
+Record each pass's admitted IDs, repository, release and red/green receipts. **The sweep grants no execution or merge authority.** The receiving Release Lead confirms authorised capacity before landing, and preserves applicable permits, holds, independent reviews and landing guards.
+
 ## The first-match rubric
 
 Read down the list and take the first row that matches. The order is the whole judgement: it runs from "this already exists" to "only the owner can decide".
 
 1. **Already owned.** An open issue, plan or pull request already covers this symptom, with the **same matching cause** and an **accountable receiver**. → **Alias it**, pointing at the canonical item; file nothing new. The cheapest correct answer is usually "this already exists".
-2. **A deliberate boundary.** It reproduces, but it is an intended design boundary, not a defect, **cited against accepted design evidence**. → **Close with reason**, recording the boundary as deliberate with that evidence. Deciding that something is deliberate is a result, not a miss.
+2. **Not a defect.** It is not real at the grounded commit, it is deliberately out of scope, or it is an intended design boundary — **cited against accepted design evidence**. → **Close with reason**, recording the disposition and its evidence. Deciding that something is deliberate, out of scope or not real is a result, not a miss.
 3. **Release-local immediate harm.** It is doing active damage inside one release right now — a broken main, a leak. → **Route it straight to that release's Release Lead** through its release contribution route, even before a fix exists ([Lead-owned miscellaneous contributions](../workstreams/release-lane-delivery.md#lead-owned-miscellaneous-contributions)). Harm does not wait for triage to finish. Active machinery harm is **not** this step: a dispatch outage, a host adapter or a stalled platform run went to Chairman intake before matching.
-4. **One release, mergeable.** It is a defect inside one open release's repository, its fix fits one owner's scope, and a focused test can prove it, with **open, unquarantined intake** and **no cross-release consumer impact**. → **A red-first row on that release's sweep or fixes lane** ([sweep the contribution queue](../workstreams/queue-sweep.md#procedure)), proven red against the base commit then green. An operator workaround that is correct precisely because it is never merged (a pin bump, an environment export) is recorded as such, not filed as a merge candidate.
-5. **Cross-release coherence.** It changes a shared contract, schema, module boundary or pipeline that more than one release consumes. → **A programme item you own**: either the coherence call itself, or a **carry** that decouples it from the current freeze and records the release that revisits it ([daily programme zoom-out](../roles/initiative-lead.md#daily-programme-zoom-out)).
-6. **An unowned structural invariant that needs the owner now.** No release, lane, plan or repository owns it, it is not merely large, and it turns on an **identified decision that is necessary now and that only the owner can make** ([who decides what](../operating-contract.md#who-decides-what)). → **One immediate, owner-only proposal to the owner**, stating in one sentence why steps 1 to 5 could not take it. An unowned invariant whose owner decision is deferrable, or that bears only on a future release, does **not** match here — it falls to step 7. Stay within the [two pending proposals](../roles/initiative-lead.md#no-more-than-two-pending-proposals) the role may hold, and remember this is the only step that requests owner authority, so it is the last resort, never the first.
+4. **One release, mergeable.** It is a defect inside one open release's repository, its fix fits one owner's scope, and a focused test can prove it, with **open, unquarantined intake** and **no cross-release consumer impact**. → **A red-first row on that release's sweep or fixes lane** ([Lead-owned miscellaneous contributions](release-lane-delivery.md#lead-owned-miscellaneous-contributions)), proven red against the base commit then green. An operator workaround that is correct precisely because it is never merged (a pin bump, an environment export) is recorded as such, not filed as a merge candidate.
+5. **Cross-release coherence.** It changes a shared contract, schema, module boundary or pipeline that more than one release consumes. → **A programme item you own**: either the coherence call itself, or a **carry** that decouples it from the current freeze and records the release that revisits it ([daily programme zoom-out](#daily-programme-zoom-out)).
+6. **An unowned structural invariant that needs the owner now.** No release, lane, plan or repository owns it, it is not merely large, and it turns on an **identified decision that is necessary now and that only the owner can make** ([who decides what](../operating-contract.md#who-decides-what)). → **One immediate, owner-only proposal to the owner**, stating in one sentence why steps 1 to 5 could not take it. An unowned invariant whose owner decision is deferrable, or that bears only on a future release, does **not** match here — it falls to step 7. Stay within the [two pending proposals](#no-more-than-two-pending-proposals) the role may hold, and remember this is the only step that requests owner authority, so it is the last resort, never the first.
 7. **Otherwise, the backlog.** It is real but not now. → **A dated backlog row** naming the release that opens it, the condition that revisits it, and a **named recheck owner** for every remaining case, so "later" has a trigger and an accountable reader rather than a hope.
 
 ## Calibrating the rubric
@@ -46,11 +56,36 @@ A rubric is a claim about where items belong, and a claim is worth only what its
 
 - **Weekly, up to twenty new resolved placements.** Score up to twenty new resolved placements, retaining incomplete samples until twenty are scored. Reconcile each placement once.
 - **Score the misfires, not the total.** A placement is a misfire when the item ended somewhere the rubric's step would not have sent it: routed to the owner when step 4 would have taken it, filed on a lane that could not merge it, carried when it should have been closed.
-- **Amend at the threshold.** Two or more misfires in twenty is a rubric fault, not twenty item-specific mistakes: change the offending step here, in this document, and re-run the loop on the next twenty. One misfire is noise; a repeated one is a missing rule.
+- **Amend at the threshold.** Two or more misfires in twenty is a rubric fault, not twenty item-specific mistakes: one misfire is noise, a repeated one is a missing rule. Where the fault is in this shared rubric, **file an Otto issue carrying the misfires and the exact step you would change** and run the workspace's own **named local rule** until the package carries the fix — never edit the shared copy in place, and never ask one workspace to change it for everyone. Where this rubric is a workspace's own copy, change the offending step here and re-run the loop on the next twenty.
 - **Record the amendment, not the argument.** The loop's product is a shorter, sharper rubric with its evidence, not a longer thread about individual items.
 
 The loop is small on purpose: twenty placements is an afternoon's work and enough to catch a step that sends the wrong work to the owner, which is the one error expensive enough to fix first.
 
-## Source trace
+## Daily programme zoom-out
 
-The rubric's shape — first-match, cheapest home first, one home per item — generalises the friction-scout workstream's own routing, which orders its buckets from cheapest to most consequential (`scout-friction.md`) and keeps its awkward cases in a separate guardrail matrix (`routing-matrix.md`). The calibration loop measures the rubric against the placements it actually made: a routing rule that is never measured against its outcomes is folklore.
+Once a day, step back from the individual releases and read the programme as one object:
+
+- the **shared contracts in flight** — which release is about to change one another release consumes;
+- the **freezes approaching** — which release is closing, and which late items must become carries rather than casualties;
+- the **carries forming** — one dated note per carry, naming the source release, the exact head and the release that revisits it;
+- the **collision risk** — two releases about to become competing writers of the same shared surface.
+
+The zoom-out is one short note, not a second status ledger. Its value is catching a cross-release collision a week early, at the boundary, where one ruling still fixes it.
+
+## Anti-shadow-PM timeout
+
+You will be tempted to manage inside a release — re-planning a lane, re-running its checks, accepting its cards — whenever a Release Lead is slow, absent or overwhelmed. That is a **shadow programme manager**, and it quietly destroys the altitude the programme depends on.
+
+Stop intervening immediately. Within **24 hours** of the first attempted intervention, return the decision to the Release Lead or escalate the vacancy once.
+
+## No more than two pending proposals
+
+Keep at most **two** proposals open with the owner at any time. A third waits until one closes, or displaces the weakest — never a silent extra option bolted onto an existing proposal.
+
+Every proposal carries four parts ([who decides what](../operating-contract.md#who-decides-what)): the **options**, your **recommendation**, a **response deadline** and the **default** within existing authority. Silence leaves every reserved decision on hold. The options are exhaustive but short, and **"do nothing" is always one of them**: a proposal with no null option is not a decision, it is pressure.
+
+## Model triggers
+
+Resolve every binding from the workspace's `model-routing.yaml`, never from prose ([resolve bindings](start-session.md#resolve-bindings), [route families](../settings.md#route-model-families)). The programme needs **breadth, not a frontier model per tick**, so the role's triggers are deliberately cheap:
+
+Use the configured pooled lead for wakes. Delegate mechanical passes to `triage` where declared or `N`. Resolve independent, read-only `plan_judgment` and `advisor` through [judgment bindings](../settings.md#judgment-bindings), not the `S` execution route. Reserve `T` for [user-visible taste checks](sense-check.md#choose-the-check).
