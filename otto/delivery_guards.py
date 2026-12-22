@@ -817,6 +817,38 @@ def _qualification_claims(policy, identity, packet):
     return errors
 
 
+# The named Otto publication checker (SW R1.7). A release's publication receipt
+# must cover its exact tag, commit, artifact and installed identity; a bare
+# boolean confirms nothing about identity. One rule serves the archived release
+# and the release transition's local publication binding, so a mismatched tag,
+# artifact or installation is refused rather than accepted.
+PUBLICATION_IDENTITY = ("version", "commit", "artifact", "installed")
+
+
+def publication_identity_errors(expected, published):
+    """How a published receipt fails the release's exact published identity."""
+    if not isinstance(published, dict):
+        return ["publication requires an identity, not a bare result"]
+    errors = []
+    version = expected.get("version")
+    if not _present(version) or any(c.isspace() for c in str(version)):
+        errors.append("publication requires an exact version")
+    if not _sha(expected.get("commit")):
+        errors.append("publication requires the exact commit")
+    if published.get("commit") != expected.get("commit"):
+        errors.append("publication commit does not match the release cut")
+    if published.get("tag") != "v" + str(version):
+        errors.append("publication tag does not match the release version")
+    for name in ("artifact", "installed"):
+        if published.get(name) != expected.get(name) or not _sha(published.get(name), 64):
+            errors.append(f"publication {name} does not match the release candidate")
+    if not _receipt(published.get("receipt")):
+        errors.append("publication requires a durable receipt")
+    if not _receipt(published.get("decision")):
+        errors.append("publication requires an authorised decision")
+    return errors
+
+
 def inspect_qualification(workspace, args):
     errors = _required(args, QUALIFICATION_ARGS)
     if errors:
