@@ -189,6 +189,45 @@ class InboxRow:
         return self.message_type in INTERRUPT_TYPES and self.state != RESOLVED
 
 
+def _answered_ids(messages) -> set:
+    """The message ids a later comment answers (links the ask via ``reply_to``).
+
+    A ``REQUEST`` is answered only by a posted comment that names it; that link
+    is the board's own record of a resolution, so it survives a deleted store."""
+    return {message.reply_to for message, _created in messages if message.reply_to}
+
+
+def project_inbox(messages, store, *, role: str, session: str, generation: int,
+                  now=None) -> list[InboxRow]:
+    """Rebuild the Turn-1 inbox from the board alone, overlaying the local cache.
+
+    ``messages`` is the transport's own ``(BoardMessage, created_at)`` stream, as
+    :func:`otto.boards.read_messages` returns it.  Every message addressed to
+    ``role`` (or ``all``) and to ``session`` (or a broadcast) becomes a row; its
+    state is the board's own truth -- a message an answer links is ``resolved`` --
+    with the local ``hosts.json`` row used only as the cache for the
+    ``acknowledged`` step the board does not itself record.
+
+    The store is a disposable projection, never the truth: deleting it mid-run
+    loses no ask (every ask comes from the board) and no resolution (a resolution
+    is a posted answer).  The next read rebuilds every ``unread ->
+    acknowledged -> resolved`` row from the comments it was derived from."""
+    answered = _answered_ids(messages)
+    rows: list[InboxRow] = []
+    for message, created in messages:
+        if message.to_role not in (role, "all"):
+            continue
+        if message.to_session is not None and message.to_session != session:
+            continue
+        cached = read_row(store, message.message_id, generation)
+        state = RESOLVED if message.message_id in answered else cached.state
+        rows.append(InboxRow(message_id=message.message_id,
+                             message_type=message.message_type,
+                             sender=message.from_role, posted_at=created,
+                             state=state))
+    return rows
+
+
 def _age(posted_at, *, now):
     """Whole-seconds age of ``posted_at``, or ``None`` when it is unreadable."""
     if not posted_at:

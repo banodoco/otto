@@ -958,6 +958,9 @@ class TurnOneBrief:
     #: Held ``STATUS``/``CLAIM`` check-ins, deduplicated by
     #: ``(repo, issue, comment_id)``, surfaced to the recipient on wake.
     held_check_ins: tuple[Mapping[str, Any], ...] = ()
+    #: The Turn-1 inbox block (CL-3), the *same* text the brief's envelope layer
+    #: carries, so what a session is woken with and what it then reads agree.
+    inbox: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -971,6 +974,7 @@ class TurnOneBrief:
             "journal": [dict(entry) for entry in self.journal],
             "directory": [dict(entry) for entry in self.directory],
             "held_check_ins": [dict(entry) for entry in self.held_check_ins],
+            "inbox": self.inbox,
         }
 
     def render(self) -> str:
@@ -1016,6 +1020,9 @@ class TurnOneBrief:
                 lines.append(text.rstrip("\n"))
         else:
             lines.append("(no rendered brief layers)")
+        lines.append("--- turn-1 inbox ---")
+        lines.append(self.inbox.rstrip("\n") if self.inbox
+                     else "(no inbox rendered)")
         lines.append("--- who you can message ---")
         if self.directory:
             for recipient in self.directory:
@@ -1151,6 +1158,7 @@ class WakeSeam:
         layers = dict(rendered.get("layers") or {})
         directory = tuple(rendered.get("directory") or ())
         held_check_ins = tuple(rendered.get("held_check_ins") or ())
+        inbox = str(rendered.get("inbox") or "")
         journal = self._journal(request)
         lease = self.leases.acquire(
             role=request.role, session=request.session, account=request.account,
@@ -1168,7 +1176,7 @@ class WakeSeam:
             generation=lease.generation, wake_id=lease.wake_id, trigger=trigger,
             board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names(),
             layers=layers, journal=journal,
-            directory=directory, held_check_ins=held_check_ins)
+            directory=directory, held_check_ins=held_check_ins, inbox=inbox)
         return Wake(lease=lease, trigger=trigger, brief=brief, event=event,
                     hooks=self.hooks.declared(), hook_results=hook_results)
 

@@ -16,11 +16,14 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from otto.boards import BoardMessage
 from otto.comms_inbox import (
     ACKNOWLEDGED, INBOX_LIMIT, RESOLVED, STALE_INTERRUPT_AFTER, UNREAD,
-    InboxError, InboxRow, acknowledge, lifecycle_key, read_row, render_inbox,
-    resolve)
+    InboxError, InboxRow, acknowledge, lifecycle_key, project_inbox, read_row,
+    render_inbox, resolve)
 from otto.hosts.base import BindingStore
+from otto.runtime.brief import render_brief
+from otto.wake import TriggerComment, TurnOneBrief
 
 
 class LifecycleTest(unittest.TestCase):
@@ -131,6 +134,92 @@ class InboxRenderTest(unittest.TestCase):
         self.assertIn("could not read https://x/176", text)
         self.assertNotIn("no open mail", text)
         self.assertIn("https://x/176", text)
+
+
+class ProjectInboxTest(unittest.TestCase):
+    """The board is the truth; the local store is a disposable projection."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = BindingStore(Path(self.tmp.name))
+        self.addCleanup(self.tmp.cleanup)
+
+    def _msg(self, mid, *, mtype="REQUEST", frm="lead", to_role="orchestrator",
+             to_session=None, reply_to=None):
+        return BoardMessage(run="r-1", message_id=mid, from_role=frm, to_role=to_role,
+                            message_type=mtype, reply_to=reply_to, body="x",
+                            to_session=to_session)
+
+    def _stream(self, *messages):
+        return tuple((message, "2026-01-01T00:00:00Z") for message in messages)
+
+    def test_a_deleted_store_loses_no_ask(self):
+        stream = self._stream(self._msg("m-ask"), self._msg("m-status", mtype="STATUS"),
+                              self._msg("m-bc", to_role="all"),
+                              self._msg("m-foreign", to_role="someone-else"))
+        rows = project_inbox(stream, self.store, role="orchestrator",
+                             session="s-1", generation=1)
+        self.assertEqual({row.message_id for row in rows}, {"m-ask", "m-status", "m-bc"})
+        self.assertTrue(all(row.state == UNREAD for row in rows))
+        self.assertTrue(all(row.sender == "lead" for row in rows))
+
+    def test_a_posted_answer_is_the_board_derived_resolution(self):
+        stream = self._stream(self._msg("m-ask"),
+                              self._msg("m-answer", mtype="STATUS", reply_to="m-ask"))
+        rows = {row.message_id: row.state for row in project_inbox(
+            stream, self.store, role="orchestrator", session="s-1", generation=1)}
+        self.assertEqual(rows["m-ask"], RESOLVED)
+        self.assertEqual(rows["m-answer"], UNREAD)
+
+    def test_the_local_cache_supplies_the_acknowledged_step(self):
+        acknowledge(self.store, message_id="m-ask", generation=1,
+                    role="orchestrator", session="s-1")
+        rows = project_inbox(self._stream(self._msg("m-ask")), self.store,
+                             role="orchestrator", session="s-1", generation=1)
+        self.assertEqual(rows[0].state, ACKNOWLEDGED)
+
+    def test_a_message_for_another_session_is_not_projected(self):
+        stream = self._stream(self._msg("m-1", to_session="s-2"))
+        self.assertEqual(
+            project_inbox(stream, self.store, role="orchestrator",
+                          session="s-1", generation=1), [])
+
+
+class RenderSurfaceTest(unittest.TestCase):
+    """The one block, rendered into both the brief envelope and the wake seam."""
+
+    def _rows(self):
+        return [InboxRow(message_id="m-ask", message_type="REQUEST", sender="lead",
+                         posted_at="2026-01-01T00:00:00Z")]
+
+    def _now(self):
+        return datetime(2026, 1, 1, 0, 30, tzinfo=timezone.utc)
+
+    def test_brief_envelope_carries_the_block_above_the_directory(self):
+        rendered = render_brief(role="worker", reference_docs={"plan": "dev/plan.md"},
+                                inbox_rows=self._rows(),
+                                inbox_board_url="https://x/176", inbox_now=self._now())
+        self.assertTrue(rendered["ok"], rendered.get("reasons"))
+        block = rendered["inbox"]
+        self.assertIn("**Inbox**", block)
+        self.assertIn("m-ask", block)
+        envelope = rendered["layers"]["envelope"]
+        self.assertIn(block.rstrip("\n"), envelope)
+        self.assertLess(envelope.index("**Inbox**"),
+                        envelope.index("**Who you can message**"))
+
+    def test_wake_seam_renders_the_same_block(self):
+        block = render_inbox(self._rows(), board_url="https://x/176", now=self._now())
+        brief = TurnOneBrief(role="worker", session="s-1", account="acct",
+                             generation=1, wake_id="w-1",
+                             trigger=TriggerComment(comment_id=1, repository="o/r",
+                                                    author="lead", body="wake"),
+                             inbox=block)
+        text = brief.render()
+        self.assertIn(block.rstrip("\n"), text)
+        self.assertEqual(brief.to_dict()["inbox"], block)
+        self.assertLess(text.index("--- turn-1 inbox ---"),
+                        text.index("--- who you can message ---"))
 
 
 if __name__ == "__main__":
