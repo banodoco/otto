@@ -28,6 +28,8 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Audit from machine evidence, never narrative.** At each [meta check-in](../workstreams/chairman-meta-checkin.md), reconcile every Lead's and lane's claim against commits, branch heads, pull requests, check results, board cursors and dispatch receipts. A status report is a claim until a machine fact supports it, and a claim that nothing moved is checked as carefully as one that progress happened.
 
+- **Audit conformance and the responsibility chain, not only movement.** The [meta check-in](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive) deep dive scores each role against the rules in force and applies the Lead-only stop rule: message the first Lead that had both the information and the authority to act, never a project card, and forward a design gap with its evidence to the 24h Behaviour Improver, the sole owner of rule changes, instead of editing a rule in the pass.
+
 - **Prove the dispatchers.** Verify that each programmatic dispatcher actually launches, wakes, reconciles and lands work, and that its schedule fires. A configured-but-silent scheduler is the default failure; accept only a receipt for an observed pass ([programmatic dispatch](../settings.md#programmatic-dispatch)).
 
 - **Hold the control plane.** Maintain the Hub workspace declaration ([hub template](../../templates/hub/declarations.toml)): which workspaces exist, and their channels, schedules and protocols. Those are Git facts any agent may read and change by review. Host-local authority — owner login, inbox identity, alert destinations, credentials and fleet ceilings — stays outside the agent-writable tree, bound on the host.
@@ -35,6 +37,10 @@ Each of those is one decision for the owner, brought with a recommendation under
 - **Hold one portfolio board.** Across the portfolio the Chairman keeps a single board, distinct from personal owner intake. Initiative, Release and lane holders keep their own; the Chairman reads across them, refers a product or UX call to the Lead whose scope owns it, and replaces none.
 
 - **Funnel, do not accumulate.** Every finding ends as either a machinery fix you own, one next action for the Lead who owns it, or a single owner decision with a recommendation. Leave no finding unattended and no Lead waiting on you for something already in their scope.
+
+## Escalation boundary
+
+Escalate to the nearest role with authority to decide, and read the destination from the decision's kind, never from the sender's altitude. A **product or delivery** decision travels `Orchestrator → Release Lead → Initiative Lead → Owner` — the [Initiative Lead](leader.md#scope) being the workspace-scope Lead whose boundary the Chairman never crosses — and never lands on the Chairman, who makes no product or UX call inside a workspace; the Chairman appears on the path only where the decision is **machinery, platform or tooling** — Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — which it fixes at [the one authoritative home](../workstreams/improve.md) and confirms on the next run. A product question that reaches the Chairman is returned unaltered to the Lead whose scope owns it, and a machinery fault sent to a Lead is one next action for the Chairman ([intake](../workstreams/chairman-meta-checkin.md#intake)); the two tracks never swap, and neither makes the Chairman the arbiter of a product call ([who decides what](../operating-contract.md#who-decides-what)).
 
 ## Communication funnel and triage rubric
 

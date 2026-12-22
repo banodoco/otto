@@ -16,7 +16,8 @@ Otto
 * ``otto/boards.py`` memoizes reads per invocation. The disk cache keys
   bodies by credential scope and exact endpoint, including the page.
   Independent readers still revalidate each cached body via the gh CLI.
-* ``otto/gh.py`` keys its REST cache by endpoint alone. Each call revalidates.
+* ``otto/gh.py`` keys its REST cache by ``(credential, endpoint)``. Each call
+  revalidates; two tokens on one host never share an ETag or a cached body.
   Its GraphQL rollup sends a fresh POST and bypasses that cache.
 * ``otto/effects.py`` uses direct HTTPS for authoritative writes and
   readback. These requests bypass both caches.
@@ -300,7 +301,7 @@ class PaginationTests(SharedReadsTestCase):
 
 
 class DirectGhReadTests(SharedReadsTestCase):
-    """``otto/gh.py read``: endpoint-only ETag cache, no credential scope."""
+    """``otto/gh.py read``: an ETag cache partitioned by credential."""
 
     ENDPOINT = "/repos/example/scratch/pulls/1"
 
@@ -322,14 +323,19 @@ class DirectGhReadTests(SharedReadsTestCase):
         self.assertTrue(all("If-None-Match" in " ".join(call) for call in run.calls))
         self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (READERS, 1))
 
-    def test_the_gh_cache_is_endpoint_only_not_credential_scoped(self):
+    def test_the_gh_cache_is_credential_scoped_across_tokens(self):
         run = FakeGhRun({self.ENDPOINT: {"number": 1}})
         with patch.dict(os.environ, {"GH_TOKEN": "token-a"}):
-            gh.read(self.ENDPOINT, run=run)
+            self.assertEqual(gh.read(self.ENDPOINT, run=run), {"number": 1})
         with patch.dict(os.environ, {"GH_TOKEN": "token-b"}):
-            gh.read(self.ENDPOINT, run=run)  # revalidates token-a's entry
+            self.assertEqual(gh.read(self.ENDPOINT, run=run), {"number": 1})
         self.assertEqual(len(run.calls), 2)
-        self.assertIn("If-None-Match", " ".join(run.calls[1]))
+        # token-b is a different credential: it never sends token-a's validator
+        # and never receives token-a's cached body, so its read is a cold 200.
+        self.assertNotIn("If-None-Match", " ".join(run.calls[1]))
+        self.assertEqual((gh.STATS["304"], gh.STATS["200"]), (0, 2))
+        # Two credentials, two partitions of the same endpoint.
+        self.assertEqual(len(list(gh.cache_dir().glob("*.json"))), 2)
 
 
 class SearchTests(SharedReadsTestCase):
@@ -630,6 +636,56 @@ class InvalidationOrderingTests(SharedReadTestCase):
         self.assertEqual(transport.endpoints(), [COMMENTS_PAGE, COMMENTS_PAGE])
         self.assertIsNotNone(transport.calls[1][1])  # revalidated, not blind
         self.assertEqual(coordinator.invalidations, 1)
+        self.assertEqual(coordinator.fetches, 2)
+
+
+class CrossReaderInvalidationTests(SharedReadTestCase):
+    """An invalidation or sweep reaches every reader sharing the coordinator.
+
+    Two long-lived readers on one account share one coordinator (the receiver
+    model: one shared read, many sessions). When one reader sees a signed
+    invalidation, or a receiver runs its staggered sweep, the other must not
+    keep serving a page the coordinator has already dropped -- clearing only
+    the caller's own memo would leave a sibling on a stale page.
+    """
+
+    def _pair(self, transport):
+        coordinator = SharedReadCoordinator()
+        cache = self.cache / "pair"
+        first = self.reader(transport, coordinator, cache_dir=cache)
+        second = self.reader(transport, coordinator, cache_dir=cache)
+        return coordinator, first, second
+
+    def test_a_signed_invalidation_reaches_every_reader(self):
+        transport = BoardTransport([_comment(1)])
+        coordinator, first, second = self._pair(transport)
+        self.assertEqual(len(first.get_json(COMMENTS_PAGE)), 1)
+        self.assertEqual(len(second.get_json(COMMENTS_PAGE)), 1)
+        # one shared observation so far: the second reader cost no request
+        self.assertEqual(transport.endpoints(), [COMMENTS_PAGE])
+
+        transport.add(_comment(2))                 # the board changed
+        first.invalidate_endpoint(COMMENTS_PAGE)   # a signed event names it
+        # the second reader never cleared its own memo, yet must observe it
+        self.assertEqual(len(second.get_json(COMMENTS_PAGE)), 2)
+        self.assertEqual(transport.endpoints(), [COMMENTS_PAGE, COMMENTS_PAGE])
+        self.assertEqual(coordinator.fetches, 2)
+
+    def test_a_receiver_sweep_reaches_a_sibling_reader(self):
+        coordinator = SharedReadCoordinator()
+        transport = BoardTransport([_comment(1)])
+        cache = self.cache / "sweep"
+        reader = self.reader(transport, coordinator, cache_dir=cache)
+        receiver = SharedBoardReceiver(reader, account=ACCOUNT, repository=BOARD_REPO,
+                                       root_issue=BOARD_ISSUE, run="run-1")
+        receiver.bind("mgr-1", role="manager")
+        sibling = self.reader(transport, coordinator, cache_dir=cache)
+        self.assertEqual(len(sibling.get_json(COMMENTS_PAGE)), 1)
+
+        transport.add(_comment(2))   # a change whose event never arrived
+        receiver.reconcile()         # the staggered sweep
+        self.assertEqual(len(sibling.get_json(COMMENTS_PAGE)), 2)
+        self.assertEqual(coordinator.sweeps, 1)
         self.assertEqual(coordinator.fetches, 2)
 
 

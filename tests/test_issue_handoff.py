@@ -135,6 +135,20 @@ class HappyPathTests(HandoffCase):
         self.assertEqual(handoff.sequence, 1)
         self.assertEqual(handoff.revision, REVISION)
 
+    def test_a_newer_generation_outranks_a_higher_local_sequence(self):
+        # sequence is attempt-local: an older custody attempt with a higher
+        # local sequence must not outrank its newer generation.
+        store = self.store()
+        self.commit(store, assignment(attempt_id="att-old", generation=1),
+                    sequence=5, base_revision="old00000")
+        self.commit(store, assignment(attempt_id="att-new", generation=2),
+                    sequence=1, base_revision=REVISION)
+        handoff = self.resolve()
+        self.assertTrue(handoff.found)
+        self.assertEqual(handoff.generation, 2)
+        self.assertEqual(handoff.attempt_id, "att-new")
+        self.assertEqual(handoff.revision, REVISION)
+
     def test_repo_wide_access_is_honored(self):
         store = self.store()
         self.commit(store, assignment())
@@ -259,6 +273,29 @@ class RefusalTests(HandoffCase):
         handoff = self.resolve()
         self.assertTrue(handoff.refused)
         self.assertTrue(handoff.reason.startswith(issue_handoff.MISSING_EVIDENCE))
+
+    def test_an_unreadable_manifest_for_another_board_does_not_refuse_this_one(self):
+        store = self.store()
+        self.commit(store, assignment())
+        other = self.root / "manifests" / "att-other"
+        other.mkdir(parents=True, exist_ok=True)
+        (other / "1-1.json").write_text("{not json", encoding="utf-8")
+        handoff = self.resolve()
+        self.assertTrue(handoff.found)
+        self.assertFalse(handoff.refused)
+        text = json.dumps(handoff.to_dict()) + issue_handoff.render_handoff(handoff)
+        self.assertNotIn("att-other", text)
+
+    def test_a_secret_in_a_scoped_read_error_is_redacted(self):
+        store = self.store()
+        self.commit(store, assignment())
+        bad = self.root / "manifests" / "att-1" / f"1-{SECRET}.json"
+        bad.write_text("{not json", encoding="utf-8")
+        handoff = self.resolve()
+        self.assertTrue(handoff.refused)
+        self.assertNotIn(SECRET, handoff.reason)
+        self.assertNotIn(SECRET, issue_handoff.render_handoff(handoff))
+        self.assertIn(worker_checkpoint.REDACTED, handoff.reason)
 
     def test_a_non_request_is_a_caller_error(self):
         with self.assertRaises(issue_handoff.HandoffError):

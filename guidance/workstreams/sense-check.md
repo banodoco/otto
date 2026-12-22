@@ -1,5 +1,6 @@
 ---
 description: Challenge a proposal before a consequential decision and record what the evidence changes.
+skill: true
 parent: otto:workstreams/plan
 applies_to: leader, orchestrator, manager
 ---
@@ -71,7 +72,7 @@ Run each lens as its own reader under Rule 0, so it stays sharp, and have it ret
 
 ## Anti-bloat taste filter
 
-Reviewers advise; they add no scope. The proposer reads every finding and either **adopts** it or **declines** it with a one-line reason — timid, ceremonial and over-formal findings included — so the record shows the judgment instead of a silent pile-up of rounds. Cap the convergence gate at one or two loops once no ownership or promise contradiction remains.
+Reviewers advise; they add no scope. The proposer reads every finding and either **adopts** it or **declines** it with a one-line reason — timid, ceremonial and over-formal findings included — so the record shows the judgment instead of a silent pile-up of rounds. One round (all chosen lenses in parallel), then one verify. For Tier 3, the convergence gate is the verify. Anything still open goes to the decision maker, never a third round.
 
 ## Handoff example
 

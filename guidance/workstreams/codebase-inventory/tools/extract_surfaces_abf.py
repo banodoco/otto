@@ -803,7 +803,16 @@ def extract_surface_b_coverage() -> dict:
         "tested_workstreams": [{"workstream": k, "cases": v} for k, v in sorted(tested.items())],
         "untested_workstreams": untested,
         "cases": [{"case": c, "covers": covers[c]} for c in cases],
+        "floor": _coverage_floor(),
     }
+
+
+def _coverage_floor():
+    """The committed P1-7 coverage floor, so the surfaces snapshot mirrors it."""
+    manifest = REPO / "dev" / "agent-tests" / "coverage-floor.json"
+    if not manifest.is_file():
+        return None
+    return json.loads(manifest.read_text(encoding="utf-8"))
 
 
 # --------------------------------------------------------------------------- #

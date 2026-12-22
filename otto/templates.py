@@ -12,7 +12,6 @@ import errno
 import hashlib
 import html
 import json
-from fnmatch import fnmatchcase
 from functools import cached_property
 import os
 from pathlib import Path, PurePosixPath
@@ -31,9 +30,10 @@ from . import __version__, markdown
 from .checks import Context, LINK
 from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
                      _path_reason, load_workspace, read_declaration)
+from .core.documents import matches as _matches
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .records import Record, RecordBatch, _live_lines, _read_source, load_records
+from .records import Record, RecordBatch, live_lines, _read_source, load_records
 
 
 def _resource_root(module_file: Path) -> Path:
@@ -82,6 +82,7 @@ class DocumentRequirement:
 class TemplateManifest:
     name: str
     workstream: Path
+    reference: str
     anchor: str | None
     documents: tuple[DocumentRequirement, ...]
     location: SourceLocation
@@ -194,13 +195,13 @@ def _read(path: Path, location: SourceLocation) -> str:
 
 
 def _h2(text: str) -> list[tuple[str, int]]:
-    return [(title, line) for line, value in enumerate(_live_lines(text), 1)
+    return [(title, line) for line, value in enumerate(live_lines(text), 1)
             for level, title, _ in markdown.markdown_heading_anchors(value)
             if level == 2]
 
 
 def _h1(text: str) -> int:
-    return next((line for line, value in enumerate(_live_lines(text), 1)
+    return next((line for line, value in enumerate(live_lines(text), 1)
                  if any(level == 1 for level, _, _ in markdown.markdown_heading_anchors(value))), 1)
 
 
@@ -267,11 +268,32 @@ class _TemplateBindings:
         return names
 
     @cached_property
-    def guidance(self):
+    def _documents(self):
         from .skills.documents import discover_documents
-        docs = discover_documents(self.workspace.root, self.workspace.skill_config,
+        return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   include_replaced=True)
-        return {doc.canonical_id: doc for doc in docs}
+
+    @cached_property
+    def guidance(self):
+        return {doc.canonical_id: doc for doc in self._documents}
+
+    def effective_workstream(self, path: Path) -> Path:
+        """Resolve an authored owner-relative reference to its effective document.
+
+        The manifest must name the same procedure reverse navigation
+        (`otto.workstreams.guidance_uses`) resolves, or the two readers disagree
+        about authority (TM R1.6). Both call `effective_document` -- the one
+        replacement resolver -- so an authored reference and its replacement
+        resolve identically across selection, validation and reverse navigation.
+        A context that cannot build the inventory (creation and template
+        discovery run before guidance is installed) raises here instead of
+        silently keeping a stale authored file.
+        """
+        from .skills.documents import effective_document
+        document = next((doc for doc in self._documents if doc.path == path), None)
+        if document is None:
+            return path
+        return effective_document(document, self.guidance).path
 
 
 def _dependencies(data, key, source, name, bindings):
@@ -305,6 +327,7 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
 
 def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
                    bindings: _TemplateBindings | None) -> TemplateManifest:
+    from .skills.documents import effective_document
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -362,17 +385,19 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         doc = guidance.get(address)
         if doc is None or doc.kind != "workstream":
             _error(where, f"template {name}: unknown workstream {address!r}")
-        workstream = guidance[doc.replaced_by or address].path
+        workstream = effective_document(doc, guidance).path
     else:
         workstream = _relative(owner_root, address, where,
                                f"template {name}: workstream must resolve inside {owner_label}")
+        if bindings is not None:
+            workstream = bindings.effective_workstream(workstream)
     if workstream.suffix != ".md":
         _error(where, f"template {name}: workstream must name a Markdown document")
     if not _file(workstream, where):
         _error(where, f"template {name}: workstream target does not exist: {reference}")
     if separator:
         text = _read(workstream, where)
-        anchors = {value for _, _, value in markdown.markdown_heading_anchors("\n".join(_live_lines(text)))}
+        anchors = {value for _, _, value in markdown.markdown_heading_anchors("\n".join(live_lines(text)))}
         if not anchor or anchor not in anchors:
             _error(where, f"template {name}: workstream anchor does not exist: {reference}")
 
@@ -431,7 +456,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
                        else f"is missing heading '## {heading}'")
             _error(where, f"template {name}: document source {example} {message}")
         documents.append(DocumentRequirement(normalized, example_path, tuple(required), field))
-    return TemplateManifest(name, workstream, anchor if separator else None,
+    return TemplateManifest(name, workstream, reference, anchor if separator else None,
                             tuple(documents), source.location(("name",)), path, owner_root,
                             kind, commands, checks)
 
@@ -500,7 +525,7 @@ def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROO
 def _field_rows(text: str, field: str):
     """Return live header, fenced header, and live body declarations."""
     pattern = re.compile(r"^ {0,3}\*\*" + re.escape(field) + r":\*\*[ \t]*(.*)$")
-    live = _live_lines(text)
+    live = live_lines(text)
     first_h2 = next((line for _, line in _h2(text)), len(live) + 1)
     header, fenced, body = [], [], []
     for line, (raw, active) in enumerate(zip(text.splitlines(), live), 1):
@@ -512,6 +537,18 @@ def _field_rows(text: str, field: str):
             elif active:
                 body.append((line, value))
     return header, fenced, body
+
+
+def _header_declared(workspace: Workspace, record: Record, kind: RecordKind) -> bool:
+    """Whether the source declares a live header selector, indented included.
+
+    Indented selectors (up to three spaces) are valid Markdown but never reach
+    ``Record.fields``, so the source is inspected before the unrelated-record
+    shortcut. Only the header reader can declare one.
+    """
+    return (kind.reader == "headers"
+            and bool(_field_rows(_read_source(workspace, record.source.path),
+                                 kind.template_field)[0]))
 
 
 def _header_selection(text: str, source: SourceLocation, kind: str) -> TemplateSelection | None:
@@ -586,7 +623,7 @@ def _separator(cells: tuple[str, ...] | None) -> bool:
 
 def _tables(text: str):
     """Yield live table headers, their authored lines, and consecutive data rows."""
-    lines = _live_lines(text)
+    lines = live_lines(text)
     index = 0
     while index + 1 < len(lines):
         header = _cells(lines[index])
@@ -756,20 +793,6 @@ def _git(root: Path, *args: str) -> str:
     if result.returncode:
         raise ValueError(result.stderr.strip() or "Git command failed")
     return result.stdout
-
-
-def _matches(path: str, pattern: str) -> bool:
-    parts = PurePosixPath(path).parts
-    patterns = tuple(part for part in pattern.split("/") if part not in {"", "."})
-
-    def match(i, j):
-        if j == len(patterns):
-            return i == len(parts)
-        if patterns[j] == "**":
-            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
-        return i < len(parts) and fnmatchcase(parts[i], patterns[j]) and match(i + 1, j + 1)
-
-    return match(0, 0)
 
 
 def _rename_sources(root: Path, commit: str, roots: tuple[str, ...]) -> Mapping[str, set[str]]:
@@ -1033,12 +1056,15 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 source = SourceLocation(record.source.path, _h1(text))
                 selection = _selection(text, source)
             else:
-                # Leave unrelated records alone in workspaces with no template
-                # for this kind. Still diagnose an explicit wrong-kind selection.
-                if (not kind.pack and kind.name not in template_kinds
-                        and kind.template_field not in record.fields):
-                    continue
                 source = record.source
+                # Leave unrelated records alone in workspaces with no template
+                # for this kind, but inspect a valid header selector first: an
+                # explicit wrong-kind selection must still be refused at its
+                # authored line, even when the parsed fields omitted it.
+                if (not kind.pack and kind.name not in template_kinds
+                        and kind.template_field not in record.fields
+                        and not _header_declared(workspace, record, kind)):
+                    continue
                 selection = _record_selection(workspace, kind, record)
             if selection is None:
                 if not kind.pack:
@@ -1361,6 +1387,21 @@ _SOFTWARE_REPLACEABLE = (
     "otto:workstreams/plan", "otto:workstreams/release-qualification",
     "otto:workstreams/start-session", "otto:workstreams/switching-models",
 )
+# SW R1.1: the packaged dispatch transitions the software selection installs as
+# its own declared transitions. Each declares `[state] reader =
+# "software.lifecycle"` and binds only record kinds the software organisation
+# declares (project, lane). The manifests' declared readers are asserted in
+# tests/test_sw_r1_1_lifecycle_reader.py, so a new lifecycle manifest cannot
+# ship uninstalled and unaccounted for.
+_SOFTWARE_TRANSITIONS = (
+    "project-claim", "project-complete", "project-move", "project-new",
+    "project-ready", "review-start", "review-verdict", "task-close", "task-new",
+)
+# `chunk-admit` also declares `software.lifecycle`, but binds a `chunk` record
+# kind the software organisation does not declare. Installing it would either
+# strand a dangling binding or smuggle the loop/chunks project's kind into this
+# organisation, so it is deliberately out of scope until that ownership lands.
+_SOFTWARE_TRANSITION_EXCLUSIONS = ("chunk-admit",)
 _SOFTWARE_V1 = OrganisationTemplate(
     version="1",
     project_templates=("standard", "loop"),
@@ -1368,8 +1409,11 @@ _SOFTWARE_V1 = OrganisationTemplate(
     documents=("guidance/**/*.md", "templates/contribution/*",
                "templates/delivery/*", "templates/dispatch/*"),
     replaceable=_SOFTWARE_REPLACEABLE,
-    declarations=("templates/delivery/declarations.toml",),
-    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
+    declarations=("templates/delivery/declarations.toml",
+                  "templates/delivery/transitions.toml"),
+    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),
+            *((f"templates/dispatch/{name}.toml", f"transitions/{name}.toml")
+              for name in _SOFTWARE_TRANSITIONS)),
 )
 # The portfolio hub. A Hub workspace is the control plane for many
 # repositories: it declares which workspaces exist, which channel carries a
@@ -1396,14 +1440,32 @@ _HUB_V1 = OrganisationTemplate(
             *((f"templates/hub/roles/{role}.md", f"roles/{role}.md")
               for role in _HUB_ROLES)),
 )
+# The marketing workflow. It binds the common project manifests and ships the
+# packaged production procedure with its own project manifest, so
+# ``otto new --template marketing`` (organisation-templates plan, completion)
+# selects a workspace that passes ``otto check`` from an installed wheel. The
+# workspace owns the rest of its operating model — its record kinds
+# (piece, series, channel, campaign), local checks, view registrations and
+# pipelines are authored during adoption, so only Astrid Marketing supplies
+# them and only its owner switches the live pin after T1. A fresh marketing
+# workspace that runs one production end to end is TM-8, not this bundle.
+_MARKETING_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop", "marketing"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("templates/marketing/*",),
+    replaceable=_PROJECTS_V1.replaceable,
+)
 ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1,
                                            "software": _SOFTWARE_V1,
-                                           "hub": _HUB_V1})
+                                           "hub": _HUB_V1,
+                                           "marketing": _MARKETING_V1})
 # Only known, shipped descriptions can interpret an earlier pin. Old package
 # bytes may be supplied for comparison, never as executable catalogue code.
 _HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
                                         ("software", "1"): _SOFTWARE_V1,
-                                        ("hub", "1"): _HUB_V1})
+                                        ("hub", "1"): _HUB_V1,
+                                        ("marketing", "1"): _MARKETING_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
                "agent/stand-up.md", ALLOCATION_EXAMPLE,
@@ -1746,7 +1808,7 @@ def render_vision_summary(workspace: Workspace, root: Path) -> str:
                 _error(subject.source, "vision subject needs a Statement")
             output.append(f"- {link(subject)} — {label(statement)}")
             active = False
-            for level, title, anchor in markdown.markdown_heading_anchors("\n".join(_live_lines(text))):
+            for level, title, anchor in markdown.markdown_heading_anchors("\n".join(live_lines(text))):
                 if level <= 2:
                     active = level == 2 and title == "Aspirations"
                 elif level == 3 and active:

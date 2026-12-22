@@ -6,7 +6,7 @@
 
 **Scope decision:** Adopt "delete the unclaimed, home the claimed, retire the shims, upstream the shared guidance." Alternatives: (a) keep the peripherals as optional subpackages — rejected, it leaves unearned mass in the distribution; (b) delete every fan-in-0 leaf outright — rejected, a leaf a consumer reaches is homed, not deleted. Proposed for the `S`+`T` convergence; `RS5` is the plan-judgment stop, `RT2` the taste sense-check, pending `RS0-3` and `RS0-5b`.
 
-**Prior art:** Observed in code — weight vs pull and the fan-in-0 leaves (Dossier C §C2/C3); the `compat-shim` (Dossier D §D4); the private reaches on the migrated heads (Dossier A §A6); the 13 shared `guidance.replacements` targets (narrow-facts §2). `issue-channel`'s zero callers (narrow-facts §6) are retired by P1-0, not here. All unverified until P5-1 re-reads them at the pinned SHA.
+**Prior art:** Observed in code — weight vs pull and the fan-in-0 leaves (Dossier C §C2/C3); the `compat-shim` (Dossier D §D4); the private reaches on the migrated heads (Dossier A §A6); the 13 shared `guidance.replacements` targets (narrow-facts §2). `issue-channel`'s zero callers (narrow-facts §6) are not in this fork — the owner kept `integrations/issue-channel/` in-repo on 22 December 2026 (the former `P1-0` is waived/superseded), so it is neither retired here nor moved. All unverified until P5-1 re-reads them at the pinned SHA.
 
 **Approach:** Ledger-first deletion. Build the disposition ledger, resolve every caller, then delete. Each deletion names its callers (zero, or each one homed) and a proof. Nothing is deleted that a consumer reaches without homing it, and no owner review is needed to delete dead code (invariant 6).
 
@@ -22,8 +22,8 @@
 
 ## Owner decisions
 
-- [ ] **RS0-3 — Peripheral disposition:** do `otto/calibration/**` and `deploy/aws/**` stay in the main package? Recommended: **move them out; `deploy/aws` behind a provider port.** Impact: decides what P5-2 may delete or must home. (`integrations/issue-channel/**` is out of this fork — retired by P1-0.) Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness). _open_
-- [ ] **RS0-5b — 13 shared guidance targets:** whose body is upstream for each? Recommended: **one upstream body per target** (astrid-dev's, otto/dev's, or a Lead-drafted common base + workspace delta). Impact: decides how P5-5 upstreams them. _open_
+- [x] **RS0-3 — Peripheral disposition:** do `otto/calibration/**` and `deploy/aws/**` stay in the main package? **Ruled (owner, 22 December 2026): move out** — `deploy/aws` behind a provider port, once custody clears and a named replay replacement lands. Impact: decides what P5-2 may delete or must home. (`integrations/issue-channel/**` is out of this fork — it stays in-repo; the former `P1-0` extraction is waived/superseded, owner 22 December 2026.) Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
+- [x] **RS0-5b — 13 shared guidance targets:** whose body is upstream for each? **Ruled (owner, 22 December 2026): decide each of the 13 targets individually, not a blanket upstream** — the per-target options are astrid-dev's body, otto/dev's body, or a Lead-drafted common base + workspace delta. Impact: decides how P5-5 upstreams them. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
 
 ## Source identities
 

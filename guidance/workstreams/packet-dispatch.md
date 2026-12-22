@@ -110,6 +110,8 @@ The author should preserve pushed progress, collect the related conflicts into o
 
 - Run disjoint tasks at once, even in one file, and land them in an agreed order by merging the plan branch in.
 
+- A lease is a dispatched card's exact scope: exact files or `path:symbol`. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.
+
 ## Liveness and replacement
 
 **Lead — keep work moving. Every hop between sessions costs up to an hour.**

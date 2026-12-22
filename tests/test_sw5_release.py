@@ -32,7 +32,7 @@ register = "checks"
 
 BINDING = '''
 from otto.delivery import software_release_transitions
-from otto.delivery_guards import software_release_checks
+from otto.delivery_guards import publication_identity_errors, software_release_checks
 
 def commands(workspace):
     return software_release_transitions(workspace, evidence="local:observe",
@@ -45,18 +45,34 @@ def observe(ref):
     return decisions[ref]
 
 def verify(ref, cut, receipt):
-    return published.get((ref, cut, receipt)) == ("artifact-22", "installed-22")
+    identity = published.get((ref, cut, receipt))
+    if identity is None:
+        return False
+    return not publication_identity_errors(dict(expected, commit=cut), identity)
 
 decisions = {}
 published = {}
+expected = {}
 '''
 
+# Otto's named publication binding: the exact tag, commit, artifact and installed
+# identity the release record's cut must publish. The local `verify` above is the
+# named checker the release transition invokes; a bare boolean is not enough.
 REF = RecordRef("release", "winter")
 CUT = "a" * 40
 RECEIPT = "https://example.org/publications/winter"
+DECISION = "https://example.org/decisions/owner-7"
+VERSION = "0.4.0"
+EXPECTED = {"version": VERSION, "commit": CUT, "artifact": "b" * 64, "installed": "c" * 64}
+PUBLISHED = {"version": VERSION, "commit": CUT, "tag": "v" + VERSION,
+             "artifact": EXPECTED["artifact"], "installed": EXPECTED["installed"],
+             "receipt": RECEIPT, "decision": DECISION}
+
 CARRY = ("| task:client/T-2 | release:winter | release:17 | decision-7 | proof-8 | "
          "Finish import | branch@abc123 | 1 of 1 | accepted-9 |")
 BAR = "| source | export | lead | pass |\n| installed | journey | receiver | pass |"
+PASSING_BAR = ("| source | candidate-build | lead | pass |\n"
+               "| source | installed-package | receiver | pass |")
 TASKS = ("| T-1 Export | N | — | client | export | [x] [MERGED](https://example.org/1) |\n"
          "| T-2 Import | S | T-1 | client | import | [ ] |")
 
@@ -114,6 +130,9 @@ class ReleaseTests(unittest.TestCase):
             self.values["identities"][gate] = identity
             self.values["packets"][gate] = dict(identity=identity, claims=[proof])
         self.workspace._module.decisions[REF] = StateRead(self.values)
+        # The release's own declared identity; the named checker verifies the
+        # independently supplied receipt against it, not against itself.
+        self.workspace._module.expected.update(EXPECTED)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
@@ -153,7 +172,7 @@ class ReleaseTests(unittest.TestCase):
         self.base = self.snapshot()
         self.assertFalse(self.invoke().ok)
         self.assertFalse(self.invoke("release-publication").ok)
-        self.workspace._module.published[REF, CUT, RECEIPT] = ("artifact-22", "installed-22")
+        self.workspace._module.published[REF, CUT, RECEIPT] = dict(PUBLISHED)
         receipt = self.invoke("release-publication")
         self.assertTrue(receipt.ok, receipt)
         self.assertEqual(receipt.changed, ())
@@ -164,6 +183,24 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.next.write_text(self.next.read_text().replace(CARRY, ""))
         self.assertIn("incoming carry", str(self.check()))
+
+    def test_publication_identity_refuses_a_mismatched_receipt(self):
+        """The named checker refuses a mismatched tag, artifact and installation."""
+        self.finalize()
+        self.base = self.snapshot()
+        key = (REF, CUT, RECEIPT)
+        for field, wrong in (("tag", "v9.9.9"),
+                             ("artifact", "d" * 64),
+                             ("installed", "e" * 64),
+                             ("commit", "f" * 40),
+                             ("receipt", "http://insecure.example.org/pub"),
+                             ("decision", "not-a-receipt")):
+            self.workspace._module.published[key] = dict(PUBLISHED, **{field: wrong})
+            refused = self.invoke("release-publication")
+            self.assertFalse(refused.ok, field)
+            self.assertIn("verify the publication receipt", str(refused))
+        self.workspace._module.published[key] = dict(PUBLISHED)
+        self.assertTrue(self.invoke("release-publication").ok)
 
     def test_numbered_release_binds_independently_pinned_components(self):
         ref = RecordRef("release", "16")
@@ -241,8 +278,17 @@ class ReleaseTests(unittest.TestCase):
                          "release-finalize", "release-publication"} <= names)
         entries = checks.workspace_registry(self.workspace)
         policy = next(c for c in entries if c.id == "delivery-qualification-policy")
+        # The generated release authors `Milestone`; the packaged preflight reads
+        # the unchanged record directly and refuses the missing mandatory claims.
+        self.assertIn("| Milestone | Claim | Receiver | Requirement |", self.draft)
+        self.assertIn("missing required candidate-build", str(policy.run(checks.Context(self.root))))
+        # The `Gate` spelling the packaged header names is read the same way.
         self.release.write_text(self.draft.replace("Milestone | Claim", "Gate | Claim"))
         self.assertIn("missing required candidate-build", str(policy.run(checks.Context(self.root))))
+        # A complete bar under either spelling passes, so the shared mapping
+        # never refuses a well-formed qualification table.
+        self.release.write_text(self.draft.replace(BAR, PASSING_BAR))
+        self.assertEqual(policy.run(checks.Context(self.root)), [])
         self.release.write_text(self.draft)
         (self.root / "pipelines/delivery.toml").unlink()
         self.assertIn("packaged delivery guards", str(self.invoke()))

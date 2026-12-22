@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 import os
+from collections.abc import Mapping
 
 from otto.markdown import frontmatter, headings, section, markdown_heading_anchors
 from . import SkillConfig
@@ -91,6 +92,11 @@ class AgentDocument:
     extension_chain: tuple[str, ...] = ()
     children: tuple[str, ...] = ()
     masked_sha256: str | None = None
+    # Availability (``effective``) and activation are distinct. A role or
+    # workstream is active only when its organisation chose it — the selected
+    # template's declared operating model, or a document this workspace authors.
+    # Everything else stays available in the inventory for inspection.
+    active: bool = True
 
     @property
     def extends_id(self) -> str | None:
@@ -422,6 +428,21 @@ def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocumen
     return matches[0]
 
 
+def effective_document(document: AgentDocument,
+                       by_id: Mapping[str, AgentDocument]) -> AgentDocument:
+    """Return the document that stands for ``document`` after permitted replacements.
+
+    A replaced original resolves to its replacement; an effective document
+    resolves to itself. This is the one resolver the manifest reader
+    (``otto.templates``), selection, validation and reverse navigation
+    (``otto.workstreams``) share, so they cannot disagree about which procedure
+    an authored reference names (TM R1.6). ``by_id`` must be the inventory built
+    with ``include_replaced=True``; a ``replaced_by`` target is present by
+    construction, so a miss is a broken inventory and raises rather than
+    silently falling back.
+    """
+    return by_id[document.replaced_by or document.canonical_id]
+
 
 def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str, *,
                             workspace: tuple[str, Path] | None = None) -> Path:
@@ -585,6 +606,23 @@ def discover_documents(root: Path, config: SkillConfig, *,
             chain.append(node)
         by_id[start] = replace(by_id[start], extension_chain=tuple(chain))
 
+    # Availability and activation stay separate. A role or workstream is active
+    # only when it is chosen: a document this workspace authors is a deliberate
+    # local choice, and an inherited document is active only when the selected
+    # organisation's declared operating model names it. ``None`` keeps the legacy
+    # unmanaged behaviour (every available document active) for callers that
+    # build a configuration without a selection; an empty selection activates no
+    # inherited role or workstream, while every document stays available here.
+    activation = config.activation
+    for identifier, doc in tuple(by_id.items()):
+        # ``None`` keeps the legacy unmanaged behaviour: every available document
+        # is active, but a replaced document never is — its local replacement
+        # stands in for it. An explicit selection activates only the chosen
+        # inherited call sites; everything else stays available for inspection.
+        chosen = (activation is None
+                  or doc.kind not in ("role", "workstream") or doc.origin != "otto"
+                  or identifier in activation)
+        by_id[identifier] = replace(doc, active=doc.effective and chosen)
     for binding in role_bindings(effective):
         unknown = set(binding.roles) - roles.keys()
         if unknown:
@@ -599,7 +637,7 @@ def document_provenance(doc: AgentDocument) -> dict:
         "id": doc.canonical_id, "origin": doc.origin, "path": doc.source_path,
         "kind": doc.kind, "owner": doc.owner, "title": doc.title,
         "description": doc.description, "skill": doc.skill,
-        "skill_name": doc.skill_name, "effective": doc.effective,
+        "skill_name": doc.skill_name, "effective": doc.effective, "active": doc.active,
         "package_version": doc.package_version,
         "declared_pin": ({"commit": doc.declared_pin[0], "tag": doc.declared_pin[1]}
                          if doc.declared_pin else None),

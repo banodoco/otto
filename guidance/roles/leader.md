@@ -13,7 +13,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
 
-3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Release Lead for cross-lane or plan rulings; Chairman for Otto, AWS and shared-machinery `TOOL-FAULT`s; Owner (`@peteromallet`) for spend, scope and publication.
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Lead above you — a Release Lead to its Initiative Lead — machinery, platform or tooling `TOOL-FAULT`s go to the Chairman, and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 
@@ -24,6 +24,10 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 ## Responsibility
 
 For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
+
+This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.
+
+Launch and verify every session you start — and every replacement — against the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and hold the session out of routine cadence until its two-way handshake proof is in hand.
 
 ## Authority
 
@@ -41,7 +45,7 @@ Report tested changes, decisions and blocks.
 
 ## Scope
 
-One `Lead` role covers every delivery lead; only the scope changes. An **Initiative Lead** runs at workspace scope. Where one release is active it is that workspace's Lead, with no extra layer; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
+One `Lead` role covers every delivery lead; only the scope changes. An **Initiative Lead** is the title of a Lead at workspace scope: where one release is active it is that workspace's Lead, with no layer added; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. Its operating rules — the bounded programme sweep and its intake cap, the daily programme zoom-out, the anti-shadow-PM timeout, the two-proposal owner queue with its "do nothing" option, and its workspace-neutral model triggers — are [Programme triage](../workstreams/programme-triage.md). A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
 
 ## Always: Lead responsibilities
 
@@ -73,7 +77,7 @@ At each check-in boundary, pull **one cross-lane digest** over the agreed window
 
 - **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
 
-- **Throughput gate: two consecutive zero-product ticks force a redirect or an escalation.** Count the window's mechanical product ticks — merged pull requests, gates passed, stalls cleared. When two consecutive check-in windows show zero, the Lead does not post a third flat status: it either **redirects the lane** at the boundary (a different next actor, owner or work split, as one decision carrying its condition and verification trigger) or **escalates to the Chairman or Owner** when the block is beyond its delegation ([authority and permission](../operating-contract.md#authority-and-permission)). A third zero-product window with neither a redirect nor an escalation is itself a failed check-in.
+- **Throughput gate: two consecutive zero-product ticks force a redirect or an escalation.** Count the window's mechanical product ticks — merged pull requests, gates passed, stalls cleared. When two consecutive check-in windows show zero, the Lead does not post a third flat status: it either **redirects the lane** at the boundary (a different next actor, owner or work split, as one decision carrying its condition and verification trigger) or **escalates to the deciding role** when the block is beyond its delegation — a product or delivery block to the Lead above it, a machinery fault to the Chairman, and spend, scope or publication to the Owner ([who decides what](../operating-contract.md#who-decides-what)). A third zero-product window with neither a redirect nor an escalation is itself a failed check-in.
 
 - **Rule the cross-lane bottlenecks** the digest exposes — ordering, ownership, shared writers — at the boundary, as one decision giving the condition, next actor and verification trigger.
 

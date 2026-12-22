@@ -57,7 +57,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Iterable, Mapping, Protocol, Sequence
 
 from . import boards
 from .hosts import worker_checkpoint, worker_health
@@ -141,6 +141,7 @@ __all__ = [
     "WakeRequest",
     "WakeRoute",
     "WakeSeam",
+    "WakeTarget",
     "WakeUnresolved",
     "acknowledge_checkpoint",
     "add_arguments",
@@ -148,6 +149,7 @@ __all__ = [
     "health_from_observations",
     "load_ec2_task_driver",
     "ownership_from_driver",
+    "plan_acquire",
     "read_trigger_comment",
     "run_wake_command",
     "stop_owned_instance",
@@ -346,55 +348,16 @@ class LeaseStore:
         session takes over only when the incumbent's TTL has lapsed, or when
         RT-1's verdict authorises it; either way the new generation is the old
         one plus one, so the superseded holder is fenced out. A wake older
-        than the lease is refused outright.
+        than the lease is refused outright. The rule lives in
+        :func:`plan_acquire`, so this store and the durable Git coordination
+        ref (:mod:`otto.coordination`) share one home.
         """
-        role = _text(role, "role")
-        session = _text(session, "session")
-        account = _text(account, "account")
-        wake_id = _text(wake_id, "wake_id")
-        now = _number(now, "now")
-        ttl_seconds = _number(ttl_seconds, "ttl_seconds")
-        if ttl_seconds <= 0:
-            raise WakeRefused("a lease needs a positive TTL")
-        wake_generation = _count(wake_generation, "wake_generation")
         with self._locked():
-            current = self.read()
-            if current is None:
-                return self._write(Lease(
-                    role=role, session=session, account=account, generation=1,
-                    wake_generation=wake_generation, wake_id=wake_id,
-                    acquired_at=now, ttl_seconds=ttl_seconds, predecessor=predecessor))
-            if wake_generation < current.wake_generation:
-                raise WakeRefused(
-                    f"wake generation {wake_generation} is already superseded by "
-                    f"{current.wake_generation} on role {current.role!r}")
-            if current.session == session:
-                if current.role != role or current.account != account:
-                    raise WakeRefused(
-                        f"session {session!r} holds role {current.role!r} on account "
-                        f"{current.account!r}; it is not {role!r} on {account!r}")
-                return self._write(replace(
-                    current, wake_id=wake_id, wake_generation=wake_generation,
-                    acquired_at=now, ttl_seconds=ttl_seconds, released_at=None))
-            if not current.live(now):
-                return self._write(self._takeover(
-                    current, role, session, account, wake_id, wake_generation, now, ttl_seconds))
-            verdict = _rt1_verdict(predecessor_health)
-            if not verdict.may_terminate:
-                raise WakeRefused(
-                    f"role {current.role!r} is held by {current.session!r} until "
-                    f"{current.expires_at:.0f}, and RT-1 reports {verdict.state.value!r} "
-                    f"({verdict.reason}); its verdict does not authorise a takeover")
-            return self._write(self._takeover(
-                current, role, session, account, wake_id, wake_generation, now, ttl_seconds))
+            return self._write(plan_acquire(
+                self.read(), role=role, session=session, account=account, wake_id=wake_id,
+                now=now, ttl_seconds=ttl_seconds, wake_generation=wake_generation,
+                predecessor_health=predecessor_health, predecessor=predecessor))
 
-    def _takeover(self, current: Lease, role: str, session: str, account: str,
-                  wake_id: str, wake_generation: int, now: float,
-                  ttl_seconds: float) -> Lease:
-        return Lease(role=role, session=session, account=account,
-                     generation=current.generation + 1, wake_generation=wake_generation,
-                     wake_id=wake_id, acquired_at=now, ttl_seconds=ttl_seconds,
-                     predecessor=current.session)
 
     def renew(self, lease: Lease, *, now: float,
               ttl_seconds: float | None = None) -> Lease:
@@ -417,6 +380,64 @@ class LeaseStore:
         with self._locked():
             current = self._current_or_refuse(lease)
             return self._write(replace(current, released_at=now))
+
+
+def plan_acquire(current: "Lease | None", *, role: str, session: str, account: str,
+                 wake_id: str, now: float, ttl_seconds: float = DEFAULT_TTL_SECONDS,
+                 wake_generation: int = 1, predecessor_health: Any = None,
+                 predecessor: str = "") -> Lease:
+    """The one lease-acquire rule: what the store holds after this join.
+
+    ``current`` is the store's record for the role, or ``None``. Shared by
+    :class:`LeaseStore` (one file per role) and the durable Git coordination ref
+    (:mod:`otto.coordination`), so the generation fence and the takeover gate
+    have a single home. Validates its inputs and refuses with
+    :class:`WakeRefused`; it never writes anything.
+    """
+    role = _text(role, "role")
+    session = _text(session, "session")
+    account = _text(account, "account")
+    wake_id = _text(wake_id, "wake_id")
+    now = _number(now, "now")
+    ttl_seconds = _number(ttl_seconds, "ttl_seconds")
+    if ttl_seconds <= 0:
+        raise WakeRefused("a lease needs a positive TTL")
+    wake_generation = _count(wake_generation, "wake_generation")
+    if current is None:
+        return Lease(role=role, session=session, account=account, generation=1,
+                     wake_generation=wake_generation, wake_id=wake_id,
+                     acquired_at=now, ttl_seconds=ttl_seconds, predecessor=predecessor)
+    if wake_generation < current.wake_generation:
+        raise WakeRefused(
+            f"wake generation {wake_generation} is already superseded by "
+            f"{current.wake_generation} on role {current.role!r}")
+    if current.session == session:
+        if current.role != role or current.account != account:
+            raise WakeRefused(
+                f"session {session!r} holds role {current.role!r} on account "
+                f"{current.account!r}; it is not {role!r} on {account!r}")
+        return replace(current, wake_id=wake_id, wake_generation=wake_generation,
+                       acquired_at=now, ttl_seconds=ttl_seconds, released_at=None)
+    if not current.live(now):
+        return _leased_takeover(current, role, session, account, wake_id, wake_generation,
+                                now, ttl_seconds)
+    verdict = _rt1_verdict(predecessor_health)
+    if not verdict.may_terminate:
+        raise WakeRefused(
+            f"role {current.role!r} is held by {current.session!r} until "
+            f"{current.expires_at:.0f}, and RT-1 reports {verdict.state.value!r} "
+            f"({verdict.reason}); its verdict does not authorise a takeover")
+    return _leased_takeover(current, role, session, account, wake_id, wake_generation,
+                            now, ttl_seconds)
+
+
+def _leased_takeover(current: Lease, role: str, session: str, account: str,
+                     wake_id: str, wake_generation: int, now: float,
+                     ttl_seconds: float) -> Lease:
+    return Lease(role=role, session=session, account=account,
+                 generation=current.generation + 1, wake_generation=wake_generation,
+                 wake_id=wake_id, acquired_at=now, ttl_seconds=ttl_seconds,
+                 predecessor=current.session)
 
 
 def _rt1_verdict(health: Any) -> worker_health.WorkerHealth:
@@ -523,6 +544,84 @@ def check_trusted_sender(comment: TriggerComment, *, trusted_senders: Any) -> st
             f"sender {comment.author!r} is not a trusted sender for comment "
             f"{comment.comment_id}")
     return comment.author
+
+
+#: The signed target an invalidation names is an exact REST path of the form
+#: ``/repos/{owner}/{name}[/...]``. The repository is the first two segments;
+#: the rest binds an issue (``/issues/{N}`` or ``/issues/{N}/comments``) or a
+#: comment (``/issues/comments/{id}``). Anything else -- a path that names no
+#: repository, an empty, ``.`` or ``..`` segment, a query string or a fragment --
+#: is refused rather than trusted.
+@dataclass(frozen=True)
+class WakeTarget:
+    """The repository, issue and comment a signed target names.
+
+    ``issue`` and ``comment_id`` are ``None`` when the target does not name one
+    (a bare repository, or a clean subpath this seam does not bind), so a bind
+    holds a request to exactly what the signature proves and never invents the
+    rest.
+    """
+
+    repository: str
+    issue: int | None = None
+    comment_id: int | None = None
+
+
+def _target_number(rest: list[str], text: str) -> int:
+    if len(rest) != 1 or not rest[0].isdigit() or int(rest[0]) < 1:
+        raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+    return int(rest[0])
+
+
+def _parse_target(endpoint: Any) -> WakeTarget:
+    """Parse the signed target, or refuse anything a request cannot be bound to.
+
+    The path must be a clean ``/repos/{owner}/{name}[/...]`` REST path: no query
+    string, no fragment, and no empty, ``.`` or ``..`` segment. ``..`` in
+    particular is refused because ``/repos/o/n/../evil/...`` would otherwise
+    resolve its repository by prefix and smuggle a second path past the bind.
+    """
+    text = _text(endpoint, "endpoint")
+    if "?" in text or "#" in text:
+        raise WakeRefused(
+            f"the wake envelope names a target with a query or fragment: {text!r}")
+    segments = text.split("/")
+    if segments[0] != "" or segments[1:2] != ["repos"] or len(segments) < 4:
+        raise WakeRefused(f"the wake envelope names no repository target: {text!r}")
+    for segment in segments[2:]:
+        if segment in ("", ".", ".."):
+            raise WakeRefused(
+                f"the wake envelope names a target with an empty or traversal "
+                f"segment: {text!r}")
+    rest = segments[4:]
+    issue: int | None = None
+    comment_id: int | None = None
+    if rest[:1] == ["issues"]:
+        if rest[1:2] == ["comments"]:
+            comment_id = _target_number(rest[2:], text)
+        elif rest[1:2] and rest[1].isdigit():
+            issue = int(rest[1])
+            tail = rest[2:]
+            if tail == ["comments"]:
+                pass
+            elif tail[:1] == ["comments"]:
+                comment_id = _target_number(tail[1:], text)
+            elif tail:
+                raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+        else:
+            raise WakeRefused(f"the wake envelope names an unknown target: {text!r}")
+    return WakeTarget(repository=f"{segments[2]}/{segments[3]}", issue=issue,
+                      comment_id=comment_id)
+
+
+#: The issue a comment's HTML URL names, so a signed ``/issues/{N}`` can be
+#: confirmed against the comment actually read (``.../issues/{N}#issuecomment-...``).
+_URL_ISSUE = re.compile(r"/issues/(?P<issue>[0-9]+)(?:[#/?]|$)")
+
+
+def _issue_of(url: Any) -> int | None:
+    match = _URL_ISSUE.search(str(url or ""))
+    return int(match.group("issue")) if match else None
 
 
 @dataclass(frozen=True)
@@ -853,6 +952,15 @@ class TurnOneBrief:
     #: ready/pending/unknown/conflict/unsupported/refused): the prior attempt
     #: that was never acknowledged, read back from canonical state.
     journal: tuple[Mapping[str, Any], ...] = ()
+    #: The role's reachability directory (Opus 5.5 invariant 3): the declared
+    #: recipients a fresh session may message, drawn from structured rows.
+    directory: tuple[Mapping[str, Any], ...] = ()
+    #: Held ``STATUS``/``CLAIM`` check-ins, deduplicated by
+    #: ``(repo, issue, comment_id)``, surfaced to the recipient on wake.
+    held_check_ins: tuple[Mapping[str, Any], ...] = ()
+    #: The Turn-1 inbox block (CL-3), the *same* text the brief's envelope layer
+    #: carries, so what a session is woken with and what it then reads agree.
+    inbox: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -864,6 +972,9 @@ class TurnOneBrief:
             "hooks": list(self.hooks),
             "layers": dict(self.layers),
             "journal": [dict(entry) for entry in self.journal],
+            "directory": [dict(entry) for entry in self.directory],
+            "held_check_ins": [dict(entry) for entry in self.held_check_ins],
+            "inbox": self.inbox,
         }
 
     def render(self) -> str:
@@ -909,6 +1020,28 @@ class TurnOneBrief:
                 lines.append(text.rstrip("\n"))
         else:
             lines.append("(no rendered brief layers)")
+        lines.append("--- turn-1 inbox ---")
+        lines.append(self.inbox.rstrip("\n") if self.inbox
+                     else "(no inbox rendered)")
+        lines.append("--- who you can message ---")
+        if self.directory:
+            for recipient in self.directory:
+                detail = (f"{recipient.get('role', '?')}  "
+                          f"wake_owner {recipient.get('wake_owner') or 'relay'}  "
+                          f"state {recipient.get('state') or 'UNKNOWN'}")
+                board = recipient.get("board")
+                lines.append(f"{detail}  {board}" if board else detail)
+        else:
+            lines.append("(no declared directory)")
+        lines.append("--- held check-ins (deduped by repo, issue, comment_id) ---")
+        if self.held_check_ins:
+            for entry in self.held_check_ins:
+                lines.append(
+                    f"{entry.get('repo', '')}#{entry.get('issue', '')} "
+                    f"comment {entry.get('comment_id', '-')} "
+                    f"{entry.get('type') or entry.get('message_type') or 'STATUS'}")
+        else:
+            lines.append("(none held)")
         lines.append("--- hooks ---")
         lines.append("fleet-operations hooks declared: "
                      + (", ".join(self.hooks) if self.hooks else "(none)"))
@@ -1013,12 +1146,19 @@ class WakeSeam:
         """
         now = self._now(now)
         event = self._verify_envelope(envelope)
+        target = self._bind_envelope(event, request)
+
         trigger = read_trigger_comment(self.reader, repository=request.repository,
                                        comment_id=request.comment_id)
+        self._bind_trigger_issue(target, request, trigger)
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
         checkpoint = self._checkpoint_state(request.attempt_id)
         tail = self._tail(request)
-        layers = self._brief_layers(request)
+        rendered = self._brief_render(request)
+        layers = dict(rendered.get("layers") or {})
+        directory = tuple(rendered.get("directory") or ())
+        held_check_ins = tuple(rendered.get("held_check_ins") or ())
+        inbox = str(rendered.get("inbox") or "")
         journal = self._journal(request)
         lease = self.leases.acquire(
             role=request.role, session=request.session, account=request.account,
@@ -1035,7 +1175,8 @@ class WakeSeam:
             role=lease.role, session=lease.session, account=lease.account,
             generation=lease.generation, wake_id=lease.wake_id, trigger=trigger,
             board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names(),
-            layers=layers, journal=journal)
+            layers=layers, journal=journal,
+            directory=directory, held_check_ins=held_check_ins, inbox=inbox)
         return Wake(lease=lease, trigger=trigger, brief=brief, event=event,
                     hooks=self.hooks.declared(), hook_results=hook_results)
 
@@ -1072,6 +1213,70 @@ class WakeSeam:
             "representation": event.representation,
         }
 
+    def _bind_envelope(self, event: dict[str, Any] | None,
+                       request: WakeRequest) -> WakeTarget | None:
+        """Bind a verified event to the dispatch it authorises, or refuse.
+
+        A verified envelope proves *an* event was signed by a trusted sender;
+        it does not prove the request the caller supplied is the one that
+        event was issued for. The signed account, repository and comment must
+        therefore match the request's -- and the signed issue too, whenever the
+        request names one -- or a valid event for one dispatch could be
+        replayed with a request naming another and a different trusted comment.
+        Every one of these checks runs before any read and before the lease is
+        joined, so a mismatch leaves the role unclaimed and the store unwritten.
+
+        The target is returned so ``boot`` can confirm a signed issue the
+        request did not name against the comment actually read (see
+        :meth:`_bind_trigger_issue`) -- still before the lease is joined.
+
+        No envelope is no binding: a caller that carried no signed
+        invalidation is already treated as generation 1 by ``boot``.
+        """
+        if event is None:
+            return None
+        if event["account"] != request.account:
+            raise WakeRefused(
+                f"the wake envelope is signed for account {event['account']!r}, "
+                f"not the request's {request.account!r}")
+        target = _parse_target(event["endpoint"])
+        if target.repository != request.repository:
+            raise WakeRefused(
+                f"the wake envelope names target {target.repository!r}, "
+                f"not the request's {request.repository!r}")
+        if target.comment_id is not None and target.comment_id != request.comment_id:
+            raise WakeRefused(
+                f"the wake envelope names comment {target.comment_id}, "
+                f"not the request's {request.comment_id}")
+        if target.issue is not None and request.root_issue and target.issue != request.root_issue:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, "
+                f"not the request's root issue {request.root_issue}")
+        return target
+
+    def _bind_trigger_issue(self, target: WakeTarget | None, request: WakeRequest,
+                            trigger: TriggerComment) -> None:
+        """Confirm a signed ``/issues/{N}`` against the comment actually read.
+
+        Whatever ``root_issue`` the request carries, the fetched trigger
+        comment's own URL must name the signed issue -- or the boot refuses,
+        still before the lease is joined, so nothing is claimed. Confirming it
+        even when ``root_issue`` already matches is what closes a cross-issue
+        replay: a signed event for one issue must not dispatch a request that
+        wakes on a comment belonging to another.
+        """
+        if target is None or target.issue is None:
+            return
+        issue = _issue_of(trigger.url)
+        if issue is None:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, but the triggering "
+                f"comment names no issue to confirm it")
+        if issue != target.issue:
+            raise WakeRefused(
+                f"the wake envelope names issue {target.issue}, but the triggering "
+                f"comment is on issue {issue}")
+
     def _checkpoint_state(self, attempt_id: str) -> dict[str, Any]:
         if not attempt_id:
             return {"found": False, "reason": "no attempt named"}
@@ -1092,13 +1297,15 @@ class WakeSeam:
                           role=request.role, session=request.session,
                           limit=request.tail_limit)
 
-    def _brief_layers(self, request: WakeRequest) -> dict[str, str]:
-        """The workspace's ``render_brief`` layers for this role, or ``{}``.
+    def _brief_render(self, request: WakeRequest) -> dict[str, Any]:
+        """The workspace's ``render_brief`` result for this role, or ``{}``.
 
         The renderer is a whole replacement for the workspace's declaration:
         it is handed the request and returns a ``render_brief`` result. A
         renderer that refuses (``ok`` false) stops the boot rather than handing
         a fresh session a brief with no scope -- the seam's fail-closed rule.
+        ``boot`` reads the four layers and the reachability rows (the role
+        directory and the held check-ins) from the one result.
         """
         if self.renderer is None:
             return {}
@@ -1108,8 +1315,7 @@ class WakeSeam:
         if not rendered.get("ok"):
             reasons = ", ".join(str(reason) for reason in rendered.get("reasons") or ())
             raise WakeRefused(f"the brief renderer refused: {reasons or 'no reason given'}")
-        layers = rendered.get("layers")
-        return dict(layers) if isinstance(layers, Mapping) else {}
+        return dict(rendered)
 
     def _journal(self, request: WakeRequest) -> tuple[dict[str, Any], ...]:
         """The board's unresolved delivery-journal entries, as plain dicts.
@@ -1166,14 +1372,14 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: the HB-3 slot row (``schedules._row``) plus the three fields a route adds
-#: (``board``, ``trusted``, ``wake``). A row carrying anything else is refused
-#: rather than read, so a second declaration cannot be smuggled in beside the
-#: first -- and a machine identity is not a route field at all.
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``), plus the immutable
+#: ``repo_id`` a Quick-chat thread keys its identity by. A row carrying anything
+#: else is refused rather than read, so a second declaration cannot be smuggled
+#: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake"})
+                          "board", "trusted", "wake", "wake_owner", "repo_id"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 
@@ -1200,8 +1406,10 @@ class WakeRoute:
     """One running assignment's reachability, exactly as ``derive_routes`` emits it.
 
     A route is the mailbox (``session``), the trust set and the board of one
-    ``binding_id``+``generation``. It carries no instance id, account or
-    credential: a route that named one would tie a role to one machine again.
+    ``binding_id``+``generation``, plus -- for a Quick-chat thread -- the
+    immutable ``repo_id`` its identity is keyed by. It carries no instance id,
+    account or credential: a route that named one would tie a role to one machine
+    again.
     """
 
     role: str
@@ -1212,6 +1420,12 @@ class WakeRoute:
     board: str
     trusted: tuple[str, ...] = ()
     wake: bool = True
+    wake_owner: str = "relay"
+    #: The repository's immutable numeric id, when the route names one. A
+    #: Quick-chat thread resolves by ``(repo_id, issue)``, so ``#12`` in one
+    #: repository can never bind to ``#12`` in another; a role route that names
+    #: none is not a Quick-chat thread.
+    repo_id: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1223,8 +1437,17 @@ class WakeRoute:
             raise WakeRefused("a route's generation must be an integer >= 1")
         if not isinstance(self.wake, bool):
             raise WakeRefused("a route's wake must be true or false")
+        if self.wake_owner not in ("relay", "controller", "manual"):
+            raise WakeRefused("a route's wake_owner must be 'relay', 'controller' or 'manual'")
+        if self.wake_owner == "manual" and self.wake:
+            # A manual owner is a human's act; nothing may derive an automatic
+            # wake for it, so the contradiction fails closed rather than waking.
+            raise WakeRefused("a manual wake owner is never an automatic wake; "
+                              "declare wake = false")
         if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
             raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
+        if self.repo_id is not None and (type(self.repo_id) is not int or self.repo_id < 1):
+            raise WakeRefused("a route's repo_id must be a positive integer")
         trusted = tuple(_route_text(login, "trusted login")
                         for login in (self.trusted or ()))
         if self.wake and not trusted:
@@ -1250,7 +1473,9 @@ class WakeRoute:
         return cls(role=route["role"], run=route["run"], binding_id=route["binding_id"],
                    generation=route["generation"], session=route["session"],
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
-                   wake=route.get("wake", True))
+                   wake=route.get("wake", True),
+                   wake_owner=str(route.get("wake_owner") or "relay"),
+                   repo_id=route.get("repo_id"))
 
     @property
     def repository(self) -> str:
@@ -1273,7 +1498,8 @@ class WakeRoute:
     def to_dict(self) -> dict[str, Any]:
         return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
                 "generation": self.generation, "session": self.session,
-                "board": self.board, "trusted": list(self.trusted), "wake": self.wake}
+                "board": self.board, "trusted": list(self.trusted),
+                "wake": self.wake, "repo_id": self.repo_id}
 
 
 class JobObservation(Protocol):
@@ -1363,10 +1589,26 @@ class LaunchOnWake:
 
     # -- the ``watch_board_file`` adapter contract ------------------------
     def deliver_one(self, comment: Any) -> "boards.DeliveryOutcome":
-        """Admit one actionable message: queue it on the running job, or launch one."""
+        """Admit one actionable message: queue it on the running job, or launch one.
+
+        The one interrupt decision is read from the post's own persisted
+        ``@line``/``@interrupt`` witness (:meth:`interrupt_decision`), never the
+        board type: a post whose line queued its kind -- or one carrying no
+        witness at all -- is delivered without a wake, so two lines to one
+        recipient that disagree on urgency cannot falsely wake.
+        """
         refusal = self._eligibility_refusal()
         if refusal is not None:
             return boards.DeliveryOutcome("refused", reason=refusal)
+        interrupting, reason = self.interrupt_decision(comment)
+        if not interrupting:
+            # A delivered-but-not-woken post is a ``queued`` outcome; boards
+            # requires a nonempty receipt on a delivered state, so the post's
+            # own stable identity is the evidence that it reached the queue.
+            receipt = getattr(comment, "logical_id", None) or getattr(
+                comment, "comment_id", "")
+            return boards.DeliveryOutcome("queued", receipt=str(receipt or ""),
+                                          reason=reason)
         running = self.jobs.running_job(self.route)
         if running == JOB_UNKNOWN:
             return boards.DeliveryOutcome(
@@ -1377,6 +1619,27 @@ class LaunchOnWake:
         if running:
             return boards.DeliveryOutcome("queued", receipt=str(running))
         return self._launch(comment)
+
+    def interrupt_decision(self, comment: Any) -> tuple[bool, str]:
+        """The one interrupt decision for a delivered post, from its own persisted
+        ``@line``/``@interrupt`` witness and never the board type (CL-2).
+
+        ``otto.comms.plan_send`` prepends that witness to the post body, so this
+        reads it back through :func:`otto.comms.parse_witness` and fails closed:
+        a body with no witness, or an absent, unknown or malformed decision,
+        reads as ``queue`` -- delivered, never woken. The recipient's own
+        :func:`otto.boards.wake_decision` may only downgrade this further.
+        """
+        from . import comms as comms_module
+
+        body = getattr(getattr(comment, "message", None), "body", None)
+        if not body:
+            body = getattr(comment, "body", "") or ""
+        line, decision = comms_module.parse_witness(body)
+        if comms_module.effective_wake(decision):
+            return True, f"line {line or '-'} persisted {comms_module.INTERRUPT}"
+        return False, (f"line {line or '-'} persisted {comms_module.QUEUE}: "
+                       "delivered, no wake")
 
     def reconcile(self, entry: Any) -> "boards.DeliveryOutcome":
         """Settle one ambiguous entry by its deterministic job id, never a re-baseline."""
@@ -1513,6 +1776,43 @@ class LaunchOnWake:
         status = "unknown" if delivery.status == launch.UNCERTAIN_AFTER_START else "refused"
         return boards.DeliveryOutcome(
             status, reason=f"the {delivery.backend} backend {delivery.status}: {delivery.detail}")
+
+
+# --- the one wake path: an eligible role chat and a Quick chat ------------
+
+
+def wake_path(route: WakeRoute | Mapping[str, Any], *, workspace: Path | str,
+              renderer: Any, state_dir: Path | str,
+              jobs: JobObservation | None = None, backend: Any = None, routes: Any = None,
+              ttl_seconds: int | None = None, clock=time.time,
+              thread: Any = None, fence: Any = None, bot_logins: Iterable[str] = (),
+              stop: Any = None) -> Any:
+    """HC-4b.5: the single wake path a role chat and a Quick chat both run on.
+
+    A role's board and a Quick-chat thread are the same boarding act -- one
+    trusted message, one bounded on-demand worker and one durable queue -- so
+    both are built here over *one* :class:`LaunchOnWake`, sharing the same
+    injected observer (``jobs``), backend, route projection and state directory.
+    A Quick-chat thread (named by ``thread``) is returned wrapped in its
+    archive/reopen guard (:class:`otto.runtime.quick_chat.QuickChatWake`); a role
+    route is returned as the bare adapter. The choice is data -- a binding or a
+    fence, never a second code path -- so two wake paths cannot drift apart.
+    """
+    adapter = LaunchOnWake(
+        route=route, workspace=workspace, renderer=renderer, jobs=jobs,
+        backend=backend, routes=routes, state_dir=state_dir,
+        ttl_seconds=ttl_seconds, clock=clock)
+    if thread is None and fence is None:
+        return adapter
+    # Imported on use, exactly as ``_launch_module`` reaches ``launch``: a wheel
+    # that never wakes a Quick chat never imports the thread module.
+    from .runtime import quick_chat
+    if thread is None:
+        raise WakeRefused("a Quick-chat wake path needs its thread binding")
+    if fence is None:
+        raise WakeRefused("a Quick-chat wake path needs its archive/reopen fence")
+    return quick_chat.QuickChatWake(thread, adapter=adapter, fence=fence,
+                                    bot_logins=bot_logins, stop=stop, clock=clock)
 
 
 # --- the #502 driver, loaded from the operator's checkout ----------------
@@ -1658,8 +1958,11 @@ def _event_secret(args) -> str | bytes | None:
 def _build_seam(args) -> WakeSeam:
     from .shared_reads import SharedReadCoordinator, shared_board_reader
 
-    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir,
-                                 scope=args.account)
+    # The cache scope is the host's own credential context, never the caller's
+    # ``--account`` label: a scope taken from the request would let two tokens
+    # claiming one account share a cache. ``default_board_reader`` derives it
+    # from ``board_credential_scope()`` and refuses a host with no context.
+    reader = shared_board_reader(SharedReadCoordinator(), cache_dir=args.cache_dir)
     store = worker_checkpoint.CheckpointStore(args.manifests) if args.manifests else None
     return WakeSeam(reader=reader, lease_store=LeaseStore(args.lease_store),
                     checkpoint_store=store, trusted_senders=args.trusted_sender,

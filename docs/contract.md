@@ -300,6 +300,210 @@ Prerequisites are authored in the prerequisites column as a comma- or semicolon-
 
 `otto.milestones.assess_milestones(milestones, *, as_of)` derives readiness and due/overdue from the read milestones and the explicit `as_of` value alone. `as_of` is a required argument — a date-only value or a zoned datetime — validated at the call (an empty, unset-word or otherwise invalid as-of is refused); no wall clock is ever read, and the same milestones at the same as-of always assess the same way. Status is derived, never stored: a milestone whose own category is cancelled, blocked or done reports that category (`cancelled`, `blocked`, `done`); a waiting- or active-category milestone is `ready` when every prerequisite's category is done and `waiting` otherwise — a cancelled or blocked prerequisite therefore never satisfies a dependent, and a milestone's own blocked state is never overridden by satisfied prerequisites. Readiness is information, not authority. Assessments return in chronological order on DS-5's one normalized axis (`otto.views.chronological_key`, consumed read-only — no second lexical ordering and no host timezone): zoned due and as-of values compare by absolute instant, so lexical reversal (09:00 at +02:00 against 08:30Z) cannot invert due or overdue, and date-only values compare by calendar date anchored to 00:00 UTC for mixed zoned/date-only comparison only, with raw authored values retained for display. A milestone is due when its set due key is at or before the as-of key and overdue when that key is strictly before the as-of key and its category is neither done nor cancelled; a valid unset due value is undated — ordered after every set value, never due and never overdue at any as-of — while tied due values retain the milestones' located sequence with every tied milestone kept. `otto.milestones.milestone_view(workspace, name, target, tables, *, as_of, region=None)` declares a generated `View` of those assessments (due value, typed identity, outcome, derived status and due/overdue flag per milestone) beside the DS-5 projection factories; its as-of is fixed and validated at declaration, so regenerating an unchanged workspace is byte-identical until the declaration changes.
 
+### Generated grammar tables
+
+These tables are generated from `otto.declarations.WORKSPACE`, the one structural
+`otto.toml` walker. `otto docs grammar --write` regenerates them and `otto docs
+grammar --check` refuses a stale block, so the grammar is data and this block is
+never hand-edited.
+
+<!-- block:otto-toml-grammar:start -->
+<!-- Generated from otto.declarations.WORKSPACE by `otto docs grammar --write`; edit the grammar, not this block. -->
+
+**`otto.toml`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `version` | integer | yes |
+| `otto` | table | no |
+| `workspace` | table | yes |
+| `paths` | any | no |
+| `ids` | table | no |
+| `record_kinds` | array of tables | no |
+| `kinds` | table | no |
+| `relation_kinds` | array of tables | no |
+| `adapters` | table | no |
+| `checks` | table | no |
+| `views` | table | no |
+| `transitions` | table | no |
+| `skills` | table | no |
+| `link_anchors` | table | no |
+| `issues` | table | no |
+| `boards` | table | no |
+| `check_policies` | any | no |
+| `guidance` | table | no |
+| `delivery` | table | no |
+| `dispatch` | table | no |
+| `organisation` | any | no |
+| `runtime` | any | no |
+| `orchestration` | any | no |
+| `repos` | any | no |
+| `role` | any | no |
+| `bindings` | any | no |
+| `contribution` | any | no |
+
+**`otto`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `commit` | string | no |
+| `tag` | string | no |
+
+**`workspace`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `name` | string | yes |
+| `skill_namespace` | string | no |
+
+**`ids`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | table | no |
+
+**`ids.*`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `policy` | string | yes |
+| `source` | string | yes |
+| `pattern` | string | no |
+
+**`record_kinds`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `name` | string | yes |
+| `root` | string | yes |
+| `files` | array of strings | yes |
+| `reader` | string | yes |
+| `pack` | boolean | no |
+| `fields` | any | no |
+| `unset` | boolean | no |
+
+**`kinds`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | table | no |
+
+**`kinds.*`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `name` | string | no |
+| `files` | array of strings | no |
+| `folder` | string | no |
+| `pack` | string | no |
+| `fields` | any | no |
+| `identity` | any | no |
+
+**`relation_kinds`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `name` | string | yes |
+| `sources` | array of strings | yes |
+| `targets` | array of strings | yes |
+| `roles` | array of strings | no |
+| `per_source` | string | no |
+| `per_target` | string | no |
+
+**`adapters`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `module` | string | no |
+| `tables` | string | no |
+| `config` | any | no |
+
+**`checks`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `register` | string | no |
+
+**`views`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `register` | string | no |
+| `marker_prefix` | string | no |
+| `hint` | string | no |
+
+**`transitions`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `directory` | string | no |
+| `rules` | string | no |
+| `register` | array of strings | no |
+
+**`skills`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | any | no |
+
+**`link_anchors`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `target_pattern` | string | no |
+
+**`issues`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `types` | table | no |
+
+**`issues.types`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | string | no |
+
+**`boards`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `types` | table | no |
+
+**`boards.types`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | string | no |
+
+**`guidance`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `replacements` | table | no |
+| `overlays` | any | no |
+
+**`guidance.replacements`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `*` (any key) | string | no |
+
+**`delivery`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `planning_origins` | array of strings | no |
+| `planning_ref` | string | no |
+
+**`dispatch`**
+
+| Key | Kind | Required |
+| --- | --- | --- |
+| `manifest` | string | no |
+
+<!-- block:otto-toml-grammar:end -->
+
 ## 4. Trusted adapter and registration boundary
 
 `[adapters]` has required `module` (one root-relative `.py` file) and optional `records` (an export name). The module is loaded once from that exact contained path. No package search, remote import target, expression, callable argument string or entry-point discovery is encoded in TOML. The module and its imports execute as trusted workspace code; containment is a source-identity rule, not a sandbox.
@@ -1578,3 +1782,30 @@ entries belong to their repair owner and unowned or invalid entries to
 the register steward, each exactly once. Cross-reader agreement
 (readiness, admission, pulse and queue on one fixture) is proven at R
 by `tests/test_dispatch_join.py`, authored here and not run by this card.
+
+## 21. Public read seams (P1-4)
+
+The framework publishes the read half of the [five contracts](../dev/technical-philosophy.md#3-public-seams-and-the-extension-ladder)
+as four named callables. Each is reachable from outside `otto/` with no `_`
+reach, and each returns or refuses through the single `P1-0b` channel
+(`otto/outcomes.py`): a seam *returns* an `Outcome`, and a refusal is an
+`Outcome.refused(code, detail, where=...)`, never a bare `ValueError`. A caller
+that wants the exception form calls `Outcome.raise_if_refused()`, which raises
+`Refused` — itself a `ValueError`, so a caller guarding only malformed input
+still catches it. None of these seams writes: they open no file for writing,
+call no provider and mutate no record — a read seam returns a snapshot or a
+refusal.
+
+| Seam | Returns on success | Refuses when |
+| --- | --- | --- |
+| `otto.workspace.resolve(root, *, validate_registrations=True)` | `Outcome.resolved(workspace=Workspace)` | the declaration is malformed (`code="located-error"`, carrying `where`), or the root is missing or has no `otto.toml` (`code="unresolved-binding"`) |
+| `otto.application.describe(target, *, validate_registrations=True)` | `Outcome.resolved(description=dict)` — `name`, `root`, `paths`, `record_kinds`, `views`, `view_errors` | resolution of `target` refuses; the refusal is returned unchanged |
+| `otto.core.documents.parse(pattern)` | `tuple[str, ...]` of normalised glob segments | never (a pure string function) |
+| `otto.views.plan(target)` | `Outcome.resolved(views=(...), errors=(...))` — each view is `{"name", "target", "region"}`, `errors` the non-fatal diagnostics | resolution of `target` refuses, or a registered view adapter fails (`code="unresolved-binding"`) |
+
+`target` is a workspace root or an already resolved `Workspace`. `Workspace` is
+the public type of a resolved root, re-exported from `otto.workspace`.
+`documents.parse` is the one home per parser (`P1-2`); `views.plan` reads the
+built-in and declared views without writing them; `workspace.resolve` is the
+one entry to the read model; `application.describe` is the facade that composes
+the two.

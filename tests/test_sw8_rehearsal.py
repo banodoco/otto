@@ -284,6 +284,7 @@ class AdoptionTests(unittest.TestCase):
             "**Board:** not assigned\n")
         demo.workspace = load_workspace(demo.root)
         demo.workspace._module.decisions[software.REF] = StateRead(demo.values)
+        demo.workspace._module.expected.update(software.EXPECTED)
         demo.base = demo.snapshot()
         preview = demo.invoke(dry_run=True)
         self.assertTrue(preview.ok, preview.render())
@@ -294,9 +295,17 @@ class AdoptionTests(unittest.TestCase):
         refused = demo.invoke("release-publication")
         self.assertIn("verify the publication receipt", refused.render())
         self.assertFalse(refused.ok)
-        demo.workspace._module.published[software.REF, software.CUT, software.RECEIPT] = (
-            "artifact-22", "installed-22")
+        key = (software.REF, software.CUT, software.RECEIPT)
+        demo.workspace._module.published[key] = dict(software.PUBLISHED)
         self.assertEqual(demo.invoke("release-publication").status, "no-op")
+        # Otto's named checker verifies the exact tag, artifact and installed
+        # identity; a receipt that disagrees on any is refused, not accepted.
+        for field, wrong in (("tag", "v9.9.9"), ("artifact", "d" * 64),
+                             ("installed", "e" * 64)):
+            demo.workspace._module.published[key] = dict(software.PUBLISHED, **{field: wrong})
+            mismatch = demo.invoke("release-publication")
+            self.assertFalse(mismatch.ok, field)
+            self.assertIn("verify the publication receipt", mismatch.render())
         self.assertEqual(demo.release.read_text(), demo.final)
         for path, content in self.plain.before.items():
             if path != Path("otto.toml"):
@@ -306,7 +315,8 @@ class AdoptionTests(unittest.TestCase):
         plain = self.plain
         role = plain.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
-        self.assertIn("Hourly.", plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
+        self.assertIn("Two depths govern every continuing role",
+                      plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
         self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
         self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
         brief = (plain.root / "releases/organisations/briefs/templates.md").read_text()

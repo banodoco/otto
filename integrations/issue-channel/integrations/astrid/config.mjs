@@ -6,7 +6,7 @@
 //
 // Config v1:
 //   { version:1, transport:"local"|"hub", issue:"owner/repo#42", name:"manager", mode,
-//     from?, mentions?, by?, trusted:[...], pollSeconds? }
+//     from?, mentions?, to?, by?, trusted:[...], pollSeconds? }
 //   local modes: all | comments | label | off
 //   hub   modes: bot | updates | off
 //   off = attached with no watch (a launcher default: attaching alone never spends tokens)
@@ -98,13 +98,13 @@ export function normalizeConfig(raw) {
   } else if (mode !== 'off') {
     throw new Error('active config needs a non-empty trusted array of GitHub logins')
   }
-  for (const key of ['from', 'mentions', 'by', 'label']) {
+  for (const key of ['from', 'mentions', 'to', 'by', 'label']) {
     if (raw[key] === undefined) continue
     if (typeof raw[key] !== 'string' || !raw[key].trim()) throw new Error(`config ${key} must be a non-empty string`)
     if (raw.transport === 'otto') throw new Error(`config ${key} is not valid for otto transport`)
   }
   const out = { version: 1, transport: raw.transport, issue: canonicalIssue(ref), name: raw.name, mode }
-  for (const key of ['from', 'mentions', 'by']) if (raw[key] !== undefined) out[key] = raw[key].trim()
+  for (const key of ['from', 'mentions', 'to', 'by']) if (raw[key] !== undefined) out[key] = raw[key].trim()
   if (trusted?.length) out.trusted = trusted.map(a => a.trim())
   if (raw.pollSeconds !== undefined) out.pollSeconds = raw.pollSeconds
   // Otto assignment fields are flat, exactly as the extension's own

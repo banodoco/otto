@@ -1,0 +1,4 @@
+# High-stakes governance, CI workflows, and AWS broker/fleet templates require owner review.
+/dev/otto.toml @peteromallet
+/.github/workflows/** @peteromallet
+/deploy/aws/** @peteromallet

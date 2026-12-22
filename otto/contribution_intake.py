@@ -18,7 +18,7 @@ from .contribution import (
     _plain, _repo, _snapshot, _tree, file_inventory,
 )
 from .ids import RecordRef, identity_from_path
-from .records import _live_lines
+from .records import live_lines
 
 MAX_ABOUT_LABELS = 5
 ROUTES = ("scope", "implementation", "completion")
@@ -130,7 +130,7 @@ def parse_intent(policy, body):
 
 def _owner(policy, text, record):
     """Use Otto Markdown field parsing, with stricter authority-field uniqueness."""
-    live = _live_lines(text)
+    live = live_lines(text)
     first = next((line for line in live if line.strip()), "")
     if not any(level == 1 and title.strip() for level, title, _ in markdown.markdown_heading_anchors(first)):
         raise EvidenceError("malformed authoritative project title")

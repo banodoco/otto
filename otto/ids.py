@@ -7,6 +7,8 @@ import re
 from types import MappingProxyType
 from typing import Iterable
 
+from .outcomes import Refused
+
 
 @dataclass(frozen=True)
 class SourceLocation:
@@ -17,13 +19,19 @@ class SourceLocation:
     anchor: str | None = None
 
 
-class LocatedError(ValueError):
-    """A diagnostic with its exact authored location and unmodified body."""
+class LocatedError(Refused):
+    """A diagnostic with its exact authored location and unmodified body.
+
+    P1-0b: located diagnostics are refusals on the one channel. ``where``
+    renders ``path:line: body`` (``Refused.render``), so ``str()`` is
+    unchanged; ``.source`` and ``.message`` are preserved for existing
+    callers.
+    """
 
     def __init__(self, source: SourceLocation, message: str):
         self.source = source
         self.message = message
-        super().__init__(f"{source.path}:{source.line}: {message}")
+        super().__init__("located-error", message, where=source)
 
 
 def _lexical_identity(identity: str) -> bool:

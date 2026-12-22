@@ -23,7 +23,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 <!-- Generated view: delivery-map-index; sources: release, lane and project records. Do not edit. -->
 | Release | Lanes |
 | --- | --- |
-| [Consolidate Otto around one neutral core](architecture-consolidation.md) (draft) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
+| [Consolidate Otto around one neutral core](architecture-consolidation.md) (active) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
@@ -32,7 +32,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (queued)
+**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (active)
 <!-- block:delivery-map:end -->
 
 ## Current lanes
@@ -56,9 +56,9 @@ The [strategy](../strategy.md#release-sequencing-and-gating-rules) explains why 
 | Draft | Proposed grouping | First decision and what can proceed separately |
 | --- | --- | --- |
 | [Operational control](operational-control.md#timeline) | Work visibility and Controller | Review the three pending records and their owner decisions. Pulse and agenda can use fixtures while the controller proves safe local recovery. |
-| [Extensions](extensions.md#timeline) | [Pack integration](extensions/briefs/pack-integration.md) and [Cost accounting](extensions/briefs/accounting.md) | Decide local accounting scope independently of Templates. Pack work needs the repaired template contract. Combine the two for a Hub rehearsal before considering adoption. |
+| [Extensions](extensions.md#timeline) | [Pack integration](extensions/briefs/pack-integration.md) and [Cost accounting](extensions/briefs/accounting.md) | Decide local accounting scope independently of Templates. Pack work needs the repaired template contract and closes both `R1` correction handoffs first. Run it in **Stage A** (compose, trust, tools, accounting fixtures) then **Stage B** (Semantic PRs, Desloppify, adoption), each with its own review; combine the two for a Hub rehearsal before considering adoption. |
 | [Workspace independence](workspace-independence.md#timeline) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) | Compare environment evidence during the clean-install proof. Only take up independent templates after SW-10. |
-| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | Rule RS0-2 and confirm PK-3 as the pack loader. P1-0 and P1-7 can start at opening. The rest waits for file custody after T1 and its own RS0 ruling. |
+| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | The six `RS0` forks are ruled (22 December 2026) and **`PK-S`** (`RS1` + `PK-3` + `PK-4a` + `PK-5a`/`PK-5b`) is the single pack resolution and composition path. P1-7 can start at opening (`P1-0` is waived/superseded — `integrations/issue-channel/` stays in-repo); P1 is 9/12 done on `main` and the rest waits for file custody after `T1`. |
 
 ## Package dependencies
 
@@ -104,7 +104,8 @@ flowchart TD
 
 [Managed workers](managed-workers.md) now runs alongside the original programme. Its M1–M3 proofs qualify worker behaviour independently of the D1, D2 and T1 package milestones. The former environment and independent-template proposals now share a [draft](workspace-independence.md). The [technical philosophy](../technical-philosophy.md) binds Architecture consolidation only. Other releases consult it at sense-check and never wait for it to open.
 
-- **Deferred by the owner on 8 December.** Revisit [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md) and [external template distribution (TM-6)](../projects/organisation-templates/tasks.md) when there are more than about three workspaces. All three remain outside any release.
+- **Workspace management.** The [22 December reset](../projects/workspace-management/inputs.md#planning-evidence) reopens time on existing records and the read-only handoff to Hub and a first consumer. The wider programme was deferred on 8 December. The project remains outside any release.
+- **Still deferred by the owner from 8 December.** Revisit [guided organisation design](../projects/guided-organisation-design/plan.md) and [external template distribution (TM-6)](../projects/organisation-templates/tasks.md) when there are more than about three workspaces.
 
 ## Coordination
 

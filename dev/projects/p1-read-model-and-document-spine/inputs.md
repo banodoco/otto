@@ -43,7 +43,7 @@ The Opus-hardened Craft Pass 0 winners are the acceptance criteria for `P1-7a` (
 
 ## Owner decisions
 
-- [ ] **RS0-2 — Zero workspace Python for non-dev orgs: hard or soft?** Recommended: **hard** — `tables`/`grandfather` and the lifecycle primitives become declarative. Impact: fixes the declarative scope of P1-4 (and P2-5). P1 makes no pack-selection or hook decision and assumes nothing about RS0-4 or RS0-5. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness). _open_
+- [x] **RS0-2 — Zero workspace Python for non-dev orgs: hard or soft?** **Ruled A (owner, 22 December 2026): hard** — `tables`/`grandfather` and the lifecycle primitives become declarative. Impact: fixes the declarative scope of P1-4 (and P2-5). P1 makes no pack-selection or hook decision and assumes nothing about RS0-4 or RS0-5. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
 
 ## Source identities
 

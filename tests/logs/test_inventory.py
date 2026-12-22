@@ -469,5 +469,61 @@ class ReuseTest(_Fixture):
                                  inv.collector_for("native").reuse)
 
 
+# ---------------------------------------------------------------------------
+# Completeness reconciliation, enrollment and symlink refusal.
+# ---------------------------------------------------------------------------
+
+class ReconcileTest(_Fixture):
+    def _home(self, version=OMP_17_4_0):
+        root = self.root / "home"
+        ids = build_home(root, version)
+        return root, ids
+
+    def test_a_declared_child_that_is_absent_makes_the_pack_incomplete(self):
+        root, ids = self._home()
+        (root / "sessions" / f"{ids['child']}.jsonl").unlink()
+        manifest = inv.fallback_pack(root, version=OMP_17_4_0)
+        self.assertFalse(manifest.complete)
+        self.assertIn(f"{ids['child']}.jsonl", manifest.missing)
+
+    def test_a_capture_gap_makes_the_pack_incomplete(self):
+        root, ids = self._home()
+        (root / "sessions" / inv.CAPTURE_NAME).write_text(json.dumps(
+            {"record_id": "r", "child": ids["child"], "parent": ids["root"],
+             "call_id": "c", "slot": 0, "file": f"{ids['child']}.jsonl",
+             "complete": False, "gap": inv.GAP_PARTIAL_TAIL}) + "\n")
+        manifest = inv.fallback_pack(root, version=OMP_17_4_0)
+        self.assertFalse(manifest.complete)
+        self.assertIn(f"{ids['child']}.jsonl", manifest.missing)
+
+    def test_a_soft_capture_gap_does_not_make_the_pack_incomplete(self):
+        root, ids = self._home()
+        (root / "sessions" / inv.CAPTURE_NAME).write_text(json.dumps(
+            {"record_id": "r", "child": ids["child"], "parent": ids["root"],
+             "call_id": "c", "slot": 0, "file": f"{ids['child']}.jsonl",
+             "complete": True, "gap": inv.GAP_MODEL_UNKNOWN}) + "\n")
+        manifest = inv.fallback_pack(root, version=OMP_17_4_0)
+        self.assertTrue(manifest.complete)
+
+    def test_a_symlinked_member_is_refused_not_followed(self):
+        root, _ = self._home()
+        (root / "sessions" / "link.jsonl").symlink_to(root / "sessions" / LIFECYCLE_NAME)
+        manifest = inv.fallback_pack(root, version=OMP_17_4_0)
+        self.assertIn("link.jsonl", manifest.excluded)
+        self.assertNotIn("link.jsonl", {m.name for m in manifest.members})
+
+    def test_a_foreign_session_is_excluded_when_enrolled(self):
+        root, _ = self._home()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        session_id = new_session_id()
+        write_session(root / "sessions" / f"{session_id}.jsonl", session_id, elsewhere,
+                      entries=[message_entry("user", "not ours")])
+        manifest = inv.fallback_pack(root, version=OMP_17_4_0,
+                                     enrolled_roots=[root / "ws"])
+        self.assertIn(f"{session_id}.jsonl", manifest.excluded)
+        self.assertNotIn(f"{session_id}.jsonl", {m.name for m in manifest.members})
+
+
 if __name__ == "__main__":
     unittest.main()

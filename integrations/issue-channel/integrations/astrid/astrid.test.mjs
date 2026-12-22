@@ -63,6 +63,15 @@ test('normalizeConfig validates modes, trusted and rejects secrets', () => {
   assert.throws(() => normalizeConfig({ ...base, token: 'x' }), /secret-looking key/)
 })
 
+test('normalizeConfig carries the comments `to` recipient and keeps it local', () => {
+  const base = { version: 1, transport: 'local', issue: 'o/r#42', name: 'chairman', mode: 'comments', trusted: ['alice'] }
+  assert.equal(normalizeConfig({ ...base, to: ' chairman ' }).to, 'chairman')
+  assert.throws(() => normalizeConfig({ ...base, to: '' }), /to must be a non-empty string/)
+  assert.throws(() => normalizeConfig({ ...base, to: 42 }), /to must be a non-empty string/)
+  assert.throws(() => normalizeConfig({ version: 1, transport: 'otto', issue: 'o/r#7', name: 'm', mode: 'board', trusted: ['a'],
+    python: '/p', ottoPath: '/o', workspace: '/w', run: 'r', session: 's', to: 'chairman' }), /not valid for otto/)
+})
+
 test('readClaim accepts the common receipt aliases', () => {
   const f = path.join(tmp(), 'claim.json')
   fs.writeFileSync(f, JSON.stringify({ board_url: 'https://github.com/o/r/issues/42', role: 'manager' }))

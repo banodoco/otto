@@ -2263,9 +2263,9 @@ def _link(title, source, target):
     return f"[{_cell(title)}]({PurePosixPath(rel).as_posix()})"
 def _names(ids): return ", ".join(ids) if ids else "—"
 def _replace_block(root, target, name, body):
-    from otto.views import _block_regions
+    from otto.views import block_regions
     text = (root / target).read_text(encoding="utf-8")
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     _, start, end, _ = regions[("block", name)]
     return text[:start] + "\n" + body.rstrip("\n") + "\n" + text[end:]
 def _table(header, rows, empty):

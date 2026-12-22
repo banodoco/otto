@@ -38,7 +38,7 @@ Use Otto's read-only contribution policy/inventory (`otto.contribution.inventory
 
 ## Review
 
-Use [exact-range review](review.md#exact-range-review) and [findings and dispositions](review.md#findings-and-dispositions). Check the diff yourself, require complete actionable findings and exact-head covering CI, and use the accepted local routing/authority. A review queue acknowledgement is not an independent verdict.
+Use [exact-range review](review.md#exact-range-review) and [findings and dispositions](review.md#findings-and-dispositions). Check the diff yourself, require complete actionable findings and exact-head covering CI, and use the accepted local routing/authority. A review queue acknowledgement is not an independent verdict. Cap rounds by the [taste filter](sense-check.md#anti-bloat-taste-filter).
 
 ## Land your own change
 

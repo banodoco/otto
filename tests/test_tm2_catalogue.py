@@ -5,6 +5,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -264,12 +265,81 @@ class CatalogueTests(unittest.TestCase):
         self.assertIsNone(config.otto.tag)
         self.assertIsNone(config.organisation)
 
+    def test_commit_only_pin_adopts_under_candidate_only(self):
+        # R1.9: an unqualified local creation records a commit-only [otto] pin
+        # (no release tag). Populated setup must accept that compatible form,
+        # while a release claim or CI setup still requires a verified tag.
+        root = self.outer / "commit-only"
+        self.command("new", root)
+        (root / "agent/triage.md").write_bytes(b"# Triage\n\nlocal intake record\n")
+        run = ["git", "-C", str(root), "-c", "user.name=Fixture",
+               "-c", "user.email=fixture@example.invalid"]
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run([*run, "add", "."], check=True)
+        subprocess.run([*run, "commit", "-qm", "commit-only scratch workspace"], check=True)
+        commit = "b" * 40
+        declaration = root / "otto.toml"
+        declaration.write_bytes(declaration.read_bytes() + f'\n[otto]\ncommit = "{commit}"\n'.encode())
+        self.assertEqual(load_workspace(root).config.otto.commit, commit)
+        self.assertIsNone(load_workspace(root).config.otto.tag)
+
+        args = ("--root", root, "setup", "--repo-root", root,
+                "--owner", "README.md", "--intake", "agent/triage.md", "--candidate")
+        preview = json.loads(self.command(*args))
+        self.assertEqual(preview["package"]["declared_pin"], {"commit": commit})
+        self.assertIsNone(preview["package"]["verified_tag_commit"])
+        self.assertEqual(preview["package"]["qualification"], "candidate")
+        result = json.loads(self.command(*args, "--apply", preview["preview_id"]))
+        self.assertIn(result["status"], ("applied", "no-op"))
+
+        # A commit-only pin is --candidate only; a release claim still refuses.
+        self.assertIn("tagged Otto pin", self.command(*args[:-1], status=1))
+        # CI keeps demanding a verified release tag even with --candidate.
+        self.assertIn("CI setup requires an exact verified release pin",
+                      self.command(*args, "--ci", status=1))
+
     def test_preview_cannot_switch_templates(self):
         preview = json.loads(self.command("new", self.root, "--preview"))
         self.assertIsNone(preview["context"]["organisation"])
         self.command("new", self.root, "--template", "projects", "--apply",
                      preview["preview_id"], status=1)
         self.assertFalse(self.root.exists())
+
+    def _inherited_operating_docs(self, root):
+        records = json.loads(self.command("--root", root, "guidance", "list", "--json"))
+        return [row for row in records
+                if row["origin"] == "otto" and row["kind"] in ("role", "workstream")]
+
+    def test_empty_base_keeps_operating_guidance_available_but_inactive(self):
+        # R1.7: an empty base has no operating model. Its inherited roles and
+        # workstreams stay available for inspection while none is active and no
+        # operating skill is generated until a template is deliberately chosen.
+        root = self.outer / "empty-model"
+        self.command("new", root, "--without-vision")
+        self.command("--root", root, "check")
+        inherited = self._inherited_operating_docs(root)
+        self.assertTrue(inherited)
+        self.assertTrue(all(row["effective"] for row in inherited))
+        self.assertFalse(any(row["active"] for row in inherited))
+        self.command("--root", root, "skills", "build")
+        output = root / load_workspace(root).skill_config.output
+        generated = {path.name for path in output.iterdir()}
+        self.assertTrue(generated)
+        self.assertFalse(generated & {row["skill_name"] for row in inherited if row["skill_name"]})
+
+    def test_selection_activates_the_declared_operating_model(self):
+        # R1.7: choosing an organisation makes its declared roles and workstreams
+        # active and generates their operating skills; the same texts stay
+        # available and ungenerated in an empty base.
+        root = self.outer / "chosen-model"
+        self.command("new", root, "--template", "projects", "--without-vision")
+        inherited = self._inherited_operating_docs(root)
+        self.assertTrue(inherited)
+        self.assertTrue(all(row["active"] for row in inherited))
+        self.command("--root", root, "skills", "build")
+        output = root / load_workspace(root).skill_config.output
+        self.assertTrue({row["skill_name"] for row in inherited if row["skill_name"]}
+                        <= {path.name for path in output.iterdir()})
 
 
 if __name__ == "__main__":

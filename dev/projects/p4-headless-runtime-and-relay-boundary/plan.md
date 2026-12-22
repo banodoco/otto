@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-p4-headless-runtime-and-relay-boundary; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Consolidate Otto around one neutral core](../../releases/architecture-consolidation.md) (draft) → [architecture-consolidation](../../releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued)
+[Strategy](../../strategy.md) · [Consolidate Otto around one neutral core](../../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** p4-headless-runtime-and-relay-boundary
@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P3 `R` landing SHA on main; RS0-1 owner ruling
+**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins
 
 ## Outcome and scope
 
@@ -29,6 +29,10 @@
 - Execute `RS0-1` for the `personal-relay` **handover and protocol cutover**, using the process contract narrow-facts §4 identifies (relay pulls via the `'otto task pulse'` literal), not a fork. The overlap deletion and the crash/restart + reversal proofs are **throwaway proof-only**, run strictly before `RS4`; the **live** cut is gated on `RS4` — no live authority transfers before `RS4` returns `ACCEPT`.
 
 **Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge.
+
+## Store contract and invariants
+
+**Git is the sole truth; every local store is a disposable cache.** The runtime and the relay keep only derived state — dedupe keys, read cursors, occurrence claims and slot bookkeeping — never the work itself: an ask, a resolution, a consequential decision or a custody fact accepted into SQLite or a local JSON file would make a `rm` a loss of work. Deleting the local store mid-release must therefore lose only speed, never work or a decision — the next pass rebuilds every row from the GitHub comments, links and declarations it was derived from — and that mid-release delete-and-rebuild is the litmus that keeps the store disposable.
 
 ## Existing work and decision
 

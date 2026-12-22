@@ -959,6 +959,19 @@ class OutcomeTests(AllocationTestCase):
                                            "billing": "codex-subscription"})
         self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
 
+    def test_the_unknown_sentinel_is_not_a_substitution_and_pauses_nothing(self):
+        # Rule O1 / case N12: the contract's ``"unknown"`` sentinel names no
+        # model, so it is an unknown identity — never a ``cooldown_mismatch``
+        # against the requested model, and it cools nothing down.
+        for observed in ("unknown", "Unknown", "  UNKNOWN  "):
+            with self.subTest(observed=observed):
+                outcome = record_outcome(self.DECISION, observed_model=observed,
+                                         state_path=self.state, now=NOW)
+                self.assertEqual(outcome, {"version": allocation_mod.OUTCOME_VERSION,
+                                           "action": "unknown",
+                                           "billing": "codex-subscription"})
+        self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
+
     def test_a_full_decision_is_accepted(self):
         decision = self.select("review")
         outcome = record_outcome(decision, observed_model="vendor-c/team.tuned-model",
@@ -1025,6 +1038,14 @@ class CollectorTests(AllocationTestCase):
 
     def test_an_unclassified_job_cools_nothing(self):
         outcome = self.collect("job-1")
+        self.assertEqual((outcome["action"], outcome["collected"]), ("unknown", True))
+        self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
+
+    def test_a_job_reporting_the_unknown_sentinel_cools_nothing(self):
+        # A classified job whose executor named the ``"unknown"`` sentinel is an
+        # unknown identity (Rule O1): it folds once, as ``unknown``, and pauses
+        # no billing rail.
+        outcome = self.collect("job-1", observed="unknown")
         self.assertEqual((outcome["action"], outcome["collected"]), ("unknown", True))
         self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
 

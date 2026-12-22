@@ -28,7 +28,62 @@ The addressed STATUS or milestone names what changed, next action, blockers and 
 
 ## Report by role
 
-Leads, orchestrators and managers post one STATUS on their own board at the [check-in cadence](../settings.md#check-in-cadence), within the [status size](../settings.md#status-size) ("no change" is one line). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
+Leads, orchestrators and managers post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
+
+## Fast Pulse and Deep Dive
+
+Two depths govern every continuing role; their intervals and the four override sources live in one place, [settings](../settings.md#check-in-cadence). Each depth acts in its pass, but only an unchanged Fast Pulse stays silent: every completed scheduled Deep Dive produces one `DEEP` record, including when it finds no recurring pattern or corrective action, since a missing `DEEP` record is itself a finding.
+
+A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that same pass, and **posts nothing when nothing changed** — a pulse with no delta is never a re-summary dressed as STATUS.
+
+A **Deep Dive** is a fresh, independent look at the level below, run only when its cadence makes it due and on its **own scheduled pointer or trigger**, never a soft clause buried inside a pulse, so it fires on schedule and is never skipped by a busy pulse tick.
+
+### Deep Dive — the fresh-eyes pattern
+
+- **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope, the boards and the prior `DEEP` records. The audited role prepares no dossier and no curated summary for it; a curated summary would pass that role's blind spots straight through.
+- **It investigates for itself.** The route `T` session decides what to look at, selects and directs its own cheap, read-only route `N` (`default_route`) `scout` helpers to map the lay of the land, follows anomalies on its own, and makes its own calls. It never grades the audited role inline from that role's own session.
+- **Verify and record.** It verifies **one random claim** against the raw Git/GitHub record before accepting the rest, writes one `DEEP` record in the fixed format below, and escalates only the one decision that is not its own.
+
+### Fast Pulse and Deep Dive by role
+
+Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).
+
+**Orchestrator** — the lane's cross-project flow:
+
+- Fast Pulse: reconcile lane flow, dispatch and lane friction on a real wake, act on a stalled card in the same pass, and post nothing if nothing moved.
+- Deep Dive: dive the project managers below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any recurring lane friction.
+
+**Release Lead** — one release's lanes:
+
+- Fast Pulse: reconcile lane handoffs, base drift and failing CI on a real wake, act in the same pass, and post nothing if nothing moved.
+- Deep Dive: dive the lanes below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-lane bottleneck.
+
+**Initiative Lead** — the workspace, above one or more Release Leads:
+
+- Fast Pulse: reconcile release and workspace throughput on a real wake, act in the same pass, and post nothing if nothing moved.
+- Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.
+
+## Cascade and honesty
+
+Each level reads only the `DEEP` records of the level below it, never a verbal roll-up, and re-derives the level above from raw machine evidence: on every dive, pick **one random claim** and check it against the raw Git/GitHub record. A claim that does not survive is a finding, not progress, and the level that reported it corrects its `DEEP` record at its one authoritative home.
+
+## Deep Dive record
+
+One record per Deep Dive, at most ten lines, five fields in this order:
+
+```text
+window | pattern | evidence | change made | escalation
+```
+
+- **window** — the period this dive covers.
+- **pattern** — what recurred, named as a pattern rather than a list of events.
+- **evidence** — the raw machine reference (commit, pull request, check run) you verified.
+- **change made** — the smallest durable correction at its one authoritative home.
+- **escalation** — the single decision routed upward, with its owner, or `none`.
+
+## Anti-amplification guardrail
+
+The anti-amplification guardrail keeps the cascade from becoming a reporting tax: default to Fast Pulse; a fresh adoption never triggers a catch-up `DEEP`; run a `DEEP` only when the cadence makes it due; never displace active delivery work with a dive — keep shipping and record the skipped window as a `pattern`; and a pulse with no change posts nothing.
 
 ## Act on current instructions
 

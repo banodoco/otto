@@ -26,6 +26,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -71,6 +72,7 @@ from otto.runtime.lead_digest import (
     fetch_pull_requests,
     format_lead_digest_markdown,
     hold_label,
+    read_dispatcher_health,
 )
 
 #: The repository's own routing file: the only home for route → model bindings.
@@ -466,7 +468,7 @@ class CanonicalToolsTests(unittest.TestCase):
                        "`idle` when no actionable work remains",
                        "drain and stop cleanly",
                        "verifiable dependency and its expiry",
-                       "otto claim --appointment <id>", "otto ready",
+                       "otto claim --appointment <id>", "otto task ready",
                        "otto schedule {add,list,doctor}", "systemd --user",
                        "Persistent=false", "stopped EC2 host",
                        "relay-cli schedule add",
@@ -624,8 +626,27 @@ class LeadDigestTests(unittest.TestCase):
         self.assertEqual(summary["waiting_on_owner"], 2)
         self.assertEqual(summary["prs_opened"], 2)
         self.assertEqual(summary["dispatcher_lanes"], 2)
+        self.assertTrue(summary["dispatcher_available"])
         self.assertEqual(summary["dispatcher_cost_usd"], 2.0)
         self.assertEqual(summary["dispatcher_failing"], ["beta"])
+
+    def test_a_missing_supervisor_ledger_is_never_silently_green(self):
+        # A named-but-absent ledger supervises no lane at all, so
+        # ``dispatcher_failing`` is empty. The loop's M4 must not read that as
+        # "0 lanes in a failing state" — the absence has to be visible.
+        inputs = replace(_inputs(), dispatcher=read_dispatcher_health(
+            "/nonexistent/control/lane-status.json"))
+        report = build_lead_digest(inputs, hours=3.0, now=NOW,
+                                   owner_handle="peteromalley",
+                                   header_parser=parse_board_header)
+        summary = report["summary"]
+        self.assertFalse(summary["dispatcher_available"])
+        self.assertEqual(summary["dispatcher_lanes"], 0)
+        self.assertEqual(summary["dispatcher_failing"], [])
+        self.assertTrue(any("no supervisor record at /nonexistent/control/lane-status.json"
+                            in warning for warning in report["warnings"]))
+        markdown = format_lead_digest_markdown(report)
+        self.assertIn("**no ledger**", markdown)
 
     def test_lane_zoom_narrows_boards_tasks_posts_and_prs(self):
         report = self._digest(lane="alpha")

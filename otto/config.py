@@ -8,10 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
-from contextlib import contextmanager
-from contextvars import ContextVar
 import errno
-import hashlib
 from fnmatch import fnmatchcase
 import importlib.util
 import keyword
@@ -35,6 +32,7 @@ from .skills import (
     _validate_generated_header,
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
+from .core.inputs import capture_workspace_inputs
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -509,6 +507,95 @@ class OrchestrationConfig:
 
 
 @dataclass(frozen=True)
+class ContributionConfig:
+    """Whether this workspace activates the SW-6 planning auto-merge effect.
+
+    Default off: a workspace opts in with an explicit ``[contribution]
+    auto_merge = true`` table and the scoped caller reads the resolved value
+    rather than hardcoding activation. Absence keeps today's refusal (RS1-F1).
+    """
+
+    auto_merge: bool = False
+
+
+#: CL-1: the three communication-line tiers. Machinery and tool faults are a
+#: message *kind*, never a tier, so this vocabulary stays exactly three wide.
+COMMS_TIERS = ("standard", "peer", "escalation")
+#: The purposes on a ``standard`` line whose sender expects an answer, so the
+#: line must carry a machine-readable ``reply_within`` window.
+_ANSWER_PURPOSES = frozenset({"ask", "coordinate", "approve"})
+#: The keys one declared line may carry. ``wake_owner`` is deliberately absent:
+#: it is a concrete instance fact, declared on the assignment binding, never on
+#: an abstract line.
+COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
+                             "reply_within", "interrupt_kinds"})
+#: The complete field set one assignment binding may carry — exactly what the
+#: generated relay/wake projection reads.
+COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
+                                "generation", "session", "timezone", "due_minutes",
+                                "trusted", "wake", "governs",
+                                "scope", "resource_policy", "check_in", "repo_id"})
+#: The relative recipient terms a declared ``to`` may name beside a bound role.
+COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
+
+
+@dataclass(frozen=True)
+class CommsLine:
+    """One declared abstract line: who a role may message, and how hard."""
+
+    name: str
+    to: str
+    purpose: str
+    tier: str
+    when: str
+    reply_within: str | None = None
+    interrupt_kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommsBinding:
+    """One concrete assignment: its abstract role and the projection's facts."""
+
+    assignment: str
+    role: str
+    board: str | None = None
+    wake_owner: str | None = None
+    run: str | None = None
+    binding_id: str | None = None
+    generation: int | None = None
+    session: str | None = None
+    timezone: str | None = None
+    due_minutes: tuple[int, ...] = ()
+    trusted: tuple[str, ...] = ()
+    wake: bool | None = None
+    governs: tuple[str, ...] = ()
+    # CL-4a: the three schedule fields the relay projection carries that the
+    # route facts do not — so one binding is the whole HB-3 row, not a subset.
+    scope: str | None = None
+    resource_policy: str | None = None
+    check_in: str | None = None
+    #: The repository's immutable numeric id (HC-4b.6): a Quick-chat route
+    #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
+    #: bind to ``#12`` in another.
+    repo_id: int | None = None
+
+
+@dataclass(frozen=True)
+class CommsConfig:
+    """The workspace's declared line policy and assignment bindings (CL-1).
+
+    ``lines`` maps an abstract role to its declared lines; ``bindings`` maps an
+    assignment to its concrete facts. Both are empty for a workspace that
+    declares neither, so such a workspace resolves exactly as it does today.
+    """
+
+    lines: Mapping[str, tuple[CommsLine, ...]] = field(
+        default_factory=lambda: MappingProxyType({}))
+    bindings: Mapping[str, CommsBinding] = field(
+        default_factory=lambda: MappingProxyType({}))
+
+
+@dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
     skill_namespace: str
@@ -539,6 +626,12 @@ class WorkspaceConfig:
     # the work actually runs.
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The workspace-configured activation of the SW-6 planning auto-merge
+    # effect (SW R1.6); default off, so absence preserves today's refusal.
+    contribution: ContributionConfig = field(default_factory=ContributionConfig)
+    # The declared comms lines and their assignment bindings (CL-1); empty for
+    # a workspace that declares neither, which keeps today's behaviour.
+    comms: CommsConfig = field(default_factory=CommsConfig)
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
@@ -643,6 +736,10 @@ class Workspace:
     @property
     def orchestration(self) -> OrchestrationConfig:
         return self.config.orchestration
+
+    @property
+    def contribution(self) -> ContributionConfig:
+        return self.config.contribution
 
     @property
     def issue_repository(self) -> str | None:
@@ -1702,7 +1799,7 @@ class _Validator:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos"},
+            "runtime", "orchestration", "repos", "role", "bindings", "contribution"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1774,8 +1871,26 @@ class _Validator:
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
+        # The chosen operating model is the selected organisation's declared
+        # guidance. With no organisation selected, an established workspace that
+        # already declares guidance replacements or overlays keeps the legacy
+        # inheritance so unreplaced inherited guidance stays active until it
+        # adopts a template; a fresh empty base activates nothing, so its
+        # inherited roles and workstreams stay available for inspection but are
+        # not generated until a template is deliberately chosen (TM-1 §4.1).
+        if organisation:
+            activated = frozenset(
+                "otto:" + relative[len("guidance/"):-len(".md")]
+                for relative in bundle.resources
+                if relative.startswith("guidance/") and relative.endswith(".md")
+            )
+        elif pairs or overlays:
+            activated = None
+        else:
+            activated = frozenset()
         skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
                          replaceable=frozenset(bundle.entry.replaceable) if organisation else None,
+                         activation=activated,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)
@@ -1793,7 +1908,11 @@ class _Validator:
                                  runtime=self.runtime_declaration(data.get("runtime", {})),
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
+                                 contribution=self.contribution_declaration(
+                                     data.get("contribution", {})),
                                  repositories=self.repos_declaration(data.get("repos")),
+                                 comms=self.comms_declaration(data.get("role"),
+                                                              data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
@@ -1893,6 +2012,210 @@ class _Validator:
                 self.fail(location,
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
+
+    def contribution_declaration(self, raw) -> ContributionConfig:
+        """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.
+
+        Default off: only an explicit ``auto_merge = true`` activates the
+        scoped caller's effect, so absence and ``false`` are the same refusal
+        and an undeclared workspace keeps RS1-F1's read-only behaviour.
+        """
+
+        key = ("contribution",)
+        table = self.table(raw, key, {"auto_merge"})
+        auto_merge = False
+        if "auto_merge" in table:
+            auto_merge = self.boolean(table["auto_merge"], key + ("auto_merge",))
+        return ContributionConfig(auto_merge=auto_merge)
+
+    def comms_declaration(self, raw_role, raw_bindings) -> CommsConfig:
+        """Read the declared line policy and its assignment bindings (CL-1).
+
+        Two tables, one resolver, zero second truth: ``[[role.<abstract>.lines]]``
+        is the abstract policy (``name``, ``to``, ``purpose``, ``tier``, ``when``,
+        ``reply_within``, ``interrupt_kinds``) and ``[bindings.<assignment>]`` the
+        concrete instance facts, each naming its abstract role. Every refusal
+        here fires when the workspace is instantiated and on ``otto check``,
+        never at send time: an unbound role, an unknown ``to``, a fourth tier, a
+        missing or empty ``when``, a missing or zero ``reply_within`` on a
+        ``standard`` line that expects an answer, an unknown or empty
+        ``interrupt_kinds``, ``wake_owner`` on a line, a duplicate line name, and
+        an unknown or missing ``purpose``. A workspace that declares neither
+        table keeps today's behaviour exactly.
+        """
+
+        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .runtime.schedules import WAKE_OWNERS
+
+        role_key = ("role",)
+        role_table = self.table(raw_role if raw_role is not None else {}, role_key)
+        lines: dict[str, tuple[CommsLine, ...]] = {}
+        for abstract, entry in role_table.items():
+            location = role_key + (abstract,)
+            body = self.table(entry, location, {"lines"}, ("lines",))
+            declared = self.tables(body["lines"], location + ("lines",))
+            seen: set[str] = set()
+            parsed: list[CommsLine] = []
+            for index, item in enumerate(declared):
+                where = location + ("lines", index)
+                if "wake_owner" in item:
+                    self.fail(where + ("wake_owner",),
+                              "wake_owner is an instance fact: declare it on the "
+                              "assignment binding, never on a line")
+                line = self.table(item, where, COMMS_LINE_KEYS,
+                                  ("name", "to", "purpose", "tier", "when"))
+                name = self.string(line["name"], where + ("name",))
+                if name in seen:
+                    self.fail(where + ("name",),
+                              f"duplicate line name {name!r} for role {abstract!r}")
+                seen.add(name)
+                to = self.string(line["to"], where + ("to",))
+                if (to not in COMMS_RELATIVE_TERMS and not to.startswith("peer:")
+                        and to not in role_table):
+                    self.fail(where + ("to",),
+                              f"unknown recipient {to!r}; expected a declared role "
+                              "or a relative term (self, parent, peer:<name>)")
+                purpose = self.string(line["purpose"], where + ("purpose",))
+                if purpose not in LINE_PURPOSES:
+                    self.fail(where + ("purpose",),
+                              f"unknown purpose {purpose!r}; expected one of "
+                              + ", ".join(LINE_PURPOSES))
+                tier = self.string(line["tier"], where + ("tier",))
+                if tier not in COMMS_TIERS:
+                    self.fail(where + ("tier",),
+                              f"unknown tier {tier!r}; expected one of "
+                              + ", ".join(COMMS_TIERS))
+                when = self.string(line["when"], where + ("when",))
+                reply_within = None
+                if "reply_within" in line:
+                    reply_within = self.string(line["reply_within"],
+                                               where + ("reply_within",))
+                    if not _DURATION.fullmatch(reply_within):
+                        self.fail(where + ("reply_within",),
+                                  "reply_within must be a duration such as '3h' or '30m'")
+                elif tier == "standard" and purpose in _ANSWER_PURPOSES:
+                    self.fail(where + ("reply_within",),
+                              f"a standard {purpose!r} line expects an answer: "
+                              "declare a machine-readable reply_within")
+                interrupt_kinds: tuple[str, ...] = ()
+                if "interrupt_kinds" in line:
+                    kinds_key = where + ("interrupt_kinds",)
+                    interrupt_kinds = self.strings(line["interrupt_kinds"], kinds_key)
+                    if not interrupt_kinds:
+                        self.fail(kinds_key,
+                                  f"{self.label(kinds_key)} must name at least one kind")
+                    for position, kind in enumerate(interrupt_kinds):
+                        if kind not in INTERRUPT_TYPES:
+                            self.fail(kinds_key + (position,),
+                                      f"unknown interrupt kind {kind!r}; expected one of "
+                                      + ", ".join(INTERRUPT_TYPES))
+                parsed.append(CommsLine(name, to, purpose, tier, when,
+                                        reply_within, interrupt_kinds))
+            lines[abstract] = tuple(parsed)
+
+        binding_key = ("bindings",)
+        binding_table = self.table(raw_bindings if raw_bindings is not None else {},
+                                   binding_key)
+        bindings: dict[str, CommsBinding] = {}
+        for assignment, entry in binding_table.items():
+            location = binding_key + (assignment,)
+            body = self.table(entry, location, COMMS_BINDING_KEYS, ("role",))
+            raw_role_value = body["role"]
+            if not isinstance(raw_role_value, str):
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} binds exactly one abstract "
+                          "role, named as one string")
+            role = self.string(raw_role_value, location + ("role",))
+            if role not in lines:
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} names unknown role {role!r}; "
+                          "declare it as [role.<name>] or fix the name")
+            bindings[assignment] = CommsBinding(
+                assignment=assignment,
+                role=role,
+                board=self.string(body["board"], location + ("board",))
+                if "board" in body else None,
+                wake_owner=self._comms_wake_owner(
+                    body.get("wake_owner"), location + ("wake_owner",), WAKE_OWNERS),
+                run=self.string(body["run"], location + ("run",))
+                if "run" in body else None,
+                binding_id=self.string(body["binding_id"], location + ("binding_id",))
+                if "binding_id" in body else None,
+                generation=self._comms_generation(body.get("generation"),
+                                                  location + ("generation",)),
+                session=self.string(body["session"], location + ("session",))
+                if "session" in body else None,
+                timezone=self.string(body["timezone"], location + ("timezone",))
+                if "timezone" in body else None,
+                due_minutes=self._comms_due_minutes(body.get("due_minutes"),
+                                                    location + ("due_minutes",)),
+                trusted=self.strings(body["trusted"], location + ("trusted",))
+                if "trusted" in body else (),
+                wake=self.boolean(body["wake"], location + ("wake",))
+                if "wake" in body else None,
+                governs=self.strings(body["governs"], location + ("governs",))
+                if "governs" in body else (),
+                scope=self.string(body["scope"], location + ("scope",))
+                if "scope" in body else None,
+                resource_policy=self.string(body["resource_policy"],
+                                            location + ("resource_policy",))
+                if "resource_policy" in body else None,
+                check_in=self._comms_check_in(body.get("check_in"),
+                                              location + ("check_in",)),
+                repo_id=self._comms_repo_id(body.get("repo_id"),
+                                            location + ("repo_id",)))
+        bound = {binding.role for binding in bindings.values()}
+        for abstract, declared in lines.items():
+            if declared and abstract not in bound:
+                self.fail(role_key + (abstract,),
+                          f"role {abstract!r} declares lines but no assignment binds it")
+        return CommsConfig(lines=MappingProxyType(lines),
+                           bindings=MappingProxyType(bindings))
+
+    def _comms_generation(self, raw, key):
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be an integer >= 1")
+        return raw
+
+    def _comms_repo_id(self, raw, key):
+        """A binding's immutable repository id, or ``None`` when it names none."""
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be a positive repository id")
+        return raw
+
+    def _comms_wake_owner(self, raw, key, owners):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if value not in owners:
+            self.fail(key, f"unknown wake_owner {value!r}; expected one of "
+                      + ", ".join(owners))
+        return value
+
+    def _comms_due_minutes(self, raw, key) -> tuple[int, ...]:
+        if raw is None:
+            return ()
+        if not isinstance(raw, list):
+            self.fail(key, f"{self.label(key)} must be an array of minutes")
+        minutes: list[int] = []
+        for index, item in enumerate(raw):
+            if type(item) is not int or not 0 <= item <= 59:
+                self.fail(key + (index,),
+                          f"{self.label(key)} must be minutes 0-59, not {item!r}")
+            minutes.append(item)
+        return tuple(minutes)
+
+    def _comms_check_in(self, raw, key):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if not _DURATION.fullmatch(value):
+            self.fail(key, f"{self.label(key)} must be a duration such as '3h' or '30m'")
+        return value
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
@@ -2047,193 +2370,6 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
     yield from walk(directory, 0, {contained(directory)})
 
 
-# Observe ordinary file reads during opted-in adapter initialization,
-# view registration and bounded layout certification. The audit hook is
-# inert outside those contexts. Nested observers keep the real-root
-# witness active during registration against a private candidate root.
-_input_read_capture = ContextVar("otto_input_read_capture", default=())
-_input_audit_installed = False
-_relative_open_origin = ContextVar("otto_relative_open_origin", default=None)
-_native_os_open = os.open
-
-
-class _InputReadProvenanceError(ValueError):
-    """The actual origin of an observed input cannot be certified."""
-
-
-def _directory_open_origin(dir_fd):
-    """Resolve the directory represented by a live descriptor, or refuse.
-
-    The open audit event does not include dir_fd. Never substitute cwd for
-    that descriptor. On systems without a usable descriptor path witness,
-    fail closed instead of certifying a guessed dependency.
-    """
-    try:
-        if dir_fd is None:
-            return Path.cwd()
-        info = os.fstat(dir_fd)
-        if not stat.S_ISDIR(info.st_mode):
-            raise ValueError("not a directory descriptor")
-        candidates = []
-        if sys.platform == "darwin":
-            # Darwin's /dev/fd entries are not pathname symlinks. Use the
-            # kernel's descriptor-path query with its MAXPATHLEN (1024)
-            # buffer; never treat an empty, relative or truncated result
-            # as a pathname witness.
-            try:
-                import fcntl
-                raw = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, b"\0" * 1024)
-                name, terminator, _ = raw.partition(b"\0")
-                if terminator and name:
-                    path = Path(os.fsdecode(name))
-                    if path.is_absolute():
-                        candidates.append(path)
-            except (ImportError, AttributeError, OSError, TypeError, ValueError):
-                pass
-        candidates.extend(Path(fd_root) / str(dir_fd)
-                          for fd_root in ("/proc/self/fd", "/dev/fd"))
-        for candidate in candidates:
-            try:
-                directory = candidate.resolve(strict=True)
-                named = directory.stat()
-            except (OSError, RuntimeError, ValueError):
-                continue
-            # All pathname mechanisms, including F_GETPATH, must still
-            # prove that the name identifies the actual directory opened.
-            if (stat.S_ISDIR(named.st_mode)
-                    and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino)):
-                return directory
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise _InputReadProvenanceError(
-            f"cannot establish directory-relative input read provenance: {exc}") from exc
-    raise _InputReadProvenanceError(
-        "cannot establish directory-relative input read provenance for directory descriptor")
-
-
-def _witnessed_os_open(path, flags, mode=0o777, *, dir_fd=None):
-    """Supply the origin omitted by Python's ordinary os.open audit event.
-
-    Preserve the actual open operation and its dir_fd; only carry its
-    proven relative base to the existing observer. An alias imported
-    during capture remains inert when there is no active observer.
-    """
-    origin = None
-    if (_input_read_capture.get()
-            and flags & os.O_ACCMODE != os.O_WRONLY
-            and isinstance(path, (str, bytes, os.PathLike))):
-        name = os.fsdecode(path)
-        if not Path(name).is_absolute():
-            origin = (name, _directory_open_origin(dir_fd))
-    token = _relative_open_origin.set(origin)
-    try:
-        return _native_os_open(path, flags, mode, dir_fd=dir_fd)
-    finally:
-        _relative_open_origin.reset(token)
-
-
-def _workspace_input_digest(path):
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            return None
-        with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except OSError:
-        return None
-
-
-@dataclass
-class _InputReadCapture:
-    root: Path
-    reads: dict = field(default_factory=dict)
-    observed: bool = False
-
-
-def _observe_input_read(event, args):
-    captures = _input_read_capture.get()
-    if not captures:
-        return
-    if event == "otto.input_read_witness":
-        for capture in captures:
-            capture.observed = True
-        return
-    if event != "open":
-        return
-    path, mode, flags = args
-    if (not isinstance(path, (str, bytes, os.PathLike))
-            or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
-        return
-    name = os.fsdecode(path)
-    candidate = Path(name)
-    if mode is None and not candidate.is_absolute():
-        # A low-level relative open without the companion origin may be
-        # through a pre-existing alias. The audit event alone cannot tell
-        # whether cwd or a directory descriptor was used.
-        origin = _relative_open_origin.get()
-        if origin is None or origin[0] != name:
-            raise _InputReadProvenanceError(
-                f"{name}: cannot establish directory-relative input read provenance")
-        candidate = origin[1] / candidate
-    # Reading the digest must not recursively record its own open.
-    token = _input_read_capture.set(())
-    try:
-        try:
-            resolved = candidate.resolve()
-        except (OSError, RuntimeError, ValueError) as exc:
-            raise _InputReadProvenanceError(
-                f"{name}: cannot establish input read provenance: {exc}") from exc
-        matches = [(capture, resolved.relative_to(capture.root).as_posix())
-                   for capture in captures if resolved.is_relative_to(capture.root)]
-        if matches:
-            digest = _workspace_input_digest(resolved)
-            for capture, relative in matches:
-                capture.reads.setdefault(relative, set()).add(digest)
-    finally:
-        _input_read_capture.reset(token)
-
-
-@contextmanager
-def _capture_workspace_inputs(root):
-    """Retain the actual byte versions read within this workspace.
-
-    This is a conservative input witness for trusted Python file readers,
-    not a sandbox or an analysis of arbitrary Python. An observed input
-    changed since its read cannot be certified by reusing the loaded module.
-    """
-    global _input_audit_installed
-    if not _input_audit_installed:
-        sys.addaudithook(_observe_input_read)
-        _input_audit_installed = True
-    capture = _InputReadCapture(root.resolve())
-    token = _input_read_capture.set((*_input_read_capture.get(), capture))
-    previous_open = os.open
-    # Only the ordinary os.open seam needs extra provenance. Nested
-    # capture restores the outer wrapper; undeclared/ordinary operations
-    # outside capture retain the native API and audit behavior.
-    os.open = _witnessed_os_open
-    try:
-        sys.audit("otto.input_read_witness")
-        if not capture.observed:
-            raise ValueError("cannot establish workspace input read witness")
-        yield capture.reads
-    finally:
-        os.open = previous_open
-        _input_read_capture.reset(token)
-
-
-@contextmanager
-def _suspend_workspace_input_capture():
-    """Exclude independently certified provider-owned source/digest reads.
-
-    A factory's own file reads remain observed; the one identity/evaluation
-    batch and grandfather byte verification have their own provenance.
-    """
-    token = _input_read_capture.set(())
-    try:
-        yield
-    finally:
-        _input_read_capture.reset(token)
-
-
 _PACKAGED_RULES_PREFIX = "packaged:"
 
 
@@ -2289,7 +2425,7 @@ def _load_adapter(root: Path, path: Path, declared: str,
         if captured_inputs is None:
             exec(code, module.__dict__)
         else:
-            with _capture_workspace_inputs(root) as reads:
+            with capture_workspace_inputs(root) as reads:
                 exec(code, module.__dict__)
             captured_inputs.update((path, frozenset(versions))
                                    for path, versions in reads.items())

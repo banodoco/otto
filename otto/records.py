@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from . import markdown
 from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
+from .core.documents import REPO as _REPO
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
 from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
@@ -92,7 +93,7 @@ class RecordBatch:
         return self.dates.get(ref, {}).get(field_name)
 
 
-def _live_lines(text: str) -> list[str]:
+def live_lines(text: str) -> list[str]:
     """Mask fenced examples, retaining exactly one slot per original line."""
     result = []
     fence = None
@@ -111,6 +112,12 @@ def _live_lines(text: str) -> list[str]:
         else:
             result.append(line)
     return result
+
+
+#: Deprecated alias retained for pre-publish workspaces whose adapters still
+#: reach the private name. Otto's own modules use ``live_lines``; a consumer
+#: migrates on its own adoption. Remove once no workspace reaches it.
+_live_lines = live_lines
 
 
 def _frontmatter_error_line(text: str, message: str) -> int:
@@ -259,7 +266,7 @@ def read_record(workspace: Workspace, kind: RecordKind, path: str) -> RecordBatc
     if kind.reader == "adapter" or path not in workspace.sources.get(kind.name, ()):
         raise ValueError("read_record requires a discovered generic source")
     text = _read_source(workspace, path)
-    live = _live_lines(text)
+    live = live_lines(text)
     fields: dict[str, str] = {}
     locations: dict[str, SourceLocation] = {}
     offset = 0
@@ -371,7 +378,6 @@ def _adapter_records(workspace: Workspace) -> RecordBatch:
 
 _EMPTY_SPELLINGS = frozenset({"", "—", "–"})
 _REF_EMPTY_SPELLINGS = _EMPTY_SPELLINGS | {"-", "none"}
-_REPO = r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+"
 _QUALIFIED_ISSUE = re.compile(rf"^({_REPO})#(\d+)$")
 _UNQUALIFIED_ISSUE = re.compile(r"^#(\d+)$")
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")
@@ -478,7 +484,7 @@ def _scan_declared(workspace: Workspace, kind: RecordKind, record: Record,
                     note(match.group(1), match.group(2).strip(), index, 0)
         return occurrences
 
-    live = _live_lines(text)
+    live = live_lines(text)
     start = record.source.line - 1
     later = [line for line in boundaries.get(path, ()) if line > record.source.line]
     stop = min(later) - 1 if later else len(live)

@@ -25,11 +25,12 @@ from pathlib import Path
 
 from otto.runtime import routing as routing_mod
 from otto.runtime import allocation as allocation_runtime
+from otto.runtime.context import DISPATCH_MODES
 
 __all__ = ["RESERVED_KEYS", "ALLOCATION_PERMIT_KEY", "PERMIT_VERSION", "BINDING_FIELDS",
            "SELECTION_FIELDS", "PERMIT_KEYS", "WINDOW_SENSITIVE_SOURCES", "PermitError",
-           "load_profile", "assignment", "instructions", "permit_fragment",
-           "frozen_permit", "verify_permit", "main"]
+           "load_profile", "resolve_start_mode", "assignment", "instructions",
+           "permit_fragment", "frozen_permit", "verify_permit", "main"]
 
 #: Profile keys that are structure rather than routes.
 RESERVED_KEYS = ("name", "path", "sha256", "default_route", "defaults_by_role",
@@ -120,6 +121,27 @@ def load_profile(workspace=None, name=None, *, path=None, env=None):
     # Convenient top-level route access: ``profile["N"]["model"]``.
     profile.update({route: dict(entry) for route, entry in table["routes"].items()})
     return profile
+
+def resolve_start_mode(declared=None, *, managed=True, existing=False):
+    """The dispatch mode for a managed project (WS-1a).
+
+    A new managed project that declares no start setting resolves to
+    ``programmatic`` -- the release default for managed work.  An explicit
+    declaration always wins, an existing project keeps its recorded mode, and an
+    unmanaged scope stays ``manual``.  An unknown value is refused rather than
+    weakened to a default (a typo must never relax the dispatch gate).
+    """
+    if declared is not None:
+        mode = declared
+    elif managed and not existing:
+        mode = "programmatic"
+    else:
+        mode = "manual"
+    if mode not in DISPATCH_MODES:
+        raise ValueError(
+            f"unknown dispatch mode {mode!r}: expected one of "
+            f"{', '.join(DISPATCH_MODES)}")
+    return mode
 
 
 def _helper_for(profile, binding):

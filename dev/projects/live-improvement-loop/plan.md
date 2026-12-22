@@ -44,7 +44,7 @@ The shortest path is IL-1 first because every later task depends on one supervis
 | M1 | Landed change rate | `summary.prs_merged` (cross-check `summary.commits`) | > 0 merged focused PRs in the window |
 | M2 | Task completion | `summary.tasks_completed` | at or above the recorded baseline for the workspace |
 | M3 | Owner-wait | `summary.waiting_on_owner` | falling; no growth in open owner decisions |
-| M4 | Lane health | `len(summary.dispatcher_failing)` | 0 lanes in a failing state |
+| M4 | Lane health | `summary.dispatcher_available` + `len(summary.dispatcher_failing)` | `summary.dispatcher_available == True` **and** 0 lanes in a failing state — an absent supervisor ledger is not green |
 | M5 | Board staleness | max over `workspaces[].board_health[].hours_since_last` | under the 6.0 h quiet threshold on every board |
 
 Cost is a guard, not a score: `summary.dispatcher_cost_usd` per landed change must stay under the IL-1 circuit-breaker cap (`usd_per_hour`). A window that improves M1 by spending past the cap is red.

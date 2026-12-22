@@ -7,7 +7,8 @@ live extension, not a takeover of stopped sessions: it reads GitHub through the
 `gh` CLI, never writes to GitHub, and never spends a turn until you ask it to
 watch.
 
-- **Local transport (default).** Polls `gh api` for comments and events. No
+- **Local transport (default).** Polls `gh api` for comments — one `since`-bounded
+  request per poll — and for events only in the modes that act on labels. No
   server, build step or npm install.
 - **Hub transport (optional).** Delegates transport/auth to
   `adapters/omp/hub/index.mjs`; this extension still owns routing, readiness,
@@ -31,7 +32,7 @@ extension does not use `agent_settled` (absent in both) — it settles on
 | --- | --- |
 | `/issue attach OWNER/REPO#N` (or an issue URL) | Bind the home issue and capture a baseline. Never spends a turn. |
 | `/issue watch all` | New comments **and** label applications. |
-| `/issue watch comments [--from <login>] [--mentions @login]` | Comments, optionally filtered (AND). |
+| `/issue watch comments [--from <login>] [--mentions @login] [--to <name>]` | Comments, optionally filtered (AND). `--to` admits only comments whose Otto envelope addresses that name. |
 | `/issue watch label <name> [--by <login>]` | Label applications, optionally filtered (AND). |
 | `/issue watch off` | Stop delivering; keep the binding and baseline. |
 | `/issue status` | Binding, mode, trust, self, readiness and pending wakes. |
@@ -65,6 +66,7 @@ Config v1:
   "mode": "comments",
   "from": "alice",
   "mentions": "@bob",
+  "to": "chairman",
   "trusted": ["alice"],
   "pollSeconds": 30
 }
@@ -72,11 +74,16 @@ Config v1:
 
 - `transport`: `local` (modes `all` `comments` `label` `off`) or `hub` (modes
   `bot` `updates` `off`).
-- `from`/`mentions` apply to `comments` (and `all` supports neither); `label`
-  is required by `label` mode; `by` filters the label actor.
+- `from`/`mentions`/`to` apply to `comments` (and `all` supports none of them);
+  `label` is required by `label` mode; `by` filters the label actor.
 - `trusted`: non-empty array of GitHub logins for any active (`mode != "off"`)
   config. An unavailable mode fails visibly and safely at load.
 - `pollSeconds`: integer `1..86400` (default `30`).
+- `to`: a board recipient name (`A-Za-z0-9_.-`). The reader parses the comment's
+  leading Otto envelope (`to:` on its own header line, or in a `|`-separated
+  header) and admits it only when `to` lists that name as a whole token — so
+  `to: owner; chairman` matches, while `CLAIM …`, `to: all`, `to: otto-lead` and
+  `to: chairman-2` do not.
 
 The config file auto-attaches **only** the session the launcher started. A
 forked or switched session ignores `OMP_ISSUE_CONFIG` and must attach explicitly
@@ -90,9 +97,15 @@ Reads only, via the `gh` CLI:
 ```
 gh api user
 gh api repos/owner/repo/issues/42
-gh api --paginate --slurp repos/owner/repo/issues/42/comments
-gh api --paginate --slurp repos/owner/repo/issues/42/events
+gh api --paginate --slurp repos/owner/repo/issues/42/comments?per_page=100&since=…
+gh api --paginate --slurp repos/owner/repo/issues/42/events     # label/all only
 ```
+
+- **Cost.** A steady poll is one request: comments are read from the newest
+  comment minus a minute of overlap (`since`), and the events stream is not read
+  at all unless the mode acts on labels (`label`/`all`). The first read is the
+  full thread, which is what the baseline needs. A thread with 680 comments and
+  26 events cost 8 requests per poll before this; it now costs 1.
 
 - **Baseline.** The first read of a bound issue records a watermark (highest
   comment id and event id). Nothing older is ever delivered, so attaching does
@@ -100,7 +113,10 @@ gh api --paginate --slurp repos/owner/repo/issues/42/events
 - **Delivery.** Later polls emit only comments/labels newer than the cursor.
   An event is admitted when it matches the mode **and** its filters **and** its
   actor is trusted **and** is not the authenticated user. Exact mention
-  boundaries apply (`@bob` ≠ `@bobby`).
+  boundaries apply (`@bob` ≠ `@bobby`), and a `to` filter matches only a whole
+  recipient token of the comment's envelope. A mode that reads events baselines
+  that stream on its first poll; a stream that was never read is adopted
+  silently on the first poll that needs it, never replayed as new work.
 - **Wake.** Admitted events are folded into one short message (one turn when
   idle, one follow-up when busy) carrying the canonical issue, the event
   link/id and a receipt marker. GitHub text is quoted as untrusted data; the
@@ -116,7 +132,9 @@ All per-session state lives under `OMP_ISSUE_HOME` (default
 `~/.omp/issue-channel`), keyed by session id:
 
 - `<home>/omp-<sessionId>.state.json` — binding, trust, `detached`, cursor,
-  baseline, pending deliveries and received ids. Written atomically
+  the newest comment's timestamp (the next `since` anchor), baseline, pending
+  deliveries and received ids. A cursor mark may be `null`, which records a
+  stream the poller has never observed. Written atomically
   (temp + fsync + rename + dir fsync). Enqueue and cursor advance share one
   write, so an event is either fully recorded or not at all.
 - `<home>/omp-<sessionId>.owner` — single-writer guard (pid + host + nonce).
@@ -188,9 +206,11 @@ the watcher, never left silently pending.
 
 ## Limits
 
-- Local mode fetches the full comment and event history each poll (paginated),
-  diffing by id. Fine for ordinary issues; very large threads cost more `gh`
-  calls. Events are retained by GitHub for ~30 days.
+- Local mode keeps a `since` window on comments and reads events only for
+  `label`/`all`, so a steady poll is one `gh` request however long the thread
+  is. The first read is the full thread (that is the baseline), and a comment
+  older than the window is never re-delivered. Events are retained by GitHub for
+  ~30 days.
 - One home issue per session; no automatic posting; no PR watching.
 
 ## Testing
@@ -207,8 +227,11 @@ node --test test/refs.test.mjs test/config.test.mjs test/filter.test.mjs \
 ```
 
 `test/channel.test.mjs` is a fake-host integration suite (delivery, batching,
-trust, self-exclusion, receipts, pause/retry, detach, fork/switch isolation,
-resume, parallel writers, pagination, error policy). `test/reliability.test.mjs`
+trust, self-exclusion, envelope `to` routing, receipts, pause/retry, detach,
+fork/switch isolation, resume, parallel writers, pagination, error policy).
+`test/local.test.mjs` pins the poll cost contract (one `since`-windowed comments
+request per poll, no events read outside `label`/`all`, and silent adoption of a
+stream that was never observed). `test/reliability.test.mjs`
 covers the delivery-consistency contract: polls/callbacks fenced by binding
 generation (a stale poll or hub/otto callback cannot commit, publish readiness or
 advance another binding's baseline), cross-issue pending dropped on rebind,

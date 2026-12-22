@@ -9,8 +9,7 @@ import { normalizeConfig, loadConfigFile, bindingFromConfig, readyRecord, DEFAUL
 import { parseIssueRef, canonicalRef, parseRefText, splitCanonical, parseWatchArgs, parseTrustArgs, loginKey, WATCH_USAGE } from './refs.mjs';
 import { GitHubGateway, GitHubError } from './gh.mjs';
 import { SessionOwner, DurableStore, DiskReceipts, atomicJson, deliveryId, assertSessionId } from './durable.mjs';
-import { watermarkOf } from './local.mjs';
-import { pollLocal } from './local.mjs';
+import { watermarkOf, pollLocal, readsEvents } from './local.mjs';
 import { formatWake } from './wake.mjs';
 import { startHubTransport } from './hub.mjs';
 import { startOttoTransport } from './otto.mjs';
@@ -19,7 +18,7 @@ export const DEFAULT_HOME = path.join(os.homedir(), '.omp', 'issue-channel');
 export const HELP = [
   'Usage:',
   '  /issue attach OWNER/REPO#N   bind the home issue and capture a baseline (no turns)',
-  '  /issue watch all|comments|label <name>|off [--from <login>] [--mentions @login] [--by <login>]',
+  '  /issue watch all|comments|label <name>|off [--from <login>] [--mentions @login] [--to <name>] [--by <login>]',
   '  /issue status                show binding, trust, readiness and pending deliveries',
   '  /issue detach                stop watching and drop undelivered wakes',
   '  /issue trust <login>         allow a sender to wake the agent (default: none)',
@@ -240,6 +239,7 @@ export function createIssueChannel(pi, opts = {}) {
     const criteria = { mode: binding.mode };
     if (binding.from) criteria.from = binding.from;
     if (binding.mentions) criteria.mentions = binding.mentions;
+    if (binding.to) criteria.to = binding.to;
     if (binding.label) criteria.label = binding.label;
     if (binding.by) criteria.by = binding.by;
     return criteria;
@@ -666,9 +666,9 @@ export function createIssueChannel(pi, opts = {}) {
     const issue = canonicalRef(ref);
     await ensureSelf(rt);
     const info = await rt.gateway.issue(ref, { cwd: rt.ctx?.cwd }); // rejects a PR target
-    await captureBaseline(rt, ref);
     const prev = rt.store.binding;
     const binding = prev && prev.issue === issue ? { ...prev } : { issue, name: prev?.name ?? `omp-${rt.id.slice(0, 8)}`, mode: 'off', transport: 'local' };
+    await captureBaseline(rt, ref, binding.mode);
     rt.store.setBinding(binding);
     rt.store.setDetached(false);
     bumpBinding(rt);
@@ -686,9 +686,15 @@ export function createIssueChannel(pi, opts = {}) {
     return `Attached ${issue} ("${info.title}"). Baseline captured; no turns until /issue watch.`;
   }
 
-  async function captureBaseline(rt, ref) {
+  // Baseline the streams the binding will actually read: a comments-only binding
+  // leaves the events stream unobserved, so enabling `all`/`label` later adopts
+  // its watermark instead of replaying the backlog.
+  async function captureBaseline(rt, ref, mode) {
     const cwd = rt.ctx?.cwd;
-    const [comments, events] = await Promise.all([rt.gateway.comments(ref, { cwd }), rt.gateway.events(ref, { cwd })]);
+    const [comments, events] = await Promise.all([
+      rt.gateway.comments(ref, { cwd }),
+      readsEvents(mode) ? rt.gateway.events(ref, { cwd }) : null,
+    ]);
     rt.store.captureBaseline(watermarkOf(comments, events));
   }
 
@@ -702,15 +708,15 @@ export function createIssueChannel(pi, opts = {}) {
     const next = { issue: binding.issue, name: binding.name, transport: binding.transport, mode: parsed.mode, pollSeconds: binding.pollSeconds };
     if (parsed.from) next.from = parsed.from;
     if (parsed.mentions) next.mentions = parsed.mentions;
+    if (parsed.to) next.to = parsed.to;
     if (parsed.label) next.label = parsed.label;
-    if (parsed.by) next.by = parsed.by;
     if (binding.otto) next.otto = binding.otto;
     rt.store.setBinding(next);
     rt.store.setDetached(false);
     bumpBinding(rt);
     // The local transport diffs GitHub's watermark; the otto watcher owns its own
     // baseline (Otto's delivery journal), so the extension never reads gh for it.
-    if (binding.transport === 'local' && !rt.store.baseline) await captureBaseline(rt, splitCanonical(binding.issue));
+    if (binding.transport === 'local' && !rt.store.baseline) await captureBaseline(rt, splitCanonical(binding.issue), parsed.mode);
     await ensureSelf(rt).catch((e) => fail(rt, e));
     startTransport(rt);
     // Local readiness follows a captured baseline; hub/otto publish readiness only
@@ -725,6 +731,7 @@ export function createIssueChannel(pi, opts = {}) {
     const parts = [];
     if (binding.from) parts.push(`--from ${binding.from}`);
     if (binding.mentions) parts.push(`--mentions ${binding.mentions}`);
+    if (binding.to) parts.push(`--to ${binding.to}`);
     if (binding.label) parts.push(`label ${binding.label}`);
     if (binding.by) parts.push(`--by ${binding.by}`);
     return parts.length ? ` (${parts.join(', ')})` : '';
@@ -762,7 +769,7 @@ export function createIssueChannel(pi, opts = {}) {
     if (held.length) rt.store.clearSent(held);
     rt.inFlight.clear();
     rt.paused = false;
-    if (!rt.store.baseline && rt.store.binding) await captureBaseline(rt, splitCanonical(rt.store.binding.issue));
+    if (!rt.store.baseline && rt.store.binding) await captureBaseline(rt, splitCanonical(rt.store.binding.issue), rt.store.binding.mode);
     startTransport(rt);
     schedulePump(rt);
     return held.length

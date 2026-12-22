@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. `templates-orchestrator` owns closing every open `R1` correction on `c3ac03b` — `TM R1.1`–`TM R1.9` and `SW R1.1`–`SW R1.8` — in the [fixed order](#r1-corrections), which clears `T1`. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
+**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections in the [split order and coupled-invariant pipelining](#r1-corrections), respecting active per-card file leases across lanes. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
 
 **Go:** the owner's 11 December 2026 instruction to set up the lane with one dispatcher and one orchestrator, with the [current author routes](../references/astrid-execution.md#templates-local-dispatcher). The [13 December ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7662586765) advances isolated preparation. Keep the agreed review limits and owner decisions.
 
@@ -29,7 +29,7 @@ This brief is the orchestrator's master document: current state only. The releas
 
 A workspace can start empty or select a pinned template from the catalogue. The software development template gives a team working defaults drawn from Otto dev and astrid-dev. The team keeps its own records, policies and product bindings. It can change exposed settings and preview upgrades that preserve compatible overrides. Distinguish guidance from settings that drive commands or schedules. Trace those values to the code that uses them.
 
-Otto dev rehearses adoption first (SW-8). After T1, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently. SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
+Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently without waiting on Marketing (`T1-TM`). SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
 
 ## Projects and order
 
@@ -48,18 +48,14 @@ Keep the same card and author through completion. After D1, recheck joins, refre
 
 ## R1 corrections
 
-Both project `R` rounds closed with blocking findings. `templates-orchestrator` on [#133](https://github.com/banodoco/otto/issues/133) owns closing every open correction on `c3ac03b` — `TM R1.1`–`TM R1.9` and `SW R1.1`–`SW R1.8` — in the dependency order Neon fixed, one card at a time and re-checking the joins before each `GO`:
+Both project `R` rounds closed with blocking findings. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** and **`T1-TM`**, and `templates-orchestrator` on [#133](https://github.com/banodoco/otto/issues/133) may pipeline 2–3 independent PRs concurrently — pairing **only** coupled invariants (`SW R1.5 + R1.6`; `TM R1.4` tail's two Lead HOLD items) while keeping all other cards solo and strictly respecting active per-card file leases across lanes (`#176` `boards.py`/`cli.py`/`comms.py`, `#175` `templates.py`/`records.py`, etc.):
 
-| Order | Cards | What it fixes |
-| --- | --- | --- |
-| 1 | `TM R1.5` | One per-operation override-permission inventory enforced across configuration, Markdown settings, extensions, omissions, rendering and upgrade. |
-| 2 | `TM R1.4` | Upgrade diffs or refuses every changed inherited procedure; the closeout rides the [#501](https://github.com/banodoco/otto/pull/501) software-template order. |
-| 3 | `TM R1.3` with `SW R1.1` | Selection inherits the declared operating model, and the integrated software selection binds the lifecycle reader, close state, decision checks and release commands together, on the [#510](https://github.com/banodoco/otto/pull/510) adoption. |
-| 4 | `TM R1.6`–`TM R1.8` | One shared manifest resolver, availability kept separate from activation, and a wrong-kind selection refused at its line. |
-| 5 | `TM R1.1`–`TM R1.2` | Marketing selectable as an organisation and rehearsed against the identified disposable candidate. |
-| 6 | `SW R1.2`–`SW R1.8` | Review start and counters, authorised holder transfer, the packaged qualification bar, auto-merge activation and Otto publication identity; promotes the shared release rails — `scope-release`, the release-level `sense-check`, `release-contribution` and `move-to-release` — from `dev/agent/shared/workstreams/` into `_SOFTWARE_V1` so every software workspace inherits them. |
-
-`TM R1.9` is non-blocking (commit-only creation) and closes with the same card. Closing every `R1` row clears the remaining blockers on `T1`; the owner still publishes.
+| Milestone | Order | Cards | Batching / what it fixes |
+| --- | --- | --- | --- |
+| `T1-SW` | 1–3 | `TM R1.5`, `TM R1.3` + `SW R1.1`, `TM R1.6`–`TM R1.7`, `SW R1.2` | Landed on `main`. |
+| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Landed on `main`. |
+| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Landed on `main`. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
+| `T1-TM` | 6 | `TM R1.1`, `TM R1.2`, `TM R1.9` (all solo) — landed on `main`; `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, boundary rehearsal and commit-only creation (`TM R1.9`, [#800](https://github.com/banodoco/otto/pull/800) `4be5da92`) landed on `main`; only the fresh Marketing rehearsal (`TM-8`) remains, gated on `T1-TM`. `SW R1` + `TM R1` read 100% closed on `main`. |
 
 ## Queue
 

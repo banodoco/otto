@@ -29,7 +29,7 @@ from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from pathlib import PurePosixPath
 
-from .checks import _matches
+from .core.documents import matches as _matches
 from .landing_scope import ScopeError, prove_scope, resolve_scope
 
 __all__ = [

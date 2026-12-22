@@ -1570,6 +1570,89 @@ class LedgerCostTest(unittest.TestCase):
                 self.assertFalse(summary["cost_known"])
 
 
+class LedgerProvenanceTest(unittest.TestCase):
+    """Rule K2: the ledger keeps the requested pin and what ran apart, and flags."""
+
+    def _legacy_ledger(self, root: Path) -> CalibrationLedger:
+        path = root / "legacy.sqlite3"
+        conn = sqlite3.connect(path)
+        conn.executescript(LedgerCostTest._LEGACY_SCHEMA)
+        conn.commit()
+        conn.close()
+        return CalibrationLedger(path)
+
+    def test_a_legacy_ledger_gains_the_provenance_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self._legacy_ledger(Path(tmp)) as ledger:
+                columns = {row["name"]
+                           for row in ledger._conn.execute("PRAGMA table_info(trials)")}
+                self.assertLessEqual(
+                    {"arm_model", "flag", "frozen_selection_json", "allocation_sha256"}, columns)
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="a", trial_index=0,
+                    arm_model="m1", observed_model="m2", flag="substituted",
+                )
+                self.assertEqual(ledger.query_rows()[0]["flag"], "substituted")
+
+    def test_the_record_path_files_what_ran_under_the_arm_not_the_pin(self) -> None:
+        from otto.calibration import cli
+
+        result = {"campaign_id": "c", "experiment_sha256": "e", "trials": [{
+            "case_id": "t", "arm": "demo", "trial_index": 0, "kind": "implementation",
+            "integrity_status": "ok", "arm_model": "gpt-6.3-astra",
+            "observed_model": "openai/gpt-6.2-borealis", "flag": "substituted",
+        }]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with CalibrationLedger(Path(tmp) / "ledger.sqlite3") as ledger:
+                cli._record_campaign(ledger, result, {})
+                row = ledger.query_rows()[0]
+        # The requested pin is never overwritten by what the executor ran.
+        self.assertEqual(row["arm_model"], "gpt-6.3-astra")
+        self.assertEqual(row["observed_model"], "openai/gpt-6.2-borealis")
+        self.assertEqual(row["flag"], "substituted")
+
+    def test_provenance_round_trips_through_rows_and_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with CalibrationLedger(root / "ledger.sqlite3") as ledger:
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="demo", trial_index=0,
+                    kind="implementation", integrity_status="ok", objective_pass=True,
+                    arm_model="gpt-6.3-astra", observed_model="gpt-6.2-borealis",
+                    flag="substituted",
+                    frozen_selection={"arm": "demo", "model": "gpt-6.3-astra"},
+                    allocation_sha256=None,
+                )
+                row = ledger.query_rows()[0]
+                self.assertEqual(row["arm_model"], "gpt-6.3-astra")
+                self.assertEqual(row["observed_model"], "gpt-6.2-borealis")
+                self.assertEqual(row["flag"], "substituted")
+                self.assertEqual(row["frozen_selection_json"],
+                                 '{"arm":"demo","model":"gpt-6.3-astra"}')
+                self.assertIsNone(row["allocation_sha256"])
+                csv_path = ledger.export_csv(root / "ledger.csv")
+            header = csv_path.read_text().splitlines()[0]
+            for column in ("arm_model", "observed_model", "flag", "allocation_sha256"):
+                self.assertIn(column, header)
+
+    def test_the_row_decodes_frozen_selection_and_refuses_a_bad_flag(self) -> None:
+        """The frozen selection decodes like every ``*_json`` column; an undeclared flag is refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with CalibrationLedger(Path(tmp) / "ledger.sqlite3") as ledger:
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="demo",
+                    trial_index=0, arm_model="gpt-6.3-astra", observed_model="gpt-6.2-borealis",
+                    flag="substituted",
+                    frozen_selection={"arm": "demo", "model": "gpt-6.3-astra"})
+                row = ledger.query_rows()[0]
+                self.assertEqual(row["frozen_selection"],
+                                 {"arm": "demo", "model": "gpt-6.3-astra"})
+                with self.assertRaises(ValueError):
+                    ledger.upsert_trial(
+                        campaign_id="c", experiment_sha256="e", task_id="t2", arm="demo",
+                        trial_index=0, flag="not-a-real-flag")
+
+
 # --------------------------------------------------------------------------- #
 # Card cost rollups
 # --------------------------------------------------------------------------- #

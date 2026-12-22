@@ -278,7 +278,9 @@ class Target:
     workspace: Workspace
     records: RecordBatch
     # Exact non-authority document paths and explicitly editable H2 sections.
-    # Record/authority classes remain held pending RD-4, regardless of this map.
+    # A declared record is admitted only through an explicit section rule and a
+    # non-authority (prose-only) change; its structured fields, tables, fences
+    # and pack authority paths stay held (RD-4 authority-field holds preserved).
     editorial_sections: Mapping[str, tuple[str, ...]]
 
     def __post_init__(self):
@@ -580,8 +582,6 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
                               for p in (old_rel, new_rel))
         release_record = is_release(old_rel) or is_release(new_rel)
         sections = target.editorial_sections.get(new_rel)
-        if declared_record and not release_record:
-            return "declared authority record held pending accepted field selectors", refs
         # A caller's explicit editorial rule cannot authorize source guidance,
         # generated output, workflow or pack authority paths.
         if any(_authority_path(target, p) for p in (old_rel, new_rel)):
@@ -613,6 +613,11 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
                 is_release=is_release, project_pattern=project_pattern, explicit_paths=target.editorial_sections)
             return release_reason or "declared authority record held pending accepted field selectors", refs
         if not _editorial_only(before, after, sections):
+            # A declared record admits an explicitly approved non-authority
+            # editorial change; a structured field, table, fence or delimiter
+            # edit inside it stays held (RD-4 authority-field holds preserved).
+            if declared_record:
+                return "declared authority record held pending accepted field selectors", refs
             return "change crosses explicit editorial sections", refs
     return None, refs
 
