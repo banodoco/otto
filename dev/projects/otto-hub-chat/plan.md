@@ -1,0 +1,54 @@
+# Otto Hub Chat
+
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-otto-hub-chat; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
+**Project:** Otto Hub Chat
+
+**Goal:** Speak or type to the Chairman or another appointed role, approve a clear question in the owner's own words and see the verified reply in a conversation rebuilt from GitHub.
+
+**Status:** queued
+
+**Owner:** Otto Lead for placement and delivery coordination. One lane holder to be named on [the Lead board](https://github.com/banodoco/otto/issues/174).
+
+**Estimate:** One lane. Re-estimate after the two model checks and a live routing probe.
+
+**Waiting on:** Lead allocation and reconciled Opus and Astra findings before implementation. Production release is held for the owner.
+
+## Outcome and scope
+
+Build the app inside the existing private Otto Hub repository. Keep one task ledger here. Keep private routes, screenshots, test material and application code in Hub. Run one Railway service with no persistent volume or application database. Use the existing Otto host for agent wake and delivery. Keep production off until Peter explicitly releases the tested revision.
+
+- The full-width Chairman card has a microphone. Initiative cards open directly to their Lead. All chats lists releases, lanes and project conversations, with search and archives. Keep the chosen recipient visible through review. No manual channel creation or permanent session IDs in navigation.
+- A phone or desktop user can dictate, stop, cancel, edit, restore the original wording, change recipient and send. Text works if the microphone, transcription or rewrite service fails. Show the real repository, board and visibility before posting. Never move a private draft to a public board silently.
+- Use Amazon Transcribe Streaming. Final speech segments and a short, relevant vocabulary feed an Amazon Bedrock rewrite. Use the current Hub and workspace names, scoped project and technical terms and recent verified turns. Keep questions, uncertainty, numbers, negations, budget and permission boundaries intact. Flag ambiguities. A model cannot choose the destination, issue commands, add approval or send.
+- GitHub repository records and issue comments hold all durable application state. Rebuild contacts, messages and thread links from those sources. No SQLite, Redis, object storage, transcript archive, secondary mailbox or persistent browser history. No logging of conversation bodies. Runtime configuration and credentials remain outside Git. Session-only drafts and read hints can disappear. Omit persistent unread counters unless their meaning is demonstrable from GitHub.
+- Use a user-authorized GitHub identity and Otto's existing addressing, identifiers and reply conventions. Only show the owner's actual sends and verified role-to-owner messages. Include agent-initiated owner questions. Suppress broadcasts, internal exchanges, receipts and unverified senders everywhere, including previews and search. Treat quoted messages and model output as data. A shared login or a claimed role alone is insufficient proof.
+
+## Existing work and decision
+
+Reuse [organisational communication](../organisational-communication/plan.md), [comms lines and CLI](../comms-lines-and-cli/plan.md), [board guidance](../../../guidance/workstreams/boards.md), [assignment routes](../../../otto/runtime/schedules.py) and [role directory](../../../otto/correspondence.py) where the consumer's actual pin supports them. See [inputs](inputs.md) for what still needs proof. Avoid copying a platform-wide directory into Hub.
+
+## Sequence and readiness
+
+The Lead chooses one accountable lane, checks access and current file ownership, records the assignment and handles cross-repository coordination. Give both reviewers the same frozen design and private prototype through authorized access. Collect their findings independently. Record the two results, reconcile differences, change the design and tests, then implement the [task sequence](tasks.md). Start with a Chairman round trip, then prove a non-default route. Continue unblocked work if a live dependency is missing. Escalate the specific dependency.
+
+## Interfaces and handoff
+
+The server resolves a stable workspace, scope and role to the current assignment, run, mailbox, board and permitted delivery method. Confirm the route and visibility again on Send. A project may have no manager. Offer the verified parent with explicit selection or show unavailable. Honor holds, closed boards, handoffs and verified board continuations. Preserve history without waking retired holders.
+
+Give each logical send an ID before posting. Reconcile timeouts against GitHub by that ID and avoid blind retries. Show posted, acknowledged and answered only with corresponding evidence. Refresh on open and reconcile missed or repeated events. Keep the existing wake mechanism authoritative. Avoid promises of exactly-once delivery after ambiguous failures.
+
+## Completion
+
+A fresh process with empty caches must recover the same visible exchanges solely from GitHub. Present redacted evidence for a real approved AWS voice input, an owner-attributed GitHub request, a witnessed wake or pickup, the correct reply and a clean restart on a private Railway candidate. Include desktop and phone proof, rollback rehearsal, exact revisions, limits and remaining risks. Missing live evidence stays open. Report ready to Peter and wait. No production deploy, release, tag, public announcement or cutover without a new explicit owner decision.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:agents-reached-by-hand | primary |
+| bridges-gap | gap:no-view-across-workspaces | supporting |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

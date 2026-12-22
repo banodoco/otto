@@ -51,7 +51,9 @@ class ReviewLimits(unittest.TestCase):
 
     def test_declared_packs_pass_without_changes(self):
         declared = {slug: spec for slug, spec in MANIFEST.items() if spec["stops"]}
-        self.assertEqual(len(declared), 14)
+        self.assertEqual(len(declared), 15)
+        self.assertEqual(declared["otto-hub-chat"]["stops"], ("RS1", "RS2"))
+        self.assertEqual(declared["otto-hub-chat"]["routes"], ("T", "S"))
         for slug, spec in sorted(declared.items()):
             with self.subTest(project=slug):
                 result = compare(pack(slug), pack(slug), spec)

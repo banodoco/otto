@@ -105,8 +105,6 @@
 # coverage. This records PR declares the stop itself.
 "comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
 
-# Otto Hub Chat — owner request, 22 December 2026. Registration only.
-# As in #717 / #718 the trusted-base check needs the records to exist before
-# it can compare them. The companion records change activates RS1 (Opus)
-# and RS2 (Astra) together with the pack. No existing declaration changes.
-"otto-hub-chat" = { stops = [] }
+# Otto Hub Chat — one end-to-end pass from each model on the same baseline.
+# Record each finding and disposition before building. Shipping remains held.
+"otto-hub-chat" = { stops = ["RS1", "RS2"], routes = ["T", "S"], counters = false }
