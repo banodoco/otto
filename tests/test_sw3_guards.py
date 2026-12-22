@@ -32,8 +32,8 @@ REASON = "No intermediate stop in the accepted plan"
 CHECKS = ("test_old", "test_new")
 
 
-def writer(target):
-    return ConfirmedResult(target.operation_id("merge-a1"), target.payload_digest("merge-a1"),
+def writer(target, event_id="merge-a1"):
+    return ConfirmedResult(target.operation_id(event_id), target.payload_digest(event_id),
                            target.target_identity, target.result_values("confirmed"), "ref-readback")
 
 
@@ -340,3 +340,113 @@ class SoftwareProofTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "current READY-PROOF"):
             software_draft(snapshot, TASK, replace(self.binding, target=replace(self.target, head=TIP)),
                            7, {**draft, "head": TIP})
+
+    # An authorized holder transfer: the current holder adopts the exact proof
+    # an earlier holder produced, which TD accepts through its recorded
+    # holder-chain decision (otto/dispatch_commands.py:holder_chain).
+    OLD_HOLDER = "actor:alpha/worker-1/session-worker-1/g1"
+    NEW_HOLDER = "actor:alpha/worker-2/session-worker-2/g1"
+
+    def adoption_events(self, *, release_attempt="reserve-a1", release_at="2026-12-10T09:30:00Z"):
+        events = deepcopy(CASES["E03"]["input"]["events"])
+        reserve_a1, start_a1, proof_p2, merged_a1 = events
+        release = {"version": 1, "event_id": "release-a1", "kind": "released", "run": "fixture-run",
+                   "task": TASK, "attempt": release_attempt,
+                   "actor": "actor:alpha/dispatcher/session-dispatch-a/g1", "subject": self.OLD_HOLDER,
+                   "causes": [reserve_a1["event_id"]],
+                   "data": {"holder": self.OLD_HOLDER, "reason": "holder exited",
+                            "branches": [{"repository": REPO, "head": HEAD, "branch": BRANCH}],
+                            "notes": ["retain the old head"], "stop_receipt": "stopped-1"},
+                   "observed_source": {"logical_board": BOARD, "native_id": "release-a1",
+                                       "created_at": release_at, "provider_identity_verified": True}}
+        reserve_a2 = deepcopy(reserve_a1)
+        reserve_a2.update(event_id="reserve-a2", attempt="reserve-a2", causes=[],
+                          subject=self.NEW_HOLDER)
+        reserve_a2["data"] = {**reserve_a1["data"], "holder": self.NEW_HOLDER,
+                              "binding": "worker-2/g1", "operation_id": "claim-a2"}
+        reserve_a2["observed_source"] = {**reserve_a1["observed_source"], "native_id": "reserve-a2",
+                                         "created_at": "2026-12-10T09:31:00Z"}
+        adopted = deepcopy(proof_p2)
+        adopted.update(event_id="adopted-proof", attempt="reserve-a2", actor=self.NEW_HOLDER,
+                       subject=self.NEW_HOLDER)
+        adopted["observed_source"] = {**proof_p2["observed_source"], "native_id": "adopted-proof",
+                                      "created_at": "2026-12-10T09:32:00Z"}
+        merged = deepcopy(merged_a1)
+        merged.update(event_id="merge-a2", attempt="reserve-a2", causes=["adopted-proof"],
+                      subject=self.NEW_HOLDER)
+        merged["observed_source"] = {**merged_a1["observed_source"], "native_id": "merge-a2",
+                                     "created_at": "2026-12-10T09:40:00Z"}
+        return [reserve_a1, start_a1, proof_p2, release, reserve_a2, adopted, merged]
+
+    def read_adoption(self, events, *, transfer="release-a1", decision=True, new_holder=None):
+        world = World(events)
+        # The adopting event is verified proof evidence for the new holder/attempt.
+        world.proofs.records.setdefault(("proof", "c7"), []).append(
+            (TASK, "reserve-a2", self.NEW_HOLDER))
+        snapshot = world.read()
+        world.assert_one_read(self)
+        self.original = ProofReceipt("c7", EventRef(BOARD, "proof-p2"), REPO, BRANCH, HEAD, BASE,
+                                     "c7", 1, "focused", HEAD,
+                                     transfer=None if transfer is None else EventRef(BOARD, transfer))
+        proofs = ProofPortAdapter(world.proofs.evidence, world.proofs.closure,
+            lambda inv, repo, run, attempt: self.runs.get(run),
+            lambda inv, ref, snap: self.original)
+        ports = world.make_ports()
+        kinds = {"holder-chain": DecisionKind("holder-chain", "fixture", "dispatch.holder-chain",
+                                              ("proof-author/" + REPO,), "fixture")}
+        manifest = replace(ports.manifest, decision_kinds=kinds,
+                           bindings={**ports.manifest.bindings,
+                                     "decision_authority": "fixture.decisions"})
+        authority = DecisionAuthorityPort(
+            lambda inv, ref, snap: self.rulings.get(ref),
+            lambda inv, row, snap, actor: actor == snap.tasks[TASK].card.proof_decider,
+            lambda inv, ref, row, snap: ref == "verified-ruling",
+            lambda *args: False)
+        ports = replace(ports, read_proofs=lambda inv: proofs, manifest=manifest,
+                        rules={"fixture.decisions": lambda inv: authority})
+        invocation = Invocation("task-close", ROOT, {"project": "alpha", "task": "A-1"})
+        session = Session(invocation, snapshot, ports, None, None)
+        self.receipt = MergedProof("close-1", TASK, "reserve-a2", "c7", "local",
+                                   writer(self.target, "merge-a2"), self.run, "manager", ())
+        if decision:
+            self.rulings["holder-chain"] = dict(
+                id="holder-chain", kind="holder-chain", version=1, task=TASK,
+                gate="proof-author/" + REPO, decider="actor:alpha/orchestrator/session-orch-a/g1",
+                authority_source="fixture", issued_at="2026-12-10T10:00:00Z",
+                expires_at="2026-12-10T12:00:00Z", evidence_refs=["verified-ruling"], conditions=[],
+                revoked=False, supersedes=None, repository=REPO, attempt="reserve-a2",
+                candidate_sha=HEAD, run="c7", run_attempt=1, proof="c7", old_attempt="reserve-a1",
+                new_attempt="reserve-a2", old_holder=self.OLD_HOLDER,
+                new_holder=new_holder or self.NEW_HOLDER, transfer="release-a1")
+            self.receipt = replace(self.receipt, decisions=("holder-chain",))
+        record = replace(self.record, fields={"source": "card-v1", "review": self.review,
+                                              "reason": REASON, **self.lifecycle_fields})
+        handle = RecordHandle("evidence", record.ref, record.source.path, "card-v1", record)
+        lifecycle = StateRead(dict(actor="dispatcher:session", allowed=["dispatcher:session"],
+            source="card-v1", evidence=handle, open_progress="[ ]", required_review=self.review,
+            review_reason=REASON))
+        return software_close_state(session, lifecycle, (self.binding,),
+            lambda closure, repo: self.receipt, self.read_results)
+
+    def test_authorized_prior_holder_adoption_closes_through_actual_task_close(self):
+        result = self.read_adoption(self.adoption_events())
+        self.assertFalse(result.findings, result.findings)
+        progress = result.values["evidence"].record.fields["progress"]
+        for part in ("[MERGED](close-1)", "READY-PROOF c7", HEAD, "integrated-8/2 success", "manager"):
+            self.assertIn(part, progress)
+        # Recovery re-reads the same accepted transfer, never a second promotion
+        # or MERGED post.
+        self.assertEqual(progress, self.read_adoption(self.adoption_events())
+                         .values["evidence"].record.fields["progress"])
+
+    def test_adoption_refuses_missing_stale_unrelated_and_unrecorded_transfers(self):
+        for label, kwargs in (("missing", {"transfer": None}),
+                              ("unrelated", {"transfer": "release-other"}),
+                              ("unrecorded", {"decision": False}),
+                              ("wrong-holder", {"new_holder": "actor:alpha/worker-9/session-w9/g1"})):
+            with self.subTest(case=label):
+                result = self.read_adoption(self.adoption_events(), **kwargs)
+                self.assertTrue(result.findings)
+                self.assertNotIn("progress", result.values["evidence"].record.fields)
+        stale = self.read_adoption(self.adoption_events(release_at="2026-12-10T09:35:00Z"))
+        self.assertTrue(stale.findings)
