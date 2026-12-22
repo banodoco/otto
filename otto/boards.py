@@ -106,7 +106,10 @@ def validate_body_form(message: "BoardMessage", *,
 
     Required fields must be nonempty and occur exactly once. Optional named
     fields are allowed. Notes, quotes and code after the blank line cannot
-    satisfy the form. Values are opaque; policy belongs to the workspace.
+    satisfy the form. A line starting with ``@`` is a reserved marker -- the
+    declared ``@body-fields`` form, or CL-2's persisted ``@line``/``@interrupt``
+    witness -- and is neither a field nor an error. Values are opaque; policy
+    belongs to the workspace.
     """
     form = body_form_registry(extra_types).get(message.message_type)
     if form is None:
@@ -115,6 +118,8 @@ def validate_body_form(message: "BoardMessage", *,
     for number, line in enumerate(message.body.splitlines(), 1):
         if not line.strip():
             break
+        if line.lstrip().startswith("@"):
+            continue
         name, sep, value = line.partition(":")
         if not sep or not _FIELD_NAME.fullmatch(name):
             errors.append(f"line {number} (expected field: value)")
