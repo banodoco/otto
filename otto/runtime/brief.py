@@ -58,6 +58,8 @@ from .context import (
     resolve_check_in_policy,
 )
 
+from ..comms_inbox import render_inbox
+
 __all__ = [
     "SCHEMA_VERSION",
     "LAYERS",
@@ -100,6 +102,7 @@ __all__ = [
     "cross_dep_status",
     "parse_branch_policy",
     "resolve_pr_base",
+    "render_inbox",
     "parse_board_header",
     "render_brief",
     "UNKNOWN_STATE",
@@ -1466,7 +1469,7 @@ def render_held_check_ins(entries) -> str:
 def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
                            commands=None, run_id=None, directory_rows=(),
-                           delivery_state=None, held=()) -> str:
+                           delivery_state=None, held=(), inbox_block=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1496,6 +1499,12 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         f"`{cmds['outstanding'].format(ref=board or '<ref>')}`",
         "",
     ])
+    if inbox_block:
+        # CL-3: the Turn-1 inbox renders at the top of the live envelope layer,
+        # above the communication lines table -- the one block a session both is
+        # woken with (wake.py) and then reads (this layer).
+        lines.append(inbox_block.rstrip("\n"))
+        lines.append("")
     lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
     lines.append("")
     lines.append(render_held_check_ins(held).rstrip("\n"))
@@ -1620,6 +1629,12 @@ def render_brief(
     directory: Sequence = (),
     delivery_state: Mapping | None = None,
     held_check_ins: Sequence = (),
+    # Layer 3 — the Turn-1 inbox (CL-3): a projection of the board, rendered at
+    # the top of the envelope layer from the same block the wake seam prints.
+    inbox_rows: Sequence = (),
+    inbox_board_url: str | None = None,
+    inbox_readable: bool = True,
+    inbox_now=None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1766,12 +1781,16 @@ def render_brief(
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
+    inbox_block = render_inbox(inbox_rows, board_url=inbox_board_url or board or "",
+                               readable=inbox_readable, now=inbox_now)
+
     envelope = _render_layer_envelope(
         role=role, route=resolved_route, worktree=worktree, branch=branch,
         repo_dir=repo_dir, base_sha=base_sha, standing_grant=standing_grant,
         lead_board=lead_board, rulings=rulings, board=board, lane=lane,
         model=resolved_model, commands=commands, run_id=run_id,
         directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
+        inbox_block=inbox_block,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
@@ -1808,4 +1827,5 @@ def render_brief(
         "lead_rubric": rubric,
         "directory": list(directory or ()),
         "held_check_ins": dedupe_held_check_ins(held_check_ins),
+        "inbox": inbox_block,
     }
