@@ -66,6 +66,10 @@ Use the following homes, resolving their concrete paths and relations from the w
 
 A lane may continue across releases with the same identity; keep historical relationships readable. Select one governing release for the current delivery run, not exactly one lifetime membership. The lower brief may narrow an authorized higher ruling, not widen it or weaken the operating laws. Explicitly record combined responsibilities without adding sessions or a second accountable writer. A hosted delegate answers to its accountable host; a separate whole-project manager answers for that project. Refer a cross-lane, pin or release-wide decision to the lead and a consequential scope, permission, spend or publication decision to the owner unless already delegated. Record the ruling and its condition/next action once.
 
+#### Place a project on a running lane
+
+Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free.
+
 ### 2. Establish readiness before starting or resuming
 
 The creator and receiving actor inspect the selected source and actual assignment, at the relevant level, before dispatch. The existing graph can validate record and relationship structure, not actual custody or authorization.
