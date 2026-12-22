@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from . import markdown
 from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
+from .core.documents import REPO as _REPO
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
 from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
@@ -371,7 +372,6 @@ def _adapter_records(workspace: Workspace) -> RecordBatch:
 
 _EMPTY_SPELLINGS = frozenset({"", "—", "–"})
 _REF_EMPTY_SPELLINGS = _EMPTY_SPELLINGS | {"-", "none"}
-_REPO = r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+"
 _QUALIFIED_ISSUE = re.compile(rf"^({_REPO})#(\d+)$")
 _UNQUALIFIED_ISSUE = re.compile(r"^#(\d+)$")
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")

@@ -670,7 +670,6 @@ def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:
 
 
 BLOCK_MARKER = re.compile(r"(?m)^<!-- (block-source|block):([a-z0-9-]+):(start|end) -->[ \t]*$")
-_FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
 
 
 def _blank_fences(text: str) -> str:
@@ -678,7 +677,7 @@ def _blank_fences(text: str) -> str:
     if "```" not in text and "~~~" not in text:
         return text
     # Use the record reader's fence rules, including a longer closing fence
-    # and examples left open through EOF. Keep _FENCE for legacy importers.
+    # and examples left open through EOF.
     from .records import _live_lines
     return "".join(line if live else re.sub(r"[^\r\n]", " ", line)
                    for line, live in zip(text.splitlines(keepends=True), _live_lines(text)))

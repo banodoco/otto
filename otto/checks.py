@@ -1,6 +1,5 @@
 """Registry contract and runner for repository checks."""
 from dataclasses import dataclass, replace
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, Literal
 import argparse
@@ -9,6 +8,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 
@@ -66,21 +66,6 @@ class CheckPolicy:
         return any(_matches(path, p) for p in self.exclude)
 
 
-def _matches(path: Path, pattern: str) -> bool:
-    """Root-anchored, case-sensitive glob matching on path components."""
-    parts, patterns = path.parts, tuple(pattern.split("/"))
-
-    def match(i, j):
-        if j == len(patterns):
-            return i == len(parts)
-        if patterns[j] == "**":
-            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
-        return (i < len(parts) and fnmatchcase(parts[i], patterns[j])
-                and match(i + 1, j + 1))
-
-    return match(0, 0)
-
-
 def _finding(message, template, **fields):
     return message if template is None else template.format(message=message, **fields)
 
@@ -92,7 +77,6 @@ def read(root: Path, path: Path) -> str:
     return read_text(root, path)
 
 
-_FENCE = re.compile(r"(?ms)^\s*```.*?^\s*```[^\n]*$")
 
 # An inline backtick span cannot cross a blank line, exactly as in
 # otto/skills/builder.py. Masking swaps non-newline bytes for spaces so byte

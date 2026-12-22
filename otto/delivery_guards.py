@@ -1176,7 +1176,8 @@ def _final_paths(workspace, base):
     from .checks import GrandfatherBoundary
     from .config import _Validator
     from .records import _header_fields, _title
-    from .templates import _base_commit, _matches
+    from .core.documents import matches as _matches
+    from .templates import _base_commit
 
     root = workspace.root
     commit = _base_commit(root, base)
