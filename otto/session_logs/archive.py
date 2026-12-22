@@ -822,7 +822,9 @@ class SessionArchiver:
                         f"{member.name}: member bytes are absent") from exc
                 if _digest(data) != member.sha256:
                     raise ArchiveCorrupt(f"{member.name}: bytes disagree with the manifest")
-                (staging / "members" / member.name).write_bytes(data)
+                target = staging / "members" / member.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
             (staging / "manifest.json").write_bytes(
                 _canonical(manifest.to_pack_dict()) + b"\n")
             inventory.unpack(staging, destination)

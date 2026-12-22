@@ -264,6 +264,24 @@ class PublishTest(_Fixture):
                          (self.sessions / f"{sid}.jsonl").read_bytes())
         self.assertTrue((target / LIFECYCLE_NAME).exists())
 
+    def test_restore_materialises_nested_members(self):
+        # A session tree nests: the member name is the path under sessions/, so a
+        # restore must create each member's parent directory before writing it.
+        sid = self.add_session(name="root")
+        nested = self.sessions / "children" / "grandchild"
+        nested.mkdir(parents=True)
+        deep = f"{sid}-deep.jsonl"
+        write_session(nested / deep, f"{sid}-deep", self.workspace,
+                      entries=[message_entry("user", "deep")])
+        archiver = self.archiver()
+        receipt = archiver.checkpoint(now=0.0)
+        manifest = archiver.read(receipt.generation)
+        self.assertIn(f"children/grandchild/{deep}", {m.name for m in manifest.members})
+        target = self.root / "restored-nested"
+        archiver.restore(receipt.generation, target)
+        self.assertEqual((target / "children" / "grandchild" / deep).read_bytes(),
+                         (nested / deep).read_bytes())
+
     def test_restore_refuses_a_missing_generation(self):
         self.add_session(name="root")
         archiver = self.archiver()
