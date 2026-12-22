@@ -47,7 +47,8 @@ from otto.hosts.base import Binding, BindingStore, DeliveryStatus
 from test_dispatch_admission import DISPATCHER, Rig, card
 from test_dispatch_events import CASES, TASK
 from otto.hosts.worker_start import (LaunchError, LaunchIntent, LaunchStore,
-                                     intent_digest, plan_launch, verify_first_request)
+                                     activate_worker, intent_digest, plan_launch,
+                                     verify_first_request)
 from otto.worker_brief import BriefError
 
 
@@ -535,6 +536,157 @@ class LaunchIdempotency(unittest.TestCase):
         self.assertEqual((receipt["attempt_id"], receipt["native_id"],
                           receipt["resource_id"], receipt["started_at"]),
                          ("reserve-a1", "session-a", "private-a", "2026-12-21T21:00:00Z"))
+
+
+    def test_a_conflicting_start_reply_is_refused(self):
+        self.store.record(self.intent)
+        self.store.accept_reply(self.intent, native_id="session-a",
+                                started_at="2026-12-21T21:00:00Z", resource_id="private-a")
+        # The same native id, a different observed start: the receipt is already
+        # recorded, so the replay is refused rather than allowed to rewrite it.
+        with self.assertRaisesRegex(LaunchError, "conflicting start reply"):
+            self.store.accept_reply(self.intent, native_id="session-a",
+                                    started_at="2026-12-21T21:00:01Z", resource_id="private-a")
+
+    def test_a_replayed_reply_returns_the_recorded_receipt(self):
+        self.store.record(self.intent)
+        first = self.store.accept_reply(self.intent, native_id="session-a",
+                                        started_at="2026-12-21T21:00:00Z",
+                                        resource_id="private-a")
+        second = self.store.accept_reply(self.intent, native_id="session-a",
+                                         started_at="2026-12-21T21:00:00Z",
+                                         resource_id="private-a")
+        self.assertEqual(first, second)
+        self.assertEqual(first["native_id"], self.store.native_id(self.intent.attempt_id))
+
+    def test_an_attempt_id_cannot_escape_the_coordinator_root(self):
+        for attempt_id in ("../escape", "nested/escape", "/etc/passwd", ".."):
+            with self.subTest(attempt_id=attempt_id):
+                escaping = LaunchIntent.from_dict(
+                    {**self.intent.to_dict(), "attempt_id": attempt_id})
+                with self.assertRaises(LaunchError):
+                    self.store.record(escaping)
+                with self.assertRaises(LaunchError):
+                    self.store.read(attempt_id)
+        self.assertFalse((self.store.root.parent / "escape.json").exists())
+
+
+class LaunchCustody(unittest.TestCase):
+    """The directory is the reservation's custody, not just its file store."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ws2-custody-")
+        self.root = Path(self.tmp.name) / "coord"
+        self.store = LaunchStore(self.root)
+        self.first, _ = _planned()
+        self.successor, _ = _planned({"attempt_id": "reserve-a2", "generation": 2,
+                                      "predecessor": "reserve-a1",
+                                      "predecessor_generation": 1,
+                                      "operation_id": "launch-reserve-a2"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def custody(self, store=None):
+        return (store or self.store).current_custody(
+            _IDENTITY["workspace"], _IDENTITY["issue"], _IDENTITY["task"])
+
+    def test_two_attempts_cannot_hold_one_generation(self):
+        other, _ = _planned({"attempt_id": "reserve-b1",
+                             "operation_id": "launch-reserve-b1"})
+        self.store.record(self.first)
+        with self.assertRaisesRegex(LaunchError, "already holds generation 1"):
+            self.store.record(other)
+
+    def test_an_older_generation_cannot_be_recorded_after_a_takeover(self):
+        # The successor is recorded first, so the predecessor's own generation
+        # can never be recorded afterwards -- on any host, not just in a fixture.
+        self.store.record(self.successor)
+        with self.assertRaisesRegex(LaunchError, "superseded"):
+            self.store.record(self.first)
+        self.assertIsNone(self.store.read(self.first.attempt_id))
+
+    def test_a_late_reply_from_a_superseded_attempt_is_refused(self):
+        self.store.record(self.first)
+        self.store.claim_native(self.first, _NATIVE)
+        self.store.record(self.successor)
+        self.assertEqual(self.custody().attempt_id, "reserve-a2")
+        with self.assertRaisesRegex(LaunchError, "superseded"):
+            self.store.accept_reply(self.first, native_id=_NATIVE)
+        # The successor still activates; custody only ever moves forward.
+        receipt = self.store.accept_reply(self.successor, native_id="d34743a1-ed4b-4786-87cf",
+                                          started_at="2026-12-22T10:01:30Z",
+                                          resource_id="private-b")
+        self.assertEqual((receipt["attempt_id"], receipt["resource_id"]),
+                         ("reserve-a2", "private-b"))
+
+    def test_custody_is_durable_across_a_restart(self):
+        self.store.record(self.first)
+        self.store.record(self.successor)
+        self.assertEqual(self.custody(LaunchStore(self.root)).generation, 2)
+
+    def test_a_second_reservation_keeps_its_own_custody(self):
+        other, _ = _planned({"attempt_id": "reserve-b1", "task": "task:beta/B-1",
+                             "operation_id": "launch-reserve-b1"})
+        self.store.record(self.first)
+        self.store.record(other)
+        self.assertEqual(self.custody().attempt_id, "reserve-a1")
+        self.assertEqual(
+            self.store.current_custody(_IDENTITY["workspace"], _IDENTITY["issue"],
+                                       "task:beta/B-1").attempt_id,
+            "reserve-b1")
+
+
+class WorkerActivation(unittest.TestCase):
+    """The production activation path: reply, claimed session, first request."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ws2-activate-")
+        self.root = Path(self.tmp.name)
+        self.store = LaunchStore(self.root / "coord")
+        self.intent, self.brief = _planned()
+        self.store.record(self.intent)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_activation_proves_the_first_request_of_the_claimed_session(self):
+        path = _session_file(self.root, _NATIVE, self.brief.text, version="19.6.1")
+        receipt = activate_worker(self.store, self.intent, native_id=_NATIVE,
+                                  session_path=path, session_id=_NATIVE,
+                                  started_at="2026-12-22T10:00:00Z",
+                                  resource_id="private-a")
+        self.assertEqual(receipt["brief_digest"], self.intent.brief_sha256)
+        self.assertEqual((receipt["native_id"], receipt["resource_id"], receipt["started_at"]),
+                         (_NATIVE, "private-a", "2026-12-22T10:00:00Z"))
+
+    def test_a_session_that_is_not_the_claimed_native_id_is_refused(self):
+        path = _session_file(self.root, "other-session", self.brief.text, version="19.6.1")
+        with self.assertRaisesRegex(LaunchError, "claimed native id"):
+            activate_worker(self.store, self.intent, native_id=_NATIVE,
+                            session_path=path, session_id="other-session")
+
+    def test_an_unclaimed_attempt_cannot_verify_a_session(self):
+        path = _session_file(self.root, _NATIVE, self.brief.text, version="17.4.0")
+        with self.assertRaisesRegex(LaunchError, "no native session is claimed"):
+            verify_first_request(self.intent, path, _NATIVE, store=self.store)
+
+    def test_a_changed_brief_blocks_activation(self):
+        path = _session_file(self.root, _NATIVE, self.brief.text + "\nEXTRA", version="19.6.1")
+        with self.assertRaisesRegex(LaunchError, "does not carry the exact brief"):
+            activate_worker(self.store, self.intent, native_id=_NATIVE,
+                            session_path=path, session_id=_NATIVE)
+
+    def test_activation_is_refused_after_the_reservation_moves_on(self):
+        successor, _ = _planned({"attempt_id": "reserve-a2", "generation": 2,
+                                 "predecessor": "reserve-a1",
+                                 "predecessor_generation": 1,
+                                 "operation_id": "launch-reserve-a2"})
+        self.store.record(successor)
+        path = _session_file(self.root, _NATIVE, self.brief.text, version="19.6.1")
+        with self.assertRaisesRegex(LaunchError, "superseded"):
+            activate_worker(self.store, self.intent, native_id=_NATIVE,
+                            session_path=path, session_id=_NATIVE)
 
 
 #: The observed OMP session UUID, distinct from the dispatch ``session_ref``.
