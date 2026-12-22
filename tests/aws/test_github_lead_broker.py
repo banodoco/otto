@@ -335,6 +335,16 @@ class TemplateTests(unittest.TestCase):
         outside = self.text.split("Fn::ForEach::LeadRoles:", 1)[0]
         self.assertNotIn("AWS::Lambda::Permission", outside)
 
+    def test_the_url_permission_depends_on_its_role_and_the_function_url(self) -> None:
+        """Without this DependsOn, CloudFormation races the permission."""
+        permission = self.text.split("LeadBrokerFunctionUrlPermission${LeadName}:", 1)[1]
+        permission = permission.split("Properties:", 1)[0]
+        self.assertIn("DependsOn:", permission)
+        # The permission names a role and authorises a Function URL, so both
+        # must already exist before CloudFormation may attach it.
+        self.assertIn("LeadRole${LeadName}", permission)
+        self.assertIn("LeadBrokerFunctionUrl", permission)
+
     def test_every_plain_invoke_allow_is_conditioned_on_the_function_url(self) -> None:
         self.assertIn("Sid: InvokeBrokerFunction", self.text)
         # `lambda:InvokedViaFunctionUrl` is written by the service on the
@@ -369,8 +379,8 @@ class TemplateTests(unittest.TestCase):
             self.assertIn("Resource: !GetAtt LeadBrokerFunction.Arn", statement)
             self.assertIn('lambda:InvokedViaFunctionUrl: "false"', statement)
 
-    def test_the_function_is_node_20_with_local_code(self) -> None:
-        self.assertIn("Runtime: nodejs20.x", self.text)
+    def test_the_function_is_node_22_with_local_code(self) -> None:
+        self.assertIn("Runtime: nodejs22.x", self.text)
         self.assertIn("Handler: index.handler", self.text)
         match = re.search(r"^\s*Code:\s*(\S+)\s*$", self.text, re.MULTILINE)
         self.assertIsNotNone(match)
@@ -396,6 +406,15 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('InstanceProfileName: !Sub "${LeadName}"', self.text)
         # Only alphanumerics: the name is pasted into a logical id in the loop.
         self.assertIn('AllowedPattern: "[A-Za-z0-9]+"', self.text)
+
+    def test_every_output_description_is_a_plain_string(self) -> None:
+        """CloudFormation rejects an intrinsic function in an Output Description."""
+        outputs = self.text.split("\nOutputs:\n", 1)[1]
+        for line in outputs.splitlines():
+            if line.strip().startswith("Description:"):
+                with self.subTest(line=line.strip()):
+                    self.assertNotIn("!", line)
+                    self.assertNotIn("Fn::", line)
 
     def test_a_lead_role_may_only_invoke_this_function_url(self) -> None:
         role = self.text.split("Fn::ForEach::LeadRoles:", 1)[1]

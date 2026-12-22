@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 
 # Lead-Only GitHub Broker.
 #
-# One Node 20 Lambda behind an IAM-authenticated Function URL, a per-Lead IAM
+# One Node 22 Lambda behind an IAM-authenticated Function URL, a per-Lead IAM
 # role + instance profile for every Lead host, an append-only S3 audit bucket
 # and the SSM kill-switch parameter.
 #
@@ -320,7 +320,7 @@ Resources:
       # inlined and no bucket is named here.
       Code: ./
       Handler: index.handler
-      Runtime: nodejs20.x
+      Runtime: nodejs22.x
       Architectures: [arm64]
       MemorySize: 256
       Timeout: 30
@@ -467,9 +467,13 @@ Resources:
           Roles:
             - !Ref "LeadRole${LeadName}"
       # The Function URL's resource policy, one per Lead role ARN. There is no
-      # wildcard principal in any Lambda permission this stack creates.
+      # wildcard principal in any Lambda permission this stack creates. The
+      # DependsOn is load-bearing: without it CloudFormation may create the
+      # permission before the role it names or the Function URL it authorises
+      # exists, which fails the deploy on a race it cannot retry out of.
       LeadBrokerFunctionUrlPermission${LeadName}:
         Type: AWS::Lambda::Permission
+        DependsOn: ["LeadRole${LeadName}", "LeadBrokerFunctionUrl"]
         Properties:
           FunctionName: !Ref LeadBrokerFunction
           Action: lambda:InvokeFunctionUrl
@@ -501,5 +505,5 @@ Outputs:
     - LeadName
     - !Ref LeadRoleNames
     - "LeadRoleArn${LeadName}":
-        Description: !Sub "Broker invoke role ARN for Lead host ${LeadName}."
+        Description: Broker invoke role ARN for a Lead host.
         Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"
