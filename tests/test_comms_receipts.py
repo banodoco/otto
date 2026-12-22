@@ -11,17 +11,23 @@ is exact and re-derivable.
 """
 from __future__ import annotations
 
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from otto.boards import BoardMessage, validate_body_form
+from otto import boards, effects
+from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
+                         RecipientState, validate_body_form, wake_decision)
 from otto.comms import (
     INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton,
     line_interrupt, parse_field_block, parse_witness, plan_send, render_receipt,
     render_witness, reply_deadline, validate_escalation)
 from otto.config import load_workspace
-from otto.correspondence import binding_for_session
+from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
+                                 reroute_chain)
 
 BASE = '''version = 1
 
@@ -359,6 +365,175 @@ class CommsReceiptTests(unittest.TestCase):
         self.assertIsNone(record.line)
         self.assertEqual(record.interrupt, QUEUE)
 
+
+class RecipientReceiptMatrixTests(unittest.TestCase):
+    """CL-2: the recipient-state receipt matrix and the forwarded escalation.
+
+    ``wake_decision`` may only **downgrade** an interrupt to a queued delivery:
+    a paused recipient and a live-but-not-wakeable holder are queued, an
+    ``UNKNOWN`` observation posts but never speculatively wakes, and a
+    ``completed`` holder is not wakeable. NoBoardAdapter reports ``unsupported``
+    rather than looking sent, and an escalation forwarded to the owner through
+    the loop-free chain still needs all four owner fields."""
+
+    def test_a_live_recipient_may_be_woken(self):
+        self.assertEqual(wake_decision(RecipientState("running"))[0], True)
+        self.assertEqual(wake_decision(RecipientState("active"))[0], True)
+
+    def test_paused_and_completed_holders_are_never_woken(self):
+        for state in ("paused", "completed", "STOPPED_WAKEABLE"):
+            wake, reason = wake_decision(RecipientState(state))
+            self.assertFalse(wake, state)
+            self.assertIn("not wakeable", reason)
+
+    def test_unknown_posts_but_never_speculatively_wakes(self):
+        wake, reason = wake_decision(RecipientState("UNKNOWN", age_seconds=125))
+        self.assertFalse(wake)
+        self.assertIn("UNKNOWN @2m", reason)
+        self.assertIn("no speculative wake", reason)
+
+    def test_no_board_adapter_is_unsupported_and_never_looks_sent(self):
+        self.assertEqual(NoBoardAdapter().deliver(()),
+                         DeliveryOutcome("unsupported",
+                                         reason="no board adapter is configured"))
+
+    def test_a_forwarded_escalation_still_needs_the_owner_fields(self):
+        # The lead is paused, so the escalation is forwarded to the owner via the
+        # loop-free chain; the owner's four fields are still required, reported
+        # beside the three escalation fields in one refusal.
+        chain = reroute_chain("lead", lead_of={"lead": "owner"})
+        self.assertEqual(chain, ("lead", "owner", "chairman", BLOCKED))
+        forwarded = LineResolution(
+            name="escalate", purpose="exception", tier="escalation",
+            recipient="owner", destination="owner/repo#1", reply_within=None,
+            interrupt_kinds=("TOOL-FAULT",))
+        self.assertEqual(validate_escalation(forwarded, fields={}),
+                         ["blocked", "tried", "consequence", "decision",
+                          "options", "recommendation", "default"])
+
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = json.dumps(payload).encode()
+
+    def read(self):
+        return self._payload
+
+
+class SendStoreReplayTests(unittest.TestCase):
+    """CL-2: a replayed ``message_id`` posts once, so the wake path wakes once.
+
+    ``OTTO_BOARD_SEND_STORE`` is the operation authority: one ``message_id`` is
+    one operation, so a re-issued id never creates a second comment. The single
+    persisted ``@line``/``@interrupt`` witness is therefore the only decision the
+    wake path can read -- a replay adds no second post and no second wake."""
+
+    REPO = "example/replay"
+    ISSUE = 7
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.comments = []
+        self.posts = 0
+        self.next_comment = 500
+        env = patch.dict(os.environ, {
+            "OTTO_BOARD_SEND_STORE": str(self.root / "shared-send.sqlite"),
+            "OTTO_BOARD_POSTER": "fixture-poster",
+            "GH_TOKEN": "fixture-token"})
+        env.start()
+        self.addCleanup(env.stop)
+        transport = patch.object(effects.http.client, "HTTPSConnection",
+                                 side_effect=self._connection)
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    def _connection(self, host, timeout):
+        test = self
+
+        class HTTPS:
+            def request(self, method, endpoint, body=None, headers=None):
+                status, payload = test._respond(
+                    method, endpoint, json.loads(body) if body else None)
+                self._response = _FakeResponse(status, payload)
+
+            def getresponse(self):
+                return self._response
+
+            def close(self):
+                pass
+
+        return HTTPS()
+
+    def _respond(self, method, endpoint, payload):
+        path, _, query = endpoint.partition("?")
+        repo, issue = self.REPO, self.ISSUE
+        if method == "GET":
+            if path == "/user":
+                return 200, {"login": "fixture-poster"}
+            if path == f"/repos/{repo}/issues/{issue}":
+                return 200, {"number": issue, "id": 9007, "body": "Board root",
+                             "title": "Board", "labels": [],
+                             "comments": len(self.comments),
+                             "repository_url": f"https://api.github.com/repos/{repo}",
+                             "html_url": f"https://github.com/{repo}/issues/{issue}",
+                             "user": {"login": "fixture-poster"}}
+            if path == f"/repos/{repo}/issues/{issue}/comments":
+                page = 1
+                for pair in query.split("&"):
+                    if pair.startswith("page="):
+                        page = int(pair.split("=")[1])
+                return 200, self.comments[100 * (page - 1):100 * page]
+            parts = path.rsplit("/", 1)
+            if len(parts) == 2 and parts[0] in (
+                    f"/repos/{repo}/issues/comments",
+                    f"/repos/{repo}/issues/{issue}/comments"):
+                native = int(parts[1])
+                for item in self.comments:
+                    if item["id"] == native:
+                        return 200, dict(item)
+                return 404, {}
+            raise AssertionError(f"unexpected GET {endpoint}")
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, f"/repos/{repo}/issues/{issue}/comments")
+        self.posts += 1
+        item = {"id": self.next_comment, "body": payload["body"],
+                "user": {"login": "fixture-poster"},
+                "html_url": f"https://github.com/{repo}/issues/{issue}"
+                            f"#issuecomment-{self.next_comment}",
+                "issue_url": f"https://api.github.com/repos/{repo}/issues/{issue}",
+                "created_at": "2026-12-22T01:00:00Z",
+                "updated_at": "2026-12-22T01:00:00Z"}
+        self.next_comment += 1
+        self.comments.append(item)
+        return 201, dict(item)
+
+    def _post(self, message_id, *, reconcile=False):
+        message = BoardMessage(
+            run="run-1", message_id=message_id, from_role="orchestrator",
+            to_role="lead", message_type="REQUEST", reply_to=None,
+            body=render_witness("lead", INTERRUPT) + "\nwork the next card",
+            from_session="orch-session", to_session="lead-session")
+        effect = boards.post_message(
+            self.REPO, self.ISSUE, message, run="run-1", actor="orchestrator",
+            actor_session="orch-session", logical_board="logical-1",
+            reconcile=reconcile)
+        if effect.needed():
+            effect.apply()
+        return effect
+
+    def test_a_replayed_message_id_posts_once_and_so_wakes_once(self):
+        self._post("req-1")
+        self.assertEqual((self.posts, len(self.comments)), (1, 1))
+        self._post("req-1", reconcile=True)
+        # The replayed message_id is the same operation: no second comment, so
+        # the one persisted witness is the only wake the wake path can read.
+        self.assertEqual((self.posts, len(self.comments)), (1, 1))
+        posted = boards.parse_message(self.comments[0]["body"])
+        self.assertEqual(parse_witness(posted.body), ("lead", INTERRUPT))
+        self.assertTrue(effective_wake(parse_witness(posted.body)[1]))
 
 if __name__ == "__main__":
     unittest.main()

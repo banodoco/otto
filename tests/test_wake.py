@@ -1208,7 +1208,7 @@ def route_row(**overrides):
 
 def board_message(message_id="req-1", *, message_type="REQUEST", run=RUN,
                   to_role="orchestrator", to_session=MAILBOX,
-                  body="work the next card"):
+                  body="@line: request\n@interrupt: interrupt\nwork the next card"):
     return boards.format_message(boards.BoardMessage(
         run=run, message_id=message_id, from_role="otto-lead", to_role=to_role,
         message_type=message_type, reply_to=None, body=body,
@@ -1293,7 +1293,8 @@ def adapter(temporary, *, jobs=None, backend=None, routes=None, row=None, render
         state_dir=state_dir if state_dir is not None else Path(temporary) / "launch")
 
 
-def comment(comment_id=7, *, logical_id="req-1", digest="d" * 64, body="work the next card"):
+def comment(comment_id=7, *, logical_id="req-1", digest="d" * 64,
+            body="@line: request\n@interrupt: interrupt\nwork the next card"):
     message = boards.parse_message(board_message(message_id=logical_id, body=body))
     return boards.ClassifiedComment(comment_id, 590, "otto-lead", None, boards.ACTIONABLE,
                                     "REQUEST addressed to this recipient", digest, body,
@@ -1424,6 +1425,41 @@ class LaunchOnWakeTests(unittest.TestCase):
             second = adapter_.deliver_one(comment())
             self.assertEqual(first.receipt, second.receipt)
             self.assertEqual(first.status, second.status)
+            self.assertEqual(len(backend.submitted), 1)
+
+    def test_a_post_with_no_witness_is_delivered_without_a_wake(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment(body="work the next card"))
+            self.assertEqual(outcome.status, "queued")
+            self.assertIn("persisted queue", outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+    def test_a_queued_witness_never_wakes_even_on_an_interrupt_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment(
+                body="@line: status-line\n@interrupt: queue\nwork the next card"))
+            self.assertEqual(outcome.status, "queued")
+            self.assertIn("status-line", outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+    def test_two_disagreeing_lines_to_one_recipient_wake_once_and_never_falsely(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            allowed = comment(1, logical_id="req-allowed",
+                              body="@line: lead\n@interrupt: interrupt\nwork the next card")
+            excluded = comment(2, logical_id="req-excluded",
+                               body="@line: status-line\n@interrupt: queue\nwork the next card")
+            first = adapter_.deliver_one(allowed)
+            second = adapter_.deliver_one(excluded)
+            self.assertEqual(first.status, "woken")
+            self.assertEqual(second.status, "queued")
+            # Exactly one wake across the two disagreeing lines; the queued line
+            # is delivered without a wake and never falsely boots a second holder.
             self.assertEqual(len(backend.submitted), 1)
 
     def test_a_message_during_a_running_job_is_queued_on_it(self):
