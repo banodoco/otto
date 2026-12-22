@@ -18,6 +18,8 @@ from pathlib import Path
 
 from otto.config import load_workspace
 from otto.ids import LocatedError
+from otto.correspondence import (
+    CorrespondenceError, Recipient, binding_for_session, resolve_declared_line)
 
 BASE = '''version = 1
 
@@ -211,6 +213,174 @@ role = "orchestrator"
         self.refuse(GOOD.replace('wake_owner = "relay"', 'wake_owner = "otto"'),
                     'wake_owner = "otto"',
                     "unknown wake_owner 'otto'; expected one of relay, controller, manual")
+
+
+RESOLVER = '''version = 1
+
+[workspace]
+name = "sample"
+skill_namespace = "sample-"
+
+[[role.lead.lines]]
+name = "self-report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "a check-in"
+reply_within = "3h"
+
+[[role.ops.lines]]
+name = "self-report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "a check-in"
+reply_within = "3h"
+
+[[role.orchestrator.lines]]
+name = "lead"
+to = "parent"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+interrupt_kinds = ["DECISION", "REQUEST"]
+
+[[role.orchestrator.lines]]
+name = "ops"
+to = "peer:ops"
+purpose = "ask"
+tier = "standard"
+when = "when operations must know"
+reply_within = "3h"
+
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+session = "orch-session"
+
+[bindings.lead]
+role = "lead"
+board = "banodoco/otto#174"
+session = "lead-session"
+
+[bindings.ops]
+role = "ops"
+board = "banodoco/otto#130"
+session = "ops-session"
+'''
+
+SCOPE = {"roles": {"parent": "lead", "peer:ops": "ops"}}
+
+
+class CommsResolutionTests(unittest.TestCase):
+    """CL-1 part 2: the declared lines resolve over the bindings, loudly."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.config = self.root / "otto.toml"
+
+    def comms(self, text):
+        self.config.write_text(text, encoding="utf-8")
+        return load_workspace(self.root).config.comms
+
+    def test_a_declared_line_resolves_to_one_recipient_and_destination(self):
+        comms = self.comms(RESOLVER)
+        resolved = resolve_declared_line("lead", config=comms,
+                                         role="orchestrator", scope=SCOPE)
+        self.assertEqual((resolved.recipient, resolved.destination),
+                         ("lead", "banodoco/otto#174"))
+        self.assertEqual((resolved.name, resolved.purpose, resolved.tier),
+                         ("lead", "ask", "standard"))
+        self.assertEqual(resolved.reply_within, "3h")
+        self.assertEqual(resolved.interrupt_kinds, ("DECISION", "REQUEST"))
+
+    def test_two_lines_of_one_purpose_resolve_to_their_own_targets(self):
+        comms = self.comms(RESOLVER)
+        lead = resolve_declared_line("lead", config=comms,
+                                     role="orchestrator", scope=SCOPE)
+        ops = resolve_declared_line("ops", config=comms,
+                                    role="orchestrator", scope=SCOPE)
+        self.assertEqual((lead.recipient, ops.recipient), ("lead", "ops"))
+        self.assertNotEqual(lead.destination, ops.destination)
+
+    def test_an_out_of_scope_selected_name_is_refused_before_resolution(self):
+        comms = self.comms(RESOLVER)
+        with self.assertRaises(CorrespondenceError) as raised:
+            resolve_declared_line("nope", config=comms,
+                                  role="orchestrator", scope=SCOPE)
+        self.assertIn("declares no line 'nope'", str(raised.exception))
+
+    def test_a_governed_scope_is_enforced(self):
+        comms = self.comms(RESOLVER.replace(
+            'role = "orchestrator"\nboard = "banodoco/otto#176"\nsession = "orch-session"',
+            'role = "orchestrator"\nboard = "banodoco/otto#176"\n'
+            'session = "orch-session"\ngoverns = ["banodoco/otto#130"]'))
+        with self.assertRaises(CorrespondenceError) as raised:
+            resolve_declared_line("lead", config=comms, role="orchestrator",
+                                  binding=comms.bindings["orch"], scope=SCOPE)
+        self.assertIn("outside the sender's governed boards", str(raised.exception))
+
+    def test_a_recipient_role_binding_no_board_is_refused(self):
+        text = RESOLVER.replace(
+            '[bindings.ops]\nrole = "ops"\nboard = "banodoco/otto#130"\n'
+            'session = "ops-session"',
+            '[bindings.ops]\nrole = "ops"\nsession = "ops-session"')
+        comms = self.comms(text)
+        with self.assertRaises(CorrespondenceError) as raised:
+            resolve_declared_line("ops", config=comms,
+                                  role="orchestrator", scope=SCOPE)
+        self.assertIn("binds to no board", str(raised.exception))
+
+    def test_a_recipient_role_binding_two_boards_is_refused(self):
+        text = RESOLVER + '''
+[bindings.lead-b]
+role = "lead"
+board = "banodoco/otto#999"
+session = "lead-b-session"
+'''
+        comms = self.comms(text)
+        with self.assertRaises(CorrespondenceError) as raised:
+            resolve_declared_line("lead", config=comms,
+                                  role="orchestrator", scope=SCOPE)
+        self.assertIn("binds to 2 boards", str(raised.exception))
+
+    def test_a_declared_to_that_disagrees_with_the_resolver_is_refused(self):
+        comms = self.comms(RESOLVER)
+        with self.assertRaises(CorrespondenceError) as raised:
+            resolve_declared_line(
+                "lead", config=comms, role="orchestrator",
+                scope={**SCOPE, "boards": {"own": "banodoco/otto#999"}},
+                candidates=(Recipient("parent", "own"),))
+        self.assertIn("but the resolver derives", str(raised.exception))
+
+    def test_a_session_resolves_to_exactly_one_binding(self):
+        comms = self.comms(RESOLVER)
+        self.assertEqual(binding_for_session(comms, "orch-session").assignment, "orch")
+        with self.assertRaises(CorrespondenceError) as raised:
+            binding_for_session(comms, "missing-session")
+        self.assertIn("0 assignments", str(raised.exception))
+
+    def test_a_session_naming_two_assignments_is_refused(self):
+        text = RESOLVER + '''
+[bindings.orch-b]
+role = "orchestrator"
+board = "banodoco/otto#177"
+session = "orch-session"
+'''
+        comms = self.comms(text)
+        with self.assertRaises(CorrespondenceError) as raised:
+            binding_for_session(comms, "orch-session")
+        self.assertIn("2 assignments", str(raised.exception))
+
+    def test_the_delivery_template_references_the_hub_line_policy(self):
+        package = Path(__file__).resolve().parent.parent
+        delivery = (package / "templates/delivery/declarations.toml").read_text(
+            encoding="utf-8")
+        self.assertIn("templates/hub/declarations.toml", delivery)
+        self.assertIn("BY REFERENCE", delivery)
 
 
 

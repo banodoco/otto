@@ -36,3 +36,18 @@ per_target = "any"
 # planning_origins: nonempty array of distinct repository URL strings
 # planning_ref: full literal Git ref string
 # Both fields are required for an installed source guard to accept trust.
+
+# --- Comms lines (CL-1) -- composed BY REFERENCE, never restated -------------
+#
+# A software (delivery) workspace composes the *same* comms line policy the hub
+# fragment declares; it does not re-declare it. The one home for who a role may
+# message and how hard is `templates/hub/declarations.toml`, read through the
+# same loader (`otto/config.py` `comms_declaration`) and resolved by the same
+# resolver (`otto/correspondence.py` `resolve_declared_line`). A delivery
+# workspace that needs the lines activates the hub fragment's `[[role.*.lines]]`
+# block and declares its own `[bindings.<assignment>]` table; a delivery
+# fragment that typed a second copy of the policy would be the divergence the
+# pack forbids, so this file names the authority instead of copying it.
+#
+# See templates/hub/declarations.toml for the `[[role.<abstract_role>.lines]]`
+# policy fields and the `[bindings.<assignment>]` instance table.
