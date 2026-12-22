@@ -283,7 +283,7 @@ sha256 = "{pin.sha256}"
             role = self.show("manager")["body"]
             row, = [line for line in role.splitlines() if line.startswith("- [Check-in cadence]")]
             default, effective, consumer = re.findall(r"\]\(([^)]+)\)", row)
-            self.assertIn("Hourly.", self.show(default)["body"])
+            self.assertIn("Two depths govern every continuing role", self.show(default)["body"])
             setting = self.show(effective)
             self.assertEqual(setting["value"], override or 60)
             self.assertEqual(setting["overridden"], bool(override))

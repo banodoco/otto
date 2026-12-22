@@ -34,6 +34,23 @@ The lane grants and accepted briefs, repository and branch heads, pull-request a
 
 7. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action.
 
+## Fast Pulse and Deep Dive
+
+The Chairman keeps the same [two depths](../settings.md#check-in-cadence) as every other continuing role and follows the same [check-in](check-in.md) procedure. The two depths report differently: a Fast Pulse posts only on a change or an exception and stays silent otherwise, while only the scheduled Deep Dive produces a `DEEP` record.
+
+**Fast Pulse** — the cheap, event-driven pass, posting only on a change or an exception:
+
+- **Dead or overdue agents** — no proven wake path, a missed slot, or a session that has stopped writing.
+- **The standing queue** — open pull requests, their `READY`/`NEEDS-DECISION` state and the open-PR WIP cap.
+- **The Owner funnel** — what is genuinely waiting on a decision that is the Owner's.
+
+**Deep Dive** — the scheduled pass, due on the Chairman cadence and on its own scheduled pointer, never a soft clause inside a pulse, and productive only when a pattern has recurred:
+
+- **Systemic failures** — one machinery fault recurring across two or more Leads or lanes, not a single-lane bug.
+- **False claims** — sample one claim on an independent model family and check it against raw Git/GitHub evidence.
+- **Fresh eyes** — the [fresh-eyes pattern](check-in.md#fast-pulse-and-deep-dive): each dive is its own scheduled top-level route `T` session, given only its brief, directing its own cheap read-only route `N` (`default_route`) scouts and judging for itself.
+- **Rules to promote or delete** — each rule either becomes a check in code or leaves the page.
+
 ## Intake
 
 A Lead reports a machinery bug as one board message: the failing command or check, the exact revision, the raw result and the smallest reproduction. A workaround while the fix is pending names the Otto issue it depends on and is removed at the next pin bump, so the shared machinery keeps one owner.
