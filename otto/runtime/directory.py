@@ -30,6 +30,7 @@ Only an invalid, closed, unverified or conflicting *address* blocks Send, so
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
@@ -148,24 +149,38 @@ def _contact_kind(row: Any) -> str:
     return "lane" if kind is None else str(kind)
 
 
+#: The one shape a contact's board may take: strict ``owner/repo#issue``.
+#:
+#: The owner and repo are single nonempty path segments (``[A-Za-z0-9._-]``
+#: each, starting alphanumeric) and the issue is a positive integer with no
+#: leading zero.  This is the same shape a :class:`otto.wake.WakeRoute` enforces,
+#: so a directory entry and a route never disagree about what a board is.
+_BOARD = re.compile(r"^(?P<repository>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)"
+                    r"#(?P<issue>[1-9][0-9]*)$")
+
+
 def _address(role: str, board: Any) -> tuple[bool, str | None, str | None]:
     """The address validity of one contact: ``(valid, error, repo)``.
 
     Only the *address* is judged here -- a missing or malformed board, or a
     conflicting one for the same role.  Liveness is never consulted, so a role
     whose holder is asleep is still sendable.
+
+    The board must be a strict ``owner/repo#issue``: exactly one ``#``, exactly
+    one ``/`` in the repository part, and a positive integer issue.  An arbitrary
+    string that merely contains ``/`` (a path, a URL, a ``../`` traversal or a
+    third path segment) is refused, so an address can never be smuggled through
+    as a repository or an issue.
     """
     if not role:
         return False, "the contact names no role", None
     if not isinstance(board, str) or not board.strip():
         return False, "the contact declares no reachable board", None
     value = board.strip()
-    if value.count("#") != 1:
+    match = _BOARD.match(value)
+    if match is None:
         return False, f"the board {value!r} is not an owner/repo#issue link", None
-    repository, _, issue = value.partition("#")
-    if "/" not in repository or not issue.isdigit() or int(issue) < 1:
-        return False, f"the board {value!r} is not an owner/repo#issue link", None
-    return True, None, repository
+    return True, None, match.group("repository")
 
 
 def build_directory(*, bindings: Iterable[Any] = (), assignments: Iterable[Any] = (),

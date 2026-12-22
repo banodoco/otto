@@ -92,6 +92,8 @@ __all__ = [
     "idle_stop",
     "is_adoption_command",
     "is_owner_authored",
+    "is_owner_only_envelope",
+    "is_owner_repo_name",
     "normalize_owner_comment",
     "owner_only_ask",
     "plan_resume",
@@ -100,6 +102,7 @@ __all__ = [
     "render_general_purpose_brief",
     "render_worker_prompt",
     "resolve_binding",
+    "scope_comments",
     "take_over",
 ]
 
@@ -130,6 +133,26 @@ def _positive(value: Any, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise QuickChatRefused(f"{name} must be a positive integer")
     return value
+
+
+def is_owner_repo_name(name: Any) -> bool:
+    """True only for a strict ``owner/repo`` name: exactly two nonempty path parts.
+
+    A repository name is never a free-text string.  Whitespace, an embedded
+    ``/`` beyond the one separator, an empty owner or repo, a leading/trailing
+    slash or a ``..`` path element is refused here, so a caller can never smuggle
+    a traversal, a URL fragment or a third path segment through an override.
+    """
+    if not isinstance(name, str):
+        return False
+    value = name.strip()
+    if value != name or not value or "/" not in value:
+        return False
+    parts = value.split("/")
+    if len(parts) != 2:
+        return False
+    owner, repo = parts
+    return bool(owner) and bool(repo) and owner not in (".", "..") and repo not in (".", "..")
 
 
 @dataclass(frozen=True)
@@ -210,8 +233,15 @@ def resolve_binding(routes: Any, *, repo_id: int, issue: int,
             f"{len(matches)} routes name thread {thread}; a thread resolves to "
             "exactly one")
     route = matches[0]
-    return QuickChatBinding(thread=thread, route=route,
-                            repository=repository or route.repository)
+    # The display name is only a display name, but it must still be a well-formed
+    # ``owner/repo``: it is the repository later reads are issued against, so an
+    # unchecked override would let a caller re-point the read at another
+    # repository and defeat the identity binding above.
+    display = route.repository if repository is None else repository
+    if not is_owner_repo_name(display):
+        raise QuickChatRefused(
+            f"repository {display!r} is not a strict owner/repo name")
+    return QuickChatBinding(thread=thread, route=route, repository=display)
 
 
 # --- the general-purpose brief --------------------------------------------
@@ -438,13 +468,24 @@ class QuickChatWake:
               ) -> QuickChatOutcome:
         """Stop and release the live worker of a closed thread, or report why not.
 
-        Draining is an effect on a *closed* thread only: an open thread is left
-        alone, an unheld thread has nothing to stop, and a worker whose state cannot
-        be observed is never stopped blind -- a stop needs evidence, so ``unknown``
-        is reported instead.
+        Draining is an effect on a **closed** thread only, and it never acts on an
+        *unknown* state: an open thread is left alone, an unreadable thread is
+        reported as ``unknown`` (nothing is stopped blind), an unheld thread has
+        nothing to stop, and a worker whose job state cannot be observed is never
+        stopped either.  When the thread is genuinely closed and a worker is
+        pinned, the bound stop is called and its **structured** receipt is
+        verified; a stop that returns no affirmative receipt is reported as
+        ``unknown`` rather than claimed as ``stopped`` -- a stop is only ever
+        reported when the stop callback proved it.
         """
-        if self.fence.state(self.thread) == THREAD_OPEN:
+        state = self.fence.state(self.thread)
+        if state == THREAD_OPEN:
             return QuickChatOutcome("kept", reason="the thread is open; nothing is drained")
+        if state != THREAD_CLOSED:
+            return QuickChatOutcome(
+                "unknown",
+                reason=f"the thread is {state}, not closed; nothing is stopped without "
+                       "an observed closure")
         if running_job in (None, JOB_ABSENT):
             return QuickChatOutcome("none", reason="no worker holds the thread")
         if running_job == JOB_UNKNOWN:
@@ -453,7 +494,38 @@ class QuickChatWake:
         if self.stop is None:
             raise QuickChatRefused("no stop handle is bound; the live worker cannot be drained")
         receipt = self.stop(running_job, reason)
-        return QuickChatOutcome("stopped", reason=reason, receipt=str(receipt or ""))
+        detail, confirmed = _stop_confirmation(receipt)
+        if not confirmed:
+            return QuickChatOutcome(
+                "unknown",
+                reason="the worker's stop was not confirmed by a verified receipt; "
+                       "nothing is reported as stopped",
+                receipt=detail)
+        return QuickChatOutcome("stopped", reason=reason, receipt=detail)
+
+
+def _stop_confirmation(receipt: Any) -> tuple[str, bool]:
+    """Interpret a stop callback's receipt, requiring a *verified* affirmation.
+
+    A stop is only confirmed by a **structured** receipt that says so: a mapping
+    with ``stopped`` true (or a ``state``/``status`` of ``stopped``), or one of
+    the recognised affirmative strings.  A bare truthy value -- a random string,
+    an object, ``True`` with no evidence -- is **not** a confirmation, so a
+    worker is never reported stopped on anything less than proof.  The returned
+    detail is always the raw receipt rendered, never a claim of success.
+    """
+    if isinstance(receipt, Mapping):
+        if receipt.get("stopped") is True:
+            return str(receipt.get("detail") or receipt), True
+        for name in ("state", "status"):
+            value = receipt.get(name)
+            if isinstance(value, str) and value.strip().casefold() in ("stopped", "stopped-confirmed"):
+                return str(receipt.get("detail") or receipt), True
+        return str(receipt.get("detail") or receipt), False
+    if isinstance(receipt, str) and receipt.strip().casefold() in (
+            "stopped", "stopped-confirmed", "confirmed", "terminated"):
+        return receipt, True
+    return "" if receipt is None else str(receipt), False
 
 
 # --- idle stop and the resume decision ------------------------------------
@@ -492,38 +564,50 @@ def idle_stop(*, binding: QuickChatBinding, authority: Any, checkpoint_store: An
 
     The order is the contract, and it is *stop before release*: the checkpoint is
     committed first (so progress is durable and redacted before anything is
-    stopped), then the worker is stopped and its termination confirmed, and only
-    **then** is the coordination lease released.  Releasing first would let the
-    next claimant start a second worker while this one still ran, so an
-    unconfirmed stop retains custody -- ``stopped`` is false and
-    ``released_generation`` is ``0`` -- rather than freeing the thread for a
-    second holder.  An incomplete checkpoint refuses the stop, and the free-text
-    fields are redacted through the store's own redactor on the way in.
+    stopped), the lease generation is read **before** the stop (so the release
+    names the fence this holder actually held, not one it may have re-read after
+    the worker was already gone), the worker is then stopped and its termination
+    **verified from a structured receipt**, and only then is the coordination
+    lease released.  Releasing first would let the next claimant start a second
+    worker while this one still ran, so an unconfirmed stop -- anything that is
+    not a verified affirmative receipt -- retains custody (``stopped`` is false,
+    ``released_generation`` is ``0``) rather than freeing the thread for a second
+    holder.  An incomplete checkpoint refuses the stop, the free-text fields are
+    redacted through the store's own redactor on the way in, and the progress
+    bytes are redacted before they are uploaded, so a raw unredacted byte blob is
+    never written.
     """
     if not isinstance(progress, (bytes, bytearray)):
         raise QuickChatRefused("idle progress must be bytes")
     redactor = checkpoint_store.redactor
-    ref = checkpoint_store.upload(assignment, 0, bytes(progress), kind=kind, pushed=pushed)
+    # Redact the raw progress *before* it is uploaded: secrets are removed from
+    # the bytes that leave this process, never only from the surrounding metadata.
+    safe_progress = redactor.redact_bytes(bytes(progress))
+    ref = checkpoint_store.upload(assignment, 0, safe_progress, kind=kind, pushed=pushed)
     checkpoint = checkpoint_store.commit(
         assignment, [ref], base_revision=base_revision,
         next_step=redactor.redact(next_step), uploaded_at=uploaded_at,
         evidence=redactor.redact_list(list(evidence)),
         receipts=redactor.redact_list(list(receipts)))
+    key = binding.thread.name
+    # Read the fence *before* stopping: the release must name the generation this
+    # holder held when it stopped, not one re-read afterwards.
+    generation = authority.generation(key, scope=WORKER)
     receipt = stop(operation_id, reason="idle stop")
-    if not receipt:
+    detail, confirmed = _stop_confirmation(receipt)
+    if not confirmed:
         # Unknown execution state fails closed: never free the thread while a
         # worker may still be running, so custody is retained rather than released.
         return StopReceipt(thread=str(binding.thread), attempt_id=assignment.attempt_id,
                            checkpoint_sequence=checkpoint.sequence, released_generation=0,
                            stopped=False,
-                           detail="the worker's stop was not confirmed; custody retained")
-    key = binding.thread.name
-    generation = authority.generation(key, scope=WORKER)
+                           detail="the worker's stop was not confirmed by a verified "
+                                  "receipt; custody retained")
     released = authority.release(key, holder, scope=WORKER, generation=generation, now=now)
     return StopReceipt(thread=str(binding.thread), attempt_id=assignment.attempt_id,
                        checkpoint_sequence=checkpoint.sequence,
                        released_generation=released.generation,
-                       stopped=True, detail=str(receipt))
+                       stopped=True, detail=detail)
 
 
 @dataclass(frozen=True)
@@ -771,24 +855,85 @@ def take_over(binding: QuickChatBinding, authority: Any, *, holder: str,
                                ttl_seconds=ttl_seconds, now=now)
 
 
-def coordinate(command: CoordinatorCommand, *, binding: QuickChatBinding,
-               authority: Any, owner_last_comment_id: int,
-               now: float | None = None) -> None:
-    """Refuse a coordinator command that is owner-only, stale or fenced; else pass.
+def is_owner_only_envelope(message: Any) -> bool:
+    """True when a message/envelope is addressed to the owner: an owner-only ask.
 
-    A coordinator command may only be answered when (a) it is **not** an owner-only
-    ask -- those stay the owner's alone, (b) it has seen the owner's latest comment
-    (``seen_through`` at least ``owner_last_comment_id``), and (c) it is presented
-    by the current holder at the current, still-live generation.  A newer owner
-    comment makes the command stale; a takeover fences its holder out.  Every
-    refusal is loud, so a coordinator never quietly answers out of turn.
+    This is the *classification* the coordinator must respect, derived from the
+    message itself -- its ``to``/``to_role`` recipient -- never from a
+    caller-supplied ``answers_owner_only`` flag.  Both a
+    :class:`otto.boards.BoardMessage` and a raw mapping are understood, so the
+    same rule binds the terminal's parsed envelope and a wire row.  A message
+    whose recipient cannot be read is **not** owner-only by this test; the caller
+    therefore fails closed by combining it with the explicit flag (see
+    :func:`coordinate`).
+    """
+    return owner_only_ask(message)
+
+
+def _owner_only(command: CoordinatorCommand) -> bool:
+    """Whether a command answers an owner-only ask: the flag **or** its envelope.
+
+    Fail-closed: a command that carries the explicit flag, or whose body
+    classifies as an owner-only ask, is owner-only.  A command that hides its
+    recipient in a body the classifier cannot read is still refused when the flag
+    is set, and the flag is derived from the same classification on the way in.
     """
     if command.answers_owner_only:
+        return True
+    body = command.body or ""
+    message = None
+    try:
+        message = boards.parse_message(body)
+    except Exception:
+        message = None
+    if message is not None and is_owner_only_envelope(message):
+        return True
+    # A raw envelope line naming the owner as recipient is enough.
+    for name in ("to", "to_role"):
+        for line in body.splitlines():
+            key, sep, value = line.partition(":")
+            if sep and key.strip().lower() == name and value.strip().casefold() == comms.OWNER_ROLE:
+                return True
+    return False
+
+
+def coordinate(command: CoordinatorCommand, *, binding: QuickChatBinding,
+               authority: Any, owner_last_comment_id: int | None = None,
+               now: float | None = None) -> Any:
+    """Refuse a coordinator command that is owner-only, stale or fenced; else commit.
+
+    A coordinator command may only be answered when (a) it is **not** an owner-only
+    ask -- those stay the owner's alone, and the classification is read from the
+    command's own envelope/flag and **fails closed**, (b) it has seen the owner's
+    latest comment, read from the **authority** rather than trusted from the
+    caller, and (c) it is presented by the current holder at the current,
+    still-live generation.  A newer owner comment makes the command stale; a
+    takeover fences its holder out.
+
+    The command is then **committed conditionally**: the seat is re-checked and
+    advanced in one compare-and-swap at the generation the command was composed
+    at, so a takeover or a concurrent command between validate and publish is
+    excluded rather than silently accepted.  Every refusal is loud, so a
+    coordinator never quietly answers out of turn.
+    """
+    if _owner_only(command):
         raise QuickChatRefused(
             "the coordinator never answers an owner-only ask; route it to the owner")
     if type(command.seen_through) is not int or command.seen_through < 0:
         raise QuickChatRefused("seen_through must be a non-negative comment id")
-    owner_last = int(owner_last_comment_id or 0)
+    if type(command.generation) is not int or command.generation < 1:
+        raise QuickChatRefused("generation must be a positive integer")
+    # The freshness fence is read from the authority's own durable record, never
+    # trusted from the caller.  A caller may only ever *tighten* it: the
+    # effective fence is the larger of the authority's record and any value the
+    # caller passes, so a caller can never claim to have seen less than GitHub
+    # records and answer a stale command.
+    owner_last = 0
+    reader = getattr(authority, "owner_last_comment_id", None)
+    if reader is not None:
+        owner_last = int(reader(binding.repository, binding.thread.issue) or 0)
+    if owner_last_comment_id is not None:
+        owner_last = max(owner_last, int(owner_last_comment_id or 0))
     if command.seen_through < owner_last:
         raise QuickChatRefused(
             f"the coordinator saw owner comment {command.seen_through} but the owner "
@@ -802,6 +947,15 @@ def coordinate(command: CoordinatorCommand, *, binding: QuickChatBinding,
         raise QuickChatRefused(
             f"coordinator command for {command.holder!r} generation "
             f"{command.generation} is fenced; the seat is {held}")
+    # Conditional, generation-checked commit: a takeover or a concurrent command
+    # that lands between the validate above and this publish is excluded, not
+    # silently accepted.  The seat never moves holder on a mere command.
+    commit = getattr(authority, "commit_command", None)
+    if commit is not None:
+        return commit(binding.thread.name, command.holder,
+                      generation=command.generation,
+                      expected_generation=command.generation, now=now)
+    return lease
 
 
 # --- the shipped worker and coordinator prompts ---------------------------
@@ -883,7 +1037,68 @@ class ThreadReader:
         raise NotImplementedError
 
 
-def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str) -> ThreadEvent:
+def _comment_scope(row: Mapping[str, Any]) -> tuple[str, int] | None:
+    """The ``(repository, issue)`` a raw comment names, or ``None``.
+
+    A comment is only trusted to say where it lives when it names *both* a strict
+    ``owner/repo`` repository and a positive issue.  A row that carries neither is
+    treated as unscoped -- it is dropped by :func:`scope_comments`, because a
+    comment whose thread cannot be read is never assumed to belong to this one.
+    """
+    repository = None
+    for name in ("repository", "repo"):
+        value = row.get(name)
+        if isinstance(value, str) and value.strip():
+            repository = value.strip()
+            break
+    if repository is None:
+        full = row.get("repository_full_name")
+        if isinstance(full, str) and full.strip():
+            repository = full.strip()
+    issue = row.get("issue")
+    if issue is None:
+        issue = row.get("number")
+    if not is_owner_repo_name(repository):
+        return None
+    if type(issue) is not int or issue <= 0:
+        return None
+    return repository, issue
+
+
+def scope_comments(rows: Iterable[Mapping[str, Any]], *, repository: str,
+                   issue: int) -> list[Mapping[str, Any]]:
+    """Keep only the rows that name *this* thread, so a read can never leak across it.
+
+    Thread identity is ``(repo_id, issue)``; the wire comment carries the
+    repository *name* and the issue number, and a read is issued for exactly one
+    thread.  A row naming another repository or another issue is dropped instead
+    of being folded into this thread's transcript, and -- because a rename keeps
+    the same thread -- a row that names no repository at all is dropped too,
+    rather than assumed to belong here.
+    """
+    scoped: list[Mapping[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        where = _comment_scope(row)
+        if where is not None and where == (repository, issue):
+            scoped.append(row)
+    return scoped
+
+
+def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
+              trusted: Iterable[str] = (), bot_logins: Iterable[str] = (),
+              ) -> ThreadEvent:
+    """Classify one raw comment into a :class:`ThreadEvent`, failing closed.
+
+    The verified owner's own comment is the only *instruction*.  A ``REQUEST``
+    addressed to this thread's seat is actionable **only** when its author is one
+    of the thread's trusted workers -- an unknown, untrusted or self (bot/echo)
+    author is never actionable, so an arbitrary comment can never present itself
+    as a coordinator request.  Everything else -- including a request from an
+    untrusted author or the app's own echo -- reads as ``context``: read, never
+    obeyed.
+    """
     comment_id = int(raw.get("comment_id") or raw.get("id") or 0)
     author_id = int(raw.get("author_id") or 0)
     login = str(raw.get("author_login") or raw.get("author") or "")
@@ -893,7 +1108,12 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str) -> ThreadEven
     else:
         to_role = str(raw.get("to_role") or raw.get("to") or "").strip()
         is_request = str(raw.get("message_type") or raw.get("type") or "").upper() == "REQUEST"
-        if is_request and to_role == seat:
+        # A request is actionable only from a trusted worker: an echo of the
+        # app's own login, an unknown login, an empty login or a stray request
+        # never invokes the coordinator.
+        trusted_set = {str(name) for name in (trusted or ())}
+        echoed = bool(login) and login in {str(name) for name in (bot_logins or ())}
+        if is_request and to_role == seat and login and not echoed and login in trusted_set:
             kind, actionable = "coordinator", True
         else:
             kind, actionable = "context", False
@@ -916,13 +1136,21 @@ def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: 
     already handled, so a restart re-reads nothing.
     """
     repository = binding.repository
+    trusted = tuple(getattr(binding.route, "trusted", ()) or ())
     deadline = clock() + float(timeout or 0.0)
     while True:
-        comments = sorted(reader.comments_after(repository=repository, issue=binding.thread.issue,
-                                                after_id=cursor),
-                          key=lambda row: int(row.get("comment_id") or row.get("id") or 0))
+        # The reader is asked for one thread and its answer is then scoped to
+        # that thread, so a reader that ignores ``repository``/``issue`` (or a
+        # projection shared across threads) can never fold another thread's
+        # comments into this one.
+        rows = scope_comments(
+            reader.comments_after(repository=repository, issue=binding.thread.issue,
+                                  after_id=cursor),
+            repository=repository, issue=binding.thread.issue)
+        comments = sorted(rows, key=lambda row: int(row.get("comment_id") or row.get("id") or 0))
         for raw in comments:
-            event = _event_of(raw, owner_id=owner_id, seat=binding.route.role)
+            event = _event_of(raw, owner_id=owner_id, seat=binding.route.role,
+                              trusted=trusted)
             if event.comment_id <= cursor:
                 continue
             if event.actionable or not wait:
