@@ -178,11 +178,16 @@ class InventoryTests(unittest.TestCase):
         content = packages["otto-initiative-lead"][0]
         self.assertIn("name: otto-initiative-lead", content)
         self.assertIn("Programme triage", content)
-        # The Initiative Lead inherits the Lead's audience: its holds and
-        # review clauses must be present, never "Settings you use — None."
-        self.assertIn("## Settings you use", content)
-        self.assertIn("otto:settings#owner-holds", content)
-        self.assertIn("otto:operating-contract#review-and-promotion", content)
+        # The Initiative Lead inherits the Lead's audience, and its review
+        # clauses land in two *named* sections. Assert each binding inside
+        # its own section — never against the whole skill — so a dropped
+        # section fails here instead of passing on a stray match elsewhere.
+        binds = section(content, "Also binds you")
+        self.assertIn("otto:operating-contract#review-and-promotion", binds)
+        self.assertIn("otto:workstreams/queue-sweep", binds)
+        settings = section(content, "Settings you use")
+        self.assertIn("otto:settings#owner-holds", settings)
+        self.assertNotIn("None.", settings)
 
 
 class LinkTests(unittest.TestCase):
