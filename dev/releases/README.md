@@ -58,7 +58,7 @@ The [strategy](../strategy.md#release-sequencing-and-gating-rules) explains why 
 | [Operational control](operational-control.md#timeline) | Work visibility and Controller | Review the three pending records and their owner decisions. Pulse and agenda can use fixtures while the controller proves safe local recovery. |
 | [Extensions](extensions.md#timeline) | [Pack integration](extensions/briefs/pack-integration.md) and [Cost accounting](extensions/briefs/accounting.md) | Decide local accounting scope independently of Templates. Pack work needs the repaired template contract. Combine the two for a Hub rehearsal before considering adoption. |
 | [Workspace independence](workspace-independence.md#timeline) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) | Compare environment evidence during the clean-install proof. Only take up independent templates after SW-10. |
-| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | Rule RS0-2 and confirm PK-3 as the pack loader. P1-0 and P1-7 can start at opening. The rest waits for file custody after T1 and its own RS0 ruling. |
+| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | Rule RS0-2 and confirm PK-3 as the pack loader. P1-7 can start at opening (`P1-0` is waived/superseded — `integrations/issue-channel/` stays in-repo). The rest waits for file custody after T1 and its own RS0 ruling. |
 
 ## Package dependencies
 
