@@ -20,11 +20,14 @@ Sources (durable evidence, consumed read-only):
 Design decisions:
 
 * **Resolve, never substitute.**  A lookup names an authorized board, run and
-  task and selects the *latest complete* reference for it -- highest sequence,
-  every object present, matching digest, no recorded gap.  A refusal is a
-  result, not an error to hide: a stale alias, an ambiguous task, denied access
-  or missing evidence is reported, and another checkpoint is never used in
-  place of the requested one.
+  task and selects the *latest complete* reference for it -- newest custody
+  generation first, then highest sequence within an attempt, with every object
+  present, a matching digest and no recorded gap.  A refusal is a result, not
+  an error to hide: a stale alias, an ambiguous task, denied access or missing
+  evidence is reported, and another checkpoint is never used in place of the
+  requested one.
+  A read error is attributed to the board, run and task it came from, so one
+  scope's unreadable manifest never leaks into another request's refusal.
 * **Access is checked before evidence.**  The caller's authorized boards are
   parsed first, so a denied lookup returns a reason without disclosing whether
   any manifest exists.  A copied URL confers no access.
@@ -189,12 +192,17 @@ class Handoff:
         }
 
 
-def _refusal(request, reason, *, repo=None, issue=None, run=None, task=None):
+def _refusal(request, reason, *, redactor=worker_checkpoint.DEFAULT_REDACTOR,
+             repo=None, issue=None, run=None, task=None):
+    # A refusal is a shared surface: the reason names counts, statuses and
+    # identity, so redact it and the identity it carries.
     return Handoff(
         requested_board=request.board, requested_run=request.run,
         requested_task=request.task, requested_alias=request.alias,
-        found=False, refused=True, reason=reason, repo=repo, issue=issue,
-        run=run, task=task)
+        found=False, refused=True, reason=redactor.redact(reason),
+        repo=redactor.redact(repo) if repo else None, issue=issue,
+        run=redactor.redact(run) if run else None,
+        task=redactor.redact(task) if task else None)
 
 
 def _parse_access(access):
@@ -253,21 +261,69 @@ def _evidence_from_manifest(store, manifest, source):
         complete=checkpoint.complete)
 
 
+def _manifest_scope(manifest):
+    """Best-effort ``(repo, issue, run, task)`` from a possibly-malformed manifest.
+
+    A read error must be attributed to the board, run and task it came from;
+    whatever identity a malformed manifest still carries is read here so a
+    refusal for one scope never quotes another scope's error.
+    """
+    if not isinstance(manifest, dict):
+        return None, None, None, None
+    try:
+        repo, issue = session_index._normalise_issue(manifest.get("issue"))
+    except session_index.SessionIndexError:
+        repo, issue = None, None
+    run, task = manifest.get("run"), manifest.get("task")
+    run = run.strip() if isinstance(run, str) and run.strip() else None
+    task = task.strip() if isinstance(task, str) and task.strip() else None
+    return repo, issue, run, task
+
+
+def _error_record(attempt_id, manifest, path, exc):
+    repo, issue, run, task = _manifest_scope(manifest)
+    return {"attempt_id": attempt_id, "repo": repo, "issue": issue,
+            "run": run, "task": task,
+            "message": f"{attempt_id}/{path.name}: unusable reference: {exc}"}
+
+
 def _load_evidence(root, redactor):
-    """Every committed reference under the store, with read errors."""
+    """Every committed reference under the store, with scoped read errors."""
     store = worker_checkpoint.CheckpointStore(root, redactor=redactor)
     directory = Path(root) / "manifests"
     if not directory.is_dir():
-        return [], [f"no manifest directory under {directory}"]
+        return [], [{"attempt_id": None, "repo": None, "issue": None,
+                     "run": None, "task": None,
+                     "message": f"no manifest directory under {directory}"}]
     evidence, errors = [], []
     for path in sorted(item for item in directory.rglob("*.json") if item.is_file()):
+        attempt_id = path.parent.name
+        manifest = None
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
             evidence.append(_evidence_from_manifest(store, manifest, path.name))
         except (OSError, UnicodeError, ValueError,
                 worker_checkpoint.CheckpointError) as exc:
-            errors.append(f"{path.parent.name}/{path.name}: unusable reference: {exc}")
+            errors.append(_error_record(attempt_id, manifest, path, exc))
     return evidence, errors
+
+
+def _error_in_scope(error, scoped_ids, repo, issue, run, task):
+    """True when a read error belongs to the requested board, run and task.
+
+    A store-level error (no manifest identity) is always reported; an error
+    naming another board, run or task is dropped, so one scope's unreadable
+    manifest never leaks into another request's refusal.
+    """
+    if error["attempt_id"] is None or error["attempt_id"] in scoped_ids:
+        return True
+    if error["repo"] is None or (error["repo"], error["issue"]) != (repo, issue):
+        return False
+    if run is not None and error["run"] is not None and error["run"] != run:
+        return False
+    if task is not None and error["task"] is not None and error["task"] != task:
+        return False
+    return True
 
 
 def _select_task(evidence, selector):
@@ -285,20 +341,31 @@ def _select_task(evidence, selector):
 
 
 def _latest_complete(evidence):
-    return max(evidence, key=lambda item: (item.sequence, item.attempt_id))
+    """The latest complete reference, ordered across attempts by generation.
+
+    ``sequence`` is attempt-local, so a superseded attempt with a higher local
+    sequence must not outrank its successor; ``generation`` orders attempts and
+    ``sequence`` orders versions within one.
+    """
+    return max(evidence, key=lambda item: (
+        item.generation if item.generation is not None else -1,
+        item.sequence, item.attempt_id))
 
 
 def _handoff_from(request, item, redactor):
+    attempt_id = redactor.redact(item.attempt_id)
     return Handoff(
         requested_board=request.board, requested_run=request.run,
         requested_task=request.task, requested_alias=request.alias,
-        found=True, refused=False, repo=item.repo, issue=item.issue,
-        attempt_id=item.attempt_id, run=item.run, task=item.task,
+        found=True, refused=False,
+        repo=redactor.redact(item.repo) if item.repo else None, issue=item.issue,
+        attempt_id=attempt_id, run=redactor.redact(item.run),
+        task=redactor.redact(item.task),
         generation=item.generation, host=item.host, sequence=item.sequence,
         revision=item.revision, digest=item.digest, uploaded_at=item.uploaded_at,
         proof=tuple(redactor.redact(value) for value in item.proof),
         unfinished_step=redactor.redact(item.next_step),
-        alias=checkpoint_alias(item.attempt_id, item.sequence),
+        alias=checkpoint_alias(attempt_id, item.sequence),
         ranges=item.ranges,
         gaps=tuple(redactor.redact(value) for value in item.gaps))
 
@@ -317,7 +384,7 @@ def resolve_handoff(root, request, *, access, redactor=worker_checkpoint.DEFAULT
     pinned_alias = parse_alias(request.alias) if request.alias is not None else None
     if not _allowed(boards, repos, repo, issue):
         return _refusal(request, f"{DENIED_ACCESS}: {repo}#{issue} is not authorized",
-                        repo=repo, issue=issue)
+                        redactor=redactor, repo=repo, issue=issue)
 
     evidence, errors = _load_evidence(root, redactor)
     scoped = [item for item in evidence if item.matches(repo, issue)]
@@ -326,21 +393,26 @@ def resolve_handoff(root, request, *, access, redactor=worker_checkpoint.DEFAULT
     if request.task is not None:
         selected, error = _select_task(scoped, request.task)
         if error:
-            return _refusal(request, error, repo=repo, issue=issue,
-                            run=request.run, task=request.task)
+            return _refusal(request, error, redactor=redactor, repo=repo,
+                            issue=issue, run=request.run, task=request.task)
         scoped = [item for item in scoped if item.task in selected]
     runs = sorted({item.run for item in scoped})
     if request.run is None and len(runs) > 1:
         return _refusal(request, f"ambiguous run: {', '.join(runs)}{_SUFFIX}",
-                        repo=repo, issue=issue)
+                        redactor=redactor, repo=repo, issue=issue)
     tasks = sorted({item.task for item in scoped})
     if request.task is None and len(tasks) > 1:
         return _refusal(request, f"{AMBIGUOUS_TASK}: {', '.join(tasks)}{_SUFFIX}",
-                        repo=repo, issue=issue)
+                        redactor=redactor, repo=repo, issue=issue)
 
-    if errors:
-        return _refusal(request, f"{MISSING_EVIDENCE}: " + "; ".join(errors),
-                        repo=repo, issue=issue, run=request.run, task=request.task)
+    scoped_ids = {item.attempt_id for item in scoped}
+    scoped_errors = [error["message"] for error in errors
+                     if _error_in_scope(error, scoped_ids, repo, issue,
+                                        request.run, request.task)]
+    if scoped_errors:
+        return _refusal(request, f"{MISSING_EVIDENCE}: " + "; ".join(scoped_errors),
+                        redactor=redactor, repo=repo, issue=issue,
+                        run=request.run, task=request.task)
 
     if pinned_alias is not None:
         attempt_id, sequence = pinned_alias
@@ -348,12 +420,14 @@ def resolve_handoff(root, request, *, access, redactor=worker_checkpoint.DEFAULT
                   if item.attempt_id == attempt_id and item.sequence == sequence]
         if not pinned:
             return _refusal(request, f"{STALE_ALIAS} {request.alias}: no committed "
-                            f"reference for it{_SUFFIX}", repo=repo, issue=issue,
+                            f"reference for it{_SUFFIX}", redactor=redactor,
+                            repo=repo, issue=issue,
                             run=request.run, task=request.task)
         if not pinned[0].complete:
             return _refusal(request, f"{STALE_ALIAS} {request.alias}: status="
                             f"{pinned[0].status}, gaps={len(pinned[0].gaps)}{_SUFFIX}",
-                            repo=repo, issue=issue, run=request.run, task=request.task)
+                            redactor=redactor, repo=repo, issue=issue,
+                            run=request.run, task=request.task)
         return _handoff_from(request, pinned[0], redactor)
 
     complete = [item for item in scoped if item.complete]
@@ -366,8 +440,8 @@ def resolve_handoff(root, request, *, access, redactor=worker_checkpoint.DEFAULT
             reason = f"{MISSING_EVIDENCE}: no reference for the requested task"
         else:
             reason = f"{MISSING_EVIDENCE}: no reference was readable"
-        return _refusal(request, reason + _SUFFIX, repo=repo, issue=issue,
-                        run=request.run, task=request.task)
+        return _refusal(request, reason + _SUFFIX, redactor=redactor, repo=repo,
+                        issue=issue, run=request.run, task=request.task)
     return _handoff_from(request, _latest_complete(complete), redactor)
 
 

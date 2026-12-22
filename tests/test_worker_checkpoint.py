@@ -350,6 +350,22 @@ class RestoreTests(StoreCase):
         self.assertTrue(store.restore("att-2").found)
 
 
+class ConfinementTests(StoreCase):
+    def test_an_attempt_id_must_be_one_safe_path_component(self):
+        for bad in ("../escape", "/etc/passwd", "a/b", "..", "x\x00y", ""):
+            with self.assertRaises(worker_checkpoint.CheckpointError):
+                worker_checkpoint.Assignment(attempt_id=bad, run="run-1",
+                                             task="proj/T-1")
+
+    def test_store_methods_refuse_an_escaping_attempt_id(self):
+        store = self.store()
+        for bad in ("../escape", "/etc/passwd", "a/b"):
+            for method in (store.references, store.restore, store.export,
+                           store.issue_link):
+                with self.assertRaises(worker_checkpoint.CheckpointError):
+                    method(bad)
+
+
 class PrivacyTests(StoreCase):
     def json(self, value):
         return json.dumps(value, sort_keys=True)
@@ -406,6 +422,40 @@ class PrivacyTests(StoreCase):
             link["url"],
             "https://github.com/owner/repo/issues/426#otto-checkpoint-att-1-1")
         self.assertIsNone(store.issue_link("att-other"))
+
+    def test_identity_in_metrics_is_redacted(self):
+        store = self.store()
+        target = assignment(run=f"run-{LITERAL_SECRET}",
+                            task=f"proj/{TOKEN_SECRET}")
+        self.upload_three(store, target)
+        self.commit(store, target)
+        for record in store.metric_records():
+            blob = json.dumps(record)
+            self.assertNotIn(LITERAL_SECRET, blob)
+            self.assertNotIn(TOKEN_SECRET, blob)
+
+    def test_receipts_are_redacted_on_the_export(self):
+        store = self.store()
+        self.commit(store, receipts=[f"inv {LITERAL_SECRET}", f"inv {TOKEN_SECRET}"])
+        export = store.export("att-1")
+        for surface in (json.dumps(export),
+                        (store.exports / "att-1.json").read_text(encoding="utf-8")):
+            self.assertNotIn(LITERAL_SECRET, surface)
+            self.assertNotIn(TOKEN_SECRET, surface)
+        self.assertEqual(export["receipts"],
+                         [f"inv {worker_checkpoint.REDACTED}",
+                          f"inv {worker_checkpoint.REDACTED}"])
+
+    def test_read_errors_are_redacted_on_the_export(self):
+        store = self.store()
+        self.commit(store)
+        bad = store.manifests / "att-1" / f"1-{LITERAL_SECRET}.json"
+        bad.write_text("{not json", encoding="utf-8")
+        export = store.export("att-1")
+        self.assertFalse(export["found"])
+        self.assertTrue(export["errors"])
+        self.assertNotIn(LITERAL_SECRET, json.dumps(export))
+        self.assertIn(worker_checkpoint.REDACTED, json.dumps(export))
 
     def assert_absent(self, store):
         surfaces = [
