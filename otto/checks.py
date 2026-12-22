@@ -2098,6 +2098,83 @@ def prose_floor(context):
     return findings
 
 
+def _workstream_refs(name):
+    stem = name[:-3]
+    return {f"agent/shared/workstreams/{name}", f"otto:workstreams/{stem}"}
+
+
+def _case_covers(text):
+    match = re.search(r"covers:\n((?:[ \t]+-[^\n]*\n?)+)", text)
+    if not match:
+        return []
+    return [line.strip().lstrip("-").strip() for line in match.group(1).splitlines()]
+
+
+def workstream_coverage(root):
+    """Tested and untested workstreams, by the rule Surface B(b) measured.
+
+    A workstream is covered when a committed case names it under ``covers`` (as
+    ``agent/shared/workstreams/<file>`` or ``otto:workstreams/<stem>``) or shares
+    its id. Read-only; a checkout with no cases directory has nothing measured.
+    """
+    ws_dir = root / "guidance" / "workstreams"
+    cases_dir = root / "dev" / "agent-tests" / "cases"
+    workstreams = sorted(path.name for path in ws_dir.glob("*.md"))
+    cases = {path.name: _case_covers(path.read_text(encoding="utf-8"))
+             for path in cases_dir.glob("*.md")}
+    tested, untested = {}, []
+    for name in workstreams:
+        refs = _workstream_refs(name)
+        stem = name[:-3]
+        hits = []
+        for case, covers in cases.items():
+            named = any(cover.split("#", 1)[0] in refs
+                        or cover.split("#", 1)[0].rstrip("/").endswith(f"workstreams/{name}")
+                        or cover.split("#", 1)[0] == f"otto:workstreams/{stem}"
+                        for cover in covers)
+            if named or case[:-3] == stem:
+                hits.append(case)
+        if hits:
+            tested[name] = hits
+        else:
+            untested.append(name)
+    return tested, untested
+
+
+# The agent-test coverage ratchet (P1-7). Surface B(b) measured 11 of 28
+# workstreams covered by the committed cases; the manifest pins that floor and
+# the workstreams allowed to stay uncovered, so a workstream that loses its case
+# or a newly added workstream with no case both fail closed. It is committed
+# beside the cases it describes, so the floor travels with them.
+COVERAGE_MANIFEST = "dev/agent-tests/coverage-floor.json"
+
+
+def coverage_floor_findings(root):
+    """Coverage regressions in one checkout, against its committed floor."""
+    root = Path(root)
+    manifest = root / COVERAGE_MANIFEST
+    if not manifest.is_file() or not (root / "guidance" / "workstreams").is_dir():
+        return []
+    try:
+        floor = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"{COVERAGE_MANIFEST}: {exc}"]
+    floor_tested = set(floor.get("tested_workstreams", ()))
+    allowed = set(floor.get("allowed_untested", ()))
+    tested, untested = workstream_coverage(root)
+    findings = [f"{COVERAGE_MANIFEST}: workstream {name} lost its covering case"
+                for name in sorted(floor_tested - set(tested))]
+    findings += [f"{COVERAGE_MANIFEST}: workstream {name} has no covering case"
+                 for name in sorted(set(untested) - allowed - floor_tested)]
+    return findings
+
+
+def coverage_floor(context):
+    """Fail closed when coverage regresses below the committed floor."""
+    from .templates import PACKAGE_ROOT
+    return coverage_floor_findings(PACKAGE_ROOT)
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2330,8 +2407,6 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                   excluded=excluded, markdown_only=True, policy=anchors_policy)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
-        Check("executable-prose", "always",
-              "Check prose commands resolve against the live parser", prose_floor),
     ]
     if declared_tables or provider is not None:
         generic.append(Check("declared-tables", "always",
@@ -2347,6 +2422,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               model_routing),
         Check("allocation-valid", "always", "Check the workspace allocation sidecar",
               allocation_valid),
+        Check("executable-prose", "always",
+              "Check prose commands resolve against the live parser", prose_floor),
+        Check("agent-test-coverage-floor", "always",
+              "Check agent-test coverage has not regressed below its floor",
+              coverage_floor),
     ]
     if grandfather_boundary is not None:
         generic = _grandfather_registry(generic, grandfather_boundary)

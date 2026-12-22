@@ -7,6 +7,8 @@ flag rather than passing anything it cannot resolve.
 """
 import unittest
 from pathlib import Path
+import json
+import tempfile
 
 from otto import checks
 from otto.templates import PACKAGE_ROOT
@@ -74,6 +76,62 @@ class ShippedProseTests(unittest.TestCase):
                                               contract.as_posix(),
                                               verbs=checks._subcommands(parser),
                                               global_options=checks._options(parser)), [])
+
+
+class CoverageFloorTests(unittest.TestCase):
+    """The P1-7 coverage ratchet refuses a regression and a new gap."""
+
+    def tree(self, workstreams, cases, manifest):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / "guidance" / "workstreams").mkdir(parents=True)
+        (root / "dev" / "agent-tests" / "cases").mkdir(parents=True)
+        for name in workstreams:
+            (root / "guidance" / "workstreams" / name).write_text("# x\n", encoding="utf-8")
+        for name, covers in cases.items():
+            body = "---\ncovers:\n" + "".join(f"  - {c}\n" for c in covers) + "---\n# c\n"
+            (root / "dev" / "agent-tests" / "cases" / name).write_text(body, encoding="utf-8")
+        if manifest is not None:
+            (root / "dev" / "agent-tests" / "coverage-floor.json").write_text(
+                json.dumps(manifest), encoding="utf-8")
+        return root
+
+    def test_a_covered_workstream_that_loses_its_case_is_refused(self):
+        root = self.tree(
+            ["a.md", "b.md"], {"c.md": ["agent/shared/workstreams/a.md"]},
+            {"tested_workstreams": ["a.md", "b.md"], "allowed_untested": []})
+        findings = checks.coverage_floor_findings(root)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("b.md", findings[0])
+        self.assertIn("lost its covering case", findings[0])
+
+    def test_a_new_workstream_with_no_case_is_refused(self):
+        root = self.tree(
+            ["a.md", "b.md", "new.md"],
+            {"c.md": ["otto:workstreams/a"]},
+            {"tested_workstreams": ["a.md"], "allowed_untested": ["b.md"]})
+        findings = checks.coverage_floor_findings(root)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("new.md", findings[0])
+        self.assertIn("has no covering case", findings[0])
+
+    def test_a_tree_at_its_floor_is_green(self):
+        root = self.tree(
+            ["a.md", "b.md"], {"c.md": ["otto:workstreams/a"]},
+            {"tested_workstreams": ["a.md"], "allowed_untested": ["b.md"]})
+        self.assertEqual(checks.coverage_floor_findings(root), [])
+
+    def test_a_missing_manifest_is_not_a_finding(self):
+        root = self.tree(["a.md"], {"c.md": ["otto:workstreams/a"]}, None)
+        self.assertEqual(checks.coverage_floor_findings(root), [])
+
+    def test_the_shipped_floor_passes(self):
+        self.assertEqual(checks.coverage_floor_findings(PACKAGE_ROOT), [])
+
+    def test_the_registry_runs_the_coverage_floor(self):
+        self.assertIn("agent-test-coverage-floor",
+                      {entry.id for entry in _dev_registry()})
 
 
 def _dev_registry():
