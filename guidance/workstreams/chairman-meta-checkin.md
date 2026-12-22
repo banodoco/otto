@@ -48,8 +48,16 @@ The Chairman keeps the same [two depths](../settings.md#check-in-cadence) as eve
 
 - **Systemic failures** — one machinery fault recurring across two or more Leads or lanes, not a single-lane bug.
 - **False claims** — sample one claim on an independent model family and check it against raw Git/GitHub evidence.
-- **Fresh eyes** — the [fresh-eyes pattern](check-in.md#fast-pulse-and-deep-dive): each dive is its own scheduled top-level route `T` session, given only its brief, directing its own cheap read-only route `N` (`default_route`) scouts and judging for itself.
+- **Fresh eyes** — the [fresh-eyes pattern](check-in.md#fast-pulse-and-deep-dive): each dive is its own scheduled top-level route `T` session, given only its brief, directing its own cheap read-only route `N` (`default_route`) scouts and judging for itself. The scouts partition by population — `Leads → Orchestrators`, `Orchestrators → Projects`, dispatcher and wait forensics, and one **contract-blind** scout that traces stalled or slow items backward from the raw events — and the route `T` session then verifies two claims itself and runs up to two targeted follow-up scouts.
 - **Rules to promote or delete** — each rule either becomes a check in code or leaves the page.
+
+The dive is also a **behavioral conformance and responsibility-chain meta-audit**, scoring behaviour and not only state, under one set of rules:
+
+- **Score against the rules in force.** Judge a role only against the rules live at the moment of the action it took; a rule written afterwards is never applied retrospectively.
+- **One bucket per finding.** Every finding is exactly one of **`Adherence`** (the behaviour diverged from a contract that was clear), **`Design gap`** (following the written contract still produced theatre, starvation or a bottleneck), or **`Conflict / Unknown`** (contradictory briefs or rules, or a source that cannot be read).
+- **Stop at the first edge that could act.** Blame the first edge that had both the information and the authority to act and did not — `Release/Initiative Lead → Orchestrator`, `Orchestrator → Project/Worker`, `Chairman → Shared Machinery` — then route a product or lane finding to that Lead alone, never to a project card.
+- **Close the loop or repair the mechanism.** Record the root cause and one observable outcome for the next pass; a second consecutive miss on the same item triggers a wake or a machinery repair, never another passive comment.
+- **Split the write authority.** This pass unblocks, routes and repairs broken machinery, capped at **three actions, including carry-overs**, and never edits a role or workstream rule. A `Design gap` candidate, or a rule the dive would promote to a check or delete, is forwarded with its evidence to the [24h Behaviour Improver](../settings.md#check-in-cadence), the sole owner of rule changes.
 
 ## Intake
 
