@@ -240,6 +240,31 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(backend.submitted, [])
 
 
+    def test_a_post_with_no_witness_is_stamped_with_the_threads_interrupt(self):
+        # The shared wake path reads the post's own ``@line``/``@interrupt``
+        # witness (CL-2). A Quick-chat post is written straight to its issue and
+        # carries none, so the poll owns the decision and admits the launch.
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            backend = FakeBackend()
+            thread = wake_for(temporary, bound, backend=backend)
+            outcome = thread.deliver_one(comment())
+            self.assertEqual(outcome.status, "woken")
+            self.assertEqual(len(backend.submitted), 1)
+
+    def test_a_post_with_its_own_queue_witness_is_never_woken(self):
+        # A post that carries a witness of its own is left exactly as written:
+        # an explicit ``queue`` never becomes an interrupt.
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            backend = FakeBackend()
+            thread = wake_for(temporary, bound, backend=backend)
+            outcome = thread.deliver_one(comment(
+                body="@line: release\n@interrupt: queue\nqueued please"))
+            self.assertEqual(outcome.status, "queued")
+            self.assertEqual(backend.submitted, [])
+
+
 # --------------------------------------------------------------------------- #
 # closed board and late answer
 # --------------------------------------------------------------------------- #

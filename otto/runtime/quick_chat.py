@@ -32,10 +32,10 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping
 
-from .. import boards
+from .. import boards, comms
 from ..wake import JOB_ABSENT, JOB_UNKNOWN, WakeRoute
 from .github_authority import lease_key
 
@@ -276,6 +276,46 @@ class QuickChatOutcome:
         return {"status": self.status, "reason": self.reason, "receipt": self.receipt}
 
 
+class _WitnessedPost:
+    """One Quick-chat post carrying this thread's own interrupt witness.
+
+    Only ``body``/``message`` differ from the wrapped comment; every other
+    attribute (``comment_id``, ``logical_id``, ``digest``, ``author`` ...) is the
+    original, so the shared adapter still keys off the post's real identity.
+    """
+
+    def __init__(self, comment: Any, body: str) -> None:
+        self._comment = comment
+        self.body = body
+        message = getattr(comment, "message", None)
+        self.message = replace(message, body=body) if message is not None else None
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        return getattr(self._comment, name)
+
+
+def _interrupting(comment: Any, *, line: str) -> Any:
+    """The post as this thread's own interrupt, or the post unchanged.
+
+    A Quick-chat post is written straight to its issue, so it carries no
+    ``@line``/``@interrupt`` witness -- that witness is written only by
+    ``otto.comms.plan_send`` -- and the shared ``LaunchOnWake.deliver_one`` reads
+    it to decide whether a delivered post may wake. The poll owns that decision
+    for its own thread: an open thread admits a launch, so a post with no witness
+    of its own is stamped with the thread's interrupt before the adapter sees it.
+    A post that already carries its own witness is left exactly as written.
+    """
+    message = getattr(comment, "message", None)
+    body = getattr(message, "body", None)
+    if body is None:
+        body = getattr(comment, "body", "") or ""
+    if comms.strip_sender_markers(body) != body:
+        return comment
+    return _WitnessedPost(comment, f"{comms.render_witness(line, comms.INTERRUPT)}\n{body}")
+
+
 class QuickChatWake:
     """The thread half of the wake path: self-filter, fence, launch and publish.
 
@@ -306,14 +346,20 @@ class QuickChatWake:
         return None
 
     def deliver_one(self, comment: Any) -> boards.DeliveryOutcome:
-        """Admit one message: self-filter, then the fence, then the launch adapter."""
+        """Admit one message: self-filter, then the fence, then the launch adapter.
+
+        An open thread admits a launch, so the post is stamped with the thread's
+        own interrupt witness before the shared adapter reads it; a post that
+        already carries a witness keeps it (see :func:`_interrupting`).
+        """
         echo = self._self_filter(comment)
         if echo is not None:
             return boards.DeliveryOutcome("refused", reason=echo)
         refusal = self.fence.may_launch(self.thread)
         if refusal is not None:
             return boards.DeliveryOutcome("refused", reason=refusal)
-        return self.adapter.deliver_one(comment)
+        witness = _interrupting(comment, line=self.binding.route.role)
+        return self.adapter.deliver_one(witness)
 
     def reconcile(self, entry: Any) -> boards.DeliveryOutcome:
         """Settle an ambiguous entry, refusing for a thread that has since closed."""
