@@ -815,7 +815,211 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("pipeline")
                 command.add_argument("record")
 
+    _chat_parser(commands)
+
     return parser
+
+
+def _chat_parser(commands) -> None:
+    """Register ``otto chat``: the terminal's thin access to one Otto thread.
+
+    Five verbs over the one thread contract -- never a second messaging
+    subsystem. ``start`` and ``attach`` take the worker and coordinator seats;
+    ``next`` is the cursor-based blocking read a terminal LLM polls one event at
+    a time; ``take-over`` atomically fences the coordinator seat; ``directory``
+    exports the generated Contact Directory the Hub app renders.
+    """
+    import os
+
+    chat = commands.add_parser(
+        "chat", help="terminal access to one Otto thread (thread, coordinator seat, directory)")
+    subcommands = chat.add_subparsers(dest="chat_command", required=True)
+
+    def _thread_args(parser, *, routes_default=True):
+        parser.add_argument("--repo-id", type=int, required=True,
+                            help="the repository's immutable numeric id")
+        parser.add_argument("--issue", type=int, required=True, help="the thread's issue number")
+        if routes_default:
+            parser.add_argument("--routes", type=Path,
+                                default=os.environ.get("OTTO_CHAT_ROUTES"),
+                                help="a route projection JSON file (env OTTO_CHAT_ROUTES)")
+
+    def _coordination_arg(parser):
+        parser.add_argument("--coordination", type=Path,
+                            default=os.environ.get("OTTO_CHAT_COORDINATION"),
+                            help="the coordination document (env OTTO_CHAT_COORDINATION)")
+
+    start = subcommands.add_parser("start", help="resolve the thread and take its worker seat")
+    _thread_args(start)
+    _coordination_arg(start)
+    start.add_argument("--holder", required=True, help="the worker taking the seat")
+    start.add_argument("--operation-id", help="the operation id (default: the holder)")
+    start.add_argument("--json", action="store_true")
+
+    attach = subcommands.add_parser("attach", help="take this terminal's coordinator seat")
+    _thread_args(attach)
+    _coordination_arg(attach)
+    attach.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    attach.add_argument("--operation-id", help="the operation id (default: the holder)")
+    attach.add_argument("--expected-generation", type=int,
+                        help="the seat generation you read (default: the current one)")
+    attach.add_argument("--json", action="store_true")
+
+    nxt = subcommands.add_parser(
+        "next", help="read the next event after a cursor, optionally blocking")
+    _thread_args(nxt)
+    nxt.add_argument("--comments", type=Path,
+                     default=os.environ.get("OTTO_CHAT_COMMENTS"),
+                     help="a comments JSON file, oldest first (env OTTO_CHAT_COMMENTS)")
+    nxt.add_argument("--owner-id", type=int,
+                     default=int(os.environ["OTTO_OWNER_ID"]) if os.environ.get("OTTO_OWNER_ID")
+                     else None,
+                     help="the verified owner's numeric id (env OTTO_OWNER_ID)")
+    nxt.add_argument("--cursor", type=int, default=0, help="the last comment id already handled")
+    nxt.add_argument("--wait", action="store_true", help="block until an actionable event arrives")
+    nxt.add_argument("--timeout", type=float, default=0.0, help="how long --wait blocks, seconds")
+    nxt.add_argument("--json", action="store_true")
+
+    take = subcommands.add_parser("take-over", help="atomically fence the coordinator seat")
+    _thread_args(take)
+    _coordination_arg(take)
+    take.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    take.add_argument("--operation-id", help="the operation id (default: the holder)")
+    take.add_argument("--expected-generation", type=int, required=True,
+                      help="the seat generation you read; the takeover fences it")
+    take.add_argument("--json", action="store_true")
+
+    directory = subcommands.add_parser(
+        "directory", help="export the generated Contact Directory JSON contract")
+    directory.add_argument("--assignments", type=Path,
+                           help="accepted assignments JSON: [{role, holder, kind, parent, ...}]")
+    directory.add_argument("--liveness", type=Path,
+                           help="the relay's redacted liveness snapshot JSON")
+    directory.add_argument("--out", type=Path, help="write the directory JSON here")
+    directory.add_argument("--json", action="store_true")
+
+
+def _read_json_file(path, *, what):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"the {what} at {path} could not be read: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the {what} at {path} is not JSON: {exc}") from exc
+
+
+def _chat_binding(args):
+    """Resolve ``--routes``/``--repo-id``/``--issue`` into one thread binding."""
+    from .runtime.quick_chat import resolve_binding
+
+    if args.routes is None:
+        raise ValueError("otto chat needs --routes (or OTTO_CHAT_ROUTES)")
+    projection = _read_json_file(args.routes, what="route projection")
+    return resolve_binding(projection, repo_id=args.repo_id, issue=args.issue)
+
+
+def _chat_authority(args):
+    """The coordination authority the terminal writes through."""
+    from .runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
+
+    if args.coordination is None:
+        raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION)")
+    return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
+
+
+def _chat_command(args) -> int:
+    """Dispatch one ``otto chat`` verb over the one thread contract."""
+    from .runtime import directory as directory_mod
+
+    try:
+        if args.chat_command == "directory":
+            workspace = load_workspace(args.root, validate_registrations=False)
+            bindings = list(workspace.config.comms.bindings.values())
+            assignments = (_read_json_file(args.assignments, what="assignments")
+                           if args.assignments else [])
+            liveness = (directory_mod.parse_liveness_snapshot(
+                _read_json_file(args.liveness, what="liveness snapshot"))
+                if args.liveness else None)
+            document = directory_mod.build_directory(
+                bindings=bindings, assignments=assignments, liveness=liveness)
+            directory_mod.parse_directory(document)
+            payload = directory_mod.directory_json(document)
+            if args.out is not None:
+                args.out.write_text(payload, encoding="utf-8")
+            if args.json:
+                sys.stdout.write(payload)
+            else:
+                sys.stdout.write(directory_mod.render_directory(document))
+            return 0
+
+        if args.chat_command == "next":
+            from .runtime.quick_chat import read_next
+
+            if args.owner_id is None:
+                raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
+            binding = _chat_binding(args)
+            comments = (_read_json_file(args.comments, what="comments")
+                        if args.comments else [])
+
+            class _FileReader:
+                def comments_after(self, *, repository, issue, after_id):
+                    return [row for row in comments
+                            if int(row.get("comment_id") or 0) > after_id]
+
+            event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
+                              cursor=args.cursor, wait=args.wait, timeout=args.timeout)
+            if event is None:
+                if args.json:
+                    print(json.dumps({"event": None}))
+                return 1
+            print(json.dumps({"event": event.to_dict()}, sort_keys=True)
+                  if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
+            return 0
+
+        from .runtime.github_authority import COORDINATOR
+        from .runtime.quick_chat import (claim_coordinator, render_coordinator_prompt,
+                                         render_worker_prompt, take_over)
+
+        binding = _chat_binding(args)
+        authority = _chat_authority(args)
+        operation_id = args.operation_id or args.holder
+        if args.chat_command == "start":
+            generation = authority.generation(binding.thread.name)
+            lease = authority.claim(binding.thread.name, args.holder, operation_id,
+                                    expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "worker",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_worker_prompt(thread=binding.thread, run=binding.route.run,
+                                                      board=binding.route.board)}
+        elif args.chat_command == "attach":
+            generation = (args.expected_generation if args.expected_generation is not None
+                          else authority.generation(binding.thread.name, scope=COORDINATOR))
+            lease = claim_coordinator(binding, authority, holder=args.holder,
+                                      operation_id=operation_id,
+                                      expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        else:  # take-over
+            lease = take_over(binding, authority, holder=args.holder, operation_id=operation_id,
+                              expected_generation=args.expected_generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "predecessor": lease.predecessor,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            print(f"{payload['seat']} seat {payload['thread']}: {payload['holder']} "
+                  f"generation {payload['generation']}")
+            print(payload["prompt"])
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"otto chat: {exc}", file=sys.stderr)
+        return 1
 
 
 def _routing_args(parser, *, routing: bool = True, target: bool = False,
@@ -3659,6 +3863,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)
+        if args.command == "chat":
+            return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

@@ -7,125 +7,56 @@
 
 **Project:** Workspace management
 
-**Goal:** One person manages about ten Otto workspaces as one organisation, and other people can do the same with theirs. Each workspace does its work its own way, through its own template, but all of them share one small skeleton: what the tracked things are, what state they are in, who holds them, what dates are set, and what happened when. A management workspace reads that skeleton from every workspace, so the owner sees, for any day:
-- what was done;
-- what is due or scheduled;
-- what is active or blocked;
-- what waits on them.
+**Goal:** See what needs attention across workspaces on a given day and follow each item back to the record that owns it.
 
-The owner sees this across all workspaces, without thinking about the mechanism underneath.
+**Status:** active
 
-**Status:** queued
+**Owner:** POM. No standing manager assigned.
 
-**Owner:** POM; manager not yet assigned
+**Estimate:** TBD
 
-**Estimate:** not given. Size it at WM-1.
-
-**Waiting on:** deferred, in no release (owner, 8 December 2026, [release order](../../releases/README.md#release-order)). It returns when there are more than about three workspaces.
+**Waiting on:** The [22 December reset](inputs.md#planning-evidence) starts with time on existing records. The wider programme has no assigned release or lane.
 
 ## Outcome and scope
 
-1. **The shared skeleton.** Declared in each workspace through [declared workspace shapes](../declared-workspace-shapes/plan.md), whatever its template:
-   - **Items:** every tracked thing has an address, whether it is a record (project, piece, release, campaign) or a row (task, post, milestone).
-   - **State categories:** each kind keeps its own state words but maps each to one of five shared categories: waiting, active, blocked, done, cancelled. For example, Marketing's `approved` maps to waiting and `posted` to done; astrid-dev's release `Draft` maps to active and `Final` to done.
-   - **Date roles:** each date field declares its role: due, starts, ends or happens. For example, a post's planned date happens, a release freeze happens, a milestone is due, and a campaign's dates are a range.
-   - **Holders:** who holds an item, written one way.
+Start with a project. Its first cut is a target, a screening is a deadline and a review is a chance to change course. If the screening date is unknown, the review can still have a date. The project keeps its tasks and evidence. The calendar reads the milestones that matter.
 
-   Local detail stays local; only this skeleton is shared.
-2. **Activity from history.** What happened, and when, is read from each workspace's Git history of its records:
-   - an item created;
-   - a state category changed;
-   - a task ticked;
-   - a post marked posted;
-   - a merge recorded.
+A campaign, release or other record can own milestones on the same terms. Declare the table for its kind. A workspace can keep its own words for state, dates and responsibility. Leave estimates, priority order and dependencies as they are. None supplies a missing date.
 
-   Nobody types completion dates, and the record of what was done on a day is as reliable as the history.
-3. **A snapshot per workspace.**
-   - Each workspace's own pinned Otto writes a generated, versioned snapshot of its skeleton and recent activity.
-   - The management workspace reads only snapshots, never another workspace's files. So workspaces on different Otto versions can be managed together.
-   - A snapshot is an ordinary generated view, so no new hook is needed.
-4. **The management workspace.** An Otto workspace whose records are the owner's workspaces: repository, pinned Otto, template, owner and purpose. It generates:
-   - **a day page and a calendar across workspaces:** done, due, scheduled, active and blocked items for any day, linked back to each item;
-   - **what waits on the owner:** decisions, approvals and blocked items, from every workspace;
-   - **health:** quiet sessions and unanswered asks, from agent hosts and boards.
+### What the first version should answer
 
-   It is made from a management template in the [organisation templates](../organisation-templates/plan.md) catalogue, so anyone can stand one up.
-5. **Cross-workspace references.**
-   - A record or row can refer to an item in another workspace as `<workspace>:<kind>:<id>`, or to a row address there.
-   - References are checked against that workspace's latest snapshot.
-   - **Witnesses:**
-     - Otto dev's adoption projects refer to astrid-dev plans;
-     - Marketing's campaigns refer to astrid-dev releases.
-6. **Upgrading together.** From the management workspace, one command and an agent workstream move each listed workspace to a new Otto or template version. Each move is its own pull request, with `otto upgrade`'s preview, the checks and a receipt. One failure does not block the rest.
-7. **Documentation for newcomers.** Otto is already public.
-   - **What remains:** documentation for someone with no context (install, choose a template, bind it, run, upgrade, add to a management workspace), and a versioned declaration and snapshot schema with migration notes.
+- **When?** Distinguish a target, deadline, review and time window. Show undated work separately. An unknown date can never be overdue.
+- **What changed?** Show the recorded state and evidence alongside the readiness derived from prerequisites. An active item can still be waiting on something. Keep completed and cancelled outcomes distinct.
+- **Who can act?** Identify the owner, next action and next check when provided. Surface an overdue check or stale progress with the date and rule that triggered it. Without a recorded progress date, the age of progress is unknown.
+- **Where did this come from?** Follow the entry back to its workspace, owning record and milestone row at the source revision. A project and a campaign can use the same local key.
 
-**Adoption:**
-- Otto dev, astrid-dev and Astrid Marketing declare the skeleton and publish snapshots.
-- The owner's management workspace lists them, and later workspaces join at stand-up.
-
-**The proof:**
-- the owner's day page shows a real day across three workspaces, every entry traceable to its record and commit;
-- an agent with only the public documentation stands up a workspace, adds it to a management workspace and sees it on the day page.
-
-**Out of scope:**
-- how any workspace does its work (its template);
-- hosting or permissions for other people's workspaces;
-- a query language;
-- any change to the running release.
-
-**Rule for growth:** the skeleton grows only when two workspaces need the same new field. Everything else stays local.
+A reader supplies an explicit as-of value. Reading the same sources at the same instant should give the same answer. The view never edits a source, sends a reminder, starts a worker or grants permission. Recurring schedules are outside this first version.
 
 ## Existing work and decision
 
-- **Origin:** owner context, 5 December 2026. Workspaces will do their detail differently. A basic shared structure — consistent tasks, dates and states — should let the owner see everything happening on a day and manage about ten workspaces coherently. The list of workspaces should live in its own management workspace. Otto is already public.
-- **Builds on:**
-  - declared workspace shapes' declarations, states and dates;
-  - organisation templates' inheritance and upgrade;
-  - agent hosts and boards' health;
-  - the generated views machinery;
-  - Git history.
-- **Related issues:**
-  - [#111](https://github.com/banodoco/otto/issues/111) (operational state that reflects reality);
-  - [#44](https://github.com/banodoco/otto/issues/44) and [#32](https://github.com/banodoco/otto/issues/32) (newcomer friction);
-  - [#38](https://github.com/banodoco/otto/issues/38) (adopting an existing repository).
+[Declared workspace shapes](../declared-workspace-shapes/tasks.md) delivered date roles and lifecycle categories, calendar projections (DS-5), milestone readiness (DS-7) and a first workspace adoption (DS-9). Build on [the milestone reader](../../../otto/milestones.py) and [its authoring guidance](../../../guidance/workstreams/milestones.md). The earlier [milestones project](../milestones-calendar/plan.md) was superseded.
+
+The original plan bundled the day view with cross-workspace health, coordinated upgrades and onboarding. A single workspace should be able to answer the questions above before any of those is ready. [Inputs](inputs.md) preserve the earlier decisions and the handoff from the old board.
 
 ## Sequence and readiness
 
-1. **WM-1** sets the skeleton and snapshot contract with the owners of declared workspace shapes.
-2. **RS1** reviews it.
-3. **WM-2 to WM-7** build.
-4. **R** reviews, then a release.
-5. **WM-8** runs the proof.
-
-WM-1 can start now, read-only. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+1. Produce a read-only time snapshot from the same declared milestones on a project and a second kind of record. Check the source links, dates and exceptions against examples with a fixed clock.
+2. Review the contract. Exercise it through a first consumer and Hub in separate changes. A workspace can verify its own output while Hub tests aggregation with fixtures.
+3. Prove a day across real workspaces. Record coverage and outstanding gaps. The [task table](tasks.md) keeps the later history, health, cross-reference, upgrade and onboarding work separate from the first slice.
 
 ## Interfaces and handoff
 
-**Consumes:**
-- declared workspace shapes;
-- organisation templates;
-- agent hosts and boards;
-- each workspace's Git history.
+The [producer](../../../otto/time_snapshot.py) and [worked example](../../../docs/time-snapshots.md) use located rows and reuse Otto’s date ordering and readiness rules. Each workspace runs its own selected version. Pass the snapshot format version, source identity and as-of with its rows. Keep workspace configuration and the list of sources with the management workspace.
 
-**Produces:**
-- the snapshot schema and generator;
-- activity from history;
-- the management workspace and its template;
-- day page, calendar, waiting-on-owner and health pages;
-- cross-workspace references;
-- upgrade-all;
-- newcomer documentation;
-- an Otto release.
+Hub combines compatible snapshots and preserves each source link. Report missing, incompatible or stale inputs separately from a successful read of an empty workspace. Hub should never need to open a consumer’s project files to interpret a row.
+
+An as-of assessment answers what the supplied records show at that reference time. Reconstructing what was actually recorded on a past day requires historical sources. Keep the date an event happened separate from when it was entered. The [repository lockfile](../../../otto/snapshot.py) already identifies checkout revisions and has a different purpose.
 
 ## Completion
 
-- The owner's management workspace lists every workspace.
-- Its day page for any date shows done, due, scheduled, active and blocked items across them, each linked to its record and commit.
-- What waits on the owner is on one page.
-- A reference into another workspace resolves or fails at its line.
-- One command upgrades all listed workspaces, one pull request each.
-- A newcomer agent succeeds from the public documentation alone.
+The first slice is demonstrated when a project and a different record kind feed the same view, changing an owning row changes the next result, and every exception can be checked against its source. Verify the same local key in two workspaces, a blocked prerequisite, an unknown date, a completed item and a missing source. Prove that reading leaves the inputs untouched.
+
+Full completion still requires the [cross-workspace evidence](../../gaps/no-view-across-workspaces.md#closure-evidence), an owner queue and health view, checked cross-workspace references, isolated upgrade proposals and a newcomer rehearsal. A fixture, a candidate pull request and a released consumer are separate claims.
 
 ## Relationships
 

@@ -41,6 +41,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import stat
 import sys
 import time
 from contextlib import contextmanager
@@ -60,6 +61,31 @@ if _DEPLOY.is_dir() and str(_DEPLOY) not in sys.path:
 from driver import OperationRecord, State  # noqa: E402
 from driver.errors import DriverError, NotOwner  # noqa: E402
 from driver.model import TaskView, identity_matches  # noqa: E402
+
+
+@contextmanager
+def _lock(path: str | os.PathLike[str]) -> Iterator[None]:
+    """Hold the unified cross-process lock on an enduring sibling lock file.
+
+    The lock file is opened ``O_CREAT | O_RDWR | O_NOFOLLOW`` and verified a
+    single-link regular file, exactly as ``otto/hosts/worker_limits.py`` does, so
+    an aliased or non-regular file is refused rather than locked and an atomically
+    replaced data file is never itself locked.
+    """
+
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise ValueError(
+                f"drain-store-lock-unusable: aliased or non-regular lock file: {path}")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 class Reason:
@@ -101,6 +127,8 @@ class Code:
     LIVE_CHILD = "live-child"              # a child of this attempt is still running
     NEW_ACTIVITY = "new-activity"          # fresh work activity; an ordinary drain waits
     CHECKPOINT_LOST = "checkpoint-lost"    # ordinary drain needs a checkpoint; none
+    NO_AUTHORITY = "no-authority"          # a forced cancellation without launch terms
+    DEADLINE_NOT_REACHED = "deadline-not-reached"  # the absolute deadline has not arrived
     ALREADY_STOPPED = "already-stopped"    # idempotent: the resource is already gone
     NOT_OWNER = "not-owner"                # the stop target is not this operation's
     UNKNOWN = "unknown"                    # the record could not be read
@@ -149,12 +177,20 @@ class Intent:
     ``loss_reason`` is the explicit loss record written instead when no
     checkpoint could be confirmed. At least one of the two is always set, so
     every intent carries either a checkpoint or a stated loss.
+
+    ``authority`` and ``deadline`` are the launch terms that make a forced
+    cancellation legitimate: a cancellation may stop a wedged attempt only once
+    it names the explicit launch authorisation it runs under and its absolute
+    deadline has actually arrived. A worker cannot invent or extend its own
+    deadline, so an intent with no ``authority`` or no arrived ``deadline`` is
+    refused before any effect.
     """
 
     intent_id: str
     identity: Identity
     reason: str
     requested_by: str
+    authority: str = ""
     deadline: float = 0.0
     checkpoint_ref: str = ""
     loss_reason: str = ""
@@ -169,7 +205,7 @@ class Intent:
 
     @property
     def forced(self) -> bool:
-        """True for a reason that may stop an attempt without a checkpoint."""
+        """True for a reason that may stop an attempt without a checkpoint (gated)."""
 
         return self.reason in Reason.FORCED
 
@@ -179,6 +215,7 @@ class Intent:
             "identity": self.identity.to_dict(),
             "reason": self.reason,
             "requested_by": self.requested_by,
+            "authority": self.authority,
             "deadline": self.deadline,
             "checkpoint_ref": self.checkpoint_ref,
             "loss_reason": self.loss_reason,
@@ -192,6 +229,7 @@ class Intent:
             intent_id=str(data["intent_id"]),
             identity=Identity.from_dict(data["identity"]),
             reason=str(data["reason"]),
+            authority=str(data.get("authority") or ""),
             requested_by=str(data["requested_by"]),
             deadline=float(data.get("deadline") or 0.0),
             checkpoint_ref=str(data.get("checkpoint_ref") or ""),
@@ -283,6 +321,11 @@ class DrainStore:
     def __init__(self, path: str | os.PathLike[str]) -> None:
         self.path = Path(path)
 
+    def lock_path(self) -> Path:
+        """The enduring sibling lock file; the data file is never itself locked."""
+
+        return self.path.with_name(self.path.name + ".lock")
+
     # -- reads -------------------------------------------------------------
     def intent(self, key: str) -> Intent | None:
         row = self._load()["intents"].get(str(key))
@@ -316,22 +359,53 @@ class DrainStore:
             self._write(document)
         return max(epoch, current)
 
+    # -- stop-transmission marker ------------------------------------------
+    def stop_sent(self, key: str) -> bool:
+        """Whether a stop for this exact attempt has already been claimed."""
+
+        return isinstance(self._load()["sent"].get(str(key)), Mapping)
+
+    def claim_stop(self, key: str, *, at: float) -> bool:
+        """Record the pre-effect stop intent; ``True`` only for the first claim.
+
+        The claim is durable and written *before* the stop is transmitted, so a
+        crashed or concurrent caller can never transmit a second stop for this
+        exact attempt: a later pass reconciles by readback instead.
+        """
+
+        key = str(key)
+        document = self._load_document()
+        if isinstance(document["sent"].get(key), Mapping):
+            return False
+        document["sent"][key] = {"at": at}
+        self._write(document)
+        return True
+
+    def release_claim(self, key: str) -> None:
+        """Drop a claim when the stop was refused *before* any transmission."""
+
+        key = str(key)
+        document = self._load_document()
+        if document["sent"].pop(key, None) is not None:
+            self._write(document)
+
     # -- storage -----------------------------------------------------------
     def _load(self) -> dict[str, Any]:
         return self._load_document()
 
     def _load_document(self) -> dict[str, Any]:
         if not self.path.exists():
-            return {"version": self.VERSION, "intents": {}, "fences": {}}
+            return {"version": self.VERSION, "intents": {}, "fences": {}, "sent": {}}
         text = self.path.read_text(encoding="utf-8").strip()
         if not text:
-            return {"version": self.VERSION, "intents": {}, "fences": {}}
+            return {"version": self.VERSION, "intents": {}, "fences": {}, "sent": {}}
         document = json.loads(text)
         if not isinstance(document, Mapping) or document.get("version") != self.VERSION:
             raise ValueError(f"unsupported drain store at {self.path}")
         return {"version": self.VERSION,
                 "intents": dict(document.get("intents") or {}),
-                "fences": dict(document.get("fences") or {})}
+                "fences": dict(document.get("fences") or {}),
+                "sent": dict(document.get("sent") or {})}
 
     def _write(self, document: Mapping[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -351,8 +425,9 @@ class DrainCoordinator:
 
     # -- authorise one intent ---------------------------------------------
     def request(self, *, identity: Identity, reason: str, requested_by: str,
-                checkpoint_ref: str = "", loss_reason: str = "",
-                deadline: float = 0.0, now: float | None = None,
+                authority: str = "", checkpoint_ref: str = "",
+                loss_reason: str = "", deadline: float = 0.0,
+                now: float | None = None,
                 notes: Sequence[str] = ()) -> Intent:
         """Persist exactly one intent for ``identity`` and return it.
 
@@ -369,6 +444,7 @@ class DrainCoordinator:
             identity=identity,
             reason=reason,
             requested_by=requested_by,
+            authority=authority,
             deadline=deadline,
             checkpoint_ref=checkpoint_ref,
             loss_reason=loss_reason,
@@ -395,14 +471,9 @@ class DrainCoordinator:
         lifetime, is what refuses a stale holder after a restart.
         """
 
-        lock_path = self.store.path.with_name(self.store.path.name + ".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(lock_path, "w", encoding="utf-8") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        self.store.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with _lock(self.store.lock_path()):
+            yield
 
     # -- run one attempt ---------------------------------------------------
     def run(self, intent: Intent, driver: StopDriver, *, controller_epoch: int = 0,
@@ -482,6 +553,18 @@ class DrainCoordinator:
                         intent, Outcome.REFUSED, code=Code.REPLACED, at=when,
                         resource_id=record.resource_id, controller_epoch=controller_epoch,
                         notes=("a fresh observation belongs to a replacement resource",))
+            # A forced cancellation is not its own authority: the policy requires
+            # explicit launch terms and an absolute deadline that has actually
+            # arrived before a wedged attempt may be stopped.
+            if intent.forced:
+                refusal = self._cancellation_refusal(intent, when)
+                if refusal is not None:
+                    return self._receipt(
+                        intent, Outcome.REFUSED, code=refusal, at=when,
+                        resource_id=record.resource_id,
+                        controller_epoch=controller_epoch, activity=activity,
+                        notes=("a forced cancellation needs explicit launch terms "
+                               "and an arrived absolute deadline",))
 
             if not intent.forced and new_activity:
                 return self._receipt(
@@ -566,11 +649,26 @@ class DrainCoordinator:
                     notes=tuple(notes) + ("the provider already read this resource "
                                           "back as stopped",))
 
+            # Claim the stop *before* transmitting.  The durable pre-effect
+            # marker is shared with RT-4 (both drive this store), so a crashed or
+            # concurrent caller can never transmit a second stop.
+            if not self.store.claim_stop(key, at=when):
+                return self._receipt(
+                    intent, Outcome.UNRESOLVED, at=when,
+                    resource_id=record.resource_id, checkpoint_ref=checkpoint_ref,
+                    loss_reason=loss_reason, pending_effects=pending, children=kids,
+                    controller_epoch=controller_epoch, activity=activity,
+                    notes=tuple(notes) + ("stop already transmitted; awaiting "
+                                          "provider readback",))
+
             try:
                 stopped = driver.stop(intent.identity.operation_id,
                                       reason=intent.reason,
                                       expected_resource_id=record.resource_id)
             except NotOwner as error:
+                # Nothing was transmitted; the attempt stays purely un-sent so a
+                # later pass may still stop it.
+                self.store.release_claim(key)
                 return self._receipt(
                     intent, Outcome.REFUSED, code=Code.NOT_OWNER, at=when,
                     resource_id=record.resource_id, checkpoint_ref=checkpoint_ref,
@@ -609,6 +707,22 @@ class DrainCoordinator:
         if not isinstance(receipt, Mapping):
             return None
         return OperationRecord.from_dict(receipt)
+
+    def _cancellation_refusal(self, intent: Intent, when: float) -> str | None:
+        """Return the code refusing a forced cancellation, or ``None`` to allow.
+
+        A cancellation deadline is only authoritative when it was recorded as an
+        explicit launch term (:attr:`Intent.authority`) and has actually arrived;
+        a worker may not invent or extend its own deadline.
+        """
+
+        if not intent.authority.strip():
+            return Code.NO_AUTHORITY
+        if intent.deadline <= 0:
+            return Code.NO_AUTHORITY
+        if when < intent.deadline:
+            return Code.DEADLINE_NOT_REACHED
+        return None
 
     def _classify_activity(self, observation: TaskView, record: OperationRecord,
                            intent: Intent) -> str:

@@ -35,8 +35,12 @@ late old result, a duplicate delivery and a lost acknowledgement cannot cause
 another accepted effect; a synthetic secret never reaches a board fragment.
 """
 import json
+import fcntl
+import os
 import re
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -287,6 +291,17 @@ class ReplaceTests(RecoveryCase):
             recovery.plan_recovery(self.replacement(receipt=receipt))
         self.assertEqual(caught.exception.code, recovery.IDENTITY_MISMATCH)
 
+    def test_a_checkpoint_from_another_assignment_is_not_restored(self):
+        # A manifest filed under this attempt id but describing another
+        # workspace, task, repository and issue must not be restored.
+        foreign = assignment(task="another-project/OTHER", repo="owner/other",
+                             issue=1)
+        self.commit_checkpoint(target=foreign)
+        with self.assertRaises(recovery.RecoveryRefused) as caught:
+            recovery.plan_recovery(self.request(successor=assignment(),
+                                                checkpoints=self.store))
+        self.assertEqual(caught.exception.code, recovery.CROSS_ASSIGNMENT)
+
 
 class LedgerTests(RecoveryCase):
     def resume(self, **overrides):
@@ -365,6 +380,85 @@ class LedgerTests(RecoveryCase):
             self.ledger.accept(moved)
         self.assertEqual(caught.exception.code, recovery.IDENTITY_MISMATCH)
 
+    def replacement(self):
+        self.commit_checkpoint()
+        successor = assignment(attempt_id="att-2", holder="holder-2", host="host-b",
+                               generation=2)
+        release = recovery.ReleaseEvidence(confirmed=True, operation_id="release-op",
+                                           successor="holder-2")
+        admission = recovery.AdmissionEvidence(admitted=True, holder="holder-2",
+                                               attempt="att-2", generation=2,
+                                               operation_id="admit-op")
+        return recovery.plan_recovery(self.request(successor=successor, release=release,
+                                                   admission=admission, checkpoints=self.store))
+
+    def test_a_replacement_authorises_the_successor_result(self):
+        # The admitted successor, not the superseded previous attempt, produces
+        # the accepted result; the superseded attempt's echo is a late result.
+        decision = self.replacement()
+        self.assertEqual(decision.outcome, recovery.Outcome.REPLACE)
+        self.assertEqual(decision.authorized_attempt, "att-2")
+        self.ledger.accept(decision)
+        entry = self.ledger.record_result(decision.event_id, attempt="att-2",
+                                          result_id="r-successor")
+        self.assertEqual(entry["results"], ["r-successor"])
+        with self.assertRaises(recovery.RecoveryRefused) as caught:
+            self.ledger.record_result(decision.event_id, attempt="att-1",
+                                      result_id="r-superseded")
+        self.assertEqual(caught.exception.code, recovery.LATE_RESULT)
+
+    def test_the_ledger_serialises_every_writer_on_one_lock(self):
+        # Holding the store lock must block a concurrent accept: the whole
+        # read -> check -> write is one critical section, not a bare check.
+        decision = self.resume()
+        self.ledger.root.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(self.ledger.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            thread = threading.Thread(target=self.ledger.accept, args=(decision,))
+            thread.start()
+            thread.join(0.3)
+            self.assertTrue(thread.is_alive())  # blocked behind the held lock
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(self.ledger.entries()), 1)
+
+    def test_two_concurrent_results_do_not_lose_an_update(self):
+        decision = self.resume()
+        self.ledger.accept(decision)
+        original_load = self.ledger._load
+
+        def slow_load(event_id):
+            # Widen the check-then-write window so an unlocked ledger would let
+            # both readers see the empty result list and both append.
+            time.sleep(0.15)
+            return original_load(event_id)
+
+        self.ledger._load = slow_load
+        outcome, barrier = {}, threading.Barrier(2)
+
+        def record(result_id):
+            barrier.wait()
+            try:
+                self.ledger.record_result(decision.event_id, attempt="att-1",
+                                          result_id=result_id)
+                outcome[result_id] = "accepted"
+            except recovery.RecoveryRefused as exc:
+                outcome[result_id] = exc.code
+
+        threads = [threading.Thread(target=record, args=(result_id,))
+                   for result_id in ("r1", "r2")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(sorted(outcome.values()),
+                         ["accepted", recovery.SECOND_EFFECT])
+        self.assertEqual(len(self.ledger.accepted(decision.event_id)["results"]), 1)
+
     def test_the_ledger_write_is_atomic_and_leaves_no_temporary_files(self):
         self.ledger.accept(self.resume())
         leftovers = [path.name for path in self.ledger.events.iterdir()
@@ -425,6 +519,14 @@ class RenderTests(RecoveryCase):
         self.assertNotIn("local", blob)
         self.assertNotIn(SECRET, blob)
         self.assertIn("unpushed_sha256", blob)
+
+    def test_a_decision_serialises_holder_and_the_authorized_attempt(self):
+        decision = recovery.plan_recovery(
+            self.request(successor=assignment(), checkpoints=self.store))
+        payload = decision.to_dict()
+        self.assertIn("holder", payload)
+        self.assertEqual(payload["holder"], "holder-1")
+        self.assertEqual(payload["authorized_attempt"], "att-1")
 
 
 if __name__ == "__main__":

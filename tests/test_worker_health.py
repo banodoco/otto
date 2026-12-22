@@ -287,6 +287,42 @@ class IncompleteEvidenceTests(unittest.TestCase):
         self.assertEqual(verdict.state, HealthState.UNKNOWN)
         self.assertTrue(any("conflict" in note for note in verdict.notes))
 
+    def test_provider_unavailable_is_unknown(self):
+        verdict = assess([
+            child(Child.RUNNING, NOW),
+            heartbeat(NOW, NOW),
+            provider(Provider.UNAVAILABLE, NOW),
+        ], now=NOW)
+        self.assertEqual(verdict.state, HealthState.UNKNOWN)
+        self.assertFalse(verdict.may_terminate)
+
+    def test_provider_unknown_is_unknown(self):
+        verdict = assess([
+            child(Child.RUNNING, NOW),
+            heartbeat(NOW, NOW),
+            provider(Provider.UNKNOWN, NOW),
+        ], now=NOW)
+        self.assertEqual(verdict.state, HealthState.UNKNOWN)
+        self.assertFalse(verdict.may_terminate)
+
+    def test_provider_unavailable_blocks_terminal_task_termination(self):
+        verdict = assess([
+            child(Child.RUNNING, NOW),
+            task(Task.FINISHED, NOW, NOW - 200),
+            provider(Provider.UNAVAILABLE, NOW),
+        ], now=NOW)
+        self.assertEqual(verdict.state, HealthState.UNKNOWN)
+        self.assertFalse(verdict.may_terminate)
+
+    def test_missing_log_blocks_terminal_task_termination(self):
+        verdict = assess([
+            child(Child.RUNNING, NOW),
+            task(Task.FINISHED, NOW, NOW - 200),
+            log(Log.MISSING, NOW),
+        ], now=NOW)
+        self.assertEqual(verdict.state, HealthState.UNKNOWN)
+        self.assertFalse(verdict.may_terminate)
+
 
 class SingleMissingHeartbeatTests(unittest.TestCase):
     """The core safety property: one missing heartbeat authorises nothing."""

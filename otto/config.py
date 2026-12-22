@@ -535,7 +535,7 @@ COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_i
                                 "generation", "session", "timezone", "due_minutes",
                                 "trusted", "wake", "governs",
                                 "scope", "resource_policy", "check_in",
-                                "reports_to"})
+                                "reports_to", "repo_id"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -580,6 +580,10 @@ class CommsBinding:
     # schedule that names ``reports_to`` is generated from the binding, never
     # typed twice.
     reports_to: str | None = None
+    #: The repository's immutable numeric id (HC-4b.6): a Quick-chat route
+    #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
+    #: bind to ``#12`` in another.
+    repo_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -2167,7 +2171,9 @@ class _Validator:
                                               location + ("check_in",)),
                 reports_to=self.string(body["reports_to"],
                                        location + ("reports_to",))
-                if "reports_to" in body else None)
+                if "reports_to" in body else None,
+                repo_id=self._comms_repo_id(body.get("repo_id"),
+                                            location + ("repo_id",)))
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
@@ -2181,6 +2187,14 @@ class _Validator:
             return None
         if type(raw) is not int or raw < 1:
             self.fail(key, f"{self.label(key)} must be an integer >= 1")
+        return raw
+
+    def _comms_repo_id(self, raw, key):
+        """A binding's immutable repository id, or ``None`` when it names none."""
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be a positive repository id")
         return raw
 
     def _comms_wake_owner(self, raw, key, owners):

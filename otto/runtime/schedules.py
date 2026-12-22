@@ -115,7 +115,7 @@ DEFAULT_WAKE_OWNER = "relay"
 #: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``
 #: for the route). Any other key is a schema error, never a forward-compatible extra.
 OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted",
-                   "wake", "wake_owner", "reports_to")
+                   "wake", "wake_owner", "reports_to", "repo_id")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -257,6 +257,11 @@ def _row(source: str, data: dict, default_check_in: str) -> dict:
     }
     if host is not None:
         row["host"] = host
+    repo_id = data.get("repo_id")
+    if repo_id is not None:
+        if type(repo_id) is not int or repo_id < 1:
+            raise ValueError("repo_id must be a positive integer")
+        row["repo_id"] = repo_id
     return row
 
 
@@ -533,12 +538,13 @@ RELAY_PROJECTION_VERSION = 1
 
 #: Every field one exported route row may carry — exactly what ``derive_routes``
 #: emits, so the pinned consumer (``otto.wake.WakeRoute.from_route``) reads the
-#: export unchanged.
+#: export unchanged, plus the immutable ``repo_id`` a Quick-chat route keys its
+#: identity by.
 RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                                 "session", "timezone", "recurrence", "due_minutes",
                                 "check_in", "scope", "resource_policy",
                                 "board", "trusted", "wake", "wake_owner",
-                                "reports_to"})
+                                "reports_to", "repo_id"})
 
 #: The schedule facts every projected binding must declare. A binding missing one
 #: renders an empty scalar, which the derivation refuses — so a malformed
@@ -547,7 +553,8 @@ _BINDING_REQUIRED = ("role", "run", "binding_id", "generation", "session",
                      "timezone", "due_minutes", "scope", "resource_policy")
 
 #: The optional schedule facts, rendered only when the binding declares them.
-_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner", "reports_to")
+_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner", "reports_to",
+                     "repo_id")
 
 
 def _toml_scalar(value: object) -> str:

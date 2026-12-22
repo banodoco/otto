@@ -55,12 +55,15 @@ rather than claimed.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -128,6 +131,32 @@ def _digest(data):
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False).encode("utf-8")
+
+
+@contextmanager
+def store_lock(path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    The backup protocol (stage -> land -> publish -> drop -> prune) is a
+    read-check-write sequence; two processes sharing one store must not
+    interleave it. The lock is an enduring sibling ``.lock`` file -- never the
+    spool or manifest that is atomically replaced -- opened and verified the
+    same way ``otto.hosts.worker_limits`` guards its store.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not (stat.S_ISREG(st.st_mode) and st.st_nlink == 1):
+            raise ArchiveError("archive-lock-unusable: aliased or non-regular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +473,7 @@ class ArchiveManifest:
     missing: tuple = ()
     unsettled: tuple = ()
     root: str | None = None
+    excluded: tuple = ()   # symlinks / foreign files deliberately not packed
 
     def to_dict(self):
         return {
@@ -451,7 +481,7 @@ class ArchiveManifest:
             "created_at": self.created_at, "event": self.event, "interval": self.interval,
             "version": self.version, "method": self.method, "complete": self.complete,
             "root": self.root, "missing": list(self.missing),
-            "unsettled": list(self.unsettled),
+            "unsettled": list(self.unsettled), "excluded": list(self.excluded),
             "members": [{"name": m.name, "sha256": m.sha256, "size": m.size}
                         for m in self.members],
         }
@@ -462,6 +492,7 @@ class ArchiveManifest:
             "schema": inventory.PACK_SCHEMA, "ompVersion": self.version,
             "method": self.method, "complete": self.complete, "root": self.root,
             "missing": list(self.missing), "unsettled": list(self.unsettled),
+            "excluded": list(self.excluded),
             "members": [{"name": m.name, "sha256": m.sha256, "size": m.size}
                         for m in self.members],
         }
@@ -480,7 +511,7 @@ class ArchiveManifest:
                 version=str(row["version"]), method=str(row["method"]),
                 complete=bool(row["complete"]), members=members,
                 missing=tuple(row.get("missing", ())), unsettled=tuple(row.get("unsettled", ())),
-                root=row.get("root"))
+                root=row.get("root"), excluded=tuple(row.get("excluded", ())))
         except (KeyError, TypeError, ValueError) as exc:
             raise ArchiveCorrupt(f"malformed archive manifest: {exc}") from exc
         if manifest.generation != generation_of(
@@ -557,7 +588,7 @@ class SessionArchiver:
     def __init__(self, home, destination, *, version, scope, spool=None,
                  interval=DEFAULT_INTERVAL, retries=DEFAULT_RETRIES,
                  retention_seconds=DEFAULT_RETENTION_SECONDS, keep=DEFAULT_KEEP,
-                 redactor=None, clock=time.time):
+                 redactor=None, clock=time.time, enrolled_roots=()):
         if version not in inventory.SUPPORTED_VERSIONS:
             raise ArchiveError(f"unsupported OMP version: {version!r}")
         if not isinstance(scope, str) or not scope.strip():
@@ -577,11 +608,17 @@ class SessionArchiver:
         self.keep = int(keep)
         self.redactor = redactor or DEFAULT_REDACTOR
         self.clock = clock
+        self.enrolled_roots = tuple(enrolled_roots)
         self.prefix = f"archives/{self.scope}"
+        self._lock_path = self.spool.root / ".archive.lock"
         self._started = self.clock()
         self._last_attempt = self._started - self.interval
         published = self.generations()
         self._last_success = published[0].created_at if published else None
+
+    def _locked(self):
+        """Serialize a whole store protocol against other processes."""
+        return store_lock(self._lock_path)
 
     # -- keys ---------------------------------------------------------------
     @property
@@ -634,8 +671,14 @@ class SessionArchiver:
 
         An object already present is dropped without a second write; a
         generation whose members have all landed is published on this pass.
-        Returns the number of objects actually uploaded.
+        Returns the number of objects actually uploaded. The whole pass runs
+        under the store lock, so a concurrent checkpoint or prune cannot
+        interleave with it.
         """
+        with self._locked():
+            return self._drain(now)
+
+    def _drain(self, now=None):
         uploaded = 0
         for digest in self.spool.objects():
             data = self.spool.read_object(digest)
@@ -675,26 +718,39 @@ class SessionArchiver:
         return self.checkpoint(event, now=now)
 
     def checkpoint(self, event=EVENT_INTERVAL, now=None):
-        """Pack the home, ship every object, and publish when it is whole."""
+        """Pack the home, ship every object, and publish when it is whole.
+
+        The whole pack -> stage -> land -> publish sequence runs under the
+        store lock, so a concurrent checkpoint, drain or prune cannot observe
+        or disturb a half-built generation.
+        """
         if event not in CHECKPOINT_EVENTS:
             raise ArchiveError(f"unknown checkpoint event: {event!r}")
+        with self._locked():
+            return self._checkpoint(event, now)
+
+    def _checkpoint(self, event, now):
         now = self._now(now)
         self._last_attempt = now
         alerts = []
         try:
-            uploaded = self.drain(now)
+            uploaded = self._drain(now)
         except UploadFailed as exc:
             alerts.append(Alert(ALERT_UPLOAD, str(exc)))
             return self._receipt(None, event, False, False, False, 0, alerts)
         staging = Path(tempfile.mkdtemp(dir=self._staging_root(), prefix="pack-"))
         try:
             pack = inventory.fallback_pack(self.home, version=self.version,
-                                           destination=staging)
+                                           destination=staging,
+                                           enrolled_roots=self.enrolled_roots)
             manifest = self._manifest(event, now, pack)
-            if self._published(manifest.generation):
+            if self._published(manifest.generation) and self._objects_present(manifest):
                 # Same content, already verifiable: a replay, not a new backup.
+                # ``complete`` is the manifest's own verdict, never assumed, and
+                # the stored objects are rechecked rather than trusted.
                 self._last_success = now
-                return self._receipt(manifest, event, True, True, True, uploaded, alerts)
+                return self._receipt(manifest, event, True, manifest.complete, True,
+                                     uploaded, alerts)
             try:
                 for member in manifest.members:
                     data = (staging / "members" / member.name).read_bytes()
@@ -706,7 +762,7 @@ class SessionArchiver:
                                      False, uploaded, alerts)
             self.spool.put_manifest(manifest.generation, manifest.to_dict())
             try:
-                uploaded += self.drain(now)
+                uploaded += self._drain(now)
             except UploadFailed as exc:
                 alerts.append(Alert(ALERT_UPLOAD, str(exc), manifest.generation))
                 return self._receipt(manifest, event, False, manifest.complete,
@@ -721,6 +777,10 @@ class SessionArchiver:
                                 manifest.generation))
         return self._receipt(manifest, event, published, manifest.complete, False,
                              uploaded, alerts)
+
+    def _objects_present(self, manifest):
+        """True only when every member is stored and digest-verified."""
+        return all(self._present(member.sha256) for member in manifest.members)
 
     def _staging_root(self):
         root = self.spool.root
@@ -738,7 +798,8 @@ class SessionArchiver:
             created_at=now, event=event, interval=self.interval,
             version=pack.version, method=pack.method, complete=pack.complete,
             members=members, missing=tuple(pack.missing),
-            unsettled=tuple(pack.unsettled), root=pack.root)
+            unsettled=tuple(pack.unsettled), root=pack.root,
+            excluded=tuple(pack.excluded))
 
     def _receipt(self, manifest, event, published, complete, replayed, uploaded, alerts):
         return BackupReceipt(
@@ -807,7 +868,13 @@ class SessionArchiver:
 
         Reuses LB-1's ``inventory.unpack``, so a member whose bytes disagree
         with the manifest aborts the restore rather than landing partial data.
+        The whole read runs under the store lock so a concurrent prune cannot
+        remove a member between verification and writing.
         """
+        with self._locked():
+            return self._restore(generation, destination)
+
+    def _restore(self, generation, destination):
         manifest = self.read(generation)
         if not manifest.complete:
             raise ArchiveCorrupt(f"generation {generation} is not complete")
@@ -840,7 +907,17 @@ class SessionArchiver:
         generation is removed once it is older than the retention window. A
         member still named by a surviving manifest is never deleted, so
         content-addressed sharing cannot break a live backup.
+
+        Objects a **pending** generation owns (staged and landed but not yet
+        published, or interrupted mid-publish) are protected too: dropping them
+        before their manifest is published would strand the upload, since no
+        published manifest would reference the objects the spool still needs.
+        Runs under the store lock so it cannot race a publish.
         """
+        with self._locked():
+            return self._prune(now)
+
+    def _prune(self, now=None):
         now = self._now(now)
         generations = self.generations()
         removed = []
@@ -850,6 +927,9 @@ class SessionArchiver:
                 removed.append(manifest.generation)
         surviving = self.generations()
         referenced = {member.sha256 for manifest in surviving for member in manifest.members}
+        for generation in self.spool.manifests():
+            pending = ArchiveManifest.from_dict(self.spool.read_manifest(generation))
+            referenced |= {member.sha256 for member in pending.members}
         for key in self.destination.keys(self._objects_prefix):
             if key[len(self._objects_prefix):] not in referenced:
                 self.destination.remove(key)
@@ -871,6 +951,8 @@ class SessionArchiver:
                 f"complete={'yes' if manifest.complete else 'no'}")
             for name in manifest.unsettled:
                 lines.append(f"    unsettled: {self.redactor.redact(name)}")
+            for name in manifest.excluded:
+                lines.append(f"    excluded: {self.redactor.redact(name)}")
         for alert in self.alerts(now):
             lines.append(f"! {alert.render(self.redactor)}")
         return "\n".join(lines)

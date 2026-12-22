@@ -125,3 +125,15 @@
 # declares it here rather than letting it drop silently out of coverage. This
 # records PR declares the stop itself.
 "standing-permissions" = { stops = ["R"], routes = ["S"], counters = false }
+
+# --- pluggable-cli-executors (owner-recorded design, 22 December 2026) ------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# #717 / #718 and #778. The pack's architecture is Astra-adopted and its
+# implementation is held until RS1. Its records first appear in the companion
+# records pull request, and the guard reads a declared pack's records at the
+# trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack
+# whose records first appear in a pull request cannot be read there. Declared
+# exempt ({ stops = [] }) here rather than letting it drop silently out of
+# coverage; the proposed RS1/R allowance is the owner's open decision (PE-D2
+# in the pack's inputs.md), recorded by a later manifest edit once allocated.
+"pluggable-cli-executors" = { stops = [] }
