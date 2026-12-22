@@ -34,7 +34,8 @@ PACKAGE_DOCUMENTS = {
     "references/environments/github-requests",
     "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
     "references/hosts/codex-cloud", "references/hosts/omp",
-    "roles/chairman", "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
+    "roles/chairman", "roles/initiative-lead", "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
+    "workstreams/programme-triage", "workstreams/sync-guidance",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
@@ -69,7 +70,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/architecture-audit-and-refactor-lane/tools/README",
 }
 PACKAGE_SKILLS = {
-    "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
+    "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
     "otto-sense-check",
@@ -77,6 +78,7 @@ PACKAGE_SKILLS = {
     "otto-calibration-capture", "otto-calibration-run", "otto-calibration-review",
     "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",
     "otto-technical-philosophy",
+    "otto-programme-triage", "otto-sync-guidance",
 }
 DECLARATION = """version = 1
 [workspace]
@@ -205,7 +207,7 @@ class RealPackageTests(unittest.TestCase):
         inherited = {doc.canonical_id: doc for doc in inventory if doc.origin == "otto"}
         self.assertEqual({doc.skill_name for doc in inherited.values() if doc.skill}, PACKAGE_SKILLS)
         self.assertEqual({doc.relative.stem for doc in inherited.values() if doc.kind == "role"},
-                         {"chairman", "leader", "manager", "orchestrator", "worker"})
+                         {"initiative-lead", "chairman", "leader", "manager", "orchestrator", "worker"})
         self.assertEqual({doc.canonical_id for doc in inventory if doc.owner == "producer"},
                          {"workspace:studio:roles/producer", "workspace:studio:roles/producer/draft"})
         for doc in inherited.values():
