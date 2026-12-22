@@ -2002,6 +2002,102 @@ def _apply_policies(workspace, generic):
     return tuple(apply(entry) for entry in generic)
 
 
+# The executable-prose floor (P1-7). Every `` `otto ...` `` code span in the
+# shipped guidance, the shipped templates and the CLI's own epilog must name a
+# command the live argparse tree actually resolves, so prose the agents execute
+# cannot drift from the parser. The scan is read-only over those three sources.
+PROSE_COMMAND = re.compile(r"`otto((?:\s+[^\s`]+)*)`")
+_PROSE_VERB = re.compile(r"[a-z][a-z0-9-]*\Z")
+PROSE_SOURCES = ("guidance", "templates")
+
+
+def _otto_parser():
+    """The live argparse tree. Imported lazily: ``otto.cli`` imports this module."""
+    from .cli import _parser
+    return _parser()
+
+
+def _subcommands(parser):
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices
+    return {}
+
+
+def _options(parser):
+    return {option for action in parser._actions for option in action.option_strings}
+
+
+def _all_options(parser):
+    options = _options(parser)
+    for child in _subcommands(parser).values():
+        options |= _all_options(child)
+    return options
+
+
+def _accepts_remainder(parser):
+    """A parser with a passthrough positional accepts any trailing flag."""
+    return any(action.nargs in (argparse.REMAINDER, argparse.PARSER)
+               for action in parser._actions if not action.option_strings)
+
+
+def command_drift(text, path, *, verbs, global_options):
+    """Dead verbs and dead flags in one document's ``otto ...`` code spans.
+
+    ``verbs`` maps each top-level verb to its parser; flags are resolved against
+    the verb's own subcommand path, so a flag that belongs to a nested
+    subcommand (``otto transition release-finalize --release``) is not a finding.
+    """
+    findings = []
+    for match in PROSE_COMMAND.finditer(text):
+        command = match.group(0)[1:-1]
+        line = text.count("\n", 0, match.start()) + 1
+        tokens = match.group(1).split()
+        index = 0
+        while index < len(tokens) and tokens[index].startswith("-"):
+            index += 1
+        if index >= len(tokens) or not _PROSE_VERB.match(tokens[index]):
+            continue
+        verb = tokens[index]
+        index += 1
+        if verb not in verbs:
+            findings.append(f"{path}:{line}: `{command}` names no top-level verb {verb!r}")
+            continue
+        parser = verbs[verb]
+        while index < len(tokens) and tokens[index] in _subcommands(parser):
+            parser = _subcommands(parser)[tokens[index]]
+            index += 1
+        if _accepts_remainder(parser):
+            continue
+        allowed = global_options | _all_options(parser)
+        for token in tokens[index:]:
+            flag = token.split("=", 1)[0]
+            if token.startswith("--") and flag not in allowed:
+                findings.append(f"{path}:{line}: `{command}` names no flag {flag!r} on {verb!r}")
+    return findings
+
+
+def prose_floor(context):
+    """Fail closed on any prose command the live parser cannot resolve."""
+    from .templates import PACKAGE_ROOT
+    parser = _otto_parser()
+    verbs = _subcommands(parser)
+    global_options = _options(parser)
+    root = Path(PACKAGE_ROOT)
+    findings = []
+    for name in PROSE_SOURCES:
+        directory = root / name
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.md")):
+            findings += command_drift(
+                path.read_text(encoding="utf-8"), path.relative_to(root).as_posix(),
+                verbs=verbs, global_options=global_options)
+    findings += command_drift(parser.epilog or "", "otto/cli.py",
+                              verbs=verbs, global_options=global_options)
+    return findings
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2234,6 +2330,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                   excluded=excluded, markdown_only=True, policy=anchors_policy)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
+        Check("executable-prose", "always",
+              "Check prose commands resolve against the live parser", prose_floor),
     ]
     if declared_tables or provider is not None:
         generic.append(Check("declared-tables", "always",
