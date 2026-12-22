@@ -81,23 +81,54 @@ def render_witness(line_name: str, decision: str) -> str:
     return f"{LINE_FIELD}: {line_name}\n{INTERRUPT_FIELD}: {decision}"
 
 
-def parse_witness(text: str) -> tuple[str | None, str]:
-    """Read ``(@line, @interrupt)`` from a posted body, failing **closed**.
+def _split_header_block(body: str) -> tuple[list[str], list[str]]:
+    """The leading ``name: value`` block and the remainder, split at the first
+    blank line exactly as :func:`parse_field_block` and the board form reader do."""
+    lines = (body or "").split("\n")
+    for index, line in enumerate(lines):
+        if not line.strip():
+            return lines[:index], lines[index:]
+    return lines, []
 
-    An absent, unknown or malformed decision reads as ``queue`` (the safe
-    default: a post is always delivered, a queued one never wakes), and a body
-    with no witness yields ``(None, queue)``. Only the last well-formed marker
-    of each kind is read, so a quoted or echoed copy earlier in the body cannot
-    shadow the real one."""
+
+def strip_sender_markers(body: str) -> str:
+    """Drop sender-supplied ``@line``/``@interrupt`` markers from the leading
+    field block, keeping every other line and all prose after the blank line.
+
+    The send path owns the persisted witness: ``@line``/``@interrupt`` are
+    reserved markers, so a body that carries its own is stripped before the
+    authoritative witness is prepended. A sender therefore cannot set urgency
+    (``@interrupt: interrupt``) or retarget the line, and prose that merely
+    quotes a marker after the blank line is left verbatim and never parsed."""
+    header, rest = _split_header_block(body)
+    kept = [line for line in header if not _MARKER.match(line.strip())]
+    return "\n".join(kept + rest)
+
+
+def parse_witness(text: str) -> tuple[str | None, str]:
+    """Read ``(@line, @interrupt)`` from the **leading header block**, failing closed.
+
+    Only the leading field block (up to the first blank line) is read, and only
+    the **first** well-formed ``@line``/``@interrupt`` marker decides: the send
+    path prepends the authoritative witness, so a later sender-supplied marker
+    (in the header block or after the blank line) can never shadow it. An absent,
+    unknown or malformed decision reads as ``queue`` (the safe default: a post is
+    always delivered, a queued one never wakes); a body with no witness yields
+    ``(None, queue)``."""
+    header, _rest = _split_header_block(text)
     line_name, decision = None, QUEUE
-    for raw in (text or "").splitlines():
+    line_seen = interrupt_seen = False
+    for raw in header:
         match = _MARKER.match(raw.strip())
         if not match:
             continue
         key, value = match.group(1), match.group(2).strip()
-        if key == "line" and value:
-            line_name = value
-        elif key == "interrupt":
+        if key == "line":
+            if not line_seen:
+                line_seen = True
+                line_name = value or None
+        elif not interrupt_seen:
+            interrupt_seen = True
             decision = value if value in DECISIONS else QUEUE
     return line_name, decision
 
@@ -190,6 +221,76 @@ def reply_deadline(posted_at: str, reply_within: str | None) -> str | None:
     return when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+#: One ask the ``--for-ask`` index is built from: the parsed board message's
+#: routing labels, its ``@line`` witness and the provider's ``created_at``.
+@dataclass(frozen=True)
+class AskRecord:
+    message_id: str
+    line: str | None
+    recipient: str | None
+    run: str | None
+    posted_at: str | None
+    answered: bool
+
+
+def build_ask_index(records) -> dict:
+    """Index parsed board records by ``message_id`` for ``--for-ask``.
+
+    ``records`` is an iterable of ``(message, created_at)`` -- the recipient-
+    unfiltered board read (``otto.boards.read_messages``). Each ``message``
+    exposes ``message_id``, ``run``, ``to_role``, ``reply_to`` and a
+    ``@line``/``@interrupt`` witness in its ``body``. ``answered`` is true when
+    some record replies to the id (``reply_to == message_id``), which is what
+    makes a silence escalation refuse on an already-answered ask."""
+    parsed: dict = {}
+    replies: set = set()
+    for message, created_at in records:
+        message_id = getattr(message, "message_id", None)
+        if not message_id:
+            continue
+        reply_to = getattr(message, "reply_to", None)
+        if reply_to and reply_to != "none":
+            replies.add(reply_to)
+        line_name, _decision = parse_witness(getattr(message, "body", "") or "")
+        parsed.setdefault(message_id, (
+            line_name, getattr(message, "to_role", None),
+            getattr(message, "run", None), created_at))
+    return {message_id: AskRecord(message_id, line, recipient, run, posted_at,
+                                  message_id in replies)
+            for message_id, (line, recipient, run, posted_at) in parsed.items()}
+
+
+def check_silence_escalation(ask, *, now, line: str, recipient: str, run: str,
+                             reply_within: str | None) -> None:
+    """Refuse a ``--for-ask`` escalation that is unrelated, answered or early.
+
+    The named ask must sit on this escalation's own **line, recipient and run**
+    (a different one is unrelated); it must not already be answered; and its
+    declared ``reply_within`` window, measured from the ask's authoritative
+    posted timestamp, must have elapsed at ``now``. A send **at** the deadline
+    (``== reply_within``) is allowed; one instant before it (``< reply_within``)
+    is refused, so silence is never treated as escalation early."""
+    if ask.run != run or ask.recipient != recipient or ask.line != line:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r} names an unrelated ask "
+            f"(line {ask.line!r}, recipient {ask.recipient!r}, run {ask.run!r}); "
+            f"this escalation is line {line!r}, recipient {recipient!r}, run {run!r}")
+    if ask.answered:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r} is already answered; the ask is settled")
+    if not reply_within:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r}: the ask's line declares no "
+            "reply_within window, so silence is not a deadline")
+    deadline = _parse_timestamp(ask.posted_at) + _parse_duration(reply_within)
+    moment = _parse_timestamp(now) if isinstance(now, str) else now
+    if moment < deadline:
+        due = deadline.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        raise CommsError(
+            f"--for-ask {ask.message_id!r}: the reply window has not elapsed "
+            f"(due {due}); silence is not yet escalation")
+
+
 def render_receipt(status: str, *, message_id: str | None = None,
                    url: str | None = None, reason: str | None = None,
                    role: str | None = None, reply_due_by: str | None = None) -> str:
@@ -249,7 +350,7 @@ def plan_send(name: str, *, kind: str, body: str, config, role: str,
             f"Required form:\n{skeleton}")
     interrupt = line_interrupt(resolved, kind)
     witness = render_witness(resolved.name, interrupt)
-    composed = witness + "\n" + body
+    composed = witness + "\n" + strip_sender_markers(body)
     deadline = reply_deadline(posted_at, resolved.reply_within) if posted_at else None
     return SendPlan(
         line_name=resolved.name, recipient=resolved.recipient,

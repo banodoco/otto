@@ -2560,11 +2560,22 @@ def _comms_command(args) -> int:
         return 0
 
     binding = binding_for_session(config, args.actor_session)
+    if binding is None:
+        raise ValueError(
+            f"comms send: session {args.actor_session!r} resolves to no assignment")
+    if binding.role != args.actor:
+        raise ValueError(
+            f"comms send: --actor {args.actor!r} does not match the session's role "
+            f"{binding.role!r}")
+    if args.for_ask and args.reply_to:
+        raise ValueError("comms send: --for-ask and --reply-to are mutually exclusive")
     raw = (sys.stdin.read() if args.body_file == Path("-")
            else args.body_file.read_text(encoding="utf-8"))
     plan = comms_module.plan_send(
         args.line_name, kind=args.kind, body=raw, config=config, role=binding.role,
         binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
+    if args.for_ask:
+        _check_for_ask(config, binding, plan, args)
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
@@ -2576,9 +2587,11 @@ def _comms_command(args) -> int:
     result = effect.confirmed_result()
     if not result:
         raise ValueError("comms send has no verified provider result; reconcile before retry")
+    posted_at = _comms_posted_at(args, plan.message_id)
     receipt = comms_module.render_receipt(
         "POSTED", url=result["url"], message_id=plan.message_id,
-        reply_due_by=plan.reply_due_by)
+        reply_due_by=comms_module.reply_deadline(
+            posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
     if args.json:
         print(json.dumps({"receipt": receipt, "line": plan.line_name,
                           "interrupt": plan.interrupt, "created": created is not None,
@@ -2602,6 +2615,57 @@ def _comms_scope(config, binding):
         if entry.board:
             boards.setdefault(entry.role, entry.board)
     return {"roles": roles, "boards": boards}
+
+
+def _comms_records(args):
+    """Every parsed message on the board, with its native ``created_at`` (CL-2).
+
+    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    transport the board write uses, so ``--for-ask`` and the ``reply due by``
+    receipt both read the board's own authoritative timestamps, never a local
+    clock."""
+    from .boards import default_board_reader, read_messages
+
+    return read_messages(default_board_reader(), repository=args.repo,
+                         root_issue=args.issue, run=args.run)
+
+
+def _comms_posted_at(args, message_id):
+    """The just-posted comment's provider ``created_at``, read back by its id."""
+    for message, created_at in _comms_records(args):
+        if message.message_id == message_id:
+            return created_at
+    return None
+
+
+def _ask_reply_within(config, role, line_name):
+    """The ask's line ``reply_within`` window, or ``None`` when undeclared."""
+    for line in config.lines.get(role) or ():
+        if line.name == line_name:
+            return getattr(line, "reply_within", None)
+    return None
+
+
+def _check_for_ask(config, binding, plan, args):
+    """Validate a ``--for-ask`` silence escalation against the board's ask index.
+
+    The named ask must exist on the board (a missing id refuses), sit on this
+    escalation's own line/recipient/run (an unrelated ask refuses), be unanswered
+    (an answered ask refuses), and its declared ``reply_within`` window must have
+    elapsed (a send at the deadline is allowed; one instant before it refuses)."""
+    from datetime import datetime, timezone
+
+    index = comms_module.build_ask_index(_comms_records(args))
+    ask = index.get(args.for_ask)
+    if ask is None:
+        raise ValueError(
+            f"comms send: --for-ask {args.for_ask!r} is not on board "
+            f"{args.repo}#{args.issue}")
+    comms_module.check_silence_escalation(
+        ask, now=datetime.now(timezone.utc), line=plan.line_name,
+        recipient=plan.recipient, run=args.run,
+        reply_within=_ask_reply_within(config, binding.role, ask.line))
+
 
 
 def _board_command(args) -> int:

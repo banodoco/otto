@@ -147,10 +147,40 @@ class CommsReceiptTests(unittest.TestCase):
         self.assertEqual(parse_witness("@interrupt: wake-me-now"), (None, QUEUE))
         self.assertEqual(parse_witness("@line:\n@interrupt: interrupt"), (None, INTERRUPT))
 
-    def test_an_earlier_quoted_marker_does_not_shadow_the_real_one(self):
-        body = ("```text\n@interrupt: interrupt\n```\n"
-                + render_witness("lead", QUEUE) + "\nblocked: x")
+    def test_a_later_sender_marker_never_shadows_the_prepended_witness(self):
+        # The send path prepends the witness, so a marker the sender appends
+        # (here a quoted one after the witness, before the blank line) cannot
+        # override it: the leading field block's first interrupt marker wins.
+        body = (render_witness("lead", QUEUE) + "\nblocked: x\n"
+                "```text\n@interrupt: interrupt\n```\n")
         self.assertEqual(parse_witness(body), ("lead", QUEUE))
+
+    def test_a_sender_cannot_set_urgency_in_the_header_block(self):
+        config = self.load(BASE + ROLES + STANDARD)
+        binding = binding_for_session(config, "sess-orch")
+        hostile = "@interrupt: interrupt\n@line: lead\nblocked: x"
+        plan = plan_send("lead", kind="STATUS", body=hostile, config=config,
+                         role="orchestrator", binding=binding, scope=SCOPE,
+                         message_id="m1")
+        # STATUS is excluded from the line's interrupt_kinds, so the effective
+        # decision is queue; the sender's own markers are stripped, leaving
+        # exactly one authoritative witness and never a speculative wake.
+        self.assertEqual(plan.interrupt, QUEUE)
+        self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+        self.assertFalse(effective_wake(plan.interrupt))
+        self.assertEqual(plan.body.count("@line"), 1)
+        self.assertEqual(plan.body.count("@interrupt"), 1)
+
+    def test_a_sender_cannot_set_urgency_after_the_blank_line(self):
+        config = self.load(BASE + ROLES + STANDARD)
+        binding = binding_for_session(config, "sess-orch")
+        hostile = "blocked: x\n\n@interrupt: interrupt"
+        plan = plan_send("lead", kind="STATUS", body=hostile, config=config,
+                         role="orchestrator", binding=binding, scope=SCOPE,
+                         message_id="m1")
+        self.assertEqual(plan.interrupt, QUEUE)
+        self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+        self.assertFalse(effective_wake(plan.interrupt))
 
     def test_effective_wake_consumes_the_persisted_field_alone(self):
         self.assertTrue(effective_wake(INTERRUPT))
@@ -254,6 +284,56 @@ class CommsReceiptTests(unittest.TestCase):
                          scope=SCOPE, message_id="m1")
         self.assertEqual(plan.interrupt, QUEUE)
         self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+
+    # -- the --for-ask silence escalation (Part 2) ------------------------- #
+
+    def _ask(self, **overrides):
+        from otto.comms import AskRecord
+        fields = dict(message_id="ask-1", line="lead", recipient="lead",
+                      run="r", posted_at="2026-12-22T01:00:00Z", answered=False)
+        fields.update(overrides)
+        return AskRecord(**fields)
+
+    def test_silence_escalation_refuses_one_instant_before_and_allows_at_the_deadline(self):
+        from otto.comms import check_silence_escalation
+        # The ask posted 01:00Z declares a 3h window, so the deadline is 04:00Z.
+        with self.assertRaises(CommsError) as raised:
+            check_silence_escalation(self._ask(), now="2026-12-22T03:59:59Z",
+                                     line="lead", recipient="lead", run="r",
+                                     reply_within="3h")
+        self.assertIn("not elapsed", str(raised.exception))
+        # A send at exactly the deadline is a real escalation: no refusal.
+        check_silence_escalation(self._ask(), now="2026-12-22T04:00:00Z",
+                                 line="lead", recipient="lead", run="r",
+                                 reply_within="3h")
+
+    def test_silence_escalation_refuses_an_answered_or_unrelated_ask(self):
+        from otto.comms import check_silence_escalation
+        with self.assertRaises(CommsError) as answered:
+            check_silence_escalation(self._ask(answered=True),
+                                     now="2026-12-22T09:00:00Z", line="lead",
+                                     recipient="lead", run="r", reply_within="3h")
+        self.assertIn("already answered", str(answered.exception))
+        with self.assertRaises(CommsError) as unrelated:
+            check_silence_escalation(self._ask(line="other"),
+                                     now="2026-12-22T09:00:00Z", line="lead",
+                                     recipient="lead", run="r", reply_within="3h")
+        self.assertIn("unrelated", str(unrelated.exception))
+
+    def test_ask_index_marks_a_replied_ask_answered(self):
+        from otto.boards import BoardMessage
+        from otto.comms import build_ask_index
+        ask = BoardMessage(run="r", message_id="ask-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", INTERRUPT) + "\nblocked: x")
+        reply = BoardMessage(run="r", message_id="ans-1", from_role="lead",
+                             to_role="orchestrator", message_type="DECISION",
+                             reply_to="ask-1", body="decision: d")
+        index = build_ask_index([(ask, "2026-12-22T01:00:00Z"),
+                                 (reply, "2026-12-22T02:00:00Z")])
+        self.assertTrue(index["ask-1"].answered)
+        self.assertEqual(index["ask-1"].line, "lead")
+        self.assertEqual(index["ask-1"].posted_at, "2026-12-22T01:00:00Z")
 
 
 if __name__ == "__main__":

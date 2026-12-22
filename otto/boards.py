@@ -1318,6 +1318,32 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                      reader.stats)
 
 
+def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
+                  run: str, logical_board: str | None = None,
+                  extra_types: Mapping[str, str] | None = None) -> tuple:
+    """Every parsed board message in chain order, with its native ``created_at``.
+
+    A read-only, recipient-unfiltered view over the same transport
+    :func:`read_board` uses. The ``comms`` verb needs this for two things the
+    recipient-filtered classification cannot give it: the ask index that
+    ``--for-ask`` validates against, and the just-posted comment's authoritative
+    ``created_at`` for its ``reply due by`` receipt. A comment that does not
+    parse as a message (headerless or malformed) is skipped rather than failing
+    the read -- it is not an ask."""
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
+    records = []
+    for segment, _issue in segments:
+        for (comment_id, body, _author, _url, created, _updated), _page in _iter_segment_comments(
+                reader, repository, segment, expected_count=_issue["comments"]):
+            try:
+                message = parse_message(body, extra_types=extra_types)
+            except BoardFormatError:
+                continue
+            records.append((message, created))
+    return tuple(records)
+
+
 def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
                       root_issue: int, run: str,
                       logical_board: str | None = None) -> dict[int, int]:
