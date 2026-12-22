@@ -1026,6 +1026,32 @@ def _software_ruling(session, receipt, kind, subject):
     return None
 
 
+def _software_transfer(session, receipt, original, decisions, holder):
+    """Whether TD's recorded holder chain authorises adopting an earlier proof.
+
+    Reuses the same holder-chain decision TD's task-accept applies, so no
+    second transfer rule sits beside it. A proof event from the current
+    attempt is not an adoption and is never admitted here.
+    """
+    from .dispatch_commands import holder_chain
+    from .dispatch_ports import DecisionAuthorityPort, command_port
+
+    # A done task drops `state.attempt`; the closed attempt lives on the
+    # reservation, so resolve the current attempt the same way `holder_chain`
+    # does. A proof event from that attempt is not an adoption.
+    current_attempt = session.state.attempt
+    if current_attempt is None and session.state.reservation is not None:
+        current_attempt = session.state.reservation.attempt
+    if original.attempt == current_attempt:
+        return False
+    try:
+        authority = command_port(session.ports, session.invocation,
+                                 "decision_authority", DecisionAuthorityPort)
+    except ValueError:
+        return False
+    return holder_chain(session, receipt, original, authority, decisions, holder)
+
+
 def _software_repository(session, port, merged, proof, binding, receipt, read_results):
     from .dispatch_commands import proof_receipt, repository_gate
     from .dispatch_decisions import exact_run, forward_subject, no_new_failures_subject
@@ -1035,7 +1061,9 @@ def _software_repository(session, port, merged, proof, binding, receipt, read_re
     repo = target.repository
     row = next(r for r in proof.data["repositories"] if r["repository"].lower() == repo)
     original, event = proof_receipt(session, port, row)
-    if (event.ref != proof.ref or original.branch != binding.task_branch
+    adopted = event.ref != proof.ref
+    if ((adopted and not _software_transfer(session, original, event, receipt.decisions, proof.actor))
+            or original.branch != binding.task_branch
             or not _present(original.reference) or not _present(original.run) or original.run.lower() == "latest"
             or original.workflow != binding.workflow or original.branch == target.branch):
         raise ValueError("READY-PROOF differs from the bound submission")

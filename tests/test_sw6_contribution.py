@@ -11,12 +11,14 @@ from unittest.mock import patch
 from otto import contribution_auto_merge as planning
 from otto.config import ContributionConfig
 from test_contribution import (
-    BASE, BASE_TREE, HEAD, HEAD_TREE, FakeRead, changed, fixture, permission, tree_response,
+    BASE, BASE_TREE, DOC, EDIT, HEAD, HEAD_TREE, FakeRead, changed, fixture, permission, tree_response,
 )
 from test_contribution_setup import ACTOR, CHECKS, SETTINGS
 
 
-NOTES = "projects/contribution-automation/notes.md"
+# The positive fixture exercises an actual declared record (the project plan),
+# not an undeclared editorial document: the promised record-only route (R1.5).
+RECORD = "projects/contribution-automation/plan.md"
 MERGED = "8" * 40
 BOT = {"id": ACTOR.user_id, "login": ACTOR.login, "type": "Bot"}
 FOREIGN = {"enabled_by": {"id": 901, "login": "other[bot]", "type": "Bot"}}
@@ -44,11 +46,11 @@ class DisposableVenue:
     lose_ack = False
     lose_readback = False
 
-    def __init__(self, path=NOTES):
+    def __init__(self, path=RECORD, before=DOC, after=EDIT):
         self.target = activation(fixture(rules={path: ("Editorial",)}), True)
         self.reader = r = FakeRead(self.target)
         r.responses[r.prefix]["default_branch"] = "main"
-        base, head, files = changed(self.target, old_path=path)
+        base, head, files = changed(self.target, old_path=path, before=before, after=after)
         r.responses[r.files_path] = files
         r.responses[r.prefix + "/git/trees/" + BASE_TREE + "?recursive=1"] = tree_response(BASE_TREE, base)
         r.responses[r.prefix + "/git/trees/" + HEAD_TREE + "?recursive=1"] = tree_response(HEAD_TREE, head)
@@ -197,13 +199,23 @@ class AutoMergeTests(unittest.TestCase):
                 self.assertEqual(self.venue.reader.pr["auto_merge"], request)
                 self.assertFalse(self.venue.actions)
 
-    def test_explicit_editorial_rule_cannot_authorize_task_or_plan_edits(self):
-        for path in ("projects/contribution-automation/tasks.md", "projects/contribution-automation/plan.md"):
-            with self.subTest(path=path):
-                self.venue = DisposableVenue(path)
-                self.target = self.venue.target
+    def test_declared_authority_path_is_not_authorized_by_an_editorial_rule(self):
+        # tasks.md is a pack-local authority path, held even with an explicit rule.
+        self.venue = DisposableVenue("projects/contribution-automation/tasks.md")
+        self.target = self.venue.target
+        self.assertFalse(self.attempt(enabled=True).ok)
+        self.assertFalse(self.venue.actions)
+
+    def test_declared_record_authority_field_edit_stays_held(self):
+        # An actual declared record admits prose only; a structured authority
+        # field or table inside it stays held (R1.5 fix, authority holds kept).
+        for after in (DOC.replace("Old wording.", "**State:** Final"),
+                      DOC.replace("Old wording.", "| Channel | Status |")):
+            with self.subTest(after=after):
+                self.venue = v = DisposableVenue(after=after)
+                self.target = v.target
                 self.assertFalse(self.attempt(enabled=True).ok)
-                self.assertFalse(self.venue.actions)
+                self.assertFalse(v.actions)
 
     def test_stale_authority_before_enable_after_enable_and_at_commit(self):
         changes = {
@@ -312,7 +324,7 @@ class ScopedCallerTests(unittest.TestCase):
             "GITHUB_REPOSITORY": "example/nested", "GITHUB_REPOSITORY_ID": "41",
             "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": BASE,
             "GITHUB_WORKSPACE": "/fixture", "OTTO_WORKSPACE_ROOT": "dev",
-            "OTTO_EDITORIAL_SECTIONS": json.dumps({NOTES: ["Editorial"]}),
+            "OTTO_EDITORIAL_SECTIONS": json.dumps({RECORD: ["Editorial"]}),
             "OTTO_ACTOR_ID": str(ACTOR.user_id), "OTTO_ACTOR_LOGIN": ACTOR.login,
             "OTTO_EXPECTED_HEAD": HEAD, "OTTO_REQUIRED_CHECKS": json.dumps(CHECKS),
             "GH_TOKEN": "fixture-only",
@@ -336,7 +348,7 @@ class ScopedCallerTests(unittest.TestCase):
         self.pin.assert_called_once_with("c" * 40, "v1")
         self.assertEqual(self.project.call_args.args[1:-1],
                          (41, "example/nested", "main", BASE, "dev", ("c" * 40, "v1"),
-                          {NOTES: ("Editorial",)}))
+                          {RECORD: ("Editorial",)}))
         self.assertIn(MERGED, output)
         self.assertEqual(self.venue.branch["sha"], MERGED)
 
