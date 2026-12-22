@@ -48,6 +48,118 @@ def _err(source: DeclarationSourceMap, key, message: str) -> LocatedError:
     return LocatedError(_loc(source, key), message)
 
 
+_VALID_KINDS = frozenset({"value", "str", "int", "bool", "array"})
+
+
+@dataclass(frozen=True)
+class F:
+    """One field of a structural grammar.
+
+    ``kind`` is the TOML shape the field must take: ``"value"`` (unconstrained),
+    ``"str"``, ``"int"``, ``"bool"`` or ``"array"``. ``nonempty`` and ``line``
+    tighten a string (or every string in an array); an unknown ``kind`` is
+    refused at construction. A field is data — the one walker in :func:`check`
+    is its only reader — so a grammar edit is a declaration edit and never a
+    second code path.
+    """
+
+    kind: str = "value"
+    nonempty: bool = True
+    line: bool = False
+
+    def __post_init__(self):
+        if self.kind not in _VALID_KINDS:
+            raise ValueError(f"unknown field kind {self.kind!r}")
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A closed table grammar: each field's name and its typed spec.
+
+    ``fields`` is an ordered sequence of ``(name, spec)`` pairs, ``spec`` an
+    :class:`F` leaf or a nested :class:`Shape`; a bare ``str`` name is carried
+    as the unconstrained ``F("value")``. ``required`` names the fields that must
+    be present. The walker reads only the names (for the unknown/missing
+    envelope); the specs are the grammar's own per-field description, which a
+    generator reads — no second code path.
+    """
+
+    fields: tuple = ()
+    required: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "fields", tuple(
+            (entry, F("value")) if isinstance(entry, str) else (entry[0], entry[1])
+            for entry in self.fields))
+        object.__setattr__(self, "required", tuple(self.required))
+
+
+def _label(key) -> str:
+    return str(key[-1]) if key else "declaration"
+
+
+def check(data, grammar, *, key=(), source=None, errors=None):
+    """The one structural ``otto.toml`` walker.
+
+    Walks ``data`` against ``grammar`` — a :class:`Shape` for a table or an
+    :class:`F` for a leaf — appending located errors to ``errors`` and returning
+    ``(value, errors)``, where ``value`` is the structurally usable value
+    (``{}``, ``()``, ``""``, ``0`` or ``False`` where the shape refused).
+    ``check`` is strictly structural: the ordered semantic passes run once over
+    its result, never here, so the ``(declaration_or_None, located_errors)``
+    order, wording and source keys are preserved.
+    """
+    errs = [] if errors is None else errors
+    if isinstance(grammar, Shape):
+        if not isinstance(data, dict):
+            errs.append(_err(source, key, f"{_label(key)} must be a table"))
+            return {}, errs
+        names = tuple(name for name, _ in grammar.fields)
+        for name in data:
+            if name not in names:
+                errs.append(_err(source, key + (name,), f"unknown key {name!r}"))
+        for name in grammar.required:
+            if name not in data:
+                errs.append(_err(source, key, f"missing required key {name!r}"))
+        return data, errs
+    if grammar.kind == "str":
+        if not isinstance(data, str) or (grammar.nonempty and not data.strip()):
+            errs.append(_err(source, key, "must be a nonempty string"))
+            return "", errs
+        if grammar.line and any(c in data for c in "\r\n"):
+            errs.append(_err(source, key, "must be one line"))
+        return data, errs
+    if grammar.kind == "int":
+        if not isinstance(data, int) or isinstance(data, bool):
+            errs.append(_err(source, key, "must be an integer"))
+            return 0, errs
+        return data, errs
+    if grammar.kind == "bool":
+        if not isinstance(data, bool):
+            errs.append(_err(source, key, "must be a boolean"))
+            return False, errs
+        return data, errs
+    if grammar.kind == "array":
+        if not isinstance(data, list) or (grammar.nonempty and not all(
+                isinstance(item, str) and item.strip() for item in data)):
+            errs.append(_err(source, key, "must be an array of nonempty strings"))
+            return (), errs
+        return tuple(data), errs
+    return data, errs
+
+
+_STRING = F("str")
+_DESCRIPTION = F("str", line=True)
+_STRING_ARRAY = F("array")
+_DECLARATION_TYPED = {"version": F("int"), "name": _STRING,
+                      "description": _DESCRIPTION}
+DECLARATION = Shape(
+    tuple((name, _DECLARATION_TYPED.get(name, F("value")))
+          for name in sorted(TOP_KEYS)),
+    ("version", "name", "description", "arguments"))
+_BINDING_ANY = Shape(("name", "kind"))
+
+
 @dataclass(frozen=True)
 class Declaration:
     name: str
@@ -182,40 +294,6 @@ def load_declaration_workspace(root):
                       MappingProxyType({}))
 
 
-class _Validator:
-    def __init__(self, source: DeclarationSourceMap, stem: str):
-        self.source = source
-        self.stem = stem
-        self.errors: list[LocatedError] = []
-
-    def fail(self, key, message: str):
-        self.errors.append(_err(self.source, key, message))
-
-    def table(self, value, key, allowed, required=()):
-        if not isinstance(value, dict):
-            self.fail(key, f"{key[-1] if key else 'declaration'} must be a table")
-            return {}
-        for name in value:
-            if name not in allowed:
-                self.fail(key + (name,), f"unknown key {name!r}")
-        for name in required:
-            if name not in value:
-                self.fail(key, f"missing required key {name!r}")
-        return value
-
-    def string(self, value, key, *, line=False) -> str:
-        if not isinstance(value, str) or not value.strip():
-            self.fail(key, "must be a nonempty string")
-            return ""
-        if line and any(c in value for c in "\r\n"):
-            self.fail(key, "must be one line")
-        return value
-
-    def strings(self, value, key) -> tuple:
-        if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-            self.fail(key, "must be an array of nonempty strings")
-            return ()
-        return tuple(value)
 
 
 def _validate_valueref(v, key, fail, *, args, bindings, effects=(), allow_result=True,
@@ -288,17 +366,16 @@ def _validate_inputs(inputs, key, fail, **ctx):
 
 def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     from . import builtins as _builtins
-    v = _Validator(source, stem)
-    fail = v.fail
+
+    errors: list[LocatedError] = []
+
+    def fail(key, message: str):
+        errors.append(_err(source, key, message))
+
     if not isinstance(data, dict):
         fail((), "declaration must be a table")
-        return None, v.errors
-    for name in data:
-        if name not in TOP_KEYS:
-            fail((name,), f"unknown key {name!r}")
-    for name in ("version", "name", "description", "arguments"):
-        if name not in data:
-            fail((), f"missing required key {name!r}")
+        return None, errors
+    data, errors = check(data, DECLARATION, source=source, errors=errors)
     if type(data.get("version")) is not int or data.get("version") != 1:
         fail(("version",), "unsupported declaration version; expected 1")
     name = data.get("name") if isinstance(data.get("name"), str) else ""
@@ -306,7 +383,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         fail(("name",), f"invalid command name {name!r}")
     elif name != stem:
         fail(("name",), f"command name {name!r} must equal file stem {stem!r}")
-    description = v.string(data.get("description", ""), ("description",), line=True)
+    description, errors = check(data.get("description", ""), _DESCRIPTION,
+                                key=("description",), source=source, errors=errors)
     # arguments
     raw_args = data.get("arguments", [])
     arguments = []
@@ -318,9 +396,10 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         raw_args = []
     for i, entry in enumerate(raw_args):
         key = ("arguments", i)
-        entry = v.table(entry, key, {"name", "type", "position", "flags", "required",
-                                     "repeat", "choices", "default", "help"},
-                        ("name", "type"))
+        entry, errors = check(
+            entry, Shape(("name", "type", "position", "flags", "required",
+                          "repeat", "choices", "default", "help"), ("name", "type")),
+            key=key, source=source, errors=errors)
         aname = entry.get("name")
         if not isinstance(aname, str) or not _NAME.fullmatch(aname or ""):
             fail(key + ("name",), f"invalid argument name {aname!r}")
@@ -343,7 +422,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             if atype == "boolean":
                 fail(key, "boolean arguments must be flags")
         if has_flags:
-            flags = v.strings(entry.get("flags"), key + ("flags",))
+            flags, errors = check(entry.get("flags"), _STRING_ARRAY,
+                                  key=key + ("flags",), source=source, errors=errors)
             for fl in flags:
                 if not fl.startswith("--") or len(fl) < 3 or any(c.isspace() for c in fl):
                     fail(key + ("flags",), f"invalid flag {fl!r}")
@@ -362,7 +442,9 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             elif entry["repeat"] and not has_flags:
                 fail(key + ("repeat",), "repeat arguments must be flags")
         if "choices" in entry:
-            choices = v.strings(entry["choices"], key + ("choices",)) if atype == "string" else entry["choices"]
+            choices = (check(entry["choices"], _STRING_ARRAY, key=key + ("choices",),
+                             source=source, errors=errors)[0]
+                       if atype == "string" else entry["choices"])
             if atype == "integer":
                 if not isinstance(choices, list) or not choices or not all(type(c) is int for c in choices):
                     fail(key + ("choices",), "integer choices must be a nonempty array of integers")
@@ -386,7 +468,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     # state
     reader = None
     if "state" in data:
-        state = v.table(data["state"], ("state",), {"reader"}, ("reader",))
+        state, errors = check(data["state"], Shape(("reader",), ("reader",)),
+                              key=("state",), source=source, errors=errors)
         reader = state.get("reader")
         if not isinstance(reader, str) or not _RULE_NAME.fullmatch(reader or "") or ".." in (reader or ""):
             fail(("state", "reader"), f"invalid state reader name {reader!r}")
@@ -411,16 +494,21 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         elif bname in binding_names:
             fail(key + ("name",), f"duplicate binding name {bname!r}")
         if kind == "record":
-            entry = v.table(entry, key, {"name", "kind", "record_kind", "id"},
-                            ("name", "kind", "record_kind", "id"))
-            v.string(entry.get("record_kind", ""), key + ("record_kind",))
+            entry, errors = check(
+                entry, Shape(("name", "kind", "record_kind", "id"),
+                             ("name", "kind", "record_kind", "id")),
+                key=key, source=source, errors=errors)
+            check(entry.get("record_kind", ""), _STRING, key=key + ("record_kind",),
+                  source=source, errors=errors)
             _validate_valueref(entry.get("id"), key + ("id",), fail,
                                args=arg_names, bindings=set(binding_names),
                                allow_result=False)
         elif kind == "row":
-            entry = v.table(entry, key, {"name", "kind", "owner", "file", "section",
-                                         "header", "key_columns", "key", "key_mode"},
-                            ("name", "kind", "owner", "header", "key_columns", "key"))
+            entry, errors = check(
+                entry, Shape(("name", "kind", "owner", "file", "section",
+                              "header", "key_columns", "key", "key_mode"),
+                             ("name", "kind", "owner", "header", "key_columns", "key")),
+                key=key, source=source, errors=errors)
             owner = entry.get("owner")
             if not isinstance(owner, str) or owner not in binding_by_name or binding_by_name[owner].get("kind") != "record":
                 fail(key + ("owner",), f"row owner {owner!r} must name an earlier record binding")
@@ -429,11 +517,14 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                 if not isinstance(fval, str) or _path_reason(fval, allow_dot=False):
                     fail(key + ("file",), f"invalid contained sibling file {fval!r}")
             if "section" in entry:
-                v.string(entry.get("section", ""), key + ("section",))
-            header = v.strings(entry.get("header"), key + ("header",))
+                check(entry.get("section", ""), _STRING, key=key + ("section",),
+                      source=source, errors=errors)
+            header, errors = check(entry.get("header"), _STRING_ARRAY,
+                                   key=key + ("header",), source=source, errors=errors)
             if header and len(set(header)) != len(header):
                 fail(key + ("header",), "header columns must be unique")
-            key_columns = v.strings(entry.get("key_columns"), key + ("key_columns",))
+            key_columns, errors = check(entry.get("key_columns"), _STRING_ARRAY,
+                                        key=key + ("key_columns",), source=source, errors=errors)
             if not key_columns:
                 fail(key + ("key_columns",), "key_columns must be nonempty")
             for col in key_columns:
@@ -452,7 +543,7 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                                        bindings=set(binding_names), allow_result=False)
         else:
             fail(key + ("kind",), f"invalid binding kind {kind!r}; expected record or row")
-            entry = v.table(entry, key, {"name", "kind"})
+            entry, errors = check(entry, _BINDING_ANY, key=key, source=source, errors=errors)
         if isinstance(bname, str):
             binding_names.add(bname)
             binding_by_name[bname] = entry
@@ -461,16 +552,20 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     authority = None
     if "authority" in data:
         akey = ("authority",)
-        authority = v.table(data["authority"], akey, {"actor", "allowed", "roles", "source"},
-                            ("actor", "allowed", "roles", "source"))
+        authority, errors = check(
+            data["authority"], Shape(("actor", "allowed", "roles", "source"),
+                                     ("actor", "allowed", "roles", "source")),
+            key=akey, source=source, errors=errors)
         _validate_valueref(authority.get("actor"), akey + ("actor",), fail,
                            args=arg_names, bindings=binding_names, allow_result=False)
         _validate_valueref(authority.get("allowed"), akey + ("allowed",), fail,
                            args=arg_names, bindings=binding_names, allow_result=False)
-        roles = v.strings(authority.get("roles"), akey + ("roles",))
+        roles, errors = check(authority.get("roles"), _STRING_ARRAY,
+                              key=akey + ("roles",), source=source, errors=errors)
         if not roles:
             fail(akey + ("roles",), "roles must be nonempty")
-        v.string(authority.get("source", ""), akey + ("source",))
+        check(authority.get("source", ""), _STRING, key=akey + ("source",),
+              source=source, errors=errors)
     # guards
     raw_guards = data.get("guards", [])
     guards = []
@@ -481,9 +576,10 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         raw_guards = []
     for i, entry in enumerate(raw_guards):
         key = ("guards", i)
-        entry = v.table(entry, key, {"id", "builtin", "rule", "check", "inputs",
-                                     "context", "source", "satisfied_by",
-                                     "override"}, ("id", "source"))
+        entry, errors = check(
+            entry, Shape(("id", "builtin", "rule", "check", "inputs", "context",
+                          "source", "satisfied_by", "override"), ("id", "source")),
+            key=key, source=source, errors=errors)
         gid = entry.get("id")
         if not isinstance(gid, str) or not _NAME.fullmatch(gid or ""):
             fail(key + ("id",), f"invalid guard id {gid!r}")
@@ -504,7 +600,9 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         if "satisfied_by" in entry:
             if "rule" not in entry:
                 fail(key + ("satisfied_by",), "satisfied_by is allowed only for rule guards")
-            for nm in v.strings(entry["satisfied_by"], key + ("satisfied_by",)):
+            names, errors = check(entry["satisfied_by"], _STRING_ARRAY,
+                                  key=key + ("satisfied_by",), source=source, errors=errors)
+            for nm in names:
                 if not _RULE_NAME.fullmatch(nm):
                     fail(key + ("satisfied_by",), f"invalid decision reader name {nm!r}")
         _validate_inputs(entry.get("inputs"), key + ("inputs",), fail, args=arg_names,
@@ -513,8 +611,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             _validate_path_exists_inputs(entry.get("inputs"), key + ("inputs",),
                                          fail, binding_by_name)
         if "override" in entry:
-            _validate_guard_override(v, entry, key, arg_specs, override_args,
-                                     _builtins)
+            _validate_guard_override(entry, key, arg_specs, override_args, _builtins,
+                                     fail, source, errors)
         if "context" in entry and isinstance(entry["context"], dict):
             for cname, cval in entry["context"].items():
                 if cname not in ("base", "event", "body_file"):
@@ -535,8 +633,10 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         fail(("effects", 0), "missing-authority: effectful declaration must declare [authority]")
     for i, entry in enumerate(raw_effects):
         key = ("effects", i)
-        entry = v.table(entry, key, {"id", "builtin", "rule", "inputs", "purpose",
-                                     "record", "requires", "list_join"}, ("id",))
+        entry, errors = check(
+            entry, Shape(("id", "builtin", "rule", "inputs", "purpose", "record",
+                          "requires", "list_join"), ("id",)),
+            key=key, source=source, errors=errors)
         eid = entry.get("id")
         if not isinstance(eid, str) or not _NAME.fullmatch(eid or ""):
             fail(key + ("id",), f"invalid effect id {eid!r}")
@@ -580,7 +680,9 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                              effects=tuple(effect_ids), allow_result=True)
         if "record" in entry:
             rkey = key + ("record",)
-            record = v.table(entry["record"], rkey, {"target", "values"}, ("target", "values"))
+            record, errors = check(entry["record"], Shape(("target", "values"),
+                                                          ("target", "values")),
+                                   key=rkey, source=source, errors=errors)
             target = record.get("target")
             if not isinstance(target, str) or target not in binding_by_name:
                 fail(rkey + ("target",), f"record target {target!r} is not a declared binding")
@@ -600,8 +702,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         if isinstance(eid, str):
             effect_ids.append(eid)
         effects.append(entry)
-    if v.errors:
-        return None, v.errors
+    if errors:
+        return None, errors
     decl = Declaration(name, description, rel, source,
                        MappingProxyType(dict(data)),
                        tuple(arguments), reader, tuple(bindings),
@@ -712,12 +814,13 @@ def _validate_path_exists_inputs(inputs, key, fail, binding_by_name):
             fail(key + ("allow_dir",), "path-exists allow_dir must be a literal boolean")
 
 
-def _validate_guard_override(v, entry, key, arg_specs, override_args, builtins_module):
+def _validate_guard_override(entry, key, arg_specs, override_args, builtins_module,
+                             fail, source, errors):
     """Validate one optional ``[guards.override]`` against its guard and args."""
-    fail = v.fail
     okey = key + ("override",)
-    ov = v.table(entry["override"], okey, {"arg", "min_length", "codes"},
-                 ("arg", "min_length", "codes"))
+    ov, errors = check(entry["override"], Shape(("arg", "min_length", "codes"),
+                                                ("arg", "min_length", "codes")),
+                       key=okey, source=source, errors=errors)
     builtin = entry.get("builtin")
     overridable = builtins_module.OVERRIDABLE_GUARD_CODES
     if builtin not in overridable:
