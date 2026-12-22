@@ -490,3 +490,133 @@ def derive_routes_from_paths(paths: Sequence[Path | str], *, default_check_in: s
         return empty_routes()
     return derive_routes([(source, text) for source, text in briefs],
                          default_check_in=default_check_in)
+
+
+# --------------------------------------------------------------------------- #
+# CL-4a: one generated relay/wake projection from the declared bindings.
+#
+# The brief ``otto-schedule`` fences stay authoritative until CL-4b flips them,
+# so this file gains exactly one *writer* — :func:`export_relay_projection` —
+# and no second producer: it renders each declared ``[bindings.<assignment>]``
+# back into the same single ``otto-schedule`` schema and calls the same
+# :func:`derive_routes`/:func:`derive_slots` the fences already use, so the
+# export and the fences can never disagree on shape. ``_schedules_command`` is
+# read-only and is never called here.
+# --------------------------------------------------------------------------- #
+
+#: The one ``otto schedules export --format`` name this writer produces.
+EXPORT_FORMATS = ("relay",)
+
+#: The relay projection's pinned top-level shape: one object of ``routes`` and
+#: ``slots``. A name outside this set is refused rather than read.
+RELAY_PROJECTION_FIELDS = frozenset({"version", "routes", "slots"})
+
+#: The relay projection's pinned version.
+RELAY_PROJECTION_VERSION = 1
+
+#: Every field one exported route row may carry — exactly what ``derive_routes``
+#: emits, so the pinned consumer (``otto.wake.WakeRoute.from_route``) reads the
+#: export unchanged.
+RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
+                                "session", "timezone", "recurrence", "due_minutes",
+                                "check_in", "scope", "resource_policy",
+                                "board", "trusted", "wake", "wake_owner"})
+
+#: The schedule facts every projected binding must declare. A binding missing one
+#: renders an empty scalar, which the derivation refuses — so a malformed
+#: binding fails the whole projection closed rather than dropping a row.
+_BINDING_REQUIRED = ("role", "run", "binding_id", "generation", "session",
+                     "timezone", "due_minutes", "scope", "resource_policy")
+
+#: The optional schedule facts, rendered only when the binding declares them.
+_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner")
+
+
+def _toml_scalar(value: object) -> str:
+    """One TOML scalar/array literal for a value the bindings already validated."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_scalar(item) for item in value) + "]"
+    raise TypeError(f"cannot render {value!r} as a TOML value")
+
+
+def binding_declaration(binding: object) -> str:
+    """Render one ``CommsBinding`` back into the single ``otto-schedule`` schema.
+
+    The export and the brief fences therefore read exactly one declaration shape;
+    a required field the binding omits renders as the empty scalar, which the
+    derivation refuses, so a malformed binding fails closed instead of producing a
+    row from a guess.
+    """
+    lines: list[str] = []
+    for name in _BINDING_REQUIRED:
+        value = getattr(binding, name, None)
+        lines.append(f"{name} = {_toml_scalar('' if value is None else value)}")
+    for name in _BINDING_OPTIONAL:
+        value = getattr(binding, name, None)
+        if value is None:
+            continue
+        lines.append(f"{name} = {_toml_scalar(list(value) if name == 'trusted' else value)}")
+    return "\n".join(lines)
+
+
+def _binding_brief(binding: object) -> str:
+    """One binding as a brief whose canonical state is exactly ``running``."""
+    return f"**State:** {RUNNING}\n\n```{BLOCK_INFO}\n{binding_declaration(binding)}\n```\n"
+
+
+def _workspace_check_in(workspace: object) -> str:
+    """The workspace's declared ``[orchestration] check_in``, or the default."""
+    from ..config import DEFAULT_CHECK_IN
+
+    orchestration = getattr(getattr(workspace, "config", None), "orchestration", None)
+    declared = getattr(orchestration, "check_in", None)
+    return declared or DEFAULT_CHECK_IN
+
+
+def export_relay_projection(workspace: object, *, bindings) -> dict:
+    """The one writer: the relay/wake projection derived from the declared bindings.
+
+    ``bindings`` is the workspace's ``[bindings.<assignment>]`` mapping (one
+    ``CommsBinding`` per assignment); ``workspace`` supplies the declared
+    ``[orchestration] check_in`` default. Both the ``routes`` and the ``slots``
+    come from the *same* :func:`derive_routes`/:func:`derive_slots` the brief
+    fences already use, so there is one producer and one writer — never a
+    read-only call to ``_schedules_command``. An **absent** binding generates
+    nothing (the projection carries no row for an assignment it does not
+    declare); a **malformed** one fails the whole projection closed, because both
+    derivations return their empty shape rather than a guessed row.
+    """
+    default_check_in = _workspace_check_in(workspace)
+    pairs = [(f"bindings/{assignment}", _binding_brief(binding))
+             for assignment, binding in sorted(bindings.items())]
+    routes = derive_routes(pairs, default_check_in=default_check_in)
+    slots = derive_slots(pairs, default_check_in=default_check_in)
+    return {"version": RELAY_PROJECTION_VERSION,
+            "routes": routes["routes"], "slots": slots["slots"]}
+
+
+def read_relay_projection(data: object) -> dict:
+    """Read a relay projection against its pinned schema, or refuse (fail closed).
+
+    The schema is exactly ``{version, routes, slots}``; every route row is
+    ``derive_routes``' own field set, so the pinned consumer
+    (``otto.wake.WakeRoute.from_route``) reads an export it did not have to trust.
+    """
+    if not isinstance(data, dict) or set(data) != RELAY_PROJECTION_FIELDS:
+        raise ValueError("a relay projection is exactly {version, routes, slots}")
+    if data["version"] != RELAY_PROJECTION_VERSION:
+        raise ValueError(f"unsupported relay projection version {data['version']!r}")
+    for key in ("routes", "slots"):
+        if not isinstance(data[key], list):
+            raise ValueError(f"a relay projection's {key} must be a list")
+    for route in data["routes"]:
+        if not isinstance(route, dict) or not set(route) <= RELAY_ROUTE_FIELDS:
+            raise ValueError("a relay route carries a field outside the pinned schema")
+    return data
