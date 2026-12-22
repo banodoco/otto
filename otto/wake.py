@@ -57,7 +57,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Iterable, Mapping, Protocol, Sequence
 
 from . import boards
 from .hosts import worker_checkpoint, worker_health
@@ -1756,6 +1756,43 @@ class LaunchOnWake:
         status = "unknown" if delivery.status == launch.UNCERTAIN_AFTER_START else "refused"
         return boards.DeliveryOutcome(
             status, reason=f"the {delivery.backend} backend {delivery.status}: {delivery.detail}")
+
+
+# --- the one wake path: an eligible role chat and a Quick chat ------------
+
+
+def wake_path(route: WakeRoute | Mapping[str, Any], *, workspace: Path | str,
+              renderer: Any, state_dir: Path | str,
+              jobs: JobObservation | None = None, backend: Any = None, routes: Any = None,
+              ttl_seconds: int | None = None, clock=time.time,
+              thread: Any = None, fence: Any = None, bot_logins: Iterable[str] = (),
+              stop: Any = None) -> Any:
+    """HC-4b.5: the single wake path a role chat and a Quick chat both run on.
+
+    A role's board and a Quick-chat thread are the same boarding act -- one
+    trusted message, one bounded on-demand worker and one durable queue -- so
+    both are built here over *one* :class:`LaunchOnWake`, sharing the same
+    injected observer (``jobs``), backend, route projection and state directory.
+    A Quick-chat thread (named by ``thread``) is returned wrapped in its
+    archive/reopen guard (:class:`otto.runtime.quick_chat.QuickChatWake`); a role
+    route is returned as the bare adapter. The choice is data -- a binding or a
+    fence, never a second code path -- so two wake paths cannot drift apart.
+    """
+    adapter = LaunchOnWake(
+        route=route, workspace=workspace, renderer=renderer, jobs=jobs,
+        backend=backend, routes=routes, state_dir=state_dir,
+        ttl_seconds=ttl_seconds, clock=clock)
+    if thread is None and fence is None:
+        return adapter
+    # Imported on use, exactly as ``_launch_module`` reaches ``launch``: a wheel
+    # that never wakes a Quick chat never imports the thread module.
+    from .runtime import quick_chat
+    if thread is None:
+        raise WakeRefused("a Quick-chat wake path needs its thread binding")
+    if fence is None:
+        raise WakeRefused("a Quick-chat wake path needs its archive/reopen fence")
+    return quick_chat.QuickChatWake(thread, adapter=adapter, fence=fence,
+                                    bot_logins=bot_logins, stop=stop, clock=clock)
 
 
 # --- the #502 driver, loaded from the operator's checkout ----------------
