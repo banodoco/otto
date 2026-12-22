@@ -16,6 +16,9 @@ scenario                     expected outcome
 ===========================  ==================================================
 N default                    a request with no route uses the binding route
 justified X                  a different route needs a recorded reason
+approved escalation          only a route the grant approves is reachable
+distinct helper identity     a new launch cannot reuse a live capacity slot
+parent exclusions            a helper brief keeps the parent's exclusions
 permitted delegation         a binding with no ``delegate_to`` cannot delegate
 same-call siblings           one call spawns several linked helpers
 restricted writes            paths outside the parent grant are refused
@@ -103,6 +106,7 @@ class Rig(unittest.TestCase):
         kwargs.setdefault("session", "session-root")
         kwargs.setdefault("route", "X")
         kwargs.setdefault("helper_route", _HELPER)
+        kwargs.setdefault("approved_routes", ("X",))
         kwargs.setdefault("scope", ("otto/hosts/", "tests/"))
         kwargs.setdefault("expires_at", 10_000.0)
         return ParentGrant(**kwargs)
@@ -134,6 +138,46 @@ class RouteResolution(Rig):
         self.assertEqual(launch.route, "X")
         self.assertEqual(launch.reason, "reproduce a crash race")
 
+    def test_a_route_the_grant_does_not_approve_is_refused(self):
+        # ``S`` is a real route, and the request even carries a reason, but this
+        # grant approves only ``X`` for escalation: a reason is not a permission.
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("design", route="S", reason="hard problem")],
+                              tool_call="call-1")
+        self.assertIn("helper-route-not-approved", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0)
+        self.assertEqual(launcher.store.children("op-root"), ())
+
+    def test_each_approved_escalation_route_is_reachable(self):
+        launcher = self.launcher(grant=self.grant(approved_routes=("S",)))
+        (launch,) = launcher.delegate(
+            [request("design", route="S", reason="the plan needs judgement")],
+            tool_call="call-1")
+        self.assertEqual(launch.route, "S")
+        self.assertEqual(launch.reason, "the plan needs judgement")
+
+    def test_the_helper_route_needs_no_separate_approval(self):
+        # The declared helper route is approved by declaration alone, even when
+        # the grant approves no other route at all.
+        grant = self.grant(approved_routes=())
+        self.assertTrue(grant.approves(_HELPER))
+        self.assertFalse(grant.approves("X"))
+        (launch,) = self.launcher(grant=grant).delegate(
+            [request("survey")], tool_call="call-1")
+        self.assertEqual(launch.route, _HELPER)
+
+    def test_an_unapproved_route_is_refused_before_a_sibling_is_charged(self):
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"),
+                               request("design", route="S", reason="hard problem")],
+                              tool_call="call-1")
+        self.assertIn("helper-route-not-approved", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0,
+                         "a refused call leaves no slot charged")
+        self.assertEqual(launcher.store.children("op-root"), ())
+
     def test_a_parent_without_delegate_to_may_not_delegate(self):
         launcher = self.launcher(grant=self.grant(helper_route=None))
         with self.assertRaises(HelperError) as caught:
@@ -152,6 +196,20 @@ class RouteResolution(Rig):
                                          expires_at=500.0)
         self.assertEqual((grant.route, grant.helper_route), ("X", "N"))
         self.assertTrue(grant.is_root)
+
+    def test_a_binding_may_name_the_routes_the_grant_approves(self):
+        grant = ParentGrant.from_binding(
+            {"role": "X", "delegate_to": "N", "approved_routes": ["X", "S"]},
+            parent_id="op-1", root_id="op-1", session="s-1", scope=("otto/",),
+            expires_at=500.0)
+        self.assertEqual(grant.approved_routes, ("X", "S"))
+        self.assertTrue(grant.approves("S"))
+        # An explicit argument wins over the binding's own list.
+        explicit = ParentGrant.from_binding(
+            {"role": "X", "delegate_to": "N", "approved_routes": ["S"]},
+            parent_id="op-1", root_id="op-1", session="s-1", scope=("otto/",),
+            expires_at=500.0, approved_routes=["X"])
+        self.assertEqual(explicit.approved_routes, ("X",))
 
 
 class SiblingLaunches(Rig):
@@ -217,6 +275,20 @@ class BoundedGrant(Rig):
             tool_call="call-1")
         self.assertEqual(launch.allowed_paths, ("otto/hosts/",))
         self.assertEqual(len(launch.brief_sha256), 64)
+
+    def test_a_helper_brief_keeps_the_parent_exclusions(self):
+        # A helper may narrow its parent's exclusions, never drop them: the
+        # rendered brief carries the union of the parent's and the request's.
+        launcher = self.launcher(brief={**_BRIEF, "excluded_paths": ("otto/boards.py",)})
+        rendered = launcher._render(
+            request("survey", excluded_paths=("otto/hosts/base.py", "otto/boards.py")))
+        self.assertIn("otto/boards.py", rendered.text)
+        self.assertIn("otto/hosts/base.py", rendered.text)
+        # A union, not a concatenation: the shared exclusion is rendered once.
+        self.assertEqual(rendered.text.count("otto/boards.py"), 1)
+        (launch,) = launcher.delegate(
+            [request("survey", excluded_paths=("otto/hosts/base.py",))], tool_call="call-1")
+        self.assertEqual(launch.brief_sha256, rendered.sha256)
 
     def test_a_helper_may_not_delegate_further(self):
         nested = self.grant(parent_id="op-helper-1", root_id="op-root")
@@ -308,6 +380,39 @@ class CapacityCharge(Rig):
         self.assertIn("capacity-full", str(caught.exception))
         self.assertEqual(launcher.limits.occupancy(), 0, "a refused call releases its charge")
         self.assertEqual(launcher.store.children("op-root"), ())
+
+    def test_same_named_siblings_in_one_call_are_refused(self):
+        # Two siblings named alike at one generation would share the capacity key
+        # ``{root}/{name}/{generation}`` -- one live slot for two launches.  The
+        # call is refused before anything is charged.
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"), request("survey")], tool_call="call-1")
+        self.assertIn("duplicate-helper-identity", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0)
+        self.assertEqual(launcher.store.children("op-root"), ())
+
+    def test_same_named_siblings_at_distinct_generations_get_their_own_slots(self):
+        launcher = self.launcher(limits=self.limits(slots=2))
+        launches = launcher.delegate(
+            [request("survey"), request("survey", generation=2)], tool_call="call-1")
+        self.assertEqual([l.capacity_key for l in launches],
+                         ["op-root/survey/1", "op-root/survey/2"])
+        self.assertEqual(launcher.limits.occupancy(), 2)
+
+    def test_a_distinct_launch_cannot_reuse_a_live_capacity_key(self):
+        launcher = self.launcher()
+        (first,) = launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual(first.capacity_key, "op-root/survey/1")
+        # A later call -- and so a distinct launch id -- that lands on the same
+        # live key is refused: it would otherwise run as a second helper on the
+        # first helper's slot.  Only this attempt's own replay may reuse a key.
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey")], tool_call="call-2")
+        self.assertIn("capacity-key-reused", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        self.assertEqual([l.launch_id for l in launcher.store.children("op-root")],
+                         [first.launch_id])
 
 
 class AtomicCall(Rig):
