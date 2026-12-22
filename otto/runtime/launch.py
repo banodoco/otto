@@ -1225,6 +1225,31 @@ class AwsEc2Backend(HostBackend):
     """
 
     name = "aws-ec2"
+    def __init__(self, config: Mapping[str, Any] | None = None, *,
+                 on_demand=None) -> None:
+        super().__init__(config)
+        #: Optional: resolve (or reuse a warm) host when the launch pins none, so
+        #: a worker is started per admission instead of only on a pre-provisioned
+        #: static instance.  Injected as ``Callable[[LaunchRequest], str]`` and
+        #: never guessed; absent, the backend keeps today's static-host refusal.
+        self.on_demand = on_demand
+
+    def resolve_host(self, request: LaunchRequest) -> str | None:
+        """The host this request delivers to, or ``None``.
+
+        A pinned ``--host`` or ``[backends.aws].instance_id`` is authoritative.
+        A launch that pins none falls to the injected on-demand resolver, whose
+        refusal or failure is reported as a named refusal rather than a host.
+        """
+        pinned = request.host or str(self.config.get("instance_id") or "")
+        if pinned or self.on_demand is None:
+            return pinned or None
+        try:
+            resolved = str(self.on_demand(request) or "").strip()
+        except Exception as exc:
+            raise BackendUnavailable(f"on-demand host resolution failed: {exc}") from exc
+        return resolved or None
+
 
     def sizes(self) -> dict[str, str]:
         configured = self.config.get("sizes") or {}
@@ -1262,8 +1287,10 @@ class AwsEc2Backend(HostBackend):
             return sizes[request.size]
         return str(self.config.get("instance_type") or DEFAULT_AWS_SIZES["medium"])
 
-    def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md") -> tuple[str, ...]:
-        instance = request.host or str(self.config.get("instance_id") or "")
+    def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md",
+             instance: str | None = None) -> tuple[str, ...]:
+        instance = instance if instance is not None else (
+            request.host or str(self.config.get("instance_id") or ""))
         argv = [*self.cli(), "run",
                 "--instance-id", instance or "<instance-id>",
                 "--prompt-file", brief_path,
@@ -1285,7 +1312,12 @@ class AwsEc2Backend(HostBackend):
                         f"(limit {limit}); size {request.size or 'default'} → "
                         f"{self.instance_type(request)}"),
                 command=plan, payload_bytes=request.payload_bytes)
-        instance = request.host or str(self.config.get("instance_id") or "")
+        try:
+            instance = self.resolve_host(request)
+        except BackendUnavailable as exc:
+            return DeliveryOutcome(
+                self.name, "refused", detail=str(exc),
+                command=plan, payload_bytes=request.payload_bytes)
         if not instance:
             return DeliveryOutcome(
                 self.name, "refused",
@@ -1303,7 +1335,12 @@ class AwsEc2Backend(HostBackend):
                 brief_path = Path(directory) / "brief.md"
                 brief_path.write_text(request.text, encoding="utf-8")
                 os.chmod(brief_path, 0o600)
-                argv = list(self.plan(request, brief_path=str(brief_path)))
+                argv = list(self.plan(request, brief_path=str(brief_path),
+                                      instance=instance))
+                # Every outcome past the submit reports the argv actually run, so
+                # an on-demand resolution is visible in the receipt, not a
+                # ``<instance-id>`` placeholder.
+                plan = tuple(argv)
                 completed = subprocess.run(argv, capture_output=True, text=True,
                                            timeout=request.timeout_seconds, check=False)
         except subprocess.TimeoutExpired:

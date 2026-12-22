@@ -1065,6 +1065,40 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.status, "refused")
         self.assertIn("no instance", outcome.detail)
 
+    def test_aws_backend_resolves_an_on_demand_host_when_it_pins_none(self):
+        """Beyond a static host: with no ``--host``/``instance_id`` an injected
+        resolver names the host, so a worker is started on demand (HC-4b.4)."""
+        script = ("import json; "
+                  "print(json.dumps({'job_id': 'abc', 'instance_id': 'i-warm'}))")
+        seen = []
+        backend = launch_mod.AwsEc2Backend(
+            {"cli": [sys.executable, "-c", script]},
+            on_demand=lambda request: seen.append(request.appointment.appointment_id)
+            or "i-warm")
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "delivered")
+        self.assertEqual(seen, [request.appointment.appointment_id])
+        self.assertIn("i-warm", outcome.command)
+
+    def test_aws_backend_reports_a_failed_on_demand_resolution_as_a_refusal(self):
+        """A resolver that cannot name a host refuses (replayable), never runs."""
+        def unavailable(request):
+            raise RuntimeError("no warm instance is available")
+
+        backend = launch_mod.AwsEc2Backend(
+            {"cli": [sys.executable, "-c", "pass"]}, on_demand=unavailable)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("on-demand host resolution failed", outcome.detail)
+
     def test_aws_backend_reports_a_post_start_timeout_as_uncertain(self):
         """A fleet driver that overruns its deadline is ``uncertain_after_start``,
         not a replayable ``refused`` (Rule O3 on the highest-cost backend)."""
