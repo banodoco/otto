@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-p1-read-model-and-document-spine; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Consolidate Otto around one neutral core](../../releases/architecture-consolidation.md) (draft) → [architecture-consolidation](../../releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued)
+[Strategy](../../strategy.md) · [Consolidate Otto around one neutral core](../../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** p1-read-model-and-document-spine

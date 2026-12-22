@@ -2,26 +2,26 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-architecture-consolidation; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Consolidate Otto around one neutral core](../../architecture-consolidation.md) (draft) · [Read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) · [Decision and commit boundary](../../../projects/p2-decision-and-commit-boundary/plan.md) · [Strata, CLI and pack composition](../../../projects/p3-strata-cli-and-pack-composition/plan.md) · [Headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/plan.md) · [Peripheral disposition and deletion](../../../projects/p5-peripheral-disposition-and-deletion/plan.md)
+[Strategy](../../../strategy.md) · [Consolidate Otto around one neutral core](../../architecture-consolidation.md) (active) · [Read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) · [Decision and commit boundary](../../../projects/p2-decision-and-commit-boundary/plan.md) · [Strata, CLI and pack composition](../../../projects/p3-strata-cli-and-pack-composition/plan.md) · [Headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/plan.md) · [Peripheral disposition and deletion](../../../projects/p5-peripheral-disposition-and-deletion/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** architecture-consolidation
 
 **Release:** release:architecture-consolidation
 
-**Status:** queued
+**Status:** active
 
-**State:** awaiting-owner-go
+**State:** Open — the owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on the merge of [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`); current state is on the [release master](../../architecture-consolidation.md). WIP-first on board [#175](https://github.com/banodoco/otto/issues/175): finish `P1`'s last cards (`P1-7a` Part 2b, `RS1`, `R`) and run `P3-1` (delta inventory + Strata-DAG test) alongside, then `P2` → `P3-2..R`.
 
-**Go:** pending (requires RS0 rulings + owner Go)
+**Go:** given — the owner's opening decision of 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`). It covers this brief and its projects' recorded owner decisions and review rounds; the six `RS0` forks and publication stay owner-only.
 
-**Orchestrator:** TBD
+**Orchestrator:** `transitions-dispatch-orchestrator` on [#175](https://github.com/banodoco/otto/issues/175).
 
-**Dispatcher:** TBD
+**Dispatcher:** not yet appointed; the Lead appoints it.
 
 **Reviewer:** fresh S/T per stop
 
-**Board:** TBD
+**Board:** [#175](https://github.com/banodoco/otto/issues/175), for `P1`–`P3`.
 
 ## Relationships
 
