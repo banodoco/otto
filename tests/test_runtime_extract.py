@@ -468,7 +468,7 @@ class CanonicalToolsTests(unittest.TestCase):
                        "`idle` when no actionable work remains",
                        "drain and stop cleanly",
                        "verifiable dependency and its expiry",
-                       "otto claim --appointment <id>", "otto ready",
+                       "otto claim --appointment <id>", "otto task ready",
                        "otto schedule {add,list,doctor}", "systemd --user",
                        "Persistent=false", "stopped EC2 host",
                        "relay-cli schedule add",
