@@ -1578,3 +1578,30 @@ entries belong to their repair owner and unowned or invalid entries to
 the register steward, each exactly once. Cross-reader agreement
 (readiness, admission, pulse and queue on one fixture) is proven at R
 by `tests/test_dispatch_join.py`, authored here and not run by this card.
+
+## 21. Public read seams (P1-4)
+
+The framework publishes the read half of the [five contracts](../dev/technical-philosophy.md#3-public-seams-and-the-extension-ladder)
+as four named callables. Each is reachable from outside `otto/` with no `_`
+reach, and each returns or refuses through the single `P1-0b` channel
+(`otto/outcomes.py`): a seam *returns* an `Outcome`, and a refusal is an
+`Outcome.refused(code, detail, where=...)`, never a bare `ValueError`. A caller
+that wants the exception form calls `Outcome.raise_if_refused()`, which raises
+`Refused` — itself a `ValueError`, so a caller guarding only malformed input
+still catches it. None of these seams writes: they open no file for writing,
+call no provider and mutate no record — a read seam returns a snapshot or a
+refusal.
+
+| Seam | Returns on success | Refuses when |
+| --- | --- | --- |
+| `otto.workspace.resolve(root, *, validate_registrations=True)` | `Outcome.resolved(workspace=Workspace)` | the declaration is malformed (`code="located-error"`, carrying `where`), or the root is missing or has no `otto.toml` (`code="unresolved-binding"`) |
+| `otto.application.describe(target, *, validate_registrations=True)` | `Outcome.resolved(description=dict)` — `name`, `root`, `paths`, `record_kinds`, `views`, `view_errors` | resolution of `target` refuses; the refusal is returned unchanged |
+| `otto.core.documents.parse(pattern)` | `tuple[str, ...]` of normalised glob segments | never (a pure string function) |
+| `otto.views.plan(target)` | `Outcome.resolved(views=(...), errors=(...))` — each view is `{"name", "target", "region"}`, `errors` the non-fatal diagnostics | resolution of `target` refuses, or a registered view adapter fails (`code="unresolved-binding"`) |
+
+`target` is a workspace root or an already resolved `Workspace`. `Workspace` is
+the public type of a resolved root, re-exported from `otto.workspace`.
+`documents.parse` is the one home per parser (`P1-2`); `views.plan` reads the
+built-in and declared views without writing them; `workspace.resolve` is the
+one entry to the read model; `application.describe` is the facade that composes
+the two.

@@ -15,6 +15,7 @@ from typing import Callable
 
 
 from .markdown import markdown_heading_anchors
+from .outcomes import Outcome, Refused
 
 
 @dataclass(frozen=True)
@@ -655,6 +656,35 @@ def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
             provider._failure = exc
             raise
     return _sync_targets(root, declared, targets)
+
+
+def plan(target) -> Outcome:
+    """Plan a workspace's views — the public Documents seam (P1-4).
+
+    ``target`` is a workspace root or an already resolved ``Workspace``.
+    Returns an ``Outcome`` whose ``values`` carry the planned ``views``
+    (``name``, ``target``, ``region``) and the non-fatal ``errors``; a
+    resolution or registration failure is refused on the one ``P1-0b``
+    channel rather than raised as a bare ``ValueError``.
+    """
+    workspace = target
+    if isinstance(target, (str, Path)):
+        from .workspace import resolve
+        resolution = resolve(target)
+        if not resolution.ok:
+            return resolution
+        workspace = resolution.values["workspace"]
+    try:
+        views, errors = load_views(workspace)
+    except Refused as refusal:
+        return Outcome.from_refused(refusal)
+    except ValueError as exc:
+        return Outcome.refused("unresolved-binding", str(exc))
+    return Outcome.resolved(
+        views=tuple({"name": view.name, "target": view.target, "region": view.region}
+                    for view in views),
+        errors=tuple(errors),
+    )
 
 
 def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:
