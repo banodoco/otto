@@ -18,6 +18,15 @@
 
 **Run start:** Owner direction on 22 December 2026 is to start the two checks now, incorporate the results and drive implementation and testing in one lane. Lead to record holder, lane, scope, source pins, available grants and start evidence. Keep existing access, cost and operational limits. Escalate any missing authorization. Testing does not lift the shipping hold.
 
+## Quick chats and worker continuity
+
+Peter added project-free chats on 22 December after the [Lead's original review baseline](https://github.com/banodoco/otto/issues/174#issuecomment-7936722788). Keep this in the [same lane](https://github.com/banodoco/otto/issues/590#issuecomment-7936723963). Apply the reconciled findings and separately assess the added scope. The original receipts do not cover the new flow.
+
+- Pin Quick chats below initiatives. No project, lane workflow or project-specific rules required. Allow optional instructions per thread. Retain normal access, spend and approval limits. A later project link is explicit and preserves the private thread.
+- First deliberate send creates one private Hub issue. Cancel creates nothing. Continue both ways on that issue from GitHub or the app. Bind each thread separately. Handle partial creation, first comment and hook redelivery without a second logical request. Archive closes the issue and disables wake. Reopen preserves history and waits for a new request.
+- [LaunchOnWake](../../../otto/wake.py) queues or launches with a real fleet observer, route and durable state. Unobservable jobs block launch. [Worker health](../../../otto/hosts/worker_health.py) treats missing heartbeats as a reason to investigate. Confirm takeover authority and fence the previous holder before replacement. Reuse the [EC2 backend](../../../otto/runtime/launch.py) and verify per-chat isolation and cleanup on AWS. Check the installed Hub pin and prove GitHub-backed coordination survives host loss before enabling. No second scheduler or durable app store.
+- Idle workers checkpoint safe progress, release ownership and stop. A new approved message can wake a worker for the same issue. [Native resume](../../../otto/hosts/omp_controller.py) requires a trusted exact handoff, compatible session state and proof the predecessor stopped. Otherwise label the fresh session and reconstruct from verified GitHub history. Never upload raw runtime files. Reconcile unfinished actions before retrying. Do not equate transcript recovery with exact process resume.
+
 ## Owner decisions
 
 - [x] 22 December 2026 — Hub owns the product. Use GitHub as the only durable app store. Use AWS transcription plus contextual rewriting. The later two-model instruction supersedes the Astra-only request.
