@@ -701,12 +701,17 @@ def _receipt(value):
 
 def _claim_table(text, headers, *, required=True):
     tables = [rows for columns, _, rows in _tables(text) if columns in headers]
-    if not tables and not required:
+    if len(tables) > 1:
+        raise ValueError("expected one release qualification claim table")
+    table = tables[0] if tables else None
+    # An optional reader runs over every release, including one whose bar is not
+    # filled yet; a missing or still-empty table is an error only when required.
+    if not table and not required:
         return {}
-    if len(tables) != 1:
+    if table is None:
         raise ValueError("expected one release qualification claim table")
     claims = {}
-    for line, cells in tables[0]:
+    for line, cells in table:
         if len(cells) != len(headers[0]):
             raise ValueError(f"qualification table line {line}: malformed claim")
         gate, claim, receiver, requirement = cells
