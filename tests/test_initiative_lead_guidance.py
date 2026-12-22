@@ -106,10 +106,10 @@ class RoleDocumentTests(unittest.TestCase):
         triggers = section(body, "Model triggers")
         for binding in ("`plan_judgment`", "`advisor`", "`triage`", "`T`"):
             self.assertIn(binding, triggers)
-        # Astra is the judgment binding, never the S execution route.
-        self.assertIn("Astra", triggers)
+        # Judgment is bound by link, never a hardcoded vendor family.
+        self.assertIn("../settings.md#judgment-bindings", triggers)
         self.assertIn("not the `S` execution route", triggers)
-        self.assertIn("Opus", triggers)
+        self.assertIn("../workstreams/sense-check.md#choose-the-check", triggers)
         self.assertIn("model-routing.yaml", triggers)
 
 
@@ -178,6 +178,11 @@ class InventoryTests(unittest.TestCase):
         content = packages["otto-initiative-lead"][0]
         self.assertIn("name: otto-initiative-lead", content)
         self.assertIn("Programme triage", content)
+        # The Initiative Lead inherits the Lead's audience: its holds and
+        # review clauses must be present, never "Settings you use — None."
+        self.assertIn("## Settings you use", content)
+        self.assertIn("otto:settings#owner-holds", content)
+        self.assertIn("otto:operating-contract#review-and-promotion", content)
 
 
 class LinkTests(unittest.TestCase):
@@ -208,7 +213,7 @@ class LinkTests(unittest.TestCase):
                       (SOURCE / CHAIRMAN).read_text(encoding="utf-8"))
         scout = (SOURCE / SCOUT).read_text(encoding="utf-8")
         for identity in ("otto:roles/initiative-lead", "otto:workstreams/programme-triage"):
-            self.assertIn(identity, scout)
+            self.assertIn(identity, _LINK.findall(prose(scout)))
 
     def test_role_page_names_no_workspace_or_product_noun(self):
         body = prose(parse_document(SOURCE, ROLE, package_config()).body).casefold()

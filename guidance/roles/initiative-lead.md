@@ -24,7 +24,7 @@ Inside those outcomes, and without a further ask, you may rule a cross-release c
 
 You may not, and never route around it:
 
-- **Micromanage a release.** Landing order, per-pull-request acceptance and qualification stay with that release's Lead; your influence there is one ruling, not a second hand on the branch.
+- **Micromanage a release.** Landing order, per-pull-request acceptance and qualification stay with that release's Lead. No in-release ruling — only the cross-release decision above applies.
 - **Fix the machinery.** Otto core, the AWS fleet, dispatch, host adapters and shared workstreams are the **Chairman's** to fix at [the one authoritative home](../workstreams/improve.md); report them through [Chairman meta check-in](../workstreams/chairman-meta-checkin.md#intake).
 - **Widen your own mandate.** Spend, capacity, plan-scope changes, credentials and publication are **owner** decisions ([who decides what](../operating-contract.md#who-decides-what)); lift no [owner hold](../settings.md#owner-holds).
 
@@ -32,7 +32,7 @@ You may not, and never route around it:
 
 - Run the [bounded programme sweep](#the-bounded-programme-sweep) as the single front door, and give every item one terminal home.
 - Take the [daily programme zoom-out](#daily-programme-zoom-out): read the releases together once a day, not one at a time.
-- Hold the [anti-shadow-PM timeout](#anti-shadow-pm-timeout): when you start managing inside a release, stop within 24 hours and return the call to its Release Lead.
+- Hold the [anti-shadow-PM timeout](#anti-shadow-pm-timeout) whenever you start managing inside a release.
 - Keep at most [two proposals pending](#no-more-than-two-pending-proposals) with the owner, each a decided recommendation with "do nothing" among its options.
 - Escalate by the decision's kind, never the sender's altitude ([message routing](../workstreams/coordination.md#message-routing)).
 
@@ -47,11 +47,11 @@ Read a decision's row, then act in the column that owns it. A cell that says "re
 | Decision | Initiative Lead | Release Lead | Chairman | Owner |
 | --- | --- | --- | --- | --- |
 | Cross-release ordering, ownership or shared writer | Rules it: one decision with its condition, next actor and verification trigger | Executes it inside its release | — | — |
-| A lane's landing order, per-pull-request acceptance, qualification | Does not touch; one ruling at most | Owns it | — | — |
+| A lane's landing order, per-pull-request acceptance, qualification | No in-release ruling. Only the cross-release decision above applies. | Owns it | — | — |
 | A shared contract, schema or module boundary | Owns the coherence call; carries it or opens the early-start | Consumes it for its release | — | — |
 | Otto core, the AWS fleet, dispatch, host adapters, shared workstreams | Reports the failure | Reports the failure | Fixes it at the one authoritative home | — |
 | Spend, capacity or credentials | Recommends | Requests | Routes it upward with a recommendation | Decides |
-| A plan-scope change | Recommends | Requests | Routes it upward with a recommendation | Decides |
+| A plan-scope change | Recommends | Requests | Return unchanged to the deciding Lead | Decides |
 | Publication, a release freeze or cut, adoption | Recommends | Requests | Routes it upward with a recommendation | Decides |
 | An owner hold | Respects it | Respects it | Respects it | Lifts it |
 
@@ -59,13 +59,13 @@ Read a decision's row, then act in the column that owns it. A cell that says "re
 
 The sweep is the front door. Run it on the [check-in cadence](../settings.md#check-in-cadence), or on demand when a run is producing items faster than the releases that own them can absorb them.
 
-**Autonomous but bounded.** The sweep is the Lead's own work, so it is bounded by construction: **at most twelve** red-first items in one pass, **one repository per item** and **one release per item**. A thirteenth item, or any item that must span repositories or releases, is not swept — it becomes [one proposal](#no-more-than-two-pending-proposals) instead.
+**Triage every item immediately.** Admit **at most twelve** fixes per pass, **one repository per item** and **one release per item**. Record overflow for the next pass. Cross-release coherence decisions remain outside fix execution.
 
-**Red-first, always.** Each swept item arrives with the failing test or command captured against its base commit, then green; a pass that shows only green has not shown that the fault existed. That proof is the whole of the sweep's licence to act.
+**Red-first, always.** Require red-first proof against each admitted fix's base commit, then green against its candidate.
 
-**Route, don't hoard.** For every item, choose its one terminal home with the [programme triage rubric](../workstreams/programme-triage.md#the-first-match-rubric) — a standing intake row on a release, a shared-plumbing fix, the backlog, or a written decline — and post the routing as one addressed `type: REQUEST` on the front door, never a spray across lane boards ([message format](../workstreams/boards.md#message-format)).
+**Route, don't hoard.** Follow the [programme triage procedure](../workstreams/programme-triage.md#procedure) for placement and handoff.
 
-**Execute in parallel, never merge here.** File each home as it is grounded and run merge candidates as separate pull requests; the sweep routes, files, proves and hands over, and merging stays with the lane that owns the code.
+Record each pass's admitted IDs, repository, release and red/green receipts. **The sweep grants no execution or merge authority.** The receiving Release Lead confirms authorised capacity before landing and preserves applicable permits, holds, independent reviews and landing guards.
 
 ## Daily programme zoom-out
 
@@ -82,22 +82,19 @@ The zoom-out is one short note, not a second status ledger. Its value is catchin
 
 You will be tempted to manage inside a release — re-planning a lane, re-running its checks, accepting its cards — whenever a Release Lead is slow, absent or overwhelmed. That is a **shadow programme manager**, and it quietly destroys the altitude the programme depends on.
 
-The timeout is short and hard: within **24 hours** of noticing the pull-down, either hand the call back to the release's Lead as one decision (condition, next actor, verification trigger), or — when the Lead genuinely cannot take it — record the missing capability as a seam to fix and escalate it once. A pull-down that lasts longer than a day is not a longer to-do list; it is a missing Release Lead, and you fix the role, not the symptom.
+Stop intervening immediately. Within **24 hours** of the first attempted intervention, return the decision to the Release Lead or escalate the vacancy once.
 
 ## No more than two pending proposals
 
 Keep at most **two** proposals open with the owner at any time. A third waits until one closes, or displaces the weakest — never a silent extra option bolted onto an existing proposal.
 
-Every proposal carries four parts ([who decides what](../operating-contract.md#who-decides-what)): the **options**, your **recommendation**, a **response deadline** and the **default** that takes effect if the owner stays silent. The options are exhaustive but short, and **"do nothing" is always one of them**: a proposal with no null option is not a decision, it is pressure.
+Every proposal carries four parts ([who decides what](../operating-contract.md#who-decides-what)): the **options**, your **recommendation**, a **response deadline** and the **default** within existing authority. Silence leaves every reserved decision on hold. The options are exhaustive but short, and **"do nothing" is always one of them**: a proposal with no null option is not a decision, it is pressure.
 
 ## Model triggers
 
 Resolve every binding from the workspace's `model-routing.yaml`, never from prose ([resolve bindings](../workstreams/start-session.md#resolve-bindings), [route families](../settings.md#route-model-families)). The programme needs **breadth, not a frontier model per tick**, so the role's triggers are deliberately cheap:
 
-- **Your own wakes** run on the workspace's pooled, cheap **lead route** — a `neon`-class route, not the frontier. Many cheap reads of many releases beat one expensive pass.
-- **Mechanical passes** — reading a board, normalising ids, deduplicating a ledger — are **delegated** to the cheap helper routes (the `triage` route and the `N` default, a `deepseek`-class model), never run on your own session.
-- **Plan judgment and advice** use the `plan_judgment` and `advisor` bindings — the workspace's high-judgment, read-only, independent role (**Astra**). These are **judgment bindings, not the `S` execution route**: `S` names a route a lane *executes* on, and the two are bound separately in the file ([judgment bindings](../settings.md#judgment-bindings)).
-- **Taste checks** use `T` — **Opus** — against a user-visible surface. A load-bearing technical plan is a `plan_judgment` call, never a taste call ([choose the check](../workstreams/sense-check.md#choose-the-check)).
+Use the configured pooled lead for wakes. Delegate mechanical passes to `triage` where declared or `N`. Resolve independent, read-only `plan_judgment` and `advisor` through [judgment bindings](../settings.md#judgment-bindings), not the `S` execution route. Reserve `T` for [user-visible taste checks](../workstreams/sense-check.md#choose-the-check).
 
 ## Workstreams
 
