@@ -49,7 +49,7 @@ import subprocess
 import sys
 import tomllib
 
-from .checks import _matches
+from .core.documents import matches as _matches
 
 
 DEFAULT_POLICY_PATH = ".otto/branch-policy.toml"

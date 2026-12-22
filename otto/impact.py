@@ -17,6 +17,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from . import agent_tests, checks, views
+from .core import documents
 from .config import load_workspace
 
 
@@ -92,7 +93,7 @@ def _strings(value, *, patterns=False):
 
 
 def _matches(path, patterns):
-    return any(checks._matches(Path(path), pattern) for pattern in patterns)
+    return any(documents.matches(path, pattern) for pattern in patterns)
 
 
 def _mapped(path, patterns):

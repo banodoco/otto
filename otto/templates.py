@@ -12,7 +12,6 @@ import errno
 import hashlib
 import html
 import json
-from fnmatch import fnmatchcase
 from functools import cached_property
 import os
 from pathlib import Path, PurePosixPath
@@ -31,6 +30,7 @@ from . import __version__, markdown
 from .checks import Context, LINK
 from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
                      _path_reason, load_workspace, read_declaration)
+from .core.documents import matches as _matches
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .records import Record, RecordBatch, _live_lines, _read_source, load_records
@@ -781,20 +781,6 @@ def _git(root: Path, *args: str) -> str:
     if result.returncode:
         raise ValueError(result.stderr.strip() or "Git command failed")
     return result.stdout
-
-
-def _matches(path: str, pattern: str) -> bool:
-    parts = PurePosixPath(path).parts
-    patterns = tuple(part for part in pattern.split("/") if part not in {"", "."})
-
-    def match(i, j):
-        if j == len(patterns):
-            return i == len(parts)
-        if patterns[j] == "**":
-            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
-        return i < len(parts) and fnmatchcase(parts[i], patterns[j]) and match(i + 1, j + 1)
-
-    return match(0, 0)
 
 
 def _rename_sources(root: Path, commit: str, roots: tuple[str, ...]) -> Mapping[str, set[str]]:
