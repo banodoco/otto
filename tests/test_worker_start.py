@@ -450,6 +450,33 @@ def _session_file(root, session_id, first_text, *, version):
     return path
 
 
+def _session_file_with_first_content(root, session_id, first_content, later_text, *, version):
+    """A native session whose first user turn is ``first_content`` and whose next
+    user turn carries ``later_text``.
+
+    Used to prove that an unreadable *first* request is refused rather than
+    skipped: a session whose first request was not the brief must not be able to
+    satisfy verification on a later turn.
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{session_id}.jsonl"
+    rows = []
+    if version == "17.4.0":
+        rows.append({"type": "title", "v": 1, "text": "fixture"})
+    rows.append({"type": "session", "id": session_id, "cwd": str(root),
+                 "parentSession": None})
+    rows.append({"id": "m1", "type": "message",
+                 "message": {"role": "user", "content": first_content}})
+    rows.append({"id": "m2", "type": "message", "parentId": "m1",
+                 "message": {"role": "assistant", "content": "ok"}})
+    rows.append({"id": "m3", "type": "message", "parentId": "m2",
+                 "message": {"role": "user",
+                             "content": [{"type": "text", "text": later_text}]}})
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
+
+
 class LaunchIntentGuard(unittest.TestCase):
     def test_replacement_must_advance_the_generation(self):
         with self.assertRaisesRegex(LaunchError, "advance the worker generation"):
@@ -569,6 +596,19 @@ class LaunchIdempotency(unittest.TestCase):
                 with self.assertRaises(LaunchError):
                     self.store.read(attempt_id)
         self.assertFalse((self.store.root.parent / "escape.json").exists())
+
+    def test_an_attempt_id_may_not_alias_the_native_record_namespace(self):
+        # `a.native`'s intent file is `a.native.json`, exactly the native record
+        # of `a`; such an attempt would be dropped from `_recorded` and could
+        # never claim. The store reserves the spelling rather than alias two
+        # attempts onto one file.
+        aliasing = LaunchIntent.from_dict(
+            {**self.intent.to_dict(), "attempt_id": "reserve-a1.native"})
+        with self.assertRaisesRegex(LaunchError, "reserved"):
+            self.store.record(aliasing)
+        with self.assertRaisesRegex(LaunchError, "reserved"):
+            self.store.read("reserve-a1.native")
+        self.assertFalse((self.store.root / "reserve-a1.native.json").exists())
 
 
 class LaunchCustody(unittest.TestCase):
@@ -721,3 +761,14 @@ class FirstRequestBinding(unittest.TestCase):
             verify_first_request(self.intent, path, _NATIVE)
         with self.assertRaisesRegex(LaunchError, "brief changed"):
             verify_first_request(self.intent, path, _NATIVE, expected_text=self.brief.text)
+
+    def test_an_unreadable_first_request_is_refused_not_skipped(self):
+        # The first user turn carries non-text content, so it cannot be read as
+        # the brief. The later turn does carry the brief; verification must fail
+        # closed on the first turn rather than accept the later one.
+        path = _session_file_with_first_content(
+            self.root, _NATIVE, [{"type": "image", "source": {"data": "x"}}],
+            self.brief.text, version="19.6.1")
+        with self.assertRaisesRegex(LaunchError, "unreadable"):
+            verify_first_request(self.intent, path, _NATIVE,
+                                 expected_text=self.brief.text)
