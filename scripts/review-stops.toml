@@ -104,3 +104,9 @@
 # amendment declares it here rather than letting it drop silently out of
 # coverage. This records PR declares the stop itself.
 "comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
+
+# Otto Hub Chat — owner request, 22 December 2026. Registration only.
+# As in #717 / #718 the trusted-base check needs the records to exist before
+# it can compare them. The companion records change activates RS1 (Opus)
+# and RS2 (Astra) together with the pack. No existing declaration changes.
+"otto-hub-chat" = { stops = [] }
