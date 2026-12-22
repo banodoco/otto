@@ -1,0 +1,77 @@
+# Non-dev art organisation — declaration only, zero workspace Python (P1-6).
+version = 1
+
+[workspace]
+name = "art-house"
+skill_namespace = "art-house-"
+
+[paths]
+agent = "agent"
+pieces = "pieces"
+series = "series"
+channels = "channels"
+campaigns = "campaigns"
+
+[ids.piece]
+policy = "slug"
+source = "stem"
+
+[ids.series]
+policy = "slug"
+source = "stem"
+
+[ids.channel]
+policy = "slug"
+source = "stem"
+
+[ids.campaign]
+policy = "slug"
+source = "stem"
+
+[[record_kinds]]
+name = "piece"
+root = "pieces"
+files = ["*.md"]
+reader = "headers"
+
+[[record_kinds]]
+name = "series"
+root = "series"
+files = ["*.md"]
+reader = "headers"
+
+[[record_kinds]]
+name = "channel"
+root = "channels"
+files = ["*.md"]
+reader = "headers"
+
+[[record_kinds]]
+name = "campaign"
+root = "campaigns"
+files = ["*.md"]
+reader = "headers"
+
+[[relation_kinds]]
+name = "belongs-to"
+sources = ["piece"]
+targets = ["series"]
+roles = ["primary"]
+per_source = "at-most-one"
+per_target = "any"
+
+[[relation_kinds]]
+name = "airs-on"
+sources = ["piece"]
+targets = ["channel"]
+roles = ["primary"]
+per_source = "any"
+per_target = "any"
+
+[[relation_kinds]]
+name = "presents"
+sources = ["series"]
+targets = ["campaign"]
+roles = ["primary"]
+per_source = "at-most-one"
+per_target = "any"
