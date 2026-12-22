@@ -306,7 +306,8 @@ class AdoptionTests(unittest.TestCase):
         plain = self.plain
         role = plain.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
-        self.assertIn("Hourly.", plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
+        self.assertIn("Two depths govern every continuing role",
+                      plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
         self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
         self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
         brief = (plain.root / "releases/organisations/briefs/templates.md").read_text()
