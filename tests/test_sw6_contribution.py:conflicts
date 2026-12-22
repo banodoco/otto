@@ -1,2 +1,0 @@
-1:     def __init__(self, path=RECORD, before=DOC, after=EDIT):
-        self.target = activation(fixture(rules={path: ("Editorial",)}), True)
