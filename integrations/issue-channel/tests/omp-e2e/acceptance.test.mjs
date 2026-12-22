@@ -17,7 +17,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHarness, extensionEntry } from './lib/harness.mjs'
-import { IssueDriver, localConfig, READY_TIMEOUT_MS } from './lib/issue-driver.mjs'
+import { IssueDriver, localConfig, pollKinds, READY_TIMEOUT_MS } from './lib/issue-driver.mjs'
 
 const ENTRY = extensionEntry()
 const BLOCKED = ENTRY ? false : 'BLOCKED: adapters/omp/index.ts is not present (extension not built yet)'
@@ -39,13 +39,13 @@ async function withDriver(t, { config = localConfig(), seed, env, issueHome, ext
  * committed its baseline watermark.
  *
  * The readiness record is published only after a successful baseline read, and
- * `waitForPolls` only counts whole (comments+events) cycles, so an event added
- * afterwards is really new. Both gates are ASSERTED: this suite used to ignore a
- * timed-out readiness wait and then accept a single in-flight subresource read
- * as proof, so on a host slower than the gate a case could inject its event into
- * the very poll it was waiting on — the extension then folded it into the
- * baseline (per OMP-SPEC.md, "First poll captures baseline") and the case
- * reported a missing first delivery with nothing actually wrong.
+ * `waitForPolls` counts whole cycles of the streams the active mode reads, so an
+ * event added afterwards is really new. Both gates are ASSERTED: this suite used
+ * to ignore a timed-out readiness wait and then accept a single in-flight
+ * subresource read as proof, so on a host slower than the gate a case could
+ * inject its event into the very poll it was waiting on — the extension then
+ * folded it into the baseline (per OMP-SPEC.md, "First poll captures baseline")
+ * and the case reported a missing first delivery with nothing actually wrong.
  */
 async function readyWithBaseline(driver, { polls = 1, timeout = READY_TIMEOUT_MS } = {}) {
   const ready = await driver.waitReady({ timeout })
@@ -263,6 +263,11 @@ test('issue: paginated comment reads still deliver a new comment', { skip: BLOCK
   assert.ok(
     driver.hs.ghInvocations().some(i => i.argv.includes('--paginate')),
     'comments/events reads must paginate',
+  )
+  assert.equal(
+    pollKinds(driver.hs.ghInvocations()).events,
+    0,
+    'comments mode must never read /events, so a steady poll is one request',
   )
 
   driver.addComment({ id: 300, login: 'alice', body: 'beyond page one @bob' })

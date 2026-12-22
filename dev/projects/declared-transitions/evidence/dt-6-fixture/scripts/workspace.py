@@ -24,8 +24,8 @@ from pathlib import PurePosixPath
 from otto.checks import Check
 from otto.ids import LocatedError, RecordRef, SourceLocation
 from otto.markdown import markdown_heading_anchors, split_table_row
-from otto.records import RecordBatch, RelationshipRow, _live_lines, read_record
-from otto.views import View, _block_regions
+from otto.records import RecordBatch, RelationshipRow, live_lines, read_record
+from otto.views import View, block_regions
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 NONE = {"", "—", "-", "none"}
@@ -83,7 +83,7 @@ def _text(workspace, path):
 
 def _header(text, title_line):
     """Yield (line number, live line) from the title to the first H2."""
-    live = _live_lines(text)
+    live = live_lines(text)
     for index in range(title_line, len(live)):
         if any(level == 2 for level, _, _ in markdown_heading_anchors(live[index])):
             return
@@ -129,7 +129,7 @@ def _posts(workspace, record):
     """Parse a piece's Posts table: [(line, {column: value})]."""
     path = record.source.path
     text = _text(workspace, path)
-    live = _live_lines(text)
+    live = live_lines(text)
     h2 = [(index, title) for index, value in enumerate(live)
           for level, title, _ in markdown_heading_anchors(value) if level == 2]
     sections = [index for index, title in h2 if title == "Posts"]
@@ -270,7 +270,7 @@ def _post_summary(post):
 
 def _replace_block(root, target, name, body):
     text = (root / target).read_text(encoding="utf-8")
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     if ("block", name) not in regions:
         raise ValueError(f"{target} must contain one <!-- block:{name}:start --> and one "
                          f"<!-- block:{name}:end --> line; restore them")
@@ -491,7 +491,7 @@ def _dt6_apply_change(root):
 def _dt6_fields(text):
     """Bold `**Field:** value` header lines; the first occurrence wins."""
     found = {}
-    for raw in _live_lines(text):
+    for raw in live_lines(text):
         match = FIELD.fullmatch(raw.strip())
         if match:
             found.setdefault(match[1], match[2])
@@ -820,7 +820,7 @@ def _dt6_consent_live(root, spec, now):
 
 
 def _tables_with_section(text, header, section):
-    live = _live_lines(text)
+    live = live_lines(text)
     h2 = [(i, t) for i, v in enumerate(live) for lv, t, _ in markdown_heading_anchors(v) if lv == 2]
     starts = [i for i, t in h2 if t == section]
     if len(starts) != 1:

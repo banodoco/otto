@@ -16,9 +16,10 @@ from . import cli
 from .config import _Validator, read_declaration
 from .ids import RecordRef, identity_from_path
 from .pipelines import load_pipeline, load_pipelines, traverse
+from .core.documents import matches as _matches
 from .records import RecordBatch, load_records, read_record
 from .relationships import RelationshipSchema, RelationshipIndex
-from .templates import PACKAGE_ROOT, _matches
+from .templates import PACKAGE_ROOT
 
 
 RESOURCES = PACKAGE_ROOT / "templates" / "delivery"

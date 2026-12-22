@@ -58,6 +58,8 @@ from .context import (
     resolve_check_in_policy,
 )
 
+from ..comms_inbox import render_inbox
+
 __all__ = [
     "SCHEMA_VERSION",
     "LAYERS",
@@ -100,8 +102,14 @@ __all__ = [
     "cross_dep_status",
     "parse_branch_policy",
     "resolve_pr_base",
+    "render_inbox",
     "parse_board_header",
     "render_brief",
+    "UNKNOWN_STATE",
+    "Recipient",
+    "render_directory",
+    "dedupe_held_check_ins",
+    "render_held_check_ins",
     "BRIEF_ROLES",
     "ExecutionContext",
     "canonical_role",
@@ -1364,9 +1372,104 @@ def _standing_grant_summary(path) -> str | None:
     return first[:280] or None
 
 
+# --------------------------------------------------------------------------- #
+# Phase B invariant 3 — the reachability directory and held check-ins
+# --------------------------------------------------------------------------- #
+#: Shown for any directory recipient the live delivery-state map does not name.
+UNKNOWN_STATE = "UNKNOWN"
+
+
+@dataclass(frozen=True)
+class Recipient:
+    """One reachable recipient in a role's directory (a declared route row)."""
+
+    role: str
+    board: str = ""
+    wake_owner: str = ""
+    session: str = ""
+
+
+def _recipient(row) -> Recipient:
+    if isinstance(row, Recipient):
+        return row
+    if isinstance(row, Mapping):
+        return Recipient(
+            role=str(row.get("role", "") or ""),
+            board=str(row.get("board", "") or ""),
+            wake_owner=str(row.get("wake_owner", "") or ""),
+            session=str(row.get("session", "") or ""),
+        )
+    raise TypeError(f"a directory row must be a mapping or Recipient, not {type(row).__name__}")
+
+
+def render_directory(rows, delivery_state: Mapping | None = None) -> str:
+    """Render a role's **Who you can message** directory from structured rows.
+
+    Each row names one reachable recipient (its role, board, wake owner and
+    mailbox label). ``delivery_state`` maps a mailbox label or role to a live
+    delivery state; any recipient the map does not name degrades cleanly to
+    ``UNKNOWN``, so the render is pure and correct offline. The directory is
+    drawn from the declared rows alone — no issue numbers are hardcoded here.
+    """
+    states = {str(key): str(value) for key, value in (delivery_state or {}).items()}
+    recipients = sorted((_recipient(row) for row in rows or ()), key=lambda r: r.role)
+    lines = ["**Who you can message** (rendered from the declared directory):"]
+    if not recipients:
+        lines.append("  - _(none declared)_")
+        return "\n".join(lines) + "\n"
+    for recipient in recipients:
+        state = (states.get(recipient.session) or states.get(recipient.role)
+                 or UNKNOWN_STATE)
+        detail = [f"`{recipient.role}`"]
+        if recipient.board:
+            detail.append(f"board `{recipient.board}`")
+        if recipient.wake_owner:
+            detail.append(f"wake owner `{recipient.wake_owner}`")
+        detail.append(f"state `{state}`")
+        lines.append("  - " + " — ".join(detail))
+    return "\n".join(lines) + "\n"
+
+
+def dedupe_held_check_ins(entries) -> list[dict]:
+    """Held ``STATUS``/``CLAIM`` check-ins, deduplicated by (repo, issue, comment_id).
+
+    One held post observed by many reads is one entry: the first occurrence wins
+    and the input order is preserved, so a wake never lists the same held
+    check-in twice.
+    """
+    seen: set[tuple] = set()
+    ordered: list[dict] = []
+    for entry in entries or ():
+        if not isinstance(entry, Mapping):
+            continue
+        key = (str(entry.get("repo", "")), entry.get("issue"), entry.get("comment_id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(dict(entry))
+    return ordered
+
+
+def render_held_check_ins(entries) -> str:
+    """Render held check-ins deduplicated by ``(repo, issue, comment_id)``."""
+    lines = ["**Held check-ins** (deduplicated by `(repo, issue, comment_id)`):"]
+    unique = dedupe_held_check_ins(entries)
+    if not unique:
+        lines.append("  - _(none held)_")
+        return "\n".join(lines) + "\n"
+    for entry in unique:
+        reference = f"{entry.get('repo', '')}#{entry.get('issue', '')}".strip("#")
+        kind = entry.get("type") or entry.get("message_type") or "STATUS"
+        sender = entry.get("from") or entry.get("from_role") or "unknown"
+        lines.append(f"  - `{reference}` comment `{entry.get('comment_id')}` — "
+                     f"`{kind}` from `{sender}`")
+    return "\n".join(lines) + "\n"
+
+
 def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
-                           commands=None, run_id=None) -> str:
+                           commands=None, run_id=None, directory_rows=(),
+                           delivery_state=None, held=(), inbox_block=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1394,7 +1497,17 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         f"  - The Lead's check-in: `{cmds['digest']}`",
         f"  - Your outstanding mail (read-only): "
         f"`{cmds['outstanding'].format(ref=board or '<ref>')}`",
+        "",
     ])
+    if inbox_block:
+        # CL-3: the Turn-1 inbox renders at the top of the live envelope layer,
+        # above the communication lines table -- the one block a session both is
+        # woken with (wake.py) and then reads (this layer).
+        lines.append(inbox_block.rstrip("\n"))
+        lines.append("")
+    lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
+    lines.append("")
+    lines.append(render_held_check_ins(held).rstrip("\n"))
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -1512,6 +1625,16 @@ def render_brief(
     override_hold: bool = False,
     allow_dirty: bool = False,
     cross_dep_commits: Mapping[str, str] | None = None,
+    # Layer 3 — reachability (phase B invariant 3).
+    directory: Sequence = (),
+    delivery_state: Mapping | None = None,
+    held_check_ins: Sequence = (),
+    # Layer 3 — the Turn-1 inbox (CL-3): a projection of the board, rendered at
+    # the top of the envelope layer from the same block the wake seam prints.
+    inbox_rows: Sequence = (),
+    inbox_board_url: str | None = None,
+    inbox_readable: bool = True,
+    inbox_now=None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1658,11 +1781,16 @@ def render_brief(
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
+    inbox_block = render_inbox(inbox_rows, board_url=inbox_board_url or board or "",
+                               readable=inbox_readable, now=inbox_now)
+
     envelope = _render_layer_envelope(
         role=role, route=resolved_route, worktree=worktree, branch=branch,
         repo_dir=repo_dir, base_sha=base_sha, standing_grant=standing_grant,
         lead_board=lead_board, rulings=rulings, board=board, lane=lane,
         model=resolved_model, commands=commands, run_id=run_id,
+        directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
+        inbox_block=inbox_block,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
@@ -1697,4 +1825,7 @@ def render_brief(
         "layers": layers,
         "execution_context": _context_summary(context),
         "lead_rubric": rubric,
+        "directory": list(directory or ()),
+        "held_check_ins": dedupe_held_check_ins(held_check_ins),
+        "inbox": inbox_block,
     }

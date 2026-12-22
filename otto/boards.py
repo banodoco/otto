@@ -106,7 +106,10 @@ def validate_body_form(message: "BoardMessage", *,
 
     Required fields must be nonempty and occur exactly once. Optional named
     fields are allowed. Notes, quotes and code after the blank line cannot
-    satisfy the form. Values are opaque; policy belongs to the workspace.
+    satisfy the form. A line starting with ``@`` is a reserved marker -- the
+    declared ``@body-fields`` form, or CL-2's persisted ``@line``/``@interrupt``
+    witness -- and is neither a field nor an error. Values are opaque; policy
+    belongs to the workspace.
     """
     form = body_form_registry(extra_types).get(message.message_type)
     if form is None:
@@ -115,6 +118,8 @@ def validate_body_form(message: "BoardMessage", *,
     for number, line in enumerate(message.body.splitlines(), 1):
         if not line.strip():
             break
+        if line.lstrip().startswith("@"):
+            continue
         name, sep, value = line.partition(":")
         if not sep or not _FIELD_NAME.fullmatch(name):
             errors.append(f"line {number} (expected field: value)")
@@ -228,6 +233,25 @@ ACTIVITY_VALUES = (ACTIVITY_ACTIVE, ACTIVITY_WAITING, ACTIVITY_IDLE)
 ACTIVITY_MESSAGE_TYPE = "STATUS"
 
 
+# OTTO-WR-4: two optional headers carry the escalation vocabulary. A
+# ``TOOL-FAULT`` names its own dedup key (``sha256(host + error_signature)``)
+# so a repeated machinery fault posts once; a ``DECISION`` may declare the
+# checkable outcome it expects (``expect:``) so the next sweep can verify a
+# 1-tick ``ACK``/``NACK``. Both are routing labels, never proof or authority.
+FAULT_MESSAGE_TYPE = "TOOL-FAULT"
+FAULT_KEY_FIELD = "fault_key"
+EXPECT_MESSAGE_TYPE = "DECISION"
+EXPECT_FIELD = "expect"
+_FAULT_KEY_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def fault_key(host: str, error_signature: str) -> str:
+    """The stable dedup key for one machinery fault: ``sha256(host + error_signature)``."""
+    if not isinstance(host, str) or not isinstance(error_signature, str):
+        raise BoardFormatError("a fault key requires a host and an error signature")
+    return hashlib.sha256((host + error_signature).encode("utf-8")).hexdigest()
+
+
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 _HEADER = (
@@ -240,8 +264,11 @@ _HEADER = (
     ("type", "message_type"),
     ("reply_to", "reply_to"),
     ("activity", "activity"),
+    ("fault_key", FAULT_KEY_FIELD),
+    ("expect", EXPECT_FIELD),
 )
-_OPTIONAL = frozenset({"from_session", "to_session", "activity"})
+_OPTIONAL = frozenset({"from_session", "to_session", "activity",
+                       FAULT_KEY_FIELD, EXPECT_FIELD})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 
 
@@ -261,6 +288,8 @@ class BoardMessage:
     from_session: str | None = None
     to_session: str | None = None
     activity: str | None = None
+    fault_key: str | None = None
+    expect: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -289,6 +318,18 @@ def _validate_header(header, extra_types):
             raise BoardFormatError(
                 f"unknown activity {activity!r}: expected one of "
                 + ", ".join(ACTIVITY_VALUES))
+    fault = header.get(FAULT_KEY_FIELD)
+    if fault is not None:
+        if header["type"] != FAULT_MESSAGE_TYPE:
+            raise BoardFormatError(
+                f"{FAULT_KEY_FIELD} is only valid on a {FAULT_MESSAGE_TYPE} message")
+        if not _FAULT_KEY_HEX.fullmatch(fault):
+            raise BoardFormatError(
+                f"invalid board header field {FAULT_KEY_FIELD!r}: "
+                "expected a sha256 hex digest")
+    if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
+        raise BoardFormatError(
+            f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -388,7 +429,9 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
 
 COMMENTS_CAP = 2500
 _INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK"})
-_DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED"})
+# OTTO-WR-4: a NACK rejects a DECISION and is wake-worthy; an ACK only
+# acknowledges receipt and is not.
+_DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})
 _PAGE_SIZE = 100
 _MAX_SEGMENTS = 100
 
@@ -413,6 +456,116 @@ _NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
                                 FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
                                 FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
                                 FILTERED_UNKNOWN_TYPE})
+
+
+# --- Opus 5.5 invariant 2: recipient liveness, post-time drift, interrupt gate ---
+# A post is always delivered; these seams decide only whether the *same* act may
+# also wake the recipient, and refuse a speculative wake when the reader could
+# not reach the recipient's controller. Pure over their inputs: no store, no
+# timer, no network. A relay or the `otto board post` verb supplies the live
+# observation and acts on the returned reason.
+
+#: The one state meaning the controller was unreachable when the state was read.
+UNKNOWN = "UNKNOWN"
+#: The states in which a recipient is live and may be woken.
+LIVE_STATES = frozenset({"running", "active"})
+#: Types that already wake their recipient by design, so `--interrupt` is a no-op.
+INTERRUPT_TYPES = frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"})
+#: The default promotion window and cap: at most this many `--interrupt` promotions
+#: per recipient per window, so a promoted post can never become an off-cron loop.
+INTERRUPT_WINDOW_SECONDS = 3600.0
+INTERRUPT_CAP = 3
+
+
+def _age(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return f"{int(seconds)}s"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m"
+    return f"{int(seconds // 3600)}h"
+
+
+@dataclass(frozen=True)
+class RecipientState:
+    """A recipient's live wake state, with the age of an ``UNKNOWN`` observation.
+
+    ``UNKNOWN`` means the controller was unreachable when the state was read, not
+    that the recipient is stopped: a post is always delivered, and the recipient
+    still sees it on its next natural turn.
+    """
+
+    state: str
+    age_seconds: float | None = None
+    detail: str = ""
+
+    @property
+    def label(self) -> str:
+        if self.state == UNKNOWN and self.age_seconds is not None:
+            return f"{UNKNOWN} @{_age(self.age_seconds)}"
+        return self.state
+
+    @property
+    def live(self) -> bool:
+        return self.state.lower() in LIVE_STATES
+
+
+def recipient_state(state: str | None, *, age_seconds: float | None = None,
+                    detail: str = "") -> RecipientState:
+    """Normalize a read recipient state; a missing one is ``UNKNOWN``, never live."""
+    if not isinstance(state, str) or not state.strip():
+        return RecipientState(UNKNOWN, age_seconds, detail)
+    return RecipientState(state.strip(), age_seconds, detail)
+
+
+def wake_decision(recipient: RecipientState) -> tuple[bool, str]:
+    """Whether a delivered post may also wake its recipient, with the reason.
+
+    ``UNKNOWN`` (controller unreachable) posts normally and NEVER speculatively
+    wakes or boots: a speculative boot could double-run a live job. The reason
+    is one line, so a caller can print it verbatim as the explicit warning.
+    """
+    if recipient.state == UNKNOWN:
+        return False, (f"recipient state {recipient.label}: post delivered, "
+                       "no speculative wake")
+    if recipient.live:
+        return True, f"recipient state {recipient.label} is live"
+    return False, f"recipient state {recipient.label} is not wakeable"
+
+
+def drift_warning(snapshot: RecipientState, live: RecipientState) -> str | None:
+    """Warn when the live state at post time drifted from the Turn-1 snapshot.
+
+    ``None`` when the two agree, or when the snapshot was already ``UNKNOWN`` (a
+    snapshot that never saw a live state cannot drift); otherwise a one-line
+    warning naming both, so a post is never silently sent on a stale view.
+    """
+    if snapshot.state == live.state or snapshot.state == UNKNOWN:
+        return None
+    return (f"recipient state drifted since the Turn-1 brief: was {snapshot.label}, "
+            f"now {live.label}")
+
+
+def interrupt_gate(message_type: str, *, interrupt: bool, reason: str | None,
+                   recent: int = 0, window_seconds: float = INTERRUPT_WINDOW_SECONDS,
+                   cap: int = INTERRUPT_CAP) -> str | None:
+    """The refusal for an ``--interrupt`` promotion, or ``None`` when allowed.
+
+    ``--interrupt`` promotes a non-interrupt type (``STATUS``, ``ACK``) so it
+    wakes its recipient, but only with a nonempty ``--reason`` and within the
+    rate cap: at most ``cap`` promotions per ``window_seconds`` per recipient.
+    A type that already interrupts is unchanged whatever the flags say.
+    """
+    if not interrupt or message_type in INTERRUPT_TYPES:
+        return None
+    if not isinstance(reason, str) or not reason.strip():
+        return ("--interrupt of a non-interrupt type needs --reason: a promoted "
+                f"{message_type} must say why it wakes its recipient")
+    if recent >= cap:
+        return (f"--interrupt rate cap reached ({recent}/{cap} in "
+                f"{int(window_seconds // 60)}m): a promoted {message_type} waits "
+                "for the recipient's next turn")
+    return None
 
 
 class BoardReadError(ValueError):
@@ -541,14 +694,16 @@ def board_credential_scope() -> str:
 
 
 class ConditionalBoardReader:
-    """Scoped conditional-GET reader: per-invocation memo plus a scoped cache.
+    """Scoped conditional-GET reader: a per-invocation memo plus a scoped cache.
 
     Each exact endpoint/page is cached under `(scope, endpoint)`. A 304 is
     usable only with a valid matching cached body. Within one command each
     endpoint is requested once. Failure is visible, never an empty board.
     An optional `coordinator` (see otto/shared_reads.py) coalesces equal reads
-    across readers and orders them against invalidations; without one, each
-    reader keeps only its own memo and cache.
+    across readers and orders them against invalidations. When one is present
+    it *is* the shared memo: the reader keeps no separate copy, so a signed
+    invalidation or a sweep from any reader sharing it is observed by every
+    one of them. Without one, each reader keeps only its own memo and cache.
     """
 
     def __init__(self, transport: Transport, *, scope: str,
@@ -630,7 +785,9 @@ class ConditionalBoardReader:
         A long-lived reader serving repeated polls (see otto/shared_reads.py)
         must not let one poll's memoized page hide a later change. The scoped
         ETag cache still revalidates conditionally, so the fresh observation
-        costs one conditional GET per page rather than a body download.
+        costs one conditional GET per page rather than a body download. With a
+        coordinator there is no reader-local memo to end; freshness is driven
+        entirely by that reader's invalidation and sweep (see ``get_json``).
         """
         self._memo.clear()
 
@@ -639,15 +796,18 @@ class ConditionalBoardReader:
 
         A coordinator, when configured, performs one upstream fetch for all
         simultaneous equal requests and rejects a response superseded by an
-        invalidation.
+        invalidation. It is also the *only* memo the reader keeps: routing
+        every read through it (rather than a reader-local copy) is what lets a
+        signed invalidation or a sweep from one reader reach every sibling
+        reader that shares the coordinator, instead of each serving a page
+        another reader had already superseded.
         """
+        if self._coordinator is not None:
+            return self._coordinator.read(
+                self.scope, endpoint, lambda _generation: self._fetch(endpoint))
         if endpoint in self._memo:
             return self._memo[endpoint]
-        if self._coordinator is None:
-            payload = self._fetch(endpoint)
-        else:
-            payload = self._coordinator.read(
-                self.scope, endpoint, lambda _generation: self._fetch(endpoint))
+        payload = self._fetch(endpoint)
         self._memo[endpoint] = payload
         return payload
 
@@ -1156,6 +1316,32 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                      {"segments": len(segments), "comments_seen": seen,
                       "pages": sum(pages_by_segment.values())},
                      reader.stats)
+
+
+def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
+                  run: str, logical_board: str | None = None,
+                  extra_types: Mapping[str, str] | None = None) -> tuple:
+    """Every parsed board message in chain order, with its native ``created_at``.
+
+    A read-only, recipient-unfiltered view over the same transport
+    :func:`read_board` uses. The ``comms`` verb needs this for two things the
+    recipient-filtered classification cannot give it: the ask index that
+    ``--for-ask`` validates against, and the just-posted comment's authoritative
+    ``created_at`` for its ``reply due by`` receipt. A comment that does not
+    parse as a message (headerless or malformed) is skipped rather than failing
+    the read -- it is not an ask."""
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
+    records = []
+    for segment, _issue in segments:
+        for (comment_id, body, _author, _url, created, _updated), _page in _iter_segment_comments(
+                reader, repository, segment, expected_count=_issue["comments"]):
+            try:
+                message = parse_message(body, extra_types=extra_types)
+            except BoardFormatError:
+                continue
+            records.append((message, created))
+    return tuple(records)
 
 
 def capture_watermark(reader: ConditionalBoardReader, *, repository: str,

@@ -36,6 +36,8 @@ BATTLE_TEST = RELATIVE_PACK / "workstreams" / "supervise-battle-test.md"
 WORKSTREAMS = (WORKSTREAM, BATTLE_TEST)
 BRIEF_TEMPLATE = RELATIVE_PACK / "references" / "battle-test-brief-template.md"
 SECTIONS = ("When to use", "Outcome", "Inputs", "Procedure", "Completion")
+ROUTING = RELATIVE_PACK / "references" / "routing-matrix.md"
+FRONT_DOOR = "banodoco/astrid-dev/issues/5476"
 
 # The decided provisional v1 surface (interoperable-packs plan, outcome 11).
 # PK-1 owns the ratified contract, so an unratified key fails loudly here.
@@ -148,6 +150,68 @@ class DocumentTests(unittest.TestCase):
                        "Roll the frictions up"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, body)
+
+
+class FrontDoorTests(unittest.TestCase):
+    """The #714 landing plus Astra's targeted polish: one addressed REQUEST, no inputs.md.
+
+    #714 already sent cross-release findings to the single front door. The polish
+    closes the remaining gap: resolve the active Initiative Lead board dynamically
+    (verifying #5476 only as a fallback, never from a ``board:`` title prefix),
+    file and reconcile every friction id as found, and replace the multi-board
+    broadcast with one addressed ``type: REQUEST``.
+    """
+
+    def _bodies(self) -> dict[Path, str]:
+        return {path: parse_document(ROOT, path, CONFIG).body
+                for path in (WORKSTREAM, ROUTING)}
+
+    def test_no_document_instructs_a_write_into_plan_inputs(self):
+        # A plan's inputs file is its owner's record, never a scout's target: every
+        # remaining mention must be the prohibition, and no document may list it as
+        # one of the record tracks a pass keeps.
+        for path, body in self._bodies().items():
+            with self.subTest(path=path.name):
+                self.assertNotIn("the plan inputs", body)
+            for line in prose(body).splitlines():
+                if "inputs.md" in line:
+                    with self.subTest(path=path.name, line=line[:60]):
+                        self.assertIn("never", line.lower())
+
+    def test_the_hand_off_is_one_addressed_request_never_a_broadcast(self):
+        for path, body in self._bodies().items():
+            with self.subTest(path=path.name):
+                self.assertIn("type: REQUEST", body)
+                self.assertIn("`type: NOTE`", body)
+        self.assertIn("rather than a broadcast", self._bodies()[WORKSTREAM])
+
+    def test_the_front_door_links_its_fallback_without_a_title_prefix(self):
+        for path, body in self._bodies().items():
+            with self.subTest(path=path.name):
+                self.assertIn(FRONT_DOOR, body)
+                self.assertIn("title prefix alone", body)
+
+    def test_the_workstream_resolves_the_board_dynamically_and_files_as_found(self):
+        body = self._bodies()[WORKSTREAM]
+        for phrase in ("otto board health --json", "relay-cli board read",
+                       "relay-cli lead-digest", "file as you find"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
+        self.assertIn("every friction id reconciles to a filed-issue link or an explicit reason", body)
+
+    def test_the_workstream_expects_the_six_receipt_backed_outcomes(self):
+        body = self._bodies()[WORKSTREAM]
+        for phrase in ("existing project", "bug sweep", "new idea", "another workspace",
+                       "Waiting on:", "Recheck:", "If still stuck:",
+                       "later backlog", "close with reason"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
+
+    def test_immediate_harm_keeps_its_release_contribution_route(self):
+        for path, body in self._bodies().items():
+            with self.subTest(path=path.name):
+                self.assertIn("release-contribution.md", body)
+                self.assertIn("harm", body)
 
 
 class LinkTests(unittest.TestCase):

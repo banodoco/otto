@@ -32,6 +32,7 @@ Start one OMP session bound to a board.
   --transport T       local (default), hub, or otto
   --from LOGIN        comments: only this comment author
   --mentions @NAME    comments: only comments mentioning this login
+  --to NAME           comments: only comments whose Otto envelope addresses this name
   --by LOGIN          label: only this label actor
   --trusted A,B,C     approved authors (default: none; required for an active mode)
   --poll-seconds N    integer 1..86400
@@ -67,6 +68,7 @@ function parseArgs(argv) {
       case '--from': o.from = val(); break
       case '--mentions': o.mentions = val(); break
       case '--by': o.by = val(); break
+      case '--to': o.to = val(); break
       case '--trusted': o.trusted = val().split(',').map(s => s.trim()).filter(Boolean); break
       case '--poll-seconds': o.pollSeconds = Number(val()); break
       case '--python': o.python = val(); break
@@ -101,6 +103,7 @@ export function buildLaunch(options, { env = process.env } = {}) {
     ...(options.from !== undefined ? { from: options.from } : {}),
     ...(options.mentions !== undefined ? { mentions: options.mentions } : {}),
     ...(options.by !== undefined ? { by: options.by } : {}),
+    ...(options.to !== undefined ? { to: options.to } : {}),
     ...(options.trusted !== undefined ? { trusted: options.trusted } : {}),
     ...(options.pollSeconds !== undefined ? { pollSeconds: options.pollSeconds } : {}),
     ...(options.transport === 'otto' ? {

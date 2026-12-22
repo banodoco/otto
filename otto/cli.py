@@ -128,14 +128,19 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    from .gh import DASHBOARD_OPERATIONS
     gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
     gh_commands = gh.add_subparsers(dest="gh_command", required=True)
     gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
     gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_read.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                         help="admit this read against the named dashboard operation's shared budget")
     gh_checks = gh_commands.add_parser(
         "checks", help="one batched rollup of a pull request's checks, not one call per check")
     gh_checks.add_argument("repository", help="owner/name")
     gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                           help="admit each poll against the named dashboard operation's shared budget")
     gh_checks.add_argument("--watch", action="store_true",
                            help="poll until the checks finish or --timeout elapses")
     gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
@@ -172,6 +177,17 @@ def _parser() -> argparse.ArgumentParser:
                                  help="contract declaration JSON")
     contract_verify.add_argument("--json", action="store_true",
                                  help="print the verdict as JSON")
+    docs = commands.add_parser(
+        "docs", help="print, regenerate or verify the generated documentation")
+    docs_commands = docs.add_subparsers(dest="docs_command", required=True)
+    docs_grammar = docs_commands.add_parser(
+        "grammar", help="the generated otto.toml grammar tables in docs/contract.md")
+    docs_grammar.add_argument("--check", action="store_true",
+                              help="refuse when docs/contract.md is not regenerated")
+    docs_grammar.add_argument("--write", action="store_true",
+                              help="rewrite the delimited grammar block in place")
+    docs_grammar.add_argument("--path", type=Path, default=Path("docs/contract.md"),
+                              help="the contract document to print, check or write")
     broker = commands.add_parser(
         "broker", help="verify a server-side custody decision offline, or export its schema")
     broker_commands = broker.add_subparsers(dest="broker_command", required=True)
@@ -271,6 +287,12 @@ def _parser() -> argparse.ArgumentParser:
     board_post.add_argument("--reconcile", action="store_true",
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
+    board_post.add_argument("--interrupt", action="store_true",
+                            help="promote a non-interrupt type (STATUS/ACK) so it wakes its "
+                                 "recipient; requires --reason. Callers that track recent "
+                                 "promotions also apply the per-recipient rate cap")
+    board_post.add_argument("--reason",
+                            help="why a non-interrupt --interrupt post wakes; required")
 
     board_ensure = board_commands.add_parser(
         "ensure", help="provision one scope's board from its binding (HB-11)",
@@ -301,6 +323,66 @@ def _parser() -> argparse.ArgumentParser:
         "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
     from .correspondence import add_arguments as add_outstanding_arguments
     add_outstanding_arguments(board_outstanding)
+
+    comms = commands.add_parser(
+        "comms", help="send and read the declared comms lines (CL-2)")
+    comms_commands = comms.add_subparsers(dest="comms_command", required=True)
+
+    comms_lines = comms_commands.add_parser(
+        "lines", help="the sender's own declared lines, with their 'when' rules (read-only)")
+    comms_lines.add_argument("--role", help="the sender's abstract role")
+    comms_lines.add_argument("--session", help="the sender's session; resolves its one assignment")
+    comms_lines.add_argument("--json", action="store_true")
+
+    comms_show = comms_commands.add_parser(
+        "show",
+        help="re-read one posted message by its stable id (never a resend or a resolve)",
+        epilog=("Reads the board and prints one message's persisted @line/@interrupt "
+                "witness. It never resends and never mutates the recipient's lifecycle; "
+                "a lifecycle change is CL-3's `otto comms resolve`."))
+    comms_show.add_argument("message_id", metavar="ID", help="the stable message id to re-read")
+    comms_show.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_show.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_show.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_show.add_argument("--json", action="store_true")
+
+    comms_send = comms_commands.add_parser(
+        "send", help="send one declared line; resolve, validate and print the observed receipt",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
+                "The (line, kind) decision sets interruptibility; there is deliberately no "
+                "--interrupt and no --queue."))
+    comms_send.add_argument("line_name", metavar="LINE", help="the declared line name to address")
+    comms_send.add_argument("--kind", required=True, help="the board message type")
+    comms_send.add_argument("--body-file", required=True, type=Path, help="'-' reads stdin")
+    comms_send.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_send.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_send.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_send.add_argument("--actor", required=True, help="authorized sender role")
+    comms_send.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_send.add_argument("--message-id", required=True, help="the stable message id")
+    comms_send.add_argument("--reply-to", help="the id this carries an answer to")
+    comms_send.add_argument("--for-ask", help="the id of the ask this escalation is silent on")
+    comms_send.add_argument("--json", action="store_true")
+
+    comms_ack = comms_commands.add_parser(
+        "ack",
+        help="acknowledge one message you were addressed (unread -> acknowledged)",
+        epilog=("Moves one message's lifecycle row in the locked hosts.json, keyed by "
+                "the message_id and the binding generation, authenticated by the "
+                "addressed role and session. The board stays the truth; the local row "
+                "is a disposable projection."))
+    _comms_lifecycle_args(comms_ack)
+
+    comms_resolve = comms_commands.add_parser(
+        "resolve",
+        help="resolve one message you were addressed (acknowledged -> resolved)",
+        epilog=("A local-only close of an unanswered REQUEST is refused: link the "
+                "posted answer with --reply-to."))
+    _comms_lifecycle_args(comms_resolve)
+    comms_resolve.add_argument("--note", required=True,
+                               help="the resolution note (retained on the row)")
+    comms_resolve.add_argument("--reply-to",
+                               help="the posted answer this resolution links")
 
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
@@ -681,6 +763,12 @@ def _parser() -> argparse.ArgumentParser:
                            help="the cadence a running lane inherits when it declares none "
                                 "(default: this workspace's [orchestration] check_in)")
     schedules.add_argument("--json", action="store_true")
+    # CL-4a: `otto schedules export --format relay --out <path>` — the one
+    # generated relay/wake projection, written from the declared bindings.
+    schedules.add_argument("--format", choices=("relay",), default=None,
+                           help="export format (only 'relay'); used with the 'export' verb")
+    schedules.add_argument("--out", type=Path, default=None, metavar="PATH",
+                           help="write the projection here (default: stdout)")
 
     adherence = commands.add_parser(
         "adherence",
@@ -727,7 +815,211 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("pipeline")
                 command.add_argument("record")
 
+    _chat_parser(commands)
+
     return parser
+
+
+def _chat_parser(commands) -> None:
+    """Register ``otto chat``: the terminal's thin access to one Otto thread.
+
+    Five verbs over the one thread contract -- never a second messaging
+    subsystem. ``start`` and ``attach`` take the worker and coordinator seats;
+    ``next`` is the cursor-based blocking read a terminal LLM polls one event at
+    a time; ``take-over`` atomically fences the coordinator seat; ``directory``
+    exports the generated Contact Directory the Hub app renders.
+    """
+    import os
+
+    chat = commands.add_parser(
+        "chat", help="terminal access to one Otto thread (thread, coordinator seat, directory)")
+    subcommands = chat.add_subparsers(dest="chat_command", required=True)
+
+    def _thread_args(parser, *, routes_default=True):
+        parser.add_argument("--repo-id", type=int, required=True,
+                            help="the repository's immutable numeric id")
+        parser.add_argument("--issue", type=int, required=True, help="the thread's issue number")
+        if routes_default:
+            parser.add_argument("--routes", type=Path,
+                                default=os.environ.get("OTTO_CHAT_ROUTES"),
+                                help="a route projection JSON file (env OTTO_CHAT_ROUTES)")
+
+    def _coordination_arg(parser):
+        parser.add_argument("--coordination", type=Path,
+                            default=os.environ.get("OTTO_CHAT_COORDINATION"),
+                            help="the coordination document (env OTTO_CHAT_COORDINATION)")
+
+    start = subcommands.add_parser("start", help="resolve the thread and take its worker seat")
+    _thread_args(start)
+    _coordination_arg(start)
+    start.add_argument("--holder", required=True, help="the worker taking the seat")
+    start.add_argument("--operation-id", help="the operation id (default: the holder)")
+    start.add_argument("--json", action="store_true")
+
+    attach = subcommands.add_parser("attach", help="take this terminal's coordinator seat")
+    _thread_args(attach)
+    _coordination_arg(attach)
+    attach.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    attach.add_argument("--operation-id", help="the operation id (default: the holder)")
+    attach.add_argument("--expected-generation", type=int,
+                        help="the seat generation you read (default: the current one)")
+    attach.add_argument("--json", action="store_true")
+
+    nxt = subcommands.add_parser(
+        "next", help="read the next event after a cursor, optionally blocking")
+    _thread_args(nxt)
+    nxt.add_argument("--comments", type=Path,
+                     default=os.environ.get("OTTO_CHAT_COMMENTS"),
+                     help="a comments JSON file, oldest first (env OTTO_CHAT_COMMENTS)")
+    nxt.add_argument("--owner-id", type=int,
+                     default=int(os.environ["OTTO_OWNER_ID"]) if os.environ.get("OTTO_OWNER_ID")
+                     else None,
+                     help="the verified owner's numeric id (env OTTO_OWNER_ID)")
+    nxt.add_argument("--cursor", type=int, default=0, help="the last comment id already handled")
+    nxt.add_argument("--wait", action="store_true", help="block until an actionable event arrives")
+    nxt.add_argument("--timeout", type=float, default=0.0, help="how long --wait blocks, seconds")
+    nxt.add_argument("--json", action="store_true")
+
+    take = subcommands.add_parser("take-over", help="atomically fence the coordinator seat")
+    _thread_args(take)
+    _coordination_arg(take)
+    take.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    take.add_argument("--operation-id", help="the operation id (default: the holder)")
+    take.add_argument("--expected-generation", type=int, required=True,
+                      help="the seat generation you read; the takeover fences it")
+    take.add_argument("--json", action="store_true")
+
+    directory = subcommands.add_parser(
+        "directory", help="export the generated Contact Directory JSON contract")
+    directory.add_argument("--assignments", type=Path,
+                           help="accepted assignments JSON: [{role, holder, kind, parent, ...}]")
+    directory.add_argument("--liveness", type=Path,
+                           help="the relay's redacted liveness snapshot JSON")
+    directory.add_argument("--out", type=Path, help="write the directory JSON here")
+    directory.add_argument("--json", action="store_true")
+
+
+def _read_json_file(path, *, what):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"the {what} at {path} could not be read: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the {what} at {path} is not JSON: {exc}") from exc
+
+
+def _chat_binding(args):
+    """Resolve ``--routes``/``--repo-id``/``--issue`` into one thread binding."""
+    from .runtime.quick_chat import resolve_binding
+
+    if args.routes is None:
+        raise ValueError("otto chat needs --routes (or OTTO_CHAT_ROUTES)")
+    projection = _read_json_file(args.routes, what="route projection")
+    return resolve_binding(projection, repo_id=args.repo_id, issue=args.issue)
+
+
+def _chat_authority(args):
+    """The coordination authority the terminal writes through."""
+    from .runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
+
+    if args.coordination is None:
+        raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION)")
+    return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
+
+
+def _chat_command(args) -> int:
+    """Dispatch one ``otto chat`` verb over the one thread contract."""
+    from .runtime import directory as directory_mod
+
+    try:
+        if args.chat_command == "directory":
+            workspace = load_workspace(args.root, validate_registrations=False)
+            bindings = list(workspace.config.comms.bindings.values())
+            assignments = (_read_json_file(args.assignments, what="assignments")
+                           if args.assignments else [])
+            liveness = (directory_mod.parse_liveness_snapshot(
+                _read_json_file(args.liveness, what="liveness snapshot"))
+                if args.liveness else None)
+            document = directory_mod.build_directory(
+                bindings=bindings, assignments=assignments, liveness=liveness)
+            directory_mod.parse_directory(document)
+            payload = directory_mod.directory_json(document)
+            if args.out is not None:
+                args.out.write_text(payload, encoding="utf-8")
+            if args.json:
+                sys.stdout.write(payload)
+            else:
+                sys.stdout.write(directory_mod.render_directory(document))
+            return 0
+
+        if args.chat_command == "next":
+            from .runtime.quick_chat import read_next
+
+            if args.owner_id is None:
+                raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
+            binding = _chat_binding(args)
+            comments = (_read_json_file(args.comments, what="comments")
+                        if args.comments else [])
+
+            class _FileReader:
+                def comments_after(self, *, repository, issue, after_id):
+                    return [row for row in comments
+                            if int(row.get("comment_id") or 0) > after_id]
+
+            event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
+                              cursor=args.cursor, wait=args.wait, timeout=args.timeout)
+            if event is None:
+                if args.json:
+                    print(json.dumps({"event": None}))
+                return 1
+            print(json.dumps({"event": event.to_dict()}, sort_keys=True)
+                  if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
+            return 0
+
+        from .runtime.github_authority import COORDINATOR
+        from .runtime.quick_chat import (claim_coordinator, render_coordinator_prompt,
+                                         render_worker_prompt, take_over)
+
+        binding = _chat_binding(args)
+        authority = _chat_authority(args)
+        operation_id = args.operation_id or args.holder
+        if args.chat_command == "start":
+            generation = authority.generation(binding.thread.name)
+            lease = authority.claim(binding.thread.name, args.holder, operation_id,
+                                    expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "worker",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_worker_prompt(thread=binding.thread, run=binding.route.run,
+                                                      board=binding.route.board)}
+        elif args.chat_command == "attach":
+            generation = (args.expected_generation if args.expected_generation is not None
+                          else authority.generation(binding.thread.name, scope=COORDINATOR))
+            lease = claim_coordinator(binding, authority, holder=args.holder,
+                                      operation_id=operation_id,
+                                      expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        else:  # take-over
+            lease = take_over(binding, authority, holder=args.holder, operation_id=operation_id,
+                              expected_generation=args.expected_generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "predecessor": lease.predecessor,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            print(f"{payload['seat']} seat {payload['thread']}: {payload['holder']} "
+                  f"generation {payload['generation']}")
+            print(payload["prompt"])
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"otto chat: {exc}", file=sys.stderr)
+        return 1
 
 
 def _routing_args(parser, *, routing: bool = True, target: bool = False,
@@ -1047,8 +1339,19 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 "installed_vcs_commit": None, "distribution_record_sha256": None,
                 "artifact_sha256": None, "qualification": "candidate"}
     if pin is not None:
-        _verify_release_pin(pin.get("commit"), pin.get("tag"))
-        evidence["verified_tag_commit"] = pin["commit"]
+        commit, tag = pin.get("commit"), pin.get("tag")
+        if tag is None:
+            # A commit-only declaration is an explicitly unqualified local pin —
+            # an observed installed commit, never a release. A release or CI
+            # claim still demands the tagged form, enforced by ``candidate``
+            # here and by the caller's CI pin check.
+            if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+                raise ValueError("setup requires an exact 40-hex Otto commit")
+            if not candidate:
+                raise ValueError("verified release install requires a tagged Otto pin")
+        else:
+            _verify_release_pin(commit, tag)
+            evidence["verified_tag_commit"] = commit
     try:
         dist = distribution("banodoco-otto")
         if (Path(dist.locate_file("otto/__init__.py")).resolve() == module
@@ -1063,7 +1366,7 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 evidence["installed_vcs_commit"] = vcs.get("commit_id")
     except PackageNotFoundError:
         pass
-    if pin and evidence["installed_vcs_commit"] == pin["commit"]:
+    if pin and evidence["verified_tag_commit"] and evidence["installed_vcs_commit"] == pin["commit"]:
         evidence["qualification"] = "tag-and-installed-vcs-match"
     elif not candidate:
         raise ValueError("verified release install required; current package is an unqualified candidate")
@@ -1688,8 +1991,9 @@ def _setup_command(args) -> int:
         raise ValueError("protected setup context input")
     config = tomllib.loads(declaration.read_text(encoding="utf-8"))
     pin = config.get("otto")
-    if pin is not None and (not isinstance(pin, dict) or set(pin) != {"commit", "tag"}):
-        raise ValueError("setup release pin requires exactly commit and tag")
+    if pin is not None and (not isinstance(pin, dict)
+                            or not {"commit"} <= set(pin) <= {"commit", "tag"}):
+        raise ValueError("setup release pin requires an Otto commit and an optional release tag")
     package = _setup_package(pin, candidate=args.candidate)
     context = json.loads(args.context.read_text(encoding="utf-8")) if args.context else {}
     if not isinstance(context, dict):
@@ -1887,6 +2191,15 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check(
             "declared-transitions", "always", "Declared transitions are well-formed",
             lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
+    # CL-4a: while both a binding and its otto-schedule fence exist they must
+    # agree; the check is silent unless the workspace declares both.
+    if (workspace.config.comms.bindings
+            and not any(entry.id == "comms-schedule-drift" for entry in entries)):
+        from .runtime.schedules import check_comms_schedule_drift
+        entries += (checks.Check(
+            "comms-schedule-drift", "always",
+            "A declared binding agrees with its otto-schedule fence",
+            lambda context, _workspace=workspace: check_comms_schedule_drift(_workspace)),)
     return entries
 
 
@@ -2338,6 +2651,44 @@ def _contract(args) -> int:
     return 0 if verdict["compatible"] else 1
 
 
+def _docs_command(args) -> int:
+    """`otto docs`: print, regenerate or verify the generated grammar tables.
+
+    ``grammar`` prints the delimited block for the ``otto.toml`` workspace
+    grammar; ``--write`` rewrites it in the contract document and ``--check``
+    exits ``0`` only when the committed block is already current, so the
+    generated document is never hand-edited.
+    """
+    from .declarations import (GRAMMAR_BLOCK_BEGIN, GRAMMAR_BLOCK_END,
+                               grammar_tables_markdown)
+    block = grammar_tables_markdown()
+    if not args.check and not args.write:
+        print(block, end="")
+        return 0
+    try:
+        text = args.path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"otto docs grammar: cannot read {args.path}: {exc}", file=sys.stderr)
+        return 2
+    start = text.find(GRAMMAR_BLOCK_BEGIN)
+    end = text.find(GRAMMAR_BLOCK_END)
+    if start == -1 or end == -1 or end < start:
+        print(f"otto docs grammar: no grammar block in {args.path}", file=sys.stderr)
+        return 2
+    if args.write:
+        updated = (text[:start] + block + "\n"
+                   + text[end + len(GRAMMAR_BLOCK_END):].lstrip("\n"))
+        args.path.write_text(updated, encoding="utf-8")
+        print(f"otto docs grammar: wrote {args.path}")
+        return 0
+    if text[start:end + len(GRAMMAR_BLOCK_END)] + "\n" == block:
+        print("otto docs grammar: generated tables are current")
+        return 0
+    print(f"otto docs grammar: {args.path} is not regenerated; run "
+          "'otto docs grammar --write'", file=sys.stderr)
+    return 1
+
+
 def _broker_command(args) -> int:
     """`otto broker`: verify a server-side custody decision offline (C12-2).
 
@@ -2383,10 +2734,13 @@ def _broker_command(args) -> int:
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
-        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        print(json.dumps(gh.read(args.endpoint, operation=args.operation),
+                         ensure_ascii=False, indent=2))
         return 0
-    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
-              if args.watch else gh.checks(args.repository, args.number))
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval,
+                       timeout=args.timeout, operation=args.operation)
+              if args.watch
+              else gh.checks(args.repository, args.number, operation=args.operation))
     print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
           else gh.format_rollup(rollup))
     return gh.STATES[rollup["state"]]
@@ -2450,6 +2804,17 @@ def _board_post(args) -> int:
     raw = (sys.stdin.read() if args.message_file == Path("-")
            else args.message_file.read_text(encoding="utf-8"))
     message = parse_message(raw, extra_types=extra_types)
+    # Opus 5.5 invariant 2: `--interrupt` promotes a non-interrupt type so it
+    # wakes its recipient, but only with an explicit --reason (and within the
+    # caller's rate cap). A refused promotion never posts, so it cannot wake.
+    refusal = boards.interrupt_gate(message.message_type,
+                                    interrupt=bool(getattr(args, "interrupt", False)),
+                                    reason=getattr(args, "reason", None))
+    if refusal:
+        raise ValueError(refusal)
+    if getattr(args, "interrupt", False):
+        print(f"otto board post: --interrupt promoting {message.message_type} — "
+              f"{args.reason}", file=sys.stderr)
     effect = post_message(args.repo, args.issue, message, run=args.run,
                           actor=args.actor, actor_session=args.actor_session,
                           extra_types=extra_types, reconcile=args.reconcile,
@@ -2478,6 +2843,228 @@ def _board_ensure(args) -> int:
     else:
         print(("created: " if result["created"] else "bound: ") + result["url"])
     return 0
+
+
+def _comms_command(args) -> int:
+    """CL-2: the sender's declared lines, and one validated send with its receipt."""
+    from dataclasses import asdict
+
+    from . import comms as comms_module
+    from .boards import BoardMessage, post_message
+    from .correspondence import binding_for_session
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    config = workspace.config.comms
+    if args.comms_command == "lines":
+        binding = binding_for_session(config, args.session) if args.session else None
+        if binding is None and not args.role:
+            raise ValueError("comms lines needs --role, or --session to resolve it")
+        role = binding.role if binding is not None else args.role
+        lines = tuple(config.lines.get(role) or ())
+        if args.json:
+            print(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
+                             sort_keys=True))
+        elif not lines:
+            print(f"{role}: declares no lines")
+        else:
+            for line in lines:
+                print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
+        return 0
+
+    if args.comms_command == "show":
+        record = comms_module.readback(_comms_records(args), args.message_id)
+        if args.json:
+            print(json.dumps({"message_id": record.message_id, "found": record.found,
+                              "line": record.line, "interrupt": record.interrupt},
+                             sort_keys=True))
+        elif record.found:
+            print(f"{record.message_id}\tline={record.line or '-'}\t"
+                  f"interrupt={record.interrupt}")
+        else:
+            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+        return 0 if record.found else 1
+
+    if args.comms_command in ("ack", "resolve"):
+        return _comms_lifecycle(args, config)
+
+    binding = binding_for_session(config, args.actor_session)
+    if binding is None:
+        raise ValueError(
+            f"comms send: session {args.actor_session!r} resolves to no assignment")
+    if binding.role != args.actor:
+        raise ValueError(
+            f"comms send: --actor {args.actor!r} does not match the session's role "
+            f"{binding.role!r}")
+    if args.for_ask and args.reply_to:
+        raise ValueError("comms send: --for-ask and --reply-to are mutually exclusive")
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = comms_module.plan_send(
+        args.line_name, kind=args.kind, body=raw, config=config, role=binding.role,
+        binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
+    if args.for_ask:
+        _check_for_ask(config, binding, plan, args)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
+        body=plan.body, from_session=args.actor_session, to_session=None)
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms send has no verified provider result; reconcile before retry")
+    posted_at = _comms_posted_at(args, plan.message_id)
+    receipt = comms_module.render_receipt(
+        "POSTED", url=result["url"], message_id=plan.message_id,
+        reply_due_by=comms_module.reply_deadline(
+            posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
+    if args.json:
+        print(json.dumps({"receipt": receipt, "line": plan.line_name,
+                          "interrupt": plan.interrupt, "created": created is not None,
+                          "url": result["url"]}, sort_keys=True))
+    else:
+        print(receipt)
+    return 0
+
+
+def _comms_lifecycle_args(parser):
+    """The shared arguments for ``comms ack``/``comms resolve`` (CL-3)."""
+    parser.add_argument("message_id", metavar="ID", help="the stable message id")
+    parser.add_argument("--repo", required=True, help="authorized owner/name")
+    parser.add_argument("--issue", type=int, required=True,
+                        help="authorized board root issue")
+    parser.add_argument("--run", required=True, help="authorized run in the envelope")
+    parser.add_argument("--session", required=True,
+                        help="the addressed session; authenticates the move")
+    parser.add_argument("--state-dir", type=Path, required=True,
+                        help="the state dir holding hosts.json")
+    parser.add_argument("--json", action="store_true")
+
+
+def _comms_lifecycle(args, config):
+    """CL-3: move one addressed message's lifecycle row in the locked store.
+
+    The board is the truth: the message is read by its stable id and the caller
+    is authenticated against its own addressee (role and session).  The local
+    ``hosts.json`` row is a disposable projection keyed by the message id and the
+    binding generation."""
+    from .comms_inbox import acknowledge, resolve
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms {args.comms_command}: session {args.session!r} "
+                         "resolves to no assignment")
+    found = None
+    for message, _created in _comms_records(args):
+        if message.message_id == args.message_id:
+            found = message
+            break
+    if found is None:
+        raise ValueError(f"comms {args.comms_command}: no message "
+                         f"{args.message_id!r} on {args.repo}#{args.issue}")
+    if found.to_role not in (binding.role, "all"):
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"{found.to_role!r}, not {binding.role!r}")
+    if found.to_session is not None and found.to_session != args.session:
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"session {found.to_session!r}, not {args.session!r}")
+    generation = binding.generation or 0
+    store = BindingStore(args.state_dir)
+    if args.comms_command == "resolve":
+        reply_to = getattr(args, "reply_to", None)
+        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        row = resolve(store, message_id=args.message_id, generation=generation,
+                      role=binding.role, session=args.session, note=args.note,
+                      reply_to=reply_to, answered_request=answered)
+    else:
+        row = acknowledge(store, message_id=args.message_id, generation=generation,
+                          role=binding.role, session=args.session)
+    if args.json:
+        print(json.dumps(row.to_dict(), sort_keys=True))
+    else:
+        print(f"{args.message_id}\t{row.state}"
+              + (f"\t{row.note}" if row.note else ""))
+    return 0
+
+
+def _answer_posted(args, reply_to):
+    """Whether ``reply_to`` names a comment actually posted on the board."""
+    if not reply_to:
+        return False
+    return any(message.message_id == reply_to for message, _ in _comms_records(args))
+
+
+def _comms_scope(config, binding):
+    """The relative roles/boards a declared ``to`` resolves through (CL-2 Part 1).
+
+    An absolute name maps to itself and ``self`` to the binding's own role.
+    Relationship terms (``parent``, ``peer:<name>``) are supplied by the
+    relationship readers in Part 2, so a scope that names none refuses rather
+    than guessing a recipient."""
+    roles = {name: name for name in config.lines}
+    roles["self"] = binding.role
+    boards = {}
+    for entry in config.bindings.values():
+        if entry.board:
+            boards.setdefault(entry.role, entry.board)
+    return {"roles": roles, "boards": boards}
+
+
+def _comms_records(args):
+    """Every parsed message on the board, with its native ``created_at`` (CL-2).
+
+    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    transport the board write uses, so ``--for-ask`` and the ``reply due by``
+    receipt both read the board's own authoritative timestamps, never a local
+    clock."""
+    from .boards import default_board_reader, read_messages
+
+    return read_messages(default_board_reader(), repository=args.repo,
+                         root_issue=args.issue, run=args.run)
+
+
+def _comms_posted_at(args, message_id):
+    """The just-posted comment's provider ``created_at``, read back by its id."""
+    for message, created_at in _comms_records(args):
+        if message.message_id == message_id:
+            return created_at
+    return None
+
+
+def _ask_reply_within(config, role, line_name):
+    """The ask's line ``reply_within`` window, or ``None`` when undeclared."""
+    for line in config.lines.get(role) or ():
+        if line.name == line_name:
+            return getattr(line, "reply_within", None)
+    return None
+
+
+def _check_for_ask(config, binding, plan, args):
+    """Validate a ``--for-ask`` silence escalation against the board's ask index.
+
+    The named ask must exist on the board (a missing id refuses), sit on this
+    escalation's own line/recipient/run (an unrelated ask refuses), be unanswered
+    (an answered ask refuses), and its declared ``reply_within`` window must have
+    elapsed (a send at the deadline is allowed; one instant before it refuses)."""
+    from datetime import datetime, timezone
+
+    index = comms_module.build_ask_index(_comms_records(args))
+    ask = index.get(args.for_ask)
+    if ask is None:
+        raise ValueError(
+            f"comms send: --for-ask {args.for_ask!r} is not on board "
+            f"{args.repo}#{args.issue}")
+    comms_module.check_silence_escalation(
+        ask, now=datetime.now(timezone.utc), line=plan.line_name,
+        recipient=plan.recipient, run=args.run,
+        reply_within=_ask_reply_within(config, binding.role, ask.line))
+
 
 
 def _board_command(args) -> int:
@@ -2854,6 +3441,12 @@ def _schedules_command(args) -> int:
     installs nothing, wakes nothing, calls no model and executes no workspace
     adapter code: the declaration is resolved without discovery.
     """
+    if args.briefs[:1] == ["export"]:
+        return _schedules_export_command(args)
+    if args.format is not None or args.out is not None:
+        print("otto schedules: --format/--out are only valid with 'otto schedules "
+              "export'", file=sys.stderr)
+        return 2
     import glob
 
     from .config import DEFAULT_CHECK_IN, _DURATION
@@ -2911,6 +3504,45 @@ def _schedules_command(args) -> int:
         print(json.dumps(table, indent=2, sort_keys=True))
     else:
         _render_derived_schedules(table, default_check_in)
+    return 0
+
+
+def _schedules_export_command(args) -> int:
+    """`otto schedules export --format relay`: the one generated projection (CL-4a).
+
+    Writes the relay/wake projection from the workspace's declared
+    ``[bindings.<assignment>]`` through the single writer
+    :func:`otto.runtime.schedules.export_relay_projection` — never by calling
+    ``_schedules_command`` read-only and never through a second producer. The
+    result is validated against the pinned schema before it is written, so an
+    export the pinned consumer could not read is refused here rather than
+    discovered downstream.
+    """
+    from .config import load_workspace
+    from .runtime.schedules import export_relay_projection, read_relay_projection
+
+    if args.format != "relay":
+        print("otto schedules export: --format relay is required", file=sys.stderr)
+        return 2
+    try:
+        workspace = load_workspace(args.root, validate_registrations=False)
+    except (OSError, ValueError) as exc:
+        print(f"otto schedules export: the workspace declaration is invalid: {exc}",
+              file=sys.stderr)
+        return 3
+    try:
+        projection = read_relay_projection(
+            export_relay_projection(workspace, bindings=workspace.config.comms.bindings))
+    except (ValueError, TypeError) as exc:
+        print(f"otto schedules export: {exc}", file=sys.stderr)
+        return 3
+    payload = json.dumps(projection, indent=2, sort_keys=True) + "\n"
+    if args.out is not None:
+        args.out.write_text(payload, encoding="utf-8")
+        print(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
+              f"{len(projection['slots'])} slot(s) to {args.out}")
+    else:
+        sys.stdout.write(payload)
     return 0
 
 
@@ -3171,6 +3803,8 @@ def main(argv: list[str] | None = None) -> int:
             return _graph(args)
         if args.command == "contract":
             return _contract(args)
+        if args.command == "docs":
+            return _docs_command(args)
         if args.command == "broker":
             return _broker_command(args)
         if args.command == "transitions":
@@ -3191,6 +3825,8 @@ def main(argv: list[str] | None = None) -> int:
                 from .correspondence import run_outstanding_command
                 return run_outstanding_command(args)
             return _board_command(args)
+        if args.command == "comms":
+            return _comms_command(args)
         if args.command == "launch":
             return _launch_command(args)
         if args.command == "claim":
@@ -3227,6 +3863,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)
+        if args.command == "chat":
+            return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

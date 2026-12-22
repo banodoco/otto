@@ -211,7 +211,8 @@ def _empty_store():
             "schedule_disposition_history": {}, "schedule_task_conflicts": {},
             "schedule_absences": {}, "schedule_observation_history": {},
             "schedule_temporal_conflicts": {}, "schedule_provisional_assignments": {},
-            "schedule_settlement_history": {}, "schedule_assignments": {}}
+            "schedule_settlement_history": {}, "schedule_assignments": {},
+            "inbox_lifecycle": {}}
 
 
 class BindingStore:

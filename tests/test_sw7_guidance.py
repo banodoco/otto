@@ -1,4 +1,5 @@
 """Source-only delivery examples. All messages and dispatch observations are fixtures."""
+from dataclasses import replace
 from pathlib import Path
 import re
 import sys
@@ -39,7 +40,9 @@ class DeliveryGuidanceTests(unittest.TestCase):
         (self.root / "projects").mkdir()
         declarations = (delivery.RESOURCES / "declarations.toml").read_text()
         (self.root / "otto.toml").write_text(DECLARATION + declarations)
-        self.config = load_skill_config(self.root)
+        # No organisation is declared here, so name the roles this fixture builds.
+        self.config = replace(load_skill_config(self.root), activation=frozenset({
+            "otto:roles/leader", "otto:roles/orchestrator"}))
         self.guide = read_document(self.root, self.config, PROCEDURE).body
 
     def test_generated_roles_reach_the_shared_checks(self):

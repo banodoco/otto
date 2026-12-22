@@ -13,7 +13,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
 
-3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Release Lead for cross-lane or plan rulings; Chairman for Otto, AWS and shared-machinery `TOOL-FAULT`s; Owner (`@peteromallet`) for spend, scope and publication.
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead), machinery, platform or tooling `TOOL-FAULT`s go to the Chairman, and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 
@@ -27,7 +27,11 @@ Keep authorized manager sessions progressing.
 
 For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.
 
+This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.
+
 For managed projects, [start and supervise the dispatcher](../workstreams/release-lane-delivery.md#programmatic-dispatch). Verify your own wake and the worker host's next pass separately.
+
+Launch each lane and manager session — and every replacement — through the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and require its two-way handshake proof before the session joins routine cadence.
 
 ## Authority
 

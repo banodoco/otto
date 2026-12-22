@@ -10,6 +10,7 @@ import {
   parseWatchArgs,
   parseTrustArgs,
   isValidLogin,
+  loginKey,
 } from '../src/refs.mjs';
 
 test('parseIssueRef accepts owner/repo#N and canonical URLs', () => {
@@ -51,11 +52,23 @@ test('mentionPattern rejects invalid logins', () => {
   assert.ok(!isValidLogin('-bob'));
 });
 
+test('isValidLogin accepts GitHub App bot logins but keeps the slug strict', () => {
+  assert.ok(isValidLogin('dependabot[bot]'));
+  assert.ok(isValidLogin('otto-app[bot]'));
+  assert.ok(!isValidLogin('[bot]'));
+  assert.ok(!isValidLogin('-app[bot]'));
+  assert.ok(!isValidLogin('bad login[bot]'));
+  // loginKey stays exact: a bare user can never collide with the App login.
+  assert.notEqual(loginKey('dependabot[bot]'), loginKey('dependabot'));
+});
+
 test('parseWatchArgs parses modes and AND filters', () => {
   assert.deepEqual(parseWatchArgs('all', 'local'), { mode: 'all' });
   assert.deepEqual(parseWatchArgs('off', 'local'), { mode: 'off' });
   assert.deepEqual(parseWatchArgs('comments --from alice --mentions @bob', 'local'), { mode: 'comments', from: 'alice', mentions: '@bob' });
   assert.deepEqual(parseWatchArgs('comments --from=alice', 'local'), { mode: 'comments', from: 'alice' });
+  assert.deepEqual(parseWatchArgs('comments --to chairman', 'local'), { mode: 'comments', to: 'chairman' });
+  assert.deepEqual(parseWatchArgs('comments --to=release-17.plan_145', 'local'), { mode: 'comments', to: 'release-17.plan_145' });
   assert.deepEqual(parseWatchArgs('label ready --by alice', 'local'), { mode: 'label', label: 'ready', by: 'alice' });
 });
 
@@ -67,6 +80,9 @@ test('parseWatchArgs rejects wrong or unavailable combinations', () => {
   assert.throws(() => parseWatchArgs('bot', 'local'));
   assert.throws(() => parseWatchArgs('comments', 'hub'));
   assert.throws(() => parseWatchArgs('all --from alice', 'local'));
+  assert.throws(() => parseWatchArgs('label ready --to chairman', 'local'));
+  assert.throws(() => parseWatchArgs('comments --to "chairman 2"', 'local'));
+  assert.throws(() => parseWatchArgs('comments --to to:chairman', 'local'));
 });
 
 test('parseTrustArgs normalizes @ prefixes', () => {

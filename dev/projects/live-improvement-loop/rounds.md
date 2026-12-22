@@ -8,6 +8,8 @@ The loop is the standing task `IL-0` in [tasks.md](tasks.md); its authority and 
 
 The starting observation is a stall, not a single failure. Window: **15–18 December 2026**.
 
+**Numeric baseline (scorecard).** The starting values the loop must beat, in the same 15–18 December 2026 window: **M1** `summary.prs_merged = 0`; **M2** `summary.tasks_completed = 0` tasks/24h — this is the recorded numeric baseline, with the passing band `>= 1` once task-completion counting is wired; **M3** `summary.waiting_on_owner = 45`; **M4** `3` supervised lanes failing (`exitCode 124`) with `summary.dispatcher_available = true`; **M5** worst `hours_since_last = 37.2 h` (`banodoco/otto#133`) against the 6.0 h threshold. Sources: `control/lane-status.json`, `relay-cli --json lead-digest --hours 24`.
+
 - **The lanes produced nothing.** Each of the three supervised lanes (`boards-and-hosts`, `transitions-and-dispatch`, `fleet-operations`) ended its last pass at `exitCode 124` after a 900 s timeout with empty stdout (`Working...` only) — a full pass that landed no change. Source: `control/lane-status.json` (`state: "timeout"`, `exitCode: 124`, `stdoutTail: ""`) and `control/lane-logs/*.log`.
 - **Boards had gone quiet.** Against a 6.0 h quiet threshold, `banodoco/otto#174/175/176/422` were 6.8–7.8 h silent, `banodoco/otto#133` 37.2 h, and `banodoco/astrid-dev#4341` 13.4 h. Source: `relay-cli --json lead-digest --hours 24`, `workspaces[].board_health[].hours_since_last`.
 - **Work was retried by hand.** 48 worker handoffs closed with 7 `directed-close` supersedes and 2 `reaped`; the same card was driven repeatedly (DS-12.3 four times, TD-5a.2 three times). Source: `control/author-handoffs.sqlite3`, `worker_handoffs`.

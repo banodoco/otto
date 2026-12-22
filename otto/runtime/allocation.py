@@ -84,6 +84,8 @@ __all__ = [
     "STATE_VERSION",
     "ENVELOPE_VERSION",
     "OUTCOME_VERSION",
+    "UNKNOWN_MODEL",
+    "is_unknown_identity",
     "STATE_KINDS",
     "TIME_FORMAT",
     "AllocationError",
@@ -149,6 +151,13 @@ ENVELOPE_VERSION = 1
 
 #: The schema version of one outcome record (MA-C §6, Rule O1).
 OUTCOME_VERSION = 1
+
+#: The contract's sentinel for a run that reported no model (MA-C provenance
+#: split): ``observed_model`` is recorded as this literal when an executor names
+#: none. An identity of ``"unknown"`` names no concrete model, so — exactly like
+#: a missing observation — it is the unknown identity Rule O1 never pauses on
+#: and never a substitution against the requested model (case N12).
+UNKNOWN_MODEL = "unknown"
 
 #: The kinds :func:`clear_state` understands.
 STATE_KINDS = ("override", "window", "cooldown")
@@ -1269,6 +1278,21 @@ def models_match(requested, observed) -> bool:
     return longer[-len(shorter):] == shorter
 
 
+def is_unknown_identity(observed) -> bool:
+    """Whether a reported model identity is absent or the ``"unknown"`` sentinel.
+
+    Rule O1 / case N12: an unknown identity — no observation at all, or the
+    contract's ``"unknown"`` sentinel — names no concrete model, so it cools
+    nothing and is never a substitution. Compared case-insensitively after
+    stripping, so a run that reports ``"Unknown"`` is still unknown, not a
+    divergent model.
+    """
+    if observed is None:
+        return True
+    text = str(observed).strip()
+    return not text or text.casefold() == UNKNOWN_MODEL
+
+
 def _decision_parts(decision) -> tuple[str, str]:
     """``(billing, requested_model)`` from a decision or a bare outcome dict."""
     if not isinstance(decision, Mapping):
@@ -1329,13 +1353,14 @@ def _classify_outcome(requested: str, *, quota_exhausted: bool,
     """The outcome action and its non-state fields, touching no state (Rule O1).
 
     Only a *confirmed* exhaustion or a *confirmed* substitution pauses a rail; a
-    missing observation is ``"unknown"`` and cools nothing.
+    missing observation — or the contract's ``"unknown"`` sentinel — is an
+    unknown identity that cools nothing (Rule O1, case N12).
     """
     if quota_exhausted:
         return "cooldown", {}
-    observed = "" if observed_model is None else str(observed_model).strip()
-    if not observed:
+    if is_unknown_identity(observed_model):
         return "unknown", {}
+    observed = str(observed_model).strip()
     if models_match(requested, observed):
         return "ok", {"observed": observed}
     return "cooldown_mismatch", {"requested": requested, "observed": observed}

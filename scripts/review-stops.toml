@@ -77,6 +77,7 @@
 "actor-agenda" = { stops = [] }
 "momentum-and-stall-visibility" = { stops = [] }
 "otto-controller" = { stops = [] }
+"verifiable-envelopes-and-otto-dev-adoption" = { stops = [] }
 
 # --- architecture-consolidation lane (5 queued project packs) --------------
 # Queued and unallocated (not launched). Each pack proposes one RS<n>
@@ -89,3 +90,50 @@
 "p3-strata-cli-and-pack-composition" = { stops = [] }
 "p4-headless-runtime-and-relay-boundary" = { stops = [] }
 "p5-peripheral-disposition-and-deletion" = { stops = [] }
+
+# --- comms-lines-and-cli (owner's placement, 21 December 2026) --------------
+# Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
+# on the boards-and-hosts lane (#176) with one closing R stop and at most one
+# round, and that allowance is recorded in the pack's inputs.md. The declared
+# stop is the single-R uncounted form this file groups a closing R stop under
+# (`counters = true` fixes the inputs declaration to name an RS1 stop this pack
+# does not have). The entry was added by its own policy amendment (#717), ahead
+# of this records PR: the guard reads a declared pack's records at the trusted
+# base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack whose
+# records first appear in a pull request cannot be read there, and the
+# amendment declares it here rather than letting it drop silently out of
+# coverage. This records PR declares the stop itself.
+"comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
+
+# Otto Hub Chat — owner request, 22 December 2026. Registration only.
+# As in #717 / #718 the trusted-base check needs the records to exist before
+# it can compare them. The companion records change activates RS1 (Opus)
+# and RS2 (Astra) together with the pack. No existing declaration changes.
+"otto-hub-chat" = { stops = [] }
+
+# --- standing-permissions (owner's placement, 22 December 2026) ------------
+# Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
+# behind comms-lines-and-cli on the boards-and-hosts lane (#176) with one
+# closing R stop and at most one round, and that allowance is recorded in the
+# pack's inputs.md. The declared stop is the single-R uncounted form this file
+# groups a closing R stop under (`counters = true` fixes the inputs declaration
+# to name an RS1 stop this pack does not have). The entry was added by its own
+# policy amendment (#778), ahead of this records PR: the guard reads a declared
+# pack's records at the trusted base
+# (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack whose records
+# first appear in a pull request cannot be read there, and the amendment
+# declares it here rather than letting it drop silently out of coverage. This
+# records PR declares the stop itself.
+"standing-permissions" = { stops = ["R"], routes = ["S"], counters = false }
+
+# --- pluggable-cli-executors (owner-recorded design, 22 December 2026) ------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# #717 / #718 and #778. The pack's architecture is Astra-adopted and its
+# implementation is held until RS1. Its records first appear in the companion
+# records pull request, and the guard reads a declared pack's records at the
+# trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack
+# whose records first appear in a pull request cannot be read there. Declared
+# exempt ({ stops = [] }) here rather than letting it drop silently out of
+# coverage; the proposed RS1/R allowance is the owner's open decision (PE-D2
+# in the pack's inputs.md), recorded by a later manifest edit once allocated.
+"pluggable-cli-executors" = { stops = [] }

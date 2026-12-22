@@ -249,6 +249,24 @@ class DedupTests(unittest.TestCase):
         self.assertEqual(index.attempts[0].invocation_ids, ("inv-1",))
 
 
+class ForeignTurnTests(unittest.TestCase):
+    def test_a_turn_from_a_foreign_launch_is_excluded_and_reported(self):
+        record = manifest(turns=[{
+            "event_id": "ev-foreign", "turn": 1, "launch_id": "att-9",
+            "invocation_id": "inv-foreign"}])
+        index = session_index.build_index([("m.json", record)])
+        self.assertEqual(index.attempts[0].turns, ())
+        self.assertTrue(any("att-9" in error for error in index.errors))
+
+    def test_a_turn_without_a_launch_uses_the_enclosing_launch(self):
+        record = manifest(turns=[{
+            "event_id": "ev-1", "turn": 1, "invocation_id": "inv-1"}])
+        index = session_index.build_index([("m.json", record)])
+        (only,) = index.attempts[0].turns
+        self.assertEqual(only.launch_id, "att-1")
+        self.assertEqual(index.errors, ())
+
+
 class ManifestIdentityTests(unittest.TestCase):
     def test_attempt_id_conflict_never_joins_history_between_tasks(self):
         first = manifest(sequence=1, run="run-a", task="a/T-1",

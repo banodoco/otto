@@ -35,12 +35,16 @@ What is asserted here:
 Every test is offline: the reader, the driver and the clock are injected, so no
 token, socket or account is touched.
 """
+import hashlib
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
+
 
 from otto import boards, wake
 from otto.hosts import worker_checkpoint, worker_health
@@ -322,6 +326,83 @@ class FreshSessionContextTests(unittest.TestCase):
         self.assertIn("# Role: chairman", rendered["layers"]["role_posture"])
 
 
+class ReachabilityDirectoryTests(unittest.TestCase):
+    """Opus 5.5 invariant 3: the directory renders offline; held check-ins dedupe."""
+
+    ROWS = [
+        {"role": "otto-lead", "board": f"{REPO}#174", "wake_owner": "relay",
+         "session": "otto-lead"},
+        {"role": "boards-hosts-orchestrator", "board": f"{REPO}#176",
+         "wake_owner": "relay", "session": "boards-hosts-orchestrator"},
+    ]
+
+    def test_render_directory_names_each_recipient_and_degrades_offline(self):
+        from otto.runtime.brief import render_directory
+
+        text = render_directory(self.ROWS, {"otto-lead": "active"})
+        self.assertIn("Who you can message", text)
+        self.assertIn(f"`otto-lead` — board `{REPO}#174` — wake owner `relay` — "
+                      "state `active`", text)
+        self.assertIn("state `UNKNOWN`", text)  # a map miss is never silent
+
+    def test_render_directory_of_nothing_says_so(self):
+        from otto.runtime.brief import render_directory
+
+        self.assertIn("none declared", render_directory([]))
+
+    def test_a_malformed_directory_row_is_refused_not_dropped(self):
+        from otto.runtime.brief import render_directory
+
+        with self.assertRaises(TypeError):
+            render_directory(["otto-lead"])
+
+    def test_held_check_ins_dedupe_by_repo_issue_comment_id(self):
+        from otto.runtime.brief import dedupe_held_check_ins, render_held_check_ins
+
+        entries = [
+            {"repo": REPO, "issue": 590, "comment_id": 7, "type": "CLAIM", "from": "a"},
+            {"repo": REPO, "issue": 590, "comment_id": 7, "type": "CLAIM", "from": "a"},
+            {"repo": REPO, "issue": 176, "comment_id": 7, "type": "STATUS", "from": "b"},
+        ]
+        self.assertEqual(len(dedupe_held_check_ins(entries)), 2)
+        text = render_held_check_ins(entries)
+        self.assertEqual(text.count("comment `7`"), 2)
+        self.assertIn(f"{REPO}#590", text)
+        self.assertIn(f"{REPO}#176", text)
+
+    def test_render_brief_embeds_the_directory_and_held_check_ins(self):
+        from otto.runtime.brief import render_brief
+
+        rendered = render_brief(
+            role="orchestrator", lane="boards-and-hosts", board=f"{REPO}#176",
+            lead_board=f"{REPO}#174", directory=self.ROWS, delivery_state={},
+            held_check_ins=[{"repo": REPO, "issue": 176, "comment_id": 9,
+                             "type": "CLAIM", "from": "boards-hosts-orchestrator"}])
+        self.assertTrue(rendered["ok"])
+        envelope = rendered["layers"]["envelope"]
+        self.assertIn("Who you can message", envelope)
+        self.assertIn("state `UNKNOWN`", envelope)
+        self.assertIn("Held check-ins", envelope)
+        self.assertEqual(rendered["held_check_ins"][0]["comment_id"], 9)
+
+    def test_turn_one_brief_surfaces_the_directory_and_held_check_ins(self):
+        def renderer(_request):
+            return {"ok": True, "layers": {"envelope": "x"}, "directory": self.ROWS,
+                    "held_check_ins": [{"repo": REPO, "issue": 590, "comment_id": 7,
+                                        "type": "CLAIM"}]}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader(),
+                          renderer=renderer).boot(request(), now=1000.0)
+            text = booted.render()
+            self.assertIn("--- who you can message ---", text)
+            self.assertIn("otto-lead", text)
+            self.assertIn("--- held check-ins (deduped by repo, issue, comment_id) ---",
+                          text)
+            self.assertIn(f"{REPO}#590 comment 7 CLAIM", text)
+            self.assertEqual(booted.brief.to_dict()["held_check_ins"][0]["comment_id"], 7)
+
+
 class TrustedSenderTests(unittest.TestCase):
     def comment(self, author="otto-lead"):
         return wake.read_trigger_comment(trigger_reader(author=author),
@@ -557,8 +638,9 @@ class EnvelopeTests(unittest.TestCase):
     def envelope(self, generation=3, sender="otto-lead"):
         from otto.shared_reads import sign_event
 
-        return sign_event(SECRET, account="acct-1", endpoint="/repos/x/y/issues/1/comments",
-                          sender=sender, delivery_id="dlv-1", generation=generation)
+        return sign_event(
+            SECRET, account="acct-1", endpoint=f"/repos/{REPO}/issues/1/comments",
+            sender=sender, delivery_id="dlv-1", generation=generation)
 
     def test_a_verified_envelope_carries_the_wake_generation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -590,6 +672,180 @@ class EnvelopeTests(unittest.TestCase):
                 seam(temporary, reader=trigger_reader(), secret=None).boot(
                     request(), envelope=self.envelope(), now=1000.0)
             self.assertIn("shared secret", str(caught.exception))
+
+    def test_an_event_for_another_account_cannot_dispatch_this_request(self):
+        """A signed event for one account never authorises another's request."""
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(account="acct-2"), envelope=self.envelope(), now=1000.0)
+            self.assertIn("signed for account 'acct-1'", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_an_event_for_another_target_cannot_dispatch_this_request(self):
+        """The signed target is bound to the request's repository."""
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(repository="other/repo"), envelope=self.envelope(), now=1000.0)
+            self.assertIn("names target 'banodoco/otto'", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_an_event_naming_no_repository_target_is_refused(self):
+        """An unprovable target is never accepted as a match."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint="/installation/repositories", sender="otto-lead",
+                              delivery_id="dlv-2", generation=4)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(request(), envelope=envelope, now=1000.0)
+            self.assertIn("names no repository target", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+
+    def test_an_event_for_another_issue_cannot_dispatch_this_request(self):
+        """A signed /issues/{N} is bound to the request's root issue, before any read."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/1/comments",
+                              sender="otto-lead", delivery_id="dlv-issue", generation=5)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(root_issue=176), envelope=envelope, now=1000.0)
+            self.assertIn("names issue 1", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_issue_the_request_omits_is_confirmed_from_the_read_comment(self):
+        """No --board-issue: the fetched comment's own URL must name the signed issue."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/176/comments",
+                              sender="otto-lead", delivery_id="dlv-url", generation=5)
+        reader = FakeReader({f"/repos/{REPO}/issues/comments/{COMMENT_ID}":
+                             comment_payload()})  # html_url names issue 1, not 176
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(request(), envelope=envelope, now=1000.0)
+            self.assertIn("comment is on issue 1", str(caught.exception))
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_issue_the_request_omits_but_the_comment_confirms_boots(self):
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/1/comments",
+                              sender="otto-lead", delivery_id="dlv-confirm", generation=5)
+        with tempfile.TemporaryDirectory() as temporary:
+            booted = seam(temporary, reader=trigger_reader()).boot(
+                request(), envelope=envelope, now=1000.0)
+            self.assertEqual(booted.lease.wake_generation, 5)
+
+    def test_a_matching_root_issue_still_confirms_the_comment_issue(self):
+        """Even when --board-issue matches the signed /issues/{N}, the fetched
+        comment's own issue is confirmed: a signed event for one issue must not
+        dispatch a request that wakes on a comment on another (cross-issue
+        comment replay)."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/176/comments",
+                              sender="otto-lead", delivery_id="dlv-match", generation=8)
+
+        def fake_read_board(reader_arg, **kwargs):
+            return SimpleNamespace(messages=(), proposed_scan={}, segments=(1,),
+                                   complete=True, coverage={}, cache_stats={})
+
+        reader = trigger_reader()  # its comment's html_url names issue 1, not 176
+        original = wake.boards.read_board
+        wake.boards.read_board = fake_read_board
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    seam(temporary, reader=reader).boot(
+                        request(root_issue=176, run="run-1"), envelope=envelope,
+                        now=1000.0)
+                self.assertIn("comment is on issue 1", str(caught.exception))
+                self.assertIsNone(lease_store(temporary).read())
+        finally:
+            wake.boards.read_board = original
+
+    def test_an_event_for_another_comment_cannot_dispatch_this_request(self):
+        """A signed /issues/comments/{id} is bound to the request's comment, before any read."""
+        from otto.shared_reads import sign_event
+        envelope = sign_event(SECRET, account="acct-1",
+                              endpoint=f"/repos/{REPO}/issues/comments/111",
+                              sender="otto-lead", delivery_id="dlv-comment", generation=6)
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = trigger_reader()
+            with self.assertRaises(wake.WakeRefused) as caught:
+                seam(temporary, reader=reader).boot(
+                    request(comment_id=222), envelope=envelope, now=1000.0)
+            self.assertIn("names comment 111", str(caught.exception))
+            self.assertEqual(reader.reads, [])
+            self.assertIsNone(lease_store(temporary).read())
+
+    def test_a_signed_endpoint_with_a_traversal_or_dirty_segment_is_refused(self):
+        """`..`, an empty segment, a query or a fragment never resolves a repository."""
+        from otto.shared_reads import sign_event
+        for endpoint in (f"/repos/{REPO}/../evil/repo/issues/1/comments",
+                         f"/repos/{REPO}//issues/1/comments",
+                         f"/repos/{REPO}/issues/1/comments?per_page=1",
+                         f"/repos/{REPO}/issues/1/comments#frag"):
+            with self.subTest(endpoint=endpoint):
+                envelope = sign_event(SECRET, account="acct-1", endpoint=endpoint,
+                                      sender="otto-lead", delivery_id="dlv-path",
+                                      generation=7)
+                with tempfile.TemporaryDirectory() as temporary:
+                    reader = trigger_reader()
+                    with self.assertRaises(wake.WakeRefused):
+                        seam(temporary, reader=reader).boot(request(), envelope=envelope,
+                                                            now=1000.0)
+                    self.assertEqual(reader.reads, [])
+                    self.assertIsNone(lease_store(temporary).read())
+            self.assertIsNone(lease_store(temporary).read())
+
+
+
+class SharedReadScopeTests(unittest.TestCase):
+    """The wake reader's cache scope is the host's credential, never the label.
+
+    ``otto wake-role --account`` is a caller-supplied label. If the reader's
+    cache scope followed it, two different tokens claiming one account would
+    share cached board bodies. The production ``_build_seam`` therefore lets
+    ``default_board_reader`` derive the scope from the credential context
+    (``otto/boards.py:board_credential_scope``); these cases prove it.
+    """
+
+    def args(self, **overrides):
+        values = {
+            "role": "manager", "session": "sess-1", "account": "acct-1", "repo": REPO,
+            "comment_id": COMMENT_ID, "lease_store": Path("/tmp/wake-lease.json"),
+            "ttl_seconds": wake.DEFAULT_TTL_SECONDS, "trusted_sender": ["otto-lead"],
+            "cache_dir": None, "board_issue": 0, "run": "", "tail_limit": 10,
+            "manifests": None, "attempt_id": "", "envelope": None,
+            "event_secret_file": None, "health_observations": None, "state_dir": None,
+            "exit": False,
+        }
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def scope_for(self, token):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": token}):
+            return wake._build_seam(self.args()).reader.scope
+
+    def test_the_reader_scope_is_derived_from_the_credential_not_the_label(self):
+        scope = self.scope_for("token-a")
+        self.assertNotEqual(scope, "acct-1")
+        self.assertEqual(scope, "ctx-" + hashlib.sha256(b"token-a").hexdigest()[:16])
+
+    def test_two_tokens_claiming_one_account_get_isolated_scopes(self):
+        self.assertNotEqual(self.scope_for("token-a"), self.scope_for("token-b"))
 
 
 class SafeStopTests(unittest.TestCase):
@@ -952,7 +1208,7 @@ def route_row(**overrides):
 
 def board_message(message_id="req-1", *, message_type="REQUEST", run=RUN,
                   to_role="orchestrator", to_session=MAILBOX,
-                  body="work the next card"):
+                  body="@line: request\n@interrupt: interrupt\nwork the next card"):
     return boards.format_message(boards.BoardMessage(
         run=run, message_id=message_id, from_role="otto-lead", to_role=to_role,
         message_type=message_type, reply_to=None, body=body,
@@ -1037,7 +1293,8 @@ def adapter(temporary, *, jobs=None, backend=None, routes=None, row=None, render
         state_dir=state_dir if state_dir is not None else Path(temporary) / "launch")
 
 
-def comment(comment_id=7, *, logical_id="req-1", digest="d" * 64, body="work the next card"):
+def comment(comment_id=7, *, logical_id="req-1", digest="d" * 64,
+            body="@line: request\n@interrupt: interrupt\nwork the next card"):
     message = boards.parse_message(board_message(message_id=logical_id, body=body))
     return boards.ClassifiedComment(comment_id, 590, "otto-lead", None, boards.ACTIONABLE,
                                     "REQUEST addressed to this recipient", digest, body,
@@ -1108,6 +1365,17 @@ class WakeRouteTests(unittest.TestCase):
         self.assertIn("allowlist is not a permit", str(caught.exception))
         self.assertFalse(wake.WakeRoute.from_route(route_row(trusted=[], wake=False)).wake)
 
+    def test_a_manual_wake_owner_is_accepted_and_never_derives_a_wake(self):
+        parsed = wake.WakeRoute.from_route(route_row(wake_owner="manual", wake=False))
+        self.assertEqual(parsed.wake_owner, "manual")
+        self.assertFalse(parsed.wake)
+
+    def test_a_manual_wake_owner_refuses_a_derived_automatic_wake(self):
+        # A manual owner is a human's act; the contradiction fails closed.
+        with self.assertRaises(wake.WakeRefused) as caught:
+            wake.WakeRoute.from_route(route_row(wake_owner="manual"))
+        self.assertIn("manual", str(caught.exception))
+
     def test_a_route_board_must_be_one_owner_repo_issue(self):
         for board in ("", "banodoco/otto", "banodoco/otto#0", "otto#590"):
             with self.subTest(board=board):
@@ -1157,6 +1425,41 @@ class LaunchOnWakeTests(unittest.TestCase):
             second = adapter_.deliver_one(comment())
             self.assertEqual(first.receipt, second.receipt)
             self.assertEqual(first.status, second.status)
+            self.assertEqual(len(backend.submitted), 1)
+
+    def test_a_post_with_no_witness_is_delivered_without_a_wake(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment(body="work the next card"))
+            self.assertEqual(outcome.status, "queued")
+            self.assertIn("persisted queue", outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+    def test_a_queued_witness_never_wakes_even_on_an_interrupt_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment(
+                body="@line: status-line\n@interrupt: queue\nwork the next card"))
+            self.assertEqual(outcome.status, "queued")
+            self.assertIn("status-line", outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+    def test_two_disagreeing_lines_to_one_recipient_wake_once_and_never_falsely(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            allowed = comment(1, logical_id="req-allowed",
+                              body="@line: lead\n@interrupt: interrupt\nwork the next card")
+            excluded = comment(2, logical_id="req-excluded",
+                               body="@line: status-line\n@interrupt: queue\nwork the next card")
+            first = adapter_.deliver_one(allowed)
+            second = adapter_.deliver_one(excluded)
+            self.assertEqual(first.status, "woken")
+            self.assertEqual(second.status, "queued")
+            # Exactly one wake across the two disagreeing lines; the queued line
+            # is delivered without a wake and never falsely boots a second holder.
             self.assertEqual(len(backend.submitted), 1)
 
     def test_a_message_during_a_running_job_is_queued_on_it(self):

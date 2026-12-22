@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 
-from .checks import _matches
+from .core.documents import matches as _matches
 
 __all__ = [
     "ScopeError",

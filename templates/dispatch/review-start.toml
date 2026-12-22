@@ -6,8 +6,14 @@ arguments = [
   { name = "task", type = "string", position = 2, required = true },
 ]
 
-# The workspace review ledger owns the reservation, independence and budget.
-# This projection never starts a reviewer or allocates another round.
+# The workspace review ledger owns the reservation, independence, budget and
+# the pack's accepted open-projection text. This projection never starts a
+# reviewer or allocates another round. ``#unspent`` compares the card's
+# ``Progress`` cell against that accepted open projection rather than one
+# hard-coded ``[ ]``, so Otto's own counted packs (``[ ] rounds used: 0 of 1``
+# under ``scripts/review-stops.toml`` ``counters = true``) and uncounted packs
+# (``[ ]``) both pass. The workspace authors the reservation, which keeps the
+# ledger's counter; ``review-verdict`` then records the spent counter.
 [state]
 reader = "software.lifecycle"
 
@@ -103,7 +109,7 @@ inputs = { record = { state = "evidence" }, field = { literal = "reservation" } 
 id = "unspent"
 builtin = "field-in"
 source = "templates/dispatch/review-start.toml#unspent"
-inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = { literal = ["[ ]"] } }
+inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = [{ state = "open_progress" }] }
 
 [[effects]]
 id = "reserve"

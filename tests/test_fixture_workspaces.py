@@ -20,6 +20,7 @@ GENERIC = (
     "markdown-links", "link-anchors", "pack-shape", "relationship-validity",
     "pipeline-conformance", "skill-packages-current", "generated-views",
     "model-routing", "allocation-valid",
+    "executable-prose", "agent-test-coverage-floor",
 )
 LAUNCH = "projects/launch-note/plan.md"
 CAMPAIGN = "campaigns/sample-week.md"

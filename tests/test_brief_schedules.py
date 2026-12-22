@@ -15,9 +15,11 @@ from otto.cli import main
 from otto.config import DEFAULT_CHECK_IN
 from otto.hosts.schedule import plan_schedule
 from otto.runtime.schedules import (
+    DEFAULT_WAKE_OWNER,
     OPT_OUT,
     RUNNING,
     SCHEMA_VERSION,
+    WAKE_OWNERS,
     derive_from_paths,
     derive_routes,
     derive_routes_from_paths,
@@ -333,6 +335,65 @@ class Routes(unittest.TestCase):
         self.assertEqual(missing, empty_routes())
 
 
+class WakeOwner(unittest.TestCase):
+    """Opus 5.5 invariant 1: one declared wake owner per route, ``relay`` by default."""
+
+    def test_an_undeclared_wake_owner_defaults_to_relay(self):
+        route = routes(brief(GOOD_ROUTE))["routes"][0]
+        self.assertEqual(route["wake_owner"], DEFAULT_WAKE_OWNER)
+        self.assertEqual(route["wake_owner"], "relay")
+        self.assertEqual(WAKE_OWNERS, ("relay", "controller", "manual"))
+
+    def test_an_explicit_controller_wake_owner_is_projected(self):
+        block = GOOD_ROUTE + 'wake_owner = "controller"\n'
+        self.assertEqual(routes(brief(block))["routes"][0]["wake_owner"], "controller")
+
+    def test_an_explicit_relay_wake_owner_is_projected(self):
+        block = GOOD_ROUTE + 'wake_owner = "relay"\n'
+        self.assertEqual(routes(brief(block))["routes"][0]["wake_owner"], "relay")
+
+    def test_an_explicit_manual_wake_owner_is_addressable_without_a_wake(self):
+        # CL-1: ``manual`` names a role a human wakes. The route stays
+        # addressable, but nothing here may derive an automatic wake for it,
+        # even where the block asks for one (no relay fallback).
+        route = routes(brief(GOOD_ROUTE + 'wake_owner = "manual"\n'))["routes"][0]
+        self.assertEqual(route["wake_owner"], "manual")
+        self.assertFalse(route["wake"])
+
+    def test_an_unknown_wake_owner_fails_closed(self):
+        for bad in ('wake_owner = "otto"\n', 'wake_owner = "RELAY"\n',
+                    "wake_owner = true\n", 'wake_owner = ["relay"]\n',
+                    'wake_owner = ""\n'):
+            with self.subTest(case=bad.strip()):
+                self.assertEqual(routes(brief(GOOD_ROUTE + bad)), empty_routes())
+
+    def test_a_slot_may_declare_a_wake_owner_without_becoming_a_route(self):
+        # wake_owner is a route key; a boardless running brief stays a slot.
+        block = GOOD + 'wake_owner = "relay"\n'
+        self.assertEqual(routes(brief(block)), empty_routes())
+        self.assertEqual(len(slots(brief(block))["slots"]), 1)
+
+
+class RealLaneBriefs(unittest.TestCase):
+    """The lane briefs under dev/ derive their live routes once the State token runs."""
+
+    def test_the_lane_briefs_derive_a_relay_wake_owner_route(self):
+        root = Path(__file__).resolve().parents[1]
+        table = derive_routes_from_paths(
+            [root / "dev/releases/dispatch-mechanism.md",
+             root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"],
+            default_check_in="3h")
+        by_role = {route["role"]: route for route in table["routes"]}
+        self.assertEqual(set(by_role), {"otto-lead", "boards-hosts-orchestrator"})
+        self.assertEqual(by_role["otto-lead"]["board"], "banodoco/otto#174")
+        self.assertEqual(by_role["boards-hosts-orchestrator"]["board"],
+                         "banodoco/otto#176")
+        for role, route in by_role.items():
+            with self.subTest(role=role):
+                self.assertEqual(route["wake_owner"], "relay")
+                self.assertIn("astrid-worker-c954b8f9", route["trusted"])
+
+
 class FeedsPlanSchedule(unittest.TestCase):
     def test_the_derived_table_feeds_plan_schedule_unchanged(self):
         table = slots(brief(GOOD))
@@ -604,6 +665,55 @@ class LeadFindings(unittest.TestCase):
                                           "/nonexistent/brief.md"])
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(out), empty_table())
+
+
+class HostOverlap(unittest.TestCase):
+    """WR-4: two same-host slots sharing a minute are refused statically and named."""
+
+    HOSTED = GOOD + 'host = "i-host-1"\n'
+
+    def _hosted(self, slot, role, *, host="i-host-1", minutes="[30, 0]"):
+        return (self.HOSTED.replace("lane:loop/orchestrator", f"lane:{slot}")
+                .replace('"orchestrator"', f'"{role}"')
+                .replace('host = "i-host-1"', f'host = "{host}"')
+                .replace("due_minutes = [30, 0]", f"due_minutes = {minutes}"))
+
+    def test_overlapping_same_host_slots_are_refused(self):
+        # Two roles on one host both due at :00 and :30: the table fails closed.
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher")
+        self.assertEqual(slots(brief(a), brief(b)), empty_table())
+
+    def test_non_overlapping_same_host_slots_are_admitted(self):
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher", minutes="[15]")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_overlapping_different_hosts_are_admitted(self):
+        a = self._hosted("a", "orchestrator")
+        b = self._hosted("b", "dispatcher", host="i-host-2")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_a_hostless_slot_never_conflicts(self):
+        a = GOOD.replace("lane:loop/orchestrator", "lane:a")
+        b = self._hosted("b", "dispatcher")
+        self.assertEqual(len(slots(brief(a), brief(b))["slots"]), 2)
+
+    def test_refusal_names_both_slots(self):
+        from otto.runtime.schedules import overlap_conflicts, refuse_overlapping_slots
+        rows = [
+            {"host": "i-host-1", "role": "orchestrator", "run": "r",
+             "source": "a.md", "due_minutes": [0, 30]},
+            {"host": "i-host-1", "role": "dispatcher", "run": "r",
+             "source": "b.md", "due_minutes": [30]},
+        ]
+        conflicts = overlap_conflicts(rows)
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["minutes"], [30])
+        with self.assertRaises(ValueError) as caught:
+            refuse_overlapping_slots(rows)
+        self.assertIn("orchestrator", str(caught.exception))
+        self.assertIn("dispatcher", str(caught.exception))
 
 
 if __name__ == "__main__":

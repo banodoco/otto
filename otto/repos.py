@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .core.documents import REPO_SEGMENT as _SEGMENT, REPO_PATTERN as REF_PATTERN
+
 __all__ = [
     "REF_PATTERN",
     "UnlistedRepository",
@@ -32,11 +34,6 @@ __all__ = [
     "load_repository_registry",
 ]
 
-#: One path segment of a repository slug: the conservative GitHub set, so a
-#: leading ``-`` or ``.`` cannot start one.
-_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._-]*"
-#: ``owner/name`` — the only repository spelling core accepts.
-REF_PATTERN = re.compile(rf"{_SEGMENT}/{_SEGMENT}")
 #: A whole repository ref: ``owner/name``, optionally carrying an ``#<issue>``
 #: suffix. Matched in full, so surrounding whitespace or a non-numeric, path-like
 #: ``#`` suffix is refused rather than silently trimmed to a bare repository name.

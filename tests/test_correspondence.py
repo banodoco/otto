@@ -13,6 +13,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -22,8 +23,10 @@ from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
                          FetchResult)
 from otto.cli import main
 from otto.correspondence import (
-    CorrespondenceError, Line, Recipient, guarded_resolutions, outstanding,
-    render_outstanding, resolve_line)
+    REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions,
+    held_checkins, message_semantics, outstanding, render_directory,
+    render_outstanding, reroute_chain, rerouted_entries, resolve_line,
+    role_directory)
 from otto.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
@@ -42,6 +45,19 @@ def obs(message, comment_id, when, *, segment=90, author=None,
         message=message, comment_id=comment_id, segment_issue=segment,
         observed_at=when, author=author, classification=classification,
         body=message.body if message else "")
+
+
+@dataclass(frozen=True)
+class _ReroutedObservation(ObservedMessage):
+    """An ``ObservedMessage`` carrying the observed delivery ``status``."""
+
+    status: str | None = None
+
+
+def rerouted_obs(message, comment_id, when, *, status=REROUTED, segment=90):
+    return _ReroutedObservation(
+        message=message, comment_id=comment_id, segment_issue=segment,
+        observed_at=when, body=message.body if message else "", status=status)
 
 
 def when(hour, day=17):
@@ -162,20 +178,90 @@ class GuardedThreadTests(unittest.TestCase):
         self.assertEqual(report["rows"], [])
         self.assertTrue(report["all_clear"])
 
-    def test_guarded_resolutions_accepts_dataclass_and_mapping(self):
+    def _object_snapshot(self, *, event_id, native, resolution=None):
+        return {"scope_signals": [{
+            "subject": {"event_id": event_id},
+            "opening_event": {"run": "delivery",
+                              "evidence": {"native": native}},
+            "resolution": resolution, "resolution_authority": None,
+            "coverage": "complete"}]}
+
+    def test_distinct_ids_still_hold_the_guarded_ask(self):
+        # R finding 3: the dispatch ``subject.event_id`` (``evt-7f3``) is a
+        # different ID system from the board ``message_id`` (``delivery-1``); the
+        # guard joins through the explicit native evidence reference, never by
+        # assuming the two coincide.
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        snapshot = self._object_snapshot(
+            event_id="evt-7f3",
+            native={"repository": "banodoco/otto", "issue": 90, "comment": 101})
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW, snapshot=snapshot)
+        self.assertEqual(len(rows_by_group(report, "needs-reply")), 1)
+        self.assertEqual(len(report["discrepancies"]), 1)
+        self.assertFalse(report["all_clear"])
+
+    def test_object_form_resolution_is_authoritative(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        snapshot = self._object_snapshot(
+            event_id="evt-7f3",
+            native={"repository": "banodoco/otto", "issue": 90, "comment": 101},
+            resolution={"event_id": "evt-resolved"})
+        report = outstanding([ask], health_settings(), role="lead", run="delivery",
+                             now=NOW, snapshot=snapshot)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+    def test_guarded_resolutions_joins_by_evidence_not_subject_id(self):
         class Signal:
             def __init__(self):
-                self.opening_event = type("E", (), {"run": "delivery"})()
-                self.subject = type("S", (), {"event_id": "delivery-1"})()
+                self.opening_event = type("E", (), {
+                    "run": "delivery",
+                    "evidence": type("V", (), {"native": type("N", (), {
+                        "repository": "banodoco/otto", "issue": 90,
+                        "comment": 101})()})(),
+                })()
+                self.subject = type("S", (), {"event_id": "evt-7f3"})()
                 self.resolution = None
                 self.resolution_authority = None
                 self.coverage = "complete"
 
-        class Snap:
-            scope_signals = (Signal(),)
+        index = guarded_resolutions(type("Snap", (), {"scope_signals": (Signal(),)})())
+        self.assertEqual(index[("delivery", "native", 90, 101)]["state"], "open")
+        self.assertEqual(index.unmapped, ())
 
-        self.assertEqual(guarded_resolutions(Snap())["delivery", "delivery-1"]["state"],
-                         "open")
+    def test_guarded_resolutions_holds_when_the_mapping_is_unavailable(self):
+        class Signal:
+            opening_event = type("E", (), {"run": "delivery"})()
+            subject = type("S", (), {"event_id": "evt-7f3"})()
+            resolution = None
+            resolution_authority = None
+            coverage = "complete"
+
+        index = guarded_resolutions(type("Snap", (), {"scope_signals": (Signal(),)})())
+        self.assertEqual(dict(index), {})
+        self.assertEqual(len(index.unmapped), 1)
+
+    def test_an_unmapped_guard_holds_even_a_health_answered_ask(self):
+        # Health would clear this ask, but the snapshot guards a subject it cannot
+        # align to a board thread: the reader must hold, never all-clear.
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        snapshot = {"scope_signals": [{"subject": {"event_id": "evt-7f3"},
+                                       "opening_event": {"run": "delivery"}}]}
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW, snapshot=snapshot)
+        self.assertEqual(report["coverage"], "partial")
+        self.assertTrue(any("no evidence mapping" in n for n in report["notes"]))
+        self.assertEqual(len(report["discrepancies"]), 1)
+        self.assertFalse(report["all_clear"])
+
+    def test_flat_map_is_the_callers_declared_board_identity(self):
         self.assertEqual(
             guarded_resolutions(self._snapshot("resolved"))[("delivery", "delivery-1")]["state"],
             "resolved")
@@ -591,6 +677,230 @@ class SafeResponseTests(unittest.TestCase):
         self.assertEqual(rows[0]["guarded"], "open")
         self.assertEqual(report["counts"]["needs-reply"], 1)
         self.assertEqual(report["discrepancies"], [])
+
+
+class AdmissibilityTests(unittest.TestCase):
+    """R finding 2: an inadmissible or future reply is not evidence and cannot
+    discharge the recipient's ask; an eligible, timely reply still can."""
+
+    def test_a_reply_observed_after_now_cannot_discharge_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        future = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103,
+                     datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc), segment=91)
+        report = outstanding([ask, future], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(
+            [r["message_id"] for r in rows_by_group(report, "needs-reply")],
+            ["delivery-1"])
+
+    def test_an_inadmissible_reply_cannot_discharge_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        bad = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                      to_session="manager-1", kind="DECISION",
+                      reply_to="delivery-1"), 103, when(3), segment=91,
+                  classification=boards.FILTERED_WRONG_RUN)
+        report = outstanding([ask, bad], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(
+            [r["message_id"] for r in rows_by_group(report, "needs-reply")],
+            ["delivery-1"])
+
+    def test_an_eligible_timely_reply_still_discharges_the_ask(self):
+        ask = obs(msg("delivery-1"), 101, when(1))
+        answer = obs(msg("delivery-3", frm="lead", frm_session="lead-1", to="manager",
+                         to_session="manager-1", kind="DECISION",
+                         reply_to="delivery-1"), 103, when(3), segment=91)
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+
+
+class UnboundReaderTests(unittest.TestCase):
+    """R finding 4: an unbound reader sees the exact session restriction and an
+    explicit hold, never an instruction to answer a session it does not hold."""
+
+    def test_unbound_reader_sees_the_original_session_and_a_hold(self):
+        ask = obs(msg("delivery-1", to_session="lead-1"), 101, when(1))
+        report = outstanding([ask], health_settings(), role="lead", run="delivery",
+                             now=NOW)
+        row = rows_by_group(report, "needs-reply")[0]
+        self.assertIn("lead-1", row["reason_open"])
+        self.assertIn("unbound", row["reason_open"])
+        self.assertIn("hold", row["reason_open"])
+
+
+class RenderedCommandTests(unittest.TestCase):
+    """R finding 1: the run brief's rendered read command must parse and reach the
+    reader with the intended assignment, not just the opening link."""
+
+    ROOT = Path(__file__).resolve().parent.parent / "dev"
+
+    def test_the_rendered_command_parses_and_reaches_the_reader(self):
+        from otto.runtime.brief import _render_layer_envelope
+        text = _render_layer_envelope(
+            role="orchestrator", route="N", worktree="w", branch="b",
+            repo_dir=None, base_sha="deadbeef", standing_grant=None,
+            lead_board="banodoco/otto#174", rulings=[], board="banodoco/otto#176",
+            lane="boards-and-hosts", model="m")
+        line = next(ln for ln in text.splitlines() if "board outstanding" in ln)
+        # The exact spelling the brief renders: a positional owner/repo#number ref.
+        self.assertIn("otto board outstanding banodoco/otto#176", line)
+
+        captured = {}
+        observed = [obs(msg("delivery-1"), 101, when(1))]
+
+        def fake_collect(reader, **kwargs):
+            captured.update(kwargs)
+            return observed, {}
+
+        out = io.StringIO()
+        with patch("otto.boards.default_board_reader", lambda **k: object()), \
+                patch("otto.health.collect_from_board", fake_collect), \
+                redirect_stdout(out):
+            code = main(["--root", str(self.ROOT), "board", "outstanding",
+                         "banodoco/otto#176", "--to", "lead", "--run", "delivery",
+                         "--json"])
+        self.assertEqual(captured.get("repository"), "banodoco/otto")
+        self.assertEqual(captured.get("root_issue"), 176)
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertEqual([r["message_id"] for r in payload["rows"]
+                          if r["group"] == "needs-reply"], ["delivery-1"])
+
+    def test_a_ref_conflicting_with_flags_is_refused(self):
+        from otto.correspondence import _resolve_board_target
+        args = type("A", (), {"ref": "banodoco/otto#176", "repo": "other/repo",
+                              "issue": 1})()
+        with self.assertRaises(CorrespondenceError):
+            _resolve_board_target(args)
+
+
+class PhaseBDirectoryTests(unittest.TestCase):
+    """Phase B: the role directory, the bounded reroute chain and held check-ins.
+
+    A fresh session discovers recipients from the projection alone; an addressed
+    interrupt reaches a live session, a ``to: all`` or check-in type never does;
+    a paused target reroutes loop-free to the Chairman and then BLOCKED; and a
+    held check-in survives a handoff, deduplicated by board-native identity.
+    """
+
+    SCOPE = {"roles": {"parent": "otto-lead"},
+             "boards": {"parent": "banodoco/otto#174"}}
+    ROUTES = {"version": 1, "routes": [
+        {"role": "orchestrator", "binding_id": "b1", "generation": 1,
+         "session": "orch", "board": "banodoco/otto#176", "wake": True},
+        {"role": "manager", "binding_id": "b2", "generation": 1,
+         "session": "mgr", "board": "banodoco/otto#132", "wake": False}]}
+
+    def test_message_semantics_splits_interrupt_from_check_in(self):
+        self.assertEqual(message_semantics("REQUEST", to_role="otto-lead"),
+                         "interrupt")
+        self.assertEqual(message_semantics("DECISION", to_role="otto-lead"),
+                         "interrupt")
+        self.assertEqual(message_semantics("STATUS", to_role="otto-lead"),
+                         "check-in")
+        self.assertEqual(message_semantics("DECISION", to_role="all"), "check-in")
+        self.assertIsNone(message_semantics("FROBNICATE", to_role="otto-lead"))
+
+    def test_reroute_chain_is_bounded_and_loop_free(self):
+        self.assertEqual(reroute_chain("manager", lead_of={"manager": "otto-lead"}),
+                         ("manager", "otto-lead", "chairman", "BLOCKED"))
+        # A cyclic or self-referential relation cannot loop.
+        self.assertEqual(reroute_chain("chairman", lead_of={"chairman": "chairman"}),
+                         ("chairman", "BLOCKED"))
+        self.assertEqual(reroute_chain("manager", lead_of={"manager": "manager"}),
+                         ("manager", "chairman", "BLOCKED"))
+
+    def test_role_directory_joins_routes_scope_and_delivery(self):
+        directory = role_directory(
+            self.ROUTES, scope=self.SCOPE,
+            observed=[{"binding_id": "b1", "generation": 1,
+                       "state": "LIVE_INTERRUPT"}])
+        by_role = {row["role"]: row for row in directory["rows"]}
+        self.assertEqual(by_role["orchestrator"]["board"], "banodoco/otto#176")
+        self.assertEqual(by_role["orchestrator"]["reach"], "interrupt")
+        self.assertEqual(by_role["orchestrator"]["delivery"], "LIVE_INTERRUPT")
+        self.assertEqual(by_role["manager"]["reach"], "check-in")
+        self.assertEqual(by_role["manager"]["delivery"], "UNKNOWN")
+        self.assertEqual(by_role["manager"]["reroute"],
+                         ["manager", "otto-lead", "chairman", "BLOCKED"])
+        self.assertIn("role directory: 2 role(s)", render_directory(directory))
+
+    def test_held_check_in_broadcast_surfaces_once(self):
+        broadcast = obs(msg("delivery-3", frm="lead", to="all", kind="STATUS"),
+                        105, when(2))
+        rows = held_checkins([broadcast, broadcast], role="manager",
+                             run="delivery", repo=None)
+        self.assertEqual([row["message_id"] for row in rows], ["delivery-3"])
+        self.assertEqual(rows[0]["group"], "held")
+
+    def test_held_check_in_skips_other_roles_and_seen_identities(self):
+        other = obs(msg("delivery-5", frm="manager", to="someone", kind="STATUS"),
+                    107, when(2))
+        self.assertEqual(held_checkins([other], role="manager", run="delivery"), [])
+        mine = obs(msg("delivery-4", frm="lead", to="all", kind="STATUS"), 106, when(2))
+        self.assertEqual(
+            held_checkins([mine], role="manager", run="delivery",
+                          seen={("delivery", "delivery-4")}), [])
+
+    def test_a_malformed_guard_entry_is_surfaced_never_dropped(self):
+        index = guarded_resolutions({"scope_signals": ["not-a-mapping"]})
+        self.assertEqual(len(index.unmapped), 1)
+        self.assertNotIn(None, index.unmapped)
+
+    def test_outstanding_carries_and_renders_held_check_ins(self):
+        broadcast = obs(msg("delivery-3", frm="lead", to="all", kind="STATUS"),
+                        105, when(2))
+        report = outstanding([broadcast], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual([row["message_id"] for row in report["held_checkins"]],
+                         ["delivery-3"])
+        self.assertIn("held check-in delivery-3", render_outstanding(report))
+
+
+class RerouteStatusTests(unittest.TestCase):
+    """Invariant 2: a rerouted entry stays in the sender's outstanding view.
+
+    A timed-out recipient's interrupt reroutes once along ``target ->
+    accountable Lead -> Chairman -> BLOCKED``; the sender must still see the
+    entry, carrying ``status: rerouted`` and the chain it took, so a reroute
+    never silently drops the sender's mail.
+    """
+
+    def test_a_rerouted_entry_appears_in_the_sender_outstanding(self):
+        entry = rerouted_obs(
+            msg("delivery-11", frm="manager", to="lead", kind="REQUEST"),
+            111, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW,
+                             lead_of={"lead": "otto-lead"})
+        self.assertFalse(report["all_clear"])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-11"])
+        self.assertEqual(report["rerouted"][0]["status"], "rerouted")
+        self.assertEqual(report["rerouted"][0]["reroute"],
+                         ["lead", "otto-lead", "chairman", "BLOCKED"])
+        text = render_outstanding(report)
+        self.assertIn("status: rerouted", text)
+        self.assertIn("delivery-11", text)
+
+    def test_a_rerouted_entry_is_reported_once_not_as_a_stale_wait(self):
+        entry = rerouted_obs(
+            msg("delivery-12", frm="manager", to="lead", kind="REQUEST"),
+            112, when(1))
+        report = outstanding([entry], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(rows_by_group(report, "waiting"), [])
+        self.assertEqual([row["message_id"] for row in report["rerouted"]],
+                         ["delivery-12"])
+
+    def test_a_settled_entry_is_never_reported_as_rerouted(self):
+        settled = obs(msg("delivery-13", frm="manager", to="lead"), 113, when(1))
+        report = outstanding([settled], health_settings(), role="manager",
+                             run="delivery", now=NOW)
+        self.assertEqual(report["rerouted"], [])
 
 
 if __name__ == "__main__":

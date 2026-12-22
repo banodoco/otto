@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from otto.send import (Confirmation, Credentials, Destination, NotSent,
                        Reconciliation, Redirect, SQLiteStore, SendError,
@@ -191,6 +192,26 @@ class SafeSendTests(unittest.TestCase):
         self.assertIsNone(self.transport.lookups[0][2])
         self.assertEqual([event[0] for event in self.events],
                          ["authorize-lookup", "credentials"])
+        self.assertEqual(self.state().state, "confirmed")
+        self.assertEqual(restarted.confirmed_result()["url"],
+                         "https://provider.invalid/posts/42")
+
+    def test_the_verified_lookup_never_consults_the_github_budget(self):
+        """R finding 3: the direct verified send lookup stays unbudgeted.
+
+        Poisoning the dashboard budget must not affect recovery by lookup: the
+        lookup runs entirely through the effect transport, never gh.read/checks.
+        """
+        from otto import github_budget
+
+        self.transport.behavior = "lost-ack"
+        self.assert_code("unknown", self.effect().apply)
+        self.allowed = False  # recovery is read-only; no new send authorization
+        restarted = self.effect(store=SQLiteStore(self.path))
+        with patch.object(github_budget, "for_credential",
+                          side_effect=AssertionError("the send lookup must not budget")):
+            self.assertIsNone(restarted.apply())
+        self.assertEqual(len(self.transport.lookups), 1)
         self.assertEqual(self.state().state, "confirmed")
         self.assertEqual(restarted.confirmed_result()["url"],
                          "https://provider.invalid/posts/42")

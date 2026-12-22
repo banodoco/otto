@@ -48,6 +48,8 @@ DEV_ALLOCATION = REPO / "dev" / "model-allocation.yaml"
 CODEX_MODEL = "gpt-6.3-astra"
 #: The canonical binding ``model-routing.yaml`` declares for route ``S``.
 CANONICAL_ASTRA = "aws/us.openai.gpt-6.3-astra"
+#: The model the canonical binding declares for the native route ``N``.
+NATIVE_MODEL = "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216"
 
 PROFILE = """schema = "otto-host-profile/1"
 default_backend = "local"
@@ -481,18 +483,216 @@ class LaunchAllocationTests(LaunchAllocationCase):
         command = payload["delivery"]["command"]
         self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
 
-    def test_an_explicit_local_command_still_wins_for_a_native_rail(self):
+    def test_an_explicit_native_command_must_name_the_frozen_model(self):
+        """RS1 MA finding 3 (P02): a configured native command that names no model
+        cannot prove it runs the admitted one, so it is refused before it spawns."""
         tee = self.root / "delivered.md"
         self.profile.write_text(
             PROFILE + f'\n[backends.local]\ncommand = ["tee", "{tee}"]\n',
             encoding="utf-8")
 
+        payload = self.launch(route="N", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["allocation"]["source"], "canonical")
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn(f"the frozen decision names model {NATIVE_MODEL!r}",
+                      payload["delivery"]["detail"])
+        self.assertIn("names none", payload["delivery"]["detail"])
+        self.assertFalse(tee.exists(), "the brief must not run under another model")
+
+    def test_an_explicit_native_command_naming_the_frozen_model_is_honoured(self):
+        out = self.root / "delivered.md"
+        runner = self.root / "runner.py"
+        runner.write_text("import sys, pathlib\n"
+                          "pathlib.Path(sys.argv[1]).write_text(sys.stdin.read())\n",
+                          encoding="utf-8")
+        command = [sys.executable, str(runner), str(out), "--model", NATIVE_MODEL]
+        self.profile.write_text(
+            PROFILE + "\n[backends.local]\ncommand = " + json.dumps(command) + "\n",
+            encoding="utf-8")
+
         payload = self.launch(route="N", backend="local", dry_run=False)
 
         self.assertTrue(payload["ok"], payload["reasons"])
-        self.assertEqual(payload["allocation"]["source"], "canonical")
-        self.assertEqual(payload["delivery"]["command"], ["tee", str(tee)])
-        self.assertEqual(tee.read_text(encoding="utf-8"), payload["launch_text"])
+        self.assertEqual(payload["delivery"]["command"], command)
+        self.assertEqual(out.read_text(encoding="utf-8"), payload["launch_text"])
+
+    def test_a_configured_codex_command_that_overrides_the_frozen_model_is_refused(self):
+        """The card's exact case: ``codex exec --model other`` may not run the brief."""
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = '
+            '["codex", "exec", "--json", "--model", "other", '
+            '"--sandbox", "workspace-write", "-"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="S", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["allocation"]["executor"], "codex")
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("names 'other'", payload["delivery"]["detail"])
+        self.assertIn(f"the frozen decision names model {CODEX_MODEL!r}",
+                      payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_that_preserves_the_freeze_is_honoured(self):
+        command = ["codex", "exec", "--json", "--model", CODEX_MODEL,
+                   "--sandbox", "read-only", "--ephemeral", "-"]
+        self.profile.write_text(
+            PROFILE + "\n[backends.local]\ncommand = " + json.dumps(command) + "\n",
+            encoding="utf-8")
+
+        payload = self.launch(route="review", backend="local", dry_run=False)
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["delivery"]["status"], "delivered")
+        self.assertEqual(payload["delivery"]["command"], command)
+
+    def test_a_configured_codex_command_widening_the_sandbox_is_refused(self):
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = '
+            f'["codex", "exec", "--json", "--model", "{CODEX_MODEL}", '
+            '"--sandbox", "workspace-write", "-"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="review", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("wider than the frozen 'read-only'", payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_without_the_json_protocol_is_refused(self):
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = '
+            f'["codex", "exec", "--model", "{CODEX_MODEL}", '
+            '"--sandbox", "workspace-write", "-"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="S", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("omits the codex '--json' protocol",
+                      payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_naming_a_second_model_is_refused(self):
+        """A repeated ``--model`` cannot smuggle a second model past the freeze: every
+        value the argv names must be the frozen one (RS1 finding 3, P02)."""
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = ["codex", "exec", "--json", '
+            f'"--model", "{CODEX_MODEL}", "--model", "other", '
+            '"--sandbox", "workspace-write", "-"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="S", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("names 'other'", payload["delivery"]["detail"])
+
+    def test_a_configured_native_command_naming_a_second_model_is_refused(self):
+        """The same repeated-flag bypass on the native rail: ``--model NATIVE --model
+        other`` may not run, because only one model can execute the brief."""
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = ["tee", "/dev/null", '
+            f'"--model", "{NATIVE_MODEL}", "--model", "other"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="N", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("names 'other'", payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_repeating_the_sandbox_is_refused(self):
+        """``--sandbox read-only --sandbox danger-full-access`` runs wider than the
+        freeze: the last value wins, so every named sandbox is checked."""
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = '
+            f'["codex", "exec", "--json", "--model", "{CODEX_MODEL}", '
+            '"--sandbox", "read-only", "--sandbox", "danger-full-access", "-"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="review", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIn("wider than the frozen 'read-only'",
+                      payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_bypassing_the_sandbox_is_refused(self):
+        """``--dangerously-bypass-approvals-and-sandbox`` / ``--yolo`` run unsandboxed,
+        so they are refused whatever the decision froze (here a writable ``S``)."""
+        for flag in ("--dangerously-bypass-approvals-and-sandbox", "--yolo"):
+            with self.subTest(flag=flag):
+                command = ["codex", "exec", "--json", "--model", CODEX_MODEL,
+                           "--sandbox", "workspace-write", flag, "-"]
+                self.profile.write_text(
+                    PROFILE + "\n[backends.local]\ncommand = "
+                    + json.dumps(command) + "\n",
+                    encoding="utf-8")
+
+                payload = self.launch(route="S", backend="local", fallback="deny")
+
+                self.assertFalse(payload["ok"], flag)
+                self.assertTrue(payload["refused"], flag)
+                self.assertIn("turns the sandbox off entirely",
+                              payload["delivery"]["detail"])
+
+    def test_a_configured_codex_command_widening_a_read_only_freeze_is_refused(self):
+        """``--full-auto`` / ``--approve-for-me`` select ``workspace-write``, so they
+        may not run a decision frozen ``read-only``."""
+        for flag in ("--full-auto", "--approve-for-me"):
+            with self.subTest(flag=flag):
+                command = ["codex", "exec", "--json", "--model", CODEX_MODEL,
+                           "--sandbox", "read-only", flag, "-"]
+                self.profile.write_text(
+                    PROFILE + "\n[backends.local]\ncommand = "
+                    + json.dumps(command) + "\n",
+                    encoding="utf-8")
+
+                payload = self.launch(route="review", backend="local", fallback="deny")
+
+                self.assertFalse(payload["ok"], flag)
+                self.assertTrue(payload["refused"], flag)
+                self.assertIn("widens the frozen 'read-only' sandbox",
+                              payload["delivery"]["detail"])
+
+    def test_flags_after_the_end_of_options_marker_do_not_take_effect(self):
+        """Everything after ``--`` is positional, so a flag spelled there is not
+        honoured: the command that really runs names no model and is refused."""
+        self.profile.write_text(
+            PROFILE + '\n[backends.local]\ncommand = '
+            '["codex", "exec", "--", "--json", '
+            f'"--model", "{CODEX_MODEL}", "--sandbox", "read-only"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="S", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIn("names none", payload["delivery"]["detail"])
+
+    def test_an_end_of_options_marker_after_the_flags_still_runs(self):
+        """The boundary is the marker, not its presence: flags named before ``--``
+        are honoured and a trailing ``-- -`` prompt is delivered unchanged."""
+        command = ["codex", "exec", "--json", "--model", CODEX_MODEL,
+                   "--sandbox", "read-only", "--", "-"]
+        self.profile.write_text(
+            PROFILE + "\n[backends.local]\ncommand = " + json.dumps(command) + "\n",
+            encoding="utf-8")
+
+        payload = self.launch(route="review", backend="local", dry_run=False)
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["delivery"]["status"], "delivered")
+        self.assertEqual(payload["delivery"]["command"], command)
 
     def test_an_incompatible_local_command_is_refused_for_a_frozen_cli_rail(self):
         tee = self.root / "delivered.md"
@@ -865,6 +1065,40 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.status, "refused")
         self.assertIn("no instance", outcome.detail)
 
+    def test_aws_backend_resolves_an_on_demand_host_when_it_pins_none(self):
+        """Beyond a static host: with no ``--host``/``instance_id`` an injected
+        resolver names the host, so a worker is started on demand (HC-4b.4)."""
+        script = ("import json; "
+                  "print(json.dumps({'job_id': 'abc', 'instance_id': 'i-warm'}))")
+        seen = []
+        backend = launch_mod.AwsEc2Backend(
+            {"cli": [sys.executable, "-c", script]},
+            on_demand=lambda request: seen.append(request.appointment.appointment_id)
+            or "i-warm")
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "delivered")
+        self.assertEqual(seen, [request.appointment.appointment_id])
+        self.assertIn("i-warm", outcome.command)
+
+    def test_aws_backend_reports_a_failed_on_demand_resolution_as_a_refusal(self):
+        """A resolver that cannot name a host refuses (replayable), never runs."""
+        def unavailable(request):
+            raise RuntimeError("no warm instance is available")
+
+        backend = launch_mod.AwsEc2Backend(
+            {"cli": [sys.executable, "-c", "pass"]}, on_demand=unavailable)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace))
+
+        outcome = backend.deliver(request)
+
+        self.assertEqual(outcome.status, "refused")
+        self.assertIn("on-demand host resolution failed", outcome.detail)
+
     def test_aws_backend_reports_a_post_start_timeout_as_uncertain(self):
         """A fleet driver that overruns its deadline is ``uncertain_after_start``,
         not a replayable ``refused`` (Rule O3 on the highest-cost backend)."""
@@ -1115,6 +1349,15 @@ class ExecutorClassificationTests(unittest.TestCase):
         ])
         result = launch_mod.classify_executor_output("codex", stdout)
         self.assertEqual(result.observed_model, "gpt-6.3-astra")
+
+    def test_a_typed_event_naming_the_unknown_sentinel_reports_no_model(self):
+        # Rule O1: an event that names the sentinel names no concrete model, so
+        # the rail is never cooled for a substitution against it.
+        for model in ("unknown", " Unknown "):
+            with self.subTest(model=model):
+                result = launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"session.created","model":"{model}"}}')
+                self.assertIsNone(result.observed_model)
 
     def test_an_executor_with_no_adapter_contributes_no_signal(self):
         result = launch_mod.classify_executor_output("omp", "quota_exceeded")

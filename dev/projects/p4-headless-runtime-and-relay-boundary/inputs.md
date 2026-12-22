@@ -22,7 +22,7 @@
 
 ## Owner decisions
 
-- [ ] **RS0-1 — Which runtime survives?** Options: `(A)` Otto's headless runtime wins; Relay adopts its public ports and deletes its overlapping reimplementations (keeps notifier/Discord). `(B)` Relay's design (`lead_digest`, `progress`, `brief`, `routing`) is promoted onto Otto's public `runtime` ports and the overlapping Otto hosts/runtime code is deleted. `(C)` Both remain, joined only by the versioned `otto task pulse` process contract, with residual parallels reported. Impact: decides the runtime's stratum and how P4-5/P4-6 execute. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness). _open_
+- [x] **RS0-1 — Which runtime survives?** **Ruled A (owner, 22 December 2026):** Otto's headless runtime wins; Relay adopts its public ports and deletes its overlapping reimplementations (keeps notifier/Discord). `(B)` Relay's design (`lead_digest`, `progress`, `brief`, `routing`) is promoted onto Otto's public `runtime` ports and the overlapping Otto hosts/runtime code is deleted. `(C)` Both remain, joined only by the versioned `otto task pulse` process contract, with residual parallels reported. Ruled now because `#590 MA-6` pre-empts it. Impact: decides the runtime's stratum and how P4-5/P4-6 execute. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
 
 ## Source identities
 

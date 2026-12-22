@@ -593,7 +593,7 @@ class StarterUpgradeTests(unittest.TestCase):
                 "run": "upgrade", "message_id": "m-1", "from_role": "worker",
                 "to_role": "manager", "message_type": "ACK", "reply_to": None,
                 "body": body, "from_session": "w-1", "to_session": "m-1",
-                "activity": None,
+                "activity": None, "fault_key": None, "expect": None,
             }, "round_trip": True}
             self.assertEqual(old_board, {
                 "board-lf.txt": valid_board,

@@ -158,7 +158,7 @@ class QualificationTests(unittest.TestCase):
         config_path = self.root / "otto.toml"
         kept, skipping = [], False
         for line in config_path.read_text(encoding="utf-8").splitlines(keepends=True):
-            if line.strip() == "[dispatch]":
+            if line.strip() in ("[dispatch]", "[guidance.replacements]"):
                 skipping = True
                 continue
             if skipping and line.strip().startswith("["):

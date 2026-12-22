@@ -22,6 +22,15 @@ function compareIds(a, b) {
   return String(a).localeCompare(String(b));
 }
 
+/**
+ * A cursor mark: a non-negative integer id, or `null` for a stream the poller has
+ * never observed. GitHub ids pass 2^31, so they are never truncated to int32.
+ */
+function cursorMark(value) {
+  if (value === null) return null;
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
 export function deliveryId(sessionId, key) {
   return createHash('sha256').update(JSON.stringify([sessionId, ...key])).digest('hex');
 }
@@ -303,7 +312,9 @@ export class DurableStore {
       !path.isAbsolute(parsed.sessionFile) ||
       !parsed.cursor ||
       !Number.isInteger(parsed.cursor.comments) ||
-      !Number.isInteger(parsed.cursor.events) ||
+      // `null` records a stream the poller has never observed (comments-only mode).
+      !(parsed.cursor.events === null || Number.isInteger(parsed.cursor.events)) ||
+      (parsed.commentsSince !== undefined && (typeof parsed.commentsSince !== 'string' || !parsed.commentsSince)) ||
       typeof parsed.baseline !== 'boolean' ||
       typeof parsed.detached !== 'boolean' ||
       !parsed.pending ||
@@ -359,6 +370,15 @@ export class DurableStore {
     return { ...this.state.cursor };
   }
 
+  /**
+   * ISO timestamp of the newest comment seen; anchors the next `since` window.
+   * Sticky: a poll that returns no comments keeps the last known anchor instead
+   * of falling back to reading the whole thread.
+   */
+  get commentsSince() {
+    return typeof this.state.commentsSince === 'string' ? this.state.commentsSince : undefined;
+  }
+
   get baseline() {
     return this.state.baseline;
   }
@@ -382,9 +402,22 @@ export class DurableStore {
     this.#commit();
   }
 
+  /**
+   * Apply a watermark: per-stream marks plus the newest comment timestamp. A
+   * `events: null` mark records that the events stream was not observed, which is
+   * how a later label/all mode knows to adopt its watermark rather than replay it.
+   */
+  #applyWatermark(cursor) {
+    this.state.cursor = {
+      comments: cursorMark(cursor.comments),
+      events: cursorMark(cursor.events),
+    };
+    if (typeof cursor.commentsSince === 'string' && cursor.commentsSince) this.state.commentsSince = cursor.commentsSince;
+  }
+
   /** Record the baseline watermark; the first poll emits nothing. */
   captureBaseline(cursor) {
-    this.state.cursor = { comments: cursor.comments | 0, events: cursor.events | 0 };
+    this.#applyWatermark(cursor);
     this.state.baseline = true;
     this.#commit();
   }
@@ -404,7 +437,7 @@ export class DurableStore {
       this.state.pending[delivery.id] = { ...delivery };
       added.push(delivery);
     }
-    if (cursor) this.state.cursor = { comments: cursor.comments | 0, events: cursor.events | 0 };
+    if (cursor) this.#applyWatermark(cursor);
     if (added.length || cursor) this.#commit();
     return added;
   }

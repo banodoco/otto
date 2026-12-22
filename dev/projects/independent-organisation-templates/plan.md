@@ -29,6 +29,18 @@ An existing workspace may keep its own declarations without selecting a bundle. 
 
 Reuse the [manifest and resolution model](../organisation-templates/evidence/tm-1.md#5-manifest-contract) and [upgrade preview](../organisation-templates/evidence/tm-1.md#8-pinning-and-upgrade-contract). Confirm how the installed version resolves names before adding anything. A fork has its own identity and authored resources. Its optional origin records history without introducing a runtime parent. A documented transformation is sufficient if it is reproducible and checked. See [planning evidence](inputs.md#planning-evidence).
 
+## Opt-in sync: rebase or fork
+
+A team that owns its workflow has three lawful ways to take upstream updates, and picks per workspace:
+
+| Path | Home | Guarantee |
+| --- | --- | --- |
+| **Stay connected** | the [pin and override path](../organisation-templates/plan.md#outcome-and-scope) | Pin bumps recompose the layers; no fork and no copied files. |
+| **Hard fork** | `IT-4` | The fork detaches: `origin` is recorded purely as history, there is no runtime parent, and upstream never mutates the fork. |
+| **Opt-in rebase** | `sync-fork`, proved in `IT-5` | A forked workspace replays `origin@v1 → upstream@v2` onto its `origin@v1 → fork` edits through the same 3-way LLM checklist as [`rebase-pack`](../interoperable-packs/plan.md#staying-connected-forking-or-rebasing), then bumps its `origin` stamp `v1 → v2` in one reviewed PR. |
+
+`sync-fork` reuses the checklist — machine 3-way diff, the `auto-take` / `auto-keep` / true-collision sort, a reviewable LLM checklist and a reviewed apply — rather than adding a second mechanism. It is strictly opt-in: a fork that never runs it stays untouched by upstream, and no stamp advances until the reviewed apply is approved.
+
 ## Sequence and readiness
 
 [IT-1](tasks.md) first verifies what the released loader already does. Narrow or drop work already proved. Specify resource ownership and allowed changes before implementing. Local creation and fork examples share one loader. Once its interface is stable they can proceed independently on separate fixtures. Rejoin for migration and recovery proof. No work starts from this outline.
@@ -39,7 +51,7 @@ Consume the verified engine, common manifest and software-template versions from
 
 ## Completion
 
-A fresh actor can run both examples on the compatible engine without the donor template. Changing the upstream software default affects only a workspace that deliberately upgrades its inherited selection. An unresolved reference prevents a switch. Restoration recovers the prior selection and preserves work recorded since migration. Demonstrate an uninterrupted held task and an unchanged consumed review round. No external publication is required.
+A fresh actor can run both examples on the compatible engine without the donor template. Changing the upstream software default affects only a workspace that deliberately upgrades its inherited selection. An unresolved reference prevents a switch. Restoration recovers the prior selection and preserves work recorded since migration. Demonstrate an uninterrupted held task and an unchanged consumed review round. A fork that chooses to sync replays upstream onto its own edits through the 3-way checklist and advances its `origin` stamp only on an approved apply, while a fork that does not stays exactly as authored. No external publication is required.
 
 ## Relationships
 

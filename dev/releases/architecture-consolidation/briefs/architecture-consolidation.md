@@ -2,26 +2,26 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-architecture-consolidation; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Consolidate Otto around one neutral core](../../architecture-consolidation.md) (draft) · [Read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) · [Decision and commit boundary](../../../projects/p2-decision-and-commit-boundary/plan.md) · [Strata, CLI and pack composition](../../../projects/p3-strata-cli-and-pack-composition/plan.md) · [Headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/plan.md) · [Peripheral disposition and deletion](../../../projects/p5-peripheral-disposition-and-deletion/plan.md)
+[Strategy](../../../strategy.md) · [Consolidate Otto around one neutral core](../../architecture-consolidation.md) (active) · [Read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) · [Decision and commit boundary](../../../projects/p2-decision-and-commit-boundary/plan.md) · [Strata, CLI and pack composition](../../../projects/p3-strata-cli-and-pack-composition/plan.md) · [Headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/plan.md) · [Peripheral disposition and deletion](../../../projects/p5-peripheral-disposition-and-deletion/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** architecture-consolidation
 
 **Release:** release:architecture-consolidation
 
-**Status:** queued
+**Status:** active
 
-**State:** awaiting-owner-go
+**State:** Open — the owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on the merge of [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`); current state is on the [release master](../../architecture-consolidation.md). WIP-first on board [#175](https://github.com/banodoco/otto/issues/175): finish `P1`'s last cards (`P1-7a` Part 2b, `RS1`, `R`) and run `P3-1` (delta inventory + Strata-DAG test) alongside, then `P2` → `P3-2..R`.
 
-**Go:** pending (requires RS0 rulings + owner Go)
+**Go:** given — the owner's opening decision of 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`). It covers this brief and its projects' recorded owner decisions and review rounds; the six `RS0` forks and publication stay owner-only.
 
-**Orchestrator:** TBD
+**Orchestrator:** `transitions-dispatch-orchestrator` on [#175](https://github.com/banodoco/otto/issues/175).
 
-**Dispatcher:** TBD
+**Dispatcher:** not yet appointed; the Lead appoints it.
 
 **Reviewer:** fresh S/T per stop
 
-**Board:** TBD
+**Board:** [#175](https://github.com/banodoco/otto/issues/175), for `P1`–`P3`.
 
 ## Relationships
 
@@ -39,17 +39,17 @@ Deliver Otto 0.6.0-draft as one cohesive package whose Core interprets data and 
 
 ## Projects and order
 
-The lane runs strict order `P1 → P2 → P3 → P4 → P5`. Each project's `plan.md` owns its scope; this brief owns their order and start conditions. A project starts only on the **`R` landing SHA of its predecessor on `main`** (recorded, exact) plus its own `RS0` ruling — never on a mid-project card. `P1-0` and `P1-7` are `RS0`-free and may be authorized at `Go`; `P2` and `P3` open instead on the **file-custody release** of the files they touch plus a **`T1` delta re-inventory** re-run. The first row of every project's `tasks.md` waits on that predecessor `R` SHA, matching this table.
+The lane runs strict order `P1 → P2 → P3 → P4 → P5`. Each project's `plan.md` owns its scope; this brief owns their order and start conditions. A project starts only on the **`R` landing SHA of its predecessor on `main`** (recorded, exact) plus its own `RS0` ruling — never on a mid-project card. `P1-7` is `RS0`-free and may be authorized at `Go` (`P1-0`, the `integrations/issue-channel/` extraction, is **waived/superseded** — owner, 22 December 2026); `P2` and `P3` open instead on the **file-custody release** of the files they touch plus a **`T1` delta re-inventory** re-run. The first row of every project's `tasks.md` waits on that predecessor `R` SHA, matching this table.
 
 | Order | Project | Start condition | Branch | Gate |
 | --- | --- | --- | --- | --- |
-| 1 | [P1 — read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) | RS0-2 ruled; `P1-0` and `P1-7` are `RS0`-free and may start at `Go` | `lane/architecture-consolidation-p1` | `RS1` |
+| 1 | [P1 — read model and document spine](../../../projects/p1-read-model-and-document-spine/plan.md) | RS0-2 ruled; `P1-7` is `RS0`-free and may start at `Go` (`P1-0` is waived/superseded) | `lane/architecture-consolidation-p1` | `RS1` |
 | 2 | [P2 — decision and commit boundary](../../../projects/p2-decision-and-commit-boundary/plan.md) | P1 `R` landing SHA on main; file-custody release of `cli.py`/`config.py`/`templates.py`/`builtins.py`/`runtime/launch.py` + `T1` delta re-inventory | `lane/architecture-consolidation-p2` | `RS2` |
 | 3 | [P3 — strata, CLI and pack composition](../../../projects/p3-strata-cli-and-pack-composition/plan.md) | P2 `R` landing SHA on main; RS0-4 and RS0-5a ruled; file-custody release + `T1` delta re-inventory | `lane/architecture-consolidation-p3` | `RS3` (+ uncounted `RT1`) |
 | 4 | [P4 — headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/plan.md) | P3 `R` landing SHA on main; RS0-1 ruled | `lane/architecture-consolidation-p4` | `RS4` |
 | 5 | [P5 — peripheral disposition and deletion](../../../projects/p5-peripheral-disposition-and-deletion/plan.md) | P4 `R` landing SHA on main; RS0-3, RS0-5a and RS0-5b ruled | `lane/architecture-consolidation-p5` | `RS5` (+ uncounted `RT2`) |
 
-P1 is the only project safe to authorize before the runtime, peripheral and versioning forks are settled: its read model is neutral to RS0-1/RS0-3, and RS0-2 only fixes the declarative scope of P1-4. P1 assumes nothing about RS0-4 or RS0-5. `P1-0` and `P1-7` carry no `RS0` gate at all and may run at `Go`; the dependent `P1-0b`, `P1-4` and `P1-7a` wait on RS0-2 plus the `T1` custody release, and P2/P3 open on a per-file custody release rather than whole-lane completion — exactly as the [release master](../../architecture-consolidation.md#rulings-and-readiness) records.
+P1 is the only project safe to authorize before the runtime, peripheral and versioning forks are settled: its read model is neutral to RS0-1/RS0-3, and RS0-2 only fixes the declarative scope of P1-4. P1 assumes nothing about RS0-4 or RS0-5. `P1-7` carries no `RS0` gate at all and may run at `Go` (`P1-0` is waived/superseded — owner, 22 December 2026); the dependent `P1-0b`, `P1-4` and `P1-7a` wait on RS0-2 plus the `T1` custody release, and P2/P3 open on a per-file custody release rather than whole-lane completion — exactly as the [release master](../../architecture-consolidation.md#rulings-and-readiness) records.
 
 ## Standing rulings
 
@@ -64,7 +64,7 @@ These bind every project in the lane and are read from the [Technical Philosophy
 
 7. **Test hygiene.** When any card edits tests, it asserts outcome, reason and effect — keeping exact byte/string assertions only for genuine wire or text contracts — and runs any implicated `os.chdir`/`TZ`/`PATH` test in reversed pairs, verifying restoration on exception.
 
-8. **File-custody release, never lane completion.** No card waits on another lane finishing. A card opens on the **file-custody release** of each file it edits — `cli.py`, `config.py`, `templates.py`, `builtins.py`, `runtime/launch.py` — and on a **Phase 0a delta re-inventory** re-run to the `T1` SHA capturing `broker.py`, `provisioning.py`, `MA-4/5`, `WR-5`, `switching-models` and `ci_unittest_shards.py`. `P1-0` and `P1-7` are `RS0`-free and run at `Go`; `P2` and `P3` open on this release plus their own rulings.
+8. **File-custody release, never lane completion.** No card waits on another lane finishing. A card opens on the **file-custody release** of each file it edits — `cli.py`, `config.py`, `templates.py`, `builtins.py`, `runtime/launch.py` — and on a **Phase 0a delta re-inventory** re-run to the `T1` SHA capturing `broker.py`, `provisioning.py`, `MA-4/5`, `WR-5`, `switching-models` and `ci_unittest_shards.py`. `P1-7` is `RS0`-free and runs at `Go` (`P1-0` is waived/superseded); `P2` and `P3` open on this release plus their own rulings.
 
 ## How it runs
 
@@ -93,7 +93,7 @@ The cut line is the integration commit on `main` at which every consumer row in 
 
 This brief authorizes nothing. It queues a lane. The launch sequence is:
 
-1. Owner rules `RS0-1 … RS0-5b` (or authorizes P1 alone once RS0-2 is ruled).
+1. Owner rules `RS0-1 … RS0-5b` — **all six ruled 22 December 2026**, so this step is closed; P1 may be authorized alone.
 2. Owner issues the launch message naming the run start; it is recorded in each project's `inputs.md` under **Run start**.
 3. The Lead appoints the orchestrator and dispatcher; both acknowledge custody on the board.
 4. The orchestrator deploys the P1 manager; the P1 `RS1` stop is scheduled.

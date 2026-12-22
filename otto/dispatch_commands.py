@@ -390,10 +390,11 @@ def repository_gate(prefix, repository):
     return prefix + "/" + repository
 
 
-def decision_for(session, kind, subject, authority):
+def decision_for(session, kind, subject, authority, decisions=None):
     if authority is None:
         return False
-    result = match_decision(kind, subject, session.args.get("decision", ()) or (),
+    references = (session.args.get("decision", ()) or ()) if decisions is None else decisions
+    result = match_decision(kind, subject, references,
               invocation=session.invocation, snapshot=session.snapshot,
               manifest=session.ports.manifest, authority=authority)
     return isinstance(result, DecisionEvidence) and result.found
@@ -430,9 +431,13 @@ def proof_receipt(session, port, row):
     return receipt, proof
 
 
-def holder_chain(session, receipt, proof, authority):
+def holder_chain(session, receipt, proof, authority, decisions=None, holder=None):
     state = session.state
-    if proof.attempt == state.attempt and proof.actor == state.holder:
+    current = state.holder if holder is None else holder
+    attempt = state.attempt
+    if attempt is None and state.reservation is not None:
+        attempt = state.reservation.attempt
+    if proof.attempt == attempt and proof.actor == current:
         return True
     release = next((e for e in session.snapshot.events if e.ref == receipt.transfer and
                   e.kind == "released" and e.task == session.task and e.attempt == proof.attempt), None)
@@ -444,12 +449,12 @@ def holder_chain(session, receipt, proof, authority):
         not release.data.get("stop_receipt")):
         return False
     subject = {"task": session.task, "gate": repository_gate("proof-author", receipt.repository),
-               "repository": receipt.repository, "attempt": state.attempt,
+               "repository": receipt.repository, "attempt": attempt,
                "candidate_sha": receipt.head, "run": receipt.run, "run_attempt": receipt.run_attempt,
-               "proof": receipt.reference, "old_attempt": proof.attempt, "new_attempt": state.attempt,
-               "old_holder": proof.actor.ref, "new_holder": state.holder.ref,
+               "proof": receipt.reference, "old_attempt": proof.attempt, "new_attempt": attempt,
+               "old_holder": proof.actor.ref, "new_holder": current.ref,
                "transfer": release.event_id}
-    return decision_for(session, "holder-chain", subject, authority)
+    return decision_for(session, "holder-chain", subject, authority, decisions)
 
 
 def accepted_red(session, run, selection, proof, authority):

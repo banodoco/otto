@@ -88,9 +88,14 @@ export class GitHubGateway {
     };
   }
 
-  /** All issue comments, flattened across pages. */
-  async comments({ owner, repo, number }, options) {
-    const value = await this.#api(['api', '--paginate', '--slurp', `repos/${owner}/${repo}/issues/${number}/comments?per_page=100`], options);
+  /**
+   * Issue comments, flattened across pages. `since` (ISO 8601) narrows the read
+   * to comments updated after that instant, so a steady poll is one page instead
+   * of the whole thread; paging still applies if a window ever exceeds a page.
+   */
+  async comments({ owner, repo, number }, { since, ...options } = {}) {
+    const window = since ? `&since=${encodeURIComponent(since)}` : '';
+    const value = await this.#api(['api', '--paginate', '--slurp', `repos/${owner}/${repo}/issues/${number}/comments?per_page=100${window}`], options);
     return flattenPages(value);
   }
 

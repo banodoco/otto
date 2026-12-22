@@ -9,8 +9,15 @@ const REPO = /^([\w.-]+)\/([\w.-]+)$/;
 const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/;
 const ISSUE_URL = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*)(?:[/?#].*)?$/;
 
+/**
+ * A login is a GitHub handle, optionally carrying the App marker `[bot]`
+ * (e.g. `dependabot[bot]`). The slug before the marker must still match LOGIN,
+ * so `[bot]` alone is rejected; `loginKey` stays exact so a bare user cannot
+ * spoof a trusted App.
+ */
 export function isValidLogin(value) {
-  return typeof value === 'string' && LOGIN.test(value);
+  if (typeof value !== 'string') return false;
+  return LOGIN.test(value.endsWith('[bot]') ? value.slice(0, -5) : value);
 }
 
 /** Normalize a login for comparison (GitHub logins are case-insensitive). */
@@ -81,13 +88,15 @@ const DASH_FLAGS = Object.freeze({
   '--from': 'from',
   '--mentions': 'mentions',
   '--by': 'by',
+  '--to': 'to',
 });
 
 export const WATCH_USAGE =
-  'Usage: /issue watch all | comments [--from <login>] [--mentions @login] | label <name> [--by <login>] | off';
+  'Usage: /issue watch all | comments [--from <login>] [--mentions @login] [--to <name>] | label <name> [--by <login>] | off';
 
 /**
- * Parse the arguments of `/issue watch ...` into `{mode, from?, mentions?, label?, by?}`.
+ * Parse the arguments of `/issue watch ...` into
+ * `{mode, from?, mentions?, to?, label?, by?}`.
  * Filters accept both `--flag value` and `--flag=value`. Criteria combine with AND.
  */
 export function parseWatchArgs(input, transport = 'local') {
@@ -120,11 +129,14 @@ export function parseWatchArgs(input, transport = 'local') {
   }
   if (mode === 'comments' && out.by !== undefined) throw new Error(`"by" applies to label mode. ${WATCH_USAGE}`);
   if (mode === 'comments' && out.label !== undefined) throw new Error(`Unexpected filter. ${WATCH_USAGE}`);
-  if (mode === 'label' && (out.from !== undefined || out.mentions !== undefined)) {
-    throw new Error(`"from"/"mentions" apply to comments mode. ${WATCH_USAGE}`);
+  if (mode === 'label' && (out.from !== undefined || out.mentions !== undefined || out.to !== undefined)) {
+    throw new Error(`"from"/"mentions"/"to" apply to comments mode. ${WATCH_USAGE}`);
   }
   if (out.from !== undefined && !isValidLogin(out.from)) throw new Error(`Invalid --from login: ${out.from}`);
   if (out.by !== undefined && !isValidLogin(out.by)) throw new Error(`Invalid --by login: ${out.by}`);
+  // A board recipient name, not a login: Otto roles may look like logins and the
+  // value is compared as a whole envelope `to:` token, never resolved.
+  if (out.to !== undefined && !NAME.test(out.to)) throw new Error(`Invalid --to name: ${out.to}; use a board recipient name`);
   if (out.mentions !== undefined) {
     const m = String(out.mentions);
     if (!m.startsWith('@') || !isValidLogin(m.slice(1))) throw new Error(`Invalid --mentions: ${m}; use @login`);

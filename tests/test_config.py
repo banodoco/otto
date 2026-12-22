@@ -248,6 +248,24 @@ class ConfigTests(unittest.TestCase):
         good = prefix + f'commit = "{"a"*40}"\ntag = "v0"\n'
         self.assertEqual(self.load(good).config.otto.tag, "v0")
 
+    def test_contribution_activation_binding(self):
+        # SW R1.6: the auto-merge activation is a workspace declaration,
+        # default off, so an undeclared workspace keeps the read-only refusal.
+        self.assertFalse(self.load(MINIMAL).config.contribution.auto_merge)
+        off = MINIMAL + "\n[contribution]\nauto_merge = false\n"
+        self.assertFalse(self.load(off).config.contribution.auto_merge)
+        on = MINIMAL + "\n[contribution]\nauto_merge = true\n"
+        self.assertTrue(self.load(on).config.contribution.auto_merge)
+        bad = MINIMAL + '\n[contribution]\nauto_merge = "true"\n'
+        self.refuse(bad, self.at(bad, "auto_merge ="),
+                    "contribution.auto_merge must be a boolean")
+        bad = MINIMAL + "\n[contribution]\nauto_merge_effect = true\n"
+        self.refuse(bad, self.at(bad, "auto_merge_effect ="),
+                    "unknown key 'auto_merge_effect' in contribution")
+        bad = MINIMAL + "\n[contribution]\nvalues = []\n"
+        self.refuse(bad, self.at(bad, "values ="),
+                    "unknown key 'values' in contribution")
+
     def test_closed_tables_unknown_key(self):
         self.adapter()
         text = MINIMAL + RECORDS + RELATIONS + ADAPTER

@@ -15,7 +15,7 @@
 # No endpoints and no credentials belong in this file.
 #
 # This workspace's owner choice: Astra via AWS for load-bearing work, complex
-# plans and reviews (`S`, `plan_judgment`, `review`), and Opus 5.5 via AWS for
+# plans and reviews (`S`, `plan_judgment`, `review`), and Opus 5.6 via AWS for
 # UX, visual and editorial taste checks (`T`). Leads run on the cheap pooled
 # `neon` route until the owner moves that one line.
 
@@ -32,7 +32,7 @@ aliases:
   deepseek-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
   sonnet: aws/us.anthropic.claude-sonnet-5-5
   astra: aws/us.openai.gpt-6.3-astra
-  opus: aws/us.anthropic.claude-opus-5-5
+  opus: aws/us.anthropic.claude-opus-5-6
   neon: gcp/google/gemini-4-neon
   modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
   modal-nf: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216

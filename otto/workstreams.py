@@ -384,6 +384,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
     from .config import read_declaration
     from .ids import SourceLocation
     from .skills.builder import _real_anchors
+    from .skills.documents import effective_document
 
     root = root.resolve()
     data = _workspace_data(root)
@@ -410,7 +411,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
                 if path.suffix == ".md" and any(path.is_relative_to(folder) for folder in sources):
                     raise ValueError(f"{source}: missing guidance source {ref!r}")
                 return
-        selected = by_id[doc.replaced_by or doc.canonical_id]
+        selected = effective_document(doc, by_id)
         if sep and anchor not in _real_anchors(selected.body):
             raise ValueError(f"{source}: missing heading {anchor!r} in {selected.canonical_id}")
         if selected.kind != "workstream":
@@ -422,10 +423,12 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
         for key in (selected.canonical_id, *selected.extension_chain):
             uses.setdefault(key, set()).add(use)
 
-    # Read the same shallow manifest paths as TM-3, without triggering its
-    # command/check factories or recursively discovering guidance.
-    selection = data.get("organisation")
-    entry = templates.ORGANISATION_CATALOGUE[selection["name"]] if selection else None
+    # Enumerate the same manifests creation admits: `templates.discover_templates`
+    # (and `_manifest_paths`) resolves every package and workspace manifest, so
+    # reverse navigation must not narrow the inventory to a selected organisation's
+    # declared `project_templates` -- that default is not an admission boundary and
+    # omitting a manifest here would leave the manifest reader and generated
+    # backlinks disagreeing about authority (TM R1.6).
     for owner, folder, origin in (
         (package, package / "templates", "otto"),
         (root, root / data.get("paths", {}).get("templates", "templates"), local),
@@ -434,8 +437,6 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
             continue
         where = SourceLocation(folder.name, 1)
         for path in templates._manifest_paths(owner, folder, origin, where):
-            if origin == "otto" and entry and path.parent.name not in entry.project_templates:
-                continue
             manifest, _ = read_declaration(path)
             source = f"{origin}:resource/{path.relative_to(owner).as_posix()}"
             if not isinstance(manifest.get("workstream"), str) or manifest.get("name") != path.parent.name:
