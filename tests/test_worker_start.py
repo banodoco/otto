@@ -37,6 +37,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import json
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -675,6 +677,65 @@ class LaunchCustody(unittest.TestCase):
             self.store.current_custody(_IDENTITY["workspace"], _IDENTITY["issue"],
                                        "task:beta/B-1").attempt_id,
             "reserve-b1")
+
+
+class _RacingLaunchStore(LaunchStore):
+    """A store whose first intent-path lookup pauses, widening the custody race.
+
+    ``record`` reads the reservation's holder and then writes.  The pause lands
+    between the two -- the exact window in which a second host can observe the
+    same reservation still free and go on to write its own attempt.
+    """
+
+    def __init__(self, root, *, pause=0.4):
+        super().__init__(root)
+        self._pause = pause
+        self._first = True
+        self._guard = threading.Lock()
+
+    def _intent_path(self, attempt_id):
+        with self._guard:
+            first = self._first
+            self._first = False
+        if first:
+            time.sleep(self._pause)
+        return super()._intent_path(attempt_id)
+
+
+class CustodyConcurrency(unittest.TestCase):
+    """One reservation admits one writer: the custody write is serialized."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ws2-custody-race-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "coord"
+
+    def test_concurrent_same_generation_attempts_cannot_both_record(self):
+        store = _RacingLaunchStore(self.root)
+        left, _ = _planned({"attempt_id": "reserve-a1", "operation_id": "launch-reserve-a1"})
+        right, _ = _planned({"attempt_id": "reserve-b1", "operation_id": "launch-reserve-b1"})
+        winners, guard = [], threading.Lock()
+
+        def record(intent):
+            try:
+                store.record(intent)
+            except LaunchError:
+                return
+            with guard:
+                winners.append(intent.attempt_id)
+
+        threads = [threading.Thread(target=record, args=(intent,)) for intent in (left, right)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(winners), 1,
+                         f"one reservation admitted {winners}; the write is not serialized")
+        holder = store.current_custody(_IDENTITY["workspace"], _IDENTITY["issue"],
+                                       _IDENTITY["task"])
+        self.assertEqual(holder.attempt_id, winners[0])
+        self.assertEqual(sorted(p.name for p in store.root.glob("*.json")),
+                         [f"{winners[0]}.json"])
 
 
 class WorkerActivation(unittest.TestCase):
