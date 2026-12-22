@@ -8,6 +8,8 @@ restart, and keep an unproven cleanup visible instead of reporting it stopped.
 """
 
 import sys
+import threading
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -77,6 +79,11 @@ class FakeDriver:
     def reconcile(self, operation_id):
         if self.reconcile_error is not None:
             raise self.reconcile_error
+        return self.inspect(operation_id)
+
+    def drain(self, operation_id, *, checkpoint_ref):
+        # RT-3 records the checkpoint before the stop; the fake just echoes the
+        # current read so a delegated drain behaves like the real driver.
         return self.inspect(operation_id)
 
     def stop(self, operation_id, *, reason, expected_resource_id=""):
@@ -294,6 +301,95 @@ class RetirementTests(unittest.TestCase):
         driver = FakeDriver(record())
         with self.assertRaises(RetirementError):
             Retirer(self.store, driver, FakeCapacity()).sweep(kind="hourly")
+
+    # -- outstanding work stays visible -----------------------------------
+    def test_confirmed_exit_with_outstanding_children_withholds_release(self):
+        capacity = FakeCapacity()
+        driver = FakeDriver(record(state=State.STOPPED, stopped_at="2026-12-22T05:00:00Z"))
+        retirer = Retirer(self.store, driver, capacity)
+
+        receipt = retirer.retire(intent(), now=1100.0, children=["child-1"],
+                                 remote_ops=["job-9"])
+
+        self.assertIs(receipt.state, RetirementState.STOPPED)
+        self.assertFalse(receipt.released)
+        self.assertFalse(receipt.resolved)
+        self.assertEqual(receipt.children, ("child-1",))
+        self.assertEqual(receipt.remote_ops, ("job-9",))
+        self.assertEqual(capacity.released, [])
+        # The hold stays visible on the next sweep: nothing was reconciled.
+        report = retirer.sweep(kind=STARTUP, now=1200.0)
+        self.assertFalse(report.complete)
+        self.assertEqual(capacity.released, [])
+
+    def test_receipt_only_inspection_failure_survives_a_later_sweep(self):
+        driver = FakeDriver(None)                       # the first inspection fails
+        retirer = Retirer(self.store, driver, FakeCapacity())
+        receipt = retirer.retire(intent(), now=1100.0)
+
+        self.assertIs(receipt.state, RetirementState.UNKNOWN)
+        self.assertEqual(self.store.attempts(), ())     # a receipt, but no attempt
+        self.assertEqual(len(self.store.receipts()), 1)
+
+        # A later sweep with no attempts must still report the failure.
+        report = Retirer(self.store, driver, FakeCapacity()).sweep(kind=STARTUP, now=1200.0)
+        self.assertFalse(report.complete)
+        self.assertEqual(len(report.unresolved), 1)
+
+    # -- RT-4 enforces the RT-3 gates -------------------------------------
+    def test_rt4_withholds_a_stop_when_a_delivery_is_pending(self):
+        driver = FakeDriver(record(state=State.RUNNING))
+        receipt = Retirer(self.store, driver, FakeCapacity()).retire(
+            intent(), now=1100.0, pending_effects=["e1"])
+
+        self.assertIs(receipt.state, RetirementState.RUNNING)
+        self.assertEqual(driver.stop_calls, [])
+
+    def test_rt4_cancellation_needs_authority_and_deadline(self):
+        driver = FakeDriver(record(state=State.RUNNING))
+        unauthorised = Intent(intent_id="drain-x", identity=identity(),
+                              reason=Reason.CANCELLATION, requested_by="x",
+                              loss_reason="no checkpoint", created_at=1000.0,
+                              deadline=1100.0)
+        receipt = Retirer(self.store, driver, FakeCapacity()).retire(
+            unauthorised, now=1200.0)
+
+        self.assertIs(receipt.state, RetirementState.RUNNING)
+        self.assertEqual(driver.stop_calls, [])
+
+    # -- shared stop marker ------------------------------------------------
+    def test_the_stop_marker_is_shared_with_rt3(self):
+        driver = FakeDriver(record(state=State.RUNNING))
+        retirer = Retirer(self.store, driver, FakeCapacity())
+        retirer.retire(intent(), now=1100.0)
+
+        self.assertEqual(len(driver.stop_calls), 1)
+        self.assertTrue(retirer.drain.store.stop_sent(identity().key()))
+        retirer.retire(intent(), now=1200.0)
+        self.assertEqual(len(driver.stop_calls), 1)
+
+    # -- release atomicity -------------------------------------------------
+    def test_concurrent_releases_serialize_to_one_capacity_release(self):
+        store = RetirementStore(self.root)
+        calls = []
+        barrier = threading.Barrier(2)
+
+        def release():
+            calls.append("release")
+            time.sleep(0.05)
+
+        def worker():
+            barrier.wait()
+            store.release_once("slot-1", release)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(calls, ["release"])
+        self.assertTrue(store.is_released("slot-1"))
 
 
 if __name__ == "__main__":  # pragma: no cover
