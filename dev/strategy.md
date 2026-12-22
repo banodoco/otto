@@ -18,7 +18,7 @@ This map follows the recorded relationships. Read the [project directory](projec
 <!-- Generated view: delivery-map-strategy; sources: release, lane and project records. Do not edit. -->
 | Release | Lanes |
 | --- | --- |
-| [Consolidate Otto around one neutral core](releases/architecture-consolidation.md) (draft) | [architecture-consolidation](releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
+| [Consolidate Otto around one neutral core](releases/architecture-consolidation.md) (active) | [architecture-consolidation](releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](releases/dispatch-mechanism.md) (active) | [Boards and hosts](releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Extend an organisation with packs](releases/extensions.md) (draft) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (draft) |
 | [Managed workers](releases/managed-workers.md) (active) | [Fleet operations](releases/managed-workers/briefs/fleet-operations.md) (active) |

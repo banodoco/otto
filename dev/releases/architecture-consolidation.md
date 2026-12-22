@@ -7,15 +7,15 @@
 
 **Release:** architecture-consolidation
 
-**Status:** draft
+**Status:** active
 
-**State:** Proposed on 20 December 2026. Scope and opening await the owner.
+**State:** Open — the owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on the merge of [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`). WIP-first: the `transitions` lane ([#175](https://github.com/banodoco/otto/issues/175)) finishes `P1`'s last cards (`P1-7a` Part 2b, `RS1`, `R`) and runs `P3-1` (delta inventory + Strata-DAG test) alongside against the frozen `T1-SW` SHA, then `P2` → `P3-2..R`. `P4`, `P5` and PK Stage B stay queued, and the six `RS0` forks below stay open.
 
-**Owner:** not assigned
+**Owner:** `@peteromallet`
 
-**Release lead:** not assigned
+**Release lead:** `otto-lead`
 
-**Board:** not opened
+**Board:** [#175](https://github.com/banodoco/otto/issues/175), for `P1`–`P3`.
 
 ## Intent
 
@@ -38,7 +38,7 @@ Listing a project here authorizes no run. Each project starts only on the owner'
 
 ## Rulings and readiness
 
-No owner `GO`, active custody or publication authority is established by this record. **Six** owner-only philosophical forks were ruled by the owner on 22 December 2026 (table below); each was a load-bearing choice where two defensible designs change the refactor's shape, cost or risk. The [philosophy §5](../technical-philosophy.md#5-six-owner-only-philosophical-forks) body is unchanged — amending it is its own owner-only change — and these rulings are the recorded decision its **proposal-only, not-self-ratifying** defaults defer to; a later non-default change still names the exact cards it moves and triggers a mandatory replan/review gate before `Go`.
+The owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)); publication authority is not established by this record. **Six** owner-only philosophical forks were ruled by the owner on 22 December 2026 (table below); each was a load-bearing choice where two defensible designs change the refactor's shape, cost or risk. The [philosophy §5](../technical-philosophy.md#5-six-owner-only-philosophical-forks) body is unchanged — amending it is its own owner-only change — and these rulings are the recorded decision its **proposal-only, not-self-ratifying** defaults defer to; a later non-default change still names the exact cards it moves and triggers a mandatory replan/review gate before `Go`.
 
 | Fork | Question | Proposal-only default | Ruling | Blocks | Readiness |
 | --- | --- | --- | --- | --- | --- |
