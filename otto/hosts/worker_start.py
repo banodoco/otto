@@ -74,6 +74,14 @@ _SHA = re.compile(r"\A[0-9a-f]{40}\Z")
 #: (``..``) or land outside it (a separator).
 _SAFE_ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 
+#: The token that names an attempt's native-record file (``<id>.native.json``).
+#: An attempt id ending in it would name the *same* file as another attempt's
+#: native record — ``a.native``'s intent file ``a.native.json`` is the native
+#: record of ``a`` — and how the intent file is excluded from ``_recorded`` is
+#: exactly by that name, so the spelling is reserved rather than silently
+#: aliasing two attempts onto one file.
+_NATIVE_SUFFIX = ".native"
+
 
 class LaunchError(ValueError):
     """A launch cannot be recorded, is not the intended attempt, or its brief
@@ -246,11 +254,16 @@ class LaunchStore:
 
     def _path(self, attempt_id: str, suffix: str) -> Path:
         # One file per attempt: an unconstrained id could escape ``root``
-        # (``..``) or land outside it (a separator).
+        # (``..``) or land outside it (a separator), and an id ending in the
+        # native suffix would alias its intent file onto another attempt's
+        # native record.
         if not (isinstance(attempt_id, str)
                 and _SAFE_ATTEMPT_ID.fullmatch(attempt_id) is not None
-                and ".." not in attempt_id):
-            raise LaunchError(f"attempt id {attempt_id!r} must be a path-safe token")
+                and ".." not in attempt_id
+                and not attempt_id.endswith(_NATIVE_SUFFIX)):
+            raise LaunchError(
+                f"attempt id {attempt_id!r} must be a path-safe token that does "
+                f"not end in the reserved {_NATIVE_SUFFIX!r}")
         path = self.root / f"{attempt_id}{suffix}"
         if os.path.realpath(path.parent) != os.path.realpath(self.root):
             raise LaunchError(f"attempt id {attempt_id!r} escapes the coordinator root")
@@ -260,13 +273,14 @@ class LaunchStore:
         return self._path(attempt_id, ".json")
 
     def _native_path(self, attempt_id: str) -> Path:
-        return self._path(attempt_id, ".native.json")
+        return self._path(attempt_id, f"{_NATIVE_SUFFIX}.json")
 
     def _recorded(self) -> tuple[LaunchIntent, ...]:
         """Every intent recorded in this coordinator directory."""
         intents = []
+        native_name = f"{_NATIVE_SUFFIX}.json"
         for path in sorted(self.root.glob("*.json")):
-            if path.name.endswith(".native.json"):
+            if path.name.endswith(native_name):
                 continue
             raw = _read_json(path)
             if raw is not None:
@@ -398,9 +412,14 @@ def first_request_text(session_path: Path, session_id: str) -> str:
         message = row.get("message") or {}
         if message.get("role") != "user":
             continue
+        # The *first* user turn is the worker's first request. If its content is
+        # not readable text, refuse: skipping to a later turn would let a session
+        # whose first request was not the brief satisfy verification on a later
+        # one, so it must fail closed rather than fall through.
         text = omp_controller._message_text(message)
-        if text is not None:
-            return text
+        if text is None:
+            raise LaunchError("native session's first user request is unreadable")
+        return text
     raise LaunchError("native session has no first user request")
 
 
