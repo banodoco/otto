@@ -403,16 +403,34 @@ def _board_binding():
     path = Path(raw).resolve()
     if not path.parent.is_dir() or path.is_dir():
         raise ValueError("shared board operation database parent is unavailable")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", poster):
+    # A GitHub App posts as its canonical ``<slug>[bot]`` login, so the poster
+    # may carry that one suffix; every other bracket form is refused. Exact
+    # case-insensitive match in ``_BoardTransport._identity`` still decides, so
+    # a human ``foo`` never silently matches ``foo[bot]`` or vice versa.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?", poster):
         raise ValueError("configure OTTO_BOARD_POSTER as the permitted GitHub login")
     return path, poster.lower()
+
+
+class _ApiStatus(ValueError):
+    """A GitHub board request that returned an unexpected HTTP status.
+
+    Only the integer status crosses this seam: never a response body, header,
+    token or raw transport text. The status lets the credential preflight tell
+    a GitHub App installation token's 403 apart from 401/other failures.
+    """
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__("GitHub board request did not return the required status")
 
 
 def _api(method, endpoint, payload=None, *, credentials):
     """Fixed-authority HTTPS REST request; never retry or follow a redirect.
 
     Only the original fixed GitHub API authority receives the token. No
-    response body, header, token or raw transport error crosses this seam.
+    response body, header, token or raw transport error crosses this seam: an
+    unexpected status is reported only as its integer code.
     """
     if method not in ("GET", "POST", "PATCH") or not endpoint.startswith("/") or endpoint.startswith("//"):
         raise ValueError("invalid GitHub board request")
@@ -422,6 +440,8 @@ def _api(method, endpoint, payload=None, *, credentials):
     if not token:
         raise SendError("credentials")
     connection = None
+    status = None
+    body = None
     try:
         connection = http.client.HTTPSConnection("api.github.com", timeout=60)
         connection.request(method, endpoint, body=payload, headers={
@@ -432,18 +452,23 @@ def _api(method, endpoint, payload=None, *, credentials):
             "User-Agent": "otto-board-send",
         })
         response = connection.getresponse()
-        if response.status != (201 if method == "POST" else 200):
-            raise ValueError("GitHub board request did not return the required status")
-        return json.loads(response.read())
+        status, body = response.status, response.read()
     except Exception:
-        pass
+        status, body = None, None
     finally:
         if connection is not None:
             try:
                 connection.close()
             except Exception:
                 pass
-    raise ValueError("GitHub board request could not be verified")
+    if status is None:
+        raise ValueError("GitHub board request could not be verified")
+    if status != (201 if method == "POST" else 200):
+        raise _ApiStatus(status)
+    try:
+        return json.loads(body)
+    except Exception:
+        raise ValueError("GitHub board request could not be verified") from None
 
 _GH_COMMENT_URL = re.compile(
     r"https://github\.com/(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)"
@@ -538,6 +563,26 @@ def _board_edit_issue(endpoint, body, credentials):
         raise ValueError("GitHub board request could not be verified")
 
 
+def _repository_access(destination, fetch):
+    """Prove authenticated read access to exactly the destination's repository.
+
+    The destination is a REST path whose first two segments are the repository,
+    so a wrong-repository read is refused. No raw token is read, held or
+    required: only the target repository's ``full_name`` is checked.
+    """
+    match = _GH_TARGET.fullmatch(destination.target)
+    if match is None:
+        raise SendError("credentials")
+    try:
+        repository = _repository_name(match.group(1))
+        item = fetch("/repos/" + repository)
+    except Exception:
+        raise SendError("credentials") from None
+    if (not isinstance(item, dict) or not isinstance(item.get("full_name"), str)
+            or item["full_name"].lower() != repository.lower()):
+        raise SendError("credentials")
+
+
 def _gh_board_credentials(destination):
     """Broker-host credentials: prove the ``gh`` CLI reads the exact repository.
 
@@ -546,17 +591,7 @@ def _gh_board_credentials(destination):
     configured poster — and this preflight only proves authenticated read-only
     access to the target repository. No raw token is read, held or required.
     """
-    match = _GH_TARGET.fullmatch(destination.target)
-    if match is None:
-        raise SendError("credentials")
-    try:
-        repository = _repository_name(match.group(1))
-        item = _gh_api("GET", "/repos/" + repository)
-    except Exception:
-        raise SendError("credentials") from None
-    if (not isinstance(item, dict) or not isinstance(item.get("full_name"), str)
-            or item["full_name"].lower() != repository.lower()):
-        raise SendError("credentials")
+    _repository_access(destination, lambda endpoint: _gh_api("GET", endpoint))
     return Credentials(destination, ())
 
 
@@ -576,11 +611,23 @@ def _board_credentials(destination):
     creds = Credentials(destination, (("token", token),))
     try:
         identity = _api("GET", "/user", credentials=creds)
-        if (isinstance(identity, dict) and isinstance(identity.get("login"), str)
-                and identity["login"].lower() == destination.poster):
+    except _ApiStatus as refusal:
+        # A GitHub App installation token cannot read ``/user`` (HTTP 403,
+        # "Resource not accessible by integration"), so — exactly as on the
+        # ``gh`` broker path — prove authenticated access to the target
+        # repository instead. Poster identity stays fail-closed on the
+        # write/readback item's author in ``_BoardTransport._identity``; any
+        # other status (401, malformed, transport failure) is refused.
+        if refusal.status == 403:
+            _repository_access(destination,
+                               lambda endpoint: _api("GET", endpoint, credentials=creds))
             return creds
+        raise SendError("credentials") from None
     except Exception:
-        pass
+        raise SendError("credentials") from None
+    if (isinstance(identity, dict) and isinstance(identity.get("login"), str)
+            and identity["login"].lower() == destination.poster):
+        return creds
     raise SendError("credentials")
 
 
