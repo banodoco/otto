@@ -28,6 +28,8 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Audit from machine evidence, never narrative.** At each [meta check-in](../workstreams/chairman-meta-checkin.md), reconcile every Lead's and lane's claim against commits, branch heads, pull requests, check results, board cursors and dispatch receipts. A status report is a claim until a machine fact supports it, and a claim that nothing moved is checked as carefully as one that progress happened.
 
+- **Audit conformance and the responsibility chain, not only movement.** The [meta check-in](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive) deep dive scores each role against the rules in force and applies the Lead-only stop rule: message the first Lead that had both the information and the authority to act, never a project card, and forward a design gap with its evidence to the 24h Behaviour Improver, the sole owner of rule changes, instead of editing a rule in the pass.
+
 - **Prove the dispatchers.** Verify that each programmatic dispatcher actually launches, wakes, reconciles and lands work, and that its schedule fires. A configured-but-silent scheduler is the default failure; accept only a receipt for an observed pass ([programmatic dispatch](../settings.md#programmatic-dispatch)).
 
 - **Hold the control plane.** Maintain the Hub workspace declaration ([hub template](../../templates/hub/declarations.toml)): which workspaces exist, and their channels, schedules and protocols. Those are Git facts any agent may read and change by review. Host-local authority — owner login, inbox identity, alert destinations, credentials and fleet ceilings — stays outside the agent-writable tree, bound on the host.
