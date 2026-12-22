@@ -6,11 +6,13 @@ of the candidate's own declarations, runs that candidate's repointed front-door
 tests, and restores the copy — never in the consumer's checkout.
 """
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -32,6 +34,10 @@ MANIFESTS = tuple(f"templates/{name}/template.toml" for name in PIECES)
 LOCAL_CHECKS = {"marketing-exact-approval", "marketing-project-folders"}
 WORKSTREAM = "agent/roles/producer/run-production.md#procedure"
 REPOINTED = "test_made_with_astrid_posts"
+# The candidate's own `.gitignore` entries: `otto skills build` writes
+# `.generated/` and Python writes `__pycache__/`. The rehearsal compares the
+# tracked tree, so both are excluded (the candidate rebuilds them in CI).
+GENERATED = {".generated", "__pycache__"}
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -66,8 +72,27 @@ def export_pin(repo, root):
 
 
 def contents(root):
-    return {path.relative_to(root).as_posix(): path.read_bytes()
-            for path in root.rglob("*") if path.is_file()}
+    """A content-addressed view of the tracked tree: path -> sha256.
+
+    The candidate commits large media, so the rehearsal compares digests
+    instead of holding every byte of the 472 MiB tree in memory (and instead
+    of making ``unittest`` pretty-print hundreds of MiB of bytes on any
+    difference). The candidate's own generated dirs are skipped.
+    """
+    tree = {}
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        if GENERATED & set(Path(relative).parts):
+            continue
+        tree[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return tree
+
+
+def manifest_hashes(blocks):
+    return {path: hashlib.sha256(value.encode("utf-8")).hexdigest()
+            for path, value in blocks.items()}
 
 
 def otto_bin(directory):
@@ -237,11 +262,22 @@ class MarketingTests(unittest.TestCase):
                 env={**os.environ, "OTTO_BIN": str(self.shim), "CAND_ROOT": str(root)})
             self.assertEqual(repointed.returncode, 0, repointed.stdout + repointed.stderr)
             self.assertIn("Ran 6 tests", repointed.stderr)
-            self.assertEqual(contents(root),
-                             original | {p: v.encode() for p, v in blocks.items()})
+            print(repointed.stderr, file=sys.stderr, end="")
+            # The repointed tests rebuild the copy's views from their own
+            # transient fixtures; regenerate from the restored sources first.
+            workspace = load_workspace(root)
+            declared, errors = views.load_views(workspace)
+            self.assertEqual(errors, [])
+            views.sync(root, declared, workspace=workspace)
+            self.assertEqual(contents(root), original | manifest_hashes(blocks))
         finally:
             for path in MANIFESTS:
                 (root / path).unlink(missing_ok=True)
+            # `otto skills build` and CPython leave the candidate's own
+            # gitignored dirs; drop them so the restored tree matches the pin.
+            shutil.rmtree(root / ".generated", ignore_errors=True)
+            for cache in root.rglob("__pycache__"):
+                shutil.rmtree(cache, ignore_errors=True)
         self.assertEqual(contents(root), original)
         self.assertEqual(self.observe(root), baseline)
         self.assertEqual(self.missing_approval(root), refusal)
