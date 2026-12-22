@@ -170,6 +170,18 @@ class Finding:
     event_id: str | None = None
     blocking: bool = True
 
+    def to_dict(self):
+        """Project through the one ``Finding`` projection (P1-3).
+
+        ``otto.health.project_finding`` is the single home; this module stays
+        free of ``otto.health`` (and its ``boards`` dependency) at import time,
+        so the import is deliberately local. The carrier keeps its name and
+        fields until ``P3-4`` migrates it onto ``Outcome``/``Refused``.
+        """
+        from .health import project_finding
+        return project_finding(self)
+
+
 
 @dataclass(frozen=True)
 class EventRef:
