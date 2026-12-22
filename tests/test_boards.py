@@ -2280,13 +2280,19 @@ class RecipientLiveness(unittest.TestCase):
                                          recent=INTERRUPT_CAP - 1))
 
     def test_native_interrupt_types_need_no_promotion(self):
-        """DECISION/TOOL-FAULT/REQUEST/BLOCKED/NACK already wake: `--interrupt` is a no-op."""
+        """The one interrupt vocabulary already wakes: `--interrupt` is a no-op.
+
+        §7 Phase 3 makes ``boards`` the sole home of all seven types the relay
+        and ``correspondence`` had each spelled differently (``RULING``/
+        ``ANSWER`` only woke in the relay, ``NACK`` only here).
+        """
         self.assertEqual(INTERRUPT_TYPES,
-                         frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"}))
+                         ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED",
+                          "TOOL-FAULT", "NACK"))
         for message_type in ("DECISION", "TOOL-FAULT"):
             with self.subTest(message_type=message_type):
                 self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
-        for message_type in ("REQUEST", "BLOCKED", "NACK"):
+        for message_type in ("REQUEST", "BLOCKED", "NACK", "RULING", "ANSWER"):
             with self.subTest(message_type=message_type):
                 self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
         # A genuinely non-interrupt type still needs a reason to be promoted.

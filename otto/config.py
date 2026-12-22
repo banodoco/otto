@@ -534,7 +534,8 @@ COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
                                 "trusted", "wake", "governs",
-                                "scope", "resource_policy", "check_in"})
+                                "scope", "resource_policy", "check_in",
+                                "reports_to"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -574,6 +575,11 @@ class CommsBinding:
     scope: str | None = None
     resource_policy: str | None = None
     check_in: str | None = None
+    # §7 Phase 3: the parent this assignment reports to — the relay's escalation
+    # chain. Optional; carried straight onto the generated route row, so a relay
+    # schedule that names ``reports_to`` is generated from the binding, never
+    # typed twice.
+    reports_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2040,7 +2046,8 @@ class _Validator:
         table keeps today's behaviour exactly.
         """
 
-        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .boards import INTERRUPT_TYPES
+        from .correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)
@@ -2157,7 +2164,10 @@ class _Validator:
                                             location + ("resource_policy",))
                 if "resource_policy" in body else None,
                 check_in=self._comms_check_in(body.get("check_in"),
-                                              location + ("check_in",)))
+                                              location + ("check_in",)),
+                reports_to=self.string(body["reports_to"],
+                                       location + ("reports_to",))
+                if "reports_to" in body else None)
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
