@@ -1036,7 +1036,13 @@ def _software_transfer(session, receipt, original, decisions, holder):
     from .dispatch_commands import holder_chain
     from .dispatch_ports import DecisionAuthorityPort, command_port
 
-    if original.attempt == session.state.attempt:
+    # A done task drops `state.attempt`; the closed attempt lives on the
+    # reservation, so resolve the current attempt the same way `holder_chain`
+    # does. A proof event from that attempt is not an adoption.
+    current_attempt = session.state.attempt
+    if current_attempt is None and session.state.reservation is not None:
+        current_attempt = session.state.reservation.attempt
+    if original.attempt == current_attempt:
         return False
     try:
         authority = command_port(session.ports, session.invocation,

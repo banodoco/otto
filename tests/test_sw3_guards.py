@@ -450,3 +450,23 @@ class SoftwareProofTests(unittest.TestCase):
                 self.assertNotIn("progress", result.values["evidence"].record.fields)
         stale = self.read_adoption(self.adoption_events(release_at="2026-12-10T09:35:00Z"))
         self.assertTrue(stale.findings)
+
+    def test_superseded_same_attempt_proof_is_refused(self):
+        # Two READY-PROOF events in one attempt: an earlier proof is superseded
+        # by the current one MERGED cites. A receipt naming the superseded proof
+        # is `event.ref != proof.ref` yet not an adoption and must be refused.
+        # A done task drops `state.attempt`, so the guard must read the closed
+        # attempt from the reservation instead of falling through to
+        # `holder_chain`, which admits any same-attempt proof for the holder.
+        events = deepcopy(CASES["E03"]["input"]["events"])
+        superseded = deepcopy(events[2])
+        superseded["event_id"] = "proof-p1"
+        superseded["observed_source"] = {**superseded["observed_source"],
+                                         "native_id": "proof-p1",
+                                         "created_at": "2026-12-10T09:10:00Z"}
+        events.insert(2, superseded)
+        self.original = ProofReceipt("c7", EventRef(BOARD, "proof-p1"), REPO, BRANCH, HEAD, BASE,
+                                     "c7", 1, "focused", HEAD)
+        result = self.read(World(events))
+        self.assertTrue(result.findings)
+        self.assertNotIn("progress", result.values["evidence"].record.fields)
