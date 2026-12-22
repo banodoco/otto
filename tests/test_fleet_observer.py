@@ -12,11 +12,14 @@ order the contract names it:
 * **unreachable** -- a probe that raises leaves the state ``unknown``, and an
   ``unknown`` answer blocks a ``LaunchOnWake`` delivery rather than launching;
 * **partial ledger** -- an unreadable or malformed ledger, two live rows at one
-  generation, or a ledger and a fleet that disagree are ``unknown``, never a
-  guess or a pick;
-* the observer reads the ledger without importing ``deploy.aws.driver``.
+  generation, an unresolved lost-reply row, or a ledger and a fleet that
+  disagree are ``unknown``, never a guess or a pick; a lost reply blocks a
+  ``LaunchOnWake`` delivery rather than launching a second holder;
+* the observer reads the ledger by its own ``driver`` package, never by
+  importing ``deploy`` -- which would leave ``deploy`` in ``sys.modules`` and
+  poison the offline ``test_calibration_cli_ec2`` checks in the same process.
 
-The rows are the real ``deploy.aws.driver.model.OperationRecord`` values written
+The rows are the real ``driver.model.OperationRecord`` values written
 through the real ``OperationLedger``, so the proof is against the actual record
 shape and not a paraphrase of it.
 """
@@ -29,11 +32,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for _path in (ROOT, ROOT / "deploy" / "aws"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
-from deploy.aws.driver.ledger import OperationLedger  # noqa: E402
-from deploy.aws.driver.model import OperationRecord, State  # noqa: E402
+# Import the driver tree by its own package name (``driver``), exactly as
+# ``tests/aws/`` does: ``deploy/aws/driver/__init__.py`` eagerly imports the
+# fleet transport, and leaving ``deploy`` in ``sys.modules`` would break
+# ``test_calibration_cli_ec2``'s "offline" assertions in the same process.
+from driver.ledger import OperationLedger  # noqa: E402
+from driver.model import OperationRecord, State  # noqa: E402
 from otto import wake  # noqa: E402
 from otto.hosts.fleet_observer import FleetJobObserver  # noqa: E402
 
@@ -149,12 +157,28 @@ class FailClosedTests(unittest.TestCase):
             observer = FleetJobObserver(ledger, probe=_Probe(holder="op-a"))
             self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
 
-    def test_a_lost_reply_row_is_never_a_live_holder(self):
+    def test_a_lost_reply_row_is_unknown_and_never_a_free_slot(self):
+        """A lost reply may have started: it is never read as a free slot."""
         with tempfile.TemporaryDirectory() as tmp:
             ledger = OperationLedger(Path(tmp) / "ops.json")
             ledger.put(_record("op-lost", state=State.UNKNOWN))
             observer = FleetJobObserver(ledger, probe=_Probe(holder=None))
-            self.assertIsNone(observer.running_job(_route()))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_a_lost_reply_row_needs_no_probe_to_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-lost", state=State.UNKNOWN))
+            self.assertEqual(FleetJobObserver(ledger).running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_a_lost_reply_row_outranks_a_probe_naming_a_holder(self):
+        """A lost reply keeps disagreement fail-closed even with a probe bound."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-lost", state=State.UNKNOWN))
+            ledger.put(_record("op-live"))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder="op-live"))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
 
 
 class JobStateTests(unittest.TestCase):
@@ -212,6 +236,28 @@ class AdapterTests(unittest.TestCase):
             observer = FleetJobObserver(
                 OperationLedger(Path(tmp) / "ops.json"),
                 probe=_Probe(error=RuntimeError("fleet unreachable")))
+            adapter = wake.LaunchOnWake(
+                route=_route(), workspace=tmp, renderer=_renderer, jobs=observer,
+                state_dir=Path(tmp) / "state")
+            outcome = adapter.deliver_one(_Comment())
+            self.assertEqual(outcome.status, "unknown")
+            self.assertIn("cannot be observed", outcome.reason or "")
+
+    def test_launch_on_wake_blocks_on_an_unresolved_lost_reply(self):
+        """A lost-reply row must never let a second holder start."""
+
+        class _Comment:
+            logical_id = "comment-lost"
+            digest = "cafef00d"
+            comment_id = 2
+
+        def _renderer(_request):  # must never be reached on the blocked path
+            raise AssertionError("a blocked delivery never renders a brief")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-lost", state=State.UNKNOWN))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder=None))
             adapter = wake.LaunchOnWake(
                 route=_route(), workspace=tmp, renderer=_renderer, jobs=observer,
                 state_dir=Path(tmp) / "state")

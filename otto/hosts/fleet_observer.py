@@ -16,10 +16,12 @@ asks, and each fails closed on its own:
   ``unresolved`` for the route's ``run`` and fence ``generation``.  No matching
   row means the slot is unheld (``None``); exactly one means that operation
   holds it; **two** live rows at one generation are a contradiction, not a
-  choice, so the answer is ``JOB_UNKNOWN`` rather than a pick.  When a fleet
-  probe is bound, the fleet is the shared truth: the observer asks it who holds
-  the route's slot and refuses (``unknown``) if the fleet and the local ledger
-  disagree, or if a probe cannot be reached at all.
+  choice, so the answer is ``JOB_UNKNOWN`` rather than a pick; and **one**
+  unresolved **lost-reply** row for the route is likewise ``JOB_UNKNOWN`` --
+  that launch may or may not have started, so it is never read as a free slot.
+  When a fleet probe is bound, the fleet is the shared truth: the observer asks
+  it who holds the route's slot and refuses (``unknown``) if the fleet and the
+  local ledger disagree, or if a probe cannot be reached at all.
 * :meth:`FleetJobObserver.job_state` -- *is this one job running, gone or
   unknown?*  It asks the injected probe first; only a probe that answers settles
   the state, and a probe that raises (the fleet is unreachable) leaves the state
@@ -96,9 +98,15 @@ class FleetJobObserver:
     # -- JobObservation ----------------------------------------------------
     def running_job(self, route: "WakeRoute") -> str | None:
         """The job id holding ``route``'s slot, ``None`` if free, or ``unknown``."""
-        local = self._live_operations(route)
-        if local is None:
+        read = self._route_read(route)
+        if read is None:
             # The ledger itself could not be read: never read that as idle.
+            return JOB_UNKNOWN
+        local, uncertain = read
+        if uncertain:
+            # An unresolved lost reply may or may not have started: it is never
+            # a live holder, and it is never proof the slot is free, so a second
+            # holder is never started on the strength of it.
             return JOB_UNKNOWN
         if len(local) > 1:
             # Two live rows at one run and generation is a corrupt fence, not a
@@ -137,17 +145,22 @@ class FleetJobObserver:
         """The ledger rows, or an exception the caller turns into ``unknown``."""
         return tuple(getattr(self.ledger, "rows")())
 
-    def _live_operations(self, route: "WakeRoute") -> list[str] | None:
-        """The operation ids still unresolved for this route's run and fence.
+    def _route_read(self, route: "WakeRoute") -> "tuple[list[str], bool] | None":
+        """The live operation ids for this route, and whether a lost reply stands.
 
-        ``None`` means the ledger could not be read (a partial or corrupt file,
-        or no ledger at all): the honest answer is ``unknown``, never "idle".
+        Returns ``(operations, uncertain)``, where ``uncertain`` is true when the
+        durable ledger holds an unresolved lost-reply row for this route's run
+        and fence: that launch may or may not have started, so it is never read
+        as a live holder -- and never as proof the slot is free.  ``None`` means
+        the ledger could not be read (a partial or corrupt file, or no ledger at
+        all): the honest answer is ``unknown``, never "idle".
         """
         try:
             rows = self._rows()
         except Exception:
             return None
         operations: list[str] = []
+        uncertain = False
         for row in rows:
             if str(getattr(row, "run", "") or "") != str(route.run):
                 continue
@@ -155,16 +168,17 @@ class FleetJobObserver:
                 continue
             if self.workspace and str(getattr(row, "workspace", "") or "") != self.workspace:
                 continue
-            state = str(getattr(row, "state", "") or "")
-            if state == _LOST_REPLY:
-                # A lost reply can never be read as a live holder.
-                continue
             if not getattr(row, "unresolved", False):
+                continue
+            if str(getattr(row, "state", "") or "") == _LOST_REPLY:
+                # A lost reply may or may not have started: it is never a live
+                # holder, but it is never proof the slot is free either.
+                uncertain = True
                 continue
             operation_id = str(getattr(row, "operation_id", "") or "")
             if operation_id:
                 operations.append(operation_id)
-        return operations
+        return operations, uncertain
 
     def _ledger_state(self, operation_id: str) -> str:
         """Read one operation's state from the durable ledger (no probe bound)."""
