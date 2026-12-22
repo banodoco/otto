@@ -258,6 +258,31 @@ class OwnedOrphanTests(unittest.TestCase):
         self.assertNotIn("res-1", report.owned_orphans)
 
 
+class TerminalRowLivenessTests(unittest.TestCase):
+    """A terminal ledger row must not hide a still-live provider resource."""
+
+    def test_live_resource_under_a_stopped_row_is_surfaced(self):
+        records = [record("op-done", state=State.STOPPED, resource_id="res-live")]
+        tasks = [task("res-live", operation_id="op-done", last_status="RUNNING")]
+
+        first, state = reconcile(listing(tasks), records, sweep_id="s1")
+        self.assertEqual(first.reconciled, ())
+        self.assertIn("res-live", first.candidate_orphans)
+        self.assertTrue(any("still live" in note for note in first.notes))
+
+        second, _ = reconcile(listing(tasks), records, state=state, sweep_id="s2")
+        self.assertIn("res-live", second.owned_orphans)
+
+    def test_stopped_row_with_a_provider_stopped_resource_is_accounted(self):
+        records = [record("op-done", state=State.STOPPED, resource_id="res-gone")]
+        tasks = [task("res-gone", operation_id="op-done", last_status="STOPPED")]
+
+        report, _ = reconcile(listing(tasks), records, sweep_id="s1")
+
+        self.assertEqual(report.owned_orphans, ())
+        self.assertEqual(report.candidate_orphans, ())
+
+
 class SweepLedgerTests(unittest.TestCase):
     """The sweep state is durable across a coordinator restart."""
 

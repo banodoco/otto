@@ -32,6 +32,7 @@ from the archiver's in-process S3-compatible fixture.
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 import uuid
@@ -100,6 +101,11 @@ class _Fixture(unittest.TestCase):
         self._write_journal()
 
     def _write_journal(self):
+        # The lifecycle journal is durable intent: a launch row that names a
+        # child must be matched by the child's transcript, or the pack is not
+        # complete. The fixture materialises the child it declares.
+        write_session(self.sessions / "child.jsonl", "child", self.workspace,
+                      entries=[message_entry("assistant", "child ok")])
         (self.sessions / LIFECYCLE_NAME).write_text(
             json.dumps({"type": "launch", "parent": "p", "call_id": "c", "slot": 0,
                         "file": "child.jsonl"}) + "\n")
@@ -180,6 +186,32 @@ class CatalogLookupTest(_Fixture):
                       rest.Scope(task="T-1"), rest.Scope(attempt_id="att-1"),
                       rest.Scope(session="root.jsonl")):
             self.assertEqual(catalog.lookup(scope).generation, receipt.generation)
+
+    def test_a_named_generation_still_enforces_run_task_and_attempt(self):
+        self.add_session(name="root")
+        self.add_manifest("att-1", run="r-1", task="T-1")
+        _, receipt = self.published()
+        catalog = self.catalog()
+        self.assertEqual(
+            catalog.lookup(rest.Scope(generation=receipt.generation, run="r-1",
+                                      task="T-1", attempt_id="att-1")).generation,
+            receipt.generation)
+        for scope in (rest.Scope(generation=receipt.generation, run="r-nope"),
+                      rest.Scope(generation=receipt.generation, task="T-nope"),
+                      rest.Scope(generation=receipt.generation, attempt_id="att-nope"),
+                      rest.Scope(generation=receipt.generation, session="absent.jsonl")):
+            with self.subTest(scope=scope.to_dict()):
+                with self.assertRaises(rest.NothingToRestore):
+                    catalog.lookup(scope)
+
+    def test_a_mixed_workspace_archive_is_refused(self):
+        self.add_session(name="root")
+        self.add_manifest("att-1", workspace="ws-a")
+        self.add_manifest("att-2", workspace="ws-b")
+        self.published()
+        with self.assertRaises(rest.ForeignWorkspace):
+            rest.plan_restore(self.catalog(),
+                              rest.Scope(workspace="ws-a", attempt_id="att-1"))
 
     def test_lookup_refuses_an_unknown_run(self):
         self.add_session(name="root")
@@ -284,6 +316,20 @@ class IntegrityTest(_Fixture):
         self.assertIn("ghost.jsonl", entry.unsettled)
         self.assertIn("ghost.jsonl", entry.member_names)
 
+    def test_an_appended_tail_is_disclosed(self):
+        root = self.add_session(name="root")
+        self.add_manifest("att-1")
+        self.published()
+        # The live writer appends records to an existing transcript: the file
+        # name is unchanged, so only a byte comparison can notice the new
+        # evidence the checkpoint never committed.
+        with (self.sessions / f"{root}.jsonl").open("a") as handle:
+            handle.write(json.dumps(message_entry("assistant", "later")) + "\n")
+        plan = rest.plan_restore(self.catalog(), rest.Scope(workspace="ws-a"),
+                                 live_root=self.home)
+        self.assertTrue(plan.ok)                 # the archive itself is whole
+        self.assertIn(f"{root}.jsonl", plan.report.missing_tail)
+
 
 # ---------------------------------------------------------------------------
 # Restore: a destroyed home rebuilt on a clean machine.
@@ -295,25 +341,39 @@ class RestoreTest(_Fixture):
         child = self.add_child(name="child.jsonl", parent_session=root)
         self.add_manifest("att-1")
         _, receipt = self.published()
+        expected = {name: (self.sessions / name).read_bytes()
+                    for name in (f"{root}.jsonl", child, LIFECYCLE_NAME)}
+        shutil.rmtree(self.home)                 # destroy the original home
+        self.assertFalse(self.home.exists())
         target = self.root / "restored"
         home = rest.restore_home(self.catalog(), rest.Scope(workspace="ws-a"), target)
-        self.assertEqual((target / "sessions" / f"{root}.jsonl").read_bytes(),
-                         (self.sessions / f"{root}.jsonl").read_bytes())
-        self.assertEqual((target / "sessions" / child).read_bytes(),
-                         (self.sessions / child).read_bytes())
+        for name, data in expected.items():
+            self.assertEqual((target / "sessions" / name).read_bytes(), data)
         self.assertEqual(home.report.archive_id, receipt.generation)
         self.assertEqual(home.report.verified, home.report.members)
 
     def test_launch_edges_and_child_results_recover(self):
         root = self.add_session(name="root")
-        self.add_child(name="child.jsonl", parent_session=root, text="child result")
+        child_id = new_session_id()
+        write_session(self.sessions / f"{child_id}.jsonl", child_id, self.workspace,
+                      parent_session=root,
+                      entries=[message_entry("assistant", "child result")])
+        child = f"{child_id}.jsonl"
         self.add_manifest("att-1")
         self.published()
+        expected_child = (self.sessions / child).read_bytes()
+        expected_journal = (self.sessions / LIFECYCLE_NAME).read_bytes()
+        shutil.rmtree(self.home)                 # the source is gone: rebuild blind
         target = self.root / "restored"
         rest.restore_home(self.catalog(), rest.Scope(workspace="ws-a"), target)
-        self.assertTrue((target / "sessions" / LIFECYCLE_NAME).exists())
-        self.assertIn("child result",
-                      (target / "sessions" / "child.jsonl").read_text())
+        restored = target / "sessions"
+        self.assertEqual((restored / LIFECYCLE_NAME).read_bytes(), expected_journal)
+        self.assertEqual((restored / child).read_bytes(), expected_child)
+        self.assertIn("child result", (restored / child).read_text())
+        # Reconstructed parentage: the reused native reader still resolves the
+        # child's header and names its parent.
+        header, _ = inv.read_session(restored / child, child_id)
+        self.assertEqual(header.get("parentSession"), root)
 
     def test_recovered_manifests_resolve_through_sr1(self):
         self.add_session(name="root")
@@ -432,6 +492,32 @@ class RedactionTest(_Fixture):
         self.assertIn("objects:", report)
         self.assertEqual(home.report.verified, home.report.members)
         self.assertIn("missing tail", report)
+
+    def test_identity_fields_are_redacted_on_shared_surfaces(self):
+        # The attempt, run, task and workspace names may themselves be
+        # sensitive; they must travel through the redactor on every surface.
+        self.add_session(name="root")
+        self.add_manifest(SECRET, run=SECRET, task=SECRET, workspace=SECRET,
+                          invocations=[SECRET])
+        archiver = self.archiver(scope=SECRET)
+        receipt = archiver.checkpoint(now=0.0)
+        self.assertTrue(receipt.published)
+        catalog = rest.ArchiveCatalog(archiver)
+        entry = catalog.entry(receipt.generation)
+        self.assertIn(SECRET, entry.attempt_ids)         # it is really there
+        self.assertIn(SECRET, entry.runs)
+        self.assertIn(SECRET, entry.tasks)
+        self.assertIn(SECRET, entry.workspaces)
+        report = rest.render_report(catalog.inspect(entry))
+        board = rest.render_board_summary(catalog.inspect(entry))
+        target = self.root / "restored"
+        home = rest.restore_home(catalog, rest.Scope(workspace=SECRET), target,
+                                 index_path=self.root / rest.INDEX_NAME)
+        index = json.dumps(home.index, sort_keys=True)
+        written = (self.root / rest.INDEX_NAME).read_text()
+        for surface in (report, board, index, written):
+            self.assertNotIn(SECRET, surface)
+        self.assertIn("[redacted]", index)
 
 
 # ---------------------------------------------------------------------------

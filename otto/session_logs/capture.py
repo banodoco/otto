@@ -62,23 +62,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..hosts import omp_controller as controller
-from .inventory import LIFECYCLE_NAME, SUPPORTED_VERSIONS, read_session
+from .inventory import (
+    CAPTURE_NAME,
+    GAP_COMPACTED,
+    GAP_FOREIGN_FILE,
+    GAP_MISSING_CHILD,
+    GAP_MIXED_PARENT,
+    GAP_MODEL_UNKNOWN,
+    GAP_PARTIAL_TAIL,
+    GAP_REASONS,
+    GAP_ROTATED,
+    GAP_UNREADABLE,
+    LIFECYCLE_NAME,
+    SUPPORTED_VERSIONS,
+    read_session,
+)
 
 CAPTURE_SCHEMA = 1
-CAPTURE_NAME = "capture.jsonl"
-
-# Gap reasons. An edge with a gap is never a clean capture.
-GAP_MISSING_CHILD = "missing-child"
-GAP_PARTIAL_TAIL = "partial-tail"
-GAP_COMPACTED = "compacted"
-GAP_UNREADABLE = "unreadable"
-GAP_FOREIGN_FILE = "foreign-file"
-GAP_MIXED_PARENT = "mixed-parent"
-GAP_ROTATED = "rotated"
-GAP_MODEL_UNKNOWN = "model-unknown"
-
-GAP_REASONS = (GAP_MISSING_CHILD, GAP_PARTIAL_TAIL, GAP_COMPACTED, GAP_UNREADABLE,
-               GAP_FOREIGN_FILE, GAP_MIXED_PARENT, GAP_ROTATED, GAP_MODEL_UNKNOWN)
 
 
 class CaptureError(ValueError):

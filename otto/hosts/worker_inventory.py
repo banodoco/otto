@@ -61,6 +61,7 @@ from driver.model import (  # noqa: E402
     TAG_ATTEMPT,
     TAG_GENERATION,
     TAG_OPERATION,
+    Status,
     identity_matches,
     provider_tag,
 )
@@ -108,6 +109,18 @@ def owned_by(view: TaskView, owner_prefix: str) -> bool:
     started_by = view.started_by or ""
     operation = provider_tag(view, TAG_OPERATION)
     return started_by.startswith(owner_prefix) or operation.startswith(owner_prefix)
+_PROVIDER_TERMINAL = frozenset({Status.STOPPED})
+
+
+def _provider_terminal(view: TaskView) -> bool:
+    """True when the provider readback itself reports the resource gone.
+
+    Only a terminal provider status accounts for a terminal ledger row: a row
+    that says "stopped" while the provider still reports the resource running is
+    an unaccounted-for resource, never a silent cleanup.
+    """
+
+    return view.last_status in _PROVIDER_TERMINAL
 
 
 @dataclass(frozen=True)
@@ -243,13 +256,21 @@ def reconcile(listing: Mapping[str, Any], records: Sequence[OperationRecord], *,
                     ambiguous.append(op)
                 state.unresolved[op] = sweep_id
 
-    # Every resource matching *any* launch record (even a terminal one) is
-    # accounted for: a lingering resource for a stopped record is not an orphan.
+    # A resource matching *any* launch record is accounted for -- but a terminal
+    # ledger row only accounts for a resource the provider itself reports gone.
+    # A still-live resource under a stopped or refused row is unaccounted for, so
+    # it is left to the orphan reconciliation below instead of being hidden.
+    stale_live: list[str] = []
     for record in records:
+        terminal_row = record.state not in State.UNRESOLVED and not record.unresolved
         for view in by_identity.get(_identity(record), ()):
-            if identity_matches(view, record):
-                matched_resources.add(view.resource_id)
-        if record.resource_id:
+            if not identity_matches(view, record):
+                continue
+            if terminal_row and not _provider_terminal(view):
+                stale_live.append(view.resource_id)
+                continue
+            matched_resources.add(view.resource_id)
+        if record.resource_id and not terminal_row:
             matched_resources.add(record.resource_id)
 
 
@@ -305,6 +326,9 @@ def reconcile(listing: Mapping[str, Any], records: Sequence[OperationRecord], *,
             notes.append(f"{len(missing)} handle(s) could not be described")
         candidate_orphans = sorted(set(candidate_orphans) | set(state.candidates))
         owned_orphans = sorted(set(owned_orphans) | set(state.confirmed_orphans))
+    if stale_live:
+        notes.append(f"{len(set(stale_live))} resource(s) still live under a terminal "
+                     f"ledger row; reported as orphans until reconciled")
 
     report = Report(
         sweep_id=sweep_id,

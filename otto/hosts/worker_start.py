@@ -43,10 +43,13 @@ the join this contract consumes, not something it invents.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Mapping
@@ -81,6 +84,12 @@ _SAFE_ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 #: exactly by that name, so the spelling is reserved rather than silently
 #: aliasing two attempts onto one file.
 _NATIVE_SUFFIX = ".native"
+
+#: The enduring lock file that serializes every custody read and write in one
+#: coordinator directory. It is a fixed sibling of the intents -- never an intent
+#: file itself, which ``_write_once`` creates atomically -- so two hosts cannot
+#: both observe a free reservation and both record an attempt for it.
+_CUSTODY_LOCK = ".custody.lock"
 
 
 class LaunchError(ValueError):
@@ -194,6 +203,31 @@ def plan_launch(identity: Mapping, *, brief: Mapping) -> tuple[LaunchIntent, Wor
 # Durable store: one immutable intent per attempt, one native id per attempt.
 # --------------------------------------------------------------------------- #
 
+@contextmanager
+def _lock(path: Path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    Custody lookup and the exclusive creation it authorizes are one critical
+    section: without the lock two hosts can both read a free reservation and
+    both record an attempt for it. The lock file is opened ``O_NOFOLLOW`` and
+    verified a single-link regular file, so an aliased or non-regular file is
+    refused rather than locked; the data files are never locked, only the one
+    enduring lock beside them.
+    """
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise LaunchError("coordinator-lock-unusable: aliased or non-regular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _fsync_dir(path: Path) -> None:
     """Make a newly created directory entry durable, not just the file's bytes."""
 
@@ -275,6 +309,10 @@ class LaunchStore:
     def _native_path(self, attempt_id: str) -> Path:
         return self._path(attempt_id, f"{_NATIVE_SUFFIX}.json")
 
+    def _custody_lock(self) -> Path:
+        """The enduring lock file every custody read and write serializes on."""
+        return self.root / _CUSTODY_LOCK
+
     def _recorded(self) -> tuple[LaunchIntent, ...]:
         """Every intent recorded in this coordinator directory."""
         intents = []
@@ -314,22 +352,23 @@ class LaunchStore:
         its successor — the directory is the durable record, so this holds
         outside any test fixture.
         """
-        holder = self.current_custody(intent.workspace, intent.issue, intent.task)
-        if holder is not None:
-            if intent.generation < holder.generation:
-                raise LaunchError(
-                    f"reservation custody is at attempt {holder.attempt_id!r} "
-                    f"generation {holder.generation}; attempt {intent.attempt_id!r} "
-                    f"generation {intent.generation} is superseded")
-            if (intent.generation == holder.generation
-                    and intent.attempt_id != holder.attempt_id):
-                raise LaunchError(
-                    f"attempt {holder.attempt_id!r} already holds generation "
-                    f"{holder.generation} of this reservation")
-        path = self._intent_path(intent.attempt_id)
-        if not _write_once(path, intent.to_dict()):
-            if _read_json(path) != intent.to_dict():
-                raise LaunchError("conflicting launch request")
+        with _lock(self._custody_lock()):
+            holder = self.current_custody(intent.workspace, intent.issue, intent.task)
+            if holder is not None:
+                if intent.generation < holder.generation:
+                    raise LaunchError(
+                        f"reservation custody is at attempt {holder.attempt_id!r} "
+                        f"generation {holder.generation}; attempt {intent.attempt_id!r} "
+                        f"generation {intent.generation} is superseded")
+                if (intent.generation == holder.generation
+                        and intent.attempt_id != holder.attempt_id):
+                    raise LaunchError(
+                        f"attempt {holder.attempt_id!r} already holds generation "
+                        f"{holder.generation} of this reservation")
+            path = self._intent_path(intent.attempt_id)
+            if not _write_once(path, intent.to_dict()):
+                if _read_json(path) != intent.to_dict():
+                    raise LaunchError("conflicting launch request")
         return intent
 
     def read(self, attempt_id: str) -> LaunchIntent | None:
@@ -351,16 +390,17 @@ class LaunchStore:
         recorded = self.read(intent.attempt_id)
         if recorded is None or recorded != intent:
             raise LaunchError("launch intent mismatch")
-        self._require_current_custody(intent)
-        path = self._native_path(intent.attempt_id)
-        row = {"native_id": native_id, "operation_id": intent.operation_id,
-               "started_at": started_at, "resource_id": resource_id}
-        if not _write_once(path, row):
-            held = _read_json(path) or {}
-            if held.get("native_id") != native_id:
-                raise LaunchError("a mismatched native id cannot accept this attempt")
-            if held != row:
-                raise LaunchError("a conflicting start reply cannot accept this attempt")
+        with _lock(self._custody_lock()):
+            self._require_current_custody(intent)
+            path = self._native_path(intent.attempt_id)
+            row = {"native_id": native_id, "operation_id": intent.operation_id,
+                   "started_at": started_at, "resource_id": resource_id}
+            if not _write_once(path, row):
+                held = _read_json(path) or {}
+                if held.get("native_id") != native_id:
+                    raise LaunchError("a mismatched native id cannot accept this attempt")
+                if held != row:
+                    raise LaunchError("a conflicting start reply cannot accept this attempt")
         return native_id
 
     def native_id(self, attempt_id: str) -> str | None:

@@ -313,6 +313,27 @@ def assess(observations: Iterable[Observation], *, now: float,
             notes=("conflicting independent observations",),
         )
 
+    # An explicit provider UNAVAILABLE/UNKNOWN is not a clean status: liveness
+    # is unproven, so nothing may be terminated on this evidence.  It is checked
+    # before any terminal-task eligibility.
+    if provider is not None and provider.state in (Provider.UNAVAILABLE, Provider.UNKNOWN):
+        return _unknown(
+            f"provider reports {provider.state}; liveness is unproven",
+            evidence=evidence,
+            notes=("a provider that cannot be read authorises no stop",),
+        )
+
+    # Missing log evidence is incomplete evidence: it is checked before any
+    # terminal-task eligibility so a terminal task cannot authorise a stop while
+    # the evidence behind it is missing.
+    log = latest.get(Source.LOG)
+    if log is not None and log.state == Log.MISSING:
+        return _unknown(
+            "log evidence is missing",
+            evidence=evidence,
+            missing=(Source.LOG,),
+        )
+
     # Absolute deadline: only explicit launch terms permit a stop.
     deadline = latest.get(Source.DEADLINE)
     if deadline is not None and deadline.event_at is not None and now >= deadline.event_at:
@@ -374,14 +395,6 @@ def assess(observations: Iterable[Observation], *, now: float,
             "no controller heartbeat observation; silence cannot be told from a stall",
             evidence=evidence,
             missing=(Source.HEARTBEAT,),
-        )
-
-    log = latest.get(Source.LOG)
-    if log is not None and log.state == Log.MISSING:
-        return _unknown(
-            "log evidence is missing",
-            evidence=evidence,
-            missing=(Source.LOG,),
         )
 
     missed = _missed_heartbeats(heartbeat, now, thresholds)

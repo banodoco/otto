@@ -4,30 +4,31 @@
 
 **Goal:** [One person runs many workspaces as one organisation](../vision.md#one-person-runs-many-workspaces-as-one-organisation), under Pillar 1.
 
-**Assessed:** 5 December 2026, from the owner's account and the workspace management plan.
+**Assessed:** 22 December 2026, against the declared milestone support and the revised workspace management plan.
 
 ## Desired state
 
-A management workspace lists every workspace the owner runs. For any day it shows, across all of them, what was done, what is due or scheduled, what is active or blocked, and what waits on the owner. Each workspace keeps its own way of working; the shared skeleton is enough for the view.
+A management workspace lists every workspace the owner runs. For any day it shows what happened, what is due or scheduled, what is active or blocked and what needs the owner’s attention. Every entry links to the source that owns it.
 
 ## Present reality
 
-- The owner runs three Otto workspaces (this one, astrid-dev and Astrid Marketing) and plans about ten, shared publicly.
-- No file lists them. Each workspace's state is visible only by opening that workspace.
-- There is no shared skeleton: state words differ per kind and workspace, and this workspace's Now view hard-codes "active" ([declared workspace shapes](../projects/declared-workspace-shapes/plan.md)). Dates are free text in differing forms, such as astrid-dev's release freeze and cut.
-- No workspace publishes a snapshot another can read, and records cannot reference another workspace's records.
+- [Declared workspace shapes](../projects/declared-workspace-shapes/tasks.md) delivered date roles, lifecycle categories, calendar projections and milestone readiness within one workspace. The first Marketing adoption is recorded in DS-9.
+- A record can still have an estimate and a dependency with no agreed date. The calendar needs to preserve this uncertainty.
+- A [time snapshot](../projects/workspace-management/plan.md#interfaces-and-handoff) is the first handoff. Evidence of a complete day across real workspaces, including late entries and source coverage, is outstanding.
 
 ## The gap
 
-The owner has to think about each workspace's mechanism to know what is happening, which stops scaling well before ten workspaces.
+The owner cannot yet rely on a single view to distinguish a quiet day from a missing workspace, a missed target from a hard deadline or a late report from a late delivery.
 
 ## Closure evidence
 
 - The management workspace shows one day's work across at least three real workspaces, read from their published snapshots, with each date's source recorded.
 - A workspace with no items publishes an empty snapshot and appears without error.
+- A missing or stale input is visible. A milestone with no date remains discoverable without a false overdue warning.
 - A late-entered completed item shows on the day it happened, marked as entered later.
 
 ## Projects
 
-- [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md): state categories, date roles and holders, the skeleton itself.
-- [Workspace management](../projects/workspace-management/plan.md): snapshots, the management workspace, cross-workspace references and upgrading together.
+- [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md) supplies the common records and milestones.
+- [Workspace management](../projects/workspace-management/plan.md) owns the time snapshot, its handoff to Hub and the wider day view.
+- [Hub Chat](../projects/otto-hub-chat/plan.md) supports conversations across workspaces. Its routing evidence covers a different part of the gap.

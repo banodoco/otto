@@ -9,7 +9,7 @@
 
 **Status:** active
 
-**State:** Open — the owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on the merge of [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`). WIP-first: the `transitions` lane ([#175](https://github.com/banodoco/otto/issues/175)) finishes `P1`'s last cards (`P1-7a` Part 2b, `RS1`, `R`) and runs `P3-1` (delta inventory + Strata-DAG test) alongside against the frozen `T1-SW` SHA, then `P2` → `P3-2..R`. `P4`, `P5` and PK Stage B stay queued, and the six `RS0` forks below stay open.
+**State:** Open — the owner opened this release on 22 December 2026 ([#174, `7961773642`](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), effective on the merge of [#793](https://github.com/banodoco/otto/pull/793) (`536968f1`). WIP-first: the `transitions` lane ([#175](https://github.com/banodoco/otto/issues/175)) finishes `P1`'s last cards (`P1-7a` Part 2b, `RS1`, `R`) and runs `P3-1` (delta inventory + Strata-DAG test) alongside against the frozen `T1-SW` SHA, then `P2` → `P3-2..R`. `P4`, `P5` and PK Stage B stay queued, and the six `RS0` forks below are ruled (22 December 2026); a later change to them stays owner-only.
 
 **Owner:** `@peteromallet`
 

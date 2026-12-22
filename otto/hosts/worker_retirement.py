@@ -40,6 +40,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import sys
 import time
 from contextlib import contextmanager
@@ -49,7 +50,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from .worker_checkpoint import DEFAULT_REDACTOR, Redactor, _atomic_write
-from .worker_drain import Identity, Intent, StopDriver
+from .worker_drain import DrainCoordinator, DrainStore, Identity, Intent, StopDriver
+from .worker_drain import Outcome as DrainOutcome
 
 # The identity convention and the durable operation record live in the AW-3
 # driver, reached the same way ``worker_drain`` reaches them.
@@ -59,7 +61,7 @@ if _DEPLOY.is_dir() and str(_DEPLOY) not in sys.path:
     sys.path.insert(0, str(_DEPLOY))
 
 from driver import OperationRecord, State  # noqa: E402
-from driver.errors import DriverError, NotOwner  # noqa: E402
+from driver.errors import DriverError  # noqa: E402
 
 SCHEMA = 1
 
@@ -116,17 +118,31 @@ def _slot(identity: Identity) -> str:
 
 
 @contextmanager
-def _exclusive(path: str | os.PathLike[str]) -> Iterator[None]:
-    """Hold a process-wide exclusive lock on ``<path>.lock`` for the block."""
+def _lock(path: str | os.PathLike[str]) -> Iterator[None]:
+    """Hold the unified lock on an enduring ``<path>.lock`` sibling file.
+
+    Opened ``O_CREAT | O_RDWR | O_NOFOLLOW`` and verified a single-link regular
+    file, exactly as ``otto/hosts/worker_limits.py`` does: an aliased or
+    non-regular file is refused rather than locked, and an atomically replaced
+    data file is never itself locked.
+    """
 
     lock = Path(str(path) + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with open(lock, "w", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    fd = os.open(str(lock), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise RetirementError(
+                f"retirement-store-lock-unusable: aliased or non-regular lock "
+                f"file: {lock}")
+        fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 class RetirementState(str, Enum):
@@ -237,6 +253,8 @@ class Receipt:
     idle_seconds: float | None = None
     stop_delay_seconds: float | None = None
     retained: tuple[str, ...] = ()
+    children: tuple[str, ...] = ()
+    remote_ops: tuple[str, ...] = ()
     released: bool = False
     escalates: str = ""
     detail: str = ""
@@ -268,6 +286,10 @@ class Receipt:
                 _epoch(value, name)
         for value in self.retained:
             _token(value, "retained resource id")
+        for value in self.children:
+            _token(value, "child identity")
+        for value in self.remote_ops:
+            _token(value, "remote operation id")
         if any(kind not in SWEEP_KINDS for kind in self.sweeps):
             raise RetirementError(f"sweeps must be drawn from {SWEEP_KINDS}")
 
@@ -277,7 +299,7 @@ class Receipt:
 
     @property
     def resolved(self) -> bool:
-        return self.state is RetirementState.STOPPED
+        return self.state is RetirementState.STOPPED and self.released
 
     def with_sweep(self, kind: str) -> "Receipt":
         if kind not in SWEEP_KINDS:
@@ -295,6 +317,7 @@ class Receipt:
                 "stopped_at": self.stopped_at, "idle_seconds": self.idle_seconds,
                 "stop_delay_seconds": self.stop_delay_seconds,
                 "retained": list(self.retained), "released": self.released,
+                "children": list(self.children), "remote_ops": list(self.remote_ops),
                 "escalates": self.escalates, "detail": self.detail,
                 "sweeps": list(self.sweeps)}
 
@@ -314,6 +337,8 @@ class Receipt:
                        idle_seconds=payload.get("idle_seconds"),
                        stop_delay_seconds=payload.get("stop_delay_seconds"),
                        retained=tuple(payload.get("retained", ())),
+                       children=tuple(payload.get("children", ())),
+                       remote_ops=tuple(payload.get("remote_ops", ())),
                        released=payload.get("released", False),
                        escalates=payload.get("escalates", ""),
                        detail=payload.get("detail", ""),
@@ -353,7 +378,6 @@ class RetirementStore:
     def __init__(self, root: str | os.PathLike[str]) -> None:
         self.root = Path(os.path.realpath(root))
         self.attempts_dir = self.root / "attempts"
-        self.sent_dir = self.root / "sent"
         self.receipts_dir = self.root / "receipts"
         self.released_path = self.root / "released.json"
 
@@ -365,7 +389,7 @@ class RetirementStore:
         """Persist the intent before the effect; idempotent, never rewritten."""
         if not isinstance(attempt, StopAttempt):
             raise RetirementError("write_attempt needs a StopAttempt")
-        with _exclusive(self.attempts_dir):
+        with _lock(self.attempts_dir):
             existing = self.get_attempt(attempt.slot)
             if existing is not None:
                 if existing.identity != attempt.identity:
@@ -391,24 +415,6 @@ class RetirementStore:
     def attempts(self) -> tuple[StopAttempt, ...]:
         return self._read_all(self.attempts_dir, StopAttempt.from_dict)
 
-    # -- stop-sent marker --------------------------------------------------
-    def _sent_path(self, slot: str) -> Path:
-        return self.sent_dir / _token(slot, "slot")
-
-    def mark_stop_sent(self, attempt: StopAttempt, *, at: float) -> bool:
-        """Record that the stop was transmitted; ``True`` if this is the first."""
-        _epoch(at, "at")
-        with _exclusive(self.sent_dir):
-            path = self._sent_path(attempt.slot)
-            if path.exists():
-                return False
-            _atomic_write(path, json.dumps({"at": at}, sort_keys=True,
-                                           allow_nan=False).encode("utf-8"))
-            return True
-
-    def stop_sent(self, slot: str) -> bool:
-        return self._sent_path(slot).exists()
-
     # -- receipts ----------------------------------------------------------
     def _receipt_path(self, slot: str) -> Path:
         return self.receipts_dir / f"{_token(slot, 'slot')}.json"
@@ -423,7 +429,7 @@ class RetirementStore:
         """
         if not isinstance(receipt, Receipt):
             raise RetirementError("write_receipt needs a Receipt")
-        with _exclusive(self.receipts_dir):
+        with _lock(self.receipts_dir):
             existing = self.get_receipt(receipt.slot)
             if existing is not None:
                 if existing.resolved and not receipt.resolved:
@@ -436,6 +442,8 @@ class RetirementStore:
                 merged = replace(
                     receipt,
                     retained=tuple(sorted(set(existing.retained) | set(receipt.retained))),
+                    children=tuple(sorted(set(existing.children) | set(receipt.children))),
+                    remote_ops=tuple(sorted(set(existing.remote_ops) | set(receipt.remote_ops))),
                     sweeps=tuple(dict.fromkeys(existing.sweeps + receipt.sweeps)))
             else:
                 merged = receipt
@@ -473,13 +481,21 @@ class RetirementStore:
         """Whether this attempt's slot has already been released."""
         return _token(slot, "slot") in self.read_released()
 
-    def mark_released(self, slot: str) -> bool:
-        """Release one slot; ``True`` only for the call that released it."""
+    def release_once(self, slot: str, release: Callable[[], None]) -> bool:
+        """Perform ``release`` and durably mark the slot under one lock.
+
+        The whole check-release-mark sequence is serialized on the enduring
+        sibling lock, so two concurrent sweeps can never both invoke the
+        capacity release for one confirmed exit.  The marker is written only
+        after ``release`` returns, so a transient failure is retried next pass
+        rather than recorded as done and the slot leaked.
+        """
         slot = _token(slot, "slot")
-        with _exclusive(self.released_path):
+        with _lock(self.released_path):
             released = set(self.read_released())
             if slot in released:
                 return False
+            release()
             released.add(slot)
             _atomic_write(self.released_path,
                           json.dumps(sorted(released), sort_keys=True,
@@ -537,29 +553,42 @@ class Retirer:
     """Turn one stop attempt into a confirmed exit and one slot release."""
 
     def __init__(self, store: RetirementStore, driver: StopDriver,
-                 capacity: CapacityPort, *, clock: Callable[[], float] = time.time,
+                 capacity: CapacityPort, *, drain: DrainCoordinator | None = None,
+                 clock: Callable[[], float] = time.time,
                  redactor: Redactor = DEFAULT_REDACTOR) -> None:
         self.store = store
         self.driver = driver
         self.capacity = capacity
+        # RT-3 owns the stop decision: RT-4 drives the same coordinator (and so
+        # the same durable pre-send stop marker) rather than transmitting a stop
+        # itself, so the activity, checkpoint and delivery gates always apply.
+        self.drain = drain or DrainCoordinator(DrainStore(store.root / "drain.json"))
         self.clock = clock
         self.redactor = redactor
 
     # -- one attempt -------------------------------------------------------
     def retire(self, intent: Intent, *, now: float | None = None,
-               retained: Iterable[str] = (), sweep: str | None = None) -> Receipt:
+               retained: Iterable[str] = (), children: Iterable[str] = (),
+               remote_ops: Iterable[str] = (), controller_epoch: int = 0,
+               observation: Any = None, new_activity: bool = False,
+               pending_effects: Iterable[str] = (),
+               sweep: str | None = None) -> Receipt:
         """Stop one exact attempt (at most once) and account for what remains.
 
         Ordering is the policy's: intent first, then a readback that proves the
         exact binding, then at most one stop, then a readback that confirms the
-        exit.  A stop is transmitted only when no attempt record exists; a later
-        call -- a retry, a restart, either sweep -- reconciles by readback and
-        never sends a second stop.
+        exit.  The stop decision itself is RT-3's: this method drives the shared
+        :class:`~otto.hosts.worker_drain.DrainCoordinator`, so the activity,
+        checkpoint and delivery gates apply and a second stop is impossible.
+        Capacity is released only once the exit is confirmed *and* no child or
+        remote operation remains outstanding.
         """
         if not isinstance(intent, Intent):
             raise RetirementError("retire needs a worker_drain.Intent")
         when = _epoch(self.clock() if now is None else now, "now")
         retained = tuple(sorted(set(retained)))
+        kids = tuple(sorted(set(str(child) for child in children)))
+        remotes = tuple(sorted(set(str(op) for op in remote_ops)))
         if sweep is not None and sweep not in SWEEP_KINDS:
             raise RetirementError(f"unknown sweep kind {sweep!r}")
 
@@ -591,47 +620,34 @@ class Retirer:
                 existing = self.store.write_receipt(existing.with_sweep(sweep))
             return existing
 
-        # Prove *this* binding before any effect.  A stop is transmitted only
-        # once the provider read shows our exact attempt is still present; a
-        # failed read, a moved-on identity or an already-gone resource resolves
-        # with no stop, so a stale cancellation can never reach a replacement.
-        observation = self._observe(attempt, when, retained)
-        if isinstance(observation, Receipt):
-            receipt = observation
-        else:
-            sent_detail = ""
-            if not self.store.stop_sent(attempt.slot):
-                sent_detail = self._send_stop(intent, attempt, when)
-            receipt = self._readback(attempt, when, retained=retained,
-                                     sent_detail=sent_detail)
+        # RT-3 owns the stop: it enforces the activity, checkpoint and delivery
+        # gates and records the durable pre-send marker shared with this module,
+        # so a concurrent caller or a crash after transmission cannot stop twice.
+        sent_detail = self._transmit(
+            intent, when, controller_epoch=controller_epoch,
+            observation=observation, new_activity=new_activity,
+            pending_effects=pending_effects, children=kids)
+        receipt = self._readback(attempt, when, retained=retained, children=kids,
+                                 remote_ops=remotes, sent_detail=sent_detail)
         if sweep is not None:
             receipt = receipt.with_sweep(sweep)
         return self.store.write_receipt(receipt)
 
-    def _send_stop(self, intent: Intent, attempt: StopAttempt, when: float) -> str:
-        """Transmit exactly one stop; return a detail string, never raise.
+    def _transmit(self, intent: Intent, when: float, *,
+                  controller_epoch: int, observation: Any,
+                  new_activity: bool, pending_effects: Iterable[str],
+                  children: Iterable[str]) -> str:
+        """Ask RT-3 for the one gated stop; never transmit an ungated stop."""
 
-        A transported-but-unanswered request still counts as sent: marking it is
-        what stops a later pass from issuing a second stop.  A failure *before*
-        transmission (a refusal that is not this operation's resource) leaves no
-        marker, so the attempt stays purely un-sent for the next pass.
-        """
-        try:
-            result = self.driver.stop(attempt.identity.operation_id,
-                                      reason=intent.reason,
-                                      expected_resource_id=attempt.resource_id)
-        except NotOwner as exc:
-            return f"stop not sent (not this operation's resource: {exc})"
-        except DriverError as exc:
-            self.store.mark_stop_sent(attempt, at=when)
-            return f"lost stop reply; reconciling by readback ({exc})"
-        except Exception as exc:                       # nothing was transmitted
-            return f"stop not sent ({exc.__class__.__name__}: {exc})"
-        self.store.mark_stop_sent(attempt, at=when)
-        state = str(result.get("state")) if isinstance(result, Mapping) else ""
-        if state == State.STOPPED:
-            return "stop accepted; provider already read the resource back as stopped"
-        return "stop accepted; awaiting provider readback"
+        result = self.drain.run(
+            intent, self.driver, controller_epoch=controller_epoch,
+            observation=observation, new_activity=new_activity,
+            pending_effects=tuple(pending_effects), children=tuple(children), now=when)
+        if result.outcome == DrainOutcome.REFUSED:
+            return f"stop withheld by RT-3 ({result.code})"
+        if result.outcome == DrainOutcome.UNRESOLVED:
+            return "stop transmitted; awaiting provider readback"
+        return "provider confirmed the resource is gone"
 
     def _base(self, attempt: StopAttempt, when: float,
               retained: Iterable[str]) -> dict[str, Any]:
@@ -652,42 +668,10 @@ class Retirer:
                        retained=tuple(sorted(set(retained))), escalates=escalates,
                        detail=detail)
 
-    def _observe(self, attempt: StopAttempt, when: float, retained: Iterable[str]):
-        """Read the provider once and validate the binding.
-
-        Returns a terminal :class:`Receipt` when the attempt is resolved or
-        cannot be proven without an effect -- a failed read, a moved-on identity
-        or an already-gone resource -- or ``True`` when the matching resource is
-        still live, the only outcome a stop may follow.
-        """
-        record = self._record(attempt.identity, reconcile=True)
-        if record is None:
-            return Receipt(state=RetirementState.UNKNOWN,
-                           escalates="provider readback failed",
-                           detail="awaiting readback",
-                           **self._base(attempt, when, retained))
-        if Identity.from_record(record) != attempt.identity:
-            return Receipt(state=RetirementState.REFUSED,
-                           escalates=(f"operation {attempt.identity.operation_id} "
-                                      f"attempt {attempt.identity.attempt_id} generation "
-                                      f"{attempt.identity.generation} is no longer current"),
-                           detail=("identity moved on; nothing was stopped for this attempt "
-                                   "and the replacement was left untouched"),
-                           **self._base(attempt, when, retained))
-        if record.resource_id and record.resource_id != attempt.resource_id:
-            return Receipt(state=RetirementState.REFUSED,
-                           escalates=(f"resource {attempt.resource_id} no longer matches "
-                                      f"operation {attempt.identity.operation_id}"),
-                           detail=("identity moved on; nothing was stopped for this attempt "
-                                   "and the replacement was left untouched"),
-                           **self._base(attempt, when, retained))
-        if record.state == State.STOPPED:
-            return self._confirm_exit(attempt, when, retained,
-                                      "provider confirmed the resource is gone")
-        return True
-
     def _readback(self, attempt: StopAttempt, when: float,
-                  *, retained: Iterable[str], sent_detail: str) -> Receipt:
+                  *, retained: Iterable[str], sent_detail: str,
+                  children: Iterable[str] = (),
+                  remote_ops: Iterable[str] = ()) -> Receipt:
         """Classify one attempt after any stop; never transmits an effect."""
         base = self._base(attempt, when, retained)
         record = self._record(attempt.identity, reconcile=True)
@@ -702,8 +686,9 @@ class Retirer:
                                       f"operation {attempt.identity.operation_id}"),
                            detail=(sent_detail or "awaiting readback"), **base)
         if record.state == State.STOPPED:
-            return self._confirm_exit(attempt, when, retained,
-                                      sent_detail or "provider confirmed the resource is gone")
+            return self._confirm_exit(
+                attempt, when, retained, children=children, remote_ops=remote_ops,
+                detail=sent_detail or "provider confirmed the resource is gone")
         if record.state in State.UNRESOLVED:
             return Receipt(state=RetirementState.RUNNING,
                            escalates=(f"provider still reports {record.state} at {when:.0f}; "
@@ -713,39 +698,62 @@ class Retirer:
                        escalates=f"unrecognized provider state {record.state!r}",
                        detail=sent_detail or "awaiting readback", **base)
 
-    def _confirm_exit(self, attempt: StopAttempt, when: float, retained: Iterable[str],
+    def _confirm_exit(self, attempt: StopAttempt, when: float, retained: Iterable[str], *,
+                      children: Iterable[str] = (), remote_ops: Iterable[str] = (),
                       detail: str) -> Receipt:
         """A confirmed exit: release the slot once, then record the durations.
 
-        The release is idempotent, and ``released.json`` is written only after
-        ``capacity.release`` returns, so a transient failure is retried on the
-        next pass instead of being recorded as done and the slot leaked.
+        Exit alone never releases task custody: while a child or a remote
+        operation remains outstanding the slot is held and the receipt stays
+        unresolved, so the gap stays visible.  The release itself is one
+        check-release-mark sequence under the store lock, and ``released.json``
+        is written only after ``capacity.release`` returns, so a transient
+        failure is retried on the next pass instead of leaking the slot.
         """
-        if not self.store.is_released(attempt.slot):
-            self.capacity.release(attempt.identity.operation_id, attempt.identity.generation)
-            self.store.mark_released(attempt.slot)
-        return Receipt(state=RetirementState.STOPPED, stopped_at=when,
-                       idle_seconds=max(0.0, round(when - attempt.eligible_at, 6)),
-                       stop_delay_seconds=max(0.0, round(when - attempt.requested_at, 6)),
-                       released=True, detail=detail,
-                       **self._base(attempt, when, retained))
+        kids = tuple(sorted(set(str(child) for child in children)))
+        remotes = tuple(sorted(set(str(op) for op in remote_ops)))
+        common = dict(state=RetirementState.STOPPED, stopped_at=when,
+                      idle_seconds=max(0.0, round(when - attempt.eligible_at, 6)),
+                      stop_delay_seconds=max(0.0, round(when - attempt.requested_at, 6)),
+                      children=kids, remote_ops=remotes, detail=detail,
+                      **self._base(attempt, when, retained))
+        if kids or remotes:
+            return Receipt(
+                escalates=(f"{len(kids) + len(remotes)} outstanding child/remote "
+                           f"operation(s) not reconciled; capacity stays held"),
+                released=False, **common)
+        self.store.release_once(
+            attempt.slot,
+            lambda: self.capacity.release(attempt.identity.operation_id,
+                                          attempt.identity.generation))
+        return Receipt(released=True, **common)
 
     # -- sweeps ------------------------------------------------------------
     def sweep(self, *, kind: str, now: float | None = None,
-              retained: Iterable[str] = ()) -> SweepReport:
+              retained: Iterable[str] = (), children: Iterable[str] = (),
+              remote_ops: Iterable[str] = ()) -> SweepReport:
         """Reconcile every recorded attempt -- on startup and on a schedule.
 
         Both sweeps are the same read-only reconciliation: replaying them is
         idempotent, so a coordinator restart re-reads the same set, releases
         nothing twice and never re-fires a stop.  Anything the provider cannot
-        confirm stays ``unresolved`` with an ``escalates`` reason for the owner.
+        confirm stays ``unresolved`` with an ``escalates`` reason for the owner,
+        and a receipt-only inspection failure -- one recorded before any attempt
+        existed -- is enumerated too, so a later sweep never reports complete
+        while such a failure remains unresolved.
         """
         if kind not in SWEEP_KINDS:
             raise RetirementError(f"unknown sweep kind {kind!r}")
         retained = tuple(sorted(set(retained)))
-        receipts = []
-        for attempt in self.store.attempts():
-            receipts.append(self._reconcile_attempt(attempt, kind, now, retained))
+        attempts = self.store.attempts()
+        attempt_slots = {attempt.slot for attempt in attempts}
+        receipts = [self._reconcile_attempt(attempt, kind, now, retained, children,
+                                            remote_ops)
+                    for attempt in attempts]
+        for receipt in self.store.receipts():
+            if receipt.slot in attempt_slots or receipt.resolved:
+                continue
+            receipts.append(self.store.write_receipt(receipt.with_sweep(kind)))
         released: list[str] = []
         unresolved: list[Receipt] = []
         escalations: list[tuple[str, str]] = []
@@ -760,15 +768,26 @@ class Retirer:
                            unresolved=tuple(unresolved), escalations=tuple(escalations))
 
     def _reconcile_attempt(self, attempt: StopAttempt, kind: str, now: float | None,
-                           retained: Iterable[str]) -> Receipt:
+                           retained: Iterable[str], children: Iterable[str] = (),
+                           remote_ops: Iterable[str] = ()) -> Receipt:
         when = _epoch(self.clock() if now is None else now, "now")
         existing = self.store.get_receipt(attempt.slot)
         if existing is not None and existing.resolved:
             # A confirmed exit is terminal: a replay re-affirms it, never a
             # second stop and never a second release.
             return self.store.write_receipt(existing.with_sweep(kind))
-        sent_detail = "" if self.store.stop_sent(attempt.slot) else "stop never transmitted"
-        receipt = self._readback(attempt, when, retained=retained, sent_detail=sent_detail)
+        # Failed cleanups stay visible: outstanding children or remote operations
+        # recorded by an earlier pass are carried forward so a later sweep cannot
+        # release custody that was never reconciled.
+        kids = tuple(sorted(set(str(c) for c in children)
+                            | set(existing.children if existing else ())))
+        remotes = tuple(sorted(set(str(op) for op in remote_ops)
+                               | set(existing.remote_ops if existing else ())))
+        sent_detail = ("stop transmitted"
+                       if self.drain.store.stop_sent(attempt.identity.key())
+                       else "stop never transmitted")
+        receipt = self._readback(attempt, when, retained=retained, children=kids,
+                                 remote_ops=remotes, sent_detail=sent_detail)
         return self.store.write_receipt(receipt.with_sweep(kind))
 
     def render(self, report: SweepReport) -> str:
