@@ -11,6 +11,8 @@ For a change to an existing project, use [Amend an existing plan](amend-plan.md)
 
 When defining a new project outcome that cannot reasonably be handled as an existing issue or task.
 
+For a flagship abstraction that meets the [battle-test entry bar](battle-test.md#entry-bar), run [Battle-test a flagship abstraction](battle-test.md) before greenlight.
+
 ## Outcome
 
 An agreed, independently useful project scope with a verifiable end state and executable tasks.

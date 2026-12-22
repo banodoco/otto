@@ -24,6 +24,7 @@
   "allowed_untested": [
     "amend-plan.md",
     "architecture-audit-and-refactor-lane.md",
+    "battle-test.md",
     "building-on-otto.md",
     "calibration-capture.md",
     "calibration-review.md",
