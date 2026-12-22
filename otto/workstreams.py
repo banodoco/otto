@@ -287,14 +287,15 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
                         for child in children.get(item.canonical_id, ()))
         return "\n".join(rows)
 
+    audience = {role, "leader"} if role == "initiative-lead" else {role}
     bindings = role_bindings(tuple(by_id.values()))
     binds = ["- " + row(item, describe=False) for item in result.workstreams
-             if item.owner is None and role in item.applies_to]
+             if item.owner is None and audience.intersection(item.applies_to)]
     settings = []
     selected = selected_settings(root) if root is not None else {}
     admitted_settings = selected_setting_inventory(root) if root is not None else None
     for binding in bindings:
-        if role not in binding.roles:
+        if audience.isdisjoint(binding.roles):
             continue
         target = link(binding.document) + "#" + binding.anchor
         entry = f"- [{_label(binding.title)}]({target})"
