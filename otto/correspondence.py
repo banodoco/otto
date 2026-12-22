@@ -742,6 +742,151 @@ def resolve_line(purpose, *, scope, candidates=(), declared=()):
 
 
 # --------------------------------------------------------------------------- #
+# CL-1 -- the declared line policy (``[[role.<abstract>.lines]]``) resolved
+# over the workspace bindings (``[bindings.<assignment>]``).
+#
+# ``templates/hub/declarations.toml`` says *who a role may message and how
+# hard*; the workspace's ``[bindings.<assignment>]`` table says which concrete
+# board and session those roles actually are. Resolution joins the two through
+# the machinery above (``resolve_line``) so a declared line maps onto an
+# existing purpose instead of inventing a vocabulary, and every failure is
+# loud: the selected line name filters the candidate set *before* resolution
+# (an out-of-scope name is refused, never resolved to a neighbour's target), a
+# recipient role that binds to no board or to more than one is refused rather
+# than guessed, the sender binding's ``governs`` scope is enforced, and a
+# declared ``to`` that disagrees with what ``resolve_line`` derives is refused,
+# never silently preferred.
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class LineResolution:
+    """One declared line resolved for a sender: the concrete recipient role,
+    its board, and the policy the line carries."""
+
+    name: str
+    purpose: str
+    tier: str
+    recipient: str
+    destination: str
+    reply_within: str | None
+    interrupt_kinds: tuple[str, ...]
+    via: str = "declared"
+
+    def to_dict(self):
+        return {"name": self.name, "purpose": self.purpose, "tier": self.tier,
+                "recipient": self.recipient, "destination": self.destination,
+                "reply_within": self.reply_within,
+                "interrupt_kinds": list(self.interrupt_kinds), "via": self.via}
+
+
+def binding_for_session(config, session):
+    """The one assignment a session names, or a loud refusal for none or two.
+
+    A session carries exactly one binding; zero or more than one is refused
+    rather than resolved to an arbitrary candidate, so a session whose
+    assignment resolves to none, or to two, never silently picks one."""
+    matches = sorted((binding for binding in config.bindings.values()
+                      if binding.session is not None and binding.session == session),
+                     key=lambda binding: binding.assignment)
+    if len(matches) != 1:
+        raise CorrespondenceError(
+            f"binding_for_session: session {session!r} resolves to "
+            f"{len(matches)} assignments; exactly one is required")
+    return matches[0]
+
+
+def _bound_board(role, bindings):
+    """The one board a recipient role binds to, or ``None`` for none or many."""
+    boards = sorted({binding.board for binding in bindings.values()
+                     if binding.role == role and binding.board})
+    return boards[0] if len(boards) == 1 else None
+
+
+def resolve_declared_line(name, *, config, role, binding=None, scope=None,
+                          candidates=()):
+    """Resolve one declared line ``name`` for ``role`` to exactly one recipient
+    and destination, or refuse loudly (CL-1).
+
+    ``config`` is the workspace ``CommsConfig`` (``lines`` per abstract role,
+    ``bindings`` keyed by assignment). ``role`` is the sender's abstract role
+    and ``binding`` its optional concrete binding (supplying the sender's own
+    board and its ``governs`` scope). ``scope`` carries the relative
+    ``roles``/``boards`` tables a line term resolves through, exactly as
+    ``resolve_line`` reads them; ``candidates`` are any pairs the relationship
+    readers yield. The selected ``name`` filters the candidate set *before*
+    resolution, so two lines of one purpose with distinct targets each resolve
+    to their own target and a name the role does not declare is refused before
+    any resolution. The line's ``to`` then resolves to exactly one recipient
+    role whose bound board is the destination, the sender's ``governs`` is
+    enforced, and a declared ``to`` that disagrees with what ``resolve_line``
+    derives is refused, never silently preferred."""
+    lines = tuple(config.lines.get(role) or ())
+    chosen = [line for line in lines if line.name == name]
+    if not chosen:
+        declared = ", ".join(sorted(line.name for line in lines)) or "none"
+        raise CorrespondenceError(
+            f"resolve_declared_line: role {role!r} declares no line {name!r}; "
+            f"declared lines: {declared}")
+    line = chosen[0]
+    scope = dict(scope or {})
+    if binding is not None:
+        if binding.board:
+            scope.setdefault("board", binding.board)
+        if binding.governs:
+            scope.setdefault("governs", binding.governs)
+
+    # The selected name filters the candidate set *before* resolution: a
+    # candidate that names a different line is dropped here, so a same-purpose
+    # sibling line can never resolve to this line's target, while an anonymous
+    # derived pair is passed through for the ``to`` agreement cross-check below.
+    roles = dict(scope.get("roles") or {})
+    filtered = tuple(
+        candidate for candidate in candidates
+        if getattr(candidate, "purpose", line.purpose) == line.purpose
+        and getattr(candidate, "name", name) == name)
+
+    recipient = _term(line.to, roles, "self", role, _RECIPIENT_TERMS)
+    if recipient is None:
+        raise CorrespondenceError(
+            f"resolve_declared_line: line {name!r} names unknown recipient "
+            f"{line.to!r}; the scope maps no such relative term")
+    destination = _bound_board(recipient, config.bindings)
+    if destination is None:
+        boards = sorted({binding.board for binding in config.bindings.values()
+                         if binding.role == recipient and binding.board})
+        raise CorrespondenceError(
+            f"resolve_declared_line: line {name!r} recipient role {recipient!r} "
+            + ("binds to no board" if not boards
+               else f"binds to {len(boards)} boards ({', '.join(boards)})")
+            + "; an assignment must resolve to exactly one board")
+
+    # Resolve through the shared machinery: the line's own term maps both its
+    # recipient and its destination, so ``resolve_line`` enforces the governed
+    # scope and the ``to`` agreement the pack names.
+    resolution = resolve_line(
+        line.purpose,
+        scope={**scope, "role": role,
+               "roles": {**roles, line.to: recipient},
+               "boards": {**(scope.get("boards") or {}), line.to: destination}},
+        candidates=filtered,
+        declared=(Line(line.purpose, line.to, line.to),))
+    if resolution is None:
+        raise CorrespondenceError(
+            f"resolve_declared_line: line {name!r} resolves to no recipient "
+            "in this scope")
+    if resolution.recipient != recipient or resolution.destination != destination:
+        raise CorrespondenceError(
+            f"resolve_declared_line: line {name!r} declares to {line.to!r} "
+            f"({recipient!r} @ {destination!r}) but the resolver derives "
+            f"{resolution.recipient!r} @ {resolution.destination!r}")
+    return LineResolution(
+        name=line.name, purpose=line.purpose, tier=line.tier,
+        recipient=recipient, destination=destination,
+        reply_within=line.reply_within, interrupt_kinds=line.interrupt_kinds)
+
+
+# --------------------------------------------------------------------------- #
 # Phase B -- the role directory and the bounded reroute chain.
 #
 # A fresh session must find every recipient from its rendered Turn-1 brief and

@@ -6,6 +6,7 @@ Catalogue installation and verification of external receipts are separate proof.
 """
 from dataclasses import replace
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import re
 import unittest
@@ -39,6 +40,18 @@ CUSTODY = ("task-claim", "task-accept", "task-release")
 TABLE = "| Relation | Target | Role |\n| --- | --- | --- |\n"
 REASON = "No intermediate stop applies under the accepted plan"
 HEAD = "a" * 40
+
+# The workspace review ledger owns the pack's counted representation. Read the
+# protected checker itself (never edited here) so the scenarios assert the real
+# acceptance rule the shipped ``review-limits`` CI gate applies.
+_LIMITS_SPEC = spec_from_file_location(
+    "check_review_limits", Path(__file__).resolve().parents[1] / "scripts/check_review_limits.py")
+review_limits = module_from_spec(_LIMITS_SPEC)
+_LIMITS_SPEC.loader.exec_module(review_limits)
+COUNTED = {"stops": ("RS1", "R"), "routes": ("S", "S"), "counters": True}
+#: Otto's own counted open projection (``scripts/review-stops.toml``
+#: ``counters = true``), the form every real ``dev/projects`` review row uses.
+COUNTED_OPEN = "[ ] rounds used: 0 of 1"
 
 REPO = "fixture/one"
 ORIGIN = "https://example.test/fixture/one.git"
@@ -223,7 +236,7 @@ def software_board_reader():
 
 def software_policy(invocation, session):
     fx = _fx(invocation.workspace)
-    return {"required_review": fx.required_review, "open_progress": "[ ]",
+    return {"required_review": fx.required_review, "open_progress": fx.open_progress,
             "review_reason": __REASON__, "head": fx.head, "request": fx.request,
             "report": fx.report, "source": fx.facts.get("source")}
 
@@ -248,6 +261,7 @@ class PackagedWorkspace(Fixture):
         self.tasks = self.pack / "tasks.md"
         self.facts = {}
         self.required_review = "no-review"
+        self.open_progress = "[ ]"
         self.request = None
         self.report = None
         self.head = HEAD
@@ -816,6 +830,60 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         self.assertIn("[HOLD 1/1](report.md) fix R.1", f.tasks.read_text())
+        self.assertFalse(f.rig.sent)
+
+    def test_counted_review_stop_keeps_the_ledger_counter(self):
+        """A counted pack's real review row starts, recovers and verifies.
+
+        Otto's own packs record an unspent stop as ``[ ] rounds used: 0 of 1``
+        (``scripts/review-stops.toml`` ``counters = true``). ``#unspent`` reads
+        the workspace's accepted open projection from its ``software_policy``
+        export, so the declared ``review-start`` admits that real row instead of
+        refusing it; the reservation the workspace authors keeps the counter,
+        and the verdict restores the spent one.
+        """
+        f = self.fx
+        f.open_progress = COUNTED_OPEN
+        receipt = "https://github.com/banodoco/otto/issues/135#issuecomment-7760110837"
+        reservation = f"{COUNTED_OPEN} reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        labels = {"Task": "R", "Reviewer": "reviewer-2", "Round": "1",
+                  "Base": "b" * 40, "Head": HEAD, "Reservation": reservation}
+        plan = _doc("plan.md", Status="active", Owner="manager-1")
+        start = ("review-start", "alpha", "R")
+        verdict = ("review-verdict", "alpha", "R")
+        # The protected checker reads the counted forms: the row this workspace
+        # declares open is unspent, and the uncounted starter row is not it.
+        self.assertEqual(review_limits.progress(COUNTED_OPEN, "R", COUNTED), (0, None))
+        f.author_pack(plan=plan, inputs=_doc("inputs.md", **labels),
+                      tasks=_tasks("| R Final review | S | — | R | independent verdict | [ ] |"))
+        self.refused(self.run_command(*start), "field-in-denied", "#unspent")
+        # The real row starts, and the reservation preserves its counter.
+        f.author_pack(plan=plan, inputs=_doc("inputs.md", **labels),
+                      tasks=_tasks(f"| R Final review | S | — | R | independent verdict | {COUNTED_OPEN} |"))
+        self.success(self.run_command(*start))
+        reserved = read_task_rows(f.tasks.read_text())[0].progress
+        self.assertEqual(reserved, reservation)
+        self.assertTrue(reserved.startswith(COUNTED_OPEN))
+        # Recovery re-reads the same reservation: a repeat start is refused and
+        # a projection the reservation cannot match is refused, not rewritten.
+        self.refused(self.run_command(*start), "field-in-denied", "#unspent")
+        f.report = ReviewReport(f.request, "HOLD", receipt)
+        progress = f"[x] [HOLD 1/1]({receipt}) rounds used: 1 of 1"
+        hold = {**labels, "Verdict": "HOLD", "Report": receipt,
+                "Dispositions": "fix R.1", "Progress": progress}
+        f.author_inputs(**{**hold, "Reservation": reservation.replace("reviewer-2", "other")})
+        self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
+        f.author_inputs(**hold)
+        self.success(self.run_command(*verdict))
+        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress, progress)
+        # The consumed cell is what the review-limit check consumes, so the
+        # counter survives the round and the shipped gate is unchanged.
+        self.assertEqual(review_limits.progress(progress, "R", COUNTED), (1, ("135", "7760110837")))
+        f.author_inputs(**{**hold, "Verdict": "ACCEPT", "Progress": "[x] [ACCEPT](other.md)"})
+        self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
+        self.refused(self.run_command(*start), "field-in-denied", "#unspent")
+        self.assertIn("rounds used: 1 of 1", f.tasks.read_text())
         self.assertFalse(f.rig.sent)
 
     # ``task-close`` joins the authored pack to the TD terminal receipt. The

@@ -57,3 +57,37 @@ files = ["roles/*.md"]
 Role = { type = "text", required = true }
 Scope = { type = "one_of", required = true, one_of = ["workspace", "release", "lane", "project"] }
 Guidance = { type = "text", required = true }
+
+# --- Comms lines (CL-1), shipped INACTIVE --------------------------------
+#
+# The abstract line policy — who a role may message and how hard — is declared
+# once here; the concrete instance facts (board, wake owner, run, session,
+# cadence) live in the workspace's own `[bindings.<assignment>]` table, each
+# naming its abstract role. Activate the example below by uncommenting it and
+# declaring at least one binding: an activated role with no binding is refused
+# at instantiation and by `otto check`, while this inactive example never fails
+# `otto new --template hub && otto check` on a fresh workspace.
+#
+# `purpose` is one of the five existing purposes (report, ask, coordinate,
+# exception, approve); `tier` is one of standard, peer, escalation (machinery
+# and tool faults are a message *kind*, never a tier); `reply_within` is
+# required on a standard line that expects an answer; a kind outside
+# `interrupt_kinds` always queues. `wake_owner` belongs on the binding, never
+# on a line.
+#
+# [[role.orchestrator.lines]]
+# name = "lead"
+# to = "parent"
+# purpose = "ask"
+# tier = "standard"
+# when = "when you need a decision, a go or a ruling"
+# reply_within = "3h"
+# interrupt_kinds = ["DECISION", "REQUEST"]
+#
+# [bindings.boards-hosts-orchestrator]
+# role = "orchestrator"
+# board = "banodoco/otto#176"
+# wake_owner = "relay"
+# run = "otto-organisations-2026-12"
+# session = "boards-hosts-orchestrator"
+
