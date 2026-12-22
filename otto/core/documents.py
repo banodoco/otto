@@ -9,7 +9,8 @@ files. Each is defined here once and every former site reads it from here:
 * the fenced-block regex — ``otto/views.py`` and ``otto/checks.py``.
 
 This module is a leaf: it imports only the standard library, so any module may
-read it without risking a cycle.
+read it without risking a cycle. ``parse`` and ``matches`` are the published
+Documents seam (P1-4) — public, ``_``-free, and stable across a pin bump.
 """
 from __future__ import annotations
 

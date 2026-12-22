@@ -313,6 +313,46 @@ def _parser() -> argparse.ArgumentParser:
     from .correspondence import add_arguments as add_outstanding_arguments
     add_outstanding_arguments(board_outstanding)
 
+    comms = commands.add_parser(
+        "comms", help="send and read the declared comms lines (CL-2)")
+    comms_commands = comms.add_subparsers(dest="comms_command", required=True)
+
+    comms_lines = comms_commands.add_parser(
+        "lines", help="the sender's own declared lines, with their 'when' rules (read-only)")
+    comms_lines.add_argument("--role", help="the sender's abstract role")
+    comms_lines.add_argument("--session", help="the sender's session; resolves its one assignment")
+    comms_lines.add_argument("--json", action="store_true")
+
+    comms_show = comms_commands.add_parser(
+        "show",
+        help="re-read one posted message by its stable id (never a resend or a resolve)",
+        epilog=("Reads the board and prints one message's persisted @line/@interrupt "
+                "witness. It never resends and never mutates the recipient's lifecycle; "
+                "a lifecycle change is CL-3's `otto comms resolve`."))
+    comms_show.add_argument("message_id", metavar="ID", help="the stable message id to re-read")
+    comms_show.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_show.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_show.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_show.add_argument("--json", action="store_true")
+
+    comms_send = comms_commands.add_parser(
+        "send", help="send one declared line; resolve, validate and print the observed receipt",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
+                "The (line, kind) decision sets interruptibility; there is deliberately no "
+                "--interrupt and no --queue."))
+    comms_send.add_argument("line_name", metavar="LINE", help="the declared line name to address")
+    comms_send.add_argument("--kind", required=True, help="the board message type")
+    comms_send.add_argument("--body-file", required=True, type=Path, help="'-' reads stdin")
+    comms_send.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_send.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_send.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_send.add_argument("--actor", required=True, help="authorized sender role")
+    comms_send.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_send.add_argument("--message-id", required=True, help="the stable message id")
+    comms_send.add_argument("--reply-to", help="the id this carries an answer to")
+    comms_send.add_argument("--for-ask", help="the id of the ask this escalation is silent on")
+    comms_send.add_argument("--json", action="store_true")
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -2505,6 +2545,154 @@ def _board_ensure(args) -> int:
     return 0
 
 
+def _comms_command(args) -> int:
+    """CL-2: the sender's declared lines, and one validated send with its receipt."""
+    from dataclasses import asdict
+
+    from . import comms as comms_module
+    from .boards import BoardMessage, post_message
+    from .correspondence import binding_for_session
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    config = workspace.config.comms
+    if args.comms_command == "lines":
+        binding = binding_for_session(config, args.session) if args.session else None
+        if binding is None and not args.role:
+            raise ValueError("comms lines needs --role, or --session to resolve it")
+        role = binding.role if binding is not None else args.role
+        lines = tuple(config.lines.get(role) or ())
+        if args.json:
+            print(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
+                             sort_keys=True))
+        elif not lines:
+            print(f"{role}: declares no lines")
+        else:
+            for line in lines:
+                print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
+        return 0
+
+    if args.comms_command == "show":
+        record = comms_module.readback(_comms_records(args), args.message_id)
+        if args.json:
+            print(json.dumps({"message_id": record.message_id, "found": record.found,
+                              "line": record.line, "interrupt": record.interrupt},
+                             sort_keys=True))
+        elif record.found:
+            print(f"{record.message_id}\tline={record.line or '-'}\t"
+                  f"interrupt={record.interrupt}")
+        else:
+            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+        return 0 if record.found else 1
+
+    binding = binding_for_session(config, args.actor_session)
+    if binding is None:
+        raise ValueError(
+            f"comms send: session {args.actor_session!r} resolves to no assignment")
+    if binding.role != args.actor:
+        raise ValueError(
+            f"comms send: --actor {args.actor!r} does not match the session's role "
+            f"{binding.role!r}")
+    if args.for_ask and args.reply_to:
+        raise ValueError("comms send: --for-ask and --reply-to are mutually exclusive")
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = comms_module.plan_send(
+        args.line_name, kind=args.kind, body=raw, config=config, role=binding.role,
+        binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
+    if args.for_ask:
+        _check_for_ask(config, binding, plan, args)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
+        body=plan.body, from_session=args.actor_session, to_session=None)
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms send has no verified provider result; reconcile before retry")
+    posted_at = _comms_posted_at(args, plan.message_id)
+    receipt = comms_module.render_receipt(
+        "POSTED", url=result["url"], message_id=plan.message_id,
+        reply_due_by=comms_module.reply_deadline(
+            posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
+    if args.json:
+        print(json.dumps({"receipt": receipt, "line": plan.line_name,
+                          "interrupt": plan.interrupt, "created": created is not None,
+                          "url": result["url"]}, sort_keys=True))
+    else:
+        print(receipt)
+    return 0
+
+
+def _comms_scope(config, binding):
+    """The relative roles/boards a declared ``to`` resolves through (CL-2 Part 1).
+
+    An absolute name maps to itself and ``self`` to the binding's own role.
+    Relationship terms (``parent``, ``peer:<name>``) are supplied by the
+    relationship readers in Part 2, so a scope that names none refuses rather
+    than guessing a recipient."""
+    roles = {name: name for name in config.lines}
+    roles["self"] = binding.role
+    boards = {}
+    for entry in config.bindings.values():
+        if entry.board:
+            boards.setdefault(entry.role, entry.board)
+    return {"roles": roles, "boards": boards}
+
+
+def _comms_records(args):
+    """Every parsed message on the board, with its native ``created_at`` (CL-2).
+
+    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    transport the board write uses, so ``--for-ask`` and the ``reply due by``
+    receipt both read the board's own authoritative timestamps, never a local
+    clock."""
+    from .boards import default_board_reader, read_messages
+
+    return read_messages(default_board_reader(), repository=args.repo,
+                         root_issue=args.issue, run=args.run)
+
+
+def _comms_posted_at(args, message_id):
+    """The just-posted comment's provider ``created_at``, read back by its id."""
+    for message, created_at in _comms_records(args):
+        if message.message_id == message_id:
+            return created_at
+    return None
+
+
+def _ask_reply_within(config, role, line_name):
+    """The ask's line ``reply_within`` window, or ``None`` when undeclared."""
+    for line in config.lines.get(role) or ():
+        if line.name == line_name:
+            return getattr(line, "reply_within", None)
+    return None
+
+
+def _check_for_ask(config, binding, plan, args):
+    """Validate a ``--for-ask`` silence escalation against the board's ask index.
+
+    The named ask must exist on the board (a missing id refuses), sit on this
+    escalation's own line/recipient/run (an unrelated ask refuses), be unanswered
+    (an answered ask refuses), and its declared ``reply_within`` window must have
+    elapsed (a send at the deadline is allowed; one instant before it refuses)."""
+    from datetime import datetime, timezone
+
+    index = comms_module.build_ask_index(_comms_records(args))
+    ask = index.get(args.for_ask)
+    if ask is None:
+        raise ValueError(
+            f"comms send: --for-ask {args.for_ask!r} is not on board "
+            f"{args.repo}#{args.issue}")
+    comms_module.check_silence_escalation(
+        ask, now=datetime.now(timezone.utc), line=plan.line_name,
+        recipient=plan.recipient, run=args.run,
+        reply_within=_ask_reply_within(config, binding.role, ask.line))
+
+
+
 def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
     from . import boards
@@ -3216,6 +3404,8 @@ def main(argv: list[str] | None = None) -> int:
                 from .correspondence import run_outstanding_command
                 return run_outstanding_command(args)
             return _board_command(args)
+        if args.command == "comms":
+            return _comms_command(args)
         if args.command == "launch":
             return _launch_command(args)
         if args.command == "claim":

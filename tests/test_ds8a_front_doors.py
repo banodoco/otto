@@ -3248,16 +3248,22 @@ print(json.dumps({
                     new = self.invoke(self.candidate, new_repo, new_root, *args)
                     self.assertEqual(old[0], 0, old)
                     if args == ("list",):
-                        # Two checks joined the fixed generic order after the
-                        # pinned base: the workspace routing-table check and the
-                        # workspace allocation-sidecar check (docs/contract.md).
-                        # A plain workspace produces no finding from either, so
-                        # the candidate inventory is the base's own list with
-                        # those two lines appended and nothing else moved.
+                        # Four checks joined the fixed generic order after the
+                        # pinned base: the workspace routing-table and
+                        # allocation-sidecar checks (docs/contract.md), the P1-7
+                        # executable-prose detector and the P1-7 agent-test
+                        # coverage ratchet. A plain workspace produces no finding
+                        # from any of them, so the candidate inventory is the
+                        # base's own list with those four lines appended and
+                        # nothing else moved.
                         added = ("model-routing always Check the workspace "
                                  "routing table\n"
                                  "allocation-valid always Check the workspace "
-                                 "allocation sidecar\n")
+                                 "allocation sidecar\n"
+                                 "executable-prose always Check prose commands "
+                                 "resolve against the live parser\n"
+                                 "agent-test-coverage-floor always Check agent-test "
+                                 "coverage has not regressed below its floor\n")
                         self.assertEqual(new, (old[0], old[1] + added, old[2]))
                     else:
                         self.assertEqual(new, old)

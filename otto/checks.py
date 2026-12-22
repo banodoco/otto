@@ -2002,6 +2002,179 @@ def _apply_policies(workspace, generic):
     return tuple(apply(entry) for entry in generic)
 
 
+# The executable-prose floor (P1-7). Every `` `otto ...` `` code span in the
+# shipped guidance, the shipped templates and the CLI's own epilog must name a
+# command the live argparse tree actually resolves, so prose the agents execute
+# cannot drift from the parser. The scan is read-only over those three sources.
+PROSE_COMMAND = re.compile(r"`otto((?:\s+[^\s`]+)*)`")
+_PROSE_VERB = re.compile(r"[a-z][a-z0-9-]*\Z")
+PROSE_SOURCES = ("guidance", "templates")
+
+
+def _otto_parser():
+    """The live argparse tree. Imported lazily: ``otto.cli`` imports this module."""
+    from .cli import _parser
+    return _parser()
+
+
+def _subcommands(parser):
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices
+    return {}
+
+
+def _options(parser):
+    return {option for action in parser._actions for option in action.option_strings}
+
+
+def _all_options(parser):
+    options = _options(parser)
+    for child in _subcommands(parser).values():
+        options |= _all_options(child)
+    return options
+
+
+def _accepts_remainder(parser):
+    """A parser with a passthrough positional accepts any trailing flag."""
+    return any(action.nargs in (argparse.REMAINDER, argparse.PARSER)
+               for action in parser._actions if not action.option_strings)
+
+
+def command_drift(text, path, *, verbs, global_options):
+    """Dead verbs and dead flags in one document's ``otto ...`` code spans.
+
+    ``verbs`` maps each top-level verb to its parser; flags are resolved against
+    the verb's own subcommand path, so a flag that belongs to a nested
+    subcommand (``otto transition release-finalize --release``) is not a finding.
+    """
+    findings = []
+    for match in PROSE_COMMAND.finditer(text):
+        command = match.group(0)[1:-1]
+        line = text.count("\n", 0, match.start()) + 1
+        tokens = match.group(1).split()
+        index = 0
+        while index < len(tokens) and tokens[index].startswith("-"):
+            index += 1
+        if index >= len(tokens) or not _PROSE_VERB.match(tokens[index]):
+            continue
+        verb = tokens[index]
+        index += 1
+        if verb not in verbs:
+            findings.append(f"{path}:{line}: `{command}` names no top-level verb {verb!r}")
+            continue
+        parser = verbs[verb]
+        while index < len(tokens) and tokens[index] in _subcommands(parser):
+            parser = _subcommands(parser)[tokens[index]]
+            index += 1
+        if _accepts_remainder(parser):
+            continue
+        allowed = global_options | _all_options(parser)
+        for token in tokens[index:]:
+            flag = token.split("=", 1)[0]
+            if token.startswith("--") and flag not in allowed:
+                findings.append(f"{path}:{line}: `{command}` names no flag {flag!r} on {verb!r}")
+    return findings
+
+
+def prose_floor(context):
+    """Fail closed on any prose command the live parser cannot resolve."""
+    from .templates import PACKAGE_ROOT
+    parser = _otto_parser()
+    verbs = _subcommands(parser)
+    global_options = _options(parser)
+    root = Path(PACKAGE_ROOT)
+    findings = []
+    for name in PROSE_SOURCES:
+        directory = root / name
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.md")):
+            findings += command_drift(
+                path.read_text(encoding="utf-8"), path.relative_to(root).as_posix(),
+                verbs=verbs, global_options=global_options)
+    findings += command_drift(parser.epilog or "", "otto/cli.py",
+                              verbs=verbs, global_options=global_options)
+    return findings
+
+
+def _workstream_refs(name):
+    stem = name[:-3]
+    return {f"agent/shared/workstreams/{name}", f"otto:workstreams/{stem}"}
+
+
+def _case_covers(text):
+    match = re.search(r"covers:\n((?:[ \t]+-[^\n]*\n?)+)", text)
+    if not match:
+        return []
+    return [line.strip().lstrip("-").strip() for line in match.group(1).splitlines()]
+
+
+def workstream_coverage(root):
+    """Tested and untested workstreams, by the rule Surface B(b) measured.
+
+    A workstream is covered when a committed case names it under ``covers`` (as
+    ``agent/shared/workstreams/<file>`` or ``otto:workstreams/<stem>``) or shares
+    its id. Read-only; a checkout with no cases directory has nothing measured.
+    """
+    ws_dir = root / "guidance" / "workstreams"
+    cases_dir = root / "dev" / "agent-tests" / "cases"
+    workstreams = sorted(path.name for path in ws_dir.glob("*.md"))
+    cases = {path.name: _case_covers(path.read_text(encoding="utf-8"))
+             for path in cases_dir.glob("*.md")}
+    tested, untested = {}, []
+    for name in workstreams:
+        refs = _workstream_refs(name)
+        stem = name[:-3]
+        hits = []
+        for case, covers in cases.items():
+            named = any(cover.split("#", 1)[0] in refs
+                        or cover.split("#", 1)[0].rstrip("/").endswith(f"workstreams/{name}")
+                        or cover.split("#", 1)[0] == f"otto:workstreams/{stem}"
+                        for cover in covers)
+            if named or case[:-3] == stem:
+                hits.append(case)
+        if hits:
+            tested[name] = hits
+        else:
+            untested.append(name)
+    return tested, untested
+
+
+# The agent-test coverage ratchet (P1-7). Surface B(b) measured 11 of 28
+# workstreams covered by the committed cases; the manifest pins that floor and
+# the workstreams allowed to stay uncovered, so a workstream that loses its case
+# or a newly added workstream with no case both fail closed. It is committed
+# beside the cases it describes, so the floor travels with them.
+COVERAGE_MANIFEST = "dev/agent-tests/coverage-floor.json"
+
+
+def coverage_floor_findings(root):
+    """Coverage regressions in one checkout, against its committed floor."""
+    root = Path(root)
+    manifest = root / COVERAGE_MANIFEST
+    if not manifest.is_file() or not (root / "guidance" / "workstreams").is_dir():
+        return []
+    try:
+        floor = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"{COVERAGE_MANIFEST}: {exc}"]
+    floor_tested = set(floor.get("tested_workstreams", ()))
+    allowed = set(floor.get("allowed_untested", ()))
+    tested, untested = workstream_coverage(root)
+    findings = [f"{COVERAGE_MANIFEST}: workstream {name} lost its covering case"
+                for name in sorted(floor_tested - set(tested))]
+    findings += [f"{COVERAGE_MANIFEST}: workstream {name} has no covering case"
+                 for name in sorted(set(untested) - allowed - floor_tested)]
+    return findings
+
+
+def coverage_floor(context):
+    """Fail closed when coverage regresses below the committed floor."""
+    from .templates import PACKAGE_ROOT
+    return coverage_floor_findings(PACKAGE_ROOT)
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2249,6 +2422,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               model_routing),
         Check("allocation-valid", "always", "Check the workspace allocation sidecar",
               allocation_valid),
+        Check("executable-prose", "always",
+              "Check prose commands resolve against the live parser", prose_floor),
+        Check("agent-test-coverage-floor", "always",
+              "Check agent-test coverage has not regressed below its floor",
+              coverage_floor),
     ]
     if grandfather_boundary is not None:
         generic = _grandfather_registry(generic, grandfather_boundary)
