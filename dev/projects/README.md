@@ -34,6 +34,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Organisational communication](organisational-communication/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Otto Controller](otto-controller/plan.md) (queued) | No lane declared |
+| [Otto Hub Chat](otto-hub-chat/plan.md) (active) | No lane declared |
 | [Read model and document spine](p1-read-model-and-document-spine/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (draft) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
 | [Decision and commit boundary](p2-decision-and-commit-boundary/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (draft) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
 | [Strata, CLI and pack composition](p3-strata-cli-and-pack-composition/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (draft) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (queued) |

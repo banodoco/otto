@@ -19,6 +19,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Live improvement loop](projects/live-improvement-loop/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
 - [Organisational communication](projects/organisational-communication/plan.md)
+- [Otto Hub Chat](projects/otto-hub-chat/plan.md)
 - [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
