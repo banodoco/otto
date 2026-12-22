@@ -187,6 +187,19 @@ class SiblingLaunches(Rig):
             store.record(changed)
         self.assertIn("conflicting helper launch", str(caught.exception))
 
+    def test_an_identical_replay_returns_the_recorded_launch(self):
+        store = HelperStore(self.root / "launches")
+        launch = HelperLaunch(
+            launch_id="fixed", parent_id="op-root", root_id="op-root", session="s",
+            tool_call_id="call-1", slot=0, name="survey", route="N", requested_route="",
+            reason="", brief_sha256="0" * 64, allowed_paths=("otto/hosts/",),
+            capacity_key="k", generation=1)
+        self.assertEqual(store.record(launch), launch)
+        # A lost reply re-sends the identical intent.  It must be idempotent even
+        # though JSON decodes ``allowed_paths`` back as a list, not a tuple.
+        self.assertEqual(store.record(launch), launch)
+        self.assertEqual(store.read("fixed"), launch)
+
 
 class BoundedGrant(Rig):
     def test_a_helper_may_not_write_outside_its_scope(self):
@@ -239,6 +252,28 @@ class CapacityCharge(Rig):
         self.assertTrue(launcher.release(launch, now=110.0))
         self.assertFalse(launcher.release(launch, now=111.0))
         self.assertEqual(launcher.limits.occupancy(), 0)
+
+    def test_a_replayed_call_keeps_one_slot(self):
+        launcher = self.launcher(limits=self.limits(slots=2))
+        first = launcher.delegate([request("survey")], tool_call="call-1")
+        # The lost-reply retry of the same call is idempotent: one launch, one
+        # slot, and no false release of the live helper's slot.
+        second = launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual([l.launch_id for l in second], [l.launch_id for l in first])
+        self.assertEqual(launcher.limits.occupancy(), 1)
+
+    def test_a_reused_slot_is_not_released_by_a_later_refusal(self):
+        launcher = self.launcher(limits=self.limits(slots=1))
+        launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        # This call replays the live launch (reused, so nothing newly charged)
+        # and adds one the full pool cannot take.  The refusal releases only what
+        # the call charged -- nothing -- so the live helper keeps its slot.
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"), request("extra")], tool_call="call-1")
+        self.assertIn("capacity-full", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 1,
+                         "a replayed admission must not free the live helper's slot")
 
     def test_one_winner_for_a_final_slot(self):
         launcher = self.launcher(limits=self.limits(slots=1))
