@@ -80,12 +80,13 @@ class ScriptedDriver:
     """A minimal :class:`StopDriver` that records calls and scripts failures."""
 
     def __init__(self, record, *, stop_raises=None, drain_raises=None,
-                 stop_state=State.STOPPED):
+                 stop_state=State.STOPPED, reconcile_record=None):
         self.record = dict(record)
         self.calls = []
         self._stop_raises = stop_raises
         self._drain_raises = drain_raises
         self._stop_state = stop_state
+        self._reconcile_record = reconcile_record
 
     def inspect(self, operation_id):
         self.calls.append(("inspect", operation_id))
@@ -93,7 +94,9 @@ class ScriptedDriver:
 
     def reconcile(self, operation_id):
         self.calls.append(("reconcile", operation_id))
-        return dict(self.record)
+        source = (self._reconcile_record if self._reconcile_record is not None
+                  else self.record)
+        return dict(source)
 
     def drain(self, operation_id, *, checkpoint_ref):
         self.calls.append(("drain", operation_id, checkpoint_ref))
@@ -257,21 +260,40 @@ class FenceTests(BaseCase):
 class RaceTests(BaseCase):
     """New activity, queued delivery, child startup and cancellation."""
 
-    def intent(self, reason=Reason.TASK_FINISHED, checkpoint_ref="cp-1"):
+    def intent(self, reason=Reason.TASK_FINISHED, checkpoint_ref="cp-1",
+               loss_reason=""):
         return self.coordinator.request(
             identity=self.identity(), reason=reason,
-            requested_by="fleet-orchestrator", checkpoint_ref=checkpoint_ref)
+            requested_by="fleet-orchestrator", checkpoint_ref=checkpoint_ref,
+            loss_reason=loss_reason)
 
-    def test_fresh_activity_for_this_attempt_is_recorded_and_the_drain_proceeds(self):
+    def test_new_activity_refuses_an_ordinary_drain_with_no_stop(self):
         record = row()
         driver = ScriptedDriver(record)
         intent = self.intent()
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1,
-                                       observation=view(record), now=10.0)
+                                       observation=view(record), new_activity=True,
+                                       now=10.0)
+
+        self.assertEqual(receipt.outcome, Outcome.REFUSED)
+        self.assertEqual(receipt.code, Code.NEW_ACTIVITY)
+        self.assertIn("RUNNING", receipt.activity)
+        self.assertNotIn("stop", driver.names())
+
+    def test_a_cancellation_proceeds_past_new_activity_and_records_it(self):
+        record = row()
+        driver = ScriptedDriver(record)
+        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
+                             loss_reason="absolute deadline; no checkpoint confirmed")
+
+        receipt = self.coordinator.run(intent, driver, controller_epoch=1,
+                                       observation=view(record), new_activity=True,
+                                       now=10.0)
 
         self.assertEqual(receipt.outcome, Outcome.STOPPED)
         self.assertIn("RUNNING", receipt.activity)
+        self.assertIn("stop", driver.names())
 
     def test_fresh_activity_for_a_replacement_refuses_before_any_effect(self):
         record = row()
@@ -309,7 +331,8 @@ class RaceTests(BaseCase):
 
     def test_a_cancellation_proceeds_past_a_queued_delivery_and_a_live_child(self):
         driver = ScriptedDriver(row())
-        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="")
+        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
+                             loss_reason="absolute deadline; no checkpoint confirmed")
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1,
                                        pending_effects=["e1"], children=["child-1"],
@@ -329,7 +352,8 @@ class CheckpointTests(BaseCase):
         driver = ScriptedDriver(row())
         intent = self.coordinator.request(
             identity=self.identity(), reason=Reason.TASK_FINISHED,
-            requested_by="fleet-orchestrator")
+            requested_by="fleet-orchestrator",
+            loss_reason="no checkpoint confirmed for this attempt")
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1, now=10.0)
 
@@ -371,6 +395,12 @@ class CheckpointTests(BaseCase):
             Intent(intent_id="d", identity=self.identity(), reason="whenever",
                    requested_by="x", loss_reason="why")
 
+    def test_a_request_must_state_a_checkpoint_or_a_loss(self):
+        with self.assertRaises(ValueError):
+            self.coordinator.request(
+                identity=self.identity(), reason=Reason.TASK_FINISHED,
+                requested_by="fleet-orchestrator")
+
 
 class StopOutcomeTests(BaseCase):
     """A lost reply stays unresolved; a wrong target is refused."""
@@ -394,6 +424,20 @@ class StopOutcomeTests(BaseCase):
         receipt = self.coordinator.run(self.intent(), driver, controller_epoch=1, now=10.0)
 
         self.assertEqual(receipt.outcome, Outcome.UNRESOLVED)
+
+    def test_a_reconciled_already_stopped_resource_is_refused_with_no_stop(self):
+        record = row()
+        stopped = dict(record, state=State.STOPPED,
+                       stopped_at="2026-12-22T02:30:00Z")
+        driver = ScriptedDriver(record, reconcile_record=stopped)
+        intent = self.intent()
+
+        receipt = self.coordinator.run(intent, driver, controller_epoch=1, now=10.0)
+
+        self.assertEqual(receipt.outcome, Outcome.REFUSED)
+        self.assertEqual(receipt.code, Code.ALREADY_STOPPED)
+        self.assertEqual(receipt.stopped_at, "2026-12-22T02:30:00Z")
+        self.assertNotIn("stop", driver.names())
 
     def test_a_wrong_stop_target_is_refused_not_owner(self):
         driver = ScriptedDriver(row(), stop_raises=NotOwner("not this resource"))

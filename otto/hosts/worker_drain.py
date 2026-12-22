@@ -99,6 +99,7 @@ class Code:
     STALE_CONTROLLER = "stale-controller"  # this controller's fence is superseded
     PENDING_DELIVERY = "pending-delivery"  # a queued effect is not yet confirmed
     LIVE_CHILD = "live-child"              # a child of this attempt is still running
+    NEW_ACTIVITY = "new-activity"          # fresh work activity; an ordinary drain waits
     CHECKPOINT_LOST = "checkpoint-lost"    # ordinary drain needs a checkpoint; none
     ALREADY_STOPPED = "already-stopped"    # idempotent: the resource is already gone
     NOT_OWNER = "not-owner"                # the stop target is not this operation's
@@ -362,8 +363,6 @@ class DrainCoordinator:
         other.
         """
 
-        if not checkpoint_ref and not loss_reason:
-            loss_reason = "no checkpoint confirmed at request time"
         when = self._clock() if now is None else now
         intent = Intent(
             intent_id=f"drain-{identity.key()}",
@@ -376,10 +375,14 @@ class DrainCoordinator:
             created_at=when,
             notes=tuple(str(note) for note in notes),
         )
-        existing = self.store.intent(identity.key())
-        if existing is not None:
-            return existing
-        return self.store.put_intent(intent)
+        # Serialise the read-modify-write with :meth:`run` and with any
+        # concurrent request: the first intent recorded for an attempt is the
+        # durable decision and is never clobbered by a second writer.
+        with self.serialized(identity.key()):
+            existing = self.store.intent(identity.key())
+            if existing is not None:
+                return existing
+            return self.store.put_intent(intent)
 
     # -- serialize ---------------------------------------------------------
     @contextmanager
@@ -404,6 +407,7 @@ class DrainCoordinator:
     # -- run one attempt ---------------------------------------------------
     def run(self, intent: Intent, driver: StopDriver, *, controller_epoch: int = 0,
             observation: "TaskView | None" = None,
+            new_activity: bool = False,
             pending_effects: Iterable[str] = (), children: Iterable[str] = (),
             now: float | None = None) -> Receipt:
         """Drain one attempt under its fence, rechecking identity before stop.
@@ -416,6 +420,10 @@ class DrainCoordinator:
         ``observation``
             A fresh provider readback seen while draining. A readback for a
             different resource than the intent's is a replacement and refuses.
+        ``new_activity``
+            An observed work-activity signal for this attempt. An ordinary
+            drain is refused while the attempt is doing fresh work; only a
+            cancellation proceeds, and it records the activity.
         ``pending_effects``
             Queued but unconfirmed deliveries. An ordinary drain is held until
             they are reconciled; a cancellation proceeds and records them.
@@ -475,6 +483,14 @@ class DrainCoordinator:
                         resource_id=record.resource_id, controller_epoch=controller_epoch,
                         notes=("a fresh observation belongs to a replacement resource",))
 
+            if not intent.forced and new_activity:
+                return self._receipt(
+                    intent, Outcome.REFUSED, code=Code.NEW_ACTIVITY, at=when,
+                    resource_id=record.resource_id, controller_epoch=controller_epoch,
+                    activity=activity,
+                    notes=("fresh work activity observed for this attempt; an "
+                           "ordinary drain waits for it to fall idle",))
+
             # Queued delivery and a starting child hold an ordinary drain.
             if not intent.forced and pending:
                 return self._receipt(
@@ -496,6 +512,8 @@ class DrainCoordinator:
                 notes.append(f"cancellation proceeds with {len(pending)} unconfirmed effect(s)")
             if intent.forced and kids:
                 notes.append(f"cancellation fences {len(kids)} running child(ren)")
+            if intent.forced and new_activity:
+                notes.append("cancellation proceeds despite fresh work activity")
 
             checkpoint_ref = intent.checkpoint_ref
             loss_reason = intent.loss_reason
@@ -538,6 +556,15 @@ class DrainCoordinator:
                     loss_reason=loss_reason, pending_effects=pending, children=kids,
                     controller_epoch=controller_epoch, activity=activity,
                     notes=tuple(notes) + ("identity changed between checkpoint and stop",))
+            if current.state == State.STOPPED:
+                return self._receipt(
+                    intent, Outcome.REFUSED, code=Code.ALREADY_STOPPED, at=when,
+                    resource_id=current.resource_id, stopped_at=current.stopped_at,
+                    checkpoint_ref=checkpoint_ref, loss_reason=loss_reason,
+                    pending_effects=pending, children=kids,
+                    controller_epoch=controller_epoch, activity=activity,
+                    notes=tuple(notes) + ("the provider already read this resource "
+                                          "back as stopped",))
 
             try:
                 stopped = driver.stop(intent.identity.operation_id,
