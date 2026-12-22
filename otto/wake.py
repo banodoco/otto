@@ -1372,13 +1372,14 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: (``board``, ``trusted``, ``wake``, ``wake_owner``). A row carrying anything
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``), plus the immutable
+#: ``repo_id`` a Quick-chat thread keys its identity by. A row carrying anything
 #: else is refused rather than read, so a second declaration cannot be smuggled
 #: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake", "wake_owner"})
+                          "board", "trusted", "wake", "wake_owner", "repo_id"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 
@@ -1405,8 +1406,10 @@ class WakeRoute:
     """One running assignment's reachability, exactly as ``derive_routes`` emits it.
 
     A route is the mailbox (``session``), the trust set and the board of one
-    ``binding_id``+``generation``. It carries no instance id, account or
-    credential: a route that named one would tie a role to one machine again.
+    ``binding_id``+``generation``, plus -- for a Quick-chat thread -- the
+    immutable ``repo_id`` its identity is keyed by. It carries no instance id,
+    account or credential: a route that named one would tie a role to one machine
+    again.
     """
 
     role: str
@@ -1418,6 +1421,11 @@ class WakeRoute:
     trusted: tuple[str, ...] = ()
     wake: bool = True
     wake_owner: str = "relay"
+    #: The repository's immutable numeric id, when the route names one. A
+    #: Quick-chat thread resolves by ``(repo_id, issue)``, so ``#12`` in one
+    #: repository can never bind to ``#12`` in another; a role route that names
+    #: none is not a Quick-chat thread.
+    repo_id: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1438,6 +1446,8 @@ class WakeRoute:
                               "declare wake = false")
         if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
             raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
+        if self.repo_id is not None and (type(self.repo_id) is not int or self.repo_id < 1):
+            raise WakeRefused("a route's repo_id must be a positive integer")
         trusted = tuple(_route_text(login, "trusted login")
                         for login in (self.trusted or ()))
         if self.wake and not trusted:
@@ -1464,7 +1474,8 @@ class WakeRoute:
                    generation=route["generation"], session=route["session"],
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
                    wake=route.get("wake", True),
-                   wake_owner=str(route.get("wake_owner") or "relay"))
+                   wake_owner=str(route.get("wake_owner") or "relay"),
+                   repo_id=route.get("repo_id"))
 
     @property
     def repository(self) -> str:
@@ -1487,7 +1498,8 @@ class WakeRoute:
     def to_dict(self) -> dict[str, Any]:
         return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
                 "generation": self.generation, "session": self.session,
-                "board": self.board, "trusted": list(self.trusted), "wake": self.wake}
+                "board": self.board, "trusted": list(self.trusted),
+                "wake": self.wake, "repo_id": self.repo_id}
 
 
 class JobObservation(Protocol):

@@ -57,7 +57,7 @@ def role_row(*, wake_enabled=True, board=BOARD, session="ra-orchestrator"):
 def chat_row(issue=11, **overrides):
     row = {"role": "quick-chat", "run": RUN, "binding_id": f"chat:{REPO_ID}/{issue}",
            "generation": 1, "session": f"quick-chat-{issue}", "board": f"{REPO}#{issue}",
-           "trusted": [OWNER]}
+           "trusted": [OWNER], "repo_id": REPO_ID}
     row.update(overrides)
     return row
 

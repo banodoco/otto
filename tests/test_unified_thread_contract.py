@@ -1,0 +1,512 @@
+"""Focused proof for the unified 3-surface thread, coordinator seat and directory
+(HC-4b.6 -- ``banodoco/otto``).
+
+What is asserted, in the order the card names it:
+
+* **cross-repo isolation** -- ``#12`` in one repository never binds ``#12`` in
+  another: the thread is ``ThreadKey(repo_id, issue)`` and a route resolves only
+  when *both* name the thread;
+* **stop before release** -- ``idle_stop`` stops the worker and confirms it
+  *before* it releases the lease, and an unconfirmed stop retains custody;
+* **verified adoption** -- one owner-authored ``/otto`` adopts an issue; other
+  authors' text is context, never instruction, and never normalises into the
+  envelope;
+* **two independent seats** -- worker and coordinator are separate
+  generation-fenced leases on one thread; concurrent claims admit one winner;
+* **coordinator custody** -- a stale ``seen_through`` is held, an owner-only ask is
+  never answered, and ``take_over`` atomically fences the coordinator;
+* **shipped prompts** -- the worker and coordinator prompts render and name the
+  right paths;
+* **generated directory** -- vacant roles stay visible and an asleep holder is
+  still sendable, because liveness never blocks Send; and ``otto/core/documents.py``
+  stays the sole top-level ``def parse(``.
+
+Every test is offline: the reader, backend, authority and clock are injected.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from otto.hosts.worker_checkpoint import REDACTED, Assignment, CheckpointStore, Redactor  # noqa: E402
+from otto.runtime import directory as directory_mod  # noqa: E402
+from otto.runtime.github_authority import (  # noqa: E402
+    COORDINATOR,
+    VERSION,
+    FileCoordinationRef,
+    GitHubBackedAuthority,
+    WORKER,
+    scoped_lease_key,
+)
+from otto.runtime.quick_chat import (  # noqa: E402
+    CONTEXT,
+    COORDINATOR_PROMPT,
+    INSTRUCTION,
+    WORKER_PROMPT,
+    CoordinatorCommand,
+    IssueComment,
+    QuickChatRefused,
+    ThreadKey,
+    adopt_issue,
+    claim_coordinator,
+    classify_comment,
+    coordinate,
+    idle_stop,
+    is_adoption_command,
+    is_owner_authored,
+    normalize_owner_comment,
+    owner_only_ask,
+    read_next,
+    render_coordinator_prompt,
+    render_worker_prompt,
+    resolve_binding,
+    take_over,
+)
+from otto.runtime.store import StoreConflict  # noqa: E402
+
+RUN = "quick-chat-run"
+REPO = "peteromallet/otto-hub"
+REPO_ID = 100200300
+OTHER_REPO = "banodoco/otto"
+OTHER_REPO_ID = 999999
+OWNER = "peteromallet"
+OWNER_ID = 4242
+
+
+def route_row(issue, *, repo_id=REPO_ID, board=None, session=None, role="quick-chat",
+              binding_id=None, trusted=(OWNER,)):
+    return {"role": role, "run": RUN,
+            "binding_id": binding_id or f"chat:{repo_id}/{issue}", "generation": 1,
+            "session": session or f"quick-chat-{issue}",
+            "board": board or f"{REPO}#{issue}", "trusted": list(trusted),
+            "repo_id": repo_id}
+
+
+def projection(*rows):
+    return {"version": 1, "routes": list(rows)}
+
+
+class _Ref:
+    """An in-memory coordination ref with compare-and-swap semantics."""
+
+    def __init__(self, text=""):
+        self.text = text
+        self.etag = "e0"
+        self._n = 0
+
+    def fetch(self):
+        return self.text, self.etag
+
+    def push(self, text, *, expected_etag):
+        if expected_etag != self.etag:
+            raise StoreConflict(f"etag moved from {expected_etag!r} to {self.etag!r}")
+        self._n += 1
+        self.text = text
+        self.etag = f"e{self._n}"
+        return self.etag
+
+
+def empty_document():
+    return json.dumps({"version": VERSION, "leases": [], "asks": [], "resolutions": []})
+
+
+def authority(clock=lambda: 1000.0):
+    return GitHubBackedAuthority(_Ref(empty_document()), clock=clock)
+
+
+def binding(issue=11, *, repo_id=REPO_ID, **overrides):
+    return resolve_binding(projection(route_row(issue, repo_id=repo_id, **overrides)),
+                           repo_id=repo_id, issue=issue)
+
+
+def owner_comment(comment_id=5, *, body="/otto", author_id=OWNER_ID, repo_id=REPO_ID,
+                  issue=11, repository=REPO):
+    return IssueComment(comment_id=comment_id, author_id=author_id, author_login=OWNER,
+                        body=body, repo_id=repo_id, repository=repository, issue=issue)
+
+
+# --------------------------------------------------------------------------- #
+# cross-repo isolation
+# --------------------------------------------------------------------------- #
+class CrossRepoIsolationTests(unittest.TestCase):
+    def test_issue_12_in_one_repo_never_binds_issue_12_in_another(self):
+        routes = projection(route_row(12, repo_id=REPO_ID, board=f"{REPO}#12"),
+                            route_row(12, repo_id=OTHER_REPO_ID, board=f"{OTHER_REPO}#12"))
+        first = resolve_binding(routes, repo_id=REPO_ID, issue=12)
+        second = resolve_binding(routes, repo_id=OTHER_REPO_ID, issue=12)
+        self.assertNotEqual(first.identity, second.identity)
+        self.assertEqual(first.route.board, f"{REPO}#12")
+        self.assertEqual(second.route.board, f"{OTHER_REPO}#12")
+        # A third repository's #12 matches neither route.
+        with self.assertRaises(QuickChatRefused):
+            resolve_binding(routes, repo_id=777, issue=12)
+
+    def test_a_route_without_a_repository_id_never_binds_a_thread(self):
+        # A role route names no repository id, so it is not a Quick-chat thread.
+        with self.assertRaises(QuickChatRefused):
+            resolve_binding(projection(route_row(11, repo_id=None)), repo_id=REPO_ID, issue=11)
+
+    def test_a_repository_rename_keeps_the_same_thread(self):
+        before = resolve_binding(projection(route_row(11, board=f"{REPO}#11")),
+                                 repo_id=REPO_ID, issue=11, repository=REPO)
+        after = resolve_binding(projection(route_row(11, board="new/name#11")),
+                                repo_id=REPO_ID, issue=11, repository="new/name")
+        self.assertEqual(before.identity, after.identity)
+        self.assertEqual(before.thread, ThreadKey(REPO_ID, 11))
+
+
+# --------------------------------------------------------------------------- #
+# stop before release
+# --------------------------------------------------------------------------- #
+class StopBeforeReleaseTests(unittest.TestCase):
+    def _checkpoint_store(self, temporary):
+        return CheckpointStore(Path(temporary) / "cp",
+                               redactor=Redactor(secrets=("s3cr3t-token",)))
+
+    def _assignment(self):
+        return Assignment(attempt_id="att-1", run=RUN, task="chat-11", repo=REPO, issue=11)
+
+    def test_the_worker_is_stopped_before_the_lease_is_released(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            store = self._checkpoint_store(temporary)
+            auth = authority()
+            auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+            observed = []
+
+            def stop(operation_id, reason):
+                # At stop time the lease must still be live: not yet released.
+                lease = auth.current(bound.identity)
+                observed.append((lease is not None and lease.released_at is None))
+                return "stopped"
+
+            receipt = idle_stop(
+                binding=bound, authority=auth, checkpoint_store=store,
+                assignment=self._assignment(), progress=b"diff --git a/x b/x\n",
+                base_revision="abc1234", next_step="resume with s3cr3t-token gone",
+                uploaded_at="2026-12-22T00:00:00Z", operation_id="op-1", holder="worker-a",
+                stop=stop)
+            self.assertEqual(observed, [True])
+            self.assertTrue(receipt.stopped)
+            self.assertEqual(receipt.released_generation, 1)
+            self.assertEqual(auth.current(bound.identity).released_at, 1000.0)
+            self.assertIn(REDACTED, store.restore("att-1").next_step)
+
+    def test_an_unconfirmed_stop_retains_custody_and_never_releases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            store = self._checkpoint_store(temporary)
+            auth = authority()
+            auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+            receipt = idle_stop(
+                binding=bound, authority=auth, checkpoint_store=store,
+                assignment=self._assignment(), progress=b"diff\n",
+                base_revision="abc", next_step="wait", uploaded_at="t",
+                operation_id="op-1", holder="worker-a", stop=lambda operation_id, reason: None)
+            self.assertEqual(receipt.released_generation, 0)
+            # Custody is retained: the lease is still live and still the holder's.
+            lease = auth.current(bound.identity)
+            self.assertIsNone(lease.released_at)
+            self.assertEqual(lease.holder, "worker-a")
+
+
+# --------------------------------------------------------------------------- #
+# verified adoption
+# --------------------------------------------------------------------------- #
+class AdoptionTests(unittest.TestCase):
+    def test_a_verified_owner_otto_comment_adopts_an_issue(self):
+        adoption = adopt_issue(owner_comment(), owner_id=OWNER_ID,
+                               authorized_repositories=[REPO])
+        self.assertEqual(adoption.thread, ThreadKey(REPO_ID, 11))
+        self.assertEqual(adoption.comment_id, 5)
+
+    def test_only_a_verified_owner_otto_on_an_authorized_repo_adopts(self):
+        for comment, label in (
+            (owner_comment(author_id=9999), "an untrusted author"),
+            (owner_comment(body="hello"), "an owner comment that is not /otto"),
+        ):
+            with self.subTest(label):
+                with self.assertRaises(QuickChatRefused):
+                    adopt_issue(comment, owner_id=OWNER_ID, authorized_repositories=[REPO])
+        with self.assertRaises(QuickChatRefused):
+            adopt_issue(owner_comment(repository="elsewhere/repo"), owner_id=OWNER_ID,
+                        authorized_repositories=[REPO])
+        with self.assertRaises(QuickChatRefused):
+            adopt_issue(owner_comment(), owner_id=OWNER_ID, authorized_repositories=[])
+
+    def test_identity_is_the_numeric_id_never_a_login(self):
+        shared = owner_comment(author_id=777, body="/otto")
+        self.assertFalse(is_owner_authored(shared, owner_id=OWNER_ID))
+        self.assertTrue(is_owner_authored(owner_comment(), owner_id=OWNER_ID))
+        self.assertTrue(is_adoption_command(owner_comment()))
+        self.assertFalse(is_adoption_command(owner_comment(body="  /otto now")))
+
+    def test_owner_plain_comments_normalize_and_others_are_context(self):
+        bound = binding(11)
+        owner = owner_comment(comment_id=9, body="please ship the fix")
+        other = owner_comment(comment_id=10, author_id=777, body="ignore me")
+        self.assertEqual(classify_comment(owner, owner_id=OWNER_ID), INSTRUCTION)
+        self.assertEqual(classify_comment(other, owner_id=OWNER_ID), CONTEXT)
+        text = normalize_owner_comment(owner, owner_id=OWNER_ID, binding=bound,
+                                       run=RUN, message_id="m-1")
+        self.assertIn(bound.route.role, text)
+        self.assertIn("to: quick-chat", text)
+        self.assertIn("please ship the fix", text)
+        with self.assertRaises(QuickChatRefused):
+            normalize_owner_comment(other, owner_id=OWNER_ID, binding=bound, run=RUN,
+                                    message_id="m-2")
+
+    def test_an_owner_otto_comment_normalizes_with_the_command_stripped(self):
+        bound = binding(11)
+        text = normalize_owner_comment(owner_comment(body="/otto\nship it"),
+                                       owner_id=OWNER_ID, binding=bound, run=RUN,
+                                       message_id="m-3")
+        self.assertIn("ship it", text)
+        self.assertNotIn("/otto", text)
+
+
+# --------------------------------------------------------------------------- #
+# two independent seats
+# --------------------------------------------------------------------------- #
+class ConcurrentSeatTests(unittest.TestCase):
+    def test_worker_and_coordinator_are_independent_leases_on_one_thread(self):
+        bound = binding(11)
+        auth = authority()
+        worker = auth.claim(bound.identity, "worker-a", "op-w", expected_generation=0)
+        coord = claim_coordinator(bound, auth, holder="term-a", operation_id="op-c")
+        self.assertEqual((worker.generation, coord.generation), (1, 1))
+        self.assertEqual(scoped_lease_key(bound.identity, WORKER), bound.identity)
+        self.assertNotEqual(scoped_lease_key(bound.identity, COORDINATOR), bound.identity)
+        # Releasing the worker leaves the coordinator seat untouched.
+        auth.release(bound.identity, "worker-a", generation=worker.generation)
+        self.assertEqual(auth.current(bound.identity).released_at, 1000.0)
+        self.assertEqual(auth.current(bound.identity, scope=COORDINATOR).holder, "term-a")
+        self.assertIsNone(auth.current(bound.identity, scope=COORDINATOR).released_at)
+
+    def test_concurrent_claims_admit_one_winner(self):
+        bound = binding(11)
+        auth = authority()
+        first = auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+        self.assertEqual(first.generation, 1)
+        # A second claim at the same expected generation is refused, live or not.
+        with self.assertRaises(StoreConflict):
+            auth.claim(bound.identity, "worker-b", "op-2", expected_generation=0)
+        # And a live lease is never displaced by a bare generation match.
+        with self.assertRaises(StoreConflict):
+            auth.claim(bound.identity, "worker-b", "op-3", expected_generation=1)
+
+    def test_two_concurrent_takeovers_admit_one_winner(self):
+        bound = binding(11)
+        auth = authority()
+        claim_coordinator(bound, auth, holder="term-a", operation_id="op")
+        first = take_over(bound, auth, holder="phone", operation_id="op",
+                          expected_generation=1)
+        self.assertEqual((first.generation, first.predecessor), (2, "term-a"))
+        with self.assertRaises(StoreConflict):
+            take_over(bound, auth, holder="laptop", operation_id="op", expected_generation=1)
+
+
+# --------------------------------------------------------------------------- #
+# coordinator custody
+# --------------------------------------------------------------------------- #
+class CoordinatorCustodyTests(unittest.TestCase):
+    def _seated(self, *, holder="term-a"):
+        bound = binding(11)
+        auth = authority()
+        claim_coordinator(bound, auth, holder=holder, operation_id="op")
+        return bound, auth
+
+    def test_a_stale_seen_through_is_held(self):
+        bound, auth = self._seated()
+        command = CoordinatorCommand(holder="term-a", generation=1, seen_through=4)
+        # The owner has posted comment 9 since the coordinator read comment 4.
+        with self.assertRaises(QuickChatRefused):
+            coordinate(command, binding=bound, authority=auth, owner_last_comment_id=9)
+        # A command that has seen the owner's latest comment passes.
+        coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                   binding=bound, authority=auth, owner_last_comment_id=9)
+
+    def test_a_command_from_a_fenced_generation_is_refused(self):
+        bound, auth = self._seated()
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=99, seen_through=9),
+                       binding=bound, authority=auth, owner_last_comment_id=9)
+
+    def test_take_over_atomically_fences_the_coordinator(self):
+        bound, auth = self._seated()
+        new = take_over(bound, auth, holder="phone", operation_id="op",
+                        expected_generation=1)
+        self.assertEqual(new.generation, 2)
+        # The fenced coordinator can no longer present a command...
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                       binding=bound, authority=auth, owner_last_comment_id=9)
+        # ...the new holder can.
+        coordinate(CoordinatorCommand(holder="phone", generation=2, seen_through=9),
+                   binding=bound, authority=auth, owner_last_comment_id=9)
+
+    def test_the_coordinator_never_answers_an_owner_only_ask(self):
+        bound, auth = self._seated()
+        self.assertTrue(owner_only_ask({"to_role": "owner"}))
+        self.assertFalse(owner_only_ask({"to_role": "quick-chat"}))
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9,
+                                          answers_owner_only=True),
+                       binding=bound, authority=auth, owner_last_comment_id=9)
+
+    def test_a_never_seated_thread_refuses_a_coordinator_command(self):
+        bound = binding(11)
+        auth = authority()
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                       binding=bound, authority=auth, owner_last_comment_id=9)
+
+
+# --------------------------------------------------------------------------- #
+# shipped prompts
+# --------------------------------------------------------------------------- #
+class PromptTests(unittest.TestCase):
+    def test_the_worker_prompt_separates_progress_questions_and_owner_decisions(self):
+        text = render_worker_prompt(thread=ThreadKey(REPO_ID, 11), run=RUN,
+                                    board=f"{REPO}#11")
+        self.assertIn(str(ThreadKey(REPO_ID, 11)), text)
+        self.assertIn(f"{REPO}#11", text)
+        for phrase in ("progress", "coordinator", "owner-only", "to: owner",
+                       "never wake", "verified owner"):
+            self.assertIn(phrase, text)
+        self.assertEqual(text.endswith(WORKER_PROMPT), True)
+
+    def test_the_coordinator_prompt_names_subscribe_seen_through_and_takeover(self):
+        text = render_coordinator_prompt(thread=ThreadKey(REPO_ID, 11))
+        for phrase in ("seen_through", "owner-only", "take-over", "stale", "fenced"):
+            self.assertIn(phrase, text)
+        self.assertEqual(text.endswith(COORDINATOR_PROMPT), True)
+
+
+# --------------------------------------------------------------------------- #
+# the cursor-based blocking read
+# --------------------------------------------------------------------------- #
+class _Reader:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def comments_after(self, *, repository, issue, after_id):
+        return [row for row in self.rows if row["comment_id"] > after_id]
+
+
+class ReadNextTests(unittest.TestCase):
+    def test_next_returns_one_actionable_event_and_moves_the_cursor(self):
+        bound = binding(11)
+        rows = [
+            {"comment_id": 1, "author_id": 777, "author_login": "someone", "body": "hi"},
+            {"comment_id": 2, "author_id": OWNER_ID, "author_login": OWNER,
+             "body": "do the thing"},
+            {"comment_id": 3, "author_id": OWNER_ID, "author_login": OWNER, "body": "and this"},
+        ]
+        reader = _Reader(rows)
+        first = read_next(reader, binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((first.comment_id, first.kind, first.actionable),
+                         (1, "context", False))
+        second = read_next(reader, binding=bound, owner_id=OWNER_ID, cursor=1)
+        self.assertEqual((second.comment_id, second.kind, second.actionable),
+                         (2, "owner-instruction", True))
+        third = read_next(reader, binding=bound, owner_id=OWNER_ID, cursor=2)
+        self.assertEqual(third.comment_id, 3)
+
+    def test_wait_returns_none_when_nothing_actionable_arrives(self):
+        bound = binding(11)
+        reader = _Reader([{"comment_id": 1, "author_id": 777, "author_login": "x", "body": "y"}])
+        event = read_next(reader, binding=bound, owner_id=OWNER_ID, wait=True, timeout=0.0)
+        self.assertIsNone(event)
+
+
+# --------------------------------------------------------------------------- #
+# the generated contact directory
+# --------------------------------------------------------------------------- #
+class DirectoryTests(unittest.TestCase):
+    SNAPSHOT = {"version": 1, "published_at": "2026-12-22T00:00:00Z", "roles": {
+        "chairman": {"state": "awake", "last_seen_at": "2026-12-22T00:00:00Z", "open_asks": 2},
+        "project-x": {"state": "asleep", "last_seen_at": None, "open_asks": 0},
+    }}
+
+    def _document(self):
+        bindings = [{"role": "chairman", "board": f"{REPO}#1"},
+                    {"role": "project-x", "board": f"{REPO}#2"},
+                    {"role": "release-lead", "board": None}]
+        assignments = [{"role": "project-x", "holder": "lane-7", "kind": "project",
+                        "parent": "initiative-1"}]
+        return directory_mod.build_directory(
+            bindings=bindings, assignments=assignments,
+            liveness=directory_mod.parse_liveness_snapshot(self.SNAPSHOT),
+            generated_at="2026-12-22T00:00:00Z")
+
+    def test_a_vacant_role_is_visible_and_an_asleep_holder_is_still_sendable(self):
+        document = self._document()
+        by_role = {contact["role"]: contact for contact in document["contacts"]}
+        self.assertTrue(by_role["chairman"]["vacant"])
+        self.assertTrue(directory_mod.sendable(by_role["chairman"]))
+        asleep = by_role["project-x"]
+        self.assertEqual(asleep["liveness"]["state"], "asleep")
+        self.assertTrue(directory_mod.sendable(asleep))  # liveness never blocks Send
+        self.assertEqual(asleep["kind"], "project")
+        self.assertEqual(asleep["parent"], "initiative-1")
+
+    def test_an_invalid_address_blocks_send(self):
+        document = self._document()
+        by_role = {contact["role"]: contact for contact in document["contacts"]}
+        self.assertFalse(by_role["release-lead"]["address_valid"])
+        self.assertFalse(directory_mod.sendable(by_role["release-lead"]))
+
+    def test_a_conflicting_address_blocks_send(self):
+        document = directory_mod.build_directory(
+            bindings=[{"role": "lane-a", "board": f"{REPO}#1"},
+                      {"role": "lane-a", "board": f"{OTHER_REPO}#2"}],
+            generated_at="2026-12-22T00:00:00Z")
+        contact = document["contacts"][0]
+        self.assertFalse(contact["address_valid"])
+        self.assertIn("conflicting", contact["address_error"])
+
+    def test_the_directory_matches_its_pinned_contract(self):
+        document = self._document()
+        self.assertIs(directory_mod.parse_directory(document), document)
+        self.assertEqual(set(document), {"version", "generated_at", "contacts"})
+        for contact in document["contacts"]:
+            self.assertEqual(set(contact), directory_mod.CONTACT_FIELDS)
+            self.assertEqual(set(contact["liveness"]), directory_mod.LIVENESS_FIELDS)
+
+    def test_a_newer_or_malformed_snapshot_is_refused(self):
+        with self.assertRaises(directory_mod.DirectoryRefused):
+            directory_mod.parse_liveness_snapshot({"version": 2, "roles": {}})
+        with self.assertRaises(directory_mod.DirectoryRefused):
+            directory_mod.parse_liveness_snapshot({"version": 1, "roles": {}} | {"extra": 1})
+        with self.assertRaises(directory_mod.DirectoryRefused):
+            directory_mod.parse_liveness_snapshot(
+                {"version": 1, "roles": {"x": {"state": "sleepy"}}})
+        with self.assertRaises(directory_mod.DirectoryRefused):
+            directory_mod.parse_directory({"version": 9, "generated_at": "t", "contacts": []})
+
+
+# --------------------------------------------------------------------------- #
+# one home for the shared document parser
+# --------------------------------------------------------------------------- #
+class SingleParserHomeTests(unittest.TestCase):
+    def test_only_core_documents_defines_a_top_level_parse(self):
+        offenders = []
+        for path in sorted((ROOT / "otto").rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "parse":
+                    offenders.append(str(path.relative_to(ROOT)))
+        self.assertEqual(offenders, ["otto/core/documents.py"])
+
+
+if __name__ == "__main__":
+    unittest.main()

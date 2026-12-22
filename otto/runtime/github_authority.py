@@ -12,9 +12,9 @@ Identity
 
 Every record is keyed by the immutable ``(repo_id, issue_number)`` pair -- a
 repository's numeric id never changes and an issue number is never reused --
-plus, for a lease, its fencing ``generation``.  A lease key is the canonical
-:func:`lease_key` string, so a lease survives a repository rename and can never
-be confused with the same number in another repository.
+* :meth:`CoordinationRef.push` writes a new document **only if** the ETag still
+  matches the one that was read -- a compare-and-swap -- and raises
+  :class:`otto.runtime.store.StoreConflict` otherwise.
 
 Fencing and fail-closed behaviour
 ---------------------------------
@@ -34,10 +34,15 @@ stale generation is refused rather than allowed to displace its successor, and a
 read that cannot be reached refuses rather than projecting a partial snapshot.
 A claim also refuses to displace a lease that is still **live** (unreleased and
 inside its TTL) unless ``allow_takeover`` is passed, so a bare generation match
-never steals an active holder; only ``HC-4b.4``'s drained, fenced handoff may.
-And the append-only log is read *last-wins* at the highest generation -- exactly
-as the disposable cache materialises it -- so a released lease is never read
-back as live.
+never steals an active holder; only an explicit, fenced takeover
+(:meth:`GitHubBackedAuthority.take_over`) may.
+
+Two seats, one thread. A thread carries two *independently fenced* custody slots
+on the same key: the **worker** that does the work and the **coordinator** a
+terminal holds. They are the same :class:`otto.runtime.store.FencedLease` records
+with the same generation-fenced TTL semantics, distinguished only by their scope
+(:func:`scoped_lease_key`), so either can disappear, expire or be taken over
+without disturbing the other -- and there is no second store.
 """
 from __future__ import annotations
 
@@ -57,11 +62,16 @@ from .store import (
 )
 
 __all__ = [
+    "COORDINATOR",
     "CoordinationRef",
+    "FileCoordinationRef",
     "GitHubBackedAuthority",
+    "LEASE_SCOPES",
     "VERSION",
+    "WORKER",
     "lease_key",
     "parse_coordination",
+    "scoped_lease_key",
 ]
 
 #: The coordination document schema.  An unseen version is refused rather than
@@ -69,6 +79,13 @@ __all__ = [
 VERSION = 1
 
 _DOCUMENT_KEYS = frozenset({"version", "leases", "asks", "resolutions"})
+
+#: The two custody slots one thread carries. A **worker** does the work; a
+#: **coordinator** is the terminal's seat. Both are generation-fenced TTL leases
+#: over the same thread key, so either can vanish independently.
+WORKER = "worker"
+COORDINATOR = "coordinator"
+LEASE_SCOPES = (WORKER, COORDINATOR)
 
 
 def lease_key(repo_id: int, issue: int) -> str:
@@ -78,6 +95,24 @@ def lease_key(repo_id: int, issue: int) -> str:
     if isinstance(issue, bool) or not isinstance(issue, int) or issue <= 0:
         raise StoreRefused("issue must be a positive integer")
     return f"repo:{repo_id}#issue:{issue}"
+
+
+def scoped_lease_key(key: str, scope: str = WORKER) -> str:
+    """The one coordination slot for a thread ``key`` at a given lease ``scope``.
+
+    A thread's two seats -- :data:`WORKER` and :data:`COORDINATOR` -- must never
+    fence each other, so each gets its own slot in the one coordination document.
+    The worker slot is the bare thread key (so today's single-seat leases are
+    unchanged); the coordinator slot is that key suffixed with its scope. Both are
+    written, read and CAS-moved by exactly the same machinery, so there is one
+    store and two independent fences.
+    """
+    if not isinstance(key, str) or not key.strip() or key != key.strip():
+        raise StoreRefused("a lease key must be one nonempty line")
+    if scope not in LEASE_SCOPES:
+        raise StoreRefused(f"unknown lease scope {scope!r}; expected one of "
+                           + ", ".join(LEASE_SCOPES))
+    return key if scope == WORKER else f"{key}#scope:{scope}"
 
 
 @runtime_checkable
@@ -92,6 +127,51 @@ class CoordinationRef(Protocol):
 
         Raises :class:`otto.runtime.store.StoreConflict` when it moved.
         """
+
+
+class FileCoordinationRef:
+    """A :class:`CoordinationRef` over one local JSON file: the terminal's read/write.
+
+    The coordination *document* is the store; a Git ref and a local file are two
+    transports of the same document, not two stores. A terminal in a checkout (or
+    a test) uses this transport; the ETag is the file's content hash, so a push
+    based on a stale read is refused exactly as the Git ref refuses one. A file
+    that does not exist yet reads as the empty, valid document.
+    """
+
+    def __init__(self, path: Any) -> None:
+        from pathlib import Path
+
+        self.path = Path(path)
+
+    def _etag(self, text: str) -> str:
+        import hashlib
+
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+    def fetch(self) -> tuple[str, str]:
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        except OSError as exc:
+            raise StoreRefused(f"the coordination file could not be read: {exc}") from exc
+        if not text.strip():
+            text = json.dumps({"version": VERSION, "leases": [], "asks": [],
+                               "resolutions": []})
+        return text, self._etag(text)
+
+    def push(self, text: str, *, expected_etag: str) -> str:
+        current, etag = self.fetch()
+        if etag != expected_etag:
+            raise StoreConflict(
+                f"the coordination file moved from {expected_etag!r} to {etag!r}")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            raise StoreRefused(f"the coordination file could not be written: {exc}") from exc
+        return self._etag(text)
 
 
 def _ask_record(data: Any, fields: tuple[str, ...], kind: str) -> Mapping[str, Any]:
@@ -166,36 +246,45 @@ class GitHubBackedAuthority:
                                  asks=read.asks, resolutions=read.resolutions,
                                  digest=read.etag)
 
-    def generation(self, key: str) -> int:
-        """The current fence for ``key``: 0 when GitHub/Git records no lease."""
+    def generation(self, key: str, *, scope: str = WORKER) -> int:
+        """The current fence for ``key`` in ``scope``: 0 when no lease is recorded."""
         read = self._read()
-        return max((l.generation for l in read.leases if l.key == key), default=0)
+        slot = scoped_lease_key(key, scope)
+        return max((l.generation for l in read.leases if l.key == slot), default=0)
+
+    def current(self, key: str, *, scope: str = WORKER) -> FencedLease | None:
+        """The latest record for ``key`` in ``scope``: highest generation, last written."""
+        return self._current(self._read(), scoped_lease_key(key, scope))
 
     # -- compare-and-swap writes -------------------------------------------
     def claim(self, key: str, holder: str, operation_id: str, *,
-              expected_generation: int, ttl_seconds: float | None = None,
-              now: float | None = None, allow_takeover: bool = False) -> FencedLease:
-        """Take the next generation on ``key``, or ``StoreConflict`` on a stale fence.
+              scope: str = WORKER, expected_generation: int,
+              ttl_seconds: float | None = None, now: float | None = None,
+              allow_takeover: bool = False) -> FencedLease:
+        """Take the next generation on ``key``/``scope``, or ``StoreConflict`` on a stale fence.
 
         A claim is refused when the current lease is still *live* (unreleased and
         inside its TTL) unless ``allow_takeover`` is set: an active holder is
         only ever displaced by an explicit, fenced takeover (``HC-4b.4``'s
-        drained ``RT-1``/``RT-3`` handoff), never by a bare generation match.
+        drained ``RT-1``/``RT-3`` handoff, or a coordinator takeover), never by a
+        bare generation match. The two scopes fence independently, so claiming
+        the coordinator seat never displaces the worker and vice versa.
         """
+        slot = scoped_lease_key(key, scope)
         read = self._read()
-        current = self._current(read, key)
+        current = self._current(read, slot)
         held = 0 if current is None else current.generation
         if held != expected_generation:
             raise StoreConflict(
-                f"lease {key!r} is at generation {held}, not the expected "
+                f"lease {slot!r} is at generation {held}, not the expected "
                 f"{expected_generation}; a stale claimant never displaces its successor")
         if current is not None and current.live(self._now(now)) and not allow_takeover:
             raise StoreConflict(
-                f"lease {key!r} generation {current.generation} is held live by "
+                f"lease {slot!r} generation {current.generation} is held live by "
                 f"{current.holder!r} until {current.expires_at}; displacing it needs an "
                 f"explicit, fenced takeover")
         fields: dict[str, Any] = {
-            "key": key, "holder": holder, "operation_id": operation_id,
+            "key": slot, "holder": holder, "operation_id": operation_id,
             "generation": held + 1, "acquired_at": self._now(now),
             "ttl_seconds": (DEFAULT_TTL_SECONDS if ttl_seconds is None else ttl_seconds),
             "released_at": None,
@@ -205,24 +294,41 @@ class GitHubBackedAuthority:
         self._write(read, leases=(*read.leases, lease))
         return lease
 
-    def release(self, key: str, holder: str, *, generation: int,
+    def take_over(self, key: str, holder: str, operation_id: str, *,
+                  expected_generation: int, ttl_seconds: float | None = None,
+                  now: float | None = None) -> FencedLease:
+        """The owner's takeover: atomically fence the coordinator seat and claim it.
+
+        A takeover claims the :data:`COORDINATOR` slot with ``allow_takeover``, so
+        it displaces a live coordinator in one compare-and-swap: the seat moves to
+        ``holder`` at the next generation and the fenced coordinator's stale
+        generation can no longer present a command. Only one of two concurrent
+        takeovers wins -- the other's push conflicts on the moved ETag. The worker
+        seat is never touched.
+        """
+        return self.claim(key, holder, operation_id, scope=COORDINATOR,
+                          expected_generation=expected_generation,
+                          ttl_seconds=ttl_seconds, now=now, allow_takeover=True)
+
+    def release(self, key: str, holder: str, *, scope: str = WORKER, generation: int,
                 now: float | None = None) -> FencedLease:
-        """Close the lease ``key``/``generation`` held by ``holder``.
+        """Close the lease ``key``/``scope``/``generation`` held by ``holder``.
 
         The closed transition is appended to the log, so the released record is
-        the latest for ``(key, generation)`` and both this module's ``_current``
+        the latest for ``(slot, generation)`` and both this module's ``_current``
         and the cache's materialisation read the same holder.  A repeat release
         of an already-released lease is refused.
         """
+        slot = scoped_lease_key(key, scope)
         read = self._read()
-        current = self._current(read, key)
+        current = self._current(read, slot)
         if current is None or current.generation != generation or current.holder != holder:
             held = "nothing" if current is None else f"generation {current.generation} held by {current.holder!r}"
             raise StoreConflict(
-                f"lease {key!r} generation {generation} for {holder!r} was superseded by {held}")
+                f"lease {slot!r} generation {generation} for {holder!r} was superseded by {held}")
         if current.released_at is not None:
             raise StoreConflict(
-                f"lease {key!r} generation {generation} was already released at "
+                f"lease {slot!r} generation {generation} was already released at "
                 f"{current.released_at}")
         released = FencedLease(
             key=current.key, holder=current.holder, operation_id=current.operation_id,

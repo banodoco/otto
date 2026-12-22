@@ -2,11 +2,11 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-**Task ids:** HC-1 through HC-9, HC-4a, HC-4b (with HC-4b.1–HC-4b.5 and HC-4a-R), plus RS1 and RS2.
+**Task ids:** HC-1 through HC-9, HC-4a, HC-4b (with HC-4b.1–HC-4b.6 and HC-4a-R), plus RS1 and RS2.
 
-**Critical path:** HC-1 → RS1 → RS2 → HC-2 → HC-3 → HC-4 → HC-4a → HC-4b → HC-6 → HC-7 → HC-8 → HC-9, with HC-5 joining at HC-6. HC-4b is broken out into HC-4b.1 (fleet-job observer) and HC-4b.2 (GitHub-backed coordination), then HC-4b.3 (per-thread Quick-chat binding, fence and idle stop); HC-4b.4 (bounded on-demand admission, live-holder queueing and fenced takeover) and HC-4b.5 (one wake path for role chats and Quick chats) follow. HC-4a-R is the read-only delta review that gates enabling Quick chats.
+**Critical path:** HC-1 → RS1 → RS2 → HC-2 → HC-3 → HC-4 → HC-4a → HC-4b → HC-6 → HC-7 → HC-8 → HC-9, with HC-5 joining at HC-6. HC-4b is broken out into HC-4b.1 (fleet-job observer) and HC-4b.2 (GitHub-backed coordination), then HC-4b.3 (per-thread Quick-chat binding, fence and idle stop); HC-4b.4 (bounded on-demand admission, live-holder queueing and fenced takeover), HC-4b.5 (one wake path for role chats and Quick chats) and HC-4b.6 (the unified thread contract, coordinator seat and generated Contact Directory) follow. HC-4a-R is the read-only delta review that gates enabling Quick chats.
 
-**Test inventory:** Reuse the current Otto board, correspondence, wake and schedule tests where relevant. New focused tests: `tests/test_fleet_observer.py`, `tests/test_github_authority.py`, `tests/test_quick_chat_wake.py`. Add Hub tests for real envelope variants, dictation fixtures, the authenticated browser, stateless recovery and private Railway qualification. Use synthetic data for adverse cases.
+**Test inventory:** Reuse the current Otto board, correspondence, wake and schedule tests where relevant. New focused tests: `tests/test_fleet_observer.py`, `tests/test_github_authority.py`, `tests/test_quick_chat_wake.py`, `tests/test_unified_thread_contract.py`. Add Hub tests for real envelope variants, dictation fixtures, the authenticated browser, stateless recovery and private Railway qualification. Use synthetic data for adverse cases.
 
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
