@@ -1569,10 +1569,26 @@ class LaunchOnWake:
 
     # -- the ``watch_board_file`` adapter contract ------------------------
     def deliver_one(self, comment: Any) -> "boards.DeliveryOutcome":
-        """Admit one actionable message: queue it on the running job, or launch one."""
+        """Admit one actionable message: queue it on the running job, or launch one.
+
+        The one interrupt decision is read from the post's own persisted
+        ``@line``/``@interrupt`` witness (:meth:`interrupt_decision`), never the
+        board type: a post whose line queued its kind -- or one carrying no
+        witness at all -- is delivered without a wake, so two lines to one
+        recipient that disagree on urgency cannot falsely wake.
+        """
         refusal = self._eligibility_refusal()
         if refusal is not None:
             return boards.DeliveryOutcome("refused", reason=refusal)
+        interrupting, reason = self.interrupt_decision(comment)
+        if not interrupting:
+            # A delivered-but-not-woken post is a ``queued`` outcome; boards
+            # requires a nonempty receipt on a delivered state, so the post's
+            # own stable identity is the evidence that it reached the queue.
+            receipt = getattr(comment, "logical_id", None) or getattr(
+                comment, "comment_id", "")
+            return boards.DeliveryOutcome("queued", receipt=str(receipt or ""),
+                                          reason=reason)
         running = self.jobs.running_job(self.route)
         if running == JOB_UNKNOWN:
             return boards.DeliveryOutcome(
@@ -1583,6 +1599,27 @@ class LaunchOnWake:
         if running:
             return boards.DeliveryOutcome("queued", receipt=str(running))
         return self._launch(comment)
+
+    def interrupt_decision(self, comment: Any) -> tuple[bool, str]:
+        """The one interrupt decision for a delivered post, from its own persisted
+        ``@line``/``@interrupt`` witness and never the board type (CL-2).
+
+        ``otto.comms.plan_send`` prepends that witness to the post body, so this
+        reads it back through :func:`otto.comms.parse_witness` and fails closed:
+        a body with no witness, or an absent, unknown or malformed decision,
+        reads as ``queue`` -- delivered, never woken. The recipient's own
+        :func:`otto.boards.wake_decision` may only downgrade this further.
+        """
+        from . import comms as comms_module
+
+        body = getattr(getattr(comment, "message", None), "body", None)
+        if not body:
+            body = getattr(comment, "body", "") or ""
+        line, decision = comms_module.parse_witness(body)
+        if comms_module.effective_wake(decision):
+            return True, f"line {line or '-'} persisted {comms_module.INTERRUPT}"
+        return False, (f"line {line or '-'} persisted {comms_module.QUEUE}: "
+                       "delivered, no wake")
 
     def reconcile(self, entry: Any) -> "boards.DeliveryOutcome":
         """Settle one ambiguous entry by its deterministic job id, never a re-baseline."""
