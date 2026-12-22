@@ -110,3 +110,19 @@
 # it can compare them. The companion records change activates RS1 (Opus)
 # and RS2 (Astra) together with the pack. No existing declaration changes.
 "otto-hub-chat" = { stops = [] }
+
+# --- standing-permissions (owner's placement, 22 December 2026) ------------
+# Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
+# behind comms-lines-and-cli on the boards-and-hosts lane (#176) with one
+# closing R stop and at most one round, and that allowance is recorded in the
+# pack's inputs.md. This amendment declares the pack here so it cannot drop
+# silently out of coverage, and the records PR that adds
+# dev/projects/standing-permissions records the stop itself as
+# `stops = ["R"], routes = ["S"], counters = false` -- the single-R uncounted
+# form this file groups a closing R stop under, since a counted pack's inputs
+# declaration is fixed to name an RS1 stop this pack does not have. The stop is
+# declared with the pack rather than here because the guard reads a declared
+# pack's records at the trusted base
+# (`git show <base>:dev/projects/<slug>/inputs.md`), and a pack whose records
+# first appear in a pull request cannot be read at the base ahead of them.
+"standing-permissions" = { stops = [] }
