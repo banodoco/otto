@@ -114,6 +114,12 @@ def live_lines(text: str) -> list[str]:
     return result
 
 
+#: Deprecated alias retained for pre-publish workspaces whose adapters still
+#: reach the private name. Otto's own modules use ``live_lines``; a consumer
+#: migrates on its own adoption. Remove once no workspace reaches it.
+_live_lines = live_lines
+
+
 def _frontmatter_error_line(text: str, message: str) -> int:
     """Locate the precise field responsible for the existing helper's refusal."""
     if message.startswith(("missing frontmatter", "unclosed frontmatter")):

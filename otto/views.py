@@ -730,6 +730,12 @@ def block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int,
     return regions
 
 
+#: Deprecated alias retained for pre-publish workspaces whose adapters still
+#: reach the private name. Otto's own modules use ``block_regions``; a consumer
+#: migrates on its own adoption. Remove once no workspace reaches it.
+_block_regions = block_regions
+
+
 def _owner_body(text: str, name: str, path: str) -> tuple[str, str, str]:
     """Return the owner's body, its nearest heading title and that heading's anchor."""
     begin, body_start, body_end, _ = block_regions(text, path)[("block-source", name)]
