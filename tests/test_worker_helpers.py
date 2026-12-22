@@ -275,6 +275,48 @@ class CapacityCharge(Rig):
         self.assertEqual(launcher.store.children("op-root"), ())
 
 
+class AtomicCall(Rig):
+    def test_a_store_conflict_charges_no_slot(self):
+        # Pre-record a launch that reuses call-1/slot-1's identity but differs in
+        # content.  The call must be refused before any slot is charged, so a
+        # refused call can never leak the pool it touched.
+        store = HelperStore(self.root / "launches")
+        launcher = HelperLauncher(
+            store=store, limits=self.limits(slots=4), grant=self.grant(),
+            host=HelperHost("i-test", True), brief=dict(_BRIEF), clock=lambda: 100.0)
+        colliding = HelperLaunch(
+            launch_id=launch_id_for("op-root", "call-1", 1), parent_id="op-root",
+            root_id="op-root", session="session-root", tool_call_id="call-1", slot=1,
+            name="other", route="N", requested_route="", reason="",
+            brief_sha256="0" * 64, allowed_paths=(), capacity_key="k", generation=1)
+        store.record(colliding)
+
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("left"), request("right")], tool_call="call-1")
+        self.assertIn("conflict", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0,
+                         "a refused call must leave no slot charged")
+        self.assertEqual(launcher.store.children("op-root"), (colliding,),
+                         "the conflicting record is the only intent stored")
+
+
+class StoreBoundary(Rig):
+    def test_a_launch_id_cannot_escape_the_store_root(self):
+        store = HelperStore(self.root / "launches")
+        for launch_id in ("../escape", "nested/escape", "/etc/passwd", ".."):
+            escaping = HelperLaunch(
+                launch_id=launch_id, parent_id="op-root", root_id="op-root",
+                session="s", tool_call_id="c", slot=0, name="x", route="N",
+                requested_route="", reason="", brief_sha256="0" * 64,
+                allowed_paths=(), capacity_key="k", generation=1)
+            with self.assertRaises(HelperError):
+                store.record(escaping)
+            with self.assertRaises(HelperError):
+                store.read(launch_id)
+        self.assertFalse((self.root / "escape.json").exists())
+        self.assertFalse((self.root / "launches" / "nested").exists())
+
+
 class EvidenceOnly(Rig):
     def test_the_parent_remains_the_sole_submitter(self):
         launcher = self.launcher()

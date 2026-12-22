@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -79,6 +80,13 @@ def _require(test: bool, code: str, detail: str) -> None:
 
 def _nonempty(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+#: The identity spelling of one helper launch: a non-empty, path-safe token.
+#: :func:`launch_id_for` yields a 64-char hex digest, but a caller may supply
+#: any token, so the store revalidates before it names a file — an unconstrained
+#: id could escape ``store.root`` (``..``) or land outside it (a separator).
+_SAFE_LAUNCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 
 
 def _moment(value: object, name: str) -> float:
@@ -284,7 +292,15 @@ class HelperStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, launch_id: str) -> Path:
-        return self.root / f"{launch_id}.json"
+        _require(_nonempty(launch_id)
+                 and _SAFE_LAUNCH_ID.fullmatch(launch_id) is not None
+                 and ".." not in launch_id, "invalid-launch-id",
+                 f"launch id {launch_id!r} must be a path-safe token")
+        path = self.root / f"{launch_id}.json"
+        _require(os.path.realpath(path.parent) == os.path.realpath(self.root),
+                 "invalid-launch-id",
+                 f"launch id {launch_id!r} escapes the store root")
+        return path
 
     def record(self, launch: HelperLaunch) -> HelperLaunch:
         """Persist the intent, idempotently.
@@ -391,6 +407,17 @@ class HelperLauncher:
         return LimitRequest(operation_id=self._grant.root_id, attempt_id=request.name,
                             generation=request.generation)
 
+    @staticmethod
+    def _capacity_of(launch: HelperLaunch) -> LimitRequest:
+        return LimitRequest(operation_id=launch.root_id, attempt_id=launch.name,
+                            generation=launch.generation)
+
+    def _rollback(self, launches: Sequence[HelperLaunch], *, now: float) -> None:
+        """Release every slot this call charged, so a refusal leaks none."""
+
+        for launch in launches:
+            self._limits.confirm_stopped(self._capacity_of(launch), now=now)
+
     # ----- the launch ----------------------------------------------------
 
     def delegate(self, requests: Sequence[HelperRequest], *,
@@ -404,9 +431,10 @@ class HelperLauncher:
         helper starts (``host-capability-missing``), when a non-default route
         carries no reason (``helper-route-justification-required``), when a
         helper's paths leave the parent grant (``scope-exceeds-grant``) or when
-        the pool has no free slot (``capacity-full``).  A call is atomic: if any
-        helper cannot be charged, the ones already charged in this call are
-        released and nothing is recorded.
+        the pool has no free slot (``capacity-full``) or when a helper identity is
+        already recorded with different content (``conflicting-launch``).  A call
+        is atomic: if any helper cannot be charged or recorded, the slots already
+        charged in this call are released, so no slot outlives the refusal.
         """
 
         now = self._clock()
@@ -428,19 +456,9 @@ class HelperLauncher:
             self._check_scope(request)
             planned.append((slot, request, route, self._render(request)))
 
-        charged = []
-        try:
-            for _, request, _, _ in planned:
-                self._limits.admit(self._capacity(request), now=now)
-                charged.append(request)
-        except LimitError as error:
-            for request in charged:
-                self._limits.confirm_stopped(self._capacity(request), now=now)
-            raise HelperError(str(error)) from error
-
         launches = []
         for slot, request, route, brief in planned:
-            launch = HelperLaunch(
+            launches.append(HelperLaunch(
                 launch_id=launch_id_for(self._grant.parent_id, tool_call, slot),
                 parent_id=self._grant.parent_id, root_id=self._grant.root_id,
                 session=self._grant.session, tool_call_id=tool_call, slot=slot,
@@ -448,9 +466,35 @@ class HelperLauncher:
                 reason=request.reason, brief_sha256=brief.sha256,
                 allowed_paths=request.allowed_paths,
                 capacity_key=self._capacity(request).key,
-                generation=request.generation)
-            self._store.record(launch)
-            launches.append(launch)
+                generation=request.generation))
+
+        # Refuse a store conflict before any slot is charged: an already-recorded
+        # launch that differs in content is a different attempt reusing one
+        # identity, and charging it first would leak a slot this call never
+        # completes.
+        for launch in launches:
+            recorded = self._store.read(launch.launch_id)
+            _require(recorded is None or recorded == launch, "conflicting-launch",
+                     f"helper launch {launch.launch_id!r} is already recorded "
+                     "with different content")
+
+        charged = []
+        try:
+            for launch in launches:
+                self._limits.admit(self._capacity_of(launch), now=now)
+                charged.append(launch)
+        except LimitError as error:
+            self._rollback(charged, now=now)
+            raise HelperError(str(error)) from error
+
+        try:
+            for launch in launches:
+                self._store.record(launch)
+        except Exception as error:
+            # The store names the start; a failed write releases every slot this
+            # call charged, so a refusal leaves no orphan behind.
+            self._rollback(charged, now=now)
+            raise HelperError(str(error)) from error
         return tuple(launches)
 
     # ----- release -------------------------------------------------------
