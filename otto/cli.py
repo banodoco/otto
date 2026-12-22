@@ -177,6 +177,17 @@ def _parser() -> argparse.ArgumentParser:
                                  help="contract declaration JSON")
     contract_verify.add_argument("--json", action="store_true",
                                  help="print the verdict as JSON")
+    docs = commands.add_parser(
+        "docs", help="print, regenerate or verify the generated documentation")
+    docs_commands = docs.add_subparsers(dest="docs_command", required=True)
+    docs_grammar = docs_commands.add_parser(
+        "grammar", help="the generated otto.toml grammar tables in docs/contract.md")
+    docs_grammar.add_argument("--check", action="store_true",
+                              help="refuse when docs/contract.md is not regenerated")
+    docs_grammar.add_argument("--write", action="store_true",
+                              help="rewrite the delimited grammar block in place")
+    docs_grammar.add_argument("--path", type=Path, default=Path("docs/contract.md"),
+                              help="the contract document to print, check or write")
     broker = commands.add_parser(
         "broker", help="verify a server-side custody decision offline, or export its schema")
     broker_commands = broker.add_subparsers(dest="broker_command", required=True)
@@ -2436,6 +2447,44 @@ def _contract(args) -> int:
     return 0 if verdict["compatible"] else 1
 
 
+def _docs_command(args) -> int:
+    """`otto docs`: print, regenerate or verify the generated grammar tables.
+
+    ``grammar`` prints the delimited block for the ``otto.toml`` workspace
+    grammar; ``--write`` rewrites it in the contract document and ``--check``
+    exits ``0`` only when the committed block is already current, so the
+    generated document is never hand-edited.
+    """
+    from .declarations import (GRAMMAR_BLOCK_BEGIN, GRAMMAR_BLOCK_END,
+                               grammar_tables_markdown)
+    block = grammar_tables_markdown()
+    if not args.check and not args.write:
+        print(block, end="")
+        return 0
+    try:
+        text = args.path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"otto docs grammar: cannot read {args.path}: {exc}", file=sys.stderr)
+        return 2
+    start = text.find(GRAMMAR_BLOCK_BEGIN)
+    end = text.find(GRAMMAR_BLOCK_END)
+    if start == -1 or end == -1 or end < start:
+        print(f"otto docs grammar: no grammar block in {args.path}", file=sys.stderr)
+        return 2
+    if args.write:
+        updated = (text[:start] + block + "\n"
+                   + text[end + len(GRAMMAR_BLOCK_END):].lstrip("\n"))
+        args.path.write_text(updated, encoding="utf-8")
+        print(f"otto docs grammar: wrote {args.path}")
+        return 0
+    if text[start:end + len(GRAMMAR_BLOCK_END)] + "\n" == block:
+        print("otto docs grammar: generated tables are current")
+        return 0
+    print(f"otto docs grammar: {args.path} is not regenerated; run "
+          "'otto docs grammar --write'", file=sys.stderr)
+    return 1
+
+
 def _broker_command(args) -> int:
     """`otto broker`: verify a server-side custody decision offline (C12-2).
 
@@ -3550,6 +3599,8 @@ def main(argv: list[str] | None = None) -> int:
             return _graph(args)
         if args.command == "contract":
             return _contract(args)
+        if args.command == "docs":
+            return _docs_command(args)
         if args.command == "broker":
             return _broker_command(args)
         if args.command == "transitions":

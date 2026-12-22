@@ -1,14 +1,20 @@
 """Source rehearsal. Set TM7_MARKETING_REPO to a trusted local Git repository.
 
-Only the pinned commit is read. The opt-in test runs that commit's Marketing
-adapter on a disposable export, never in the consumer's checkout.
+Only the pinned commit is read. The opt-in test exports it to a temporary
+directory, adds the packaged marketing bundle's additive piece manifests on top
+of the candidate's own declarations, runs that candidate's repointed front-door
+tests, and restores the copy — never in the consumer's checkout.
 """
-import io
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -20,19 +26,31 @@ from otto.records import load_records
 from otto.skills.builder import expected_packages
 
 
-PIN = "d81275ff9def01aa452aaada0af783d49b2ea294"
+PIN = "908f579920be7ebb7713527dcb038bd50b2e0c15"
 PACKAGE = templates.PACKAGE_ROOT
 MARKETING = PACKAGE / "templates/marketing"
-PIECES = ("piece", "creative-journey")
-PIPELINES = ("pipelines/production.toml", "pipelines/campaigns.toml")
+PIECES = ("piece", "made-with-astrid")
 MANIFESTS = tuple(f"templates/{name}/template.toml" for name in PIECES)
-LOCAL_CHECKS = {"marketing-posts", "marketing-fields", "marketing-project-folders"}
+LOCAL_CHECKS = {"marketing-exact-approval", "marketing-project-folders"}
+WORKSTREAM = "agent/roles/producer/run-production.md#procedure"
+REPOINTED = "test_made_with_astrid_posts"
+# The candidate's own `.gitignore` entries: `otto skills build` writes
+# `.generated/` and Python writes `__pycache__/`. The rehearsal compares the
+# tracked tree, so both are excluded (the candidate rebuilds them in CI).
+GENERATED = {".generated", "__pycache__"}
+REPO = Path(__file__).resolve().parents[1]
 
 
 def declarations():
+    """The additive manifest blocks the bundle contributes to the candidate.
+
+    Option (A) additive: the candidate keeps its own kinds, relations, adapters,
+    local checks, view registrations and pipelines byte-for-byte, so the
+    guidance declares only the two piece manifests to add.
+    """
     guide = (MARKETING / "guidance.md").read_text(encoding="utf-8")
     blocks = re.findall(r"^### `([^`]+)`\n\n```toml\n(.*?)^```$", guide, re.M | re.S)
-    if sorted(path for path, _ in blocks) != sorted(("otto.toml", *PIPELINES, *MANIFESTS)):
+    if sorted(path for path, _ in blocks) != sorted(MANIFESTS):
         raise ValueError("unexpected, missing or repeated Marketing declaration")
     return dict(blocks)
 
@@ -54,8 +72,38 @@ def export_pin(repo, root):
 
 
 def contents(root):
-    return {path.relative_to(root).as_posix(): path.read_bytes()
-            for path in root.rglob("*") if path.is_file()}
+    """A content-addressed view of the tracked tree: path -> sha256.
+
+    The candidate commits large media, so the rehearsal compares digests
+    instead of holding every byte of the 472 MiB tree in memory (and instead
+    of making ``unittest`` pretty-print hundreds of MiB of bytes on any
+    difference). The candidate's own generated dirs are skipped.
+    """
+    tree = {}
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        if GENERATED & set(Path(relative).parts):
+            continue
+        tree[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return tree
+
+
+def manifest_hashes(blocks):
+    return {path: hashlib.sha256(value.encode("utf-8")).hexdigest()
+            for path, value in blocks.items()}
+
+
+def otto_bin(directory):
+    """An ``otto`` on PATH for the candidate's own subprocess front-door tests."""
+    shim = Path(directory) / "otto-bin"
+    code = ("import sys;sys.path.insert(0,%s);"
+            "from otto.cli import main;sys.exit(main())" % json.dumps(str(REPO)))
+    shim.write_text("#!/bin/sh\nexec %s -c '%s' \"$@\"\n" % (sys.executable, code),
+                    encoding="utf-8")
+    shim.chmod(0o755)
+    return shim
 
 
 class MarketingTests(unittest.TestCase):
@@ -101,14 +149,12 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual((manifest.name, manifest.kind), ("marketing", "project"))
         self.assertEqual((manifest.workstream, manifest.anchor), (MARKETING / "guidance.md", "procedure"))
         blocks = {path: tomllib.loads(value) for path, value in declarations().items()}
-        self.assertEqual(set(blocks["otto.toml"]), {"kinds", "relation_kinds"})
-        self.assertEqual(set(blocks["otto.toml"]["kinds"]),
-                         {"piece", "project", "series", "channel", "campaign"})
-        for path in PIPELINES:
-            self.assertEqual(blocks[path]["id"], Path(path).stem)
+        self.assertEqual(set(blocks), set(MANIFESTS))
         for path in MANIFESTS:
             piece = blocks[path]
+            self.assertEqual(piece["name"], Path(path).parent.name)
             self.assertEqual(piece["kind"], "piece")
+            self.assertEqual(piece["workstream"], WORKSTREAM)
             self.assertEqual(piece["commands"], [])
             self.assertEqual(set(piece["checks"]), LOCAL_CHECKS)
             self.assertEqual([doc["path"] for doc in piece["documents"]],
@@ -117,7 +163,6 @@ class MarketingTests(unittest.TestCase):
     def observe(self, root):
         workspace = load_workspace(root)
         batch = load_records(workspace)
-        self.assertEqual((len(batch.records), len(batch.relationships)), (18, 22))
         context = checks.Context(root)
         registry = checks.workspace_registry(workspace)
         results = {check.id: check.run(context) for check in registry if check.trigger == "always"}
@@ -130,13 +175,13 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(errors, [])
         rendered = {view.name: (view.target, views.expected(view, root).encode("utf-8"))
                     for view in declared}
-        self.assertEqual(len(rendered), 17)
-        self.assertIn("calendar", rendered)
         self.assertIn("pieces", rendered)
+        self.assertIn("calendar", rendered)
         for target, data in rendered.values():
             self.assertEqual((root / target).read_bytes(), data, target)
         self.assertEqual(views.sync(root, declared, workspace=workspace), [])
-        return (batch, results, rendered), expected_packages(root, workspace.skill_config)
+        observed = (len(batch.records), len(batch.relationships), len(rendered), results, rendered)
+        return observed, expected_packages(root, workspace.skill_config)
 
     def assert_production_links(self, before, after):
         skill = "astrid-marketing-run-production"
@@ -156,15 +201,21 @@ class MarketingTests(unittest.TestCase):
         self.assertEqual(links.count(f"]({rule})"), len(PIECES))
 
     def missing_approval(self, root):
-        path = root / "projects/tires-01-world-build/README.md"
+        """The candidate's own exact-approval check refuses an unnamed approver."""
+        path = root / "projects/2084/README.md"
         original = path.read_bytes()
-        changed = original.replace(b"| draft |", b"| approved |", 1)
-        self.assertNotEqual(changed, original)
+        text = original.decode("utf-8")
+        text = re.sub(r"^\*\*Channels:\*\*.*$", "**Channels:** pom-x", text, count=1, flags=re.M)
+        header = ("| Deliverable | Channel | Planned | Status | Approved by | Link |\n"
+                  "| --- | --- | --- | --- | --- | --- |\n")
+        self.assertIn(header, text)
+        text = text.replace(header, header + "| creative-work | pom-x | TBD | approved | — | — |\n", 1)
+        self.assertNotEqual(text.encode("utf-8"), original)
         try:
-            path.write_bytes(changed)
+            path.write_bytes(text.encode("utf-8"))
             registry = checks.workspace_registry(load_workspace(root))
-            posts = next(check for check in registry if check.id == "marketing-posts")
-            errors = posts.run(checks.Context(root))
+            policy = next(check for check in registry if check.id == "marketing-exact-approval")
+            errors = policy.run(checks.Context(root))
             self.assertEqual(len(errors), 1)
             self.assertIn("must name who approved this exact post", errors[0])
             return errors
@@ -173,18 +224,15 @@ class MarketingTests(unittest.TestCase):
 
     def rehearse(self, root):
         original = contents(root)
-        self.assertEqual(len(original), 395)
         baseline = self.observe(root)
         refusal = self.missing_approval(root)
         blocks = declarations()
-        config = original["otto.toml"].decode("utf-8")
-        # Replace just the shape section at this pin. Identity, the engine
-        # pin and local reader/check/view bindings remain byte-for-byte.
-        blocks["otto.toml"] = (config[:config.index("[kinds.piece]")] + blocks["otto.toml"]
-                               + "\n" + config[config.index("[adapters]"):])
-        for path in ("otto.toml", *PIPELINES):
-            self.assertNotEqual(blocks[path].encode(), original[path])
-            self.assertEqual(tomllib.loads(blocks[path]), tomllib.loads(original[path].decode()))
+        # Option (A) additive: the candidate's own shapes, adapters, checks,
+        # views and pipelines are retained byte-for-byte; only the packaged
+        # piece manifests are added.
+        for path in ("otto.toml", "pipelines/production.toml", "pipelines/campaigns.toml"):
+            self.assertIn(path, original)
+            self.assertNotIn(path, blocks)
         for path in MANIFESTS:
             self.assertNotIn(path, original)
         try:
@@ -207,12 +255,29 @@ class MarketingTests(unittest.TestCase):
             self.assertEqual(observed, baseline[0])
             self.assert_production_links(baseline[1], skills)
             self.assertEqual(self.missing_approval(root), refusal)
-            self.assertEqual(contents(root), original | {p: v.encode() for p, v in blocks.items()})
+            # The candidate's own repointed front-door tests, run on the copy.
+            repointed = subprocess.run(
+                [sys.executable, "-m", "unittest", "tests." + REPOINTED, "-v"],
+                cwd=root, capture_output=True, text=True,
+                env={**os.environ, "OTTO_BIN": str(self.shim), "CAND_ROOT": str(root)})
+            self.assertEqual(repointed.returncode, 0, repointed.stdout + repointed.stderr)
+            self.assertIn("Ran 6 tests", repointed.stderr)
+            print(repointed.stderr, file=sys.stderr, end="")
+            # The repointed tests rebuild the copy's views from their own
+            # transient fixtures; regenerate from the restored sources first.
+            workspace = load_workspace(root)
+            declared, errors = views.load_views(workspace)
+            self.assertEqual(errors, [])
+            views.sync(root, declared, workspace=workspace)
+            self.assertEqual(contents(root), original | manifest_hashes(blocks))
         finally:
             for path in MANIFESTS:
                 (root / path).unlink(missing_ok=True)
-            for path in ("otto.toml", *PIPELINES):
-                (root / path).write_bytes(original[path])
+            # `otto skills build` and CPython leave the candidate's own
+            # gitignored dirs; drop them so the restored tree matches the pin.
+            shutil.rmtree(root / ".generated", ignore_errors=True)
+            for cache in root.rglob("__pycache__"):
+                shutil.rmtree(cache, ignore_errors=True)
         self.assertEqual(contents(root), original)
         self.assertEqual(self.observe(root), baseline)
         self.assertEqual(self.missing_approval(root), refusal)
@@ -221,6 +286,12 @@ class MarketingTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("TM7_MARKETING_REPO"), "requires pinned Astrid Marketing source")
     def test_pinned_adoption_and_rollback(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+            root = Path(directory).resolve() / "export"
+            root.mkdir()
+            self.shim = otto_bin(root.parent)
             export_pin(os.environ["TM7_MARKETING_REPO"], root)
             self.rehearse(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

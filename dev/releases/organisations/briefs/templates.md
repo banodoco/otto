@@ -53,9 +53,9 @@ Both project `R` rounds closed with blocking findings. Under the [22 December 20
 | Milestone | Order | Cards | Batching / what it fixes |
 | --- | --- | --- | --- |
 | `T1-SW` | 1–3 | `TM R1.5`, `TM R1.3` + `SW R1.1`, `TM R1.6`–`TM R1.7`, `SW R1.2` | Landed on `main`. |
-| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Authorized to pipeline concurrently (observing active cross-lane file leases): authorized holder transfer (`R1.3`), auto-merge + workspace activation (`R1.5+R1.6`), and legacy `projects@1` upgrade diff/refusal tail (`TM R1.4`). |
-| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Packaged qualification bar (`SW R1.4`, unblocked post-`CL-1`), Otto publication identity (`SW R1.7`), `SW-7` bootstrap retirement/caller switch (`SW R1.8`), and explicit wrong-kind selection refusal (`TM R1.8`), plus shared-core regression evidence. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
-| `T1-TM` | 6 | `TM R1.1`, `TM R1.2` (solo), `TM R1.9` (non-blocking, deferred off critical path), `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, Marketing boundary rehearsal, commit-only creation, and fresh Marketing rehearsal. |
+| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Landed on `main`. |
+| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Landed on `main`. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
+| `T1-TM` | 6 | `TM R1.1`, `TM R1.2` (solo) — landed on `main`; `TM R1.9` (non-blocking, deferred off critical path), `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection and boundary rehearsal landed; commit-only creation (`TM R1.9`) and the fresh Marketing rehearsal (`TM-8`) remain. |
 
 ## Queue
 

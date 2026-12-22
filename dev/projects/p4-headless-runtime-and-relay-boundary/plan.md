@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P3 `R` landing SHA on main; RS0-1 owner ruling
+**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins
 
 ## Outcome and scope
 

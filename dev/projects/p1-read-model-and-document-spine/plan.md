@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** RS0-2 owner ruling (fixes only the declarative scope of P1-4; P1 makes no pack-selection or hook decision)
+**Waiting on:** `RS0-2` ruled **A — hard** (owner, 22 December 2026); it fixes only the declarative scope of P1-4 (P1 makes no pack-selection or hook decision)
 
 ## Outcome and scope
 

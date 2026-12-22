@@ -93,7 +93,7 @@ The cut line is the integration commit on `main` at which every consumer row in 
 
 This brief authorizes nothing. It queues a lane. The launch sequence is:
 
-1. Owner rules `RS0-1 … RS0-5b` (or authorizes P1 alone once RS0-2 is ruled).
+1. Owner rules `RS0-1 … RS0-5b` — **all six ruled 22 December 2026**, so this step is closed; P1 may be authorized alone.
 2. Owner issues the launch message naming the run start; it is recorded in each project's `inputs.md` under **Run start**.
 3. The Lead appoints the orchestrator and dispatcher; both acknowledge custody on the board.
 4. The orchestrator deploys the P1 manager; the P1 `RS1` stop is scheduled.

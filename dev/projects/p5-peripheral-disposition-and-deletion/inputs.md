@@ -22,8 +22,8 @@
 
 ## Owner decisions
 
-- [ ] **RS0-3 — Peripheral disposition:** do `otto/calibration/**` and `deploy/aws/**` stay in the main package? Recommended: **move them out; `deploy/aws` behind a provider port.** Impact: decides what P5-2 may delete or must home. (`integrations/issue-channel/**` is out of this fork — it stays in-repo; the former `P1-0` extraction is waived/superseded, owner 22 December 2026.) Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness). _open_
-- [ ] **RS0-5b — 13 shared guidance targets:** whose body is upstream for each? Recommended: **one upstream body per target** (astrid-dev's, otto/dev's, or a Lead-drafted common base + workspace delta). Impact: decides how P5-5 upstreams them. _open_
+- [x] **RS0-3 — Peripheral disposition:** do `otto/calibration/**` and `deploy/aws/**` stay in the main package? **Ruled (owner, 22 December 2026): move out** — `deploy/aws` behind a provider port, once custody clears and a named replay replacement lands. Impact: decides what P5-2 may delete or must home. (`integrations/issue-channel/**` is out of this fork — it stays in-repo; the former `P1-0` extraction is waived/superseded, owner 22 December 2026.) Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
+- [x] **RS0-5b — 13 shared guidance targets:** whose body is upstream for each? **Ruled (owner, 22 December 2026): decide each of the 13 targets individually, not a blanket upstream** — the per-target options are astrid-dev's body, otto/dev's body, or a Lead-drafted common base + workspace delta. Impact: decides how P5-5 upstreams them. Recorded in the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness).
 
 ## Source identities
 
