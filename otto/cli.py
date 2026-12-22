@@ -1124,8 +1124,19 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 "installed_vcs_commit": None, "distribution_record_sha256": None,
                 "artifact_sha256": None, "qualification": "candidate"}
     if pin is not None:
-        _verify_release_pin(pin.get("commit"), pin.get("tag"))
-        evidence["verified_tag_commit"] = pin["commit"]
+        commit, tag = pin.get("commit"), pin.get("tag")
+        if tag is None:
+            # A commit-only declaration is an explicitly unqualified local pin —
+            # an observed installed commit, never a release. A release or CI
+            # claim still demands the tagged form, enforced by ``candidate``
+            # here and by the caller's CI pin check.
+            if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+                raise ValueError("setup requires an exact 40-hex Otto commit")
+            if not candidate:
+                raise ValueError("verified release install requires a tagged Otto pin")
+        else:
+            _verify_release_pin(commit, tag)
+            evidence["verified_tag_commit"] = commit
     try:
         dist = distribution("banodoco-otto")
         if (Path(dist.locate_file("otto/__init__.py")).resolve() == module
@@ -1140,7 +1151,7 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 evidence["installed_vcs_commit"] = vcs.get("commit_id")
     except PackageNotFoundError:
         pass
-    if pin and evidence["installed_vcs_commit"] == pin["commit"]:
+    if pin and evidence["verified_tag_commit"] and evidence["installed_vcs_commit"] == pin["commit"]:
         evidence["qualification"] = "tag-and-installed-vcs-match"
     elif not candidate:
         raise ValueError("verified release install required; current package is an unqualified candidate")
@@ -1765,8 +1776,9 @@ def _setup_command(args) -> int:
         raise ValueError("protected setup context input")
     config = tomllib.loads(declaration.read_text(encoding="utf-8"))
     pin = config.get("otto")
-    if pin is not None and (not isinstance(pin, dict) or set(pin) != {"commit", "tag"}):
-        raise ValueError("setup release pin requires exactly commit and tag")
+    if pin is not None and (not isinstance(pin, dict)
+                            or not {"commit"} <= set(pin) <= {"commit", "tag"}):
+        raise ValueError("setup release pin requires an Otto commit and an optional release tag")
     package = _setup_package(pin, candidate=args.candidate)
     context = json.loads(args.context.read_text(encoding="utf-8")) if args.context else {}
     if not isinstance(context, dict):
