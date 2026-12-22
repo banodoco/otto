@@ -13,10 +13,10 @@ import difflib
 import hashlib
 import re
 from types import MappingProxyType
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 from urllib.parse import quote
 
-from . import markdown
+from . import boards, markdown
 from .config import Workspace
 from .effects import _api, _repository
 from .ids import RecordRef, identity_from_path, validate_identity, _IDENTITY_PATTERNS
@@ -24,6 +24,92 @@ from .markdown import key_value_lines
 from .records import RecordBatch
 
 UNUSUAL_LINE_BREAKS = frozenset("\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+# --- Unparsed REQUEST detection (chunk C11, invariant (b)) ------------------
+#
+# The board reader classifies each comment, and one that fails to classify is
+# silently dropped -- so a REQUEST written in a form the parser rejects would go
+# unanswered. This counts those comments from their own text: a structural read
+# of the header and the opening token, never a natural-language guess.
+
+#: Classifications meaning a comment *did not classify*: the parser refused its
+#: header (``filtered_malformed``) or read a type with no wake semantics
+#: (``filtered_unknown_type``). A comment routed elsewhere -- wrong run, recipient
+#: or session, a broadcast, an untrusted author -- did classify and is excluded.
+UNCLASSIFIED = frozenset({boards.FILTERED_MALFORMED, boards.FILTERED_UNKNOWN_TYPE})
+
+#: A header line declaring ``type: REQUEST`` exactly as the board writes it; the
+#: key and value are read case-insensitively, but nothing else counts.
+_REQUEST_TYPE_LINE = re.compile(r"^[ \t]*type[ \t]*:[ \t]*REQUEST[ \t]*$",
+                                re.IGNORECASE)
+#: The opening ``REQUEST`` token on the first non-blank line (``REQUEST: ...``,
+#: ``REQUEST - ...``), never part of a longer word (``REQUESTED``, ``REQUESTING``).
+_REQUEST_OPENER = re.compile(r"^[ \t]*REQUEST(?![\w-])")
+
+
+def _opening_headers(text: str) -> list[str]:
+    """The opening header block: the first non-blank line and the run after it.
+
+    The block ends at the first blank line, so a ``type: REQUEST`` written further
+    down the body -- in prose or a fenced example -- is never read as a header.
+    Lines come from :meth:`str.splitlines`, so a CRLF comment reads the same as an
+    LF one.
+    """
+    lines = text.splitlines()
+    start = next((index for index, line in enumerate(lines) if line.strip()), None)
+    if start is None:
+        return []
+    block: list[str] = []
+    for line in lines[start:]:
+        if not line.strip():
+            break
+        block.append(line)
+    return block
+
+
+def looks_like_request(text: object) -> bool:
+    """Whether ``text`` declares itself a REQUEST structurally, not by free text.
+
+    True when the first non-blank line opens with the ``REQUEST`` token, or a line
+    inside the opening header block reads ``type: REQUEST``; both read the board's
+    own vocabulary exactly, so no natural-language parsing is involved. Only the
+    opening block counts: a ``type: REQUEST`` in prose or a fenced example below it
+    is not a header, and the read is on lines, so CRLF is read like LF.
+    """
+    if not isinstance(text, str):
+        return False
+    block = _opening_headers(text)
+    if not block:
+        return False
+    if _REQUEST_OPENER.match(block[0]):
+        return True
+    return any(_REQUEST_TYPE_LINE.match(line) for line in block)
+
+
+def count_unparsed_request_comments(comments: Iterable[object]) -> int:
+    """Count comments that look REQUEST-like but did not classify as one.
+
+    ``comments`` is an iterable of classified board comments, each exposing a
+    ``classification`` and the raw comment in ``body``. A comment counts when its
+    classification is a failure to classify (:data:`UNCLASSIFIED`) and its text
+    looks like a REQUEST; a comment that parsed and was merely routed elsewhere
+    did classify, so it never counts.
+    """
+    total = 0
+    for comment in comments:
+        classification = getattr(comment, "classification", None)
+        if classification not in UNCLASSIFIED:
+            continue
+        # A comment that *parsed* as a known type and was excluded only because
+        # the requested ``--actionable-type`` set does not cover it did classify:
+        # it is not unparsed, so it never counts.
+        if classification == boards.FILTERED_UNKNOWN_TYPE \
+                and getattr(comment, "message", None) is not None:
+            continue
+        if looks_like_request(getattr(comment, "body", "")):
+            total += 1
+    return total
 
 
 def planning_precheck(draft, author_association, labels, body, changed_paths, file_entries=None, *,
@@ -192,7 +278,9 @@ class Target:
     workspace: Workspace
     records: RecordBatch
     # Exact non-authority document paths and explicitly editable H2 sections.
-    # Record/authority classes remain held pending RD-4, regardless of this map.
+    # A declared record is admitted only through an explicit section rule and a
+    # non-authority (prose-only) change; its structured fields, tables, fences
+    # and pack authority paths stay held (RD-4 authority-field holds preserved).
     editorial_sections: Mapping[str, tuple[str, ...]]
 
     def __post_init__(self):
@@ -494,8 +582,6 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
                               for p in (old_rel, new_rel))
         release_record = is_release(old_rel) or is_release(new_rel)
         sections = target.editorial_sections.get(new_rel)
-        if declared_record and not release_record:
-            return "declared authority record held pending accepted field selectors", refs
         # A caller's explicit editorial rule cannot authorize source guidance,
         # generated output, workflow or pack authority paths.
         if any(_authority_path(target, p) for p in (old_rel, new_rel)):
@@ -527,6 +613,11 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
                 is_release=is_release, project_pattern=project_pattern, explicit_paths=target.editorial_sections)
             return release_reason or "declared authority record held pending accepted field selectors", refs
         if not _editorial_only(before, after, sections):
+            # A declared record admits an explicitly approved non-authority
+            # editorial change; a structured field, table, fence or delimiter
+            # edit inside it stays held (RD-4 authority-field holds preserved).
+            if declared_record:
+                return "declared authority record held pending accepted field selectors", refs
             return "change crosses explicit editorial sections", refs
     return None, refs
 

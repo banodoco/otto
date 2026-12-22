@@ -15,6 +15,7 @@ from typing import Callable
 
 
 from .markdown import markdown_heading_anchors
+from .outcomes import Outcome, Refused
 
 
 @dataclass(frozen=True)
@@ -657,6 +658,35 @@ def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
     return _sync_targets(root, declared, targets)
 
 
+def plan(target) -> Outcome:
+    """Plan a workspace's views — the public Documents seam (P1-4).
+
+    ``target`` is a workspace root or an already resolved ``Workspace``.
+    Returns an ``Outcome`` whose ``values`` carry the planned ``views``
+    (``name``, ``target``, ``region``) and the non-fatal ``errors``; a
+    resolution or registration failure is refused on the one ``P1-0b``
+    channel rather than raised as a bare ``ValueError``.
+    """
+    workspace = target
+    if isinstance(target, (str, Path)):
+        from .workspace import resolve
+        resolution = resolve(target)
+        if not resolution.ok:
+            return resolution
+        workspace = resolution.values["workspace"]
+    try:
+        views, errors = load_views(workspace)
+    except Refused as refusal:
+        return Outcome.from_refused(refusal)
+    except ValueError as exc:
+        return Outcome.refused("unresolved-binding", str(exc))
+    return Outcome.resolved(
+        views=tuple({"name": view.name, "target": view.target, "region": view.region}
+                    for view in views),
+        errors=tuple(errors),
+    )
+
+
 def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:
     """Re-base relative Markdown link targets between source directories."""
     def replace(match):
@@ -670,12 +700,17 @@ def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:
 
 
 BLOCK_MARKER = re.compile(r"(?m)^<!-- (block-source|block):([a-z0-9-]+):(start|end) -->[ \t]*$")
-_FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$")
 
 
 def _blank_fences(text: str) -> str:
     """Blank fenced code (``` or ~~~) with spaces, keeping every offset and newline."""
-    return _FENCE.sub(lambda hit: re.sub(r"[^\n]", " ", hit.group(0)), text)
+    if "```" not in text and "~~~" not in text:
+        return text
+    # Use the record reader's fence rules, including a longer closing fence
+    # and examples left open through EOF.
+    from .records import _live_lines
+    return "".join(line if live else re.sub(r"[^\r\n]", " ", line)
+                   for line, live in zip(text.splitlines(keepends=True), _live_lines(text)))
 
 
 def _block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int, int, int]]:
@@ -796,7 +831,14 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         def declaration(name: str, target: Path, folders: tuple[Path, ...],
                         role: str | None, region: str) -> View:
             target_name = target.as_posix()
-            sources = tuple((config.source_root / folder / "*.md").as_posix() for folder in folders)
+            # Advertise only folders this workspace actually authors. A
+            # nested-only repository (roles/<role>/workstreams/) never creates
+            # the flat ``workstreams`` directory, so listing it would claim
+            # ownership of sources that cannot exist and break affected-mode
+            # regeneration.
+            sources = tuple((config.source_root / folder / "*.md").as_posix()
+                            for folder in folders
+                            if (root / config.source_root / folder).is_dir())
             return View(name, sources,
                         target_name,
                         lambda root: render(root, target_name, role, region),
@@ -1337,7 +1379,9 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None)
     from .templates import vision_summary_view
-    builtins = _builtin_views(workspace) + indexes + vision_summary_view(workspace)
+    from .delivery_navigation import delivery_views
+    builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
+                + delivery_views(workspace))
     if registration is None:
         return bind(builtins), index_errors
     declaration = ("views", "register")

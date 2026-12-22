@@ -83,9 +83,14 @@ from .boards import (ACTIONABLE, BoardFormatError, BoardMessage, DEFAULT_BOARD_T
                      INFORMATIONAL, _payload_digest, _validate_header_value,
                      parse_message, read_board)
 
+from .outcomes import Refused
 
-class HealthError(ValueError):
-    """A health setting, fixture or observation is malformed."""
+
+class HealthError(Refused):
+    """A health setting, fixture or observation is malformed (P1-0b channel)."""
+
+    def __init__(self, message: str):
+        super().__init__("health-invalid", str(message))
 
 
 def _validate_run_scope(run):
@@ -495,12 +500,41 @@ class Finding:
     next_action: str
 
     def to_dict(self):
-        return {"signal": self.signal, "subject": self.subject, "scope": self.scope,
-                "observed": self.observed, "threshold": self.threshold,
-                "config_source": self.config_source, "severity": self.severity,
-                "evidence": list(self.evidence), "coverage": self.coverage,
-                "responsible_role": self.responsible_role,
-                "next_action": self.next_action}
+        return project_finding(self)
+
+
+def project_finding(finding) -> dict:
+    """The one pure, stateless ``Finding`` projection (P1-3).
+
+    Both framework ``Finding`` records project through this single function:
+    :class:`Finding` (health signals) and the ``otto.dispatch_types.Finding``
+    named carrier kept until ``P3-4`` migrates it onto ``Outcome``/``Refused``.
+    Pure and stateless: no registry, cache, clock or I/O, and no second record
+    shape is invented. Each record keeps its own serialized field names, so a
+    downstream reader (``render_report``, a raw ``to_dict()`` consumer) is
+    unaffected.
+
+    Direction is deliberately one-way: ``dispatch_types.Finding`` reads through
+    this home; this module never imports ``otto.dispatch_types`` (the two
+    positional field orders differ, so the carrier is matched structurally).
+    """
+    if isinstance(finding, Finding):
+        return {"signal": finding.signal, "subject": finding.subject,
+                "scope": finding.scope, "observed": finding.observed,
+                "threshold": finding.threshold,
+                "config_source": finding.config_source,
+                "severity": finding.severity,
+                "evidence": list(finding.evidence),
+                "coverage": finding.coverage,
+                "responsible_role": finding.responsible_role,
+                "next_action": finding.next_action}
+    if hasattr(finding, "code") and hasattr(finding, "blocking"):
+        return {"code": finding.code, "source": finding.source,
+                "detail": finding.detail, "owner": finding.owner,
+                "action": finding.action, "task": finding.task,
+                "board": finding.board, "event_id": finding.event_id,
+                "blocking": finding.blocking}
+    raise TypeError(f"not a framework Finding: {type(finding).__name__}")
 
 
 def _body_lines(body):
@@ -1259,6 +1293,41 @@ def _answered_by(observations, ask, settings):
             continue
         return other
     return None
+
+
+@dataclass(frozen=True)
+class AskThread:
+    """One opening ask joined to its declared answer and supersession.
+
+    Read-only projection shared by board health and the assignment reader
+    (OC-3), so the ordinary answer/supersession predicates stay in one place.
+    ``answer``/``supersession`` are the observations that discharge the ask
+    under the current settings, or None while it remains open."""
+
+    opener: ObservedMessage
+    answer: ObservedMessage | None = None
+    supersession: ObservedMessage | None = None
+
+    @property
+    def open(self):
+        return self.answer is None and self.supersession is None
+
+
+def ask_threads(observations, settings):
+    """Every declared ask joined to its declared answer and supersession.
+
+    Strictly read-only. The same ``_answered_by``/``_superseded_by`` rules that
+    drive ``_ask_findings`` decide which asks are discharged, so a caller never
+    re-derives them. An observation with no parsed message is not an ask."""
+    threads = []
+    for ask in _ordered(observations):
+        message = ask.message
+        if message is None or message.message_type not in settings.get("ask_types"):
+            continue
+        threads.append(AskThread(ask,
+                                 _answered_by(observations, ask, settings),
+                                 _superseded_by(observations, ask, settings)))
+    return tuple(threads)
 
 
 def _ask_findings(observations, settings, now):
@@ -2081,8 +2150,12 @@ def build_roster(members, observations, settings, now, *,
     return [entries[key] for key in sorted(entries, key=lambda k: (k[0], k[1] or ""))]
 
 
+# OTTO-IDLE-1: ``no-output-delta`` is the vocabulary name for the advisory
+# signal produced by :mod:`otto.idle_detection` (scheduled intervals with zero
+# material output). It is a first-class signal name here so board-health output
+# and the detector share one vocabulary.
 SIGNAL_NAMES = ("quiet", "unanswered-ask", "load", "merge-without-review",
-                "closed-line", "moved-dependency")
+                "closed-line", "moved-dependency", "no-output-delta")
 
 
 def _signal_coverage(findings, observations, settings, dependencies):

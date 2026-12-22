@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 import os
+from collections.abc import Mapping
 
 from otto.markdown import frontmatter, headings, section, markdown_heading_anchors
 from . import SkillConfig
@@ -91,6 +92,11 @@ class AgentDocument:
     extension_chain: tuple[str, ...] = ()
     children: tuple[str, ...] = ()
     masked_sha256: str | None = None
+    # Availability (``effective``) and activation are distinct. A role or
+    # workstream is active only when its organisation chose it — the selected
+    # template's declared operating model, or a document this workspace authors.
+    # Everything else stays available in the inventory for inspection.
+    active: bool = True
 
     @property
     def extends_id(self) -> str | None:
@@ -177,11 +183,24 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     if set(metadata) - {"description", "skill", "parent", "extends", "applies_to"}:
         raise ValueError("only description, optional skill, parent, extends and applies_to metadata are supported")
     description = metadata.get("description", "")
-    if (not description or len(description) > 240
-            or description != description.strip()
-            or not description.endswith((".", "!", "?"))
-            or any(char in description for char in "[]<>|\t\r\n")):
-        raise ValueError("description must be one plain-text sentence of at most 240 characters")
+    forbidden = next((char for char in description if char in "[]<>|\t\r\n"), None)
+    if not description:
+        reason = "empty"
+    elif len(description) > 240:
+        reason = "exceeds 240 characters"
+    elif description != description.strip():
+        reason = "leading or trailing whitespace"
+    elif not description.endswith((".", "!", "?")):
+        reason = "must end with '.', '!', or '?'"
+    elif forbidden is not None:
+        reason = f"contains forbidden character {forbidden!r}"
+    else:
+        reason = None
+    if reason is not None:
+        raise ValueError(
+            f"{(config.source_root / relative).as_posix()}: description must be one plain-text "
+            f"sentence of at most 240 characters ({reason})"
+        )
     flag = metadata.get("skill", "false")
     if flag not in ("true", "false"):
         raise ValueError("skill must be the literal boolean true or false")
@@ -280,11 +299,43 @@ def _discover_origin(root: Path, config: SkillConfig, origin: str, *,
 
 @dataclass(frozen=True)
 class RoleBinding:
+    """One section-local audience annotation on a clause or setting.
+
+    ``roles`` is the ``applies_to`` audience. ``when`` is an optional single
+    ``scope.flag=value`` / ``scope.flag=*`` predicate: when present the binding
+    is *conditional* and only a caller that supplies a matching
+    :class:`otto.runtime.context.ExecutionContext` renders it. It defaults to
+    ``None`` so every existing annotation keeps its unconditional meaning.
+    """
+
     document: AgentDocument
     title: str
     anchor: str
     roles: tuple[str, ...]
     kind: str
+    when: str | None = None
+
+
+#: ``<!-- applies_to: <roles>[; when: <predicate>] -->`` — the only annotation form.
+_APPLIES_TO = re.compile(
+    r"<!-- applies_to: (?P<roles>[^;\n]+?)(?:; when: (?P<when>[^\n]+?))?"
+    r" -->[ \t]*\r?\n?")
+
+
+def _when(value: str | None, document: AgentDocument) -> str | None:
+    """Validate one conditional ``when:`` predicate, or ``None`` when absent.
+
+    The grammar and the known scopes/flags live with the runtime context; this
+    reader only attaches the validated predicate, so an invalid annotation is
+    reported against its document and fails the build closed.
+    """
+    if value is None:
+        return None
+    from otto.runtime.context import validate_when_predicate
+    try:
+        return validate_when_predicate(value)
+    except ValueError as exc:
+        raise ValueError(f"{document.canonical_id}: {exc}") from exc
 
 
 def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
@@ -313,14 +364,16 @@ def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
         following = index + 1
         if following >= len(visible):
             continue
-        annotation = re.fullmatch(r"<!-- applies_to: (.+) -->[ \t]*\r?\n?", visible[following])
+        annotation = _APPLIES_TO.fullmatch(visible[following])
         if annotation:
             if level == 1:
                 raise ValueError(f"{document.canonical_id}: applies_to must name a clause or setting")
             annotated.add(following)
-            rows.append(RoleBinding(document, title, anchor, _audience(annotation[1]),
-                                    "setting" if document.relative.name == "settings.md" else "clause"))
-    if any(re.search(r"<!--\s*applies_to\b", line) and index not in annotated
+            rows.append(RoleBinding(
+                document, title, anchor, _audience(annotation.group("roles")),
+                "setting" if document.relative.name == "settings.md" else "clause",
+                _when(annotation.group("when"), document)))
+    if any(re.search(r"<!--\s*(?:applies_to|when)\b", line) and index not in annotated
            for index, line in enumerate(visible)):
         raise ValueError(f"{document.canonical_id}: malformed or misplaced applies_to annotation")
     return tuple(rows)
@@ -357,7 +410,9 @@ def role_bindings(documents: tuple[AgentDocument, ...]) -> tuple[RoleBinding, ..
                     if anchor in explicit and set(explicit[anchor].roles) != set(defaults[anchor].roles):
                         raise ValueError(f"{doc.canonical_id}#{anchor}: a setting override cannot change its audience")
                     if anchor not in explicit:
-                        bindings.append(RoleBinding(doc, title, anchor, defaults[anchor].roles, "setting"))
+                        bindings.append(RoleBinding(doc, title, anchor,
+                                                    defaults[anchor].roles, "setting",
+                                                    defaults[anchor].when))
     return tuple(bindings)
 
 
@@ -372,6 +427,21 @@ def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocumen
                          + (f": {choices}" if choices else ""))
     return matches[0]
 
+
+def effective_document(document: AgentDocument,
+                       by_id: Mapping[str, AgentDocument]) -> AgentDocument:
+    """Return the document that stands for ``document`` after permitted replacements.
+
+    A replaced original resolves to its replacement; an effective document
+    resolves to itself. This is the one resolver the manifest reader
+    (``otto.templates``), selection, validation and reverse navigation
+    (``otto.workstreams``) share, so they cannot disagree about which procedure
+    an authored reference names (TM R1.6). ``by_id`` must be the inventory built
+    with ``include_replaced=True``; a ``replaced_by`` target is present by
+    construction, so a miss is a broken inventory and raises rather than
+    silently falling back.
+    """
+    return by_id[document.replaced_by or document.canonical_id]
 
 
 def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str, *,
@@ -442,6 +512,7 @@ def discover_documents(root: Path, config: SkillConfig, *,
         if (original is None or selected is None or original.origin != "otto"
                 or selected.origin != f"workspace:{config.workspace_name}"
                 or source in replacements or target in claimed
+                or (config.replaceable is not None and source not in config.replaceable)
                 or original.kind != selected.kind or original.owner != selected.owner
                 or (original.kind == "role" and original.relative.stem != selected.relative.stem)
                 or original.relative in protected or selected.relative in protected):
@@ -535,6 +606,23 @@ def discover_documents(root: Path, config: SkillConfig, *,
             chain.append(node)
         by_id[start] = replace(by_id[start], extension_chain=tuple(chain))
 
+    # Availability and activation stay separate. A role or workstream is active
+    # only when it is chosen: a document this workspace authors is a deliberate
+    # local choice, and an inherited document is active only when the selected
+    # organisation's declared operating model names it. ``None`` keeps the legacy
+    # unmanaged behaviour (every available document active) for callers that
+    # build a configuration without a selection; an empty selection activates no
+    # inherited role or workstream, while every document stays available here.
+    activation = config.activation
+    for identifier, doc in tuple(by_id.items()):
+        # ``None`` keeps the legacy unmanaged behaviour: every available document
+        # is active, but a replaced document never is — its local replacement
+        # stands in for it. An explicit selection activates only the chosen
+        # inherited call sites; everything else stays available for inspection.
+        chosen = (activation is None
+                  or doc.kind not in ("role", "workstream") or doc.origin != "otto"
+                  or identifier in activation)
+        by_id[identifier] = replace(doc, active=doc.effective and chosen)
     for binding in role_bindings(effective):
         unknown = set(binding.roles) - roles.keys()
         if unknown:
@@ -549,7 +637,7 @@ def document_provenance(doc: AgentDocument) -> dict:
         "id": doc.canonical_id, "origin": doc.origin, "path": doc.source_path,
         "kind": doc.kind, "owner": doc.owner, "title": doc.title,
         "description": doc.description, "skill": doc.skill,
-        "skill_name": doc.skill_name, "effective": doc.effective,
+        "skill_name": doc.skill_name, "effective": doc.effective, "active": doc.active,
         "package_version": doc.package_version,
         "declared_pin": ({"commit": doc.declared_pin[0], "tag": doc.declared_pin[1]}
                          if doc.declared_pin else None),

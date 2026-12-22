@@ -67,6 +67,38 @@ test('config attach baselines on first poll and emits no turn', async () => {
   assert.equal(ready(ctx).transport, 'local');
 });
 
+test('a config `to` filter wakes only on comments that address the reader', async () => {
+  const bot = 'astrid-worker-c954b8f9[bot]';
+  const gh = new GitHubFake({ login: 'peteromallet' });
+  gh.setComments([]);
+  gh.setEvents([]);
+  const ctx = await boot({ config: baseConfig({ to: 'chairman', trusted: [bot], from: undefined }), gh });
+  await ctx.host.fire({ type: 'session_start' });
+  await ctx.timers.advance(0);
+  assert.equal(ready(ctx).ready, true);
+  assert.match(await ctx.host.runCommand('issue', 'status'), /--to chairman/);
+
+  // Addressed elsewhere, broadcast, a longer name, an untrusted sender and an
+  // unaddressed comment never wake; the two that address the reader do.
+  gh.setComments([
+    comment(1, bot, 'run: r\nto: otto-lead\ntype: REQUEST\n\nnot for me'),
+    comment(2, bot, 'run: r | to: all | type: REQUEST'),
+    comment(3, bot, 'to: chairman-2\n\ntoo specific'),
+    comment(4, 'stranger', 'to: chairman\n\nuntrusted sender'),
+    comment(5, bot, 'CLAIM lead@astrid-dev plan 145'),
+    comment(6, bot, 'run: r\nto: chairman\ntype: REQUEST\n\nmultiline'),
+    comment(7, bot, 'run: r | to: owner; chairman | type: REQUEST'),
+  ]);
+  await ctx.timers.advance(30_000);
+  const wake = ctx.host.sent[0].content;
+  assert.equal(ctx.host.sent.length, 1, 'the addressed comments fold into one wake');
+  assert.match(wake, /issuecomment-6/);
+  assert.match(wake, /issuecomment-7/);
+  assert.doesNotMatch(wake, /issuecomment-(1|2|3|4|5)\b/);
+  // A comments-only binding never pays for the events stream.
+  assert.ok(!gh.calls.some((call) => call.join(' ').includes('/events')));
+});
+
 test('a new trusted comment wakes exactly one turn', async () => {
   const gh = new GitHubFake();
   gh.setComments([]);

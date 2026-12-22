@@ -1,0 +1,112 @@
+# Review stops declared per project pack — the base policy for
+# scripts/check_review_limits.py and scripts/review_budget.py.
+#
+# This file is trusted policy, like the guard beside it: the workflow runs the
+# guard from the trusted BASE commit and the guard reads this manifest at the
+# same commit. A policy amendment therefore needs its own human-approved pull
+# request with the owner's recorded decision, ahead of any records pull
+# request that depends on it. A candidate cannot widen its own coverage, and a
+# project pack discovered under dev/projects that has no entry here fails the
+# check rather than dropping silently out of coverage.
+#
+# Fields, per project:
+#   stops     ordered review-stop names, exactly as they appear in tasks.md.
+#             `stops = []` is the explicit exemption for a pack whose work is
+#             not governed by review rounds.
+#   routes    the route cell each stop must carry, positionally matched to
+#             stops. `items` (route `N`) and `review`/`T` are allowed here;
+#             no route is inferred from the project's status.
+#   counters  `true` keeps the counted form: one `rounds used: N of 1` cell per
+#             stop plus the `inputs.md` agreement prose. `false` applies to a
+#             pack that records a consumed stop as its canonical linked review
+#             entry alone.
+#
+# The six `counters = true` entries below are the legacy counted projects; their
+# declarations, counters and verdict rules are unchanged by this manifest.
+
+[projects]
+# --- Counted two-stop projects (legacy form, invariants unchanged) ----------
+"declared-transitions" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+"task-dispatch-and-flow" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+"agent-hosts-and-boards" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+"declared-workspace-shapes" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+"organisation-templates" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+"software-development-template" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
+
+# --- Final R round with no counters (single R, or RS1 then R) --------------
+"shared-github-reads" = { stops = ["R"], routes = ["N"], counters = false }
+"managed-worker-startup" = { stops = ["RS1", "R"], routes = ["N", "N"], counters = false }
+"managed-worker-retirement" = { stops = ["R"], routes = ["N"], counters = false }
+"aws-worker-environment" = { stops = ["R"], routes = ["N"], counters = false }
+"session-history-and-recovery" = { stops = ["R"], routes = ["N"], counters = false }
+"session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
+"fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
+
+# --- Explicit exemptions ---------------------------------------------------
+# Declared, not inferred: an exempt pack is listed here on purpose, so a pack
+# leaving coverage is always a visible manifest edit and never a silent skip.
+"live-improvement-loop" = { stops = [] }
+"organisational-communication" = { stops = [] }
+"multi-repo-delivery" = { stops = [] }
+"model-allocation-and-transfer" = { stops = [] }
+"workspace-runtime-and-coordination" = { stops = [] }
+"cost-accounting" = { stops = [] }
+"interoperable-packs" = { stops = [] }
+"milestones-calendar" = { stops = [] }
+"release-lane-delivery" = { stops = [] }
+"complete-workspace-foundation" = { stops = [] }
+"change-aware-validation" = { stops = [] }
+"contribution-automation" = { stops = [] }
+"astrid-dev-adoption" = { stops = [] }
+"declarative-workspace-modelling" = { stops = [] }
+"guided-organisation-design" = { stops = [] }
+"independent-organisation-templates" = { stops = [] }
+"templates/project" = { stops = [] }
+"workspace-environments" = { stops = [] }
+"workspace-management" = { stops = [] }
+# Queued third on the templates lane and not launched. Its one RS1 and one R
+# round are the pack's recommendation only -- the allowance is an open owner
+# decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
+# records the agreed stops.
+"structured-sense-checks" = { stops = [] }
+
+# Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
+# remain open owner decisions in each pack's inputs.md, so they are declared
+# exempt here until the owner allocates them and records agreed stops (same
+# pattern as #621).
+"actor-agenda" = { stops = [] }
+"momentum-and-stall-visibility" = { stops = [] }
+"otto-controller" = { stops = [] }
+"verifiable-envelopes-and-otto-dev-adoption" = { stops = [] }
+
+# --- architecture-consolidation lane (5 queued project packs) --------------
+# Queued and unallocated (not launched). Each pack proposes one RS<n>
+# plan-judgment stop plus one R landing stop, but the owner has not allocated
+# rounds, so they are declared exempt here until the owner records the agreed
+# stops -- the same pattern as structured-sense-checks and #621. This is a
+# policy amendment and lands ahead of the records PR that adds dev/projects.
+"p1-read-model-and-document-spine" = { stops = [] }
+"p2-decision-and-commit-boundary" = { stops = [] }
+"p3-strata-cli-and-pack-composition" = { stops = [] }
+"p4-headless-runtime-and-relay-boundary" = { stops = [] }
+"p5-peripheral-disposition-and-deletion" = { stops = [] }
+
+# --- comms-lines-and-cli (owner's placement, 21 December 2026) --------------
+# Placed and allocated, not queued: the owner (`@peteromallet`) put this pack
+# on the boards-and-hosts lane (#176) with one closing R stop and at most one
+# round, and that allowance is recorded in the pack's inputs.md. The declared
+# stop is the single-R uncounted form this file groups a closing R stop under
+# (`counters = true` fixes the inputs declaration to name an RS1 stop this pack
+# does not have). The entry was added by its own policy amendment (#717), ahead
+# of this records PR: the guard reads a declared pack's records at the trusted
+# base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack whose
+# records first appear in a pull request cannot be read there, and the
+# amendment declares it here rather than letting it drop silently out of
+# coverage. This records PR declares the stop itself.
+"comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
+
+# Otto Hub Chat — owner request, 22 December 2026. Registration only.
+# As in #717 / #718 the trusted-base check needs the records to exist before
+# it can compare them. The companion records change activates RS1 (Opus)
+# and RS2 (Astra) together with the pack. No existing declaration changes.
+"otto-hub-chat" = { stops = [] }

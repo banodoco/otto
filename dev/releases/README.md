@@ -4,16 +4,61 @@
 
 ## Release order
 
-The owner set this order on 8 December 2026, superseding 6 December. The stages overlap where their prerequisites allow. The [Lead board #174](https://github.com/banodoco/otto/issues/174) coordinates both active Otto releases following the [11 December transfer](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116).
+The owner set this order on 8 December 2026, superseding 6 December. The stages overlap where their prerequisites allow. The [Lead board #174](https://github.com/banodoco/otto/issues/174) coordinates the programme following the [11 December transfer](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116). The original order below records priorities. Read the [current lanes](#current-lanes) for later launches and the [drafts](#proposed-releases) for proposed follow-ons.
 
 | Stage | Priority and state | Where to follow it |
 | --- | --- | --- |
 | 1 · [Workspace delivery](workspace-delivery.md) | **Closed.** M2 shipped as Otto v0.4.0. RD-7 landed and final qualification passed. | [Delivery lane](workspace-delivery/briefs/workspace-delivery.md) · [#56](https://github.com/banodoco/otto/issues/56) |
 | 2 · [Dispatch mechanism](dispatch-mechanism.md) | **Active.** Two lanes work in parallel on guarded commands, reliable boards and task custody. Prove the first Astrid command family can switch safely. | [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) · [#175](https://github.com/banodoco/otto/issues/175) and [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) · [#176](https://github.com/banodoco/otto/issues/176) |
 | 3 · [astrid-dev adoption](../projects/astrid-dev-adoption/plan.md) | **Inside Astrid releases from Release 18.** Foundation and contribution work can proceed while Otto prepares later packages. Each command family has its own switch. | Astrid's own PRs and [family adoption decision #168](https://github.com/banodoco/otto/issues/168) |
-| 4 · [Organisations from Otto](organisations.md) | **Contracts prepared.** TM-1 and SW-1 ran in parallel. Both review rounds are recorded and the two TM findings repaired. Prepare SW-7 independently and TM-2 after Shapes R. Integration waits for D1 and the [required work on main](organisations.md#joins-with-the-dispatch-mechanism). | [Templates lane](organisations/briefs/templates.md) · [#133](https://github.com/banodoco/otto/issues/133) |
+| 4 · [Organisations from Otto](organisations.md) | **Active.** Templates and Runtime and allocation can progress separately. Template integration consumes the [Dispatch handoffs](organisations.md#joins-with-the-dispatch-mechanism). Multi-repo delivery has closed. | [Templates](organisations/briefs/templates.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) |
 
 [Validation](../projects/change-aware-validation/tasks.md) retains CI-5S and CI-5T in its backlog. [Software development](../projects/software-development-template/tasks.md) owns the remaining guidance and Otto dev transfer in SW-7 and SW-8.
+
+## Release map
+
+[Strategy](../strategy.md) · [Project allocation](../projects/README.md#release-based-delivery)
+
+<!-- block:delivery-map:start -->
+<!-- Generated view: delivery-map-index; sources: release, lane and project records. Do not edit. -->
+| Release | Lanes |
+| --- | --- |
+| [Consolidate Otto around one neutral core](architecture-consolidation.md) (draft) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
+| [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
+| [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
+| [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
+| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) |
+| [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
+
+**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (queued)
+<!-- block:delivery-map:end -->
+
+## Current lanes
+
+**Handoffs reviewed on 20 December 2026.** A lane can have no ready cards. Check the named brief for the actual holder and the board for current readiness before dispatch.
+
+| Release | Lane and board | Next handoff to check |
+| --- | --- | --- |
+| [Dispatch](dispatch-mechanism.md#timeline) | [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) · [#175](https://github.com/banodoco/otto/issues/175) | Otto build rows landed. Track the remaining Astrid rows with its Lead. Separate live migration from independent cards. |
+| Dispatch | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) · [#176](https://github.com/banodoco/otto/issues/176) | Keep the communication review with this lane. Separate its readiness from package decisions and the SW-9 handoff for HB-9. |
+| [Organisations](organisations.md#timeline) | [Templates](organisations/briefs/templates.md) · [#133](https://github.com/banodoco/otto/issues/133) | Finish R1 repairs and candidate rehearsals for T1. Structured sense-checks stays third. |
+| Organisations | [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [#590](https://github.com/banodoco/otto/issues/590) | Match executor outcomes to the worker lifecycle and consume the shared repository and schedule readers. Check the actual integration base. |
+| [Managed workers](managed-workers.md#timeline) | [Fleet operations](managed-workers/briefs/fleet-operations.md) · [#422](https://github.com/banodoco/otto/issues/422) | Check Cloud controller readiness and review capacity before claiming a slot. Keep cloud qualification separate from offline work. |
+
+[Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) closed after MR-1 through MR-6 landed. [Workspace delivery](workspace-delivery.md) closed at v0.4.0. The Lead's [live improvement loop](../projects/live-improvement-loop/plan.md) supplies fixes across releases without becoming a second owner of their tasks.
+
+## Proposed releases
+
+The [strategy](../strategy.md#release-sequencing-and-gating-rules) explains why these can overlap. Each draft's Timeline names the evidence to bring to an opening decision. These are proposals outside the approved release order. No dates, version numbers or holders are assigned.
+
+| Draft | Proposed grouping | First decision and what can proceed separately |
+| --- | --- | --- |
+| [Operational control](operational-control.md#timeline) | Work visibility and Controller | Review the three pending records and their owner decisions. Pulse and agenda can use fixtures while the controller proves safe local recovery. |
+| [Extensions](extensions.md#timeline) | [Pack integration](extensions/briefs/pack-integration.md) and [Cost accounting](extensions/briefs/accounting.md) | Decide local accounting scope independently of Templates. Pack work needs the repaired template contract. Combine the two for a Hub rehearsal before considering adoption. |
+| [Workspace independence](workspace-independence.md#timeline) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) | Compare environment evidence during the clean-install proof. Only take up independent templates after SW-10. |
+| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | Rule RS0-2 and confirm PK-3 as the pack loader. P1-7 can start at opening (`P1-0` is waived/superseded — `integrations/issue-channel/` stays in-repo). The rest waits for file custody after T1 and its own RS0 ruling. |
 
 ## Package dependencies
 
@@ -51,16 +96,14 @@ flowchart TD
 
 ## Consumer decisions
 
-**Astrid** takes AD-2a, AD-RC, AD-2b, AD-3 and AD-G through its own releases starting with Release 18. Each [command family](dispatch-mechanism.md#adoption) needs its owner's landing ruling, at least a full day of shadow comparisons, resolved differences and a tested revert. TD-5b follows D2. Astrid adopts the release and lane workflow once through SW-9 after T1, incorporating AD-4. HB-9 also needs the SW-9 handoff receipt.
+**Astrid** takes AD-2a, AD-RC, AD-2b, AD-3 and AD-G through its own releases starting with [Release 18](https://github.com/banodoco/astrid-dev/blob/main/releases/18.md#rulings). Reconcile the [adoption inventory](../projects/astrid-dev-adoption/plan.md#sequence-and-readiness) against the receiving workspace's [current pin](https://github.com/banodoco/astrid-dev/blob/main/otto.toml) and [switch rules](https://github.com/banodoco/astrid-dev/blob/main/env/otto-adoption.md#when-to-switch) at the cut. Each [command family](dispatch-mechanism.md#adoption) needs its owner's landing ruling, at least a full day of shadow comparisons, resolved differences and a tested revert. TD-5b follows D2. Astrid adopts the release and lane workflow once through SW-9 after T1, incorporating AD-4. HB-9 also needs the SW-9 handoff receipt.
 
 **After T1** the Otto dev and Marketing owners control their live pins. SW-10 can run independently of Astrid's switch on a supported HB-3 host. A fresh actor must reach publication and carry work into the next release using only the installed workflow. SW-11 follows when the owner names the next development workspace.
 
 ## Beyond the current releases
 
-- **[Managed workers](managed-workers.md)** has started offline authoring in its [Fleet Operations lane](managed-workers/briefs/fleet-operations.md). The joined Astrid and Otto demonstrations remain pending. The release order and consumer decisions are unchanged.
+[Managed workers](managed-workers.md) now runs alongside the original programme. Its M1–M3 proofs qualify worker behaviour independently of the D1, D2 and T1 package milestones. The former environment and independent-template proposals now share a [draft](workspace-independence.md). The [technical philosophy](../technical-philosophy.md) binds Architecture consolidation only. Other releases consult it at sense-check and never wait for it to open.
 
-- **[Workspace environments](../projects/workspace-environments/plan.md)** is a proposed follow-up for the next Templates planning pass. Compare HB-3/4/6, TM-4/5 and SW-7/8 evidence with the fresh SW-10 run when available. Resolve any remaining gaps in machine preparation separately. This adds no dependency to D1, D2, T1 or Astrid's rollout. See the [consumer split](../projects/astrid-dev-adoption/plan.md#environment-handoff).
-- **Proposed after the shared template is proven.** [Independent organisation templates](../projects/independent-organisation-templates/plan.md) would let teams author their own local model or maintain a fork independently. This work has no release assignment and does not gate T1.
 - **Deferred by the owner on 8 December.** Revisit [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md) and [external template distribution (TM-6)](../projects/organisation-templates/tasks.md) when there are more than about three workspaces. All three remain outside any release.
 
 ## Coordination

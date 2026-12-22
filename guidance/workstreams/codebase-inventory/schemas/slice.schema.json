@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://otto.dev/schemas/codebase-inventory/slice.schema.json",
+  "title": "Inventory slice",
+  "description": "Phase 2 slice_<S>.json: one disjoint partition of the frozen registry populated with capability attribution, evidence-backed judgement and typed boundary observations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slice_id",
+    "capabilities",
+    "symbol_assignments",
+    "code_units",
+    "consumer_parallels",
+    "proposed_caps",
+    "proposed_concepts"
+  ],
+  "properties": {
+    "slice_id": {"type": "string", "pattern": "^S[1-9][0-9]*$"},
+    "capabilities": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/capability"}},
+    "symbol_assignments": {
+      "type": "object",
+      "propertyNames": {"pattern": ".+::.+"},
+      "additionalProperties": {"$ref": "#/$defs/capId"}
+    },
+    "code_units": {"type": "array", "items": {"$ref": "#/$defs/codeUnit"}},
+    "consumer_parallels": {"type": "array", "items": {"$ref": "#/$defs/consumerParallel"}},
+    "proposed_caps": {"type": "array", "maxItems": 0},
+    "proposed_concepts": {"type": "array", "maxItems": 0}
+  },
+  "$defs": {
+    "capId": {"type": "string", "pattern": "^cap\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "conceptId": {"type": "string", "pattern": "^concept\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "mechanism": {"enum": ["pure-mechanism", "org-opinion", "mixed"]},
+    "boundaryKind": {
+      "enum": [
+        "hardcoded-org-literal",
+        "private-reach",
+        "env-var",
+        "shell-subprocess",
+        "network-call",
+        "duplicated-parser",
+        "fallback-path",
+        "compat-shim",
+        "escape-hatch"
+      ]
+    },
+    "relation": {"enum": ["reimplements", "wraps", "extends", "predates-otto", "unrelated"]},
+    "evidence": {"type": "string", "pattern": ":[0-9]+"},
+    "consumerEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["astrid_dev", "mkt_main", "mkt_adopt", "otto_dev", "personal_relay", "second_rm"],
+      "properties": {
+        "astrid_dev": {"type": ["string", "null"]},
+        "mkt_main": {"type": ["string", "null"]},
+        "mkt_adopt": {"type": ["string", "null"]},
+        "otto_dev": {"type": ["string", "null"]},
+        "personal_relay": {"type": ["string", "null"]},
+        "second_rm": {"type": ["string", "null"]}
+      }
+    },
+    "boundaryObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "evidence", "note"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/boundaryKind"},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "note": {"type": "string", "minLength": 1}
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "domain",
+        "layer",
+        "mechanism_vs_opinion",
+        "opinion_evidence",
+        "purpose",
+        "how_it_works",
+        "entrypoints",
+        "concept_ids",
+        "config_keys_read",
+        "extension_points",
+        "supporting_assets",
+        "boundary_observations",
+        "consumer_evidence"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/capId"},
+        "name": {"type": "string", "minLength": 1},
+        "domain": {"type": "string", "minLength": 1},
+        "layer": {"type": "string", "minLength": 1},
+        "mechanism_vs_opinion": {"$ref": "#/$defs/mechanism"},
+        "opinion_evidence": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "purpose": {"type": "string", "minLength": 12},
+        "how_it_works": {"type": "string", "minLength": 12},
+        "entrypoints": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "concept_ids": {"type": "array", "items": {"$ref": "#/$defs/conceptId"}},
+        "config_keys_read": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "extension_points": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "supporting_assets": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "boundary_observations": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/boundaryObservation"}
+        },
+        "consumer_evidence": {"$ref": "#/$defs/consumerEvidence"}
+      }
+    },
+    "codeUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "summary", "key_symbols", "non_py_cap_ids", "primary_cap_id"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "summary": {"type": "string"},
+        "key_symbols": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "non_py_cap_ids": {"type": "array", "items": {"$ref": "#/$defs/capId"}},
+        "primary_cap_id": {"$ref": "#/$defs/capId"}
+      }
+    },
+    "consumerParallel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "consumer",
+        "path",
+        "loc",
+        "otto_symbols_used",
+        "parallels_cap_id",
+        "relation",
+        "evidence"
+      ],
+      "properties": {
+        "consumer": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "loc": {"type": "integer", "minimum": 0},
+        "otto_symbols_used": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "parallels_cap_id": {"type": ["string", "null"]},
+        "relation": {"$ref": "#/$defs/relation"},
+        "evidence": {"type": "string"}
+      }
+    }
+  }
+}

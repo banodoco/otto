@@ -1,10 +1,15 @@
 # Release — Organisations from Otto
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-release-organisations; sources: release, lane and project records. Do not edit. -->
+[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md)
+<!-- block:delivery-links:end -->
+
 **Release:** organisations
 
 **Status:** active
 
-**State:** Templates is active under the [dispatcher launch](organisations/briefs/templates.md#launch). The project queues record contract reviews and corrections. Prepare SW-7 independently and TM-2 after Shapes R. Integration waits for D1 and the applicable [joins](#joins-with-the-dispatch-mechanism).
+**State:** Templates and [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) are active. Multi-repo delivery is closed. Under the [Templates launch](organisations/briefs/templates.md#launch) and the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections under the [split order and coupled-invariant pipelining](organisations/briefs/templates.md#r1-corrections). [SW-7](../projects/software-development-template/tasks.md) and [TM-2](../projects/organisation-templates/tasks.md) have merged. Retain the [Dispatch joins](#joins-with-the-dispatch-mechanism) for qualification.
 
 **Owner:** POM
 
@@ -30,10 +35,13 @@ The [Otto-only organisation design](../proposals/otto-only-organisation/design.m
 
 ## Included projects
 
-Membership is authored in the lane brief's Relationships table.
+Each lane brief records membership in its Relationships table.
 
 - [Software development template](../projects/software-development-template/plan.md) supplies shared engineering defaults and uses task dispatch and flow for custody. Otto dev goes first (SW-8). The downstream astrid-dev adoption (SW-9) includes AD-4 so the release and lane workflow moves once. SW-10 tests a fresh workspace and SW-11 starts the next workspace the owner names.
 - The [organisation templates project](../projects/organisation-templates/plan.md) supplies the empty base, `otto new --template`, inheritance by pin, declared overrides, upgrade previews and the marketing template.
+- The [structured sense-checks project](../projects/structured-sense-checks/plan.md) gives a sense-check a declared durable record, a typed target and one reusable question set, and turns "share an idea with an agent" into the whole planning loop. It is **queued**, not started: third on the templates lane behind every open `TM R1.*` and `SW R1.*` correction, waiting on `T1` and the [joins](#joins-with-the-dispatch-mechanism), and it changes no `T1` gate.
+- [Multi-repo delivery](../projects/multi-repo-delivery/plan.md) supplied the shared delivery workflow. The six rows landed and its lane closed.
+- [Model allocation and transfer](../projects/model-allocation-and-transfer/plan.md) and [Workspace runtime and coordination](../projects/workspace-runtime-and-coordination/plan.md) share the running Runtime and allocation lane. The former chooses an execution route. The latter carries claims and coordination across repositories.
 
 The later [independent organisation templates project](../projects/independent-organisation-templates/plan.md) lets a team demonstrate a standalone custom template or fork. That optional proof sits outside T1. Distribution from external repositories (TM-6) remains deferred.
 
@@ -43,10 +51,26 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| templates | organisation templates, software development template and structured sense-checks (queued after `T1`) | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
+| runtime-and-allocation | model allocation and cross-workspace transfer and workspace runtime and coordination | [briefs/runtime-and-allocation.md](organisations/briefs/runtime-and-allocation.md) | [#590](https://github.com/banodoco/otto/issues/590) | `runtime-and-allocation-orchestrator` with `runtime-and-allocation-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
-**One lane:** the two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
+**Templates lane:** its first two projects build on each other: the software template is a template. Its third, structured sense-checks, is queued behind the `R1` corrections and `T1` and is not launched. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
+
+**Multi-repo delivery lane:** closed. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded, and MR-1..MR-6 have all landed on main ([tasks](../projects/multi-repo-delivery/tasks.md)); no separate lane launch is needed.
+
+**Runtime and allocation lane.** The owner's 19 December launch covers both project queues. Its [brief](organisations/briefs/runtime-and-allocation.md#projects-and-order) records the original sequencing. Check the [lane board](https://github.com/banodoco/otto/issues/590) for current holders.
+
+## Timeline
+
+**Work already in parallel.** Templates owns the R1 corrections and candidate rehearsals. Runtime and allocation can work on admission, outcomes and coordination without waiting for the template package. Multi-repo delivery has no remaining launch. Use its landed workflow for changes spanning repositories.
+
+**Check the receiving revision.** The runtime plan [#583](https://github.com/banodoco/otto/pull/583), repository registry [#585](https://github.com/banodoco/otto/pull/585) and schedule reader [#578](https://github.com/banodoco/otto/pull/578) have landed. Reuse those surfaces for WR-1 and WR-4. For MA-5 check the [Fleet drain and fence](https://github.com/banodoco/otto/pull/581) on the integration base alongside the [outcome](https://github.com/banodoco/otto/pull/622) and [replay](https://github.com/banodoco/otto/pull/629) changes. A merge to a project branch alone cannot prove the combined path.
+
+**Before `T1-SW` / `T1-TM`.** Follow the [Dispatch joins](#joins-with-the-dispatch-mechanism) and [package evidence](#package-milestones). After `T1-SW` closes, pre-stage `SW-9` adoption prerequisites with `astrid-initiative-lead` (`banodoco/astrid-dev#5476`) for post-R18 pickup without touching R19 product lanes. After both sets of template corrections, offer the reviewed selector and manifest to [Pack integration](extensions/briefs/pack-integration.md). Do not require that future pack to qualify the template it consumes.
+
+**After `T1-SW` / `T1-TM`.** `T1-SW` unlocks Otto dev's live `SW-8` switch, downstream `SW-9` (`astrid-dev` adoption, handing Astrid's board switch to `HB-9`), and the independent `SW-10` clean-room rehearsal (`Workspace independence` baseline) without waiting on Marketing (`T1-TM`). `T1-TM` independently gates Marketing's live switch and `TM-8` rehearsal. The [Templates queue](organisations/briefs/templates.md#queue) can consider structured sense-checks once `T1` (`T1-SW` + `T1-TM`) and its own scope, holder and witness decisions are ready. Consumer pins remain separate decisions.
 
 ## Joins with the dispatch mechanism
 
@@ -84,9 +108,10 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 
 | Milestone | What must exist first | What it enables |
 | --- | --- | --- |
-| T1: templates | D1, both template project R verdicts, including candidate rehearsals for TM-7 and SW-8, and owner publication | Owner-authorized switches to the released pin for Otto dev and Marketing, downstream SW-9 and the independent SW-10 rehearsal |
+| `T1-SW`: software template | D1, `SW` `R` verdict, `SW` closing-review fixes (`R1.2`–`R1.8`), shared core safety gates ONLY (`TM R1.4` upgrade tail + `TM R1.8` wrong-kind rejection), shared-core regression evidence, and owner publication ([owner decision, 22 December 2026](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240)) | Owner-authorized live switch to the released pin for Otto dev (`SW-8`), downstream `SW-9` (`astrid-dev` adoption), and the independent `SW-10` clean-room rehearsal |
+| `T1-TM`: marketing template | Independent Marketing track (no longer gates `astrid-dev` / `SW-9`): `TM R1.1` (Marketing selection), `TM R1.2` (Marketing boundary), `TM R1.9` (non-blocking, deferred off critical path), `TM-8` (Marketing rehearsal), and owner publication | Owner-authorized live switch for Astrid Marketing and full `T1` closure |
 
-After T1, record Otto dev's live SW-8 switch. SW-10 can run on a supported HB-3 host in parallel with astrid-dev's SW-9. SW-9 supplies the handoff receipt for HB-9, which also requires D1 and its owner's landing ruling. SW-11 follows SW-10 when the owner names the workspace.
+After `T1-SW`, record Otto dev's live `SW-8` switch. `SW-10` can run on a supported `HB-3` host in parallel with `astrid-dev`'s `SW-9`. `SW-9` supplies the handoff receipt for `HB-9`, which also requires `D1` and its owner's landing ruling. `SW-11` follows `SW-10` when the owner names the workspace. `T1-TM` advances independently on its own track.
 
 ## Qualification
 
@@ -106,9 +131,12 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 - **Sessions and launches:** one local orchestrator and one local dispatcher serve both projects. The [lane brief](organisations/briefs/templates.md) supersedes the earlier manager launches. The orchestrator issues each GO. The dispatcher alone launches workers. The Lead verifies custody and merges accepted slices.
 - **astrid-dev:** this release changes nothing in astrid-dev. SW-9 is astrid-dev's change, landed by its owner in one of its releases.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
+- **Milestone `T1` split (`T1-SW` vs `T1-TM`):** `T1` is split into `T1-SW` (`SW R1.2`–`R1.8` + shared core safety gates `TM R1.4` upgrade tail and `TM R1.8` wrong-kind rejection + shared-core regression evidence, unlocking `SW-9` `astrid-dev` adoption) and `T1-TM` (`TM R1.1`, `TM R1.2`, `TM R1.9` deferred off critical path, and `TM-8` Marketing rehearsal — independent Marketing track that no longer gates `astrid-dev`) (owner, 22 December 2026, [#174/7932769240](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240)).
 
 ## Relationships
 
 | Relation | Target | Role |
 | --- | --- | --- |
 | has-lane | lane:templates | delivery |
+| has-lane | lane:multi-repo-delivery | delivery |
+| has-lane | lane:runtime-and-allocation | delivery |

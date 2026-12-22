@@ -1,0 +1,438 @@
+"""``otto.runtime.context`` — a generalized, scoped execution context for Otto.
+
+One :class:`ExecutionContext` carries everything a role brief needs to render
+*scoped* policy: the ``workspace``, the optional ``release`` and ``lane``, every
+``ProjectContext`` keyed by project id, and the ``assignment`` the role holds.
+Holds accumulate across scopes; a narrower scope may add a hold or narrow a
+ruling, never weaken a wider one.
+
+Conditional policy is deliberately boring. A guidance clause may carry a single
+``when:`` predicate alongside its existing ``applies_to:`` audience::
+
+    <!-- applies_to: orchestrator, manager; when: lane.dispatch_mode=programmatic -->
+
+The grammar is one equality on a known scope flag (``scope.flag=value``) or one
+presence test (``scope.flag=*``). There is no boolean algebra: a predicate that
+is not a single equality or presence check is rejected by
+:func:`validate_when_predicate`. Known scopes and keys are derived from the
+context dataclasses, so an unknown scope or key fails closed at parse time.
+
+Programmatic dispatch is a safety boundary. A project or lane whose
+``dispatch_mode`` is ``"programmatic"`` needs a **trusted** dispatcher
+entrypoint (configured on the ``ExecutionContext``, never read from lane or
+project prose); :meth:`ExecutionContext.missing_dispatcher` names every
+programmatic scope that has none so a brief can refuse
+(``missing_dispatcher_command``) rather than silently hand-pick one card.
+
+Standard library only (Python 3.11+).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, fields
+from types import MappingProxyType
+
+__all__ = [
+    "CONTEXT_SCHEMA_VERSION",
+    "DISPATCH_MODES",
+    "BRIEF_ROLES",
+    "ROLE_ALIASES",
+    "PREDICATE_SCOPES",
+    "SCOPE_KEYS",
+    "DEFAULT_CHECK_IN_CADENCE",
+    "CHECK_IN_QUESTIONS",
+    "CHECK_IN_SCOPE",
+    "LANE_ROLES",
+    "COORDINATING_ROLES",
+    "WhenPredicate",
+    "CheckInPolicy",
+    "WorkspaceContext",
+    "ReleaseContext",
+    "LaneContext",
+    "ProjectContext",
+    "ExecutionContext",
+    "canonical_role",
+    "parse_when_predicate",
+    "validate_when_predicate",
+    "match_predicate",
+    "resolve_check_in_policy",
+]
+
+CONTEXT_SCHEMA_VERSION = "execution-context/1"
+
+#: The role ids a brief may render scoped execution policy for -- the workspace's
+#: declared roles. ``lead`` is the brief's spelling of the guidance ``leader``
+#: role; ``chairman`` is the machinery/fault-escalation role (see
+#: :data:`ROLE_ALIASES`).
+BRIEF_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager", "worker", "reviewer",
+                                "chairman")
+ROLE_ALIASES: Mapping[str, str] = MappingProxyType({"lead": "leader"})
+
+#: Roles a lane scope may be rendered for: each coordinates rather than authors
+#: one card, so ``lane`` selects lane scope for them (an orchestrator always did).
+LANE_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager")
+
+#: The guidance roles whose brief carries the per-project execution-policy
+#: breakdown — the same taxonomy in canonical guidance-role spelling.
+COORDINATING_ROLES: tuple[str, ...] = ("leader", "orchestrator", "manager")
+
+#: The only two dispatch modes. ``programmatic`` demands a trusted dispatcher.
+DISPATCH_MODES: tuple[str, ...] = ("manual", "programmatic")
+
+#: The scopes a ``when:`` predicate may name, widest first.
+PREDICATE_SCOPES: tuple[str, ...] = ("workspace", "release", "lane", "project")
+
+
+def canonical_role(role: str) -> str:
+    """The guidance role id for a brief role (``lead`` → ``leader``)."""
+    return ROLE_ALIASES.get(role, role)
+
+
+# --------------------------------------------------------------------------- #
+# scoped context dataclasses
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class WorkspaceContext:
+    """The workspace a run executes in; the widest scope."""
+
+    name: str = ""
+    check_in_cadence: str | None = None
+    holds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReleaseContext:
+    """The governing release, when the run serves one."""
+
+    name: str = ""
+    check_in_cadence: str | None = None
+    holds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class LaneContext:
+    """The accountable lane; it may itself dispatch programmatically."""
+
+    name: str = ""
+    dispatch_mode: str = "manual"
+    check_in_cadence: str | None = None
+    holds: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_dispatch_mode("lane", self.dispatch_mode)
+
+
+@dataclass(frozen=True)
+class ProjectContext:
+    """One canonical project inside the lane, keyed by its id."""
+
+    name: str = ""
+    dispatch_mode: str = "manual"
+    template: str | None = None
+    branch_policy: str | None = None
+    pr_base: str | None = None
+    holds: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_dispatch_mode("project", self.dispatch_mode)
+
+
+def _check_dispatch_mode(scope: str, mode: str) -> None:
+    """Refuse an unknown dispatch mode: a typo must never weaken the gate."""
+    if mode not in DISPATCH_MODES:
+        raise ValueError(
+            f"unknown {scope} dispatch_mode {mode!r}: expected one of "
+            f"{', '.join(DISPATCH_MODES)}")
+
+
+def _field_names(cls) -> tuple[str, ...]:
+    return tuple(item.name for item in fields(cls))
+
+
+#: Scope → the flags a ``when:`` predicate may name on it (the context fields).
+SCOPE_KEYS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "workspace": _field_names(WorkspaceContext),
+    "release": _field_names(ReleaseContext),
+    "lane": _field_names(LaneContext),
+    "project": _field_names(ProjectContext),
+})
+
+#: Flags whose value set is closed; an unknown value fails closed.
+_CLOSED_VALUES: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "dispatch_mode": DISPATCH_MODES,
+})
+
+#: ``scope.key=value`` — one equality, or ``*`` for presence. Nothing else.
+_PREDICATE = re.compile(
+    r"^(?P<scope>[a-z]+)\.(?P<key>[a-z][a-z0-9_]*)=(?P<value>\*|[A-Za-z0-9][\w.\-]*)$"
+)
+
+
+@dataclass(frozen=True)
+class WhenPredicate:
+    """One parsed ``scope.key=value`` predicate; ``presence`` is ``value == "*"``."""
+
+    scope: str
+    key: str
+    value: str
+
+    @property
+    def presence(self) -> bool:
+        return self.value == "*"
+
+    def render(self) -> str:
+        return f"{self.scope}.{self.key}={self.value}"
+
+
+def parse_when_predicate(pred: str) -> WhenPredicate:
+    """Parse and validate one ``when:`` predicate, or raise :class:`ValueError`.
+
+    Rejects malformed syntax (anything but ``scope.key=value``), an unknown
+    scope, an unknown flag for the scope, and — for a closed-value flag such as
+    ``dispatch_mode`` — a value outside its registered set.
+    """
+    if not isinstance(pred, str):
+        raise ValueError(f"when predicate must be a string, not {type(pred).__name__}")
+    text = pred.strip()
+    if not text:
+        raise ValueError("when predicate must not be empty")
+    match = _PREDICATE.fullmatch(text)
+    if match is None:
+        raise ValueError(
+            f"malformed when predicate {pred!r}: expected '<scope>.<flag>=<value>' "
+            f"or '<scope>.<flag>=*'")
+    scope, key, value = match.group("scope"), match.group("key"), match.group("value")
+    if scope not in SCOPE_KEYS:
+        raise ValueError(
+            f"unknown when scope {scope!r}: expected one of {', '.join(PREDICATE_SCOPES)}")
+    if key not in SCOPE_KEYS[scope]:
+        raise ValueError(
+            f"unknown when flag {scope}.{key}: "
+            f"expected one of {', '.join(SCOPE_KEYS[scope])}")
+    closed = _CLOSED_VALUES.get(key)
+    if closed is not None and value != "*" and value not in closed:
+        raise ValueError(
+            f"unknown value {value!r} for {scope}.{key}: expected one of {', '.join(closed)}")
+    return WhenPredicate(scope, key, value)
+
+
+def validate_when_predicate(pred: str) -> str:
+    """Validate one predicate and return it stripped; raise on any problem.
+
+    The single entry point a document parser uses so invalid annotations fail
+    closed at build time, before a brief ever reads them.
+    """
+    return parse_when_predicate(pred).render()
+
+
+# --------------------------------------------------------------------------- #
+# execution context
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class ExecutionContext:
+    """The scoped execution context a brief renders its policy under.
+
+    Holds every scope so an orchestrator or lead overseeing mixed projects keeps
+    them distinct: ``projects`` is keyed by project id and never flattened.
+    ``dispatcher_command`` is the trusted dispatcher entrypoint; it is the only
+    place a programmatic scope may read a command from.
+    """
+
+    workspace: WorkspaceContext = field(default_factory=WorkspaceContext)
+    release: ReleaseContext | None = None
+    lane: LaneContext | None = None
+    projects: Mapping[str, ProjectContext] = field(
+        default_factory=lambda: MappingProxyType({}))
+    assignment: str | None = None
+    dispatcher_command: str | None = None
+    schedule_verified: bool = False
+
+    # -- scope access ------------------------------------------------------ #
+    def project_ids(self) -> tuple[str, ...]:
+        """Every project id, sorted for a deterministic render."""
+        return tuple(sorted(self.projects))
+
+    def programmatic_projects(self) -> tuple[str, ...]:
+        """The project ids whose ``dispatch_mode`` is ``programmatic``."""
+        return tuple(pid for pid in self.project_ids()
+                     if self.projects[pid].dispatch_mode == "programmatic")
+
+    def manual_projects(self) -> tuple[str, ...]:
+        """The project ids that dispatch by hand (any non-programmatic mode)."""
+        return tuple(pid for pid in self.project_ids()
+                     if self.projects[pid].dispatch_mode != "programmatic")
+
+    def lane_is_programmatic(self) -> bool:
+        return self.lane is not None and self.lane.dispatch_mode == "programmatic"
+
+    def missing_dispatcher(self) -> tuple[str, ...]:
+        """Every programmatic scope with no trusted dispatcher entrypoint.
+
+        Empty when the context is safe. A non-empty result is the exact
+        ``missing_dispatcher_command`` refusal a brief renders.
+        """
+        if (self.dispatcher_command or "").strip():
+            return ()
+        missing = list(self.programmatic_projects())
+        if self.lane_is_programmatic():
+            missing.insert(0, "lane")
+        return tuple(missing)
+
+    # -- holds ------------------------------------------------------------- #
+    def effective_holds(self) -> tuple[str, ...]:
+        """Every hold across scopes, widest first, de-duplicated, stable order."""
+        ordered: list[str] = []
+        seen: set[str] = set()
+
+        def add(values: Sequence[str]) -> None:
+            for hold in values:
+                if hold not in seen:
+                    seen.add(hold)
+                    ordered.append(hold)
+
+        add(self.workspace.holds)
+        if self.release is not None:
+            add(self.release.holds)
+        if self.lane is not None:
+            add(self.lane.holds)
+        for pid in self.project_ids():
+            add(self.projects[pid].holds)
+        return tuple(ordered)
+
+    def project_holds(self, project_id: str) -> tuple[str, ...]:
+        """The holds that apply to one project (global plus its own), stable."""
+        global_holds = list(self.workspace.holds)
+        if self.release is not None:
+            global_holds += list(self.release.holds)
+        if self.lane is not None:
+            global_holds += list(self.lane.holds)
+        project = self.projects.get(project_id)
+        if project is not None:
+            global_holds += list(project.holds)
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for hold in global_holds:
+            if hold not in seen:
+                seen.add(hold)
+                ordered.append(hold)
+        return tuple(ordered)
+
+    def check_in_cadence(self, role: str) -> str | None:
+        """The narrowest declared cadence for a role, or ``None``."""
+        canonical = canonical_role(role)
+        for scope in (self.lane, self.release, self.workspace):
+            cadence = getattr(scope, "check_in_cadence", None) if scope is not None else None
+            if cadence:
+                return cadence
+        return DEFAULT_CHECK_IN_CADENCE.get(canonical)
+
+
+# --------------------------------------------------------------------------- #
+# predicate matching
+# --------------------------------------------------------------------------- #
+def _flag_value(ctx: ExecutionContext, scope: str, key: str, project_id: str | None):
+    if scope == "workspace":
+        return getattr(ctx.workspace, key, None)
+    if scope == "release":
+        return getattr(ctx.release, key, None) if ctx.release is not None else None
+    if scope == "lane":
+        return getattr(ctx.lane, key, None) if ctx.lane is not None else None
+    if scope == "project":
+        if project_id is None:
+            return None
+        project = ctx.projects.get(project_id)
+        return getattr(project, key, None) if project is not None else None
+    raise ValueError(f"unknown when scope {scope!r}")
+
+
+def match_predicate(pred: str | WhenPredicate, ctx: ExecutionContext,
+                    project_id: str | None = None) -> bool:
+    """Whether ``pred`` holds for ``ctx``; ``project_id`` selects a project scope.
+
+    A project-scoped predicate with no ``project_id`` never matches (it cannot
+    be attributed), so a caller that forgets the id renders nothing rather than
+    guessing. Values compare as strings; ``=*`` matches any non-empty flag.
+    """
+    parsed = pred if isinstance(pred, WhenPredicate) else parse_when_predicate(pred)
+    value = _flag_value(ctx, parsed.scope, parsed.key, project_id)
+    if parsed.presence:
+        return value not in (None, "", (), [], {})
+    return value is not None and str(value) == parsed.value
+
+
+# --------------------------------------------------------------------------- #
+# check-in policy
+# --------------------------------------------------------------------------- #
+#: Default cadence per guidance role when the run declares none (narrower wins).
+DEFAULT_CHECK_IN_CADENCE: Mapping[str, str] = MappingProxyType({
+    "leader": "3h",
+    "orchestrator": "1h",
+    "manager": "1h",
+})
+
+#: What each role's check-in window actually reads.
+CHECK_IN_SCOPE: Mapping[str, str] = MappingProxyType({
+    "manager": "the assigned project's cards, workers and pull requests",
+    "orchestrator": "cross-project lane flow, dispatch and lane friction",
+    "leader": ("release and workspace throughput, cross-lane bottlenecks, "
+               "systemic fixes and owner rulings"),
+})
+
+#: The four bias-to-action questions every continuing check-in answers.
+#: ``{window}`` interpolates the declared cadence.
+CHECK_IN_QUESTIONS: tuple[str, ...] = (
+    "What concrete progress shipped in the last {window}?",
+    "What are the current blockers or slowdowns?",
+    "What could be done to move faster or unblock them?",
+    "Why aren't we doing that right now? Cite a concrete owner hold or hard "
+    "external gate; otherwise execute it immediately instead of reporting passively.",
+)
+
+
+@dataclass(frozen=True)
+class CheckInPolicy:
+    """A continuing role's check-in contract: cadence, verification and bias to act."""
+
+    role: str
+    cadence: str
+    scope: str
+    questions: tuple[str, ...] = CHECK_IN_QUESTIONS
+    schedule_verified: bool = False
+
+    def render(self) -> str:
+        """The role's check-in block, cadence interpolated into each question."""
+        status = (
+            "verified — the wake path was observed on this run"
+            if self.schedule_verified else
+            "UNVERIFIED — prove the wake path before relying on this cadence"
+        )
+        lines = [
+            f"Check-in — role `{self.role}`, cadence `{self.cadence}`.",
+            f"  - Window reads: {self.scope}.",
+            f"  - Schedule verification: {status}.",
+            "  - Bias to action — answer all four, then act in this pass:",
+        ]
+        lines.extend(
+            f"      {n}. {question.format(window=self.cadence)}"
+            for n, question in enumerate(self.questions, 1)
+        )
+        return "\n".join(lines) + "\n"
+
+
+def resolve_check_in_policy(role: str, ctx: ExecutionContext | None = None, *,
+                            schedule_verified: bool = False) -> CheckInPolicy | None:
+    """The check-in policy for a continuing role, or ``None`` for a role with none.
+
+    Only ``lead``/``orchestrator``/``manager`` have a cadence contract; a worker
+    reports milestones instead, so this returns ``None`` for any other role.
+    """
+    canonical = canonical_role(role)
+    if canonical not in DEFAULT_CHECK_IN_CADENCE:
+        return None
+    cadence = ctx.check_in_cadence(canonical) if ctx is not None \
+        else DEFAULT_CHECK_IN_CADENCE[canonical]
+    verified = schedule_verified or (ctx.schedule_verified if ctx is not None else False)
+    return CheckInPolicy(canonical, cadence, CHECK_IN_SCOPE[canonical],
+                         schedule_verified=verified)

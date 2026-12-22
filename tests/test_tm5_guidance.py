@@ -8,9 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
-
+from otto.config import load_skill_config, load_workspace
 from otto import cli, templates, views
-from otto.config import load_skill_config
 from otto.skills.builder import expected_packages
 from otto.skills.documents import discover_documents
 from otto.workstreams import render_workstreams, select_workstreams
@@ -224,6 +223,14 @@ A proposed film.
         previous_skill = expected_packages(self.root, config)["studio-brief"][0]
         self.assertIn("Template [standard]", before["body"])
         self.assertIn(f"]({target}#procedure)", before["body"])
+        # TM R1.6: the manifest reader and reverse navigation must resolve the
+        # shipped owner-relative reference to the same effective procedure.
+        manifest = templates.load_manifest(
+            templates.PACKAGE_ROOT / "templates/standard/template.toml",
+            templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+            workspace=load_workspace(self.root))
+        self.assertEqual(manifest.workstream, local)
+        self.assertEqual(manifest.reference, "guidance/workstreams/plan.md#procedure")
         self.assertEqual(self.show("draft")["extends_id"], target)
         self.assertIn("Superseded", self.show(source)["body"])
         original = templates.PACKAGE_ROOT / "guidance/workstreams/plan.md"
@@ -276,7 +283,7 @@ sha256 = "{pin.sha256}"
             role = self.show("manager")["body"]
             row, = [line for line in role.splitlines() if line.startswith("- [Check-in cadence]")]
             default, effective, consumer = re.findall(r"\]\(([^)]+)\)", row)
-            self.assertIn("Hourly.", self.show(default)["body"])
+            self.assertIn("Two depths govern every continuing role", self.show(default)["body"])
             setting = self.show(effective)
             self.assertEqual(setting["value"], override or 60)
             self.assertEqual(setting["overridden"], bool(override))
@@ -284,3 +291,86 @@ sha256 = "{pin.sha256}"
             self.assertEqual(setting["consumer"], consumer)
             self.assertIn("## Report by role", self.show(consumer)["body"])
             self.assertIn(row, expected_packages(self.root, load_skill_config(self.root))["otto-manager"][0])
+
+    def test_selected_organisation_admits_only_its_declared_settings(self):
+        pin = templates.organisation_selection("software")
+        self.put("otto.toml", CONFIG + f'''
+[organisation]
+name = "{pin.name}"
+version = "{pin.version}"
+sha256 = "{pin.sha256}"
+''')
+        self.put("handbook/settings.md",
+                 "---\ndescription: Workspace settings overrides.\n---\n"
+                 "# Settings\n\n## Check-in cadence\n\nUse a faster cadence.\n")
+        role = self.show("manager")["body"]
+        # The software organisation declares no setting inventory, so nothing may
+        # be overridden: the Otto default stays effective and a local heading is
+        # not admitted, exactly as resolve_settings refuses an undeclared override.
+        self.assertIn("(default and effective)", role)
+        self.assertIn("(not admitted by the selected organisation)", role)
+        self.assertNotIn("(effective workspace override)", role)
+
+    def test_selected_organisation_indexes_every_manifest_creation_admits(self):
+        # TM R1.6: reverse navigation enumerated only the selected organisation's
+        # declared `project_templates`, while creation admits every package manifest
+        # (`discover_templates`). A manifest outside that default -- `release-train`,
+        # whose workstream is the packaged release-lane-delivery procedure -- therefore
+        # carried no backlink even though the manifest reader named it. Both readers
+        # must resolve the same manifest set and the same effective procedure.
+        pin = templates.organisation_selection("projects")
+        self.put("otto.toml", CONFIG + f'''
+[organisation]
+name = "{pin.name}"
+version = "{pin.version}"
+sha256 = "{pin.sha256}"
+''')
+        manifest = templates.discover_templates(load_workspace(self.root))["release-train"]
+        self.assertNotIn(manifest.name, templates.ORGANISATION_CATALOGUE[pin.name].project_templates)
+        self.assertEqual(manifest.workstream,
+                         templates.PACKAGE_ROOT / "guidance/workstreams/release-lane-delivery.md")
+        page = self.show("otto:workstreams/release-lane-delivery")
+        self.assertIn(f"Template [{manifest.name}]", page["body"])
+        self.assertIn("otto:workstreams/release-lane-delivery#procedure", page["body"])
+
+    def test_standard_and_loop_references_agree_with_reverse_navigation(self):
+        # TM R1.6: both shipped owner-relative references -- standard's `plan`
+        # and loop's `iterate` -- must resolve, through a permitted replacement,
+        # to the same effective procedure the manifest reader names and reverse
+        # navigation indexes, with the authored reference kept for inspection.
+        self.put("otto.toml", CONFIG + (
+            '[guidance.replacements]\n'
+            '"otto:workstreams/plan" = "workspace:studio:shared/workstreams/brief"\n'
+            '"otto:workstreams/iterate" = "workspace:studio:shared/workstreams/cycle"\n'))
+        brief = self.put("handbook/shared/workstreams/brief.md", stream("Prepare the brief", "skill: true\n"))
+        cycle = self.put("handbook/shared/workstreams/cycle.md", stream("Live loops", "skill: true\n"))
+        workspace = load_workspace(self.root)
+        for name, effective, authored, rule in (
+            ("standard", brief, "guidance/workstreams/plan.md#procedure",
+             "workspace:studio:shared/workstreams/brief#procedure"),
+            ("loop", cycle, "guidance/workstreams/iterate.md#live-loops",
+             "workspace:studio:shared/workstreams/cycle#live-loops"),
+        ):
+            with self.subTest(template=name):
+                manifest = templates.load_manifest(
+                    templates.PACKAGE_ROOT / f"templates/{name}/template.toml",
+                    templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+                    workspace=workspace)
+                self.assertEqual(manifest.workstream, effective)
+                self.assertEqual(manifest.reference, authored)
+                page = self.show(rule.partition("#")[0])
+                self.assertIn(f"Template [{name}]", page["body"])
+                self.assertIn(rule, page["body"])
+
+    def test_a_broken_inventory_refuses_instead_of_keeping_the_authored_reference(self):
+        # TM R1.6: when a permitted replacement cannot be resolved the manifest
+        # reader must refuse, not silently keep the authored file and so disagree
+        # with reverse navigation, which cannot resolve the inventory either.
+        self.put("otto.toml", CONFIG + (
+            '\n[guidance.replacements]\n'
+            '"otto:workstreams/plan" = "workspace:studio:shared/workstreams/absent"\n'))
+        with self.assertRaisesRegex(ValueError, "invalid guidance replacement"):
+            templates.load_manifest(
+                templates.PACKAGE_ROOT / "templates/standard/template.toml",
+                templates.PACKAGE_ROOT, templates.PACKAGE_ROOT / "templates",
+                workspace=load_workspace(self.root))

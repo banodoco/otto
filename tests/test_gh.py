@@ -19,6 +19,7 @@ from otto.cli import main
 ETAG = 'W/"etag-v1"'
 ENDPOINT = "/repos/example/scratch/pulls/1"
 REPOSITORY = "example/scratch"
+TOKEN = "test-token"
 # The reset GitHub reports in the scripted rollups below.
 RESET_EPOCH = datetime.fromisoformat("2026-12-10T12:00:00+00:00").timestamp()
 
@@ -126,6 +127,9 @@ class GhTestCase(unittest.TestCase):
             "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
             "OTTO_FAKE_GH_STATE": str(self.state_path),
             "XDG_CACHE_HOME": str(self.cache),
+            # The cache is keyed by credential, so a fixed raw token pins one
+            # deterministic partition and no gh-CLI probe runs mid-test.
+            "GH_TOKEN": TOKEN,
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -145,7 +149,7 @@ class GhTestCase(unittest.TestCase):
         return self.state()["calls"]
 
     def entry(self, endpoint=ENDPOINT):
-        loaded = gh._load(endpoint)
+        loaded = gh._load(gh._cache_scope(None), endpoint)
         assert loaded is not None, "expected a cached entry"
         return loaded
 
@@ -163,7 +167,8 @@ class CachedReadTests(GhTestCase):
     def test_first_read_stores_the_etag_and_the_second_is_free(self):
         self.assertEqual(gh.read(ENDPOINT), {"number": 1, "state": "open"})
         self.assertEqual(self.calls(), [["api", "--hostname", "github.com", "--include", ENDPOINT]])
-        self.assertEqual(self.cache_entries(), [gh._entry_path(ENDPOINT).name])
+        self.assertEqual(self.cache_entries(),
+                         [gh._entry_path(gh._cache_scope(None), ENDPOINT).name])
 
         self.assertEqual(gh.read(ENDPOINT), {"number": 1, "state": "open"})
         self.assertEqual(self.calls()[1], ["api", "--hostname", "github.com", "--include",
@@ -176,12 +181,13 @@ class CachedReadTests(GhTestCase):
         gh.read(ENDPOINT)
         self.seed(etag='W/"etag-v2"', body={"number": 1, "state": "closed"})
         self.assertEqual(gh.read(ENDPOINT), {"number": 1, "state": "closed"})
-        self.assertEqual(self.entry(), {"endpoint": ENDPOINT, "etag": 'W/"etag-v2"',
+        self.assertEqual(self.entry(), {"scope": gh._cache_scope(None), "endpoint": ENDPOINT,
+                                        "etag": 'W/"etag-v2"',
                                         "body": {"number": 1, "state": "closed"}})
 
     def test_a_corrupt_entry_is_ignored_and_refetched(self):
         gh.cache_dir().mkdir(parents=True, exist_ok=True)
-        gh._entry_path(ENDPOINT).write_text("{not json", encoding="utf-8")
+        gh._entry_path(gh._cache_scope(None), ENDPOINT).write_text("{not json", encoding="utf-8")
         self.assertEqual(gh.read(ENDPOINT), {"number": 1, "state": "open"})
         self.assertNotIn("-H", self.calls()[0])
         self.assertEqual(self.entry()["etag"], ETAG)

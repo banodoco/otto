@@ -340,7 +340,7 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
         if inventory is None:
             inventory = discover_documents(root, config, include_replaced=True)
             doc = documents._lookup(inventory, doc.canonical_id)
-        if not doc.effective or not doc.skill:
+        if not doc.active or not doc.skill:
             raise ValueError(f"{doc.canonical_id}: not a selected skill")
         content = render_guidance(doc, inventory, root, config, portable=False)
     else:
@@ -367,8 +367,10 @@ def expected_packages(root: Path, config: SkillConfig) -> dict[str, tuple[str, s
     for doc in inventory:
         if doc.origin == "otto":
             _rewrite_links(doc, doc.root, inventory=inventory)
-    effective = tuple(doc for doc in inventory if doc.effective)
-    for doc in effective:
+    # Generate skills only for the chosen operating model: an inherited role or
+    # workstream without a selection stays available for inspection, not active.
+    active = tuple(doc for doc in inventory if doc.active)
+    for doc in active:
         if doc.skill:
             source = doc.source_path + "\n"
             if doc.origin == "otto":

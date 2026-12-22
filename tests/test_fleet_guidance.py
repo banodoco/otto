@@ -1,4 +1,5 @@
 """Check managed dispatch navigation in skills generated outside Otto dev."""
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,7 +16,9 @@ class FleetGuidanceTests(unittest.TestCase):
             'version = 1\n[workspace]\nname = "demo"\nskill_namespace = "demo-"\n',
             encoding="utf-8",
         )
-        config = load_skill_config(root)
+        # No organisation is declared here, so name the roles this fixture builds.
+        config = replace(load_skill_config(root), activation=frozenset({
+            "otto:roles/orchestrator", "otto:roles/manager", "otto:roles/worker"}))
         packages = expected_packages(root, config)
         guide = read_document(root, config, "otto:workstreams/release-lane-delivery").body
         for role, section in (("orchestrator", "Programmatic dispatch"),

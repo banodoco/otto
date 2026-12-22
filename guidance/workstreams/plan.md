@@ -17,7 +17,7 @@ An agreed, independently useful project scope with a verifiable end state and ex
 
 ## Inputs
 
-The proposed outcome, prior art, current strategy and gaps, design constraints, reviewer input and owner authority.
+The proposed outcome, prior art, current strategy and gaps, design constraints, reviewer input and owner authority, and the layer boundary: [build on Otto](building-on-otto.md) and the workspace's declared boundary document. The route for each check you commission comes from the workspace's `model-routing.yaml` ([judgment bindings](../settings.md#judgment-bindings)); no plan invents a model id.
 
 ## Procedure
 
@@ -79,19 +79,22 @@ Each step below earns its cost only under its condition; skip it otherwise. Each
 
 For each proposal, compare reuse, a smaller change and leaving things alone. For a bounded, reversible choice record the reason briefly. Apply the workspace’s actual thresholds. Seek independent planning judgement before a material architectural, expensive or hard-to-reverse decision. When a workflow, cross-team contract or release commitment changes, inspect its downstream effects and use the applicable sense-check procedure. Provide the exact draft, baseline, affected rows and original evidence. Ask what could be removed, what might break and which independent work should continue.
 
-Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader who did not write the draft. Check each finding against source and record its disposition. Leave unresolved consequential decisions explicit. A planning challenge confers no authority. A request to judge delivered work or approve a correction follows the [declared review rules](review.md#select-review-stop), whatever it is called.
+Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader who did not write the draft, and give that reader the layer boundary: [build on Otto](building-on-otto.md) and the workspace's declared boundary document, before the code to test where the capability belongs and after it to test where the change landed. Check each finding against source and record its disposition. Leave unresolved consequential decisions explicit. A planning challenge confers no authority. A request to judge delivered work or approve a correction follows the [declared review rules](review.md#select-review-stop), whatever it is called.
+
+**Wire the checks when you add the project, not later.** A load-bearing or complex plan — a contract, data model, protocol, security boundary, cross-repository ordering or shared interface, or one above about five days — declares a `plan_judgment` sense-check on the route chosen in the routing file, and its `RS<n>` stop after the load-bearing part plus its final `R` stop as [choose review stops](#choose-review-stops) requires; the later tasks that build on the checked part depend on that stop. A plan with a user-visible or editorial surface declares a `T` taste sense-check instead of leaving taste to a code review. Record both in `inputs.md` on the **Taste / UX check** line beside `Challenge` and `Review rounds`, with the route, the reader and the required outcome, under [sense-check a proposal](sense-check.md#choose-the-check).
 
 ## Task cards
 
 In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:
 
-- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file.
+- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; that scope is the card's [lease](packet-dispatch.md#dependencies-and-shared-writers).
 
 - Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.
 
 ## Dependencies and proof
 
 - **Dependencies,** only where one task needs another's result or where the [shared-writer rule](packet-dispatch.md#dependencies-and-shared-writers) requires ordering. Sharing a file is not itself a dependency; see that section for parallel disjoint functions and merge order. The same applies across other active projects. If a shared surface needs one model first, consult the advisor.
+- **Depend on the earliest usable result, not the whole card.** The unit of dependency is the first result a consumer can build against — often a frozen protocol, fixture or interface — while the producer's landing is a separate, later condition. Name the start prerequisite and, where they differ, the landing prerequisite, so a consumer begins against the frozen contract immediately and its full integration proof waits for the producer.
 
 - **The critical path:** state it in `tasks.md`, and keep it as short as the work allows. Chain tasks only where the rule above requires it.
 
@@ -120,3 +123,5 @@ A plan names its load-bearing moments in `tasks.md`: the test inventory, each ta
 - **Add a review stop after a load-bearing part** of a significant project: a contract, data model, protocol, security boundary or shared interface that later tasks build on, where a mistake found only at the end would mean redoing those tasks or would reach users. Put it right after that part, as its own row (`RS<n>`, named for what it reviews), with the later tasks that build on it depending on it. It uses the same protocol as the final review: rounds at most _n_, findings as task cards, done before the stop clears. Use it sparingly, typically only on larger projects (above about five days, or cross-repository) and at most one or two per plan. Each stop needs a stated reason: which later tasks it protects and what a late finding would cost. Record each stop and its agreed rounds in `inputs.md`, alongside the final review.
 
 The approved review stage and allowance, not a model route, select [the review stop](review.md#select-review-stop).
+
+Nothing here changes the accepted review allowance: the routing file names the route for a declared check, and [choose review stops](#choose-review-stops) still fixes how many rounds the owner approved.

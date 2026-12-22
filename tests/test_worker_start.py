@@ -34,7 +34,9 @@ substitute for provider start. Missing prices remain unknown.
 """
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +46,9 @@ from otto.hosts import omp_controller, session_index
 from otto.hosts.base import Binding, BindingStore, DeliveryStatus
 from test_dispatch_admission import DISPATCHER, Rig, card
 from test_dispatch_events import CASES, TASK
+from otto.hosts.worker_start import (LaunchError, LaunchIntent, LaunchStore,
+                                     intent_digest, plan_launch, verify_first_request)
+from otto.worker_brief import BriefError
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,10 @@ def _intent(snapshot, choice, worker, host, manifest):
                 or history[-2].attempt != history[-3].event_id):
             raise ValueError("incomplete custody history")
         predecessor = history[-2].attempt
+        prior = resolve_actor(snapshot.actors, history[-3].data["holder"],
+                              snapshot.scope.project_of(choice.task))
+        if prior is not None and worker.binding_generation <= prior.binding_generation:
+            raise ValueError("replacement must advance the worker generation")
     board = event.evidence.native
     return _Intent(
         workspace=snapshot.scope.workspace, issue=f"{board.repository}#{board.issue}",
@@ -358,3 +367,205 @@ class FirstLaunch(unittest.TestCase):
         self.assertEqual((receipt["attempt_id"], receipt["resource_id"]), ("reserve-a2", "private-b"))
         self.assertEqual(receipt["predecessor"], old.attempt_id)
         self.assertEqual(self.rig.snapshot().tasks[TASK].holder, worker)
+
+    def test_replacement_cannot_reuse_the_predecessor_generation(self):
+        old = self.first_intent()
+        # E04 includes the observed start and confirmed stop/release for the
+        # original g1 holder. A confirmed second reservation that still names
+        # the predecessor's own g1 generation must be refused before any launch
+        # intent is recorded; the g2 takeover above stays accepted.
+        self.rig.at("2026-12-10T10:00:59Z")
+        self.rig.set_events(self.events)
+        plan = self.rig.plan()
+        ids = OperationIds("alloc-a2", "ticket-a2", "reserve-a2")
+        pending = self.rig.commit(plan, "claim-a2", ids=ids).receipt
+        same = deepcopy(self.events[0])
+        same.update(event_id=ids.event_id, attempt=ids.event_id)
+        same["data"].update(operation_id="claim-a2", admission_ticket=ids.admission_ticket)
+        same["observed_source"]["created_at"] = "2026-12-10T10:01:00Z"
+        self.rig.at("2026-12-10T10:01:01Z")
+        self.rig.set_events([*self.events, same])
+        self.reconcile(pending)
+        self.rig.restart()
+        choice = plan.choice()
+        self.assertEqual(choice.holder.binding_generation, self.worker.binding_generation)
+        with self.assertRaisesRegex(ValueError, "advance the worker generation"):
+            _record_intent(self.rig, choice, self.worker, "host-b")
+        self.assertFalse((self.rig.root / (ids.event_id + ".json")).exists())
+        self.assertIsNone(old.predecessor)
+
+
+# --------------------------------------------------------------------------- #
+# WS-2: otto/hosts/worker_start.py — launch one admitted local worker.
+# --------------------------------------------------------------------------- #
+
+_IDENTITY = {
+    "workspace": "workspace:fixture", "issue": "fixture/workspace#177",
+    "run": "fixture-run", "task": "task:alpha/A-1", "attempt_id": "reserve-a1",
+    "generation": 1, "host_binding": "worker-1/g1", "role": "role:alpha/worker-1",
+    "session_ref": "session-worker-1", "governing_owner": "role:alpha/owner",
+    "repository": "fixture/one", "base": "b" * 40, "host": "host-a",
+    "operation_id": "launch-reserve-a1",
+}
+
+_BRIEF = {
+    "creator": "role:alpha/owner", "reply_to": "banodoco/otto#422",
+    "outcome": "launch one admitted worker", "branch": "fleet/worker-1",
+    "commit_policy": "commits only", "proof": ["tests.test_worker_start"],
+    "role_ref": "worker", "role_revision": "abc123", "role_text": "You are the worker.",
+    "lane_ref": "lane:fleet-operations", "lane_revision": "def456",
+    "lane_text": "Do exactly this card.", "escalation": "Ask the orchestrator.",
+    "stop_rules": "Stop on any mismatch.", "helper_policy": "No helpers.",
+}
+
+
+def _planned(identity=None, brief=None):
+    """One authorized launch intent and its rendered brief."""
+    return plan_launch({**_IDENTITY, **(identity or {})}, brief={**_BRIEF, **(brief or {})})
+
+
+def _session_file(root, session_id, first_text, *, version):
+    """A native session JSONL whose first user turn is ``first_text``.
+
+    ``17.4.0`` writes a fixed-width title slot before the header and string
+    message content; ``19.6.1`` records ``parentSession`` and list content.
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{session_id}.jsonl"
+    rows = []
+    if version == "17.4.0":
+        rows.append({"type": "title", "v": 1, "text": "fixture"})
+        header = {"type": "session", "id": session_id, "cwd": str(root)}
+        content = first_text
+    else:
+        header = {"type": "session", "id": session_id, "cwd": str(root), "parentSession": None}
+        content = [{"type": "text", "text": first_text}]
+    rows.append(header)
+    rows.append({"id": "m1", "type": "message", "message": {"role": "user", "content": content}})
+    rows.append({"id": "m2", "type": "message", "parentId": "m1",
+                 "message": {"role": "assistant", "content": "ok"}})
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
+
+
+class LaunchIntentGuard(unittest.TestCase):
+    def test_replacement_must_advance_the_generation(self):
+        with self.assertRaisesRegex(LaunchError, "advance the worker generation"):
+            _planned({"generation": 1, "predecessor": "reserve-a0", "predecessor_generation": 1})
+
+    def test_advanced_replacement_is_accepted(self):
+        intent, _ = _planned({"generation": 2, "predecessor": "reserve-a1",
+                              "predecessor_generation": 1})
+        self.assertEqual((intent.predecessor, intent.generation), ("reserve-a1", 2))
+
+    def test_fresh_start_has_no_predecessor(self):
+        intent, _ = _planned()
+        self.assertIsNone(intent.predecessor)
+        binding = intent.binding()
+        self.assertEqual((binding.actor, binding.session, binding.generation),
+                         ("role:alpha/worker-1", "session-worker-1", 1))
+        self.assertEqual((binding.native_id, binding.custody, binding.owned), ("", "", False))
+
+    def test_base_must_be_a_full_object_name(self):
+        with self.assertRaisesRegex(LaunchError, "40-character object name"):
+            _planned({"base": "abc"})
+
+    def test_missing_identity_refuses_before_launch(self):
+        identity = {k: v for k, v in _IDENTITY.items() if k != "host"}
+        with self.assertRaisesRegex(LaunchError, "missing launch identity: host"):
+            plan_launch(identity, brief=_BRIEF)
+
+    def test_missing_authority_refuses(self):
+        with self.assertRaisesRegex(BriefError, "creator"):
+            _planned(brief={"creator": ""})
+
+    def test_repository_and_base_are_forced_onto_the_brief(self):
+        intent, brief = _planned()
+        self.assertIn(_IDENTITY["repository"], brief.text)
+        self.assertIn(_IDENTITY["base"], brief.text)
+        self.assertEqual(intent.brief_sha256, brief.sha256)
+
+
+class LaunchIdempotency(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ws2-launch-")
+        self.store = LaunchStore(Path(self.tmp.name) / "coord")
+        self.intent, _ = _planned()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_duplicate_launch_reads_back_one_intent(self):
+        first = self.store.record(self.intent)
+        second = self.store.record(self.intent)
+        self.assertEqual(first, second)
+        self.assertEqual(self.store.read(self.intent.attempt_id), self.intent)
+        self.assertEqual(intent_digest(first), intent_digest(self.intent))
+
+    def test_conflicting_launch_request_is_refused(self):
+        self.store.record(self.intent)
+        other = LaunchIntent.from_dict({**self.intent.to_dict(), "operation_id": "launch-x"})
+        with self.assertRaisesRegex(LaunchError, "conflicting launch request"):
+            self.store.record(other)
+
+    def test_lost_start_reply_replays_to_one_native_id(self):
+        self.store.record(self.intent)
+        native = "51dba892-a066-4bd0-9ef7-9194fcfe674f"
+        self.assertEqual(self.store.claim_native(self.intent, native), native)
+        # The reply was lost; the host retries with the same native id.
+        self.assertEqual(self.store.claim_native(self.intent, native), native)
+        self.assertEqual(self.store.native_id(self.intent.attempt_id), native)
+
+    def test_a_mismatched_native_id_cannot_accept_the_attempt(self):
+        self.store.record(self.intent)
+        self.store.claim_native(self.intent, "session-a")
+        with self.assertRaisesRegex(LaunchError, "mismatched native id"):
+            self.store.claim_native(self.intent, "session-b")
+
+    def test_reply_against_a_foreign_intent_is_refused(self):
+        with self.assertRaisesRegex(LaunchError, "launch intent mismatch"):
+            self.store.accept_reply(self.intent, native_id="session-a")
+
+    def test_accept_reply_binds_the_recorded_intent(self):
+        self.store.record(self.intent)
+        receipt = self.store.accept_reply(self.intent, native_id="session-a",
+                                          started_at="2026-12-21T21:00:00Z",
+                                          resource_id="private-a")
+        self.assertEqual((receipt["attempt_id"], receipt["native_id"],
+                          receipt["resource_id"], receipt["started_at"]),
+                         ("reserve-a1", "session-a", "private-a", "2026-12-21T21:00:00Z"))
+
+
+#: The observed OMP session UUID, distinct from the dispatch ``session_ref``.
+_NATIVE = "51dba892-a066-4bd0-9ef7-9194fcfe674f"
+
+
+class FirstRequestBinding(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ws2-request-")
+        self.root = Path(self.tmp.name)
+        self.intent, self.brief = _planned()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_brief_must_reach_the_first_request_on_both_omp_versions(self):
+        for version in ("17.4.0", "19.6.1"):
+            with self.subTest(version=version):
+                path = _session_file(self.root, _NATIVE, self.brief.text, version=version)
+                digest = verify_first_request(self.intent, path, _NATIVE,
+                                              expected_text=self.brief.text)
+                self.assertEqual(digest, self.intent.brief_sha256)
+
+    def test_missing_brief_blocks_execution(self):
+        path = _session_file(self.root, _NATIVE, "   ", version="17.4.0")
+        with self.assertRaisesRegex(LaunchError, "no brief"):
+            verify_first_request(self.intent, path, _NATIVE)
+
+    def test_changed_brief_blocks_execution(self):
+        path = _session_file(self.root, _NATIVE, self.brief.text + "\nEXTRA", version="19.6.1")
+        with self.assertRaisesRegex(LaunchError, "does not carry the exact brief"):
+            verify_first_request(self.intent, path, _NATIVE)
+        with self.assertRaisesRegex(LaunchError, "brief changed"):
+            verify_first_request(self.intent, path, _NATIVE, expected_text=self.brief.text)

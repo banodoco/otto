@@ -2,8 +2,8 @@
 
 Offline definition of the managed worker's isolated runtime for the AWS CPU
 trial. It turns the pinned spec in [`image.toml`](image.toml) into a **pinned
-CPU image recipe**, **role bindings** and **startup checks** that refuse a
-mismatched revision or unassigned access.
+CPU image recipe** (including the browser a proof run needs), **role bindings**
+and **startup checks** that refuse a mismatched revision or unassigned access.
 
 This is the AW-2 deliverable: *build the isolated runtime*. It performs no AWS
 calls, builds, pushes and runs no image and imports no AWS SDK. The runtime it
@@ -30,14 +30,42 @@ eligible for work or `2` with every refusal listed.
 
 `image.toml` names an immutable base (`base` + `base_digest`), pins
 `arch = "x86_64"` and `accelerator = "cpu"` and pins four runtime components
-per profile — `omp`, the **separately pinned** `watcher`, `patch` and `proof`.
-A floating tag (`:latest`), a range or a channel name is refused
-(`pin.floating`); a foreign architecture or accelerator is refused
-(`arch.unsupported`, `accelerator.unsupported`); the worker runs as a non-root
-account (`worker_user.unsafe`).
+per profile — `omp`, the **separately pinned** `watcher`, `patch` and `proof` —
+plus the `chromium` browser a proof run needs on the worker (chunk C3). A
+floating tag (`:latest`), a range or a channel name is refused (`pin.floating`
+for the runtime components, `browser.floating` for the browser); a foreign
+architecture or accelerator is refused (`arch.unsupported`,
+`accelerator.unsupported`); the worker runs as a non-root account
+(`worker_user.unsafe`).
 
 Two profiles are defined: `astrid-dev` and `otto-dev` (the M0/M2 pair — the
 same path repeated with only workspace configuration changed).
+
+## Browser and host cap (chunk C3)
+
+A proof run needs a real browser on the worker, so the image installs the
+pinned `chromium` (`chromium-browser=<pin>`) instead of reaching for the
+owner's machine. The browser is installed and checked like every other
+component, so a worker with no browser, or the wrong revision, is refused on
+the same `component.missing` / `pin.mismatch` path.
+
+The spec also states the **raised fleet host cap** it is reviewed against
+(`host.cap`, currently `8`, raised from `3`). A missing or non-positive cap is
+refused (`host.cap_invalid`) and one above the planning ceiling is refused
+(`host.cap_exceeded`). The rendered recipe carries
+`LABEL org.banodoco.astrid.browser` and `LABEL org.banodoco.astrid.host_cap`.
+
+## Base packages (F8/P1)
+
+`packages` pins the apt packages every profile installs on top of the browser.
+`git-lfs` is **required**: a worker must hydrate the real LFS objects a task
+references (astrid checkpoints, model archives) rather than commit a pointer
+file, so a missing table is refused (`packages.missing`) and a missing or
+floating `git-lfs` pin is refused (`packages.lfs_missing`,
+`package.floating`). The rendered recipe installs each at its exact pin and
+carries `LABEL org.banodoco.astrid.git_lfs_pin`. `git-lfs` is also a
+preflighted tool, so a worker whose `git-lfs --version` does not identify it is
+refused on the same `tool.version_*` path as `omp` and `uv`.
 
 ## Role bindings
 
@@ -62,6 +90,15 @@ master credentials never appear in the image.
   (`workspace.mismatch`);
 - access the task role was not granted (`binding.unassigned`) and a stale
   holder generation (`binding.stale_generation`).
+
+`check_startup` reads files only. The runtime verification a worker runs before
+it accepts work is the `startup.model_routing` command (P3): `sync-omp --check`
+proves the worker's OMP `modelRoles` mirror the routing document (no drift) and
+writes nothing, so a drifted worker refuses work instead of running on a stale
+mirror. `validate_startup` requires exactly that command (`startup.missing`,
+`startup.invalid`, `startup.sync_omp_missing`) and `preflight_startup` runs it
+through an injected runner, refusing a non-zero exit (`startup.failed`). The
+rendered recipe carries `LABEL org.banodoco.astrid.startup_model_routing`.
 
 An empty finding list means the worker may become eligible for work.
 

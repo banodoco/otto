@@ -7,9 +7,9 @@ skill: true
 
 Read the [workspace README](../README.md), [vision](../vision.md) and [strategy](../strategy.md). Locate the project in the [release map](../releases/README.md) and [project directory](../projects/README.md). Read the governing release, lane brief and project pack before acting. Do not treat a plan, issue or skill as permission to act.
 
-For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects. The owner carried the bootstrap's retirement to the organisations release's SW-7 (6 December 2026), which retires it only after equivalent inherited guidance and handoff proof.
+For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects. The owner carried the bootstrap's retirement to the organisations release's SW-7 (6 December 2026), which retires it only after equivalent inherited guidance and handoff proof. That retirement is **not yet done** — the bootstrap stays live and no caller is switched here; the outstanding work and its gate are recorded in the [release master's Bootstrap lifetime ruling](../releases/workspace-delivery.md#rulings).
 
-New managed projects inherit the [managed model defaults](../managed-models.toml). From the Otto root, run `python3 -B -m otto.managed_models --root dev` before preparing the run. Use the [Fleet Operations procedure](../releases/managed-workers/orchestrator.md) for the Astrid handoff.
+New managed projects inherit the [managed route bindings](../model-routing.yaml). From the Otto root, run `python3 -B -m otto.managed_models --root dev` before preparing the run. The routes, models and efforts are data in that file: change them there, never in Python. Use the [Fleet Operations procedure](../releases/managed-workers/orchestrator.md) for the Astrid handoff.
 
 ## What lives here
 
@@ -19,7 +19,7 @@ Read [otto.toml](../otto.toml) for the actual names and paths of the records. Th
 
 Our local names are plan → plan; task → task; issue → issue; board → board; grouping → release, with lanes coordinating projects. Tasks remain cards inside canonical project packs. A release can be prepared before its lanes; a declared lane needs a release and projects, while unassigned backlog projects remain valid. Full active-run and qualification guards are delivery-project work; the current graph check proves structure only.
 
-Use [triage](shared/workstreams/triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. Refresh the README's now view with `otto views generate` after changing records.
+Use [triage](shared/workstreams/triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. After changing records, run `python3 -m otto.cli --root dev views generate` from the repository root. This refreshes the README, release maps, project allocation and navigation links. The released v0.5.0 pin only refreshes the README.
 
 For a proposed change to an existing project, follow [the strategy’s amendment procedure](../strategy.md#keep-plans-usable-as-work-changes). When the installed pin predates the skill, read `guidance/workstreams/amend-plan.md` at the accepted Otto repository revision.
 

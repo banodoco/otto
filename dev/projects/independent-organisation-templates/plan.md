@@ -1,5 +1,10 @@
 # Independent organisation templates
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-independent-organisation-templates; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Run a workspace independently](../../releases/workspace-independence.md) (draft) → [Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft)
+<!-- block:delivery-links:end -->
+
 **Project:** Independent organisation templates
 
 **Goal:** A team can author a workflow from scratch or take independent ownership of a selected template and run it without the original template or its repository.
@@ -11,6 +16,8 @@
 **Estimate:** Size after IT-1 compares both paths against the installed package.
 
 **Waiting on:** Proposed after the shared software template and its clean-install proof (SW-10). Outside the [current release order](../../releases/README.md#release-order). The owner decides allocation and start.
+
+**Proposed destination:** [Workspace independence · Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft). Use the clean installation to decide whether local authorship or a fork is needed.
 
 ## Outcome and scope
 

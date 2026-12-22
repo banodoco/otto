@@ -232,6 +232,10 @@ TASK-MERGED = "A guarded dispatch merged event carrying its typed payload."
 TERMINAL = "A guarded dispatch terminal record event carrying its typed payload."
 REVOKED = "A guarded dispatch decision revocation carrying its typed payload."
 TOOL-FAULT = "A guarded dispatch tool fault carrying its typed payload."
+# WR-4 escalation vocabulary: one ACK or NACK per DECISION that declares
+# `expect:`, naming the decision in `reply_to`. A NACK, or silence, escalates.
+ACK = "Acknowledge receipt of a DECISION within one sweep tick; reply_to names the decision."
+NACK = "Reject a DECISION within one sweep tick; reply_to names the decision."
 
 [dispatch]
 manifest = "transitions/dispatch/manifest.toml"

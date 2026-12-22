@@ -1,5 +1,10 @@
 # Shared GitHub reads
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-shared-github-reads; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Managed workers](../../releases/managed-workers.md) (active) → [Fleet operations](../../releases/managed-workers/briefs/fleet-operations.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Shared GitHub reads
 
 **Goal:** Let many workers observe one issue or queue without each polling GitHub.

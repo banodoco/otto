@@ -61,6 +61,8 @@ The plan's end state holds on two consecutive rounds, or the loop stops at a rec
 
 Use when the plan is a [loop plan](../glossary.md): its end state is known, its tasks can't be written up front, and its `tasks.md` ends in one standing loop card. Everything in [whole project](../roles/manager.md#steps) still applies (progress, decisions, dispatch); this adds the round. Follow the [operating contract](../operating-contract.md) and its linked routes, proof and review procedures.
 
+Each round runs on the transport the run has: a local isolated worktree, or a configured remote driver. Reach a worker and reconcile its pushed branch under [Farm worker tasks](farm-worker-tasks.md) before the round's PR lands.
+
 - **Coordinator** (the manager session): keeps the judgment. Reads every round row and picks the fixes. Treats what Codex and the strategist return as evidence to check.
 
 - **Strategist:** the run's high-judgment advisor binding, read-only (`-s read-only`), consulted on strategy each round. Its advice is evidence, not a verdict; it tends to over-engineer, so ask it what to remove first.

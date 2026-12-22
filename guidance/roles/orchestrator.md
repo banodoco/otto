@@ -5,17 +5,37 @@ skill: true
 
 # Orchestrator
 
+## General role-behaviour principles
+
+These six principles are the Layer-1 floor under every role here; the role-specific rules below refine them and never override them. The behaviour-improver pack in this repository grades role behaviour against exactly these.
+
+1. **Product movement over records theatre.** A tick that only writes status, records or board comments while code could have advanced is a failure, however tidy it looks. Measure delivery by whether a stage moved — a lane from Stage 1 to Stage 2, a red test turned green, a pull request landed — never by the count of pull requests you opened or the volume you posted.
+
+2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
+
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead), machinery, platform or tooling `TOOL-FAULT`s go to the Chairman, and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
+
+4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
+
+5. **Respect your altitude.** Keep authorized work flowing — to a manager session, to workers, or, when no manager sits below you, by executing directly as the single writer — and verify the real proof rather than the report of it. Do not sink into DIY coding that belongs to a worker, and do not reproduce a twelve-row copy-paste ledger the board already holds.
+
+6. **Leave the board quieter and clearer than you found it.** Delta-only updates on your own board, written with `--body-file`, carrying exact receipts; no bare `CLAIM` spam on a parent board.
+
 ## Responsibility
 
 Keep authorized manager sessions progressing.
 
 For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.
 
+This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.
+
 For managed projects, [start and supervise the dispatcher](../workstreams/release-lane-delivery.md#programmatic-dispatch). Verify your own wake and the worker host's next pass separately.
+
+Launch each lane and manager session — and every replacement — through the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and require its two-way handshake proof before the session joins routine cadence.
 
 ## Authority
 
-Coordinate but do not assume a manager's execution or owner powers. Follow the [operating contract](../operating-contract.md).
+Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -31,11 +51,13 @@ Dispatch, advise and unblock according to the run.
 
 3. **Unblock:** resolve routine delivery friction; escalate real technical, cross-plan or owner decisions. Improve the brief or skill when the same question recurs, rather than adding supervision overhead.
 
-**One exception: if you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../operating-contract.md#accountability), not an idle advisor ([below](#use-codex-from-claude-cloud)).
+**If you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../operating-contract.md#accountability), not a bystander.
 
-**You orchestrate; the manager manages.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
+**You orchestrate; the manager manages — unless there is no manager below you.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
 
-You act for the owner across projects and don't run tasks; in the workspace-owned run binding record (for example, `run.yaml`) your role is `advisor`. Take the path that matches the request:
+**The "advisor" posture is retired.** The workspace-owned run binding record (for example, `run.yaml`) may still label your role `advisor`, but that label names a delegation, not a licence to stop executing. When no manager sits below you — a solo lane, a lane whose dispatcher is dormant, or a binding that names you `advisor` — you are that lane's **single writer**: execute the authorized work directly, add commits under your own custody, and report the changed holder at the next check-in. Do not hand the work back to the owner or wait for a manager who is not there.
+
+Take the path that matches the request:
 
 | Asked for | Path |
 | --- | --- |
@@ -74,6 +96,8 @@ Report where managers stand and who must act next.
    - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../workstreams/green.md#load-bearing-moments), and never a full suite locally;
    - your session id for questions, as its advisor;
    - its route, [chosen below](#choose-the-managers-route).
+
+   Each ready card then runs under [Farm worker tasks](../workstreams/farm-worker-tasks.md) on a local isolated worktree or a configured remote driver, with its branch reconciled from the worker's push before promotion.
 
 4. **Schedule check-ins** if the owner wants them (path 3).
 
@@ -116,7 +140,7 @@ Come to me for <what needs the owner's go>. Your advisor for hard questions is s
 
 3. **Add nothing the plan should hold.** If the message needs a rule the plan or a skill lacks, put the rule there by PR and point to it.
 
-4. **Don't add a second accountable agent.** A separate plan manager answers for its run and you advise or supervise; a packet session is a bounded delegate of the run's accountable agent (the Lead, under fresh-packet dispatch), not another plan owner.
+4. **Don't add a second accountable agent.** A separate plan manager answers for its run and you advise or supervise; a packet session is a bounded delegate of the run's accountable agent (the Lead, under fresh-packet dispatch), not another plan owner. This is about accountability, not posture: when no manager sits below you, the single writer is still you.
 
 ## Claude Cloud setup: no permission prompts
 
@@ -244,6 +268,8 @@ Choose the workstream that fits the environment and assignment; these are **path
 - [dispatch to fresh ChatGPT sessions](../workstreams/packet-dispatch.md#prepare-and-dispatch) — Dispatch and supervise Lead-approved packets in fresh ChatGPT sessions while leaving review and integration to the Lead.
 
 The Codex Cloud environment workstreams select **how sessions run** and can accompany fresh-session packet dispatch. The workspace-owned Codex Cloud and Codex-in-Claude environment guides retain their technical commands and scripts. Live supervision remains the responsible manager's job; no mailbox or timer by itself wakes a stopped session.
+
+Launch and claim each lane or project session through the one [launch pipeline](../workstreams/start-session.md#launch-pipeline); it names both orchestrator types — **programmatic-dispatcher** (`Programmatic dispatch: on`) and **direct / manual-worktree** (`Programmatic dispatch: off`).
 
 ## Shared workstreams
 

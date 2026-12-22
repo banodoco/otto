@@ -1,6 +1,5 @@
 """Registry contract and runner for repository checks."""
 from dataclasses import dataclass, replace
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, Literal
 import argparse
@@ -9,6 +8,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 
@@ -66,21 +66,6 @@ class CheckPolicy:
         return any(_matches(path, p) for p in self.exclude)
 
 
-def _matches(path: Path, pattern: str) -> bool:
-    """Root-anchored, case-sensitive glob matching on path components."""
-    parts, patterns = path.parts, tuple(pattern.split("/"))
-
-    def match(i, j):
-        if j == len(patterns):
-            return i == len(parts)
-        if patterns[j] == "**":
-            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
-        return (i < len(parts) and fnmatchcase(parts[i], patterns[j])
-                and match(i + 1, j + 1))
-
-    return match(0, 0)
-
-
 def _finding(message, template, **fields):
     return message if template is None else template.format(message=message, **fields)
 
@@ -92,32 +77,106 @@ def read(root: Path, path: Path) -> str:
     return read_text(root, path)
 
 
-_FENCE = re.compile(r"(?ms)^\s*```.*?^\s*```[^\n]*$")
+
+# An inline backtick span cannot cross a blank line, exactly as in
+# otto/skills/builder.py. Masking swaps non-newline bytes for spaces so byte
+# offsets and reported line numbers stay exact.
+_CODE_SPAN = re.compile(r"(?<!\\)(\x60+)(?!\x60)((?:(?!\n[ \t]*\n).)*?)(?<!\x60)\1(?!\x60)", re.S)
+
+
+def _blank(match):
+    """Replace a match with spaces, keeping every newline in place."""
+    return re.sub(r"[^\n]", " ", match.group())
 
 
 def _live_links(root, path):
     text = read(root, path)
     # Keep offsets and line breaks while ignoring the same fences as the
-    # compatibility checks.
-    live = _FENCE.sub(lambda hit: re.sub(r"[^\n]", " ", hit.group()), text)
+    # compatibility checks, then inline code spans, which are masked only
+    # after fenced blocks so fences are already gone.
+    live = _FENCE.sub(_blank, text)
+    live = _CODE_SPAN.sub(_blank, live)
     for hit in LINK.finditer(live):
         yield text.count("\n", 0, hit.start()) + 1, hit.group(1)
 
 
-def local_links(root: Path, path: Path, *, located=False, message=None) -> list[str]:
-    """Check paths, not GitHub-generated anchor fragments or external URLs."""
+def _collect_local_links(root: Path, path: Path, *, located=False, message=None):
+    """Collect missing-link findings and existing resolved targets for one file."""
     missing = []
+    existing = []
     for line, value in _live_links(root, path):
         target = value.strip().split(' "', 1)[0].strip('<>')
         if target.startswith(('#', '/', '//')) or re.match(r'^[a-z][\w+.-]*:', target, re.I):
             continue
         target = unquote(target.split('#', 1)[0].split('?', 1)[0])
-        if target and not (root / path.parent / target).exists():
-            location = f"{path.as_posix()}:{line}" if located else str(path)
-            missing.append(_finding(f'{location}: missing link target {target}', message,
-                                    path=path.as_posix(), line=line, target=target))
-    return missing
+        if not target:
+            continue
+        location = f"{path.as_posix()}:{line}" if located else str(path)
+        resolved = root / path.parent / target
+        if resolved.exists():
+            existing.append((line, location, target, resolved))
+        else:
+            missing.append((line, _finding(f'{location}: missing link target {target}', message,
+                                           path=path.as_posix(), line=line, target=target)))
+    return missing, existing
 
+
+def _format_local_findings(path: Path, missing, existing, ignored: set, message=None) -> list[str]:
+    findings = list(missing)
+    for line, location, target, resolved in existing:
+        if resolved in ignored:
+            findings.append((line, _finding(f'{location}: link target {target} is gitignored',
+                                            message, path=path.as_posix(), line=line, target=target)))
+    return [finding for _, finding in sorted(findings, key=lambda entry: entry[0])]
+
+
+def local_links(root: Path, path: Path, *, located=False, message=None) -> list[str]:
+    """Check paths, not GitHub-generated anchor fragments or external URLs."""
+    missing, existing = _collect_local_links(root, path, located=located, message=message)
+    ignored = _gitignored_targets(root, existing)
+    return _format_local_findings(path, missing, existing, ignored, message=message)
+
+
+def _has_git_dir(root: Path) -> bool:
+    current = root.resolve()
+    return any((parent / ".git").exists() for parent in (current, *current.parents))
+
+
+def _gitignored_targets(root: Path, existing) -> set:
+    """Return the resolved link targets Git ignores, checked in one batch.
+
+    A missing git, a non-repository root or a Git error is treated as "nothing
+    is ignored" so a local run never fails harder than the environment allows.
+    """
+    if not existing:
+        return set()
+    root = Path(root)
+    if not _has_git_dir(root):
+        return set()
+    import subprocess
+    resolved_root = root.resolve()
+    names = {}
+    for _, _, _, resolved in existing:
+        try:
+            name = resolved.resolve().relative_to(resolved_root).as_posix()
+        except (OSError, ValueError):
+            continue
+        names.setdefault(name, []).append(resolved)
+    if not names:
+        return set()
+    payload = b"".join(name.encode("utf-8") + b"\0" for name in names)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(resolved_root), "check-ignore", "--stdin", "-z"],
+            input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        return set()
+    if done.returncode not in (0, 1):
+        return set()
+    ignored = set()
+    for name in done.stdout.decode("utf-8", errors="replace").split("\0"):
+        ignored.update(names.get(name, ()))
+    return ignored
 
 def _markdown_paths(root, excluded=None):
     return sorted(p.relative_to(root) for p in root.rglob("*.md")
@@ -1943,6 +2002,179 @@ def _apply_policies(workspace, generic):
     return tuple(apply(entry) for entry in generic)
 
 
+# The executable-prose floor (P1-7). Every `` `otto ...` `` code span in the
+# shipped guidance, the shipped templates and the CLI's own epilog must name a
+# command the live argparse tree actually resolves, so prose the agents execute
+# cannot drift from the parser. The scan is read-only over those three sources.
+PROSE_COMMAND = re.compile(r"`otto((?:\s+[^\s`]+)*)`")
+_PROSE_VERB = re.compile(r"[a-z][a-z0-9-]*\Z")
+PROSE_SOURCES = ("guidance", "templates")
+
+
+def _otto_parser():
+    """The live argparse tree. Imported lazily: ``otto.cli`` imports this module."""
+    from .cli import _parser
+    return _parser()
+
+
+def _subcommands(parser):
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices
+    return {}
+
+
+def _options(parser):
+    return {option for action in parser._actions for option in action.option_strings}
+
+
+def _all_options(parser):
+    options = _options(parser)
+    for child in _subcommands(parser).values():
+        options |= _all_options(child)
+    return options
+
+
+def _accepts_remainder(parser):
+    """A parser with a passthrough positional accepts any trailing flag."""
+    return any(action.nargs in (argparse.REMAINDER, argparse.PARSER)
+               for action in parser._actions if not action.option_strings)
+
+
+def command_drift(text, path, *, verbs, global_options):
+    """Dead verbs and dead flags in one document's ``otto ...`` code spans.
+
+    ``verbs`` maps each top-level verb to its parser; flags are resolved against
+    the verb's own subcommand path, so a flag that belongs to a nested
+    subcommand (``otto transition release-finalize --release``) is not a finding.
+    """
+    findings = []
+    for match in PROSE_COMMAND.finditer(text):
+        command = match.group(0)[1:-1]
+        line = text.count("\n", 0, match.start()) + 1
+        tokens = match.group(1).split()
+        index = 0
+        while index < len(tokens) and tokens[index].startswith("-"):
+            index += 1
+        if index >= len(tokens) or not _PROSE_VERB.match(tokens[index]):
+            continue
+        verb = tokens[index]
+        index += 1
+        if verb not in verbs:
+            findings.append(f"{path}:{line}: `{command}` names no top-level verb {verb!r}")
+            continue
+        parser = verbs[verb]
+        while index < len(tokens) and tokens[index] in _subcommands(parser):
+            parser = _subcommands(parser)[tokens[index]]
+            index += 1
+        if _accepts_remainder(parser):
+            continue
+        allowed = global_options | _all_options(parser)
+        for token in tokens[index:]:
+            flag = token.split("=", 1)[0]
+            if token.startswith("--") and flag not in allowed:
+                findings.append(f"{path}:{line}: `{command}` names no flag {flag!r} on {verb!r}")
+    return findings
+
+
+def prose_floor(context):
+    """Fail closed on any prose command the live parser cannot resolve."""
+    from .templates import PACKAGE_ROOT
+    parser = _otto_parser()
+    verbs = _subcommands(parser)
+    global_options = _options(parser)
+    root = Path(PACKAGE_ROOT)
+    findings = []
+    for name in PROSE_SOURCES:
+        directory = root / name
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.md")):
+            findings += command_drift(
+                path.read_text(encoding="utf-8"), path.relative_to(root).as_posix(),
+                verbs=verbs, global_options=global_options)
+    findings += command_drift(parser.epilog or "", "otto/cli.py",
+                              verbs=verbs, global_options=global_options)
+    return findings
+
+
+def _workstream_refs(name):
+    stem = name[:-3]
+    return {f"agent/shared/workstreams/{name}", f"otto:workstreams/{stem}"}
+
+
+def _case_covers(text):
+    match = re.search(r"covers:\n((?:[ \t]+-[^\n]*\n?)+)", text)
+    if not match:
+        return []
+    return [line.strip().lstrip("-").strip() for line in match.group(1).splitlines()]
+
+
+def workstream_coverage(root):
+    """Tested and untested workstreams, by the rule Surface B(b) measured.
+
+    A workstream is covered when a committed case names it under ``covers`` (as
+    ``agent/shared/workstreams/<file>`` or ``otto:workstreams/<stem>``) or shares
+    its id. Read-only; a checkout with no cases directory has nothing measured.
+    """
+    ws_dir = root / "guidance" / "workstreams"
+    cases_dir = root / "dev" / "agent-tests" / "cases"
+    workstreams = sorted(path.name for path in ws_dir.glob("*.md"))
+    cases = {path.name: _case_covers(path.read_text(encoding="utf-8"))
+             for path in cases_dir.glob("*.md")}
+    tested, untested = {}, []
+    for name in workstreams:
+        refs = _workstream_refs(name)
+        stem = name[:-3]
+        hits = []
+        for case, covers in cases.items():
+            named = any(cover.split("#", 1)[0] in refs
+                        or cover.split("#", 1)[0].rstrip("/").endswith(f"workstreams/{name}")
+                        or cover.split("#", 1)[0] == f"otto:workstreams/{stem}"
+                        for cover in covers)
+            if named or case[:-3] == stem:
+                hits.append(case)
+        if hits:
+            tested[name] = hits
+        else:
+            untested.append(name)
+    return tested, untested
+
+
+# The agent-test coverage ratchet (P1-7). Surface B(b) measured 11 of 28
+# workstreams covered by the committed cases; the manifest pins that floor and
+# the workstreams allowed to stay uncovered, so a workstream that loses its case
+# or a newly added workstream with no case both fail closed. It is committed
+# beside the cases it describes, so the floor travels with them.
+COVERAGE_MANIFEST = "dev/agent-tests/coverage-floor.json"
+
+
+def coverage_floor_findings(root):
+    """Coverage regressions in one checkout, against its committed floor."""
+    root = Path(root)
+    manifest = root / COVERAGE_MANIFEST
+    if not manifest.is_file() or not (root / "guidance" / "workstreams").is_dir():
+        return []
+    try:
+        floor = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"{COVERAGE_MANIFEST}: {exc}"]
+    floor_tested = set(floor.get("tested_workstreams", ()))
+    allowed = set(floor.get("allowed_untested", ()))
+    tested, untested = workstream_coverage(root)
+    findings = [f"{COVERAGE_MANIFEST}: workstream {name} lost its covering case"
+                for name in sorted(floor_tested - set(tested))]
+    findings += [f"{COVERAGE_MANIFEST}: workstream {name} has no covering case"
+                 for name in sorted(set(untested) - allowed - floor_tested)]
+    return findings
+
+
+def coverage_floor(context):
+    """Fail closed when coverage regresses below the committed floor."""
+    from .templates import PACKAGE_ROOT
+    return coverage_floor_findings(PACKAGE_ROOT)
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2060,12 +2292,22 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         errors = []
         located = (True if links_policy is None or links_policy.located is None
                    else links_policy.located)
+        msg = links_policy.message if links_policy else None
+        per_file = []
+        all_existing = []
         for path in _source_paths(root, excluded, links_policy):
-            if missing := _missing_source(root, path, links_policy):
-                errors.append(missing)
+            if missing_src := _missing_source(root, path, links_policy):
+                per_file.append((None, missing_src, None, None))
                 continue
-            errors.extend(local_links(root, path, located=located,
-                                      message=links_policy.message if links_policy else None))
+            missing, existing = _collect_local_links(root, path, located=located, message=msg)
+            per_file.append((path, None, missing, existing))
+            all_existing.extend(existing)
+        ignored = _gitignored_targets(root, all_existing)
+        for path, missing_src, missing, existing in per_file:
+            if missing_src is not None:
+                errors.append(missing_src)
+                continue
+            errors.extend(_format_local_findings(path, missing, existing, ignored, message=msg))
         return errors
 
     view_error = None
@@ -2104,6 +2346,57 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 errors.append(str(exc))
         return errors + views.check_registered(workspace, selected, [])
 
+    def model_routing(context):
+        from .runtime.routing import (
+            DEFAULT_FILENAME,
+            REQUIRED_RUBRIC_ROUTES,
+            load_routing,
+            missing_required_routes,
+        )
+        path = root / DEFAULT_FILENAME
+        if not path.is_file():
+            return []
+        try:
+            table = load_routing(path=path)
+        except (OSError, ValueError) as exc:
+            return [f"{DEFAULT_FILENAME}: {exc}"]
+        missing = missing_required_routes(table)
+        if missing:
+            return [f"{DEFAULT_FILENAME}: no route names rubric band(s) "
+                    f"{', '.join(missing)}; name a route for each of "
+                    f"{', '.join(REQUIRED_RUBRIC_ROUTES)}"]
+        return []
+
+    def allocation_valid(context):
+        from .runtime.allocation import DEFAULT_FILENAME as ALLOCATION_FILE, load_allocation
+        from .runtime.routing import DEFAULT_FILENAME as ROUTING_FILE, load_routing
+        # Workspace files only: a sidecar is read against the workspace's own
+        # routing document and never the operator's agent directory. The sidecar
+        # is opt-in, so a workspace without one passes; but a sidecar that is
+        # there must be reachable and readable beside a routing document that
+        # loads. Only "nothing at that path" is silent: an unreadable path, or
+        # something that is not a regular file (a broken symlink, a directory),
+        # fails closed.
+        path = root / ALLOCATION_FILE
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            return [f"{ALLOCATION_FILE}: {exc}"]
+        if not path.is_file():
+            return [f"{ALLOCATION_FILE}: not a regular file"]
+        routing_path = root / ROUTING_FILE
+        try:
+            routing = load_routing(path=routing_path)
+        except (OSError, ValueError) as exc:
+            return [f"{ROUTING_FILE}: {exc}"]
+        try:
+            load_allocation(path=path, routing=routing)
+        except (OSError, ValueError) as exc:
+            return [f"{ALLOCATION_FILE}: {exc}"]
+        return []
+
     generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
@@ -2125,6 +2418,15 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
+        Check("model-routing", "always", "Check the workspace routing table",
+              model_routing),
+        Check("allocation-valid", "always", "Check the workspace allocation sidecar",
+              allocation_valid),
+        Check("executable-prose", "always",
+              "Check prose commands resolve against the live parser", prose_floor),
+        Check("agent-test-coverage-floor", "always",
+              "Check agent-test coverage has not regressed below its floor",
+              coverage_floor),
     ]
     if grandfather_boundary is not None:
         generic = _grandfather_registry(generic, grandfather_boundary)

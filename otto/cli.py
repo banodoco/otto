@@ -14,7 +14,9 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import ORGANISATION_CATALOGUE, PACKAGE_ROOT, organisation_selection, workspace_files
+from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
+                        allocation_example, create_project, organisation_selection,
+                        workspace_files)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -24,24 +26,34 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition, gh read, gh checks."
+            "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
+            "graph resolve, graph capture."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
 
-    new = commands.add_parser("new", help="create a starter workspace")
-    new.add_argument("directory", type=Path)
+    new = commands.add_parser("new", help="create a starter workspace, or a project pack inside one")
+    new.add_argument("directory", type=Path,
+                     help="new workspace directory, or the literal 'project' to create a project pack")
+    new.add_argument("slug", nargs="?",
+                     help="project slug, required after the literal 'project' "
+                          "(written to <pack root>/<slug>)")
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
     new.add_argument("--template", metavar="NAME",
-                     help="select an organisation template (default: none). Shipped: "
-                     + ", ".join(ORGANISATION_CATALOGUE))
+                     help="workspace mode: select an organisation template (default: none); "
+                          "project mode: select a discovered project template (default: standard). "
+                          "Shipped organisations: " + ", ".join(ORGANISATION_CATALOGUE))
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
     new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
     new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
     new.add_argument("--pin-tag", help="matching Otto release tag")
     new.add_argument("--ci", action="store_true", help="propose root CI using a verified release pin")
+    new.add_argument("--title", metavar="TEXT", help="project mode: project title (default: the slug)")
+    new.add_argument("--root", type=Path, default=argparse.SUPPRESS,
+                     help="project mode: existing workspace root declaring the pack root "
+                          "(default: the working directory)")
     new_mode = new.add_mutually_exclusive_group()
     new_mode.add_argument("--preview", action="store_true", help="show exact proposed files without creating the workspace")
     new_mode.add_argument("--apply", metavar="PREVIEW_ID", help="require an exact earlier preview")
@@ -80,7 +92,7 @@ def _parser() -> argparse.ArgumentParser:
     upgrade_mode.add_argument("--preview", action="store_true", help="show all changes (default)")
     upgrade_mode.add_argument("--apply", metavar="PREVIEW_ID", help="apply this exact preview")
 
-    commands.add_parser("list", help="list workspace contents")
+    commands.add_parser("list", help="list registered checks")
     guidance = commands.add_parser("guidance", help="read packaged and local guidance")
     guidance_commands = guidance.add_subparsers(dest="guidance_command", required=True)
     guide_list = guidance_commands.add_parser("list", help="list source identities and provenance")
@@ -100,6 +112,12 @@ def _parser() -> argparse.ArgumentParser:
     output.add_argument("--json", dest="format", action="store_const", const="json")
     agent_test = commands.add_parser("agent-test", help="run declared agent tests")
     agent_tests.add_arguments(agent_test)
+
+    calibrate = commands.add_parser(
+        "calibrate",
+        help="calibrate the agent arms against a task corpus, blind and deterministic")
+    from .calibration import cli as calibration_cli
+    calibration_cli.add_arguments(calibrate)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -110,14 +128,19 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    from .gh import DASHBOARD_OPERATIONS
     gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
     gh_commands = gh.add_subparsers(dest="gh_command", required=True)
     gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
     gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_read.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                         help="admit this read against the named dashboard operation's shared budget")
     gh_checks = gh_commands.add_parser(
         "checks", help="one batched rollup of a pull request's checks, not one call per check")
     gh_checks.add_argument("repository", help="owner/name")
     gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--operation", choices=DASHBOARD_OPERATIONS, default=None,
+                           help="admit each poll against the named dashboard operation's shared budget")
     gh_checks.add_argument("--watch", action="store_true",
                            help="poll until the checks finish or --timeout elapses")
     gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
@@ -125,6 +148,48 @@ def _parser() -> argparse.ArgumentParser:
     gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
                            help="stop watching after this long (default 1800)")
     gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
+    graph = commands.add_parser(
+        "graph", help="resolve one release's cross-repo graph from the configured remotes")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    graph_resolve = graph_commands.add_parser(
+        "resolve", help="re-read each branch head from the remote and verify ancestry")
+    graph_resolve.add_argument("--graph", type=Path, required=True,
+                               help="recorded release graph JSON")
+    graph_resolve.add_argument("--local", action="append", default=[], metavar="NAME=PATH",
+                               help="working copy to cross-check against the remote; repeatable")
+    graph_resolve.add_argument("--json", action="store_true", help="print the resolution as JSON")
+    graph_capture = graph_commands.add_parser(
+        "capture", help="record one release's exact repository/branch set from the remotes")
+    graph_capture.add_argument("--release", required=True, help="release id to record")
+    graph_capture.add_argument("--repo", action="append", default=[], required=True,
+                               metavar="NAME=URL[#BRANCH]",
+                               help="repository to record; repeat for each (default branch: main)")
+    graph_capture.add_argument("--carried", type=Path,
+                               help="JSON file listing the unfinished work carried forward")
+    graph_capture.add_argument("--out", type=Path,
+                               help="write the canonical graph here (default: stdout)")
+    contract = commands.add_parser(
+        "contract", help="prove a producer's exported shape against its consumers before publish")
+    contract_commands = contract.add_subparsers(dest="contract_command", required=True)
+    contract_verify = contract_commands.add_parser(
+        "verify", help="refuse a changed exported shape a consumer cannot read")
+    contract_verify.add_argument("--contract", type=Path, required=True,
+                                 help="contract declaration JSON")
+    contract_verify.add_argument("--json", action="store_true",
+                                 help="print the verdict as JSON")
+    broker = commands.add_parser(
+        "broker", help="verify a server-side custody decision offline, or export its schema")
+    broker_commands = broker.add_subparsers(dest="broker_command", required=True)
+    broker_schema = broker_commands.add_parser(
+        "schema", help="print the custody-decision JSON schema the owner-gated broker deploys from")
+    broker_schema.add_argument("--out", type=Path,
+                               help="write the schema here (default: stdout)")
+    broker_verify = broker_commands.add_parser(
+        "verify", help="decide one custody request against the four custody invariants")
+    broker_verify.add_argument("--decision", type=Path, required=True,
+                               help="the decision document (JSON); '-' reads stdin")
+    broker_verify.add_argument("--json", action="store_true",
+                               help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -159,6 +224,13 @@ def _parser() -> argparse.ArgumentParser:
                             metavar="ISSUE:COMMENT_ID",
                             help="pre-launch watermark for one segment; repeatable")
     board_read.add_argument("--json", action="store_true")
+    board_read.add_argument(
+        "--fail-on-unparsed-requests", action="store_true",
+        help="count unparsed REQUEST-like comments over the whole read and exit 1 when "
+             "any is present (prints 'unparsed REQUEST-like comments: N')")
+    board_read.add_argument("--tail", type=int, default=0, metavar="K",
+                            help="show only the last K board messages, with a proposed scan that "
+                                 "re-reads exactly that tail (0 shows every message)")
 
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
@@ -204,11 +276,82 @@ def _parser() -> argparse.ArgumentParser:
     board_post.add_argument("--reconcile", action="store_true",
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
+    board_post.add_argument("--interrupt", action="store_true",
+                            help="promote a non-interrupt type (STATUS/ACK) so it wakes its "
+                                 "recipient; requires --reason. Callers that track recent "
+                                 "promotions also apply the per-recipient rate cap")
+    board_post.add_argument("--reason",
+                            help="why a non-interrupt --interrupt post wakes; required")
+
+    board_ensure = board_commands.add_parser(
+        "ensure", help="provision one scope's board from its binding (HB-11)",
+        epilog=("Binds one canonical scope ID to its board in the caller's --bindings file "
+                "(conventionally dev/hosts/boards.json). A bound scope is returned with no "
+                "GitHub call; the first create needs OTTO_BOARD_SEND_STORE and "
+                "OTTO_BOARD_POSTER like any other board write."))
+    board_ensure.add_argument("scope",
+                              help="canonical scope ID, e.g. lane:boards-and-hosts")
+    board_ensure.add_argument("--bindings", type=Path, required=True,
+                              help="caller-named scope-to-board JSON file")
+    board_ensure.add_argument("--repo", required=True,
+                              help="owner/name of the board repository")
+    board_ensure.add_argument("--title", required=True,
+                              help="title for a newly created board issue")
+    board_ensure.add_argument("--body", default="",
+                              help="body for a newly created board issue")
+    board_ensure.add_argument("--reconcile", action="store_true",
+                              help="read back the recorded create only; never start a new send")
+    board_ensure.add_argument("--json", action="store_true")
 
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
     from .health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
+
+    board_outstanding = board_commands.add_parser(
+        "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
+    from .correspondence import add_arguments as add_outstanding_arguments
+    add_outstanding_arguments(board_outstanding)
+
+    comms = commands.add_parser(
+        "comms", help="send and read the declared comms lines (CL-2)")
+    comms_commands = comms.add_subparsers(dest="comms_command", required=True)
+
+    comms_lines = comms_commands.add_parser(
+        "lines", help="the sender's own declared lines, with their 'when' rules (read-only)")
+    comms_lines.add_argument("--role", help="the sender's abstract role")
+    comms_lines.add_argument("--session", help="the sender's session; resolves its one assignment")
+    comms_lines.add_argument("--json", action="store_true")
+
+    comms_show = comms_commands.add_parser(
+        "show",
+        help="re-read one posted message by its stable id (never a resend or a resolve)",
+        epilog=("Reads the board and prints one message's persisted @line/@interrupt "
+                "witness. It never resends and never mutates the recipient's lifecycle; "
+                "a lifecycle change is CL-3's `otto comms resolve`."))
+    comms_show.add_argument("message_id", metavar="ID", help="the stable message id to re-read")
+    comms_show.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_show.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_show.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_show.add_argument("--json", action="store_true")
+
+    comms_send = comms_commands.add_parser(
+        "send", help="send one declared line; resolve, validate and print the observed receipt",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
+                "The (line, kind) decision sets interruptibility; there is deliberately no "
+                "--interrupt and no --queue."))
+    comms_send.add_argument("line_name", metavar="LINE", help="the declared line name to address")
+    comms_send.add_argument("--kind", required=True, help="the board message type")
+    comms_send.add_argument("--body-file", required=True, type=Path, help="'-' reads stdin")
+    comms_send.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_send.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_send.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_send.add_argument("--actor", required=True, help="authorized sender role")
+    comms_send.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_send.add_argument("--message-id", required=True, help="the stable message id")
+    comms_send.add_argument("--reply-to", help="the id this carries an answer to")
+    comms_send.add_argument("--for-ask", help="the id of the ask this escalation is silent on")
+    comms_send.add_argument("--json", action="store_true")
 
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
@@ -315,6 +458,209 @@ def _parser() -> argparse.ArgumentParser:
                                help="optional actual native scheduler readback JSON")
     host_schedule.add_argument("--json", action="store_true")
 
+    schedule = commands.add_parser(
+        "schedule",
+        help="install, list, enable, disable and remove durable OS-backed check-ins "
+             "(Linux/EC2: systemd --user or cron; never needs root)")
+    schedule_commands = schedule.add_subparsers(dest="schedule_command", required=True)
+
+    def _schedule_args(parser, *, name_required=False, has_dry_run=False):
+        parser.add_argument("--name", required=name_required,
+                            help="schedule slug ([a-z0-9][a-z0-9-]{0,47})")
+        parser.add_argument("--backend", default="auto",
+                            choices=("auto", "systemd-user", "cron"),
+                            help="native scheduler (default: auto — prefer systemd --user, "
+                                 "fall back to cron)")
+        parser.add_argument("--state-dir", type=Path,
+                            help="durable schedules state (default: ~/.otto/schedules)")
+        parser.add_argument("--unit-dir", type=Path,
+                            help="systemd user unit directory (default: ~/.config/systemd/user)")
+        if has_dry_run:
+            parser.add_argument("--dry-run", action="store_true",
+                                help="show the exact units/crontab line without installing")
+        parser.add_argument("--json", action="store_true")
+
+    schedule_add = schedule_commands.add_parser(
+        "add", help="install one durable check-in, replacing an existing one of the same name")
+    _schedule_args(schedule_add, name_required=True, has_dry_run=True)
+    # `dest` is explicit: a bare `--command` would overwrite the top-level
+    # `args.command` subcommand name and never reach this handler.
+    schedule_add.add_argument("--command", dest="run_command", metavar="COMMAND",
+                              required=True,
+                              help="the exact command the timer runs (one line)")
+    schedule_add.add_argument("--interval", default="3h",
+                              help="whole count and unit: 15m, 1h, 3h, 1d (default: 3h)")
+    schedule_add.add_argument("--working-dir", type=Path,
+                              help="working directory for the run (default: the current one)")
+    schedule_add.add_argument("--timeout", type=int,
+                              help="TimeoutStartSec in seconds (default: 3600)")
+    schedule_add.add_argument("--log-path", type=Path,
+                              help="append log file (default: <state-dir>/logs/<name>.log)")
+    schedule_add.add_argument("--lock-path", type=Path,
+                              help="flock file (default: <state-dir>/locks/<name>.lock)")
+
+    schedule_list = schedule_commands.add_parser(
+        "list", help="recorded check-ins with their live native state beside them")
+    _schedule_args(schedule_list)
+
+    for name, help_text in (("enable", "re-enable one installed check-in"),
+                            ("disable", "stop one check-in firing without removing it"),
+                            ("remove", "uninstall one check-in and forget its record")):
+        sub = schedule_commands.add_parser(name, help=help_text)
+        _schedule_args(sub, name_required=True, has_dry_run=True)
+
+    schedule_doctor = schedule_commands.add_parser(
+        "doctor", help="read-only health read: backend, linger and every recorded check-in")
+    _schedule_args(schedule_doctor)
+
+    launch = commands.add_parser(
+        "launch", help="launch a role: mint a pending appointment and deliver its brief",
+        epilog=("Renders the four-layer role brief, mints one expiring appointment at "
+                "the slot's current custody epoch, and hands the launch text to the chosen "
+                "backend. The launched session claims it with `otto claim`. Bootstrap only: "
+                "`otto launch` itself installs no schedule — the durable check-in is a separate, "
+                "explicit `otto schedule add` (Linux/EC2 systemd --user or cron) or the "
+                "workspace's central scheduler."))
+    launch.add_argument("--role", required=True,
+                        choices=("lead", "orchestrator", "manager", "worker", "reviewer"))
+    launch.add_argument("--target", required=True,
+                        help="the object the role is accountable for: a release (lead) or a lane")
+    launch.add_argument("--workspace", type=Path, default=None,
+                        help="workspace root holding the brief's reference documents")
+    launch.add_argument("--workspace-name", default=None,
+                        help="the workspace's name in the appointment (default: the directory name)")
+    launch.add_argument("--backend", default=None,
+                        help="manual | local | aws-ec2 (alias aws), or a profile-declared plugin")
+    launch.add_argument("--fallback", choices=("allow", "deny"), default=None,
+                        help="'deny' refuses rather than falling back to local/manual")
+    launch.add_argument("--profile", type=Path, default=None,
+                        help="host profile (default: ~/.otto/host-profile.toml)")
+    launch.add_argument("--state-dir", type=Path, default=None,
+                        help="appointments and custody epochs (default: ~/.otto/launch)")
+    launch.add_argument("--release", default=None, help="override the release scope")
+    launch.add_argument("--lane", default=None, help="override the lane scope")
+    launch.add_argument("--project", action="append", default=[], metavar="ID",
+                        help="repeatable: a project in the lane scope")
+    launch.add_argument("--project-mode", action="append", default=[], metavar="ID=MODE",
+                        help="repeatable: a project's dispatch_mode (manual|programmatic)")
+    launch.add_argument("--lane-mode", choices=("manual", "programmatic"), default="manual",
+                        help="the lane's dispatch_mode")
+    launch.add_argument("--dispatcher-command", default=None,
+                        help="the trusted dispatcher entrypoint a programmatic scope requires")
+    launch.add_argument("--assignment", default=None, help="the assignment this role holds")
+    launch.add_argument("--cadence", default=None, help="declare a check-in cadence (e.g. 3h)")
+    launch.add_argument("--claimant", default=None,
+                        help="pin the appointment to one claimant (default: any claimant)")
+    launch.add_argument("--ttl-seconds", type=int, default=None,
+                        help="how long the appointment stays redeemable")
+    launch.add_argument("--route", default=None, help="model route letter (N|X|S|review)")
+    launch.add_argument("--model", default=None, help="pin the exact model id")
+    launch.add_argument("--board", default=None, help="the role's own board reference")
+    launch.add_argument("--lead-board", default=None, help="the board escalations go to")
+    launch.add_argument("--repo", default=None, help="owner/name, for the PR contract line")
+    launch.add_argument("--test-cmd", default=None, help="the focused proof command")
+    launch.add_argument("--focus", action="append", default=[],
+                        help="repeatable: one never-slips focus for the lane")
+    launch.add_argument("--owner-hold", action="append", default=[],
+                        help="repeatable: an owner hold the role must never violate")
+    launch.add_argument("--role-guidance", action="append", default=[],
+                        help="repeatable: a guidance path the role reads first")
+    launch.add_argument("--reference-doc", action="append", default=[], metavar="PATH",
+                        help="repeatable: replace the discovered reference documents")
+    launch.add_argument("--size", choices=("small", "medium", "large", "compute"),
+                        default=None, help="EC2 instance size, mapped by the host profile")
+    launch.add_argument("--host", default=None, help="an existing host id to reuse")
+    launch.add_argument("--run-id", default=None, help="the run id rendered into the envelope")
+    launch.add_argument("--dry-run", action="store_true",
+                        help="plan the delivery without running or writing to a host")
+    launch.add_argument("--json", action="store_true")
+
+    claim = commands.add_parser(
+        "claim", help="redeem a pending appointment into custody (fenced and idempotent)",
+        epilog=("Verifies the appointment is unexpired, unpinned or yours, and still at the "
+                "slot's live custody epoch — then bumps that epoch and records the holder. "
+                "Re-redeeming as the same claimant returns the original receipt; a competing, "
+                "expired or stale-epoch claim fails closed."))
+    claim.add_argument("--appointment", required=True, help="the appointment id to redeem")
+    claim.add_argument("--claimant", default=None,
+                       help="the claiming identity (default: $OTTO_CLAIMANT, then $USER)")
+    claim.add_argument("--state-dir", type=Path, default=None,
+                       help="appointments and custody epochs (default: ~/.otto/launch)")
+    claim.add_argument("--receipt-file", type=Path, default=None,
+                       help="write the CLAIM markdown fragment here for posting")
+    claim.add_argument("--json", action="store_true")
+
+    routing = commands.add_parser(
+        "routing",
+        help="inspect and steer model allocation: status, overrides, windows and cooldowns",
+        epilog=("Reads the workspace's model-routing.yaml, its optional "
+                "model-allocation.yaml sidecar and the durable local allocation "
+                "state. An owner override or credit window is a durable pin; a "
+                "paused billing rail is skipped until it expires or is resumed."))
+    routing_commands = routing.add_subparsers(dest="routing_command", required=True)
+
+    routing_status = routing_commands.add_parser(
+        "status", help="report the frozen selection for every route")
+    routing_status.add_argument("--allocation", type=Path, default=None,
+                                help="explicit model-allocation.yaml sidecar")
+    _routing_args(routing_status, target=True, project=True)
+
+    routing_override = routing_commands.add_parser(
+        "override", help="pin one route to one rail, alias or model until it expires")
+    routing_override.add_argument("route", help="the logical route to pin")
+    routing_override.add_argument("target", help="a rail name, an alias or a model id")
+    routing_override.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                                  help="lifetime, e.g. 30m, 2h, 1d")
+    routing_override.add_argument("--until", default=None, metavar="ISO",
+                                  help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_override.add_argument("--reason", default="", help="why this pin exists")
+    _routing_args(routing_override, project=True)
+
+    routing_prefer = routing_commands.add_parser(
+        "prefer", help="open a bounded window preferring one target per route")
+    routing_prefer.add_argument("window", help="the window's name")
+    routing_prefer.add_argument("bindings", nargs="+", metavar="ROUTE=TARGET")
+    routing_prefer.add_argument("--until", required=True, metavar="ISO",
+                                help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_prefer.add_argument("--reason", default="", help="why this window exists")
+    _routing_args(routing_prefer)
+
+    routing_pause = routing_commands.add_parser(
+        "pause", help="pause one billing rail until it expires or is resumed")
+    routing_pause.add_argument("billing", help="the billing rail to pause")
+    routing_pause.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                               help="lifetime, e.g. 6h, 1d")
+    routing_pause.add_argument("--until", default=None, metavar="ISO",
+                               help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_pause.add_argument("--reason", default="", help="why the rail is paused")
+    _routing_args(routing_pause, routing=False)
+
+    routing_resume = routing_commands.add_parser(
+        "resume", help="clear one billing pause early")
+    routing_resume.add_argument("billing", help="the billing rail to resume")
+    _routing_args(routing_resume, routing=False)
+
+    routing_clear = routing_commands.add_parser(
+        "clear", help="drop one override, window or cooldown")
+    routing_clear.add_argument("kind", choices=("override", "window", "cooldown",
+                                                "project-override"))
+    routing_clear.add_argument("key", help="the route, window or billing name")
+    _routing_args(routing_clear, project=True)
+
+    routing_record = routing_commands.add_parser(
+        "record-outcome", help="record one run's observed outcome for a billing rail")
+    routing_record.add_argument("--billing", required=True, help="the billing rail observed")
+    routing_record.add_argument("--quota-exhausted", action="store_true",
+                                help="the rail refused because its quota is exhausted")
+    routing_record.add_argument("--requested", default=None, metavar="MODEL",
+                                help="the model the run asked for")
+    routing_record.add_argument("--observed", default=None, metavar="MODEL",
+                                help="the model the run actually reported")
+    routing_record.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                                help="cooldown length (default: 6h)")
+    routing_record.add_argument("--reason", default=None, help="why the rail is paused")
+    _routing_args(routing_record, routing=False)
+
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -366,6 +712,56 @@ def _parser() -> argparse.ArgumentParser:
     _task_admission_parser(commands)
     _task_queue_parser(commands)
 
+    from .wake import add_arguments as add_wake_arguments
+    add_wake_arguments(commands)
+
+    from .lanes import add_arguments as add_lanes_arguments
+    add_lanes_arguments(commands)
+
+    schedules = commands.add_parser(
+        "schedules",
+        help="derive the fleet wake slot table from the lane briefs, read-only",
+        epilog=("Reads each named lane brief's declared otto-schedule block and prints "
+                "HB-3's slot-table shape (the `otto host schedule --slot-table` input). A "
+                "lane is scheduled iff its brief reads a canonical State of `running`; an "
+                "unreadable or ambiguous brief yields an empty table, never a guessed "
+                "cadence. This verb installs nothing, wakes nothing and names no path."))
+    schedules.add_argument("briefs", nargs="*", metavar="BRIEF",
+                           help="a lane brief (Markdown); a glob is expanded here")
+    schedules.add_argument("--default-check-in", default=None, metavar="DUR",
+                           help="the cadence a running lane inherits when it declares none "
+                                "(default: this workspace's [orchestration] check_in)")
+    schedules.add_argument("--json", action="store_true")
+
+    adherence = commands.add_parser(
+        "adherence",
+        help="read the fail-loud per-tick adherence record, read-only",
+        epilog=("Reads the record the supervisor appends to (one line per lane tick) "
+                "and reports, for an independent grid of windows the caller names, "
+                "whether each lane wrote exactly one valid record per window, carries "
+                "the prompt digests the rendered brief produces, and produced a real "
+                "artifact recently enough. A missing, duplicated or gapped (lane, "
+                "window) reads RED; an unreadable record reads UNKNOWN. This verb "
+                "installs nothing, wakes nothing and calls no model."))
+    adherence.add_argument("--record", type=Path, default=None, metavar="PATH",
+                           help="the adherence record (default: control/adherence.jsonl)")
+    adherence.add_argument("--lane", action="append", default=None, metavar="NAME",
+                           help="an expected lane; repeat for each (default: lanes found "
+                                "in the record)")
+    adherence.add_argument("--window-seconds", type=int, default=10800, metavar="SEC",
+                           help="window width in seconds (default: 10800 = the 3h cadence)")
+    adherence.add_argument("--windows", type=int, default=8, metavar="N",
+                           help="how many trailing windows to check (default: 8)")
+    adherence.add_argument("--artifact-windows", type=int, default=2, metavar="N",
+                           help="windows without a new artifact before a lane reads RED "
+                                "(default: 2; 0 disables the check)")
+    adherence.add_argument("--now", default=None, metavar="ISO",
+                           help="the instant to read the grid at (default: now)")
+    adherence.add_argument("--json", action="store_true")
+
+    from .host_profile import add_arguments as add_host_profile_arguments
+    add_host_profile_arguments(commands)
+
     for group, description, children in (
         ("views", "manage views", ("generate",)),
         ("skills", "manage skills", ("build", "check", "install")),
@@ -383,6 +779,44 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("record")
 
     return parser
+
+
+def _routing_args(parser, *, routing: bool = True, target: bool = False,
+                  project: bool = False) -> None:
+    """The flags one ``otto routing`` subcommand accepts, in one place."""
+    if routing:
+        parser.add_argument("--workspace", type=Path, default=None,
+                            help="workspace root holding model-routing.yaml")
+        parser.add_argument("--routing", type=Path, default=None,
+                            help="explicit model-routing.yaml")
+    if target:
+        parser.add_argument("--target", choices=("local", "ec2"), default="local",
+                            help="the host the selection is made for")
+    if project:
+        parser.add_argument("--project", default=None, metavar="SLUG",
+                            help="narrow the override or selection to one project")
+    parser.add_argument("--state", type=Path, default=None,
+                        help="allocation state file (default: ~/.local/state/otto-routing/state.json)")
+    parser.add_argument("--json", action="store_true")
+
+
+def _routing_scope(args):
+    """The allocation scope a write targets: the routing document's own path."""
+    from .runtime import routing as routing_runtime
+
+    table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
+    return (table or {}).get("path")
+
+
+def _routing_bindings(pairs):
+    """Parse ``ROUTE=TARGET`` arguments into an ordered mapping."""
+    bindings: dict[str, str] = {}
+    for pair in pairs:
+        route, separator, target = str(pair).partition("=")
+        if not separator or not route.strip() or not target.strip():
+            raise ValueError(f"expected ROUTE=TARGET, got {pair!r}")
+        bindings[route.strip()] = target.strip()
+    return bindings
 
 
 def _task_views_parser(parser):
@@ -1016,6 +1450,41 @@ def _upgrade_inventory(workspace, bundle) -> dict:
     return inventory
 
 
+def _inherited_document(key: str) -> bool:
+    """Inherited operating procedures, never a workspace-owned copy."""
+    return key.startswith(("guidance/", "templates/"))
+
+
+def _heading_digests(text: str) -> list:
+    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    import hashlib
+    from . import markdown
+
+    digests = []
+    for level, title, _ in markdown.markdown_heading_anchors(text):
+        if level != 2:
+            continue
+        body = markdown.section_by_heading(text, title) or ""
+        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
+    return digests
+
+
+def _heading_changes(before: str, after: str) -> list:
+    """Changed, added or removed sections, each with its own authenticated digest."""
+    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    changes = []
+    for title in [t for t, _ in _heading_digests(before)] + [
+            t for t, _ in _heading_digests(after) if t not in old]:
+        previous, current = old.get(title), new.get(title)
+        if previous == current:
+            continue
+        changes.append({"heading": title,
+                        "status": "changed" if title in old and title in new
+                        else ("added" if title in new else "removed"),
+                        "before_sha256": previous, "after_sha256": current})
+    return changes
+
+
 def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
     from difflib import unified_diff
 
@@ -1027,10 +1496,22 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
                 continue
             change = {"section": section, "key": key, "before": old.get(key), "after": new.get(key)}
             if section == "resources":
-                change["diff"] = list(unified_diff(
-                    current.contents.get(key, "").splitlines(keepends=True),
-                    proposed.contents.get(key, "").splitlines(keepends=True),
-                    fromfile=f"before/{key}", tofile=f"after/{key}", n=2))
+                previous, wanted = current.contents.get(key, ""), proposed.contents.get(key, "")
+                change.update(before_sha256=old.get(key), after_sha256=new.get(key),
+                              inherited=_inherited_document(key), requires_resolution=True,
+                              diff=list(unified_diff(
+                                  previous.splitlines(keepends=True),
+                                  wanted.splitlines(keepends=True),
+                                  fromfile=f"before/{key}", tofile=f"after/{key}", n=2)))
+                if _inherited_document(key):
+                    change["headings"] = _heading_changes(previous, wanted)
+                change["summary"] = (
+                    f"{'inherited procedure' if change['inherited'] else 'resource'} {key} "
+                    f"changed ({str(old.get(key))[:12]} -> {str(new.get(key))[:12]}); "
+                    "review the diff and resolve it explicitly")
+            elif section in ("entry", "manifests"):
+                change["requires_resolution"] = True
+                change["summary"] = f"declaration {section}.{key} changed; resolve it explicitly"
             changes.append(change)
     return changes
 
@@ -1100,7 +1581,7 @@ def _upgrade_obligations(workspace, repo, protected):
 def _upgrade_bundles(args, text, repo, protected):
     """Resolve both ends before validating local declarations against each."""
     from .config import parse_declaration
-    from .templates import organisation_bundle
+    from .templates import legacy_selection, organisation_bundle
 
     data, source = parse_declaration(text)
     if "organisation" not in data:
@@ -1115,7 +1596,20 @@ def _upgrade_bundles(args, text, repo, protected):
     proposed = organisation_bundle(name)
     if args.template_version is not None and args.template_version != proposed.selection.version:
         raise ValueError(f"unavailable organisation {name}@{args.template_version}")
-    if all(selection[k] == v for k, v in asdict(proposed.selection).items()):
+    matches_installed = all(selection[k] == v for k, v in asdict(proposed.selection).items())
+    if matches_installed and legacy_selection(name, proposed.entry) and not args.previous_package:
+        # A legacy pin's digest omits its inherited procedures, so matching the
+        # installed bundle cannot certify them unchanged. Refuse rather than
+        # report a false "no changes"; the previous package is what lets the
+        # omitted procedures be diffed.
+        raise ValueError(
+            f"organisation {name}@{proposed.selection.version} predates its inherited "
+            "guidance inventory; supply --previous-package to diff it")
+    # A declaration that already names the installed bundle is conclusive only
+    # when its digest covers every resource; a legacy pin falls through to be
+    # diffed against the caller's previous package.
+    if matches_installed and (not args.previous_package
+                              or not legacy_selection(name, proposed.entry)):
         return proposed, proposed
 
     roots = {}
@@ -1185,12 +1679,18 @@ def _upgrade_command(args) -> int:
             target = proposed.manifests.get(name)
             if not target or any(manifest.get(k) != target.get(k) for k in ("kind", "documents")):
                 raise ValueError(f"incompatible template {name!r} requires a separate record migration")
+    changes = _upgrade_changes(old, new, current, proposed)
     context = {"operation": "upgrade", "before": old, "after": new,
                "previous_resources": str(current.root) if current else None,
                "proposed_resources": str(proposed.root) if proposed else None,
                "declaration": identity, "authority": args.authority,
                "requested_template_version": args.template_version,
-               "changes": _upgrade_changes(old, new, current, proposed),
+               "changes": changes,
+               # Human preview of every inherited procedure a pin bump would
+               # change. Inherited documents are never auto-merged; each needs
+               # an explicit decision before the declaration is rewritten.
+               "inherited_changes": [change["summary"] for change in changes
+                                     if change.get("requires_resolution")],
                "retained_overrides": {
                    key: {"value": setting.value,
                          "default_changed": setting.default != before.config.settings[key].default}
@@ -1203,6 +1703,11 @@ def _upgrade_command(args) -> int:
     files = {relative: edited} if edited != raw else {}
     updates = {relative: {"before": identity, "owner": args.owner,
                           "authority": args.authority}} if files else {}
+    # Hand an existing workspace the inert example once; never observe or
+    # overwrite a copy it already holds, so local rail edits survive a pin bump.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
                    reviewed_updates=updates, protected_paths=protected)
     if args.apply is None:
@@ -1242,6 +1747,12 @@ def _setup_command(args) -> int:
         raise ValueError("setup context must be a JSON object of canonical references and observations")
     files = {".github/ISSUE_TEMPLATE/intake.md":
              (Path(__file__).resolve().parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
+    # The inert example is supplied once, on adoption only, and never re-read or
+    # replaced afterwards: an existing copy of any content is left exactly as the
+    # workspace holds it.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     if args.ci:
         if not package["verified_tag_commit"]:
             raise ValueError("CI setup requires an exact verified release pin; candidate alone is not a pin")
@@ -1256,6 +1767,51 @@ def _setup_command(args) -> int:
     result = preview_setup(repo, root, files, **options)
     print(json.dumps(result, indent=2, sort_keys=True))
     return int(bool(result["refusals"]))
+
+
+_PROJECT_MODE = "project"
+# Workspace creation options a project pack cannot honour. Silently ignoring one
+# would make a preview write or a pin quietly inert.
+_WORKSPACE_ONLY_OPTIONS = (
+    ("name", "--name"), ("without_vision", "--without-vision"),
+    ("repo_root", "--repo-root"), ("pin_commit", "--pin-commit"),
+    ("pin_tag", "--pin-tag"), ("ci", "--ci"),
+    ("preview", "--preview"), ("apply", "--apply"),
+)
+
+
+def _new_project(args) -> int:
+    """Create one project pack inside an existing workspace, or refuse cleanly.
+
+    The workspace supplies the declared pack root and locator; every creation
+    refusal belongs to ``create_project`` and precedes any write.
+    """
+    refused = [option for attribute, option in _WORKSPACE_ONLY_OPTIONS
+               if getattr(args, attribute, None)]
+    if refused:
+        raise ValueError("workspace creation option(s) do not apply to a project pack: "
+                         + ", ".join(refused))
+    if not args.slug:
+        raise ValueError("project creation needs its slug: "
+                         "otto new project <slug> [--template standard|loop]")
+    root = getattr(args, "root", None) or Path.cwd()
+    if not (root / "otto.toml").is_file():
+        raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
+    template = args.template or "standard"
+    from .delivery_navigation import enabled, refresh_after_creation
+    workspace = load_workspace(root)
+    navigation = enabled(workspace.root)
+    target = create_project(workspace, args.slug, template=template, title=args.title)
+    print(f"Created project {args.slug} from the {template} template: {target}")
+    if navigation:
+        # The pack now exists. A projection failure is recoverable and must
+        # never be reported as a refused creation or retried as a second pack.
+        try:
+            refresh_after_creation(load_workspace(root), target)
+        except (OSError, ValueError) as exc:
+            print(f"Project created, delivery links need attention: {exc}. "
+                  "Run `otto views generate` and `otto check` in the workspace.", file=sys.stderr)
+    return 0
 
 
 def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
@@ -1776,13 +2332,115 @@ def _guidance(args) -> int:
     return 0
 
 
+def _parse_repo_spec(spec: str) -> dict:
+    """Parse ``NAME=URL[#BRANCH]`` (default branch ``main``)."""
+    name, sep, rest = spec.partition("=")
+    if not sep or not name or not rest:
+        raise ValueError(f"repository must be NAME=URL[#BRANCH], got {spec!r}")
+    url, hash_mark, branch = rest.partition("#")
+    return {"name": name, "url": url, "branch": branch if hash_mark else "main"}
+
+
+def _graph(args) -> int:
+    """`otto graph resolve|capture`: read-only reads against the configured remotes."""
+    from .release_graph import (GraphEnvironmentError, capture_graph, dumps, read_graph,
+                                render_resolution, resolve_graph)
+    try:
+        if args.graph_command == "capture":
+            carried = (json.loads(args.carried.read_text(encoding="utf-8"))
+                       if args.carried else [])
+            repositories = [_parse_repo_spec(spec) for spec in args.repo]
+            text = dumps(capture_graph(args.release, repositories, carried))
+            if args.out:
+                args.out.write_text(text, encoding="utf-8")
+            else:
+                print(text, end="")
+            return 0
+        local = {}
+        for spec in args.local:
+            name, sep, path = spec.partition("=")
+            if not sep or not name or not path:
+                raise ValueError(f"--local must be NAME=PATH, got {spec!r}")
+            local[name] = path
+        resolution = resolve_graph(read_graph(args.graph), local=local or None)
+        if args.json:
+            print(json.dumps(resolution, sort_keys=True, indent=2))
+        else:
+            print(render_resolution(resolution), end="")
+        return 0 if resolution["ok"] else 1
+    except GraphEnvironmentError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.exit_code
+
+
+def _contract(args) -> int:
+    """`otto contract verify`: prove a producer's exports against its consumers.
+
+    A changed exported shape a consumer cannot read is refused before publish:
+    the verdict is ``compatible`` false and the process exits non-zero, never
+    a silent pass.
+    """
+    from .consumer_contract import prove_contract, read_contract, render_verdict
+    verdict = prove_contract(read_contract(args.contract))
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_verdict(verdict), end="")
+    return 0 if verdict["compatible"] else 1
+
+
+def _broker_command(args) -> int:
+    """`otto broker`: verify a server-side custody decision offline (C12-2).
+
+    Custody is the broker's, not the client's: this verb reads one decision the
+    owner-gated broker would produce and answers it against the four custody
+    invariants, entirely offline. It names no repository, account, ARN or
+    credential and makes no GitHub or AWS call, so the contract, its schema and
+    its verification land in-repo while the AWS deploy stays owner-gated.
+    ``schema`` exports the decision JSON schema the broker is deployed from, so a
+    caller can validate against the same shape ``verify`` reads; ``verify`` exits
+    ``0`` only on an admitted decision, ``1`` on a refusal, and ``2`` on input it
+    cannot read, and never infers a pass from an absent reason.
+    """
+    from .broker import decision_schema, render_decision, verify
+
+    if args.broker_command == "schema":
+        payload = json.dumps(decision_schema(), indent=2, sort_keys=True) + "\n"
+        if args.out is None:
+            print(payload, end="")
+        else:
+            args.out.write_text(payload, encoding="utf-8")
+        return 0
+
+    try:
+        raw = (sys.stdin.read() if str(args.decision) == "-"
+               else args.decision.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
+        return 2
+    try:
+        decision = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"otto broker verify: the decision is not readable JSON: {exc}", file=sys.stderr)
+        return 2
+    verdict = verify(decision)
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_decision(verdict), end="")
+    return 0 if verdict["ok"] else 1
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
-        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        print(json.dumps(gh.read(args.endpoint, operation=args.operation),
+                         ensure_ascii=False, indent=2))
         return 0
-    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
-              if args.watch else gh.checks(args.repository, args.number))
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval,
+                       timeout=args.timeout, operation=args.operation)
+              if args.watch
+              else gh.checks(args.repository, args.number, operation=args.operation))
     print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
           else gh.format_rollup(rollup))
     return gh.STATES[rollup["state"]]
@@ -1797,6 +2455,28 @@ def _board_marks(values) -> dict:
             raise ValueError(f"duplicate board mark for issue {issue}")
         marks[int(issue)] = int(comment)
     return marks
+
+
+def _tail_view(result, tail: int):
+    """The last `tail` messages with the cursor that re-reads exactly that tail.
+
+    Cropping to a tail never advances a segment cursor past comments the caller
+    was not shown: every segment the tail reaches proposes the comment immediately
+    before its first retained message, so saving this scan re-reads the tail and
+    nothing else. Segments the tail never reaches keep their fully observed
+    position, so already-consumed history is never re-delivered. `tail <= 0`
+    returns the read unchanged.
+    """
+    if tail <= 0:
+        return result.messages, result.proposed_scan
+    messages = result.messages[-tail:]
+    proposed = dict(result.proposed_scan)
+    reached = set()
+    for message in messages:
+        if message.segment_issue not in reached:
+            reached.add(message.segment_issue)
+            proposed[message.segment_issue] = message.comment_id - 1
+    return messages, proposed
 
 
 def _board_post(args) -> int:
@@ -1824,6 +2504,17 @@ def _board_post(args) -> int:
     raw = (sys.stdin.read() if args.message_file == Path("-")
            else args.message_file.read_text(encoding="utf-8"))
     message = parse_message(raw, extra_types=extra_types)
+    # Opus 5.5 invariant 2: `--interrupt` promotes a non-interrupt type so it
+    # wakes its recipient, but only with an explicit --reason (and within the
+    # caller's rate cap). A refused promotion never posts, so it cannot wake.
+    refusal = boards.interrupt_gate(message.message_type,
+                                    interrupt=bool(getattr(args, "interrupt", False)),
+                                    reason=getattr(args, "reason", None))
+    if refusal:
+        raise ValueError(refusal)
+    if getattr(args, "interrupt", False):
+        print(f"otto board post: --interrupt promoting {message.message_type} — "
+              f"{args.reason}", file=sys.stderr)
     effect = post_message(args.repo, args.issue, message, run=args.run,
                           actor=args.actor, actor_session=args.actor_session,
                           extra_types=extra_types, reconcile=args.reconcile,
@@ -1839,6 +2530,167 @@ def _board_post(args) -> int:
     else:
         print(("created: " if created is not None else "confirmed: ") + result["url"])
     return 0
+
+
+def _board_ensure(args) -> int:
+    """HB-11: bind one scope to its board, creating it at most once."""
+    from .provisioning import ensure_board
+
+    result = ensure_board(args.scope, args.bindings, args.repo, args.title,
+                          body=args.body, reconcile=args.reconcile)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(("created: " if result["created"] else "bound: ") + result["url"])
+    return 0
+
+
+def _comms_command(args) -> int:
+    """CL-2: the sender's declared lines, and one validated send with its receipt."""
+    from dataclasses import asdict
+
+    from . import comms as comms_module
+    from .boards import BoardMessage, post_message
+    from .correspondence import binding_for_session
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    config = workspace.config.comms
+    if args.comms_command == "lines":
+        binding = binding_for_session(config, args.session) if args.session else None
+        if binding is None and not args.role:
+            raise ValueError("comms lines needs --role, or --session to resolve it")
+        role = binding.role if binding is not None else args.role
+        lines = tuple(config.lines.get(role) or ())
+        if args.json:
+            print(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
+                             sort_keys=True))
+        elif not lines:
+            print(f"{role}: declares no lines")
+        else:
+            for line in lines:
+                print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
+        return 0
+
+    if args.comms_command == "show":
+        record = comms_module.readback(_comms_records(args), args.message_id)
+        if args.json:
+            print(json.dumps({"message_id": record.message_id, "found": record.found,
+                              "line": record.line, "interrupt": record.interrupt},
+                             sort_keys=True))
+        elif record.found:
+            print(f"{record.message_id}\tline={record.line or '-'}\t"
+                  f"interrupt={record.interrupt}")
+        else:
+            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+        return 0 if record.found else 1
+
+    binding = binding_for_session(config, args.actor_session)
+    if binding is None:
+        raise ValueError(
+            f"comms send: session {args.actor_session!r} resolves to no assignment")
+    if binding.role != args.actor:
+        raise ValueError(
+            f"comms send: --actor {args.actor!r} does not match the session's role "
+            f"{binding.role!r}")
+    if args.for_ask and args.reply_to:
+        raise ValueError("comms send: --for-ask and --reply-to are mutually exclusive")
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = comms_module.plan_send(
+        args.line_name, kind=args.kind, body=raw, config=config, role=binding.role,
+        binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
+    if args.for_ask:
+        _check_for_ask(config, binding, plan, args)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
+        body=plan.body, from_session=args.actor_session, to_session=None)
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms send has no verified provider result; reconcile before retry")
+    posted_at = _comms_posted_at(args, plan.message_id)
+    receipt = comms_module.render_receipt(
+        "POSTED", url=result["url"], message_id=plan.message_id,
+        reply_due_by=comms_module.reply_deadline(
+            posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
+    if args.json:
+        print(json.dumps({"receipt": receipt, "line": plan.line_name,
+                          "interrupt": plan.interrupt, "created": created is not None,
+                          "url": result["url"]}, sort_keys=True))
+    else:
+        print(receipt)
+    return 0
+
+
+def _comms_scope(config, binding):
+    """The relative roles/boards a declared ``to`` resolves through (CL-2 Part 1).
+
+    An absolute name maps to itself and ``self`` to the binding's own role.
+    Relationship terms (``parent``, ``peer:<name>``) are supplied by the
+    relationship readers in Part 2, so a scope that names none refuses rather
+    than guessing a recipient."""
+    roles = {name: name for name in config.lines}
+    roles["self"] = binding.role
+    boards = {}
+    for entry in config.bindings.values():
+        if entry.board:
+            boards.setdefault(entry.role, entry.board)
+    return {"roles": roles, "boards": boards}
+
+
+def _comms_records(args):
+    """Every parsed message on the board, with its native ``created_at`` (CL-2).
+
+    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    transport the board write uses, so ``--for-ask`` and the ``reply due by``
+    receipt both read the board's own authoritative timestamps, never a local
+    clock."""
+    from .boards import default_board_reader, read_messages
+
+    return read_messages(default_board_reader(), repository=args.repo,
+                         root_issue=args.issue, run=args.run)
+
+
+def _comms_posted_at(args, message_id):
+    """The just-posted comment's provider ``created_at``, read back by its id."""
+    for message, created_at in _comms_records(args):
+        if message.message_id == message_id:
+            return created_at
+    return None
+
+
+def _ask_reply_within(config, role, line_name):
+    """The ask's line ``reply_within`` window, or ``None`` when undeclared."""
+    for line in config.lines.get(role) or ():
+        if line.name == line_name:
+            return getattr(line, "reply_within", None)
+    return None
+
+
+def _check_for_ask(config, binding, plan, args):
+    """Validate a ``--for-ask`` silence escalation against the board's ask index.
+
+    The named ask must exist on the board (a missing id refuses), sit on this
+    escalation's own line/recipient/run (an unrelated ask refuses), be unanswered
+    (an answered ask refuses), and its declared ``reply_within`` window must have
+    elapsed (a send at the deadline is allowed; one instant before it refuses)."""
+    from datetime import datetime, timezone
+
+    index = comms_module.build_ask_index(_comms_records(args))
+    ask = index.get(args.for_ask)
+    if ask is None:
+        raise ValueError(
+            f"comms send: --for-ask {args.for_ask!r} is not on board "
+            f"{args.repo}#{args.issue}")
+    comms_module.check_silence_escalation(
+        ask, now=datetime.now(timezone.utc), line=plan.line_name,
+        recipient=plan.recipient, run=args.run,
+        reply_within=_ask_reply_within(config, binding.role, ask.line))
+
 
 
 def _board_command(args) -> int:
@@ -1868,15 +2720,22 @@ def _board_command(args) -> int:
     policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
               "trusted_authors": args.trusted_author}
     if args.board_command == "read":
+        if args.tail < 0:
+            raise ValueError("--tail must be zero or greater")
         result = boards.read_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, recipient_role=args.recipient_role,
             recipient_session=args.to_session,
             scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        messages, proposed_scan = _tail_view(result, args.tail)
+        unparsed_requests = None
+        if args.fail_on_unparsed_requests:
+            from . import contribution
+            unparsed_requests = contribution.count_unparsed_request_comments(result.messages)
         if args.json:
-            print(json.dumps({
+            payload = {
                 "segments": list(result.segments),
-                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "proposed_scan": {str(k): v for k, v in proposed_scan.items()},
                 "complete": result.complete, "coverage": result.coverage,
                 "cache": result.cache_stats,
                 "messages": [{
@@ -1887,9 +2746,12 @@ def _board_command(args) -> int:
                     "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
-                } for m in result.messages]}, sort_keys=True))
+                } for m in messages]}
+            if unparsed_requests is not None:
+                payload["unparsed_request_comments"] = unparsed_requests
+            print(json.dumps(payload, sort_keys=True))
         else:
-            for m in result.messages:
+            for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
@@ -1898,12 +2760,14 @@ def _board_command(args) -> int:
                           f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
                           f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
-            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
             print(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
                   f"misses={result.cache_stats['cache_misses']}")
-        return 0
+            if unparsed_requests is not None:
+                print(f"unparsed REQUEST-like comments: {unparsed_requests}")
+        return 1 if unparsed_requests else 0
     # watch
     from .hosts import Binding, BindingStore
 
@@ -2096,6 +2960,369 @@ def _host_command(args) -> int:
     raise ValueError(f"unknown host command: {cmd}")
 
 
+def _render_schedule(payload: dict) -> str:
+    """One compact human summary; the `--json` payload stays the machine contract."""
+    if "error" in payload:
+        return f"schedule refused: {payload['error']}"
+    action = payload.get("action")
+    if action == "list":
+        lines = [f"backend: {payload.get('backend') or 'none'}  "
+                 f"state: {payload['state_dir']}  count: {payload['count']}"]
+        for entry in payload["schedules"]:
+            lines.append(f"  {entry['name']}: {entry['interval']} -> {entry['observed']} "
+                         f"(enabled={entry.get('enabled')}) {entry.get('unit_name', '')}")
+        if payload.get("warning"):
+            lines.append(f"  WARNING: {payload['warning']}")
+        return "\n".join(lines)
+    if action == "doctor":
+        lines = [f"doctor: {payload['status']} (backend {payload.get('backend')})"]
+        lines += [f"  {check['check']}: {check.get('detail', check.get('observed', ''))}"
+                  for check in payload["checks"]]
+        lines += [f"  {warning}" for warning in payload["warnings"]]
+        if payload.get("reason"):
+            lines.append(f"  {payload['reason']}")
+        return "\n".join(lines)
+    if action == "add":
+        schedule = payload["schedule"]
+        lines = [f"{'planned (not installed)' if payload['dry_run'] else 'installed'} "
+                 f"{schedule['name']} every {schedule['interval']} as "
+                 f"{schedule['unit_name']} (backend {payload['backend']})"]
+        for item in payload["rendered"]:
+            lines.append(f"--- {item['path']}")
+            lines += item["content"].rstrip("\n").splitlines()
+        return "\n".join(lines)
+    if action == "remove":
+        return (f"removed {payload['name']}" if payload["removed"]
+                else f"nothing to remove: no schedule named {payload['name']}")
+    return (f"{action}d {payload['name']} (enabled={payload['enabled']}) "
+            f"under {payload['backend']}")
+
+
+def _schedule_command(args) -> int:
+    """`otto schedule ...`: durable OS-backed check-ins (exit 0 ok, 1 refused, 3 blocked)."""
+    from .hosts.linux_scheduler import (DEFAULT_TIMEOUT_SEC, Paths, ScheduleError,
+                                        Scheduler, SchedulerUnavailable)
+
+    def emit(payload, code):
+        print(json.dumps(payload, indent=2, sort_keys=True) if args.json
+              else _render_schedule(payload))
+        return code
+
+    try:
+        scheduler = Scheduler(Paths.resolve(state_dir=args.state_dir,
+                                            unit_dir=args.unit_dir),
+                              backend=args.backend)
+        command = args.schedule_command
+        if command == "add":
+            payload = scheduler.add(
+                name=args.name, command=args.run_command, schedule=args.interval,
+                working_dir=args.working_dir, timeout_sec=args.timeout or DEFAULT_TIMEOUT_SEC,
+                log_path=args.log_path, lock_path=args.lock_path, dry_run=args.dry_run)
+        elif command == "list":
+            payload = scheduler.list()
+        elif command in ("enable", "disable"):
+            toggle = scheduler.enable if command == "enable" else scheduler.disable
+            payload = toggle(args.name, dry_run=args.dry_run)
+        elif command == "remove":
+            payload = scheduler.remove(args.name, dry_run=args.dry_run)
+        elif command == "doctor":
+            payload = scheduler.doctor()
+        else:
+            raise ScheduleError(f"unknown schedule command: {command}")
+    except SchedulerUnavailable as exc:
+        return emit({"ok": False, "error": str(exc), "status": "blocked"}, 3)
+    except ScheduleError as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+    if payload.get("action") == "doctor":
+        return emit(payload, {"ok": 0, "warn": 1, "blocked": 3}[payload["status"]])
+    if payload.get("action") == "list" and not payload.get("ok"):
+        return emit(payload, 3)
+    return emit(payload, 0)
+
+
+def _declared_check_in(root: Path) -> str | None:
+    """The workspace's declared ``[orchestration] check_in``, or ``None`` when absent.
+
+    Read without discovery or adapter execution, exactly as ``otto settings`` does,
+    and probed with ``lstat()`` so only a genuinely missing ``otto.toml`` returns
+    ``None``. A broken or circular symlink, a directory, or any other unreadable
+    declaration is raised for the caller to refuse rather than silently default.
+    """
+    try:
+        (root / "otto.toml").lstat()
+    except FileNotFoundError:
+        return None
+    from .config import _read_validator
+
+    return _read_validator(root).declaration()[0].orchestration.check_in
+
+
+def _schedules_command(args) -> int:
+    """`otto schedules`: print the brief-derived wake slot table, read-only (C9-2).
+
+    Core names no path: the caller names the lane briefs and this verb projects
+    their declared otto-schedule blocks into HB-3's slot-table shape. A lane is
+    scheduled iff its brief reads a canonical ``State: running``; any unreadable
+    or ambiguous brief yields an empty table rather than a guessed cadence. It
+    installs nothing, wakes nothing, calls no model and executes no workspace
+    adapter code: the declaration is resolved without discovery.
+    """
+    import glob
+
+    from .config import DEFAULT_CHECK_IN, _DURATION
+    from .runtime.schedules import derive_from_paths, empty_table
+
+    if args.default_check_in is not None and not _DURATION.fullmatch(args.default_check_in):
+        print("otto schedules: --default-check-in must be a duration such as '3h' or "
+              f"'30m': {args.default_check_in!r}", file=sys.stderr)
+        return 2
+
+    candidates: list[Path] = []
+    for pattern in args.briefs:
+        matches = sorted(glob.glob(str(pattern), recursive=True))
+        # A directory names no brief. A symlink is kept whether or not it resolves:
+        # an unreadable brief must reach the derivation and fail closed, never be
+        # silently dropped from the table (C9 invariant (a)).
+        files = [Path(match) for match in matches if not Path(match).is_dir()]
+        if files:
+            candidates.extend(files)
+        elif not matches:
+            # A pattern that matches nothing is an unreadable brief, never "none".
+            candidates.append(Path(pattern))
+        # A pattern that matched only directories names no brief: contribute nothing.
+
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            key = path.resolve()
+        except (OSError, RuntimeError):
+            # A path that cannot be resolved (a symlink loop, an unreadable parent)
+            # is an unreadable brief: keep it so the projection fails closed.
+            paths.append(path)
+            continue
+        if key not in seen:  # one brief named by two patterns is still one brief
+            seen.add(key)
+            paths.append(path)
+
+    default_check_in = args.default_check_in
+    if default_check_in is None:
+        try:
+            declared = _declared_check_in(args.root)
+        except (OSError, ValueError) as exc:
+            # A declaration that exists but cannot be read or is invalid is a
+            # refusal, never a silently invented cadence (C9 invariant (c)).
+            print(f"otto schedules: the workspace declaration is invalid: {exc}",
+                  file=sys.stderr)
+            return 3
+        # No workspace declaration to read: the config default stands.
+        default_check_in = DEFAULT_CHECK_IN if declared is None else declared
+
+    table = (derive_from_paths(paths, default_check_in=default_check_in)
+             if paths else empty_table())
+    if args.json:
+        print(json.dumps(table, indent=2, sort_keys=True))
+    else:
+        _render_derived_schedules(table, default_check_in)
+    return 0
+
+
+def _render_derived_schedules(table: dict, default_check_in: str) -> None:
+    """One line per derived slot; the ``--json`` payload stays HB-3's contract."""
+    slots = table["slots"]
+    print(f"otto schedules: {len(slots)} slot(s) (default check-in {default_check_in})")
+    if not slots:
+        print("  no lane scheduled: no running otto-schedule brief, or an unreadable one")
+        return
+    for row in slots:
+        minutes = ", ".join(f":{n:02d}" for n in row["due_minutes"])
+        print(f"  {row['binding_id']} gen {row['generation']} "
+              f"[{row['run']} / {row['role']} / session {row['session']}] "
+              f"hourly at {minutes} {row['timezone']} — {row['source']}")
+
+
+def _adherence_command(args) -> int:
+    """`otto adherence`: read the per-tick adherence record against a named grid.
+
+    The grid is the caller's: the lanes to expect and the trailing windows to
+    check come from the flags, never from what the record happens to contain —
+    so a window that wrote nothing is a gap, not an absent key. This verb reads
+    the record only: it installs nothing, wakes nothing and calls no model.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from .adherence import evaluate, read_ticks, window_key, window_start
+
+    record = Path(args.record).expanduser() if args.record else Path("control/adherence.jsonl")
+    window_seconds = args.window_seconds
+    if window_seconds <= 0:
+        print("otto adherence: --window-seconds must be positive", file=sys.stderr)
+        return 2
+    if args.windows <= 0:
+        print("otto adherence: --windows must be positive", file=sys.stderr)
+        return 2
+
+    moment = datetime.now(timezone.utc)
+    if args.now:
+        try:
+            moment = datetime.fromisoformat(str(args.now).replace("Z", "+00:00"))
+        except ValueError as exc:
+            print(f"otto adherence: --now is not a timestamp: {exc}", file=sys.stderr)
+            return 2
+
+    ticks, error = read_ticks(record)
+    latest = window_start(moment, width_seconds=window_seconds)
+    windows = [window_key(latest - timedelta(seconds=window_seconds * step))
+               for step in reversed(range(args.windows))]
+    lanes = args.lane or sorted({tick.lane for tick in ticks if tick.lane})
+
+    report = evaluate(ticks, lanes=lanes, windows=windows,
+                      window_seconds=window_seconds,
+                      artifact_windows=int(args.artifact_windows), now=moment)
+    if error:
+        report["state"] = "UNKNOWN"
+        report["read_error"] = error
+    report["record"] = str(record)
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["state"] == "GREEN" else 1
+
+    print(f"otto adherence: {report['state']} — {len(lanes)} lane(s), "
+          f"{len(windows)} window(s) of {window_seconds}s (record: {record})")
+    if error:
+        print(f"  unreadable record: {error}")
+    for lane in report["lanes"]:
+        age = lane["artifact_age_windows"]
+        age_text = "no artifact" if age is None else f"artifact age {age} window(s)"
+        print(f"  {lane['lane']}: {lane['state']} — {age_text}")
+        for cell in lane["windows"]:
+            digest = (cell.get("prompt_sha256") or "")[:12]
+            body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
+                    f"bytes={cell.get('prompt_bytes') if cell.get('prompt_bytes') is not None else '-'}")
+            reason = f" ({cell['reason']})" if cell.get("reason") else ""
+            print(f"    {cell['window']} {cell['state']} "
+                  f"{cell.get('outcome') or '-'} {body}{reason}")
+    return 0 if report["state"] == "GREEN" else 1
+
+
+def _routing_command(args) -> int:
+    """`otto routing ...`: inspect and steer the durable model allocation."""
+    from .runtime import allocation as allocation_runtime
+
+    def emit(payload, code: int = 0) -> int:
+        if not args.json and args.routing_command == "status":
+            print(allocation_runtime.format_status_table(payload))
+        else:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        return code
+
+    command = args.routing_command
+    if command == "status":
+        from .runtime import launch as launch_runtime
+
+        return emit(allocation_runtime.status_report(
+            routing_path=args.routing, allocation_path=args.allocation,
+            workspace=args.workspace, state_path=args.state, target=args.target,
+            project=args.project,
+            supported_executors=launch_runtime.supported_local_executors()))
+    if command == "override":
+        return emit(allocation_runtime.set_override(
+            args.route, args.target, duration=args.duration, until=args.until,
+            reason=args.reason, scope=_routing_scope(args), project=args.project,
+            state_path=args.state))
+    if command == "prefer":
+        return emit(allocation_runtime.set_window(
+            args.window, _routing_bindings(args.bindings), until=args.until,
+            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
+    if command == "pause":
+        return emit(allocation_runtime.pause_billing(
+            args.billing, duration=args.duration, until=args.until,
+            reason=args.reason, state_path=args.state))
+    if command == "resume":
+        resumed = allocation_runtime.resume_billing(args.billing, state_path=args.state)
+        return emit({"action": "resume", "billing": args.billing, "resumed": resumed})
+    if command == "clear":
+        kind, project = args.kind, args.project
+        if kind == "project-override":
+            kind = "override"
+            if not project:
+                print("error: clear project-override needs --project <slug>", file=sys.stderr)
+                return 2
+        cleared = allocation_runtime.clear_state(kind, args.key, scope=_routing_scope(args),
+                                                 project=project, state_path=args.state)
+        return emit({"action": "clear", "kind": args.kind, "key": args.key,
+                     "project": project, "cleared": cleared}, 0 if cleared else 1)
+    if command == "record-outcome":
+        extra = {}
+        if args.duration:
+            extra["cooldown_hours"] = allocation_runtime.parse_duration(
+                args.duration).total_seconds() / 3600.0
+        return emit(allocation_runtime.record_outcome(
+            {"billing": args.billing, "requested_model": args.requested or ""},
+            quota_exhausted=args.quota_exhausted, observed_model=args.observed,
+            state_path=args.state, reason=args.reason, **extra))
+    raise ValueError(f"unknown routing command: {command}")
+
+
+def _launch_command(args) -> int:
+    """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.launch_role(
+        role=args.role, target=args.target,
+        workspace=args.workspace if args.workspace is not None else args.root,
+        workspace_name=args.workspace_name, backend=args.backend,
+        fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
+        release=args.release, lane=args.lane, projects=args.project,
+        project_modes=args.project_mode, lane_mode=args.lane_mode,
+        dispatcher_command=args.dispatcher_command, assignment=args.assignment,
+        cadence=args.cadence, claimant=args.claimant,
+        ttl_seconds=args.ttl_seconds or launch_runtime.DEFAULT_TTL_SECONDS,
+        route=args.route, model=args.model, board=args.board, lead_board=args.lead_board,
+        repo=args.repo, test_cmd=args.test_cmd, focus=args.focus,
+        owner_holds=args.owner_hold, role_guidance=args.role_guidance,
+        reference_docs=tuple(args.reference_doc) if args.reference_doc else None,
+        size=args.size, host=args.host, run_id=args.run_id, dry_run=args.dry_run,
+        # A `--json` run keeps stdout parseable: the manual brief goes to stderr.
+        stream=sys.stderr if args.json else None)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}",
+              file=sys.stderr)
+        return 1
+    # The launcher renders its own one-screen result, so the human line and the
+    # `--json` payload cannot disagree. A `printed` backend already wrote the
+    # whole copy-paste block to stdout ahead of this summary.
+    print(payload["summary"], end="")
+    return 0
+
+
+def _claim_command(args) -> int:
+    """`otto claim`: redeem one appointment into custody (exit 0 redeemed, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.claim_role(
+        appointment_id=args.appointment,
+        claimant=args.claimant or launch_runtime.default_claimant(),
+        state_dir=args.state_dir, receipt_path=args.receipt_file)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"claim refused ({payload['reason']}): {payload['detail']}", file=sys.stderr)
+        return 1
+    print(payload["summary"], end="")
+    if payload.get("receipt_path"):
+        print(f"receipt written: {payload['receipt_path']}")
+    print(payload["receipt_markdown"], end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -2109,6 +3336,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
         if args.command == "new":
+            if args.directory == Path(_PROJECT_MODE):
+                return _new_project(args)
+            if args.slug is not None or args.title is not None:
+                raise ValueError("a project pack takes the literal 'project' first: "
+                                 "otto new project <slug> [--template standard|loop]")
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
                                   template=args.template,
                                   preview_only=args.preview, preview_id=args.apply,
@@ -2131,6 +3363,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         if args.command == "agent-test":
             return agent_tests.run(args.root, args)
+        if args.command == "calibrate":
+            from .calibration import cli as calibration_cli
+            return calibration_cli.run(args)
         if args.command == "guidance":
             return _guidance(args)
         if args.command == "workstreams":
@@ -2145,6 +3380,12 @@ def main(argv: list[str] | None = None) -> int:
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "gh":
             return _gh(args)
+        if args.command == "graph":
+            return _graph(args)
+        if args.command == "contract":
+            return _contract(args)
+        if args.command == "broker":
+            return _broker_command(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
@@ -2154,10 +3395,23 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "board":
             if args.board_command == "post":
                 return _board_post(args)
+            if args.board_command == "ensure":
+                return _board_ensure(args)
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
+            if args.board_command == "outstanding":
+                from .correspondence import run_outstanding_command
+                return run_outstanding_command(args)
             return _board_command(args)
+        if args.command == "comms":
+            return _comms_command(args)
+        if args.command == "launch":
+            return _launch_command(args)
+        if args.command == "claim":
+            return _claim_command(args)
+        if args.command == "routing":
+            return _routing_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
@@ -2168,8 +3422,23 @@ def main(argv: list[str] | None = None) -> int:
             if args.task_command == "ready" and args.free:
                 return _task_admission_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
+        if args.command == "wake-role":
+            from .wake import run_wake_command
+            return run_wake_command(args)
+        if args.command == "lanes":
+            from .lanes import run_lanes_command
+            return run_lanes_command(args)
+        if args.command == "schedules":
+            return _schedules_command(args)
+        if args.command == "adherence":
+            return _adherence_command(args)
+        if args.command == "host-profile":
+            from .host_profile import run_host_profile_command
+            return run_host_profile_command(args)
         if args.command == "host":
             return _host_command(args)
+        if args.command == "schedule":
+            return _schedule_command(args)
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)

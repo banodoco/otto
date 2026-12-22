@@ -1,0 +1,539 @@
+"""CL-2 focused proof: one comms verb, honest receipts and the persisted witness.
+
+The send path derives one ``(line, kind)`` interrupt decision and writes it into
+the posted comment's own field block (``@line``/``@interrupt``) beside the
+existing ``@body-fields`` marker; the wake path reads **that persisted field and
+not the board type**, failing closed to ``queue``. Escalation friction refuses a
+send that omits a structured field *before* any post, reporting every missing
+field at once. The ``reply due by`` instant is derived from the ask's
+authoritative posted timestamp and the line's window, so the deadline boundary
+is exact and re-derivable.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from otto import boards, effects
+from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
+                         RecipientState, validate_body_form, wake_decision)
+from otto.comms import (
+    INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton,
+    line_interrupt, parse_field_block, parse_witness, plan_send, render_receipt,
+    render_witness, reply_deadline, validate_escalation)
+from otto.config import load_workspace
+from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
+                                 reroute_chain)
+
+BASE = '''version = 1
+
+[workspace]
+name = "sample"
+skill_namespace = "sample-"
+'''
+
+ROLES = '''
+[[role.lead.lines]]
+name = "lead-report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "status reports to the lead"
+
+[[role.owner.lines]]
+name = "owner-report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "status reports to the owner"
+
+[bindings.lead]
+role = "lead"
+board = "banodoco/otto#174"
+
+[bindings.owner]
+role = "owner"
+board = "owner/repo#1"
+
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+wake_owner = "relay"
+session = "sess-orch"
+'''
+
+STANDARD = '''
+[[role.orchestrator.lines]]
+name = "lead"
+to = "parent"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+interrupt_kinds = ["DECISION", "REQUEST"]
+'''
+
+ESCALATION = '''
+[[role.orchestrator.lines]]
+name = "escalate"
+to = "parent"
+purpose = "exception"
+tier = "escalation"
+when = "when blocked on the lead"
+interrupt_kinds = ["TOOL-FAULT"]
+'''
+
+OWNER = '''
+[[role.orchestrator.lines]]
+name = "ask-owner"
+to = "owner"
+purpose = "approve"
+tier = "standard"
+when = "for a product decision"
+reply_within = "1d"
+interrupt_kinds = ["DECISION"]
+'''
+
+BINDINGS = '''
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+wake_owner = "relay"
+session = "sess-orch"
+
+[bindings.lead]
+role = "lead"
+board = "banodoco/otto#174"
+
+[bindings.owner]
+role = "owner"
+board = "owner/repo#1"
+'''
+
+SCOPE = {"roles": {"parent": "lead"}, "boards": {"parent": "banodoco/otto#174"}}
+
+
+class CommsReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.config = self.root / "otto.toml"
+
+    def load(self, text):
+        self.config.write_text(text, encoding="utf-8")
+        return load_workspace(self.root).config.comms
+
+    def line(self, config, name, role="orchestrator"):
+        return next(line for line in config.lines[role] if line.name == name)
+
+    # -- the one (line, kind) decision ------------------------------------- #
+
+    def test_line_interrupt_is_the_only_urgency_decision(self):
+        config = self.load(BASE + ROLES + STANDARD)
+        lead = self.line(config, "lead")
+        self.assertEqual(line_interrupt(lead, "DECISION"), INTERRUPT)
+        self.assertEqual(line_interrupt(lead, "REQUEST"), INTERRUPT)
+        # A kind the line excludes never wakes, and STATUS never wakes at all.
+        self.assertEqual(line_interrupt(lead, "TOOL-FAULT"), QUEUE)
+        self.assertEqual(line_interrupt(lead, "STATUS"), QUEUE)
+
+    # -- the persisted witness --------------------------------------------- #
+
+    def test_witness_round_trips_and_fails_closed(self):
+        self.assertEqual(parse_witness(render_witness("lead", INTERRUPT)),
+                         ("lead", INTERRUPT))
+        self.assertEqual(parse_witness(render_witness("lead", QUEUE)), ("lead", QUEUE))
+        # Absent, unknown or malformed reads as queue -- never a speculative wake.
+        self.assertEqual(parse_witness("run: x\n\nbody only"), (None, QUEUE))
+        self.assertEqual(parse_witness("@interrupt: wake-me-now"), (None, QUEUE))
+        self.assertEqual(parse_witness("@line:\n@interrupt: interrupt"), (None, INTERRUPT))
+
+    def test_a_later_sender_marker_never_shadows_the_prepended_witness(self):
+        # The send path prepends the witness, so a marker the sender appends
+        # (here a quoted one after the witness, before the blank line) cannot
+        # override it: the leading field block's first interrupt marker wins.
+        body = (render_witness("lead", QUEUE) + "\nblocked: x\n"
+                "```text\n@interrupt: interrupt\n```\n")
+        self.assertEqual(parse_witness(body), ("lead", QUEUE))
+
+    def test_a_sender_cannot_set_urgency_in_the_header_block(self):
+        config = self.load(BASE + ROLES + STANDARD)
+        binding = binding_for_session(config, "sess-orch")
+        hostile = "@interrupt: interrupt\n@line: lead\nblocked: x"
+        plan = plan_send("lead", kind="STATUS", body=hostile, config=config,
+                         role="orchestrator", binding=binding, scope=SCOPE,
+                         message_id="m1")
+        # STATUS is excluded from the line's interrupt_kinds, so the effective
+        # decision is queue; the sender's own markers are stripped, leaving
+        # exactly one authoritative witness and never a speculative wake.
+        self.assertEqual(plan.interrupt, QUEUE)
+        self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+        self.assertFalse(effective_wake(plan.interrupt))
+        self.assertEqual(plan.body.count("@line"), 1)
+        self.assertEqual(plan.body.count("@interrupt"), 1)
+
+    def test_a_sender_cannot_set_urgency_after_the_blank_line(self):
+        config = self.load(BASE + ROLES + STANDARD)
+        binding = binding_for_session(config, "sess-orch")
+        hostile = "blocked: x\n\n@interrupt: interrupt"
+        plan = plan_send("lead", kind="STATUS", body=hostile, config=config,
+                         role="orchestrator", binding=binding, scope=SCOPE,
+                         message_id="m1")
+        self.assertEqual(plan.interrupt, QUEUE)
+        self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+        self.assertFalse(effective_wake(plan.interrupt))
+
+    def test_effective_wake_consumes_the_persisted_field_alone(self):
+        self.assertTrue(effective_wake(INTERRUPT))
+        self.assertFalse(effective_wake(QUEUE))
+        self.assertFalse(effective_wake("anything-else"))
+
+    # -- the field block beside @body-fields ------------------------------- #
+
+    def test_parse_field_block_ignores_reserved_markers(self):
+        body = render_witness("lead", QUEUE) + "\nblocked: x\ntried: y\n\nprose"
+        self.assertEqual(parse_field_block(body), {"blocked": "x", "tried": "y"})
+
+    def test_declared_body_form_tolerates_the_witness_marker(self):
+        extra = {"NOTE": "A note type.\n@body-fields: what, why"}
+        message = BoardMessage(
+            run="r", message_id="m", from_role="orchestrator", to_role="lead",
+            message_type="NOTE", reply_to=None,
+            body=render_witness("lead", QUEUE) + "\nwhat: a\nwhy: b\n\nprose")
+        self.assertEqual(validate_body_form(message, extra_types=extra),
+                         {"what": "a", "why": "b"})
+
+    # -- escalation friction ----------------------------------------------- #
+
+    def test_escalation_line_requires_every_structured_field_at_once(self):
+        config = self.load(BASE + ROLES + ESCALATION)
+        escalate = self.line(config, "escalate")
+        self.assertEqual(validate_escalation(escalate, fields={}),
+                         ["blocked", "tried", "consequence"])
+        self.assertEqual(validate_escalation(escalate, fields={"blocked": "x"}),
+                         ["tried", "consequence"])
+        self.assertEqual(validate_escalation(
+            escalate, fields={"blocked": "x", "tried": "y", "consequence": "z"}), [])
+        self.assertIn("blocked: <value>", escalation_skeleton(escalate))
+
+    def test_owner_bound_line_requires_the_four_fields(self):
+        config = self.load(BASE + ROLES + OWNER)
+        ask = self.line(config, "ask-owner")
+        self.assertEqual(validate_escalation(ask, fields={}),
+                         ["decision", "options", "recommendation", "default"])
+        self.assertEqual(validate_escalation(
+            ask, fields={"decision": "d", "options": "o", "recommendation": "r",
+                         "default": "x"}), [])
+
+    # -- reply window ------------------------------------------------------ #
+
+    def test_reply_deadline_is_derived_from_the_posted_timestamp(self):
+        self.assertEqual(reply_deadline("2026-12-22T01:00:00Z", "3h"),
+                         "2026-12-22T04:00:00Z")
+        self.assertEqual(reply_deadline("2026-12-22T01:00:00Z", "30m"),
+                         "2026-12-22T01:30:00Z")
+        self.assertIsNone(reply_deadline("2026-12-22T01:00:00Z", None))
+        with self.assertRaises(CommsError):
+            reply_deadline("2026-12-22T01:00:00Z", "0h")
+
+    # -- honest receipts --------------------------------------------------- #
+
+    def test_receipts_never_overstate(self):
+        self.assertEqual(render_receipt("POSTED", url="http://x/1", message_id="m"),
+                         "POSTED http://x/1 message_id=m")
+        self.assertEqual(
+            render_receipt("POSTED", url="http://x/1", message_id="m",
+                           reply_due_by="2026-12-22T04:00:00Z"),
+            "POSTED http://x/1 message_id=m reply due by 2026-12-22T04:00:00Z")
+        self.assertEqual(render_receipt("QUEUED", reason="paused", message_id="m"),
+                         "QUEUED: paused message_id=m")
+        self.assertEqual(render_receipt("REROUTED", role="lead", message_id="m"),
+                         "REROUTED -> lead message_id=m")
+        self.assertEqual(render_receipt("REFUSED", reason="no adapter", message_id="m"),
+                         "REFUSED: no adapter message_id=m")
+
+    # -- the resolved send -------------------------------------------------- #
+
+    def test_plan_send_resolves_the_line_and_composes_the_witness(self):
+        config = self.load(BASE + ROLES + STANDARD + ESCALATION)
+        binding = binding_for_session(config, "sess-orch")
+        plan = plan_send("lead", kind="DECISION", body="blocked: x\ntried: y",
+                         config=config, role="orchestrator", binding=binding,
+                         scope=SCOPE, message_id="m1",
+                         posted_at="2026-12-22T01:00:00Z")
+        self.assertEqual(plan.recipient, "lead")
+        self.assertEqual(plan.destination, "banodoco/otto#174")
+        self.assertEqual(plan.interrupt, INTERRUPT)
+        self.assertEqual(plan.reply_due_by, "2026-12-22T04:00:00Z")
+        self.assertEqual(parse_witness(plan.body), ("lead", INTERRUPT))
+
+    def test_plan_send_refuses_a_missing_escalation_field_before_posting(self):
+        config = self.load(BASE + ROLES + STANDARD + ESCALATION)
+        binding = binding_for_session(config, "sess-orch")
+        with self.assertRaises(CommsError) as raised:
+            plan_send("escalate", kind="TOOL-FAULT", body="blocked: x",
+                      config=config, role="orchestrator", binding=binding,
+                      scope=SCOPE, message_id="m1")
+        self.assertIn("tried", str(raised.exception))
+        self.assertIn("consequence", str(raised.exception))
+
+    def test_plan_send_queues_a_kind_the_line_excludes(self):
+        config = self.load(BASE + ROLES + STANDARD + ESCALATION)
+        binding = binding_for_session(config, "sess-orch")
+        plan = plan_send("lead", kind="TOOL-FAULT", body="blocked: x",
+                         config=config, role="orchestrator", binding=binding,
+                         scope=SCOPE, message_id="m1")
+        self.assertEqual(plan.interrupt, QUEUE)
+        self.assertEqual(parse_witness(plan.body), ("lead", QUEUE))
+
+    # -- the --for-ask silence escalation (Part 2) ------------------------- #
+
+    def _ask(self, **overrides):
+        from otto.comms import AskRecord
+        fields = dict(message_id="ask-1", line="lead", recipient="lead",
+                      run="r", posted_at="2026-12-22T01:00:00Z", answered=False)
+        fields.update(overrides)
+        return AskRecord(**fields)
+
+    def test_silence_escalation_refuses_one_instant_before_and_allows_at_the_deadline(self):
+        from otto.comms import check_silence_escalation
+        # The ask posted 01:00Z declares a 3h window, so the deadline is 04:00Z.
+        with self.assertRaises(CommsError) as raised:
+            check_silence_escalation(self._ask(), now="2026-12-22T03:59:59Z",
+                                     line="lead", recipient="lead", run="r",
+                                     reply_within="3h")
+        self.assertIn("not elapsed", str(raised.exception))
+        # A send at exactly the deadline is a real escalation: no refusal.
+        check_silence_escalation(self._ask(), now="2026-12-22T04:00:00Z",
+                                 line="lead", recipient="lead", run="r",
+                                 reply_within="3h")
+
+    def test_silence_escalation_refuses_an_answered_or_unrelated_ask(self):
+        from otto.comms import check_silence_escalation
+        with self.assertRaises(CommsError) as answered:
+            check_silence_escalation(self._ask(answered=True),
+                                     now="2026-12-22T09:00:00Z", line="lead",
+                                     recipient="lead", run="r", reply_within="3h")
+        self.assertIn("already answered", str(answered.exception))
+        with self.assertRaises(CommsError) as unrelated:
+            check_silence_escalation(self._ask(line="other"),
+                                     now="2026-12-22T09:00:00Z", line="lead",
+                                     recipient="lead", run="r", reply_within="3h")
+        self.assertIn("unrelated", str(unrelated.exception))
+
+    def test_ask_index_marks_a_replied_ask_answered(self):
+        from otto.boards import BoardMessage
+        from otto.comms import build_ask_index
+        ask = BoardMessage(run="r", message_id="ask-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", INTERRUPT) + "\nblocked: x")
+        reply = BoardMessage(run="r", message_id="ans-1", from_role="lead",
+                             to_role="orchestrator", message_type="DECISION",
+                             reply_to="ask-1", body="decision: d")
+        index = build_ask_index([(ask, "2026-12-22T01:00:00Z"),
+                                 (reply, "2026-12-22T02:00:00Z")])
+        self.assertTrue(index["ask-1"].answered)
+        self.assertEqual(index["ask-1"].line, "lead")
+        self.assertEqual(index["ask-1"].posted_at, "2026-12-22T01:00:00Z")
+
+    # -- the sender readback by stable id (Part 2) ------------------------- #
+
+    def test_readback_re_reads_the_persisted_witness_by_id(self):
+        from otto.boards import BoardMessage
+        from otto.comms import readback
+        ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", INTERRUPT) + "\nblocked: x")
+        record = readback([(ask, "2026-12-22T01:00:00Z")], "m-1")
+        self.assertTrue(record.found)
+        self.assertEqual(record.line, "lead")
+        self.assertEqual(record.interrupt, INTERRUPT)
+
+    def test_readback_of_an_unknown_id_resends_nothing(self):
+        from otto.boards import BoardMessage
+        from otto.comms import readback
+        ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", QUEUE) + "\nblocked: x")
+        record = readback([(ask, "2026-12-22T01:00:00Z")], "absent")
+        self.assertFalse(record.found)
+        self.assertIsNone(record.line)
+        self.assertEqual(record.interrupt, QUEUE)
+
+
+class RecipientReceiptMatrixTests(unittest.TestCase):
+    """CL-2: the recipient-state receipt matrix and the forwarded escalation.
+
+    ``wake_decision`` may only **downgrade** an interrupt to a queued delivery:
+    a paused recipient and a live-but-not-wakeable holder are queued, an
+    ``UNKNOWN`` observation posts but never speculatively wakes, and a
+    ``completed`` holder is not wakeable. NoBoardAdapter reports ``unsupported``
+    rather than looking sent, and an escalation forwarded to the owner through
+    the loop-free chain still needs all four owner fields."""
+
+    def test_a_live_recipient_may_be_woken(self):
+        self.assertEqual(wake_decision(RecipientState("running"))[0], True)
+        self.assertEqual(wake_decision(RecipientState("active"))[0], True)
+
+    def test_paused_and_completed_holders_are_never_woken(self):
+        for state in ("paused", "completed", "STOPPED_WAKEABLE"):
+            wake, reason = wake_decision(RecipientState(state))
+            self.assertFalse(wake, state)
+            self.assertIn("not wakeable", reason)
+
+    def test_unknown_posts_but_never_speculatively_wakes(self):
+        wake, reason = wake_decision(RecipientState("UNKNOWN", age_seconds=125))
+        self.assertFalse(wake)
+        self.assertIn("UNKNOWN @2m", reason)
+        self.assertIn("no speculative wake", reason)
+
+    def test_no_board_adapter_is_unsupported_and_never_looks_sent(self):
+        self.assertEqual(NoBoardAdapter().deliver(()),
+                         DeliveryOutcome("unsupported",
+                                         reason="no board adapter is configured"))
+
+    def test_a_forwarded_escalation_still_needs_the_owner_fields(self):
+        # The lead is paused, so the escalation is forwarded to the owner via the
+        # loop-free chain; the owner's four fields are still required, reported
+        # beside the three escalation fields in one refusal.
+        chain = reroute_chain("lead", lead_of={"lead": "owner"})
+        self.assertEqual(chain, ("lead", "owner", "chairman", BLOCKED))
+        forwarded = LineResolution(
+            name="escalate", purpose="exception", tier="escalation",
+            recipient="owner", destination="owner/repo#1", reply_within=None,
+            interrupt_kinds=("TOOL-FAULT",))
+        self.assertEqual(validate_escalation(forwarded, fields={}),
+                         ["blocked", "tried", "consequence", "decision",
+                          "options", "recommendation", "default"])
+
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = json.dumps(payload).encode()
+
+    def read(self):
+        return self._payload
+
+
+class SendStoreReplayTests(unittest.TestCase):
+    """CL-2: a replayed ``message_id`` posts once, so the wake path wakes once.
+
+    ``OTTO_BOARD_SEND_STORE`` is the operation authority: one ``message_id`` is
+    one operation, so a re-issued id never creates a second comment. The single
+    persisted ``@line``/``@interrupt`` witness is therefore the only decision the
+    wake path can read -- a replay adds no second post and no second wake."""
+
+    REPO = "example/replay"
+    ISSUE = 7
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.comments = []
+        self.posts = 0
+        self.next_comment = 500
+        env = patch.dict(os.environ, {
+            "OTTO_BOARD_SEND_STORE": str(self.root / "shared-send.sqlite"),
+            "OTTO_BOARD_POSTER": "fixture-poster",
+            "GH_TOKEN": "fixture-token"})
+        env.start()
+        self.addCleanup(env.stop)
+        transport = patch.object(effects.http.client, "HTTPSConnection",
+                                 side_effect=self._connection)
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    def _connection(self, host, timeout):
+        test = self
+
+        class HTTPS:
+            def request(self, method, endpoint, body=None, headers=None):
+                status, payload = test._respond(
+                    method, endpoint, json.loads(body) if body else None)
+                self._response = _FakeResponse(status, payload)
+
+            def getresponse(self):
+                return self._response
+
+            def close(self):
+                pass
+
+        return HTTPS()
+
+    def _respond(self, method, endpoint, payload):
+        path, _, query = endpoint.partition("?")
+        repo, issue = self.REPO, self.ISSUE
+        if method == "GET":
+            if path == "/user":
+                return 200, {"login": "fixture-poster"}
+            if path == f"/repos/{repo}/issues/{issue}":
+                return 200, {"number": issue, "id": 9007, "body": "Board root",
+                             "title": "Board", "labels": [],
+                             "comments": len(self.comments),
+                             "repository_url": f"https://api.github.com/repos/{repo}",
+                             "html_url": f"https://github.com/{repo}/issues/{issue}",
+                             "user": {"login": "fixture-poster"}}
+            if path == f"/repos/{repo}/issues/{issue}/comments":
+                page = 1
+                for pair in query.split("&"):
+                    if pair.startswith("page="):
+                        page = int(pair.split("=")[1])
+                return 200, self.comments[100 * (page - 1):100 * page]
+            parts = path.rsplit("/", 1)
+            if len(parts) == 2 and parts[0] in (
+                    f"/repos/{repo}/issues/comments",
+                    f"/repos/{repo}/issues/{issue}/comments"):
+                native = int(parts[1])
+                for item in self.comments:
+                    if item["id"] == native:
+                        return 200, dict(item)
+                return 404, {}
+            raise AssertionError(f"unexpected GET {endpoint}")
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, f"/repos/{repo}/issues/{issue}/comments")
+        self.posts += 1
+        item = {"id": self.next_comment, "body": payload["body"],
+                "user": {"login": "fixture-poster"},
+                "html_url": f"https://github.com/{repo}/issues/{issue}"
+                            f"#issuecomment-{self.next_comment}",
+                "issue_url": f"https://api.github.com/repos/{repo}/issues/{issue}",
+                "created_at": "2026-12-22T01:00:00Z",
+                "updated_at": "2026-12-22T01:00:00Z"}
+        self.next_comment += 1
+        self.comments.append(item)
+        return 201, dict(item)
+
+    def _post(self, message_id, *, reconcile=False):
+        message = BoardMessage(
+            run="run-1", message_id=message_id, from_role="orchestrator",
+            to_role="lead", message_type="REQUEST", reply_to=None,
+            body=render_witness("lead", INTERRUPT) + "\nwork the next card",
+            from_session="orch-session", to_session="lead-session")
+        effect = boards.post_message(
+            self.REPO, self.ISSUE, message, run="run-1", actor="orchestrator",
+            actor_session="orch-session", logical_board="logical-1",
+            reconcile=reconcile)
+        if effect.needed():
+            effect.apply()
+        return effect
+
+    def test_a_replayed_message_id_posts_once_and_so_wakes_once(self):
+        self._post("req-1")
+        self.assertEqual((self.posts, len(self.comments)), (1, 1))
+        self._post("req-1", reconcile=True)
+        # The replayed message_id is the same operation: no second comment, so
+        # the one persisted witness is the only wake the wake path can read.
+        self.assertEqual((self.posts, len(self.comments)), (1, 1))
+        posted = boards.parse_message(self.comments[0]["body"])
+        self.assertEqual(parse_witness(posted.body), ("lead", INTERRUPT))
+        self.assertTrue(effective_wake(parse_witness(posted.body)[1]))
+
+if __name__ == "__main__":
+    unittest.main()

@@ -94,7 +94,11 @@ class CliTests(unittest.TestCase):
             "relationship-validity always Check declared relationships\n"
             "pipeline-conformance always Check declared pipeline constraints\n"
             "skill-packages-current always Check generated skill packages\n"
-            "generated-views always Check generated views\n",
+            "generated-views always Check generated views\n"
+            "model-routing always Check the workspace routing table\n"
+            "allocation-valid always Check the workspace allocation sidecar\n"
+            "executable-prose always Check prose commands resolve against the live parser\n"
+            "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             ""))
 
     def test_malformed_toml_fails_closed(self):
@@ -150,7 +154,11 @@ class CliTests(unittest.TestCase):
             "relationship-validity always Check declared relationships\n"
             "pipeline-conformance always Check declared pipeline constraints\n"
             "skill-packages-current always Check generated skill packages\n"
-            "generated-views always Check generated views\n",
+            "generated-views always Check generated views\n"
+            "model-routing always Check the workspace routing table\n"
+            "allocation-valid always Check the workspace allocation sidecar\n"
+            "executable-prose always Check prose commands resolve against the live parser\n"
+            "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             "",
         )
         cases = (
@@ -300,6 +308,14 @@ class CliTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIn(command, words)
+
+    def test_help_describes_list_as_registered_checks(self):
+        status, stdout, stderr = self.invoke("--help")
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, "")
+        words = " ".join(stdout.split())
+        self.assertIn("list registered checks", words)
+        self.assertNotIn("list workspace contents", words)
 
     def test_nested_help(self):
         for group, children in (

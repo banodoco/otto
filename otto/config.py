@@ -24,7 +24,7 @@ import sys
 import tomllib
 from uuid import uuid4
 from types import MappingProxyType, ModuleType
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
@@ -34,6 +34,7 @@ from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
     _validate_generated_header,
 )
+from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -46,6 +47,30 @@ _DEFAULT_PATHS = {
     "templates": "templates",
 }
 _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
+
+# Runtime declaration (C8). A workspace declares *what* runtime it needs and an
+# operator declares *where* work runs; nothing here names a cloud account, ARN,
+# endpoint or host, so a checkout stays publishable. The capability vocabulary
+# is the one schema an image layer is validated against
+# (`deploy/aws/image/image.py`), never a second list.
+DEFAULT_ISOLATION = "dedicated"
+RUNTIME_ISOLATIONS = ("dedicated", "shared")
+DEFAULT_CHECK_IN = "3h"
+RUNTIME_CAPABILITIES = (
+    "browser",
+    "docker",
+    "gpu",
+    "network",
+    "ssm-agent",
+)
+_DURATION = re.compile(r"^[1-9]\d*[smhd]$")
+_PRIVILEGE = ("sudo", "doas", "su", "pkexec")
+
+
+def runtime_capability_schema() -> frozenset[str]:
+    """The capability vocabulary every runtime or image layer is checked against."""
+
+    return frozenset(RUNTIME_CAPABILITIES)
 
 
 @dataclass(frozen=True)
@@ -364,11 +389,202 @@ class TransitionRegistration:
     register: str | None = None
     directory: str | None = None
     rules: str | None = None
+    packaged: str | None = None
 
 
 @dataclass(frozen=True)
 class DispatchRegistration:
     manifest: str
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    """What runtime a workspace needs, with no cloud identifier in it.
+
+    A workspace that declares no ``[runtime]`` block resolves these defaults
+    locally; only an operator profile can move the work elsewhere.
+    """
+
+    isolation: str = DEFAULT_ISOLATION
+    capabilities: tuple[str, ...] = ()
+    git_lfs: bool = False
+    setup_cmd: str | None = None
+
+
+class UnverifiedRuntime(ValueError):
+    """A workspace declared repositories but no runtime to prepare them."""
+
+
+def _setup_command_reason(command: str) -> str | None:
+    """Why ``command`` cannot run as one unprivileged setup command, else ``None``.
+
+    The one validator the declaration loader and the preflight boundary share, so
+    a workspace cannot declare a command a controller cannot pass to a process: a
+    blank command, a multi-line command, a command carrying control characters
+    (an escaped NUL from a TOML basic string included) and a privileged first
+    token are each refused. Fail-closed — an unusable command never verifies.
+    """
+
+    if not command.strip():
+        return "must be a nonempty string"
+    if "\n" in command or "\r" in command:
+        return "must be one line"
+    if _CONTROL.search(command):
+        return "must not contain control characters"
+    if command.split()[0] in _PRIVILEGE:
+        return "must run unprivileged"
+    return None
+
+
+def _undeclared_repository(ref: object) -> UnlistedRepository:
+    """The WR-1 preflight refusal, naming the actionable ``repos`` field."""
+
+    return UnlistedRepository(
+        f"repository {ref!r} is not declared under 'repos' in otto.toml; "
+        "a controller cannot start from an undeclared repository")
+
+@dataclass(frozen=True)
+class RuntimePreflight:
+    """The facts a controller starts from: the declared repositories and runtime.
+
+    ``repositories`` is the one :class:`~otto.repos.RepositoryRegistry` the
+    workspace declared, so a controller keeps no ``PR_REPOS`` or
+    ``REPOSITORIES`` list of its own; ``require`` refuses an undeclared
+    repository before the controller writes.
+    """
+
+    repositories: RepositoryRegistry
+    runtime: RuntimeConfig
+
+    def require(self, repository: str) -> str:
+        """The exact declared repository, or a refusal — never a guess."""
+
+        try:
+            return self.repositories.require(repository)
+        except UnlistedRepository:
+            raise _undeclared_repository(repository) from None
+
+
+def preflight_runtime(workspace: "Workspace",
+                      repositories: Iterable[str] = ()) -> RuntimePreflight:
+    """Verify the declared repositories and runtime before a controller writes.
+
+    Refuses a repository the declaration does not name
+    (:class:`~otto.repos.UnlistedRepository`) and a declared repository set
+    whose ``[runtime].setup_cmd`` is absent, blank or unusable
+    (:class:`UnverifiedRuntime`) — the
+    bare-``python3`` fallback this declaration removes. Reads only the
+    workspace's own declaration: no network, no cloud call, no write.
+    """
+
+    if isinstance(repositories, (str, bytes)):
+        raise TypeError(
+            "repositories must be an iterable of repository refs, not a bare "
+            f"{type(repositories).__name__}")
+    registry = workspace.repositories
+    for ref in repositories:
+        try:
+            registry.require(ref)
+        except UnlistedRepository:
+            raise _undeclared_repository(ref) from None
+    runtime = workspace.runtime
+    if runtime.setup_cmd is not None:
+        reason = _setup_command_reason(runtime.setup_cmd)
+        if reason:
+            raise UnverifiedRuntime(
+                f"workspace declares an unusable runtime.setup_cmd ({reason}); "
+                "a controller cannot start from an undeclared runtime")
+    if registry.refs and runtime.setup_cmd is None:
+        raise UnverifiedRuntime(
+            "workspace declares repositories but no usable runtime.setup_cmd; "
+            "a controller cannot start from an undeclared runtime")
+    return RuntimePreflight(registry, runtime)
+
+
+@dataclass(frozen=True)
+class OrchestrationConfig:
+    """How often a lane is expected to check in."""
+
+    check_in: str = DEFAULT_CHECK_IN
+
+
+@dataclass(frozen=True)
+class ContributionConfig:
+    """Whether this workspace activates the SW-6 planning auto-merge effect.
+
+    Default off: a workspace opts in with an explicit ``[contribution]
+    auto_merge = true`` table and the scoped caller reads the resolved value
+    rather than hardcoding activation. Absence keeps today's refusal (RS1-F1).
+    """
+
+    auto_merge: bool = False
+
+
+#: CL-1: the three communication-line tiers. Machinery and tool faults are a
+#: message *kind*, never a tier, so this vocabulary stays exactly three wide.
+COMMS_TIERS = ("standard", "peer", "escalation")
+#: The purposes on a ``standard`` line whose sender expects an answer, so the
+#: line must carry a machine-readable ``reply_within`` window.
+_ANSWER_PURPOSES = frozenset({"ask", "coordinate", "approve"})
+#: The keys one declared line may carry. ``wake_owner`` is deliberately absent:
+#: it is a concrete instance fact, declared on the assignment binding, never on
+#: an abstract line.
+COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
+                             "reply_within", "interrupt_kinds"})
+#: The complete field set one assignment binding may carry — exactly what the
+#: generated relay/wake projection reads.
+COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
+                                "generation", "session", "timezone", "due_minutes",
+                                "trusted", "wake", "governs"})
+#: The relative recipient terms a declared ``to`` may name beside a bound role.
+COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
+
+
+@dataclass(frozen=True)
+class CommsLine:
+    """One declared abstract line: who a role may message, and how hard."""
+
+    name: str
+    to: str
+    purpose: str
+    tier: str
+    when: str
+    reply_within: str | None = None
+    interrupt_kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommsBinding:
+    """One concrete assignment: its abstract role and the projection's facts."""
+
+    assignment: str
+    role: str
+    board: str | None = None
+    wake_owner: str | None = None
+    run: str | None = None
+    binding_id: str | None = None
+    generation: int | None = None
+    session: str | None = None
+    timezone: str | None = None
+    due_minutes: tuple[int, ...] = ()
+    trusted: tuple[str, ...] = ()
+    wake: bool | None = None
+    governs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommsConfig:
+    """The workspace's declared line policy and assignment bindings (CL-1).
+
+    ``lines`` maps an abstract role to its declared lines; ``bindings`` maps an
+    assignment to its concrete facts. Both are empty for a workspace that
+    declares neither, so such a workspace resolves exactly as it does today.
+    """
+
+    lines: Mapping[str, tuple[CommsLine, ...]] = field(
+        default_factory=lambda: MappingProxyType({}))
+    bindings: Mapping[str, CommsBinding] = field(
+        default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True)
@@ -397,6 +613,20 @@ class WorkspaceConfig:
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
+    # The workspace's runtime need and its expected cadence (C8). Both are
+    # declarative and cloud-free; the operator's host profile selects where
+    # the work actually runs.
+    runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The workspace-configured activation of the SW-6 planning auto-merge
+    # effect (SW R1.6); default off, so absence preserves today's refusal.
+    contribution: ContributionConfig = field(default_factory=ContributionConfig)
+    # The declared comms lines and their assignment bindings (CL-1); empty for
+    # a workspace that declares neither, which keeps today's behaviour.
+    comms: CommsConfig = field(default_factory=CommsConfig)
+    # The repositories this workspace's fleet spans (WR-1), resolved into the
+    # one registry in ``otto.repos``; empty when the workspace declares none.
+    repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -486,6 +716,22 @@ class Workspace:
     @property
     def relation_kinds(self) -> tuple[Mapping, ...]:
         return self.config.relation_kinds
+
+    @property
+    def runtime(self) -> RuntimeConfig:
+        return self.config.runtime
+
+    @property
+    def repositories(self) -> RepositoryRegistry:
+        return self.config.repositories
+
+    @property
+    def orchestration(self) -> OrchestrationConfig:
+        return self.config.orchestration
+
+    @property
+    def contribution(self) -> ContributionConfig:
+        return self.config.contribution
 
     @property
     def issue_repository(self) -> str | None:
@@ -624,11 +870,129 @@ def _directory(root: Path, path: Path, *, required: bool,
         raise _read_error(source, key, path.relative_to(root).as_posix(), exc) from exc
 
 
+def organisation_declarations(bundle) -> dict:
+    """The declarations a selected organisation contributes as defaults.
+
+    Every declaration fragment the organisation ships is collected here — the
+    same bytes a fresh creation writes into ``otto.toml`` — and the base record
+    kinds those fragments depend on are resolved from the organisation's
+    starter declaration, so a later selection composes the same operating model
+    fresh creation writes instead of an empty skeleton. Compact kinds merge by
+    name (an entry the workspace authors wins); relation kinds merge by name
+    (authored entries first); every other section is a default the workspace may
+    override.
+    """
+    merged: dict = {}
+    for fragment in bundle.entry.declarations:
+        text = bundle.contents.get(fragment)
+        if text is None:
+            continue
+        for section, value in tomllib.loads(text).items():
+            if section == "kinds":
+                bucket = merged.setdefault("kinds", {})
+                for name, declaration in value.items():
+                    bucket.setdefault(name, declaration)
+            elif section == "relation_kinds":
+                bucket = merged.setdefault("relation_kinds", [])
+                known = {entry.get("name") for entry in bucket}
+                for declaration in value:
+                    if declaration.get("name") not in known:
+                        bucket.append(declaration)
+                        known.add(declaration.get("name"))
+            else:
+                merged.setdefault(section, value)
+    _resolve_dependent_base_kinds(merged, bundle)
+    return merged
+
+
+def _resolve_dependent_base_kinds(declarations: dict, bundle) -> None:
+    """Add the base record kinds a fragment's relations depend on.
+
+    A fragment (``templates/delivery/declarations.toml``) names base kinds such
+    as ``project`` in its relations without declaring them; the kind lives in
+    the organisation's starter declaration, which a fresh creation keeps. Adding
+    the referenced base kinds here keeps a later selection's inventory equal to a
+    fresh creation's instead of leaving a dangling relation.
+    """
+    relations = declarations.get("relation_kinds")
+    if not relations:
+        return
+    starter = bundle.contents.get("starter/otto.toml")
+    if starter is None:
+        return
+    base = tomllib.loads(starter).get("kinds")
+    if not isinstance(base, dict):
+        return
+    kinds = declarations.setdefault("kinds", {})
+    for relation in relations:
+        for referenced in (*relation.get("sources", []), *relation.get("targets", [])):
+            if referenced not in kinds and referenced in base:
+                kinds[referenced] = base[referenced]
+
+
+def organisation_default_kinds(bundle) -> frozenset[str]:
+    """Compact kinds an organisation declares as defaults.
+
+    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
+    schema in the workspace replaces them atomically.
+    """
+    return frozenset(organisation_declarations(bundle).get("kinds", {}))
+
+
+def organisation_default_relations(bundle) -> frozenset[str]:
+    """Relation kinds an organisation declares as defaults.
+
+    These are the same defaults as the compact kinds and go with them: an
+    explicit legacy schema that drops the kinds must drop the relations too, or
+    a composed relation names a kind the surviving schema does not declare.
+    """
+    declarations = organisation_declarations(bundle).get("relation_kinds", ())
+    return frozenset(entry.get("name") for entry in declarations
+                     if isinstance(entry, dict))
+
+
+def compose_organisation_declarations(data: dict, bundle) -> dict:
+    """Layer the selected organisation's declarations beneath the workspace's.
+
+    The result is the single effective model read by discovery, check runs and
+    upgrade, so a workspace that selects an organisation later resolves the
+    same record inventory a fresh creation wrote instead of an empty skeleton.
+    A malformed authored value is left untouched for the existing validators to
+    refuse at its own line.
+    """
+    declarations = organisation_declarations(bundle)
+    if not declarations:
+        return data
+    composed = dict(data)
+    fragment_kinds = declarations.get("kinds")
+    if fragment_kinds:
+        authored = composed.get("kinds")
+        if authored is None:
+            composed["kinds"] = dict(fragment_kinds)
+        elif isinstance(authored, dict):
+            composed["kinds"] = {**fragment_kinds, **authored}
+    fragment_relations = declarations.get("relation_kinds")
+    if fragment_relations:
+        authored = composed.get("relation_kinds")
+        if authored is None:
+            composed["relation_kinds"] = list(fragment_relations)
+        elif isinstance(authored, list):
+            named = {entry.get("name") for entry in authored if isinstance(entry, dict)}
+            composed["relation_kinds"] = [
+                *authored,
+                *(entry for entry in fragment_relations if entry.get("name") not in named)]
+    for section, value in declarations.items():
+        if section not in ("kinds", "relation_kinds"):
+            composed.setdefault(section, value)
+    return composed
+
+
 class _Validator:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
         self._origins: dict[KeyPath, KeyPath] = {}
         self._kind_labels: dict[str, str] = {}
+        self._inherited_kind_roots: frozenset[str] = frozenset()
 
     def fail(self, key: KeyPath, message: str):
         raise self.source.error(key, message)
@@ -692,15 +1056,52 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
-    def compact_kinds(self, data: dict) -> dict:
+    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset(),
+                      inherited_relations: frozenset[str] = frozenset(),
+                      authored_schema: bool = False,
+                      authored_relations: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
         nor downstream consumers need a second record or identity model.
+
+        ``inherited`` names the compact kinds an organisation's own declaration
+        fragments supply as defaults, and ``inherited_relations`` the relation
+        kinds supplied beside them. Adopting such an organisation while keeping
+        an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema replaces
+        those composed defaults as one unit — the compact kinds, the relations
+        that run between them, and the ids and paths derived from them — so the
+        explicit schema stands alone instead of failing as a mixed dialect or
+        leaving a relation that names a kind it does not declare.
+
+        The replacement is exactly for the composed defaults: a workspace that
+        authors a compact ``[kinds]`` of its own beside an explicit schema
+        (``authored_schema``) is still refused, and a relation it authors
+        itself survives even when its name collides with a default.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
+        explicit = "record_kinds" in data and "ids" in data
+        if explicit and set(raw) and not authored_schema:
+            # Every kind here is the organisation's own composed default, not
+            # the workspace's: drop them as one unit, and stop claiming their
+            # folders — a root the surviving schema names is the workspace's own
+            # and still owes its directory. A relation the workspace authored
+            # itself is kept even when its name collides with a default.
+            self._inherited_kind_roots = frozenset()
+            dropped = {key: value for key, value in data.items() if key != "kinds"}
+            relations = dropped.get("relation_kinds")
+            if isinstance(relations, list):
+                kept = [entry for entry in relations
+                        if not (isinstance(entry, dict)
+                                and entry.get("name") in inherited_relations
+                                and entry.get("name") not in authored_relations)]
+                if kept:
+                    dropped["relation_kinds"] = kept
+                else:
+                    dropped.pop("relation_kinds")
+            return dropped
         for legacy in ("record_kinds", "ids"):
             if legacy in data:
                 self.fail((legacy,), f"kinds cannot be combined with {legacy}")
@@ -1030,6 +1431,65 @@ class _Validator:
             self.fail(key + ("overrides",), str(exc))
         return bundle, settings
 
+    def overlay_bindings(self, raw, bundle, source_root: Path):
+        """Named additive overlays over known upstream guidance documents.
+
+        An overlay appends workspace guidance to one packaged document. It is
+        additive by construction, so it never consumes the narrow
+        ``replaceable`` whitelist, and its target must be a document the
+        installed catalogue actually ships: a target that disappeared with a
+        pin (an orphan) is refused instead of silently composing nothing.
+
+        ``source_root`` is the guidance tree: an overlay source is a fragment,
+        not a discovered document, so keeping it outside avoids a second
+        identity for the same bytes.
+        """
+        table = self.table(raw, ("guidance", "overlays"))
+        shipped = None
+        if bundle is not None:
+            shipped = {relative[len("guidance/"):-len(".md")] for relative in bundle.contents
+                       if relative.startswith("guidance/") and relative.endswith(".md")}
+        bindings = []
+        for name, value in table.items():
+            key = ("guidance", "overlays", name)
+            if not _NAME.fullmatch(name):
+                self.fail(key, f"invalid overlay name {name!r}; expected lowercase kebab-case")
+            entry = self.table(value, key, {"target", "source"}, ("target", "source"))
+            target = self.string(entry["target"], key + ("target",))
+            relative = target[len("otto:"):] if target.startswith("otto:") else ""
+            if relative.endswith(".md"):
+                relative = relative[:-len(".md")]
+            parts = Path(relative).parts
+            if not relative or not all(_NAME.fullmatch(part) for part in parts):
+                self.fail(key + ("target",),
+                          f"overlay {name!r} must target a packaged guidance document "
+                          "ID such as 'otto:workstreams/plan'")
+            if shipped is not None:
+                if relative not in shipped:
+                    self.fail(key + ("target",),
+                              f"overlay {name!r} is an orphan: {target!r} is not shipped by "
+                              f"organisation {bundle.selection.name!r}@{bundle.selection.version}")
+            else:
+                self.upstream_document(relative, key + ("target",), name)
+            source = self.path(entry["source"], key + ("source",), allow_dot=False)
+            if source.suffix != ".md" or source.is_symlink() or not source.is_file():
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must be an authored Markdown file")
+            if source.is_relative_to(source_root):
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must sit outside the guidance source root "
+                          f"{source_root.name!r}: it is a fragment, not a document")
+            bindings.append((name, target, Path(self.string(entry["source"], key + ("source",))).as_posix()))
+        return tuple(sorted(bindings))
+
+    def upstream_document(self, relative: str, key: KeyPath, name: str) -> None:
+        """Prove a packaged guidance document exists without a catalogue entry."""
+        from .templates import PACKAGE_ROOT
+
+        candidate = PACKAGE_ROOT / "guidance" / f"{relative}.md"
+        if candidate.is_symlink() or not candidate.is_file():
+            self.fail(key, f"overlay {name!r} is an orphan: 'otto:{relative}' is not shipped")
+
     def export_name(self, value, key: KeyPath) -> str:
         name = self.string(value, key, nonempty=False)
         if not name.isidentifier() or keyword.iskeyword(name):
@@ -1056,7 +1516,8 @@ class _Validator:
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
                 transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
                 needs_adapter = (isinstance(transition_raw, dict)
-                                 and any(name in transition_raw for name in ("register", "rules")))
+                                 and ("register" in transition_raw
+                                      or _adapter_rules_name(transition_raw) is not None))
                 if (any(name in raw for name in ("records", "tables", "grandfather"))
                         or "checks" in data or "views" in data or needs_adapter):
                     self.fail(key, "registrations require adapters.module")
@@ -1100,8 +1561,7 @@ class _Validator:
                         if "register" in raw else None)
             if register is not None and not adapters:
                 self.fail(key + ("register",), "registrations require adapters.module")
-            rules = (self.export_name(raw["rules"], key + ("rules",))
-                     if "rules" in raw else None)
+            rules, packaged = _rules_registration(self, raw, key)
             if rules is not None and not adapters:
                 self.fail(key + ("rules",), "registrations require adapters.module")
             directory = None
@@ -1110,7 +1570,7 @@ class _Validator:
                 self.path(authored, key + ("directory",), allow_dot=False)
                 parts = [part for part in authored.split("/") if part not in {"", "."}]
                 directory = "/".join(parts)
-            transitions = TransitionRegistration(register, directory, rules)
+            transitions = TransitionRegistration(register, directory, rules, packaged)
         return adapters, adapter_path, checks, views, transitions
 
     def paths(self, raw, kinds):
@@ -1132,7 +1592,9 @@ class _Validator:
             path = self.path(value, key, output=output, allow_dot=not output)
             resolved[name] = path
             authored[name] = self.root / value
-            _directory(self.root, path, required=name in used or name == "pack_templates",
+            _directory(self.root, path,
+                       required=(name in used and name not in self._inherited_kind_roots)
+                       or name == "pack_templates",
                        source=self.source, key=key, label=self.label(key))
         source, output = resolved["agent"], resolved["skills_output"]
         if source.is_relative_to(output) or output.is_relative_to(source):
@@ -1209,6 +1671,11 @@ class _Validator:
         for i, kind in enumerate(kinds):
             matches: set[str] = set()
             directory = authored[kind.root]
+            if kind.root in self._inherited_kind_roots and not directory.is_dir():
+                # An organisation-supplied folder the workspace has not created
+                # is an empty inventory, not a missing source to refuse.
+                sources[kind.name] = ()
+                continue
             # Recover the actual occurrence for a deduplicated pattern.
             raw_patterns = self.data["record_kinds"][i]["files"]
             for pattern in kind.files:
@@ -1323,7 +1790,8 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
+            "runtime", "orchestration", "repos", "role", "bindings", "contribution"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1342,28 +1810,79 @@ class _Validator:
                       "skill namespace must be lowercase kebab-case with a trailing hyphen")
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
+        inherited_kinds: frozenset[str] = frozenset()
+        inherited_relations: frozenset[str] = frozenset()
+        declared = data.get("kinds")
+        authored_kinds = frozenset(declared) if isinstance(declared, dict) else frozenset()
+        # Whether the workspace authored a compact ``[kinds]`` table at all: an
+        # explicit legacy schema replaces the organisation's *composed* defaults
+        # but still refuses a compact kind the workspace writes itself.
+        authored_schema = "kinds" in data
+        declared_relations = data.get("relation_kinds")
+        authored_relations = (
+            frozenset(entry["name"] for entry in declared_relations
+                      if isinstance(entry, dict) and isinstance(entry.get("name"), str))
+            if isinstance(declared_relations, list) else frozenset())
+        self._inherited_kind_roots = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
-        data = self.compact_kinds(data)
+            inherited_kinds = organisation_default_kinds(bundle)
+            inherited_relations = organisation_default_relations(bundle)
+            # A kind the organisation supplies and the workspace does not author
+            # is the organisation's model, not a directory the workspace
+            # promised: its folder may be filled later. A workspace that authors
+            # the same kind still owes its directory.
+            self._inherited_kind_roots = frozenset(
+                f"kinds.{name}" for name in inherited_kinds - authored_kinds)
+            # Compose the declared operating model before resolving kinds,
+            # relations and manifest dependencies, so a later selection yields
+            # the same effective model a fresh creation writes.
+            data = compose_organisation_declarations(data, bundle)
+            self.data = data
+        data = self.compact_kinds(data, inherited=inherited_kinds,
+                                  inherited_relations=inherited_relations,
+                                  authored_schema=authored_schema,
+                                  authored_relations=authored_relations)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
         relations = self.relations(data.get("relation_kinds", []))
         adapters, adapter_path, checks, views, transitions = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
-        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements"})
+        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements", "overlays"})
         replacements = self.table(guidance.get("replacements", {}), ("guidance", "replacements"))
         pairs = tuple((source, self.string(target, ("guidance", "replacements", source)))
                       for source, target in replacements.items())
+        overlays = self.overlay_bindings(guidance.get("overlays", {}),
+                                         bundle if organisation else None, paths["agent"])
         if organisation:
             for source, target in pairs:
-                if source not in bundle.entry.replaceable:
+                if not bundle.may_replace(source):
                     self.fail(("guidance", "replacements", source),
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
-        skills = replace(skills, workspace_name=name, replacements=pairs,
+        # The chosen operating model is the selected organisation's declared
+        # guidance. With no organisation selected, an established workspace that
+        # already declares guidance replacements or overlays keeps the legacy
+        # inheritance so unreplaced inherited guidance stays active until it
+        # adopts a template; a fresh empty base activates nothing, so its
+        # inherited roles and workstreams stay available for inspection but are
+        # not generated until a template is deliberately chosen (TM-1 §4.1).
+        if organisation:
+            activated = frozenset(
+                "otto:" + relative[len("guidance/"):-len(".md")]
+                for relative in bundle.resources
+                if relative.startswith("guidance/") and relative.endswith(".md")
+            )
+        elif pairs or overlays:
+            activated = None
+        else:
+            activated = frozenset()
+        skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
+                         replaceable=frozenset(bundle.entry.replaceable) if organisation else None,
+                         activation=activated,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)
@@ -1378,16 +1897,300 @@ class _Validator:
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
                                  issue_inventory=issue_inventory,
+                                 runtime=self.runtime_declaration(data.get("runtime", {})),
+                                 orchestration=self.orchestration_declaration(
+                                     data.get("orchestration", {})),
+                                 contribution=self.contribution_declaration(
+                                     data.get("contribution", {})),
+                                 repositories=self.repos_declaration(data.get("repos")),
+                                 comms=self.comms_declaration(data.get("role"),
+                                                              data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def repos_declaration(self, raw) -> RepositoryRegistry:
+        """Read the optional ``repos`` / ``[[repos]]`` declaration into one registry.
+
+        A workspace declares the repositories its fleet spans once — as bare
+        ``owner/name`` strings or as ``[[repos]]`` tables carrying ``ref`` — and
+        every controller, relay and driver reads that declaration instead of
+        hardcoding its own list. The grammar and the refusal are
+        :mod:`otto.repos`'s: the validated entries resolve into its one
+        ``RepositoryRegistry``, so there is no second list to drift, and an
+        undeclared repository is refused by ``RepositoryRegistry.require`` at
+        the point a controller acts, never guessed. A workspace that declares
+        nothing keeps today's behaviour.
+        """
+
+        key = ("repos",)
+        if raw is None:
+            return RepositoryRegistry()
+        if not isinstance(raw, list):
+            self.fail(key, "repos must be an array of repositories")
+        if not raw:
+            self.fail(key, "repos must name at least one repository")
+        refs: list[str] = []
+        for index, entry in enumerate(raw):
+            location = key + (index,)
+            if isinstance(entry, Mapping):
+                table = self.table(entry, location, {"ref"}, ("ref",))
+                value, location = table["ref"], location + ("ref",)
+            else:
+                value = entry
+            ref = self.string(value, location)
+            if not REF_PATTERN.fullmatch(ref):
+                self.fail(location,
+                          f"invalid repository ref {ref!r}; expected owner/name")
+            if ref in refs:
+                self.fail(location, f"duplicate repository {ref!r}")
+            refs.append(ref)
+        return RepositoryRegistry(tuple(refs))
+
+    def runtime_declaration(self, raw) -> RuntimeConfig:
+        """Read the optional declarative ``[runtime]`` block.
+
+        The block carries no cloud identifier: it names the isolation, the
+        capability layers the workspace needs, whether it clones large files and
+        one unprivileged setup command. A workspace without the block resolves
+        the documented defaults locally.
+        """
+
+        key = ("runtime",)
+        table = self.table(raw, key, {"isolation", "capabilities", "git_lfs", "setup_cmd"})
+        isolation = DEFAULT_ISOLATION
+        if "isolation" in table:
+            isolation = self.string(table["isolation"], key + ("isolation",))
+            if isolation not in RUNTIME_ISOLATIONS:
+                self.fail(key + ("isolation",),
+                          "isolation must be " + " or ".join(RUNTIME_ISOLATIONS))
+        capabilities: tuple[str, ...] = ()
+        if "capabilities" in table:
+            location = key + ("capabilities",)
+            capabilities = self.strings(table["capabilities"], location)
+            schema = runtime_capability_schema()
+            seen: set[str] = set()
+            for index, capability in enumerate(capabilities):
+                if capability not in schema:
+                    self.fail(location + (index,),
+                              f"unknown capability {capability!r}; expected one of "
+                              + ", ".join(sorted(schema)))
+                if capability in seen:
+                    self.fail(location + (index,), f"duplicate capability {capability!r}")
+                seen.add(capability)
+        git_lfs = False
+        if "git_lfs" in table:
+            git_lfs = self.boolean(table["git_lfs"], key + ("git_lfs",))
+        setup_cmd = None
+        if "setup_cmd" in table:
+            location = key + ("setup_cmd",)
+            setup_cmd = self.string(table["setup_cmd"], location)
+            reason = _setup_command_reason(setup_cmd)
+            if reason:
+                self.fail(location, f"runtime.setup_cmd {reason}")
+        return RuntimeConfig(isolation=isolation, capabilities=capabilities,
+                             git_lfs=git_lfs, setup_cmd=setup_cmd)
+
+    def orchestration_declaration(self, raw) -> OrchestrationConfig:
+        """Read the optional ``[orchestration]`` block; ``check_in`` is a duration."""
+
+        key = ("orchestration",)
+        table = self.table(raw, key, {"check_in"})
+        check_in = DEFAULT_CHECK_IN
+        if "check_in" in table:
+            location = key + ("check_in",)
+            check_in = self.string(table["check_in"], location)
+            if not _DURATION.fullmatch(check_in):
+                self.fail(location,
+                          "orchestration.check_in must be a duration such as '3h' or '30m'")
+        return OrchestrationConfig(check_in=check_in)
+
+    def contribution_declaration(self, raw) -> ContributionConfig:
+        """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.
+
+        Default off: only an explicit ``auto_merge = true`` activates the
+        scoped caller's effect, so absence and ``false`` are the same refusal
+        and an undeclared workspace keeps RS1-F1's read-only behaviour.
+        """
+
+        key = ("contribution",)
+        table = self.table(raw, key, {"auto_merge"})
+        auto_merge = False
+        if "auto_merge" in table:
+            auto_merge = self.boolean(table["auto_merge"], key + ("auto_merge",))
+        return ContributionConfig(auto_merge=auto_merge)
+
+    def comms_declaration(self, raw_role, raw_bindings) -> CommsConfig:
+        """Read the declared line policy and its assignment bindings (CL-1).
+
+        Two tables, one resolver, zero second truth: ``[[role.<abstract>.lines]]``
+        is the abstract policy (``name``, ``to``, ``purpose``, ``tier``, ``when``,
+        ``reply_within``, ``interrupt_kinds``) and ``[bindings.<assignment>]`` the
+        concrete instance facts, each naming its abstract role. Every refusal
+        here fires when the workspace is instantiated and on ``otto check``,
+        never at send time: an unbound role, an unknown ``to``, a fourth tier, a
+        missing or empty ``when``, a missing or zero ``reply_within`` on a
+        ``standard`` line that expects an answer, an unknown or empty
+        ``interrupt_kinds``, ``wake_owner`` on a line, a duplicate line name, and
+        an unknown or missing ``purpose``. A workspace that declares neither
+        table keeps today's behaviour exactly.
+        """
+
+        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .runtime.schedules import WAKE_OWNERS
+
+        role_key = ("role",)
+        role_table = self.table(raw_role if raw_role is not None else {}, role_key)
+        lines: dict[str, tuple[CommsLine, ...]] = {}
+        for abstract, entry in role_table.items():
+            location = role_key + (abstract,)
+            body = self.table(entry, location, {"lines"}, ("lines",))
+            declared = self.tables(body["lines"], location + ("lines",))
+            seen: set[str] = set()
+            parsed: list[CommsLine] = []
+            for index, item in enumerate(declared):
+                where = location + ("lines", index)
+                if "wake_owner" in item:
+                    self.fail(where + ("wake_owner",),
+                              "wake_owner is an instance fact: declare it on the "
+                              "assignment binding, never on a line")
+                line = self.table(item, where, COMMS_LINE_KEYS,
+                                  ("name", "to", "purpose", "tier", "when"))
+                name = self.string(line["name"], where + ("name",))
+                if name in seen:
+                    self.fail(where + ("name",),
+                              f"duplicate line name {name!r} for role {abstract!r}")
+                seen.add(name)
+                to = self.string(line["to"], where + ("to",))
+                if (to not in COMMS_RELATIVE_TERMS and not to.startswith("peer:")
+                        and to not in role_table):
+                    self.fail(where + ("to",),
+                              f"unknown recipient {to!r}; expected a declared role "
+                              "or a relative term (self, parent, peer:<name>)")
+                purpose = self.string(line["purpose"], where + ("purpose",))
+                if purpose not in LINE_PURPOSES:
+                    self.fail(where + ("purpose",),
+                              f"unknown purpose {purpose!r}; expected one of "
+                              + ", ".join(LINE_PURPOSES))
+                tier = self.string(line["tier"], where + ("tier",))
+                if tier not in COMMS_TIERS:
+                    self.fail(where + ("tier",),
+                              f"unknown tier {tier!r}; expected one of "
+                              + ", ".join(COMMS_TIERS))
+                when = self.string(line["when"], where + ("when",))
+                reply_within = None
+                if "reply_within" in line:
+                    reply_within = self.string(line["reply_within"],
+                                               where + ("reply_within",))
+                    if not _DURATION.fullmatch(reply_within):
+                        self.fail(where + ("reply_within",),
+                                  "reply_within must be a duration such as '3h' or '30m'")
+                elif tier == "standard" and purpose in _ANSWER_PURPOSES:
+                    self.fail(where + ("reply_within",),
+                              f"a standard {purpose!r} line expects an answer: "
+                              "declare a machine-readable reply_within")
+                interrupt_kinds: tuple[str, ...] = ()
+                if "interrupt_kinds" in line:
+                    kinds_key = where + ("interrupt_kinds",)
+                    interrupt_kinds = self.strings(line["interrupt_kinds"], kinds_key)
+                    if not interrupt_kinds:
+                        self.fail(kinds_key,
+                                  f"{self.label(kinds_key)} must name at least one kind")
+                    for position, kind in enumerate(interrupt_kinds):
+                        if kind not in INTERRUPT_TYPES:
+                            self.fail(kinds_key + (position,),
+                                      f"unknown interrupt kind {kind!r}; expected one of "
+                                      + ", ".join(INTERRUPT_TYPES))
+                parsed.append(CommsLine(name, to, purpose, tier, when,
+                                        reply_within, interrupt_kinds))
+            lines[abstract] = tuple(parsed)
+
+        binding_key = ("bindings",)
+        binding_table = self.table(raw_bindings if raw_bindings is not None else {},
+                                   binding_key)
+        bindings: dict[str, CommsBinding] = {}
+        for assignment, entry in binding_table.items():
+            location = binding_key + (assignment,)
+            body = self.table(entry, location, COMMS_BINDING_KEYS, ("role",))
+            raw_role_value = body["role"]
+            if not isinstance(raw_role_value, str):
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} binds exactly one abstract "
+                          "role, named as one string")
+            role = self.string(raw_role_value, location + ("role",))
+            if role not in lines:
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} names unknown role {role!r}; "
+                          "declare it as [role.<name>] or fix the name")
+            bindings[assignment] = CommsBinding(
+                assignment=assignment,
+                role=role,
+                board=self.string(body["board"], location + ("board",))
+                if "board" in body else None,
+                wake_owner=self._comms_wake_owner(
+                    body.get("wake_owner"), location + ("wake_owner",), WAKE_OWNERS),
+                run=self.string(body["run"], location + ("run",))
+                if "run" in body else None,
+                binding_id=self.string(body["binding_id"], location + ("binding_id",))
+                if "binding_id" in body else None,
+                generation=self._comms_generation(body.get("generation"),
+                                                  location + ("generation",)),
+                session=self.string(body["session"], location + ("session",))
+                if "session" in body else None,
+                timezone=self.string(body["timezone"], location + ("timezone",))
+                if "timezone" in body else None,
+                due_minutes=self._comms_due_minutes(body.get("due_minutes"),
+                                                    location + ("due_minutes",)),
+                trusted=self.strings(body["trusted"], location + ("trusted",))
+                if "trusted" in body else (),
+                wake=self.boolean(body["wake"], location + ("wake",))
+                if "wake" in body else None,
+                governs=self.strings(body["governs"], location + ("governs",))
+                if "governs" in body else ())
+        bound = {binding.role for binding in bindings.values()}
+        for abstract, declared in lines.items():
+            if declared and abstract not in bound:
+                self.fail(role_key + (abstract,),
+                          f"role {abstract!r} declares lines but no assignment binds it")
+        return CommsConfig(lines=MappingProxyType(lines),
+                           bindings=MappingProxyType(bindings))
+
+    def _comms_generation(self, raw, key):
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be an integer >= 1")
+        return raw
+
+    def _comms_wake_owner(self, raw, key, owners):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if value not in owners:
+            self.fail(key, f"unknown wake_owner {value!r}; expected one of "
+                      + ", ".join(owners))
+        return value
+
+    def _comms_due_minutes(self, raw, key) -> tuple[int, ...]:
+        if raw is None:
+            return ()
+        if not isinstance(raw, list):
+            self.fail(key, f"{self.label(key)} must be an array of minutes")
+        minutes: list[int] = []
+        for index, item in enumerate(raw):
+            if type(item) is not int or not 0 <= item <= 59:
+                self.fail(key + (index,),
+                          f"{self.label(key)} must be minutes 0-59, not {item!r}")
+            minutes.append(item)
+        return tuple(minutes)
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
         table = self.table(raw, key, {"manifest"}, ("manifest",))
         authored = self.string(table["manifest"], key + ("manifest",))
         path = self.path(authored, key + ("manifest",), allow_dot=False)
-        if transitions is None or transitions.directory is None or transitions.rules is None:
+        if (transitions is None or transitions.directory is None
+                or (transitions.rules is None and transitions.packaged is None)):
             self.fail(key, "dispatch requires a declared transitions directory and rules registration")
         directory = (self.root / transitions.directory).resolve()
         try:
@@ -1467,8 +2270,9 @@ class _Validator:
         if validate_registrations and config.transitions:
             if config.transitions.register:
                 result.export(config.transitions.register, declaration=("transitions", "register"))
-            if config.transitions.rules:
-                result.export(config.transitions.rules, declaration=("transitions", "rules"))
+            if config.transitions.rules or config.transitions.packaged:
+                from .declarations import rule_factory
+                rule_factory(result)
         return result
 
 
@@ -1718,6 +2522,33 @@ def _suspend_workspace_input_capture():
         yield
     finally:
         _input_read_capture.reset(token)
+
+
+_PACKAGED_RULES_PREFIX = "packaged:"
+
+
+def _adapter_rules_name(transition_raw: dict):
+    """Return the adapter export a `[transitions].rules` value needs, or None.
+
+    `packaged:<name>` names a rules factory shipped in the otto package and
+    needs no workspace adapter; every other value is an export name of the
+    adapter module, including a non-string that fails validation later.
+    """
+    value = transition_raw.get("rules")
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        return None
+    return value
+
+
+def _rules_registration(validator, raw: dict, key: KeyPath):
+    """Split `[transitions].rules` into (adapter export name, packaged name)."""
+    if "rules" not in raw:
+        return None, None
+    value = raw["rules"]
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        name = value[len(_PACKAGED_RULES_PREFIX):]
+        return None, validator.export_name(name, key + ("rules",))
+    return validator.export_name(value, key + ("rules",)), None
 
 
 def _load_adapter(root: Path, path: Path, declared: str,

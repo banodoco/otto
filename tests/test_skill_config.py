@@ -41,7 +41,8 @@ legacy_owned_dirs = ["archive/skills", "legacy-alias"]
 legacy_retire_names = ["old-start", "common", "foreign-old"]
 path_based_link_ownership = true
 """
-DEFAULT = SkillConfig("example-", Path("agent"), Path(".generated/skills"))
+DEFAULT = SkillConfig("example-", Path("agent"), Path(".generated/skills"),
+                      activation=frozenset())
 CUSTOM = SkillConfig(
     "example-", Path("instructions"), Path("artifacts/packages"),
     generated_header="<!-- Built from {source}; edit the source. -->",
@@ -52,6 +53,7 @@ CUSTOM = SkillConfig(
     legacy_owned_dirs=(Path("archive/skills"), Path("legacy-alias")),
     legacy_retire_names=("old-start", "common", "foreign-old"),
     path_based_link_ownership=True,
+    activation=frozenset(),
 )
 SKILL = ("---\ndescription: A useful instruction.\nskill: true\n---\n\n"
          "# Alpha\n\nFollow the instruction.\n")

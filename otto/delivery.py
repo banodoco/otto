@@ -16,9 +16,10 @@ from . import cli
 from .config import _Validator, read_declaration
 from .ids import RecordRef, identity_from_path
 from .pipelines import load_pipeline, load_pipelines, traverse
+from .core.documents import matches as _matches
 from .records import RecordBatch, load_records, read_record
 from .relationships import RelationshipSchema, RelationshipIndex
-from .templates import PACKAGE_ROOT, _matches
+from .templates import PACKAGE_ROOT
 
 
 RESOURCES = PACKAGE_ROOT / "templates" / "delivery"
@@ -91,7 +92,7 @@ def _new_records(workspace, batch, stage, release, lane, projects, *, software_r
                     "draft_start": "" if software_release else "~~~markdown",
                     "draft_end": "" if software_release else "~~~",
                     "projects": "\n".join(f"| includes-project | {ref} | included |" for ref in projects)}
-    files = {}
+    files, existing = {}, {}
     records, rows = list(batch.records), list(batch.relationships)
     for ref, path in paths.items():
         kind = next(k for k in workspace.record_kinds if k.name == ref.kind)
@@ -104,8 +105,7 @@ def _new_records(workspace, batch, stage, release, lane, projects, *, software_r
         desired = content.substitute(replacements).encode("utf-8")
         observed = cli._setup_observe(target)
         if observed is not None:
-            if _regular_bytes(target) != desired:
-                raise ValueError(f"foreign or conflicting delivery destination: {path}")
+            existing[path] = _regular_bytes(target)
             if _record_paths(batch, (ref,))[ref] != path:
                 raise ValueError(f"conflicting canonical delivery destination: {path}")
         else:
@@ -119,7 +119,14 @@ def _new_records(workspace, batch, stage, release, lane, projects, *, software_r
             records.extend(proposed.records)
             rows.extend(proposed.relationships)
         files[path] = desired
-    return RecordBatch(tuple(records), tuple(rows)), files
+    from .delivery_navigation import enabled, seed_record_links
+    proposed = RecordBatch(tuple(records), tuple(rows))
+    if enabled(workspace.root):
+        seed_record_links(workspace, proposed, paths, files)
+    for path, current in existing.items():
+        if current != files[path]:
+            raise ValueError(f"foreign or conflicting delivery destination: {path}")
+    return proposed, files
 
 
 def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner, intake,

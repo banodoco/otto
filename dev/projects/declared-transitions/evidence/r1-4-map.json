@@ -1,0 +1,202 @@
+{
+  "pin": {
+    "repo": "banodoco/astrid-dev",
+    "commit": "b1ac3fe1d30c89f0ddbdfa8213ab96145c9bf5bc",
+    "tree": "38384ad8d83ab2cce5dcbc597ad0f9305673ee3a",
+    "parent": "b7318d1146a8004b67a5490581869668a9eabedc",
+    "subject": "Record author work for task:declared-transitions/DT-5",
+    "committed": "2026-12-14T11:02:26Z"
+  },
+  "files": {
+    "transitions/task-claim.toml": {
+      "blob": "1953e717aca2ffb404e6a7a4f9487580770ca60f",
+      "sha256": "32e87c03a54528abf98828cd6f506ac789af7a46f50c94b985c0d821a681ac89",
+      "bytes": 1010
+    },
+    "transitions/task-close.toml": {
+      "blob": "d0f0ec7b624565ee71d7bfdae6b302c3d38e964d",
+      "sha256": "986ebcf9f3d6ec94ecbd12137036ee2fe92ddab154e542b9a66646efc34440e7",
+      "bytes": 1685
+    },
+    "transitions/task-accept.toml": {
+      "blob": "66006b5b8a4e8808ee126fac9106eb6bc666f4ec",
+      "sha256": "1c14cf4493a24100a5215b15c8df9ab40bbc24d366b31f4963ab0391c8c6485a",
+      "bytes": 1558
+    },
+    "otto.toml": {
+      "blob": "a7642b6eeaaf157e2f94aaa1ab9dba9c86129d2a",
+      "sha256": "cddaff9f724c7a5de96c129d688d1b3071a6794a5b3c7c72611ee9e6fa267728",
+      "bytes": 7318
+    },
+    "scripts/otto_dev.py": {
+      "blob": "7f1dec76f62cd4e23b29dc32490379140ec3806e",
+      "sha256": "c709a484115dd6d569d0ef3e9cfb13d5dec54db0605eb889a8838c1bb5509f6e",
+      "bytes": 423480
+    },
+    "scripts/test_dev_transitions.py": {
+      "blob": "b4de192e3cccbbe1e91e2ff43a232bacd95faafd",
+      "sha256": "8d44247e86dbae1d76d9f9120d972753136a4a13b5280f89ed2fd324caa895dc",
+      "bytes": 508435
+    }
+  },
+  "tests_count": 302,
+  "map": [
+    {
+      "command": "task-claim",
+      "requirement": "\u00a78.1 + \u00a73.2 (RS1.1): an effectful declaration carries `[authority]` (actor/allowed states, roles manager|deployer|orchestrator); the actor is the recorded session, never a bare name.",
+      "rule": "guard id `recorded-role` -> rule `dev.task-claim-role`",
+      "tests": [
+        "test_lane_without_a_deployer_line_still_needs_a_manager",
+        "test_deployer_claims_only_its_plans_cards_and_cannot_start_a_review",
+        "test_orchestrator_claims_a_deployer_plan_card_only_as_its_own_holder",
+        "test_accept_is_allowed_to_the_orchestrator_and_refuses_other_sessions",
+        "test_a_deployer_named_session_on_a_manager_line_is_not_a_manager"
+      ]
+    },
+    {
+      "command": "task-claim",
+      "requirement": "\u00a78.1: the card, plan and a live reservation are checked before any effect; a missing/moved plan branch or mismatched run refuses (Gate), naming the acting role.",
+      "rule": "guard id `dependencies-and-holder` -> rule `dev.task-claim-checks`",
+      "tests": [
+        "test_requires_card_plan_holder_and_live_reservation",
+        "test_refuses_missing_or_moved_branch_and_mismatched_run",
+        "test_rejects_other_board_or_task_sha_and_keeps_task_accept_strict"
+      ]
+    },
+    {
+      "command": "task-claim",
+      "requirement": "\u00a78.1 + \u00a77.1: the claim effect posts the reservation and is idempotent on retry; dry-run posts nothing; two concurrent claims give one winner citing the board reservation.",
+      "rule": "effect id `claim` -> rule `dev.task-claim-effects`",
+      "tests": [
+        "test_plan_claim_records_unlisted_board_and_retry_is_noop",
+        "test_plan_claim_interrupted_record_refuses_retry_with_board_to_inspect",
+        "test_plan_claim_dry_run_with_unlisted_board_posts_nothing",
+        "test_two_overlapping_claims_give_one_winner_and_cite_the_board_reservation",
+        "test_claim_moves_notes_too_long_for_the_cell_onto_the_reservation_post"
+      ]
+    },
+    {
+      "command": "task-claim",
+      "requirement": "\u00a75: an open card with a note is claimable; a recorded hold is neither ready nor claimable; a bare merge mention is neither a hold nor a claim; an open cell recording a merge still refuses.",
+      "rule": "decision vs gate split, \u00a75",
+      "tests": [
+        "test_claim_accepts_an_open_card_with_a_note",
+        "test_an_open_note_naming_a_merge_without_the_dash_names_the_dash",
+        "test_a_recorded_hold_is_neither_ready_nor_claimable",
+        "test_claim_still_refuses_an_open_cell_that_records_a_merge"
+      ]
+    },
+    {
+      "command": "task-close",
+      "requirement": "\u00a78.2 + \u00a79: ordinary closure needs READY-PROOF plus a run on the merge (Actions proof) or a recorded board proof; a merge off the plan branch, outside the repository, or missing the task commit refuses.",
+      "rule": "guard id `close-task` -> rule `dev.task-close-checks`",
+      "tests": [
+        "test_close_short_form_with_an_actions_run_on_the_merge",
+        "test_submit_and_close_retained_scratch_proof",
+        "test_close_refuses_a_run_that_did_not_run_on_the_merge",
+        "test_close_warns_on_a_failing_or_unfinished_run_and_an_unrecorded_session",
+        "test_close_refuses_a_merge_off_the_plan_branch_or_outside_the_repository",
+        "test_close_requires_the_task_commit_in_the_merge"
+      ]
+    },
+    {
+      "command": "task-close",
+      "requirement": "\u00a78.2 (`--landed`, `--receipt`) + \u00a75: an astrid-dev card closes on its records PR squashed onto main; a wrong repository, evidence or main landing refuses; an explicit Lead disposition is required for a landed close.",
+      "rule": "card-state/records-PR clauses",
+      "tests": [
+        "test_close_landed_requires_an_explicit_lead_disposition",
+        "test_close_landed_refuses_an_ordinary_card",
+        "test_close_closes_an_astrid_dev_card_on_its_records_pr",
+        "test_review_start_checks_a_records_pr_squashed_onto_main",
+        "test_close_records_pr_refuses_wrong_repository_and_evidence",
+        "test_close_records_pr_requires_the_matching_main_landing"
+      ]
+    },
+    {
+      "command": "task-close",
+      "requirement": "\u00a76 + \u00a75 (fix effects): rerunning the same close updates its record and post, is a no-op when the client appended a footer, and completes a pushed-but-not-closed card; no assertion is weakened by the fix.",
+      "rule": "effect id `close` -> rule `dev.task-close-effects`",
+      "tests": [
+        "test_close_rerun_for_the_same_merge_updates_its_record_and_post",
+        "test_close_rerun_is_a_no_op_when_the_client_appended_a_footer_to_its_post",
+        "test_accept_completes_a_pushed_but_not_closed_card_on_rerun",
+        "test_accept_rerun_posts_a_merged_reply_that_failed_after_the_record",
+        "test_close_posts_its_merged_reply_to_the_reservation"
+      ]
+    },
+    {
+      "command": "task-close",
+      "requirement": "\u00a78.2 + \u00a75: a carried card closes on its verified prior landing; a proof-only card counts as done on its board closure; closed/inactive/review rows refuse.",
+      "rule": "gates for carried and inactive rows",
+      "tests": [
+        "test_close_closes_a_carried_card_on_its_verified_prior_landing",
+        "test_a_card_depending_on_a_proof_only_card_counts_it_done",
+        "test_task_ready_counts_a_proof_only_card_closed_on_the_board",
+        "test_close_refuses_inactive_plans_review_rows_and_closed_cards"
+      ]
+    },
+    {
+      "command": "task-accept",
+      "requirement": "\u00a78.3: accept fast-forwards the plan branch to the READY-PROOF SHA, closes the card and replies to the reservation; a behind branch or a tip another card moved first refuses.",
+      "rule": "guard id `accept-checks` -> rule `dev.task-accept-checks`",
+      "tests": [
+        "test_accept_fast_forwards_closes_and_replies_to_the_reservation",
+        "test_accept_refuses_when_behind_and_when_another_card_moved_the_branch_first"
+      ]
+    },
+    {
+      "command": "task-accept",
+      "requirement": "\u00a78.3 + \u00a75: a red or missing run and a wrong tip refuse; a red run is accepted only against an orchestrator ruling of no new failures by id, off the exact head, and a ruling naming a failure the run does not have is refused.",
+      "rule": "decision readers (`--approved`, `--known-red`, `--forward-run`)",
+      "tests": [
+        "test_accept_refuses_a_red_or_missing_run_and_a_wrong_tip",
+        "test_accept_takes_a_red_forward_merge_run_ruled_with_no_new_failures_by_id",
+        "test_accept_takes_a_red_run_the_orchestrator_ruled_has_no_new_failures_by_id",
+        "test_accept_takes_a_red_run_whose_every_failure_the_leads_known_red_ruling_names",
+        "test_accept_refuses_a_known_red_run_with_any_failure_the_ruling_does_not_name",
+        "test_accept_refuses_a_known_red_ruling_off_the_exact_head_or_not_from_the_lead",
+        "test_known_red_ids_are_read_backticked_or_bare"
+      ]
+    },
+    {
+      "command": "task-accept",
+      "requirement": "\u00a78.3 (RS1.3): a multi-repository card lands each repository on its own forward merge; the already-applied member is verified and writes nothing; a wrong second parent or divergent tip refuses the whole group.",
+      "rule": "`--forward-merge` / `--also-forward` traces",
+      "tests": [
+        "test_accept_takes_a_forward_merge_while_the_task_branch_holds_a_misordered_merge_of_the_tip",
+        "test_accept_refuses_a_forward_merge_run_from_another_workflow",
+        "test_accept_takes_a_forward_merge_run_from_another_workflow_the_ruling_names",
+        "test_accept_refuses_a_forward_merge_whose_second_parent_is_not_the_proven_tip",
+        "test_accept_closes_a_two_repository_card_with_one_ready_proof_per_repository",
+        "test_accept_shares_exact_primary_run_for_secondary_repository",
+        "test_accept_closes_a_three_repository_card_within_the_progress_limit",
+        "test_accept_lands_each_repository_of_a_two_repository_card_on_its_own_forward_merge"
+      ]
+    },
+    {
+      "command": "task-accept",
+      "requirement": "\u00a75 + \u00a78.3: a released holder that progress still names refuses; an open review stop refuses; a ready proof naming another card first refuses; long claims-left move to the release post rather than overflow the cell.",
+      "rule": "refusal inventory for accept",
+      "tests": [
+        "test_accept_refuses_a_ready_proof_that_names_another_card_first",
+        "test_accept_refuses_while_a_review_stop_is_open",
+        "test_accept_refuses_a_released_holder_that_progress_still_names",
+        "test_accept_with_a_ruling_keeps_long_claims_left_out_of_the_progress_cell",
+        "test_accept_still_refuses_progress_that_cannot_fit_after_compact_encoding"
+      ]
+    },
+    {
+      "command": "shared (claim/close/accept)",
+      "requirement": "\u00a74.4 + \u00a78.1-8.3: one named state reader `dev.task-state` evaluated once per invocation; releases and board RELEASE/MERGED replies end a reservation; a release frees a rowless reservation and its holder can claim again.",
+      "rule": "reader `dev.task-state`, holder rules",
+      "tests": [
+        "test_task_ready_held_and_free_send_each_identical_read_once",
+        "test_a_release_or_merged_reply_frees_the_reservation",
+        "test_a_released_holder_can_claim_the_card_again",
+        "test_release_of_a_reservation_only_stale_hold_unblocks_accept",
+        "test_release_frees_a_reservation_whose_row_no_longer_exists",
+        "test_release_frees_a_rowless_reservation_a_different_holders_release_did_not_answer"
+      ]
+    }
+  ]
+}

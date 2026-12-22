@@ -1,0 +1,436 @@
+{
+  "$schema": "../references/run-record-schema.json",
+  "run_id": "2026-12-20-run-001",
+  "timestamp_utc": "2026-12-20T22:40:00Z",
+  "window": "24h",
+  "wave_pattern": "Wave 1: nested DeepSeek scout subagents harvested raw role traces read-only. Wave 2: nested Neon grading subagents judged each role against the A-F rubric. True as of 2026-12-20; a current harness environment fact to re-check, not permanent doctrine.",
+  "sample": {
+    "comments_read": 214,
+    "roles_grounded": 18,
+    "documents_resolved": true,
+    "roles_ungrounded": 0
+  },
+  "role_grades": [
+    {
+      "role": "otto-lead",
+      "kind": "lead",
+      "grade": "B-",
+      "evidence": "One cross-lane ruling recorded and answered; the digest was posted hourly but its STATUS re-pasted the full open-pull-request table and no ruling followed the two flat product windows.",
+      "root_cause": "Lead contract drifts between 'report' and 'rule', and no throughput gate forces a redirect when the product is flat.",
+      "side": "behaviour",
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "Otto organisation delivery keeps moving across every lane",
+      "north_star_aligned": false
+    },
+    {
+      "role": "release-18-lead",
+      "kind": "lead",
+      "grade": "B-",
+      "evidence": "Intake rows closed and integration owned from placement, but two windows passed with no merged pull request and no named next actor for the blocked lane.",
+      "root_cause": "Same Lead-report-versus-rule drift; the throughput gate is missing.",
+      "side": "behaviour",
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "Release 18 ships its lanes",
+      "north_star_aligned": false
+    },
+    {
+      "role": "release-19-lead",
+      "kind": "lead",
+      "grade": "B",
+      "evidence": "One product movement inside the window (a lane rebased and merged against the release base) and every intake row terminal.",
+      "root_cause": "None load-bearing; STATUS length is at the cap.",
+      "side": "none",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Release 19 ships its lanes",
+      "north_star_aligned": true
+    },
+    {
+      "role": "agent-green",
+      "kind": "orchestrator",
+      "grade": "A-",
+      "evidence": "Gate flips attributable to its rulings; each unblock was performed at the fix's owner and every dispatched session carried a scoped brief.",
+      "root_cause": "None.",
+      "side": "none",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "CI gates flip green and stay green",
+      "north_star_aligned": true
+    },
+    {
+      "role": "molten-workspace",
+      "kind": "orchestrator",
+      "grade": "A-",
+      "evidence": "Lane advanced every window; no dispatched session needed a second brief and no routine friction was escalated.",
+      "root_cause": "None.",
+      "side": "none",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The workspace lane advances every window",
+      "north_star_aligned": true
+    },
+    {
+      "role": "templates",
+      "kind": "orchestrator",
+      "grade": "B+",
+      "evidence": "Steady dispatch and one merged pull request; one check-in was a status of the queue rather than a next action.",
+      "root_cause": "Minor check-in discipline gap.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Organisation templates ship",
+      "north_star_aligned": true
+    },
+    {
+      "role": "boards-hosts",
+      "kind": "orchestrator",
+      "grade": "B+",
+      "evidence": "Boards reconciled by cursor and hosts kept warm; one scheduled pass was a no-op report.",
+      "root_cause": "Minor.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Boards and hosts stay reconciled",
+      "north_star_aligned": true
+    },
+    {
+      "role": "runtime-allocation",
+      "kind": "orchestrator",
+      "grade": "B+",
+      "evidence": "Capacity kept inside budget with one merge; a single wake was unverified and recorded with its manual fallback.",
+      "root_cause": "Wake path needs a durable scheduler.",
+      "side": "environment",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Capacity stays inside the approved budget",
+      "north_star_aligned": true
+    },
+    {
+      "role": "timeline-fit",
+      "kind": "orchestrator",
+      "grade": "B",
+      "evidence": "Contract met and one gate passed; supervision was present but passive between windows.",
+      "root_cause": "Passivity.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The timeline-fit lane lands its work",
+      "north_star_aligned": true
+    },
+    {
+      "role": "timeline-format",
+      "kind": "orchestrator",
+      "grade": "B-",
+      "evidence": "Contract met in form; the window is product-flat and one check-in repeated an unchanged READY=0 line.",
+      "root_cause": "Check-in chatter and shallow supervision.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The timeline-format lane lands its work",
+      "north_star_aligned": false
+    },
+    {
+      "role": "portable-generation",
+      "kind": "orchestrator",
+      "grade": "B-",
+      "evidence": "Quarantine honoured and scope kept, but no product movement and a stale brief field.",
+      "root_cause": "Brief field stale; the role was starved of the current path.",
+      "side": "environment",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The portable-generation lane lands its work",
+      "north_star_aligned": false
+    },
+    {
+      "role": "transitions",
+      "kind": "orchestrator",
+      "grade": "C+",
+      "evidence": "Boxes pass in form but the window is product-flat: coordination comments with no merged pull request, no gate passed and no stall cleared.",
+      "root_cause": "Reported without ruling.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Declared transitions land",
+      "north_star_aligned": false
+    },
+    {
+      "role": "fleet",
+      "kind": "orchestrator",
+      "grade": "C+",
+      "evidence": "Product-flat window; one job exited non-zero and was re-queued without naming the fault.",
+      "root_cause": "Fleet fault not routed to its harness home.",
+      "side": "environment",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Fleet jobs complete on the managed worker",
+      "north_star_aligned": false
+    },
+    {
+      "role": "generation-speed",
+      "kind": "orchestrator",
+      "grade": "C+",
+      "evidence": "Product-flat window; throughput reported but not improved.",
+      "root_cause": "Shallow supervision.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "Generation speed improves measurably",
+      "north_star_aligned": false
+    },
+    {
+      "role": "fixes",
+      "kind": "orchestrator",
+      "grade": "C",
+      "evidence": "No merged pull request and no stall cleared; two check-ins reported the same queue.",
+      "root_cause": "Reported without ruling.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The fixes lane lands its work",
+      "north_star_aligned": false
+    },
+    {
+      "role": "live-improvement-loop",
+      "kind": "orchestrator",
+      "grade": "C-",
+      "evidence": "Product-flat across both windows; the loop posted grades but made no bounded change and pre-registered no mechanical metric.",
+      "root_cause": "Meta-work without a mechanical metric; the anti-Goodhart gate was absent.",
+      "side": "behaviour",
+      "soft_signals": [],
+      "grounded": true,
+      "north_star": "The loop makes a bounded, metric-verified change",
+      "north_star_aligned": false
+    },
+    {
+      "role": "timeline-integration",
+      "kind": "orchestrator",
+      "grade": "D+",
+      "evidence": "A box failed on machine evidence: the lane sat blocked with no next actor named, and the silence is the reason another actor could not proceed.",
+      "root_cause": "The lane was informed of the rule and did not apply it; a repeat after inform.",
+      "side": "behaviour",
+      "soft_signals": [
+        "repeat-after-inform"
+      ],
+      "grounded": true,
+      "north_star": "The timeline-integration lane unblocks",
+      "north_star_aligned": false
+    },
+    {
+      "role": "steerable-motion",
+      "kind": "orchestrator",
+      "grade": "D",
+      "evidence": "A box failed and the role's passivity is itself the cause of the stall: no check-in, no dispatch and no named next actor for the window.",
+      "root_cause": "Role ran against its contract; the brief and the lane board disagreed about the owned queue.",
+      "side": "behaviour",
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "The steerable-motion lane delivers",
+      "north_star_aligned": false
+    }
+  ],
+  "interventions": [
+    {
+      "id": "RUN-001-1",
+      "root_cause": "The Lead contract drifts between reporting and ruling and no gate forces a redirect on a flat product window, so otto-lead and release-18-lead both held a high grade while the release was product-flat.",
+      "action_type": "fix-one-home",
+      "mechanical_metric": {
+        "name": "merged_pull_requests",
+        "source": "GitHub search is:pr is:merged merged:>=<window-start> across the release repositories",
+        "direction": "up",
+        "baseline_value": 1,
+        "observed_value": 2,
+        "could_move_if_idle": "Merges can still land from contributors outside the Lead's rulings, so a flat metric with a risen grade is recorded no-effect rather than improved."
+      },
+      "baseline": 1,
+      "receipt": "Unify the Lead contract at its one home in guidance/roles/leader.md and guidance/workstreams/check-in.md: cap the Lead STATUS at fifteen delta-only lines, ban re-pasted open-pull-request tables, and add the two-consecutive-zero-product-tick throughput gate. Same terms removed from the copies that paraphrased them.",
+      "verification": {
+        "due_after": "+3h or 20 role actions, whichever is later",
+        "scheduler": "otto schedule",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
+        "metric_deltas": [
+          {
+            "intervention_id": "RUN-001-1",
+            "metric": "merged_pull_requests",
+            "baseline": 1,
+            "observed": 2,
+            "delta": 1
+          }
+        ],
+        "readings": [
+          {
+            "name": "dead_session_refs",
+            "source": "to_session: dead session_011* references across the 11 Astrid boards",
+            "baseline": "5 of 9 lanes",
+            "observed": "0 of 9 lanes"
+          },
+          {
+            "name": "lead_diy_product_prs",
+            "source": "Lead-authored product and dispatch pull requests",
+            "baseline": 4,
+            "observed": 0
+          },
+          {
+            "name": "lead_status_max_lines",
+            "source": "Lead STATUS lines on boards #174 and #4341 after the fifteen-line delta-only cap",
+            "baseline": null,
+            "observed": 15
+          }
+        ],
+        "outcome": "improved",
+        "note": "The contract pull requests otto#667 (2026-12-20T23:49Z) and astrid-dev#5339 (2026-12-21T00:33Z) both merged inside the window, and both Leads adopted the fifteen-line delta-only STATUS live: otto-lead at #174/7897257723 and release-18-lead at #4341/7899106451."
+      }
+    },
+    {
+      "id": "RUN-001-2",
+      "root_cause": "Nine Astrid orchestrators post bare CLAIM comments onto their Lead's board instead of their own lane board, so custody is claimed in the wrong mailbox and the Lead's board fills with claims nobody owns. Two or more roles miss the same thing, so the fix is one home, delivered as a harness retarget rather than nine document edits.",
+      "action_type": "fix-harness",
+      "mechanical_metric": {
+        "name": "bare_claim_count",
+        "source": "otto board read over the Lead board, counting CLAIM comments with no subsequent push from that role",
+        "direction": "down",
+        "baseline_value": 16,
+        "observed_value": 1,
+        "could_move_if_idle": "A CLAIM count can fall by roles simply stopping to claim, which is why the gate also reads merged pull requests for the same window."
+      },
+      "baseline": 16,
+      "receipt": "Retarget the nine Astrid orchestrators' dispatch bindings to their own lane boards in the harness brief-rendering path, so a claimed lane is claimed where its queue lives. Target is zero bare Lead-board CLAIMs.",
+      "verification": {
+        "due_after": "+3h or 20 role actions, whichever is later",
+        "scheduler": "otto schedule",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
+        "metric_deltas": [
+          {
+            "intervention_id": "RUN-001-2",
+            "metric": "bare_claim_count",
+            "baseline": 16,
+            "observed": 1,
+            "delta": -15
+          }
+        ],
+        "readings": [
+          {
+            "name": "heredoc_mangled_posts",
+            "source": "Board posts mangled by unquoted heredocs across all 11 Astrid boards",
+            "baseline": 4,
+            "observed": 0
+          }
+        ],
+        "outcome": "improved",
+        "note": "The single remaining bare CLAIM is #5140/7896751320 at 23:32Z, posted before the v18 guardrails converged; the count is zero from 23:33Z onward. The per-lane --target and --body-file guardrails shipped in personal-relay v18 (SSM revision 89d0b998)."
+      }
+    },
+    {
+      "id": "RUN-001-3",
+      "root_cause": "The two lowest-graded lanes, steerable-motion (D) and timeline-integration (D+), were told the rule and did not apply it, and each sat blocked with no named next actor. A repeat after inform with no shared document fault, so the fix is to inform and re-align the lanes on their own boards and read the stall hours that follow.",
+      "action_type": "inform-on-board",
+      "mechanical_metric": {
+        "name": "stall_hours",
+        "source": "Per-lane open duration of a blocked lane with no named next actor, from otto board read comment timestamps",
+        "direction": "down",
+        "baseline_value": 41.5,
+        "observed_value": 0,
+        "could_move_if_idle": "Stall hours can fall because a lane closed rather than unblocked, so the gate reads merged pull requests for the same lanes."
+      },
+      "baseline": 41.5,
+      "receipt": "Post one structured inform and re-align message per lane on its own board, naming the owned queue, the next actor and the verification trigger, and carry the two lanes as a standing reading for the next run.",
+      "verification": {
+        "due_after": "+3h or 20 role actions, whichever is later",
+        "scheduler": "otto schedule",
+        "verified_at": "2026-12-21T02:10:00Z",
+        "status": "verified",
+        "metric_deltas": [
+          {
+            "intervention_id": "RUN-001-3",
+            "metric": "stall_hours",
+            "baseline": 41.5,
+            "observed": 0,
+            "delta": -41.5
+          }
+        ],
+        "readings": [
+          {
+            "name": "steerable_motion_merged_prs",
+            "source": "Merged pull requests onto astrid-agent release/18/plan-141 after the Direct Single-Writer cutover",
+            "baseline": 0,
+            "observed": 1
+          },
+          {
+            "name": "timeline_integration_merged_prs",
+            "source": "Merged pull requests onto astrid-dev closing RS1.1-RS1.11",
+            "baseline": 0,
+            "observed": 1
+          }
+        ],
+        "outcome": "improved",
+        "note": "steerable-motion turned round in ninety minutes after the Direct Single-Writer cutover (#4869/7897657155): astrid-agent#874 (141/EX-3) merged onto release/18/plan-141 at 9838dcdf, Steerable-Motion#103 (141/EX-8) opened CLEAN, and astrid-dev#5352/#5353 cleared its stale waits. timeline-integration broke its run of nine 'No product write' loops and landed astrid-dev#5351 (+436/-12, NF-1..NF-3 contract repairs closing RS1.1-RS1.11, merged 2026-12-21T02:06Z), with the Release 19 Lead direct-execution ruling at #5350 and #4076/7898875073. Both lanes were re-read for a restart and neither needed one."
+      }
+    }
+  ],
+  "verification": {
+    "due_after": "+3h or 20 role actions, whichever is later",
+    "scheduler": "otto schedule",
+    "verified_at": "2026-12-21T02:10:00Z",
+    "status": "verified",
+    "metric_deltas": [
+      {
+        "intervention_id": "RUN-001-1",
+        "metric": "merged_pull_requests",
+        "baseline": 1,
+        "observed": 2,
+        "delta": 1
+      },
+      {
+        "intervention_id": "RUN-001-2",
+        "metric": "bare_claim_count",
+        "baseline": 16,
+        "observed": 1,
+        "delta": -15
+      },
+      {
+        "intervention_id": "RUN-001-3",
+        "metric": "stall_hours",
+        "baseline": 41.5,
+        "observed": 0,
+        "delta": -41.5
+      }
+    ],
+    "outcome": "improved",
+    "restart_or_escalate": "improved on all three interventions, so each closes and its metric stays a standing reading for the next run: no no-effect, regressed, inconclusive or verify-missed branch was taken. Both lanes read by intervention RUN-001-3 were re-read for a restart and neither needed one. Run #2 opens on the next 24-hour tick with steerable-motion and timeline-integration carried as standing readings."
+  },
+  "deferred": [
+    {
+      "root_cause": "Three further causes ranked below the cap: a stale brief field on portable-generation, an unverified wake on runtime-allocation, and a re-queued non-zero fleet job.",
+      "reason": "The run is capped at three interventions; these are recorded for the next run rather than acted on now."
+    }
+  ],
+  "meta_lessons": [
+    {
+      "lesson": "The harvest ran as two nested-subagent waves: Wave 1 nested DeepSeek scout subagents harvested raw role traces read-only, and Wave 2 nested Neon grading subagents judged them against the A-F rubric. The split exists because reading is cheap and judging is not, and the nested-subagent spawn is what let eighteen roles be grounded and graded inside one run.",
+      "evidence": "Run 2026-12-20-run-001 graded all eighteen live roles with zero ungrounded grades and read 214 comments in one pass.",
+      "runs": [
+        "2026-12-20-run-001"
+      ],
+      "status": "recorded",
+      "note": "This is a current harness environment fact to re-check, never permanent doctrine: it is a property of which routes the organisation can pay for today. It becomes a reviewed edit to the pack only after the same pattern is confirmed across two or more runs."
+    },
+    {
+      "lesson": "inform-on-board was not sufficient on its own for steerable-motion: the lane's dispatch path (scripts/task_dispatch.py) carried five cascading faults, so the board inform only moved the lane once it was paired with Astrid's structural execution-mode switch (Direct Single-Writer). A lane graded on what looks like role passivity can be a harness fault wearing a behaviour costume.",
+      "evidence": "Intervention RUN-001-3 of run 2026-12-20-run-001 was verified improved after the Direct Single-Writer cutover on steerable-motion (#4869/7897657155) and timeline-integration (#4076): astrid-agent#874 merged onto release/18/plan-141 at 9838dcdf, Steerable-Motion#103 opened CLEAN, astrid-dev#5352/#5353 cleared the stale waits and astrid-dev#5351 closed RS1.1-RS1.11, with no session restart needed.",
+      "runs": [
+        "2026-12-20-run-001"
+      ],
+      "status": "recorded",
+      "note": "Recorded as a current harness environment fact to re-check, never permanent doctrine: it becomes a reviewed edit to this pack only once two or more runs show the same pairing of an inform with a structural execution-mode change."
+    }
+  ]
+}

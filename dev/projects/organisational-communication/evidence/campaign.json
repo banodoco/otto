@@ -1,0 +1,20 @@
+[
+  {
+    "segment_issue": 90,
+    "comment_id": 101,
+    "observed_at": "2026-12-17T01:00:00Z",
+    "message": "run: campaign\nmessage_id: campaign-1\nfrom: editor\nfrom_session: editor-1\nto: approver\nto_session: approver-1\ntype: REQUEST\nreply_to: none\n\nMay we publish the crop on Friday?\n"
+  },
+  {
+    "segment_issue": 91,
+    "comment_id": 102,
+    "observed_at": "2026-12-17T02:00:00Z",
+    "message": "run: campaign\nmessage_id: campaign-2\nfrom: approver\nfrom_session: approver-1\nto: editor\nto_session: editor-1\ntype: STATUS\nreply_to: campaign-1\n\nChecking the image rights.\n"
+  },
+  {
+    "segment_issue": 91,
+    "comment_id": 103,
+    "observed_at": "2026-12-17T03:00:00Z",
+    "message": "run: campaign\nmessage_id: campaign-3\nfrom: approver\nfrom_session: approver-1\nto: editor\nto_session: editor-1\ntype: DECISION\nreply_to: campaign-1\n\nFriday is approved for the licensed square crop only. See the campaign decision.\n"
+  }
+]

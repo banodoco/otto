@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://otto.dev/schemas/codebase-inventory/frozen-registry.schema.json",
+  "title": "Frozen capability registry",
+  "description": "Phase 1 frozen_registry.json: the single capability and concept vocabulary, the domain and layer taxonomy, and the disjoint slice plan over the framework code units.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "generated_by",
+    "as_of",
+    "phase",
+    "artifact",
+    "source_input",
+    "pin_header",
+    "counts",
+    "domains",
+    "layers",
+    "capabilities",
+    "concepts",
+    "slice_plan"
+  ],
+  "properties": {
+    "generated_by": {"type": "string", "minLength": 1},
+    "as_of": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "phase": {"const": 1},
+    "artifact": {"const": "frozen_registry"},
+    "source_input": {"type": "string", "minLength": 1},
+    "pin_header": {"$ref": "#/$defs/pinHeader"},
+    "counts": {"$ref": "#/$defs/counts"},
+    "domains": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/domain"}},
+    "layers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/layer"}},
+    "capabilities": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/capability"}},
+    "concepts": {"type": "array", "items": {"$ref": "#/$defs/concept"}},
+    "slice_plan": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/slicePlan"}}
+  },
+  "$defs": {
+    "capId": {"type": "string", "pattern": "^cap\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "conceptId": {"type": "string", "pattern": "^concept\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "domainId": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "layerId": {
+      "enum": [
+        "core-primitive",
+        "workspace-model",
+        "workflow-engine",
+        "policy-guard",
+        "runtime-infra",
+        "packaging-eval-bridge"
+      ]
+    },
+    "sliceId": {"type": "string", "pattern": "^S[1-9][0-9]*$"},
+    "consumerName": {
+      "enum": ["astrid_dev", "mkt_main", "mkt_adopt", "otto_dev", "personal_relay", "second_rm"]
+    },
+    "pinEntry": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["source_sha"],
+      "properties": {
+        "source_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$"},
+        "date": {"type": ["string", "null"]},
+        "otto_pin": {"type": ["string", "null"]},
+        "otto_pin_tag": {"type": ["string", "null"]},
+        "role": {"type": "string"}
+      }
+    },
+    "pinHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "otto",
+        "astrid_dev",
+        "mkt_main",
+        "mkt_adopt",
+        "otto_dev",
+        "personal_relay",
+        "second_rm"
+      ],
+      "properties": {
+        "otto": {"$ref": "#/$defs/pinEntry"},
+        "astrid_dev": {"$ref": "#/$defs/pinEntry"},
+        "mkt_main": {"$ref": "#/$defs/pinEntry"},
+        "mkt_adopt": {"$ref": "#/$defs/pinEntry"},
+        "otto_dev": {"$ref": "#/$defs/pinEntry"},
+        "personal_relay": {"$ref": "#/$defs/pinEntry"},
+        "second_rm": {"$ref": "#/$defs/pinEntry"}
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "framework_code_units",
+        "framework_loc",
+        "domains",
+        "layers",
+        "capabilities",
+        "concepts",
+        "slices",
+        "consumer_parallel_files"
+      ],
+      "properties": {
+        "framework_code_units": {"type": "integer", "minimum": 0},
+        "framework_loc": {"type": "integer", "minimum": 0},
+        "domains": {"type": "integer", "minimum": 1},
+        "layers": {"type": "integer", "minimum": 1},
+        "capabilities": {"type": "integer", "minimum": 1},
+        "concepts": {"type": "integer", "minimum": 0},
+        "slices": {"type": "integer", "minimum": 1},
+        "consumer_parallel_files": {"type": "integer", "minimum": 0}
+      }
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slice_id", "one_line_scope"],
+      "properties": {
+        "id": {"$ref": "#/$defs/domainId"},
+        "slice_id": {"$ref": "#/$defs/sliceId"},
+        "one_line_scope": {"type": "string", "minLength": 12}
+      }
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "definition", "examples"],
+      "properties": {
+        "id": {"$ref": "#/$defs/layerId"},
+        "definition": {"type": "string", "minLength": 12},
+        "examples": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "domain",
+        "layer",
+        "one_line_purpose",
+        "slice_id",
+        "primary_units",
+        "supporting_assets"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/capId"},
+        "name": {"type": "string", "minLength": 1},
+        "domain": {"$ref": "#/$defs/domainId"},
+        "layer": {"$ref": "#/$defs/layerId"},
+        "one_line_purpose": {"type": "string", "minLength": 21},
+        "slice_id": {"$ref": "#/$defs/sliceId"},
+        "primary_units": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "supporting_assets": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "concept": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "defining_symbol", "path", "one_line_meaning"],
+      "properties": {
+        "id": {"$ref": "#/$defs/conceptId"},
+        "name": {"type": "string", "minLength": 1},
+        "defining_symbol": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "one_line_meaning": {"type": "string", "minLength": 12}
+      }
+    },
+    "slicePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slice_id", "domains", "cap_ids", "code_unit_paths", "consumer_parallel_paths"],
+      "properties": {
+        "slice_id": {"$ref": "#/$defs/sliceId"},
+        "domains": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/domainId"}},
+        "cap_ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/capId"}},
+        "code_unit_paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "consumer_parallel_paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "code_unit_count": {"type": "integer", "minimum": 0},
+        "code_unit_loc": {"type": "integer", "minimum": 0},
+        "consumer_parallel_count": {"type": "integer", "minimum": 0},
+        "consumer_parallel_test_paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}

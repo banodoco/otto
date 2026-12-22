@@ -1,12 +1,17 @@
 # Lane brief — Templates
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-templates; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Organisation templates](../../../projects/organisation-templates/plan.md) · [Software development template](../../../projects/software-development-template/plan.md) · [Structured sense-checks](../../../projects/structured-sense-checks/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** templates
 
 **Release:** [organisations](../../organisations.md)
 
 **Status:** active
 
-**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
+**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections in the [split order and coupled-invariant pipelining](#r1-corrections), respecting active per-card file leases across lanes. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
 
 **Go:** the owner's 11 December 2026 instruction to set up the lane with one dispatcher and one orchestrator, with the [current author routes](../references/astrid-execution.md#templates-local-dispatcher). The [13 December ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7662586765) advances isolated preparation. Keep the agreed review limits and owner decisions.
 
@@ -24,7 +29,7 @@ This brief is the orchestrator's master document: current state only. The releas
 
 A workspace can start empty or select a pinned template from the catalogue. The software development template gives a team working defaults drawn from Otto dev and astrid-dev. The team keeps its own records, policies and product bindings. It can change exposed settings and preview upgrades that preserve compatible overrides. Distinguish guidance from settings that drive commands or schedules. Trace those values to the code that uses them.
 
-Otto dev rehearses adoption first (SW-8). After T1, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently. SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
+Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently without waiting on Marketing (`T1-TM`). SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
 
 ## Projects and order
 
@@ -32,6 +37,7 @@ Otto dev rehearses adoption first (SW-8). After T1, record its authorized switch
 | --- | --- | --- |
 | [Organisation templates](../../../projects/organisation-templates/plan.md) | TM-1, the contract, checked against shipped Foundation decisions or a Lead ruling. TM-2 preparation needs the repaired contract, DS-8 and resolved Shapes R including R1.3. TM-3 also needs DS-2 on main. TM-7 waits for DS-9. | `project/organisation-templates` from main |
 | [Software development template](../../../projects/software-development-template/plan.md) | SW-1, the contract cut to what both witnesses use. SW-7 preparation needs both contracts, their resolved RS1 rounds and TM-1 placement. SW-2 needs its RS1, shapes R, TM-4, TM-5, DT-2, DT-3a/b/c and TD-3 on main. | `project/software-development-template` from main |
+| [Structured sense-checks](../../../projects/structured-sense-checks/plan.md) | **Queued third, and not launched.** It waits on every open `TM R1.*` and `SW R1.*` correction above, on `T1`, and on the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). SC-1 needs the lane holder, the owner's scope approval and the two-workspace witness (`banodoco/otto` and `astrid-dev`). Recording the pack authorizes no launch. | `project/structured-sense-checks` from main |
 
 Follow the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism) for each card. Before D1 the dispatcher may reserve two disjoint candidates if custody and capacity permit. Give the first available slot to SW-7. Name exact files within these limits on the project board.
 
@@ -40,11 +46,23 @@ Follow the [release joins](../../organisations.md#joins-with-the-dispatch-mechan
 
 Keep the same card and author through completion. After D1, recheck joins, refresh the base and amend the grant for remaining files and installed proof. No early completion, integration, review or adoption. D2 governs dispatch adoption through TD-5b.
 
+## R1 corrections
+
+Both project `R` rounds closed with blocking findings. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** and **`T1-TM`**, and `templates-orchestrator` on [#133](https://github.com/banodoco/otto/issues/133) may pipeline 2–3 independent PRs concurrently — pairing **only** coupled invariants (`SW R1.5 + R1.6`; `TM R1.4` tail's two Lead HOLD items) while keeping all other cards solo and strictly respecting active per-card file leases across lanes (`#176` `boards.py`/`cli.py`/`comms.py`, `#175` `templates.py`/`records.py`, etc.):
+
+| Milestone | Order | Cards | Batching / what it fixes |
+| --- | --- | --- | --- |
+| `T1-SW` | 1–3 | `TM R1.5`, `TM R1.3` + `SW R1.1`, `TM R1.6`–`TM R1.7`, `SW R1.2` | Landed on `main`. |
+| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Authorized to pipeline concurrently (observing active cross-lane file leases): authorized holder transfer (`R1.3`), auto-merge + workspace activation (`R1.5+R1.6`), and legacy `projects@1` upgrade diff/refusal tail (`TM R1.4`). |
+| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Packaged qualification bar (`SW R1.4`, unblocked post-`CL-1`), Otto publication identity (`SW R1.7`), `SW-7` bootstrap retirement/caller switch (`SW R1.8`), and explicit wrong-kind selection refusal (`TM R1.8`), plus shared-core regression evidence. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
+| `T1-TM` | 6 | `TM R1.1`, `TM R1.2` (solo), `TM R1.9` (non-blocking, deferred off critical path), `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, Marketing boundary rehearsal, commit-only creation, and fresh Marketing rehearsal. |
+
 ## Queue
 
 The cards in each project's tasks table are the queue. Do not copy them here.
 - [Organisation templates tasks](../../../projects/organisation-templates/tasks.md)
 - [Software development template tasks](../../../projects/software-development-template/tasks.md)
+- [Structured sense-checks tasks](../../../projects/structured-sense-checks/tasks.md)
 
 ## Changing a plan
 
@@ -111,3 +129,4 @@ The proposed [Workspace environments comparison](../../../projects/workspace-env
 | --- | --- | --- |
 | includes-project | project:organisation-templates | included |
 | includes-project | project:software-development-template | included |
+| includes-project | project:structured-sense-checks | included |

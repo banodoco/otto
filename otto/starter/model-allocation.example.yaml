@@ -1,0 +1,47 @@
+# Inert example sidecar, shipped to a workspace as `model-allocation.example.yaml`
+# by `otto new`, `otto setup` and `otto upgrade`. Otto only ever loads a file named
+# `model-allocation.yaml`, so this example changes nothing until you activate it:
+# copy it to `<workspace>/model-allocation.yaml`, beside the `model-routing.yaml`
+# it belongs to, or point `OTTO_MODEL_ALLOCATION` at it. Otto supplies this file
+# once and never rewrites a copy you have edited.
+#
+# Otto reads it through `otto.runtime.allocation`. This sidecar is optional: a
+# workspace without one simply uses the canonical bindings its routing file
+# already declares. It is also a pure data file — no Python module changes when
+# a rail is added, retargeted or retired.
+#
+# `rails` names an approved way to reach a model:
+#   model      required; an alias from your `model-routing.yaml`, or a concrete
+#              model id the executor will accept
+#   transport  "native" (default) or "cli"
+#   executor   the agent CLI that runs it; default "omp" (the native runtime)
+#   billing    the key a cooldown is filed under; default: the executor when it
+#              is not "omp", otherwise the model's provider
+#   effort     optional; inherits the route's effort from `model-routing.yaml`
+#   use_for    one line of intent
+#
+# `preferences` maps a route name to an ordered, comma-separated list of rail
+# names: the first rail that is neither paused nor missing from this host wins.
+# The canonical binding in `model-routing.yaml` is always the implicit final
+# fallback, so never repeat it here, and every name listed must be a rail above.
+#
+# A local state file (`~/.local/state/otto-routing/state.json`, or
+# `OTTO_ROUTING_STATE`) records owner overrides, credit windows and per-billing
+# cooldowns; `python3 -m otto.runtime.allocation status` shows how each route
+# resolves right now. No endpoints, credentials or tokens belong in this file.
+
+name: example-allocation
+
+rails:
+  subscription-cli:
+    model: team.primary-model
+    transport: cli
+    executor: agent-cli
+    billing: agent-subscription
+    use_for: The subscription allowance that runs before any metered fallback
+
+preferences:
+  # Subscription-first for the judgment routes; everything else keeps using the
+  # canonical binding of `model-routing.yaml`.
+  review: subscription-cli
+  plan_judgment: subscription-cli

@@ -1,5 +1,10 @@
 # Fleet operations
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-fleet-operations; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Managed workers](../../managed-workers.md) (active) · [AWS worker environment](../../../projects/aws-worker-environment/plan.md) · [Astrid Dev implementation and fleet qualification](../../../projects/fleet-qualification/plan.md) · [Managed worker retirement](../../../projects/managed-worker-retirement/plan.md) · [Managed worker startup](../../../projects/managed-worker-startup/plan.md) · [Session history and recovery](../../../projects/session-history-and-recovery/plan.md) · [Main and subagent log backup](../../../projects/session-log-backup/plan.md) · [Shared GitHub reads](../../../projects/shared-github-reads/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** fleet-operations
 
 **Release:** [managed-workers](../../managed-workers.md)
@@ -20,7 +25,7 @@
 
 ## Separate worker tasks from review stops
 
-Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent `completion_reviewer` for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
+Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent review route from [`model-routing.yaml`](../../../model-routing.yaml) (`review`) for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
 
 ## Coordination boards
 

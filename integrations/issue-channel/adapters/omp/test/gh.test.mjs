@@ -33,6 +33,17 @@ test('comments and events flatten paginated pages', async () => {
   assert.equal((await gw.events({ owner: 'o', repo: 'r', number: 1 }, {})).length, 2);
   // Read-only: every recorded call is a gh api read.
   assert.ok(gh.calls.every((call) => call[0] === 'gh' && call[1] === 'api'));
+  // Without `since` the whole thread is read, paging as needed.
+  assert.ok(gh.calls.every((call) => call.join(' ').includes('--paginate --slurp')));
+  assert.ok(!gh.calls.some((call) => call.join(' ').includes('since=')));
+});
+
+test('comments narrows to a since window when one is supplied', async () => {
+  const gh = new GitHubFake();
+  gh.setComments([comment(1, 'alice', 'a')]);
+  const gw = gatewayFrom(gh);
+  assert.equal((await gw.comments({ owner: 'o', repo: 'r', number: 7 }, { since: '2025-12-31T23:59:00.000Z', cwd: '/tmp' })).length, 1);
+  assert.deepEqual(gh.calls, [['gh', 'api', '--paginate', '--slurp', 'repos/o/r/issues/7/comments?per_page=100&since=2025-12-31T23%3A59%3A00.000Z']]);
 });
 
 test('classifies authenticated failures from gh exit codes', async () => {

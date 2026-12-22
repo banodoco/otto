@@ -27,14 +27,16 @@ worker_user = "worker"
 
 # Component pins. `omp` is the runtime; `watcher` is pinned separately so an
 # unavailable watcher cannot silently ride along with the runtime; `patch` and
-# `proof` are the artefacts a worker returns. Exact `MAJOR.MINOR.PATCH`
-# versions only.
+# `proof` are the artefacts a worker returns; `chromium` is the browser a proof
+# run needs on the worker. Every runtime pin is an exact `MAJOR.MINOR.PATCH`
+# version; `chromium` carries its own exact four-part pin.
 [profiles.astrid-dev]
 workspace = "astrid-dev"
 omp = "19.6.1"
 watcher = "0.4.2"
 patch = "1.0.0"
 proof = "1.1.0"
+chromium = "131.0.6778.85"
 
 [profiles.otto-dev]
 workspace = "otto-dev"
@@ -42,6 +44,27 @@ omp = "19.6.1"
 watcher = "0.4.2"
 patch = "1.0.0"
 proof = "1.1.0"
+chromium = "131.0.6778.85"
+
+# The raised fleet host cap this image is reviewed against (chunk C3). Host
+# machinery raised the cap from 3 to 8; the image states the number it expects
+# so a proof run needs nothing from the owner's machine.
+[host]
+cap = 8
+
+# Base apt packages every profile installs before it accepts work (F8/P1).
+# ``git-lfs`` must be present so a worker hydrates the real LFS objects a task
+# references (astrid checkpoints, model archives) instead of committing a
+# pointer file. Each pin is exact; a floating pin is refused by the loader.
+[packages]
+git-lfs = "3.5.1"
+
+# The startup verification a worker runs before it accepts work (P3).
+# ``sync-omp --check`` proves the worker's OMP ``modelRoles`` mirror the routing
+# document (no drift) and writes nothing, so a drifted worker refuses work
+# instead of running on a stale mirror.
+[startup]
+model_routing = ["python3", "-m", "otto.runtime.routing", "sync-omp", "--check"]
 
 # Role bindings. The checklist asks for four separated identities: the
 # provisioning identity, the task execution role, the application task role

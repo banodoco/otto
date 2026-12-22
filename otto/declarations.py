@@ -16,20 +16,20 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from typing import Callable, Mapping
 
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
 from .records import _live_lines, load_records
 from .templates import _tables, _task_cell
-from .transitions import Decision, Effect, Gate, Guard, Receipt
+from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 TOP_KEYS = {"version", "name", "description", "arguments", "state",
             "bindings", "authority", "guards", "effects"}
-GUARD_BUILTINS = {"field-in", "field-present", "actor-allowed"}
+GUARD_BUILTINS = {"field-in", "field-present", "actor-allowed", "path-exists"}
 EFFECT_BUILTINS = {"set-field", "update-row", "append-row", "tick-row",
                    "record-template", "board-issue", "board-comment",
                    "refresh-views"}
@@ -46,6 +46,118 @@ def _loc(source: DeclarationSourceMap, key) -> SourceLocation:
 
 def _err(source: DeclarationSourceMap, key, message: str) -> LocatedError:
     return LocatedError(_loc(source, key), message)
+
+
+_VALID_KINDS = frozenset({"value", "str", "int", "bool", "array"})
+
+
+@dataclass(frozen=True)
+class F:
+    """One field of a structural grammar.
+
+    ``kind`` is the TOML shape the field must take: ``"value"`` (unconstrained),
+    ``"str"``, ``"int"``, ``"bool"`` or ``"array"``. ``nonempty`` and ``line``
+    tighten a string (or every string in an array); an unknown ``kind`` is
+    refused at construction. A field is data — the one walker in :func:`check`
+    is its only reader — so a grammar edit is a declaration edit and never a
+    second code path.
+    """
+
+    kind: str = "value"
+    nonempty: bool = True
+    line: bool = False
+
+    def __post_init__(self):
+        if self.kind not in _VALID_KINDS:
+            raise ValueError(f"unknown field kind {self.kind!r}")
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A closed table grammar: each field's name and its typed spec.
+
+    ``fields`` is an ordered sequence of ``(name, spec)`` pairs, ``spec`` an
+    :class:`F` leaf or a nested :class:`Shape`; a bare ``str`` name is carried
+    as the unconstrained ``F("value")``. ``required`` names the fields that must
+    be present. The walker reads only the names (for the unknown/missing
+    envelope); the specs are the grammar's own per-field description, which a
+    generator reads — no second code path.
+    """
+
+    fields: tuple = ()
+    required: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "fields", tuple(
+            (entry, F("value")) if isinstance(entry, str) else (entry[0], entry[1])
+            for entry in self.fields))
+        object.__setattr__(self, "required", tuple(self.required))
+
+
+def _label(key) -> str:
+    return str(key[-1]) if key else "declaration"
+
+
+def check(data, grammar, *, key=(), source=None, errors=None):
+    """The one structural ``otto.toml`` walker.
+
+    Walks ``data`` against ``grammar`` — a :class:`Shape` for a table or an
+    :class:`F` for a leaf — appending located errors to ``errors`` and returning
+    ``(value, errors)``, where ``value`` is the structurally usable value
+    (``{}``, ``()``, ``""``, ``0`` or ``False`` where the shape refused).
+    ``check`` is strictly structural: the ordered semantic passes run once over
+    its result, never here, so the ``(declaration_or_None, located_errors)``
+    order, wording and source keys are preserved.
+    """
+    errs = [] if errors is None else errors
+    if isinstance(grammar, Shape):
+        if not isinstance(data, dict):
+            errs.append(_err(source, key, f"{_label(key)} must be a table"))
+            return {}, errs
+        names = tuple(name for name, _ in grammar.fields)
+        for name in data:
+            if name not in names:
+                errs.append(_err(source, key + (name,), f"unknown key {name!r}"))
+        for name in grammar.required:
+            if name not in data:
+                errs.append(_err(source, key, f"missing required key {name!r}"))
+        return data, errs
+    if grammar.kind == "str":
+        if not isinstance(data, str) or (grammar.nonempty and not data.strip()):
+            errs.append(_err(source, key, "must be a nonempty string"))
+            return "", errs
+        if grammar.line and any(c in data for c in "\r\n"):
+            errs.append(_err(source, key, "must be one line"))
+        return data, errs
+    if grammar.kind == "int":
+        if not isinstance(data, int) or isinstance(data, bool):
+            errs.append(_err(source, key, "must be an integer"))
+            return 0, errs
+        return data, errs
+    if grammar.kind == "bool":
+        if not isinstance(data, bool):
+            errs.append(_err(source, key, "must be a boolean"))
+            return False, errs
+        return data, errs
+    if grammar.kind == "array":
+        if not isinstance(data, list) or (grammar.nonempty and not all(
+                isinstance(item, str) and item.strip() for item in data)):
+            errs.append(_err(source, key, "must be an array of nonempty strings"))
+            return (), errs
+        return tuple(data), errs
+    return data, errs
+
+
+_STRING = F("str")
+_DESCRIPTION = F("str", line=True)
+_STRING_ARRAY = F("array")
+_DECLARATION_TYPED = {"version": F("int"), "name": _STRING,
+                      "description": _DESCRIPTION}
+DECLARATION = Shape(
+    tuple((name, _DECLARATION_TYPED.get(name, F("value")))
+          for name in sorted(TOP_KEYS)),
+    ("version", "name", "description", "arguments"))
+_BINDING_ANY = Shape(("name", "kind"))
 
 
 @dataclass(frozen=True)
@@ -182,40 +294,6 @@ def load_declaration_workspace(root):
                       MappingProxyType({}))
 
 
-class _Validator:
-    def __init__(self, source: DeclarationSourceMap, stem: str):
-        self.source = source
-        self.stem = stem
-        self.errors: list[LocatedError] = []
-
-    def fail(self, key, message: str):
-        self.errors.append(_err(self.source, key, message))
-
-    def table(self, value, key, allowed, required=()):
-        if not isinstance(value, dict):
-            self.fail(key, f"{key[-1] if key else 'declaration'} must be a table")
-            return {}
-        for name in value:
-            if name not in allowed:
-                self.fail(key + (name,), f"unknown key {name!r}")
-        for name in required:
-            if name not in value:
-                self.fail(key, f"missing required key {name!r}")
-        return value
-
-    def string(self, value, key, *, line=False) -> str:
-        if not isinstance(value, str) or not value.strip():
-            self.fail(key, "must be a nonempty string")
-            return ""
-        if line and any(c in value for c in "\r\n"):
-            self.fail(key, "must be one line")
-        return value
-
-    def strings(self, value, key) -> tuple:
-        if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-            self.fail(key, "must be an array of nonempty strings")
-            return ()
-        return tuple(value)
 
 
 def _validate_valueref(v, key, fail, *, args, bindings, effects=(), allow_result=True,
@@ -287,17 +365,17 @@ def _validate_inputs(inputs, key, fail, **ctx):
 
 
 def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
-    v = _Validator(source, stem)
-    fail = v.fail
+    from . import builtins as _builtins
+
+    errors: list[LocatedError] = []
+
+    def fail(key, message: str):
+        errors.append(_err(source, key, message))
+
     if not isinstance(data, dict):
         fail((), "declaration must be a table")
-        return None, v.errors
-    for name in data:
-        if name not in TOP_KEYS:
-            fail((name,), f"unknown key {name!r}")
-    for name in ("version", "name", "description", "arguments"):
-        if name not in data:
-            fail((), f"missing required key {name!r}")
+        return None, errors
+    data, errors = check(data, DECLARATION, source=source, errors=errors)
     if type(data.get("version")) is not int or data.get("version") != 1:
         fail(("version",), "unsupported declaration version; expected 1")
     name = data.get("name") if isinstance(data.get("name"), str) else ""
@@ -305,7 +383,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         fail(("name",), f"invalid command name {name!r}")
     elif name != stem:
         fail(("name",), f"command name {name!r} must equal file stem {stem!r}")
-    description = v.string(data.get("description", ""), ("description",), line=True)
+    description, errors = check(data.get("description", ""), _DESCRIPTION,
+                                key=("description",), source=source, errors=errors)
     # arguments
     raw_args = data.get("arguments", [])
     arguments = []
@@ -317,9 +396,10 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         raw_args = []
     for i, entry in enumerate(raw_args):
         key = ("arguments", i)
-        entry = v.table(entry, key, {"name", "type", "position", "flags", "required",
-                                     "repeat", "choices", "default", "help"},
-                        ("name", "type"))
+        entry, errors = check(
+            entry, Shape(("name", "type", "position", "flags", "required",
+                          "repeat", "choices", "default", "help"), ("name", "type")),
+            key=key, source=source, errors=errors)
         aname = entry.get("name")
         if not isinstance(aname, str) or not _NAME.fullmatch(aname or ""):
             fail(key + ("name",), f"invalid argument name {aname!r}")
@@ -342,7 +422,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             if atype == "boolean":
                 fail(key, "boolean arguments must be flags")
         if has_flags:
-            flags = v.strings(entry.get("flags"), key + ("flags",))
+            flags, errors = check(entry.get("flags"), _STRING_ARRAY,
+                                  key=key + ("flags",), source=source, errors=errors)
             for fl in flags:
                 if not fl.startswith("--") or len(fl) < 3 or any(c.isspace() for c in fl):
                     fail(key + ("flags",), f"invalid flag {fl!r}")
@@ -361,7 +442,9 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             elif entry["repeat"] and not has_flags:
                 fail(key + ("repeat",), "repeat arguments must be flags")
         if "choices" in entry:
-            choices = v.strings(entry["choices"], key + ("choices",)) if atype == "string" else entry["choices"]
+            choices = (check(entry["choices"], _STRING_ARRAY, key=key + ("choices",),
+                             source=source, errors=errors)[0]
+                       if atype == "string" else entry["choices"])
             if atype == "integer":
                 if not isinstance(choices, list) or not choices or not all(type(c) is int for c in choices):
                     fail(key + ("choices",), "integer choices must be a nonempty array of integers")
@@ -380,10 +463,13 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         arguments.append(entry)
     if sorted(positions) != list(range(1, len(positions) + 1)):
         fail(("arguments",), "positional arguments must be contiguous from 1")
+    arg_specs = {a["name"]: a for a in arguments
+                 if isinstance(a.get("name"), str)}
     # state
     reader = None
     if "state" in data:
-        state = v.table(data["state"], ("state",), {"reader"}, ("reader",))
+        state, errors = check(data["state"], Shape(("reader",), ("reader",)),
+                              key=("state",), source=source, errors=errors)
         reader = state.get("reader")
         if not isinstance(reader, str) or not _RULE_NAME.fullmatch(reader or "") or ".." in (reader or ""):
             fail(("state", "reader"), f"invalid state reader name {reader!r}")
@@ -408,16 +494,21 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         elif bname in binding_names:
             fail(key + ("name",), f"duplicate binding name {bname!r}")
         if kind == "record":
-            entry = v.table(entry, key, {"name", "kind", "record_kind", "id"},
-                            ("name", "kind", "record_kind", "id"))
-            v.string(entry.get("record_kind", ""), key + ("record_kind",))
+            entry, errors = check(
+                entry, Shape(("name", "kind", "record_kind", "id"),
+                             ("name", "kind", "record_kind", "id")),
+                key=key, source=source, errors=errors)
+            check(entry.get("record_kind", ""), _STRING, key=key + ("record_kind",),
+                  source=source, errors=errors)
             _validate_valueref(entry.get("id"), key + ("id",), fail,
                                args=arg_names, bindings=set(binding_names),
                                allow_result=False)
         elif kind == "row":
-            entry = v.table(entry, key, {"name", "kind", "owner", "file", "section",
-                                         "header", "key_columns", "key", "key_mode"},
-                            ("name", "kind", "owner", "header", "key_columns", "key"))
+            entry, errors = check(
+                entry, Shape(("name", "kind", "owner", "file", "section",
+                              "header", "key_columns", "key", "key_mode"),
+                             ("name", "kind", "owner", "header", "key_columns", "key")),
+                key=key, source=source, errors=errors)
             owner = entry.get("owner")
             if not isinstance(owner, str) or owner not in binding_by_name or binding_by_name[owner].get("kind") != "record":
                 fail(key + ("owner",), f"row owner {owner!r} must name an earlier record binding")
@@ -426,11 +517,14 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                 if not isinstance(fval, str) or _path_reason(fval, allow_dot=False):
                     fail(key + ("file",), f"invalid contained sibling file {fval!r}")
             if "section" in entry:
-                v.string(entry.get("section", ""), key + ("section",))
-            header = v.strings(entry.get("header"), key + ("header",))
+                check(entry.get("section", ""), _STRING, key=key + ("section",),
+                      source=source, errors=errors)
+            header, errors = check(entry.get("header"), _STRING_ARRAY,
+                                   key=key + ("header",), source=source, errors=errors)
             if header and len(set(header)) != len(header):
                 fail(key + ("header",), "header columns must be unique")
-            key_columns = v.strings(entry.get("key_columns"), key + ("key_columns",))
+            key_columns, errors = check(entry.get("key_columns"), _STRING_ARRAY,
+                                        key=key + ("key_columns",), source=source, errors=errors)
             if not key_columns:
                 fail(key + ("key_columns",), "key_columns must be nonempty")
             for col in key_columns:
@@ -449,7 +543,7 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                                        bindings=set(binding_names), allow_result=False)
         else:
             fail(key + ("kind",), f"invalid binding kind {kind!r}; expected record or row")
-            entry = v.table(entry, key, {"name", "kind"})
+            entry, errors = check(entry, _BINDING_ANY, key=key, source=source, errors=errors)
         if isinstance(bname, str):
             binding_names.add(bname)
             binding_by_name[bname] = entry
@@ -458,27 +552,34 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     authority = None
     if "authority" in data:
         akey = ("authority",)
-        authority = v.table(data["authority"], akey, {"actor", "allowed", "roles", "source"},
-                            ("actor", "allowed", "roles", "source"))
+        authority, errors = check(
+            data["authority"], Shape(("actor", "allowed", "roles", "source"),
+                                     ("actor", "allowed", "roles", "source")),
+            key=akey, source=source, errors=errors)
         _validate_valueref(authority.get("actor"), akey + ("actor",), fail,
                            args=arg_names, bindings=binding_names, allow_result=False)
         _validate_valueref(authority.get("allowed"), akey + ("allowed",), fail,
                            args=arg_names, bindings=binding_names, allow_result=False)
-        roles = v.strings(authority.get("roles"), akey + ("roles",))
+        roles, errors = check(authority.get("roles"), _STRING_ARRAY,
+                              key=akey + ("roles",), source=source, errors=errors)
         if not roles:
             fail(akey + ("roles",), "roles must be nonempty")
-        v.string(authority.get("source", ""), akey + ("source",))
+        check(authority.get("source", ""), _STRING, key=akey + ("source",),
+              source=source, errors=errors)
     # guards
     raw_guards = data.get("guards", [])
     guards = []
     guard_ids: set[str] = set()
+    override_args: set[str] = set()
     if not isinstance(raw_guards, list):
         fail(("guards",), "guards must be an array")
         raw_guards = []
     for i, entry in enumerate(raw_guards):
         key = ("guards", i)
-        entry = v.table(entry, key, {"id", "builtin", "rule", "check", "inputs",
-                                     "context", "source", "satisfied_by"}, ("id", "source"))
+        entry, errors = check(
+            entry, Shape(("id", "builtin", "rule", "check", "inputs", "context",
+                          "source", "satisfied_by", "override"), ("id", "source")),
+            key=key, source=source, errors=errors)
         gid = entry.get("id")
         if not isinstance(gid, str) or not _NAME.fullmatch(gid or ""):
             fail(key + ("id",), f"invalid guard id {gid!r}")
@@ -499,11 +600,19 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         if "satisfied_by" in entry:
             if "rule" not in entry:
                 fail(key + ("satisfied_by",), "satisfied_by is allowed only for rule guards")
-            for nm in v.strings(entry["satisfied_by"], key + ("satisfied_by",)):
+            names, errors = check(entry["satisfied_by"], _STRING_ARRAY,
+                                  key=key + ("satisfied_by",), source=source, errors=errors)
+            for nm in names:
                 if not _RULE_NAME.fullmatch(nm):
                     fail(key + ("satisfied_by",), f"invalid decision reader name {nm!r}")
         _validate_inputs(entry.get("inputs"), key + ("inputs",), fail, args=arg_names,
                          bindings=binding_names, allow_result=False)
+        if entry.get("builtin") == "path-exists":
+            _validate_path_exists_inputs(entry.get("inputs"), key + ("inputs",),
+                                         fail, binding_by_name)
+        if "override" in entry:
+            _validate_guard_override(entry, key, arg_specs, override_args, _builtins,
+                                     fail, source, errors)
         if "context" in entry and isinstance(entry["context"], dict):
             for cname, cval in entry["context"].items():
                 if cname not in ("base", "event", "body_file"):
@@ -524,8 +633,10 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         fail(("effects", 0), "missing-authority: effectful declaration must declare [authority]")
     for i, entry in enumerate(raw_effects):
         key = ("effects", i)
-        entry = v.table(entry, key, {"id", "builtin", "rule", "inputs", "purpose",
-                                     "record", "requires"}, ("id",))
+        entry, errors = check(
+            entry, Shape(("id", "builtin", "rule", "inputs", "purpose", "record",
+                          "requires", "list_join"), ("id",)),
+            key=key, source=source, errors=errors)
         eid = entry.get("id")
         if not isinstance(eid, str) or not _NAME.fullmatch(eid or ""):
             fail(key + ("id",), f"invalid effect id {eid!r}")
@@ -536,6 +647,16 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             fail(key, "effect requires exactly one of builtin or rule")
         if "builtin" in entry and entry["builtin"] not in EFFECT_BUILTINS:
             fail(key + ("builtin",), f"unknown effect builtin {entry['builtin']!r}")
+        if "list_join" in entry:
+            lj = entry["list_join"]
+            if entry.get("builtin") not in _builtins.LIST_JOIN_EFFECTS:
+                fail(key + ("list_join",),
+                     "list_join is allowed only on a data-writing builtin")
+            elif not isinstance(lj, str) or lj not in _builtins.LIST_JOIN_POLICIES:
+                fail(key + ("list_join",), f"unknown list_join policy {lj!r}")
+            elif lj == "newline" and entry.get("builtin") != "record-template":
+                fail(key + ("list_join",),
+                     "the 'newline' policy is allowed only on record-template")
         if "rule" in entry and (not isinstance(entry["rule"], str) or not _RULE_NAME.fullmatch(entry["rule"])):
             fail(key + ("rule",), f"invalid rule name {entry['rule']!r}")
         if "purpose" in entry and entry["purpose"] != "fix":
@@ -559,7 +680,9 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                              effects=tuple(effect_ids), allow_result=True)
         if "record" in entry:
             rkey = key + ("record",)
-            record = v.table(entry["record"], rkey, {"target", "values"}, ("target", "values"))
+            record, errors = check(entry["record"], Shape(("target", "values"),
+                                                          ("target", "values")),
+                                   key=rkey, source=source, errors=errors)
             target = record.get("target")
             if not isinstance(target, str) or target not in binding_by_name:
                 fail(rkey + ("target",), f"record target {target!r} is not a declared binding")
@@ -579,8 +702,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         if isinstance(eid, str):
             effect_ids.append(eid)
         effects.append(entry)
-    if v.errors:
-        return None, v.errors
+    if errors:
+        return None, errors
     decl = Declaration(name, description, rel, source,
                        MappingProxyType(dict(data)),
                        tuple(arguments), reader, tuple(bindings),
@@ -654,6 +777,90 @@ def _validate_append_inputs(inputs, key, fail, binding_by_name, ctx):
         for fname, fval in row.items():
             _validate_valueref(fval, key + ("row", fname), fail, args=ctx["args"],
                                bindings=set(ctx["bindings"]), effects=(), allow_result=False)
+
+
+def _validate_path_exists_inputs(inputs, key, fail, binding_by_name):
+    """Path-exists-specific shape on top of the generic input validation."""
+    if not isinstance(inputs, dict):
+        fail(key, "path-exists inputs must be a table")
+        return
+    for nm in inputs:
+        if nm not in {"path", "base", "record", "allow_dir"}:
+            fail(key + (nm,), f"unknown path-exists input {nm!r}")
+    if "path" not in inputs:
+        fail(key, "path-exists requires input 'path'")
+    base = inputs.get("base")
+    base_value = (base.get("literal")
+                  if isinstance(base, dict) and set(base) == {"literal"} else None)
+    if base is not None and base_value not in ("root", "record"):
+        fail(key + ("base",), "path-exists base must be the literal 'root' or 'record'")
+    if base_value == "record":
+        if "record" not in inputs:
+            fail(key, "path-exists base 'record' requires input 'record'")
+    elif "record" in inputs:
+        fail(key + ("record",), "path-exists record is allowed only when base is 'record'")
+    if "record" in inputs:
+        rec = inputs["record"]
+        if isinstance(rec, dict) and set(rec) == {"binding"}:
+            target = binding_by_name.get(rec["binding"])
+            if target is None or target.get("kind") != "record":
+                fail(key + ("record",), "path-exists record must name a record binding")
+        else:
+            fail(key + ("record",), "path-exists record must be a binding reference")
+    if "allow_dir" in inputs:
+        ad = inputs["allow_dir"]
+        if not (isinstance(ad, dict) and set(ad) == {"literal"}
+                and isinstance(ad["literal"], bool)):
+            fail(key + ("allow_dir",), "path-exists allow_dir must be a literal boolean")
+
+
+def _validate_guard_override(entry, key, arg_specs, override_args, builtins_module,
+                             fail, source, errors):
+    """Validate one optional ``[guards.override]`` against its guard and args."""
+    okey = key + ("override",)
+    ov, errors = check(entry["override"], Shape(("arg", "min_length", "codes"),
+                                                ("arg", "min_length", "codes")),
+                       key=okey, source=source, errors=errors)
+    builtin = entry.get("builtin")
+    overridable = builtins_module.OVERRIDABLE_GUARD_CODES
+    if builtin not in overridable:
+        label = builtin or entry.get("rule") or entry.get("check")
+        fail(okey, f"override is not allowed on guard {label!r}")
+        return
+    allowed_codes = overridable[builtin]
+    arg = ov.get("arg")
+    if isinstance(arg, str):
+        if arg in override_args:
+            fail(okey + ("arg",), f"override argument {arg!r} already backs another guard")
+        override_args.add(arg)
+    if not isinstance(arg, str) or not _NAME.fullmatch(arg or ""):
+        fail(okey + ("arg",), f"invalid override argument name {arg!r}")
+    elif arg not in arg_specs:
+        fail(okey + ("arg",), f"unknown argument {arg!r}")
+    else:
+        spec = arg_specs[arg]
+        if spec.get("type") != "string":
+            fail(okey + ("arg",), "override argument must be a string argument")
+        if spec.get("required"):
+            fail(okey + ("arg",), "override argument must be optional")
+        if spec.get("repeat"):
+            fail(okey + ("arg",), "override argument must not repeat")
+        if "default" in spec:
+            fail(okey + ("arg",), "override argument must not have a default")
+    min_length = ov.get("min_length")
+    if type(min_length) is not int or not 1 <= min_length <= 1024:
+        fail(okey + ("min_length",), "min_length must be an integer between 1 and 1024")
+    codes = ov.get("codes")
+    if (not isinstance(codes, list) or not codes
+            or not all(isinstance(c, str) and c.strip() for c in codes)):
+        fail(okey + ("codes",), "codes must be a nonempty array of strings")
+    elif len(set(codes)) != len(codes):
+        fail(okey + ("codes",), "codes must be unique")
+    else:
+        for code in codes:
+            if code not in allowed_codes:
+                fail(okey + ("codes",),
+                     f"code {code!r} is not overridable for {builtin!r}")
 
 
 def discover_declarations(root: Path, directory: str | None, *,
@@ -786,11 +993,137 @@ def _arity(func, expected: int) -> bool:
     return len(params) == expected
 
 
+def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
+    """The packaged dispatch rules factory: `[dispatch]` needs no dev module.
+
+    Named as `rules = "packaged:dispatch"`. It composes the packaged dispatch
+    machinery over the workspace's declared manifest, so a workspace can
+    declare dispatch without an adapter module of its own.
+    """
+    from .dispatch_commands import bind_command_rules, register_command_decisions
+    from .dispatch_ports import bind_dispatch_rules
+
+    if workspace.config.dispatch is None:
+        return RuleRegistry()
+    return bind_command_rules(
+        bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
+
+
+#: The optional workspace-adapter export that supplies the ``[dispatch]`` domain
+#: ports (``cards``/``actors``/``boards``/``authority``/``proofs``/…) for a
+#: workspace whose ``rules = "packaged:software"``. Its registry is merged
+#: beneath the packaged dispatch composition, so the manifest's ``[bindings]``
+#: resolve through the same lookup a workspace adapter uses. Absent, a
+#: ``[dispatch]`` workspace resolves only the packaged defaults and fails closed
+#: on any binding it cannot provide.
+SOFTWARE_DISPATCH_EXPORT = "software_dispatch_rules"
+
+#: The optional workspace-adapter export that supplies the ``[dispatch]`` board
+#: reader -- the invocation-local ``hb_reader`` factory ``bind_dispatch_rules``
+#: memoizes -- for a workspace whose ``rules = "packaged:software"``. It lets a
+#: workspace (or a test rig) point the packaged dispatch composition at a
+#: non-``gh`` transport without an edit to ``otto/dispatch_ports.py``. Absent,
+#: the packaged factory keeps ``boards.default_board_reader()``.
+SOFTWARE_BOARD_READER_EXPORT = "software_board_reader"
+
+
+def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
+    """The workspace adapter's optional ``[dispatch]`` port registry, or empty."""
+    if workspace.config.adapters is None or workspace._module is None:
+        return RuleRegistry()
+    export = getattr(workspace._module, SOFTWARE_DISPATCH_EXPORT, None)
+    if not callable(export):
+        return RuleRegistry()
+    supplied = export(workspace)
+    if isinstance(supplied, RuleRegistry):
+        return supplied
+    if isinstance(supplied, Mapping):
+        return RuleRegistry(supplied.get("readers", {}), supplied.get("predicates", {}),
+                            supplied.get("effects", {}), supplied.get("decisions", {}))
+    raise workspace.source_map.error(
+        ("adapters", "module"),
+        f"export {SOFTWARE_DISPATCH_EXPORT!r} must return a rule registry")
+
+
+def _adapter_board_reader(workspace: Workspace):
+    """The workspace adapter's optional ``software_board_reader`` factory, or None."""
+    if workspace.config.adapters is None or workspace._module is None:
+        return None
+    export = getattr(workspace._module, SOFTWARE_BOARD_READER_EXPORT, None)
+    if export is None:
+        return None
+    if not callable(export):
+        raise workspace.source_map.error(
+            ("adapters", "module"),
+            f"export {SOFTWARE_BOARD_READER_EXPORT!r} must be an invocation-local reader factory")
+    return export
+
+
+def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
+    """The packaged software rules factory: `software.lifecycle` needs no adapter.
+
+    Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
+    selected software workspace's dispatch manifests declare (``[state] reader =
+    "software.lifecycle"``). For ``task-close`` the reader joins the authored
+    pack to the workspace's declared ``[dispatch]`` snapshot and its
+    ``software_proofs`` export through ``software_close_state``; every other
+    command is the pack reader alone. Without the declared dispatch binding the
+    join fails closed, so a plain selected workspace needs no adapter module of
+    its own.
+
+    A workspace that declares ``[dispatch]`` supplies its domain ports through
+    the optional ``software_dispatch_rules`` adapter export (mirroring
+    ``[transitions].rules``); the packaged factory only composes them.
+    """
+    from .software_lifecycle import software_lifecycle_reader
+
+    dispatch = RuleRegistry()
+    if workspace.config.dispatch is not None:
+        from .dispatch_commands import bind_command_rules, register_command_decisions
+        from .dispatch_ports import bind_dispatch_rules
+        supplied = _adapter_dispatch_registry(workspace)
+        dispatch = bind_command_rules(
+            bind_dispatch_rules(workspace, register_command_decisions(supplied),
+                                hb_reader=_adapter_board_reader(workspace)))
+    snapshot = dispatch.readers.get("dispatch.snapshot")
+    readers = dict(dispatch.readers)
+    readers["software.lifecycle"] = RuleEntry(
+        software_lifecycle_reader(workspace, snapshot.func if snapshot else None),
+        source="packaged:software")
+    return RuleRegistry(readers, dict(dispatch.predicates),
+                        dict(dispatch.effects), dict(dispatch.decisions))
+
+
+PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
+                                   "software": _packaged_software_rules})
+
+
+def rule_factory(workspace: Workspace) -> Callable:
+    """Resolve the declared transition rules factory without executing it.
+
+    A bare `[transitions].rules` name is an export of the loaded workspace
+    adapter module, unchanged. A `packaged:<name>` value names a factory
+    shipped in the otto package and needs no workspace adapter.
+    """
+    reg = workspace.config.transitions
+    if reg is None:
+        raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
+    if reg.packaged is None:
+        return workspace.export(reg.rules, declaration=("transitions", "rules"))
+    factory = PACKAGED_RULES.get(reg.packaged)
+    if factory is None:
+        raise workspace.source_map.error(
+            ("transitions", "rules"),
+            f"unknown packaged rules factory {reg.packaged!r}; expected "
+            + ", ".join(sorted(PACKAGED_RULES)))
+    return factory
+
+
 def load_rule_registry(workspace: Workspace) -> RuleRegistry:
     reg = workspace.config.transitions
-    if reg is None or not reg.rules:
+    if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
-    factory = workspace.export(reg.rules, declaration=("transitions", "rules"))
+    factory = rule_factory(workspace)
     try:
         result = factory(workspace)
     except Exception as exc:
@@ -1210,7 +1543,7 @@ def _builtin_effects(workspace, decl, entry, bound, env, source):
     try:
         effects = _builtins.effect_for(
             entry["builtin"], root=workspace.root, workspace=workspace,
-            bound=bound, source=source)
+            bound=bound, source=source, list_join=entry.get("list_join"))
     except _builtins.Refusal as exc:
         raise _GateFailure(exc.gate) from exc
     return effects, True
@@ -1374,6 +1707,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     env["bindings"] = handles
     # Authority (present block always evaluated; effectful absence is structural).
     checked: list[str] = []
+    overridden: list[OverrideRecord] = []
     actor = None
     if decl.authority is not None:
         checked.append("authority")
@@ -1395,19 +1729,29 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     context = Context(workspace.root, decl.name, MappingProxyType(dict(args)),
                       MappingProxyType(dict(state_values)),
                       MappingProxyType(dict(handles)), actor, invocation)
-    # Guards: all independent findings in one pass.
+    # Guards: all independent findings in one pass. A guard that declares an
+    # override is cleared only when its own waivable gates arrive with a valid
+    # reason through its one argument; otherwise it is checked normally.
     for gi, guard in enumerate(decl.guards):
-        checked.append(str(guard.get("id")))
+        gid = str(guard.get("id"))
         gsrc = str(guard.get("source", ""))
         raw_inputs = guard.get("inputs") or {}
         bound = _resolve_inputs(raw_inputs, env)
+        override = guard.get("override")
         if "builtin" in guard:
             try:
-                gf = _builtin_guard(guard["builtin"], bound, gsrc, actor)
-                findings.extend(gf)
+                gf = _builtin_guard(guard["builtin"], bound, gsrc, actor,
+                                    root=workspace.root)
             except Exception as exc:
-                findings.append(Gate("guard-error", str(exc), gsrc))
+                gf = [Gate("guard-error", str(exc), gsrc)]
+            if override:
+                _apply_guard_override(gid, gsrc, override, gf, args, checked,
+                                      findings, overridden)
+            else:
+                checked.append(gid)
+                findings.extend(gf)
         elif "rule" in guard:
+            checked.append(gid)
             entry = registry.predicates[guard["rule"]]
             try:
                 out = entry.func(context, bound)
@@ -1446,6 +1790,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                     if not any((f.kind, f.code, f.message, f.source) == key for f in findings):
                         findings.append(finding)
         elif "check" in guard:
+            checked.append(gid)
             ctx_map = {}
             for cname, cref in (guard.get("context") or {}).items():
                 cval = _resolve(cref, env)
@@ -1468,7 +1813,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                                      role=actor[0] if actor else None))
     if findings:
         return Receipt(decl.name, is_dry, tuple(checked),
-                       tuple(_finding_text(f) for f in findings), findings=tuple(findings))
+                       tuple(_finding_text(f) for f in findings),
+                       findings=tuple(findings), overridden=tuple(overridden))
     # Prepare effects (factories/probes read-only; nothing applied yet).
     prepared = []  # dicts: id, effects, entry, bound, source, record, requires, purpose
     prep_gates: list[Gate] = []
@@ -1512,9 +1858,10 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         all_findings = tuple(findings + prep_gates)
         return Receipt(decl.name, is_dry, tuple(checked),
                        tuple(_finding_text(f) for f in all_findings),
-                       findings=all_findings)
+                       findings=all_findings, overridden=tuple(overridden))
     if errors:
-        return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors))
+        return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors),
+                       overridden=tuple(overridden))
     # Preflight every effect before applying any. This snapshot is only a preview.
     planned_changes, planned_posts = [], []
     preview_skipped: list[str] = []
@@ -1535,10 +1882,11 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
             planned_changes.append(f"{item['id']}.record")
     if errors:
         return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(preview_skipped),
-                       errors=tuple(errors))
+                       errors=tuple(errors), overridden=tuple(overridden))
     if is_dry:
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
-                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped))
+                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped),
+                       overridden=tuple(overridden))
     # Apply in declared order; record sub-effects follow their producer.
     changed: list[str] = []
     posted: list[str] = []
@@ -1633,7 +1981,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 break
             outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
     return Receipt(decl.name, False, tuple(checked), changed=tuple(changed),
-                   posted=tuple(posted), skipped=tuple(skipped), errors=tuple(errors))
+                   posted=tuple(posted), skipped=tuple(skipped),
+                   errors=tuple(errors), overridden=tuple(overridden))
 
 
 def _record_effects(workspace, target, values, description):
@@ -1644,6 +1993,55 @@ def _record_effects(workspace, target, values, description):
         raise ValueError(exc.gate.message) from exc
 
 
-def _builtin_guard(name, bound, source, actor=None):
+def _builtin_guard(name, bound, source, actor=None, root=None):
     from . import builtins as _builtins
-    return _builtins.guard(name, bound, source, actor)
+    return _builtins.guard(name, bound, source, actor, root=root)
+
+
+def _apply_guard_override(gid, gsrc, override, gates, args, checked, findings,
+                          overridden):
+    """Clear a guard's own waivable gates through its one override argument.
+
+    The argument is optional: absent means the guard is checked normally. When
+    supplied, the guard is cleared only if every gate it raised is on the
+    guard's allowlist and the argument carries a valid one-line reason of at
+    least ``min_length`` characters. A pass with a supplied argument is the
+    ``override-unused`` refusal; an exception never clears a pass.
+    """
+    oarg = override["arg"]
+    raw = args.get(oarg)
+    if not gates:
+        checked.append(gid)
+        if raw is not None:
+            findings.append(Gate(
+                "override-unused",
+                f"override argument {oarg!r} was supplied for guard {gid!r}, "
+                "which already passed", gsrc))
+        return
+    ocodes = frozenset(override["codes"])
+    if raw is None or not all(g.code in ocodes for g in gates):
+        checked.append(gid)
+        findings.extend(gates)
+        return
+    if not isinstance(raw, str) or (raw != "" and not raw.isprintable()) \
+            or len(raw) > 1024:
+        checked.append(gid)
+        findings.extend(gates)
+        findings.append(Gate(
+            "override-invalid",
+            f"override argument {oarg!r} must be one printable line of at "
+            "most 1024 characters", gsrc))
+        return
+    trimmed = raw.strip()
+    if len(trimmed) < override["min_length"]:
+        checked.append(gid)
+        findings.extend(gates)
+        findings.append(Gate(
+            "override-too-short",
+            f"override argument {oarg!r} must be at least "
+            f"{override['min_length']} characters", gsrc))
+        return
+    # The exception stands: the guard is cleared and recorded apart from the
+    # ordinary checked findings, and its own gates are not refusals.
+    overridden.append(OverrideRecord(gid, tuple(g.code for g in gates),
+                                     oarg, trimmed))

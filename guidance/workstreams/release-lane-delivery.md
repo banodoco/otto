@@ -35,6 +35,23 @@ The release lead inventories the served and candidate identities, existing proje
 
 Divide the release with the owner. Group projects where shared surfaces, pins, capacity or dependencies need coordination. For each boundary agree what one lane must deliver before another can proceed, who proves it and what can run independently. A small release can combine Lead and orchestrator explicitly.
 
+#### Choose branch and integration strategy
+
+Size the workspace before dividing it.
+
+**Sizing question:** are consumers isolated by an immutable pin or tag, or does merging to `main` immediately affect live users or a coupled multi-repo build?
+
+The answer fixes the integration strategy, and the strategy fixes where cards branch, what lands on `main` and when a consumer may move. The runtime already names these strategies: `direct-to-main`, `project-branch` and `release-train` are read from each project's declared policy (`otto/policies.py`) and resolved per project in `otto/runtime/brief.py`, so one lane may mix them.
+
+| Strategy | Where cards branch and integrate | Worked example |
+| --- | --- | --- |
+| `direct-to-main` | Each card opens its own PR straight to `main` from an isolated per-card branch; consumers stay on their pinned SHA/tag, so throughput is highest and no branch drifts. | Otto's `runtime-and-allocation` lane: card PRs merge directly to `main`, consumers keep their pinned SHA/tag. |
+| `project-branch` → `main` + pin/tag *(default)* | Coupled multi-card slices integrate on `project/<slug>` and qualify together at `RS<n>`/`R` before landing on `main`; consumers upgrade only on a qualified release tag. | Otto's `dispatch-mechanism`, `organisations` and `architecture-consolidation` releases. |
+| `release/<n>` | Several projects qualify together on a `release/<n>` integration branch while `main` stays the live integration trunk, so no part reaches users before the release is cut and merged to `main`. | Astrid (`astrid-dev`), integrating its App, Agent and Runtime projects on `release/<n>` before cutting and merging to `main`. |
+| `release-train` | One coordinated change lands across several repositories as one atomic unit, frozen by manifest digest and owner approval (`templates/release-train/`). | Declared for a single project pack; see the release-train template. |
+
+**All four produce proper governed releases.** Merging a qualified task or project slice to `main` early is never package publication: the release master still governs the commitment, cut SHA, qualification bar, owner decision, publication receipt and every consumer-pin handoff. `main` is a landing target, never the qualification or adoption decision. Declare the chosen strategy once, in the release master; landing uses [Merge](merge.md) and the publication gate is [Release qualification and closure](release-qualification.md#procedure).
+
 Record the commitment, allocation, cut line, qualification bar, publication and adoption gates and reserved decisions in the release master. Link the owner's actual scope and start decisions from each brief. If work moves between lanes, confirm the owner's authority for the move, update both briefs and [hand over](hand-over.md) the existing assignment. Preserve holders, history and review limits.
 
 Use the following homes, resolving their concrete paths and relations from the workspace's actual configuration rather than inventing file or CLI names. The opt-in [delivery composition](../../templates/delivery/README.md) provides the default `releases/<release>.md` master, `releases/<release>/briefs/<lane>.md` brief, and existing canonical project packs (`plan.md`, `inputs.md`, `tasks.md`). Honor compatible local declarations and names; a continuing lane can retain its original path. With the default delivery pipeline, `otto pipeline show delivery release:<release>` inspects declared structure, not authority or live readiness.
@@ -48,6 +65,10 @@ Use the following homes, resolving their concrete paths and relations from the w
 | Configured board | Each sender, accountable receiver | Addressed decisions, reservations, handoffs, evidence and cursors; never a second task or authority ledger. |
 
 A lane may continue across releases with the same identity; keep historical relationships readable. Select one governing release for the current delivery run, not exactly one lifetime membership. The lower brief may narrow an authorized higher ruling, not widen it or weaken the operating laws. Explicitly record combined responsibilities without adding sessions or a second accountable writer. A hosted delegate answers to its accountable host; a separate whole-project manager answers for that project. Refer a cross-lane, pin or release-wide decision to the lead and a consequential scope, permission, spend or publication decision to the owner unless already delegated. Record the ruling and its condition/next action once.
+
+#### Place a project on a running lane
+
+Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free.
 
 ### 2. Establish readiness before starting or resuming
 
@@ -85,7 +106,7 @@ On takeover, [transfer custody](#resume-and-replace) before rearming. Inspect th
 
 #### Managed worker brief
 
-Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run. Include the resolved role instructions. When the profile delegates X and S work, direct those authors to give most separable implementation, investigation and tests to approved N helpers. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through `completion_reviewer` even if evidence gathering is N.
+Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run: the routes, models and efforts come from the workspace's `model-routing.yaml`. Include the resolved role instructions. When a route declares `delegate_to`, direct that author to give most separable implementation, investigation and tests to the named helper route. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through the profile's review route (`review`, or `completion_reviewer` where declared) even if evidence gathering is N.
 
 Give the worker the bounded card above, the creator and reply destination, commit and stop rules, and any helper limits. Include the relevant role and lane instructions at fixed revisions or verify access from the worker host. Resolve provider, model and effort from the approved binding. A route alone cannot determine effort.
 
@@ -105,6 +126,14 @@ The manager or the brief's authorized integrator:
 The manager runs the project's declared independent review stops via [Review](review.md) on the exact candidate and accepted finite allowance. Routes choose effort, not reviews. A nonauthor returns evidence-backed findings; the manager records kept findings as bounded cards or reasoned dispositions. An unchanged reviewed tree may carry its verdict with tree equality and separate exact merged-head proof; changed relevant inputs require appropriate proof/review under the accepted allowance. Escalate unresolved blocking findings at the limit rather than resetting rounds. A bounded fix check is not a fresh independent review.
 
 For project handoff, reconcile accepted tasks, dependencies, completion and reviewed range with current landing source. Return PLAN READY (or the locally declared equivalent) with exact integrated identity, review verdicts/consumed budget, required project proof and claims left to the lane. The named accountable proof owner proves the integrated candidate at its load-bearing join. The authorized integrator uses [Merge](merge.md) and configured landing policy; project landing can be directly on main while the release still governs it. Neither a task merge nor an ordinary project landing is package publication. Contribution intake, land/merge/review/green and queue mechanics remain with their existing owners and local contribution policy; do not duplicate them here or infer bot activation or policy eligibility from a release receipt. Reuse the generic Intake for issues and the accepted shared PR form candidates (scope, implementation review and completion) when their owning contribution implementation is available and selected. Keep contribution-specific claim and product-PR review forms local, including local labels, destinations and product fields. This interface selection neither creates those forms nor implements, activates or publishes contribution automation.
+
+#### Lead-owned miscellaneous contributions
+
+Finished work that reaches a release outside its plan — a contributor's branch or pull request, a parked experiment, a patch completed elsewhere — still belongs to that release, and is **one derived state**, never a second hand-maintained checklist beside `tasks.md`. File it as a **standing intake row** in the release's active sweep or contributions project, derived from its actual source branch/PR, exact head, proof and accountable receiver. A board comment, DM or issue reply is a pointer to that row, never a substitute for it; never let a contribution exist only as an unowned board comment or a stray branch.
+
+**Custody transfers on placement.** The moment a row carries a branch/PR and its proof, integration ownership passes to the Release Lead, or to the active sweep/fixes lane it dispatches to. The Lead either merges directly when the change is clean and green against the release base, or dispatches it through that lane to rebase onto the release base, resolve conflicts and failing CI, re-prove and land in the release's declared repository order. Routine base drift and failing CI are the Lead's from then on, never handed back to the contributor; a genuine product or scope question goes to the contributor or owner with the exact decision needed.
+
+**The gate is terminal, not another checklist.** The release closes only when every intake row has reached one terminal state — `landed`, `carried` or `declined`, each with its reason and receiver — that is, `unresolved(release) == []`. No row is left without a disposition, and no contribution is lost because it was not on the plan.
 
 ### 5. Check in, resume and replace
 
@@ -170,7 +199,7 @@ Push and preserve in-flight work, or explicitly inventory local/unpushed work an
 
 ### 6. Qualify, publish or carry forward
 
-Use [Release qualification and closure](release-qualification.md#procedure). The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one.
+Use [Release qualification and closure](release-qualification.md#procedure). The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one. The lead also dispositions every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) as `landed`, `carried` or `declined` before the release closes.
 
 Freeze or identify the exact integrated candidate as the local bar requires. Separate project acceptance, package/release publication, installed artifact identity and actual consumer adoption. A version string, tag, reviewed PR or merged project does not establish qualification. Verify the immutable source-to-artifact mapping and actual authorized publication decision; do not move tags or consumer pins, turn on live automation, or spend without authority. Required missing/stale proof blocks qualification; explicitly record accepted limitations at the proper decision level. Use the selected workspace's accepted qualification/publication/carry procedure and guard when available; the lead remains the accountable receiver for missing claims. If the required guard or integrated proof does not exist, stop at that boundary rather than inventing a passing check or publication command. This page only hands off those decisions and evidence.
 

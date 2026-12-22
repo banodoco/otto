@@ -5,12 +5,16 @@ the pinned spec in ``image.toml`` into three things an operator can inspect
 before a paid deployment:
 
 1. a **pinned CPU image spec** — an immutable base, a foreign-architecture
-   refusal and four independently pinned runtime components (``omp``, the
-   separately pinned ``watcher``, ``patch`` and ``proof``);
+   refusal, four independently pinned runtime components (``omp``, the
+   separately pinned ``watcher``, ``patch`` and ``proof``) plus a pinned
+   ``chromium`` browser a proof run needs on the worker;
 2. **role bindings** — the four separated identities the checklist asks for
    (provisioning, task execution, application task, cleanup);
 3. **startup checks** — a worker installs a profile into a clean home and then
    *refuses* a mismatched revision or access it was not assigned.
+
+The spec also states the raised fleet host cap (``host.cap``) the image is
+reviewed against, so a proof run needs nothing from the owner's machine.
 
 It is deliberately offline. It imports only the standard library, never calls
 AWS and never builds, pushes or runs an image. ``install`` writes files into a
@@ -33,10 +37,30 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
+
+# The workspace runtime declaration owns the capability vocabulary; this image
+# layer is validated against it rather than keeping a second list. The import is
+# deferred so the module still loads as a file path, and falls back to the
+# repository root when it is executed without the package on ``sys.path``.
+
+
+def capability_schema() -> frozenset[str]:
+    """The capability vocabulary a profile's layers are checked against."""
+
+    try:
+        from otto.config import runtime_capability_schema
+    except ImportError:  # pragma: no cover - a checkout run without the package
+        if str(Path(__file__).resolve().parents[3]) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from otto.config import runtime_capability_schema
+    return runtime_capability_schema()
+
 
 # The build never touches AWS. This flag is asserted by the tests so that a
 # future edit cannot quietly turn the offline definition into a live caller.
@@ -47,6 +71,16 @@ MODE = "offline"
 # its own, not ride along with ``omp``.
 COMPONENTS = ("omp", "watcher", "patch", "proof")
 
+# The browser a proof run needs on the worker (chunk C3). Its release train is
+# four-part (``MAJOR.MINOR.PATCH.BUILD``), so it carries its own exact-pin rule
+# rather than the runtime components' three-part one; it is still never a
+# floating tag. ``IMAGE_COMPONENTS`` is everything an install writes and the
+# startup check refuses.
+BROWSER_COMPONENT = "chromium"
+BROWSER_PACKAGE = "chromium-browser"
+BROWSER_PIN = re.compile(r"^\d+\.\d+\.\d+(\.\d+)?$")
+IMAGE_COMPONENTS = COMPONENTS + (BROWSER_COMPONENT,)
+
 # The four separated identities from the checklist's "Before apply" step 4.
 ROLE_NAMES = ("provisioning", "task-execution", "application", "cleanup")
 
@@ -54,12 +88,65 @@ ROLE_NAMES = ("provisioning", "task-execution", "application", "cleanup")
 # image with its own review.
 CPU = "cpu"
 
+
+# The raised fleet host cap this image is reviewed against (chunk C3). The
+# image states the number of hosts it may sit in; a value above the planning
+# ceiling is refused rather than silently accepted.
+HOST_CAP_FIELD = "cap"
+HOST_CAP_CEILING = 16
+
+
+# The base apt packages every profile installs (F8/P1). Each carries an exact
+# pin -- ``MAJOR.MINOR.PATCH`` with an optional ``-N`` Debian revision -- and a
+# floating pin is refused. ``git-lfs`` is required: a worker must hydrate the
+# real LFS objects a task references (astrid checkpoints, model archives), so
+# its absence is refused like a floating pin rather than silently accepted.
+PACKAGES_FIELD = "packages"
+LFS_PACKAGE = "git-lfs"
+PACKAGE_PIN = re.compile(r"^\d+\.\d+\.\d+(?:-\d+)?$")
+
+# The startup verification a worker runs before it accepts work (P3). The
+# command is invoked with the injected runner and must exit 0; ``sync-omp
+# --check`` proves the OMP ``modelRoles`` mirror the routing document (no drift)
+# and writes nothing, so a drifted worker refuses work instead of running on a
+# stale mirror.
+STARTUP_FIELD = "startup"
+STARTUP_MODEL_ROUTING_FIELD = "model_routing"
+SYNC_OMP_COMMAND = ("python3", "-m", "otto.runtime.routing", "sync-omp", "--check")
+
+# The tools the worker image installs which must actually run before it accepts
+# work (chunk C11). Each is invoked as ``<tool> --version`` and must exit 0 with
+# non-empty, tool-identifying output, so a zero-byte shim fails the preflight
+# instead of being trusted. The runner is injected at the call site so this
+# module keeps its offline guarantee and imports no ``subprocess``.
+DEFAULT_TOOLS = ("omp", "uv", LFS_PACKAGE)
+
+# A runner takes an ``argv`` sequence and returns ``(returncode, output)``.
+Runner = Callable[[Sequence[str]], tuple[int, str]]
+
 # Exact ``MAJOR.MINOR.PATCH`` pins only. A floating tag, a range or a channel
 # name is refused before an installation is trusted.
 EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
 
 # Digest shape shared with the AW-1 planner.
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+# A tool identifies itself by opening the line with its own name -- optionally
+# reached through a path -- and coupling a version to it on that line, across
+# ``/`` or whitespace and an optional ``v``/``version`` label: ``omp/17.4.0``,
+# ``uv 0.13.17 (...)``, ``git version 2.43.0`` and ``omp v1.2`` all identify the
+# tool, while ``luv 1.0.0`` and ``chomp 1.0.0`` do not. Because the name must
+# open the line, a banner that merely mentions the tool beside a number
+# (``[ERROR] uv 0.4.0 ...``, ``bash: uv 0.4.0: permission denied``,
+# ``uv: error: ...``) never identifies it.
+TOOL_VERSION = re.compile(r"\d+\.\d+")
+# A line carrying a failure word is a banner, never a version report, even when
+# it opens with the tool name and a version (``uv 0.4.0: cannot ...``).
+TOOL_FAILURE = re.compile(
+    r"(?<![\w-])(?:err(?:or)?|fatal|warn(?:ing)?|fail(?:ed|ure|s)?|"
+    r"not\s+found|not\s+installed|no\s+such\s+file|permission\s+denied|"
+    r"refused|unrecogni[sz]ed|traceback|cannot|can't)\b",
+    re.IGNORECASE)
 
 # Where an installation lives inside a home, mirroring the Astrid convention.
 MANAGED_DIR = Path(".astrid/managed")
@@ -175,10 +262,193 @@ def validate_spec(spec: Mapping[str, Any]) -> list[Finding]:
                         f"'{component}' must carry an exact MAJOR.MINOR.PATCH pin, not '{pin}'",
                     )
                 )
+        browser = _text(profile.get(BROWSER_COMPONENT))
+        if not BROWSER_PIN.fullmatch(browser):
+            findings.append(
+                Finding(
+                    "browser.floating",
+                    f"profiles.{name}.{BROWSER_COMPONENT}",
+                    f"'{BROWSER_COMPONENT}' must carry an exact numeric pin, not '{browser}'",
+                )
+            )
 
     for finding in validate_roles(spec):
         findings.append(finding)
+    for finding in validate_capabilities(spec):
+        findings.append(finding)
+    for finding in validate_host_cap(spec):
+        findings.append(finding)
+    for finding in validate_packages(spec):
+        findings.append(finding)
+    for finding in validate_startup(spec):
+        findings.append(finding)
     return findings
+
+
+def validate_capabilities(
+    spec: Mapping[str, Any], *, required: Sequence[str] = ()
+) -> list[Finding]:
+    """Validate each profile's capability layers against the workspace schema.
+
+    A profile may declare ``capabilities = [...]``: the layers it can provide.
+    Every name must come from ``otto.config``'s runtime capability vocabulary,
+    and a run may name ``required`` capabilities that some profile must supply.
+    """
+
+    findings: list[Finding] = []
+    schema = capability_schema()
+    profiles = _mapping(spec.get("profiles"))
+    provided: set[str] = set()
+    for name, raw in profiles.items():
+        profile = _mapping(raw)
+        declared = profile.get("capabilities")
+        if declared is None:
+            continue
+        label = f"profiles.{name}.capabilities"
+        if not isinstance(declared, (list, tuple)):
+            findings.append(
+                Finding("capability.invalid", label, "capabilities must be an array of names")
+            )
+            continue
+        seen: set[str] = set()
+        for layer in declared:
+            text = _text(layer)
+            if not text or text != layer:
+                findings.append(
+                    Finding("capability.invalid", label, "each capability must be a name")
+                )
+                continue
+            if text not in schema:
+                findings.append(
+                    Finding("capability.unknown", label,
+                            f"'{text}' is not in the runtime capability schema")
+                )
+                continue
+            if text in seen:
+                findings.append(
+                    Finding("capability.duplicate", label, f"'{text}' is declared twice")
+                )
+                continue
+            seen.add(text)
+        provided |= seen
+
+    for capability in required:
+        if _text(capability) not in provided:
+            findings.append(
+                Finding("capability.unavailable", "capabilities",
+                        f"no profile provides the required capability '{_text(capability)}'")
+            )
+    return findings
+
+
+def host_cap(spec: Mapping[str, Any]) -> int:
+    """Return the declared raised host cap, or ``0`` when it is absent."""
+
+    cap = _mapping(spec.get("host")).get(HOST_CAP_FIELD)
+    if isinstance(cap, bool) or not isinstance(cap, int):
+        return 0
+    return cap
+
+
+def validate_host_cap(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the raised fleet host cap the worker image is reviewed against."""
+
+    findings: list[Finding] = []
+    cap = _mapping(spec.get("host")).get(HOST_CAP_FIELD)
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap <= 0:
+        findings.append(
+            Finding(
+                "host.cap_invalid",
+                f"host.{HOST_CAP_FIELD}",
+                "the raised host cap must be a positive whole number",
+            )
+        )
+        return findings
+    if cap > HOST_CAP_CEILING:
+        findings.append(
+            Finding(
+                "host.cap_exceeded",
+                f"host.{HOST_CAP_FIELD}",
+                f"host cap {cap} exceeds the {HOST_CAP_CEILING}-host planning ceiling",
+            )
+        )
+    return findings
+
+
+def package_pins(spec: Mapping[str, Any]) -> dict[str, str]:
+    """The image's base package pins, keyed by apt package name (F8/P1)."""
+
+    return {str(name): _text(pin) for name, pin in _mapping(spec.get(PACKAGES_FIELD)).items()}
+
+
+def validate_packages(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the image's pinned base packages (F8/P1). Never raises.
+
+    ``git-lfs`` is required: a worker must hydrate the real LFS objects a task
+    references, so its absence is refused like a floating pin.
+    """
+
+    packages = spec.get(PACKAGES_FIELD)
+    if packages is None:
+        return [Finding("packages.missing", PACKAGES_FIELD,
+                        "the image must declare its base packages")]
+    if not isinstance(packages, Mapping) or not packages:
+        return [Finding("packages.invalid", PACKAGES_FIELD,
+                        "packages must be a non-empty mapping of name to pin")]
+    findings: list[Finding] = []
+    if LFS_PACKAGE not in packages:
+        findings.append(Finding("packages.lfs_missing", f"{PACKAGES_FIELD}.{LFS_PACKAGE}",
+                                f"the worker image must install '{LFS_PACKAGE}'"))
+    for name, raw in packages.items():
+        pin = _text(raw)
+        if not PACKAGE_PIN.fullmatch(pin):
+            findings.append(Finding("package.floating", f"{PACKAGES_FIELD}.{name}",
+                                    f"'{name}' must carry an exact pin, not '{pin}'"))
+    return findings
+
+
+def startup_command(spec: Mapping[str, Any]) -> tuple[str, ...]:
+    """The worker's startup model-routing command as an argv tuple (P3)."""
+
+    startup = _mapping(spec.get(STARTUP_FIELD))
+    return tuple(str(part) for part in _sequence(startup.get(STARTUP_MODEL_ROUTING_FIELD)))
+
+
+def validate_startup(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the worker's startup verification (P3). Never raises.
+
+    The worker must run ``sync-omp --check`` before it accepts work: it proves
+    the OMP ``modelRoles`` mirror the routing document (no drift) and writes
+    nothing. A missing section, a non-command value or any other command is
+    refused.
+    """
+
+    startup = spec.get(STARTUP_FIELD)
+    if startup is None:
+        return [Finding("startup.missing", STARTUP_FIELD,
+                        "the worker's startup checks are required")]
+    if not isinstance(startup, Mapping):
+        return [Finding("startup.invalid", STARTUP_FIELD, "startup must be a mapping")]
+    label = f"{STARTUP_FIELD}.{STARTUP_MODEL_ROUTING_FIELD}"
+    argv = startup.get(STARTUP_MODEL_ROUTING_FIELD)
+    if not isinstance(argv, (list, tuple)) or not argv:
+        return [Finding("startup.invalid", label,
+                        "a startup command must be a non-empty array of arguments")]
+    if any(not isinstance(part, str) or not part for part in argv):
+        return [Finding("startup.invalid", label,
+                        "each startup argument must be a non-empty string")]
+    if tuple(argv) != SYNC_OMP_COMMAND:
+        return [Finding("startup.sync_omp_missing", label,
+                        "the worker must run '" + " ".join(SYNC_OMP_COMMAND) + "' at startup")]
+    return []
+
+
+def _apt_packages(spec: Mapping[str, Any], entry: Mapping[str, Any]) -> str:
+    """The exact-pinned apt arguments the recipe installs."""
+
+    items = [f"{BROWSER_PACKAGE}={_text(entry.get(BROWSER_COMPONENT))}"]
+    items += [f"{name}={pin}" for name, pin in sorted(package_pins(spec).items())]
+    return " ".join(items)
 
 
 def validate_roles(spec: Mapping[str, Any]) -> list[Finding]:
@@ -230,6 +500,8 @@ def render_build(spec: Mapping[str, Any], profile: str) -> str:
     if profile not in profiles:
         raise ImageRejected([Finding("profile.unknown", "profile", f"unknown profile '{profile}'")])
 
+    lfs_pin = package_pins(spec).get(LFS_PACKAGE, "")
+    startup = " ".join(startup_command(spec))
     lines = [
         "# Rendered from deploy/aws/image/image.toml (AW-2).",
         "# Offline artefact for review; not built here.",
@@ -238,11 +510,22 @@ def render_build(spec: Mapping[str, Any], profile: str) -> str:
         f'LABEL org.banodoco.astrid.profile="{profile}"',
         f'LABEL org.banodoco.astrid.arch="{_text(spec.get("arch"))}"',
         f'LABEL org.banodoco.astrid.accelerator="{_text(spec.get("accelerator"))}"',
+        f'LABEL org.banodoco.astrid.browser="{BROWSER_COMPONENT}"',
+        f'LABEL org.banodoco.astrid.host_cap="{host_cap(spec)}"',
+        f'LABEL org.banodoco.astrid.git_lfs_pin="{lfs_pin}"',
+        f'LABEL org.banodoco.astrid.startup_model_routing="{startup}"',
         "ENV "
         + " \\\n    ".join(
             [f'ASTRID_MANAGED_PROFILE="{profile}"']
-            + [f'ASTRID_{c.upper()}_PIN="{_text(entry.get(c))}"' for c in COMPONENTS]
+            + [f'ASTRID_{c.upper()}_PIN="{_text(entry.get(c))}"' for c in IMAGE_COMPONENTS]
         ),
+        # A proof run needs a real browser on the worker (chunk C3) and every
+        # worker hydrates the objects a task references with git-lfs (F8/P1),
+        # so the image installs the pinned browser and base packages instead of
+        # reaching for the owner's machine.
+        f"RUN apt-get update && apt-get install -y --no-install-recommends "
+        f"{_apt_packages(spec, entry)} "
+        f"&& rm -rf /var/lib/apt/lists/*",
         f'USER {_text(spec.get("worker_user"))}',
         f"COPY --chown={_text(spec.get('worker_user'))} managed/ "
         f"{DEFAULT_HOME}/{MANAGED_DIR.as_posix()}/",
@@ -304,7 +587,7 @@ def install(profile: str, home: str | Path, spec: Mapping[str, Any] | None = Non
     components = target / COMPONENT_DIR
     components.mkdir(parents=True, exist_ok=True)
 
-    pins = {component: _text(entry.get(component)) for component in COMPONENTS}
+    pins = {component: _text(entry.get(component)) for component in IMAGE_COMPONENTS}
     for component, pin in pins.items():
         (components / component).write_text(_component_text(component, pin), encoding="utf-8")
 
@@ -370,7 +653,7 @@ def check_startup(
 
     installed_pins = _mapping(manifest.get("components"))
     components_dir = profile_dir(home) / COMPONENT_DIR
-    for component in COMPONENTS:
+    for component in IMAGE_COMPONENTS:
         expected = _text(entry.get(component))
         if _text(installed_pins.get(component)) != expected:
             findings.append(
@@ -435,6 +718,151 @@ def _check_assignment(
             )
         ]
     return []
+
+
+def _identifies(name: str, text: str) -> bool:
+    """Whether ``text`` reports ``name`` and its version, coupled on one line.
+
+    The name opens the line -- optionally reached through a path -- as a whole
+    token, and its version follows immediately, across ``/`` or whitespace and an
+    optional ``v``/``version`` label: ``omp/17.4.0``, ``uv 0.13.17 (...)``,
+    ``git version 2.43.0``, ``omp v1.2``. A longer word containing the name
+    (``luv`` for ``uv``, ``chomp`` for ``omp``) does not count, and neither does
+    a banner that only mentions the tool beside a number, because the name never
+    opens the line there. Returns True as soon as one line reports the tool.
+    """
+
+    report = re.compile(
+        rf"^[ \t]*(?:\S*/)?{re.escape(name)}(?:/|\s+(?:version\s+)?v?)"
+        rf"{TOOL_VERSION.pattern}", re.IGNORECASE)
+    return any(report.match(line) and not TOOL_FAILURE.search(line)
+               for line in text.splitlines())
+
+
+def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
+    """Run ``<tool> --version`` through ``run`` and require it to identify itself.
+
+    ``run`` is injected (``argv`` -> ``(returncode, output)``) so this module
+    keeps its offline guarantee and imports no ``subprocess``; it must translate
+    a missing or non-executable file -- a zero-byte shim -- into a non-zero
+    returncode rather than raising. A path is run as given but matched by its
+    basename, so ``/usr/local/bin/uv`` may report ``uv 0.5.1``. Returns every
+    failure; an empty list means the tool ran and named itself.
+    """
+
+    name = _text(tool)
+    if not name:
+        return [Finding("tool.unnamed", "tool", "a preflight tool must be named")]
+    base = Path(name).name
+    if not base:
+        return [Finding("tool.unnamed", name, f"'{name}' is not a tool name")]
+    try:
+        result = run([name, "--version"])
+    except Exception as exc:
+        return [Finding("tool.version_failed", name, f"'{name} --version' did not run: {exc}")]
+    if not isinstance(result, tuple) or len(result) != 2:
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned {result!r}, expected (returncode, output)",
+            )
+        ]
+    returncode, output = result
+    if type(returncode) is not int:
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned a non-integer status {returncode!r}",
+            )
+        ]
+    if returncode != 0:
+        return [Finding("tool.version_failed", name, f"'{name} --version' exited {returncode}")]
+    if not isinstance(output, str):
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned non-text output {output!r}",
+            )
+        ]
+    text = output.strip()
+    if not text:
+        return [Finding("tool.version_empty", name, f"'{name} --version' produced no output")]
+    if not _identifies(base, text):
+        return [
+            Finding(
+                "tool.version_unidentified",
+                name,
+                f"'{name} --version' output does not name the tool: {text!r}",
+            )
+        ]
+    return []
+
+
+def preflight_tools(tools: Iterable[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
+    """Refuse every installed tool whose ``<tool> --version`` does not identify it.
+
+    ``tools`` is materialised exactly once, so a one-shot iterable (a generator)
+    is checked rather than silently skipped by the emptiness test. A value that is
+    not an iterable of names -- a bare string, ``bytes``/``bytearray``, a mapping,
+    or a non-iterable such as ``123`` -- is refused as ``tool.invalid`` rather
+    than iterated into nonsense or raising out of the preflight.
+    """
+
+    if isinstance(tools, (str, bytes, bytearray, Mapping)) or not isinstance(tools, Iterable):
+        return [
+            Finding("tool.invalid", "tools", "tools must be an iterable of names, not a single value")
+        ]
+    names = tuple(tools)
+    if not names:
+        return [Finding("tool.none", "tools", "no tools to preflight")]
+    findings: list[Finding] = []
+    for tool in names:
+        findings.extend(preflight_tool(tool, run=run))
+    return findings
+
+
+def preflight_command(argv: Sequence[str], *, run: Runner) -> list[Finding]:
+    """Run one startup command through ``run`` and require it to exit 0 (P3).
+
+    ``run`` is injected (``argv`` -> ``(returncode, output)``) so this module
+    keeps its offline guarantee and imports no ``subprocess``. A non-zero exit
+    -- drift under ``sync-omp --check``, or a missing module -- refuses the
+    worker. Returns every failure; an empty list means the command exited 0.
+    """
+
+    command = tuple(str(part) for part in argv)
+    if not command:
+        return [Finding("startup.invalid", "command", "a startup command must not be empty")]
+    label = " ".join(command)
+    try:
+        result = run(command)
+    except Exception as exc:
+        return [Finding("startup.failed", label, f"'{label}' did not run: {exc}")]
+    if not isinstance(result, tuple) or len(result) != 2:
+        return [
+            Finding("startup.failed", label,
+                    f"'{label}' returned {result!r}, expected (returncode, output)")
+        ]
+    returncode, output = result
+    if type(returncode) is not int:
+        return [
+            Finding("startup.failed", label,
+                    f"'{label}' returned a non-integer status {returncode!r}")
+        ]
+    if returncode != 0:
+        detail = str(output).strip().splitlines()
+        tail = f": {detail[-1]}" if detail else ""
+        return [Finding("startup.failed", label, f"'{label}' exited {returncode}{tail}")]
+    return []
+
+
+def preflight_startup(spec: Mapping[str, Any], *, run: Runner) -> list[Finding]:
+    """Run the spec's startup verification through ``run`` (P3)."""
+
+    return preflight_command(startup_command(spec), run=run)
 
 
 def is_ready(findings: Sequence[Finding]) -> bool:

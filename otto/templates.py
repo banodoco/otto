@@ -12,7 +12,6 @@ import errno
 import hashlib
 import html
 import json
-from fnmatch import fnmatchcase
 from functools import cached_property
 import os
 from pathlib import Path, PurePosixPath
@@ -31,6 +30,7 @@ from . import __version__, markdown
 from .checks import Context, LINK
 from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
                      _path_reason, load_workspace, read_declaration)
+from .core.documents import matches as _matches
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .records import Record, RecordBatch, _live_lines, _read_source, load_records
@@ -62,6 +62,12 @@ PACKAGE_ROOT = _resource_root(Path(__file__))
 COMMON = ("plan.md", "inputs.md", "tasks.md")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
+#: The neutral, inert allocation example every fresh workspace receives beside
+#: its routing file. Otto's readers only ever load ``model-allocation.yaml``, so
+#: this example changes nothing until a workspace copies it to that name:
+#: packaging and ``otto new``/``setup``/``upgrade`` can hand it out without ever
+#: activating a rail policy, and Otto Dev's Codex-first policy is never shipped.
+ALLOCATION_EXAMPLE = "model-allocation.example.yaml"
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,7 @@ class DocumentRequirement:
 class TemplateManifest:
     name: str
     workstream: Path
+    reference: str
     anchor: str | None
     documents: tuple[DocumentRequirement, ...]
     location: SourceLocation
@@ -261,11 +268,32 @@ class _TemplateBindings:
         return names
 
     @cached_property
-    def guidance(self):
+    def _documents(self):
         from .skills.documents import discover_documents
-        docs = discover_documents(self.workspace.root, self.workspace.skill_config,
+        return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   include_replaced=True)
-        return {doc.canonical_id: doc for doc in docs}
+
+    @cached_property
+    def guidance(self):
+        return {doc.canonical_id: doc for doc in self._documents}
+
+    def effective_workstream(self, path: Path) -> Path:
+        """Resolve an authored owner-relative reference to its effective document.
+
+        The manifest must name the same procedure reverse navigation
+        (`otto.workstreams.guidance_uses`) resolves, or the two readers disagree
+        about authority (TM R1.6). Both call `effective_document` -- the one
+        replacement resolver -- so an authored reference and its replacement
+        resolve identically across selection, validation and reverse navigation.
+        A context that cannot build the inventory (creation and template
+        discovery run before guidance is installed) raises here instead of
+        silently keeping a stale authored file.
+        """
+        from .skills.documents import effective_document
+        document = next((doc for doc in self._documents if doc.path == path), None)
+        if document is None:
+            return path
+        return effective_document(document, self.guidance).path
 
 
 def _dependencies(data, key, source, name, bindings):
@@ -299,6 +327,7 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
 
 def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
                    bindings: _TemplateBindings | None) -> TemplateManifest:
+    from .skills.documents import effective_document
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -356,10 +385,12 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         doc = guidance.get(address)
         if doc is None or doc.kind != "workstream":
             _error(where, f"template {name}: unknown workstream {address!r}")
-        workstream = guidance[doc.replaced_by or address].path
+        workstream = effective_document(doc, guidance).path
     else:
         workstream = _relative(owner_root, address, where,
                                f"template {name}: workstream must resolve inside {owner_label}")
+        if bindings is not None:
+            workstream = bindings.effective_workstream(workstream)
     if workstream.suffix != ".md":
         _error(where, f"template {name}: workstream must name a Markdown document")
     if not _file(workstream, where):
@@ -425,7 +456,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
                        else f"is missing heading '## {heading}'")
             _error(where, f"template {name}: document source {example} {message}")
         documents.append(DocumentRequirement(normalized, example_path, tuple(required), field))
-    return TemplateManifest(name, workstream, anchor if separator else None,
+    return TemplateManifest(name, workstream, reference, anchor if separator else None,
                             tuple(documents), source.location(("name",)), path, owner_root,
                             kind, commands, checks)
 
@@ -506,6 +537,18 @@ def _field_rows(text: str, field: str):
             elif active:
                 body.append((line, value))
     return header, fenced, body
+
+
+def _header_declared(workspace: Workspace, record: Record, kind: RecordKind) -> bool:
+    """Whether the source declares a live header selector, indented included.
+
+    Indented selectors (up to three spaces) are valid Markdown but never reach
+    ``Record.fields``, so the source is inspected before the unrelated-record
+    shortcut. Only the header reader can declare one.
+    """
+    return (kind.reader == "headers"
+            and bool(_field_rows(_read_source(workspace, record.source.path),
+                                 kind.template_field)[0]))
 
 
 def _header_selection(text: str, source: SourceLocation, kind: str) -> TemplateSelection | None:
@@ -750,20 +793,6 @@ def _git(root: Path, *args: str) -> str:
     if result.returncode:
         raise ValueError(result.stderr.strip() or "Git command failed")
     return result.stdout
-
-
-def _matches(path: str, pattern: str) -> bool:
-    parts = PurePosixPath(path).parts
-    patterns = tuple(part for part in pattern.split("/") if part not in {"", "."})
-
-    def match(i, j):
-        if j == len(patterns):
-            return i == len(parts)
-        if patterns[j] == "**":
-            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
-        return i < len(parts) and fnmatchcase(parts[i], patterns[j]) and match(i + 1, j + 1)
-
-    return match(0, 0)
 
 
 def _rename_sources(root: Path, commit: str, roots: tuple[str, ...]) -> Mapping[str, set[str]]:
@@ -1027,12 +1056,15 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 source = SourceLocation(record.source.path, _h1(text))
                 selection = _selection(text, source)
             else:
-                # Leave unrelated records alone in workspaces with no template
-                # for this kind. Still diagnose an explicit wrong-kind selection.
-                if (not kind.pack and kind.name not in template_kinds
-                        and kind.template_field not in record.fields):
-                    continue
                 source = record.source
+                # Leave unrelated records alone in workspaces with no template
+                # for this kind, but inspect a valid header selector first: an
+                # explicit wrong-kind selection must still be refused at its
+                # authored line, even when the parsed fields omitted it.
+                if (not kind.pack and kind.name not in template_kinds
+                        and kind.template_field not in record.fields
+                        and not _header_declared(workspace, record, kind)):
+                    continue
                 selection = _record_selection(workspace, kind, record)
             if selection is None:
                 if not kind.pack:
@@ -1166,6 +1198,9 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
+    from .delivery_navigation import LINKS, block, enabled, marked
+    if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
+        lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)
     files["tasks.md"] = _seed_referenced_tasks(files["tasks.md"], manifest, files, shape)
     if ("kinds", "project") in workspace.source_map.locations and "pack_templates" not in workspace.paths:
@@ -1228,6 +1263,7 @@ def create_project(workspace: Workspace, folder: str, *, template: str = "standa
         raise ValueError(f"project identity already exists: {ref}")
     files = project_template_files(workspace, template, title=folder if title is None else title,
                                    package_root=package_root)
+    root.mkdir(parents=True, exist_ok=True)  # an inherited pack folder may be unfilled
     target.mkdir()  # exclusive; a racing destination is a refusal
     for path, content in files.items():
         destination = target / path
@@ -1250,11 +1286,25 @@ class GuidanceSetting:
 
 @dataclass(frozen=True)
 class OrganisationTemplate:
+    """The declarative operating model a shipped organisation owns.
+
+    ``project_templates`` names the packaged project manifests it binds.
+    ``documents`` names inherited packaged documents (globs of guidance and
+    templates) it ships and digests. ``declarations`` names packaged TOML
+    fragments composed into a freshly created workspace's ``otto.toml``.
+    ``copies`` names packaged sources written verbatim to a workspace path.
+    Every declared resource is digested, so a pin bump that changes an
+    inherited procedure is always visible to ``otto upgrade``.
+    """
+
     version: str
     project_templates: tuple[str, ...]
     starter_paths: tuple[str, ...]
     settings: tuple[GuidanceSetting, ...] = ()
     replaceable: tuple[str, ...] = ()
+    documents: tuple[str, ...] = ()
+    declarations: tuple[str, ...] = ()
+    copies: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1285,6 +1335,16 @@ class OrganisationBundle:
                 definition.overridable, explicit)
         return MappingProxyType(result)
 
+    def may_replace(self, anchor: str) -> bool:
+        """The one per-operation override inventory, read by every consumer.
+
+        A workspace may only replace a document whose anchor its organisation
+        declares ``replaceable``. The configuration reader, the guidance
+        renderer and ``otto upgrade`` all consult this method so an unlisted
+        anchor is refused everywhere and a listed one passes everywhere.
+        """
+        return anchor in self.entry.replaceable
+
 
 # Only the existing Foundation project workflow is ready for selection.
 # Record manifests are dependencies of a bundle, never organisation names.
@@ -1296,19 +1356,102 @@ _PROJECTS_V1 = OrganisationTemplate(
         "agent-tests/README.md", "agent-tests/golden-path.md",
         "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
     ),
+    # The inherited operating procedures a projects workspace reads. Declared
+    # so a pin bump surfaces a changed guidance document in the upgrade diff
+    # instead of concealing it; a legacy pin keeps its original digest.
+    documents=("guidance/**/*.md",),
     settings=(
         GuidanceSetting("check-in-cadence", 60, "minutes", "otto:workstreams/check-in#report-by-role"),
         GuidanceSetting("status-size", 10, "lines", "otto:workstreams/check-in#report-by-role"),
     ),
     replaceable=("otto:workstreams/plan", "otto:workstreams/iterate"),
 )
-ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1})
+
+# The software development workflow. It binds the same project manifests as the
+# Foundation pack, then ships and declares the packaged lifecycle it owns: the
+# delivery declarations and pipeline, the contribution forms, the declared
+# dispatch transitions and the inherited guidance. Selecting it composes the
+# release/lane operating model instead of dropping the workspace to a skeleton.
+# The per-operation override inventory for the software pack. A software
+# workspace may override these shared roles and workstreams — the same rails
+# Otto dev and astrid-dev already customize — and nothing else. Two of them
+# (plan, iterate) were the whole inherited set; the narrow tuple caused eleven
+# hard refusals on astrid-dev, so the inventory is declared in full here and
+# shared by the configuration reader, the renderer and upgrade.
+_SOFTWARE_REPLACEABLE = (
+    "otto:roles/leader", "otto:roles/manager", "otto:roles/orchestrator",
+    "otto:roles/worker",
+    "otto:workstreams/check-in", "otto:workstreams/green",
+    "otto:workstreams/hand-over", "otto:workstreams/improve",
+    "otto:workstreams/iterate", "otto:workstreams/merge",
+    "otto:workstreams/plan", "otto:workstreams/release-qualification",
+    "otto:workstreams/start-session", "otto:workstreams/switching-models",
+)
+# SW R1.1: the packaged dispatch transitions the software selection installs as
+# its own declared transitions. Each declares `[state] reader =
+# "software.lifecycle"` and binds only record kinds the software organisation
+# declares (project, lane). The manifests' declared readers are asserted in
+# tests/test_sw_r1_1_lifecycle_reader.py, so a new lifecycle manifest cannot
+# ship uninstalled and unaccounted for.
+_SOFTWARE_TRANSITIONS = (
+    "project-claim", "project-complete", "project-move", "project-new",
+    "project-ready", "review-start", "review-verdict", "task-close", "task-new",
+)
+# `chunk-admit` also declares `software.lifecycle`, but binds a `chunk` record
+# kind the software organisation does not declare. Installing it would either
+# strand a dangling binding or smuggle the loop/chunks project's kind into this
+# organisation, so it is deliberately out of scope until that ownership lands.
+_SOFTWARE_TRANSITION_EXCLUSIONS = ("chunk-admit",)
+_SOFTWARE_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("guidance/**/*.md", "templates/contribution/*",
+               "templates/delivery/*", "templates/dispatch/*"),
+    replaceable=_SOFTWARE_REPLACEABLE,
+    declarations=("templates/delivery/declarations.toml",
+                  "templates/delivery/transitions.toml"),
+    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),
+            *((f"templates/dispatch/{name}.toml", f"transitions/{name}.toml")
+              for name in _SOFTWARE_TRANSITIONS)),
+)
+# The portfolio hub. A Hub workspace is the control plane for many
+# repositories: it declares which workspaces exist, which channel carries a
+# workspace's reports, which schedule fires, which protocol governs it and
+# which role list operates it, so oversight is read from declarations instead
+# of reconstructed from memory. Each workspace record carries the repository's
+# Otto root and pin, its Lead board and host, and what it has in flight.
+# It binds the same project manifests as the other operational templates and
+# inherits the packaged guidance, but ships no delivery pipeline and copies no
+# host binding: the owner login, inbox identity, alert destinations,
+# credentials and fleet ceilings stay on the host, outside the agent-writable
+# workspace.
+_HUB_ROLES = ("chairman", "leader", "orchestrator", "manager", "worker")
+_HUB_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("guidance/**/*.md", "templates/hub/*", "templates/hub/roles/*"),
+    replaceable=_PROJECTS_V1.replaceable,
+    declarations=("templates/hub/declarations.toml",),
+    # The record template and the role list are the two authored sources a Hub
+    # workspace owns; each is written verbatim and names its guidance home.
+    copies=(("templates/hub/workspace.md", "workspaces/templates/workspace.md"),
+            *((f"templates/hub/roles/{role}.md", f"roles/{role}.md")
+              for role in _HUB_ROLES)),
+)
+ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1,
+                                           "software": _SOFTWARE_V1,
+                                           "hub": _HUB_V1})
 # Only known, shipped descriptions can interpret an earlier pin. Old package
 # bytes may be supplied for comparison, never as executable catalogue code.
-_HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1})
+_HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
+                                        ("software", "1"): _SOFTWARE_V1,
+                                        ("hub", "1"): _HUB_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
-               "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
+               "agent/stand-up.md", ALLOCATION_EXAMPLE,
+               "gaps/templates/gap.md", "vision.md")
 _VISION_PATHS = (
     ("subject.md", "vision/templates/subject.md"),
     ("aspiration.md", "vision/templates/aspiration.md"),
@@ -1322,6 +1465,17 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
                            starter_root: Path | None = None) -> OrganisationSelection:
     """Resolve a shipped name and bind its resources independently of install location."""
     return organisation_bundle(name, package_root=package_root, starter_root=starter_root).selection
+
+
+def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
+    """Whether a pin predates the complete resource inventory.
+
+    ``projects@1`` was digested before the inherited guidance inventory was
+    enumerated, so its digest omits those procedures and their consumers: a
+    matching digest alone cannot establish that every inherited procedure is
+    unchanged.
+    """
+    return name == "projects" and entry == _PROJECTS_V1
 
 
 def organisation_bundle(name: str, *, package_root: Path | None = None,
@@ -1348,6 +1502,23 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
                                  root, root / "templates", owner_label="package root")
         for path in (manifest.source, manifest.workstream, *(doc.source for doc in manifest.documents)):
             resources[path.relative_to(root).as_posix()] = path
+    # Declared inherited documents, composed declarations and workspace copies
+    # are the bundle's operating procedures; each is digested so an upgrade
+    # can surface a changed procedure rather than conceal it. A document first
+    # bound here was absent from a legacy pin's original resource list, so it
+    # stays out of that pin's backward-compatible digest yet is still diffed.
+    inherited_documents = set()
+    for pattern in entry.documents:
+        matched = sorted(path for path in root.glob(pattern) if path.is_file())
+        if not matched:
+            raise ValueError(f"organisation {name!r} declares no document for {pattern!r}")
+        for path in matched:
+            relative = path.relative_to(root).as_posix()
+            if relative not in resources:
+                inherited_documents.add(relative)
+            resources[relative] = path
+    for relative in (*entry.declarations, *(source for source, _ in entry.copies)):
+        resources[relative] = root / relative
     consumers = set()
     for setting in entry.settings:
         match = re.fullmatch(r"otto:(workstreams/[a-z0-9-]+)#([a-z0-9-]+)", setting.consumer)
@@ -1361,7 +1532,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
 
     # TM-2's projects@1 pin covered exactly the original resource list.
     # Bind the additional consumers and the complete manifest on new versions.
-    legacy = name == "projects" and entry == _PROJECTS_V1
+    legacy = legacy_selection(name, entry)
     digest = hashlib.sha256()
     identities, contents = {}, {}
     for relative, path in sorted(resources.items()):
@@ -1371,7 +1542,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
         contents[relative] = raw.decode("utf-8")
         identity = hashlib.sha256(raw)
         identities[relative] = identity.hexdigest()
-        if not legacy or relative not in consumers:
+        if not legacy or (relative not in consumers and relative not in inherited_documents):
             digest.update(relative.encode("utf-8") + b"\0" + identity.digest())
     if not legacy:
         digest.update(json.dumps(asdict(entry), sort_keys=True).encode("utf-8"))
@@ -1425,6 +1596,7 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
     files = {path.relative_to(starter).as_posix(): path.read_bytes()
              for path in sorted(starter.rglob("*"))
              if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+    # Starter resources include the inert allocation example by their own glob.
     _select_vision(files, vision, package_root, projects=True)
     return MappingProxyType(files)
 
@@ -1474,6 +1646,15 @@ def _select_vision(files: dict[str, bytes], vision: bool, package_root: Path, *,
                "Read the workspace README and the relevant project.")
 
 
+def allocation_example() -> bytes:
+    """The packaged neutral sidecar example, exactly as shipped.
+
+    It lives in the starter tree, so ``otto new`` writes it from ``_BASE_PATHS``
+    and this accessor feeds ``otto setup``/``otto upgrade`` the same bytes.
+    """
+    return (_STARTER_ROOT / ALLOCATION_EXAMPLE).read_bytes()
+
+
 def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True) -> dict[str, bytes]:
     """Project the Foundation resources for fresh creation only."""
     paths = _BASE_PATHS
@@ -1482,6 +1663,25 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
     files = {path: (_STARTER_ROOT / path).read_bytes() for path in paths}
     _select_vision(files, vision, PACKAGE_ROOT, projects=selection is not None)
     if selection:
+        entry = ORGANISATION_CATALOGUE[selection.name]
+        # The declared operating model is written before the selection record,
+        # so a created workspace carries its release/lane declarations and
+        # pipeline instead of an empty skeleton.
+        for source, target in entry.copies:
+            files[target] = (PACKAGE_ROOT / source).read_bytes()
+        if selection.name == "software":
+            from .delivery_navigation import MAP, PROJECTS, block
+            # These are fresh workspace seeds from the existing delivery/* inventory.
+            # Older software@1 inventories remain readable during upgrade preview.
+            delivery = PACKAGE_ROOT / "templates/delivery"
+            files["strategy.md"] = (delivery / "strategy.md").read_bytes()
+            files["releases/README.md"] = (delivery / "navigation.md").read_bytes()
+            files["README.md"] += b"\nSee the [strategy and releases](strategy.md) for the delivery plan.\n"
+            for target, name, heading in (("projects/README.md", PROJECTS, "Project allocation"),
+                                          ("releases/README.md", MAP, "Release map")):
+                files[target] += (f"\n## {heading}\n\n[Strategy](../strategy.md)\n\n" + block(name)).encode()
+        for fragment in entry.declarations:
+            files["otto.toml"] += b"\n" + (PACKAGE_ROOT / fragment).read_bytes()
         files["otto.toml"] += (
             f'\n[organisation]\nname = "{selection.name}"\nversion = "{selection.version}"\n'
             f'sha256 = "{selection.sha256}"\n'

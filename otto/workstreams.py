@@ -224,6 +224,22 @@ def selected_settings(root: Path):
     return bundle.resolve_settings(selection.get("overrides", {}))
 
 
+def selected_setting_inventory(root: Path):
+    """The admitted setting anchors of the selected organisation, or ``None``.
+
+    ``None`` means no organisation is selected, so the renderer keeps the
+    legacy permissive behaviour. Otherwise the returned set is exactly the
+    inventory ``OrganisationBundle.resolve_settings`` enforces: a workspace
+    setting heading outside it can never be an effective override.
+    """
+    from .templates import organisation_bundle
+    selection = _workspace_data(root).get("organisation")
+    if not selection:
+        return None
+    return frozenset(setting.anchor
+                     for setting in organisation_bundle(selection["name"]).entry.settings)
+
+
 def _chain(doc: AgentDocument, by_id, link) -> str:
     return " → ".join(f"[{_label(by_id[key].title)}]({link(by_id[key])})"
                       for key in doc.extension_chain)
@@ -276,6 +292,7 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
              if item.owner is None and role in item.applies_to]
     settings = []
     selected = selected_settings(root) if root is not None else {}
+    admitted_settings = selected_setting_inventory(root) if root is not None else None
     for binding in bindings:
         if role not in binding.roles:
             continue
@@ -283,9 +300,12 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
         entry = f"- [{_label(binding.title)}]({target})"
         if binding.kind == "clause":
             binds.append(entry)
-            continue
         default = binding.document.origin == "otto"
         setting = selected.get(binding.anchor)
+        # The organisation admits only the settings it declares, so a workspace
+        # heading outside that inventory is never effective: this is exactly the
+        # inventory ``resolve_settings`` refuses an undeclared override against.
+        admitted = admitted_settings is None or binding.anchor in admitted_settings
         if setting and default:
             effective = f"otto:settings?effective#{binding.anchor}"
             entry += (f" (default {setting.default} {setting.unit}, "
@@ -294,11 +314,13 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
         elif setting:
             entry += " (workspace guidance only, see the selected value above)"
         elif default:
-            overridden = any(other.kind == "setting" and other.anchor == binding.anchor
-                             and other.document.origin != "otto" for other in bindings)
+            overridden = admitted and any(
+                other.kind == "setting" and other.anchor == binding.anchor
+                and other.document.origin != "otto" for other in bindings)
             entry += " (default)" if overridden else " (default and effective)"
         else:
-            entry += " (effective workspace override)"
+            entry += (" (effective workspace override)" if admitted
+                      else " (not admitted by the selected organisation)")
         settings.append(entry)
     own = [item for item in result.workstreams if item.owner == role]
     shared = [item for item in result.workstreams if item.owner is None]
@@ -362,6 +384,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
     from .config import read_declaration
     from .ids import SourceLocation
     from .skills.builder import _real_anchors
+    from .skills.documents import effective_document
 
     root = root.resolve()
     data = _workspace_data(root)
@@ -388,7 +411,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
                 if path.suffix == ".md" and any(path.is_relative_to(folder) for folder in sources):
                     raise ValueError(f"{source}: missing guidance source {ref!r}")
                 return
-        selected = by_id[doc.replaced_by or doc.canonical_id]
+        selected = effective_document(doc, by_id)
         if sep and anchor not in _real_anchors(selected.body):
             raise ValueError(f"{source}: missing heading {anchor!r} in {selected.canonical_id}")
         if selected.kind != "workstream":
@@ -400,10 +423,12 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
         for key in (selected.canonical_id, *selected.extension_chain):
             uses.setdefault(key, set()).add(use)
 
-    # Read the same shallow manifest paths as TM-3, without triggering its
-    # command/check factories or recursively discovering guidance.
-    selection = data.get("organisation")
-    entry = templates.ORGANISATION_CATALOGUE[selection["name"]] if selection else None
+    # Enumerate the same manifests creation admits: `templates.discover_templates`
+    # (and `_manifest_paths`) resolves every package and workspace manifest, so
+    # reverse navigation must not narrow the inventory to a selected organisation's
+    # declared `project_templates` -- that default is not an admission boundary and
+    # omitting a manifest here would leave the manifest reader and generated
+    # backlinks disagreeing about authority (TM R1.6).
     for owner, folder, origin in (
         (package, package / "templates", "otto"),
         (root, root / data.get("paths", {}).get("templates", "templates"), local),
@@ -412,8 +437,6 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
             continue
         where = SourceLocation(folder.name, 1)
         for path in templates._manifest_paths(owner, folder, origin, where):
-            if origin == "otto" and entry and path.parent.name not in entry.project_templates:
-                continue
             manifest, _ = read_declaration(path)
             source = f"{origin}:resource/{path.relative_to(owner).as_posix()}"
             if not isinstance(manifest.get("workstream"), str) or manifest.get("name") != path.parent.name:
@@ -467,12 +490,29 @@ def _child_list(body: str, children: dict[str, str]) -> str:
 
 def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...],
                     root: Path, config: SkillConfig, *, portable: bool) -> str:
-    """Render selected navigation without redirecting authored links."""
+    """Render selected navigation without redirecting authored links.
+
+    Named overlays declared in ``[guidance.overlays]`` compose after the
+    document they extend, in declaration-name order. Composition is additive:
+    the packaged document is never masked, so overlays stay valid across a pin
+    bump and ``otto upgrade`` preserves them until their target disappears.
+    """
     from .skills.builder import _rewrite_links
 
     if document.kind == "role":
         document = replace(document, body=render_role_document(document, inventory, root=root))
     body = _rewrite_links(document, document.root or root, portable=portable, inventory=inventory)
+
+    def composed(body: str) -> str:
+        """Append every named overlay that derives from this document."""
+        targets = (document.canonical_id, document.replaces)
+        bindings = sorted({(name, source) for target in targets if target
+                           for name, source in config.overlays_for(target)})
+        for name, source in bindings:
+            text = (root / source).read_text(encoding="utf-8").strip("\n")
+            body += f"\n## Overlay: {name}\n\n{text}\n"
+        return body
+
     if document.replaced_by:
         return (f"**Superseded.** Use the [selected document]({_link(document.replaced_by)}). "
                 "This original is for inspection only.\n\n" + body)
@@ -482,7 +522,7 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
                 f"`{document.masked_sha256}`. Check upstream changes against local work. "
                 "Current decisions, holds and spent review rounds still apply.\n\n" + body)
     if document.kind != "workstream":
-        return body
+        return composed(body)
 
     by_id = {doc.canonical_id: doc for doc in inventory}
 
@@ -511,4 +551,4 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
             rule = _link(identity) + sep + quote(anchor)
             body += (f"- {use.kind} [{_label(use.name)}]({_link(use.source)})"
                      f" — [{_label(use.rule)}]({rule})\n")
-    return body
+    return composed(body)

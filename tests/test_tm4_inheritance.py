@@ -316,6 +316,66 @@ The owner approves the brief.
             self.assertIn("protected", self.upgrade(root, "--protect-path", "work/otto.toml", status=1))
             self.assertEqual(self.snapshot(root), original)
 
+    def test_same_version_procedure_change_is_diffed_not_concealed(self):
+        """R1.4: an inherited procedure change within one template version, with
+        no workspace file otherwise changed, is diffed and left for resolution
+        rather than concealed by a selection digest that omits it."""
+        root = self.populated("procedure")
+        original = self.snapshot(root)
+        procedure = self.assets / "guidance/workstreams/check-in.md"
+        before = procedure.read_text()
+        # The consumer keeps its anchors and setting links; only its body moves.
+        procedure.write_text(before + "\nRecord the owner before resuming.\n")
+        try:
+            preview = json.loads(self.upgrade(root, "--preview"))
+        finally:
+            procedure.write_text(before)
+        self.assertEqual(self.snapshot(root), original)
+        changes = {c["key"]: c for c in preview["context"]["changes"]
+                   if c["section"] == "resources"}
+        self.assertIn("guidance/workstreams/check-in.md", changes)
+        change = changes["guidance/workstreams/check-in.md"]
+        self.assertTrue(change["inherited"])
+        self.assertTrue(change["requires_resolution"])
+        self.assertIn("+Record the owner before resuming.\n", change["diff"])
+        self.assertIn(change["summary"], preview["context"]["inherited_changes"])
+
+    def test_legacy_selection_refuses_without_a_previous_package(self):
+        """R1.4: a projects@1 pin whose digest omits its inherited procedures
+        cannot be certified unchanged against the installed bundle alone, so a
+        preview without --previous-package is refused rather than reported as
+        zero changes."""
+        root = self.populated("legacy")
+        original = self.snapshot(root)
+        failure = self.command("--root", root, "upgrade", "--owner", "projects/held/plan.md",
+                               "--intake", "projects/held/inputs.md", "--authority", "inputs.md#D1",
+                               "--preview", status=1)
+        self.assertIn("--previous-package", failure)
+        self.assertEqual(self.snapshot(root), original)
+
+    def test_non_consumer_inherited_procedure_is_diffed(self):
+        """R1.4: an inherited procedure outside the settings consumers is in
+        the projects@1 diff when the previous package is supplied, rather than
+        staying invisible."""
+        root = self.populated("reviewed")
+        original = self.snapshot(root)
+        procedure = self.assets / "guidance/workstreams/review.md"
+        before = procedure.read_text()
+        procedure.write_text(before + "\nReconfirm the reviewer before resuming.\n")
+        try:
+            preview = json.loads(self.upgrade(root, "--preview"))
+        finally:
+            procedure.write_text(before)
+        self.assertEqual(self.snapshot(root), original)
+        changes = {c["key"]: c for c in preview["context"]["changes"]
+                   if c["section"] == "resources"}
+        self.assertIn("guidance/workstreams/review.md", changes)
+        change = changes["guidance/workstreams/review.md"]
+        self.assertTrue(change["inherited"])
+        self.assertTrue(change["requires_resolution"])
+        self.assertIn("+Reconfirm the reviewer before resuming.\n", change["diff"])
+        self.assertIn(change["summary"], preview["context"]["inherited_changes"])
+
 
 if __name__ == "__main__":
     unittest.main()

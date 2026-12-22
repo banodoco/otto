@@ -63,9 +63,48 @@ function issueUrl(issue, fragment) {
   return `https://github.com/${m[1]}/issues/${m[2]}#${fragment}`;
 }
 
+// A board comment opens with an Otto header block: canonical envelopes put one
+// `key: value` per line and a blank line before the body, while compact ones put
+// the same fields on one line separated by `|`. Only the block before the first
+// blank line is a header; body prose is never read as one.
+const HEADER_BREAK = /\r?\n[ \t]*\r?\n/;
+
+/**
+ * Read one field of a leading Otto envelope, or undefined when the comment does
+ * not open with one. A field is honoured only as a whole `key: value` segment
+ * (keys are lowercase, as Otto's parser requires), so prose that merely mentions
+ * `to:` is not a header.
+ */
+export function envelopeField(body, field) {
+  if (typeof body !== 'string') return undefined;
+  for (const line of body.split(HEADER_BREAK)[0].split(/\r?\n/)) {
+    for (const segment of line.split('|')) {
+      const colon = segment.indexOf(':');
+      if (colon === -1 || segment.slice(0, colon).trim() !== field) continue;
+      const value = segment.slice(colon + 1).trim();
+      if (value) return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Does a comment's envelope address `recipient`? A `to` field may carry a list
+ * (`to: owner; chairman`); every entry is compared as a whole token, so
+ * `chairman-2`, `otto-lead` and `all` never match `chairman`.
+ */
+export function envelopeAddresses(body, recipient) {
+  const value = envelopeField(body, 'to');
+  if (value === undefined) return false;
+  const want = String(recipient).toLowerCase();
+  return value.split(/[;,]/).some((token) => token.trim().toLowerCase() === want);
+}
+
 /**
  * Does a candidate satisfy the active mode and its filters? Filters combine
- * with AND. `from`/`mentions` apply to comments; `label`/`by` to labels.
+ * with AND. `from`/`mentions`/`to` apply to comments; `label`/`by` to labels.
+ * `to` is the envelope's own recipient field, so it admits only comments that
+ * address this reader by name.
  */
 export function matchesCriteria(candidate, criteria) {
   const mode = criteria.mode;
@@ -74,6 +113,7 @@ export function matchesCriteria(candidate, criteria) {
     if (mode !== 'comments' && mode !== 'all') return false;
     if (criteria.from && loginKey(candidate.actor) !== loginKey(criteria.from)) return false;
     if (criteria.mentions && !mentionsLogin(candidate.body, criteria.mentions)) return false;
+    if (criteria.to && !envelopeAddresses(candidate.body, criteria.to)) return false;
     return true;
   }
   if (candidate.kind === 'label') {

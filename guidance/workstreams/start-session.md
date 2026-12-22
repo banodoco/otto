@@ -32,6 +32,62 @@ An authorized, uniquely identified session at the intended source and scope, wit
 
 The creator can trace the authorized decision, exact session and brief, first STATUS or blocker, and next proof/handoff step. No permission, enrollment, installed release or wake capability is inferred.
 
+## Launch pipeline
+
+`otto launch` mints one pending appointment and delivers a rendered role brief; the launched session redeems it with `otto claim`. These two commands are the only bootstrap path — no issue comment, draft or inferred status is custody.
+
+### Launch
+
+```sh
+otto launch --role lead|orchestrator|manager|worker --target <lane|release|project> \
+  [--backend aws|local|manual|<plugin>] [--size small|medium|large|compute]
+```
+
+`--role` and `--target` are required: a lead targets a release, an orchestrator a lane, a manager a project. `--size` maps to an EC2 instance type through the host profile. Choose the backend by the host that will hold the session — `aws` (alias `aws-ec2`, the default for AWS host profiles), `local` (this machine's CLI), `manual` (print one self-contained copy-paste block for a human to start by hand) or a profile-declared plugin. `--backend manual` is the clean handoff for a cloud chat or terminal start: it prints exactly one block and never embeds permanent credentials — a credential-shaped launch is refused. Delivery falls back to `local` then `manual` unless `--fallback deny` refuses instead. Otto installs no schedule (`schedule: operator-managed`); the operator owns the wake path.
+
+### Claim on turn 1
+
+```sh
+otto claim --appointment <id> [--claimant <identity>] [--receipt-file <path>]
+```
+
+Every launched role's first act is `otto claim`. Redemption is atomic against the durable `BindingStore` (epoch-fenced): it verifies the appointment is unexpired, unpinned or yours, and still at the slot's live custody epoch, then bumps that epoch and records the sole holder. Re-redeeming as the same claimant returns the original receipt; a competing, expired, mismatched or stale-epoch claim fails closed. Post the projected `CLAIM` receipt (`--receipt-file`) to the role's bound GitHub issue or board before any other work.
+
+### Two orchestrator types
+
+Both claim their lane, run the same hourly check-in and board protocol, and backstop failures; they differ in how workers start.
+
+- **Programmatic-Dispatcher Orchestrator (`Programmatic dispatch: on`).** Claim the lane, then turn on and maintain the programmatic dispatcher (`--execute "$PERMIT" --detach --limit 2`) so isolated worktree workers run automatically under a bounded cap. Keep it running, **backstop and fix failures**, and escalate true root causes or holds to the Lead board. Verify your own wake and the worker host's next pass separately.
+- **Direct / Manual-Worktree Orchestrator (`Programmatic dispatch: off`, or a manual project inside a mixed lane).** Claim the lane, then dispatch isolated worktree workers off `tasks.md` by hand, one ready card at a time, and backstop failures the same way. One dispatcher per lane coordinates all its projects; never start a separate manager per project.
+
+### Check-in and board protocol
+
+Every continuing role answers the [four bias-to-action questions](check-in.md#report-by-role) at its cadence — hourly for an orchestrator:
+
+1. What concrete progress shipped in the last hour?
+2. What are the current blockers or slowdowns?
+3. What could be done to move faster or unblock them?
+4. Why aren't we doing that right now? Cite a concrete owner hold or hard external gate; otherwise execute it immediately instead of reporting passively.
+
+Post one STATUS on your own board under the [message format](boards.md#message-format) and [routing](coordination.md#message-routing); a routine pass needs only the STATUS the check-in rules require, and escalations go to the Lead board. Read by [cursor](boards.md#read-by-cursor), newest-first.
+
+## New-role launch and first-wake verification
+
+A launched role is not running until its first wake proves it. Bind both wake paths and the role's address book as part of host/machine setup — not hand-edited per session — then require one live two-way exchange before the role joins routine cadence. The launcher owns this checklist; the receiver's proof, never the launch text, closes it. A replacement repeats it, not just a fresh launch.
+
+1. **Transport and wake wiring.** Install **both** wake paths as host/machine setup: the **scheduled cadence** (the role's recurring tick) and the **event-wake channel** — the trusted authors, the interrupt types it may wake on, and its own **distinct cursor**, so two roles never share one wake position. Record each path and its first observed wake on the `Run start` line; a role with only one path is prepared, not running. See [check-ins and liveness](boards.md#check-ins-and-liveness).
+
+2. **Reachability directory.** The new role's board header or brief names its whole address book before its first turn: every role **above** it (Owner, Chairman/machinery, Lead) and every role or board **below** it, written as role tokens, never raw session ids. It is the mailbox binding from [boards](boards.md#establish-the-mailbox), so a role that cannot name a valid addressee on turn 1 is not launched.
+
+3. **Mandatory first-wake comprehension and two-way handshake.** Before the role enters routine cadence, the launcher sends **one `type: REQUEST`** onboarding ping and the newly woken session proves, in one live exchange:
+
+   - **(a) comprehension** — it restates, in its own words, the assignment and authority it was given, naming what it owns and what it does **not** touch;
+   - **(b) live tool verification** — its `gh`, repository and broker checks actually run and exit 0, or it names the exact refusal and the manual fallback;
+   - **(c) reachability registration** — it posts a non-interrupting **`type: NOTE`** (a declared non-interrupting type, never `REQUEST`) to each direct report below it, so they learn its address without a blocking ping; and
+   - **(d) reply** — it answers the launcher with one **`type: ANSWER`** carrying `reply_to:` the ping's message id, completing a verified two-way exchange.
+
+   Until the launcher holds that `ANSWER` the session is prepared/unconfirmed, never running.
+
 ## Planning-only binding example
 
 This is an illustrative connector-only worker, not a running session or a new ledger.
@@ -58,9 +114,9 @@ Generalized from Astrid-dev's [start-session](https://github.com/banodoco/astrid
 
 ## Resolve bindings
 
-When the workspace declares managed defaults, inspect `python3 -B -m otto.managed_models --root WORKSPACE` in the matching Otto checkout. Use `--profile NAME` for an approved alternative and `--role X` to see one request and its instructions. Record the selected profile, exact deployment and effort separately from observed execution. Verify the host can supply each one. An independent reviewer needs a fresh identity even if the worker has the same model.
+When the workspace declares routes, inspect `python3 -B -m otto.managed_models --root WORKSPACE` in the matching Otto checkout. It reads `<workspace>/model-routing.yaml`, so `--route NAME` resolves one binding and `--role NAME` resolves a role's default route; `--profile FILE` selects an approved alternative file. Record the selected profile, the routing file's `sha256`, the exact deployment and the effort separately from observed execution. Verify the host can supply each one. An independent reviewer needs a fresh identity even if the worker has the same model.
 
-Configure actual available model IDs, supported reasoning efforts, availability and role bindings in the run's workspace-owned binding record (for example, `run.yaml`). A role resolves through the run's bindings to a model entry's exact `model_id` and `reasoning_effort`; do not infer availability from a class label, invent IDs or silently substitute. Resolve unavailability explicitly. Use the [route families](../settings.md#route-model-families), [default execution route](../settings.md#default-execution-route) and separate [judgment bindings](../settings.md#judgment-bindings). Plans may name route labels but do not duplicate model bindings.
+Configure actual available model IDs, supported reasoning efforts, availability and role bindings in the workspace's `model-routing.yaml` (a run may still pin its own `run.yaml` bindings). A route resolves through that file to its exact `model`, `effort` and `transport`; do not infer availability from a class label, invent IDs or silently substitute. Resolve unavailability explicitly. Use the [route families](../settings.md#route-model-families), [default execution route](../settings.md#default-execution-route) and separate [judgment bindings](../settings.md#judgment-bindings). Plans may name route labels but do not duplicate model bindings — the routing file is the one home for them.
 
 ## Check session mode
 

@@ -29,7 +29,13 @@ from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
-PROJECTS = ("organisation-templates", "software-development-template")
+PROJECTS = ("organisation-templates", "software-development-template",
+            "structured-sense-checks")
+# The queued third project's one-round allowance is still an open owner
+# decision (SC-D4 in its inputs.md), so its budget is not yet the canonical
+# declaration scripts/check_review_limits.py parses. The review-budget
+# assertion below therefore reads the two launched projects only.
+REVIEWED_PROJECTS = ("organisation-templates", "software-development-template")
 SIBLING = "task:beta/B-1"
 
 
@@ -203,7 +209,15 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(preview["package"]["qualification"], "candidate")
         views, errors = load_views(workspace)
         self.assertEqual(errors, [])
-        self.assertEqual([v.name for v in views], ["now"])
+        # Navigation is built in. There is still no local view adapter.
+        self.assertEqual([v.name for v in views if v.region != "block:delivery-links"],
+                         ["now", "delivery-map-strategy", "delivery-map-index", "delivery-projects-index"])
+        self.assertEqual({v.target for v in views if v.region == "block:delivery-links"},
+                         {path.relative_to(self.root).as_posix()
+                          for pattern in ("projects/*/plan.md", "releases/[a-z]*.md",
+                                          "releases/*/briefs/*.md")
+                          for path in self.root.glob(pattern)
+                          if path.name != "README.md"})
         for _ in range(2):
             self.otto("views", "generate")
             self.otto("check")
@@ -270,6 +284,7 @@ class AdoptionTests(unittest.TestCase):
             "**Board:** not assigned\n")
         demo.workspace = load_workspace(demo.root)
         demo.workspace._module.decisions[software.REF] = StateRead(demo.values)
+        demo.workspace._module.expected.update(software.EXPECTED)
         demo.base = demo.snapshot()
         preview = demo.invoke(dry_run=True)
         self.assertTrue(preview.ok, preview.render())
@@ -280,9 +295,17 @@ class AdoptionTests(unittest.TestCase):
         refused = demo.invoke("release-publication")
         self.assertIn("verify the publication receipt", refused.render())
         self.assertFalse(refused.ok)
-        demo.workspace._module.published[software.REF, software.CUT, software.RECEIPT] = (
-            "artifact-22", "installed-22")
+        key = (software.REF, software.CUT, software.RECEIPT)
+        demo.workspace._module.published[key] = dict(software.PUBLISHED)
         self.assertEqual(demo.invoke("release-publication").status, "no-op")
+        # Otto's named checker verifies the exact tag, artifact and installed
+        # identity; a receipt that disagrees on any is refused, not accepted.
+        for field, wrong in (("tag", "v9.9.9"), ("artifact", "d" * 64),
+                             ("installed", "e" * 64)):
+            demo.workspace._module.published[key] = dict(software.PUBLISHED, **{field: wrong})
+            mismatch = demo.invoke("release-publication")
+            self.assertFalse(mismatch.ok, field)
+            self.assertIn("verify the publication receipt", mismatch.render())
         self.assertEqual(demo.release.read_text(), demo.final)
         for path, content in self.plain.before.items():
             if path != Path("otto.toml"):
@@ -292,7 +315,8 @@ class AdoptionTests(unittest.TestCase):
         plain = self.plain
         role = plain.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
-        self.assertIn("Hourly.", plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
+        self.assertIn("Two depths govern every continuing role",
+                      plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
         self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
         self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
         brief = (plain.root / "releases/organisations/briefs/templates.md").read_text()
@@ -349,7 +373,7 @@ class AdoptionTests(unittest.TestCase):
 
         def rounds():
             return [parse((pack / "inputs.md").read_text(), (pack / "tasks.md").read_text())
-                    for pack in (plain.root / "projects" / name for name in PROJECTS)]
+                    for pack in (plain.root / "projects" / name for name in REVIEWED_PROJECTS)]
 
         budget = rounds()
         self.assertEqual([b["RS1"] for b in budget], [(1, 1), (1, 1)])

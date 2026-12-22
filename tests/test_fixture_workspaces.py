@@ -19,6 +19,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 GENERIC = (
     "markdown-links", "link-anchors", "pack-shape", "relationship-validity",
     "pipeline-conformance", "skill-packages-current", "generated-views",
+    "model-routing", "allocation-valid",
+    "executable-prose", "agent-test-coverage-floor",
 )
 LAUNCH = "projects/launch-note/plan.md"
 CAMPAIGN = "campaigns/sample-week.md"
@@ -141,7 +143,7 @@ class FixtureWorkspaceTests(unittest.TestCase):
                          {"launch-note": "standard", "try-message": "loop",
                           "standalone-note": "standard"})
         self.assertEqual(set(discover_templates(workspace)),
-                         {"standard", "loop", "marketing", "research"})
+                         {"standard", "loop", "marketing", "release-train", "research"})
         self.assertEqual({path.parent.name for path in (self.root / "projects").glob("*/rounds.md")},
                          {"try-message"})
         self.assertEqual(self.invoke("views", "generate"), (0, "", ""))

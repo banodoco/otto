@@ -19,11 +19,12 @@ from otto import boards
 from otto.boards import (
     ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
     FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-    INFORMATIONAL, BoardFormatError, BoardMessage, BoardReadError,
-    ConditionalBoardReader, DeliveryOutcome, FetchResult, acknowledge,
-    board_types, capture_watermark, format_message, initial_delivery_state,
-    issue_types, load_delivery_state, parse_message, read_board, save_delivery_state,
-    watch_board,
+    INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage,
+    BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult,
+    RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
+    format_message, initial_delivery_state, interrupt_gate, issue_types,
+    load_delivery_state, parse_message, read_board, recipient_state,
+    save_delivery_state, wake_decision, watch_board,
 )
 
 
@@ -191,6 +192,54 @@ def issue(number, comments, body="board"):
     return {"number": number, "comments": comments, "body": body}
 
 
+class BrokerGhRun:
+    """A GitHub App broker ``gh``: no raw token, refuses ``gh auth token``
+    (exit 4), and serves read-only ``gh api`` GETs. The credential probe
+    (``/installation/repositories``) returns a plain JSON body; the reader's
+    conditional GET (``--include``) returns an HTTP status line and JSON."""
+
+    AUTH = "gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.\n"
+
+    def __init__(self, issues, comments, *, missing=False, refuse_api=False, probe_body=None):
+        self.issues, self.comments = issues, comments
+        self.missing, self.refuse_api = missing, refuse_api
+        self.probe_body = probe_body
+        self.calls = []
+
+    def __call__(self, command, **_options):
+        if self.missing:
+            raise FileNotFoundError("[Errno 2] No such file or directory: 'gh'")
+        self.calls.append(list(command))
+        if command[1:3] == ["auth", "token"]:
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr=self.AUTH)
+        assert command[1] == "api", command
+        endpoint = command[-1]
+        if self.refuse_api:
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr=self.AUTH)
+        if endpoint == "/installation/repositories":
+            body = (json.dumps({"total_count": 1, "repositories": []})
+                    if self.probe_body is None else self.probe_body)
+            return subprocess.CompletedProcess(command, 0, stdout=body, stderr="")
+        assert "--include" in command, command
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout='HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(self._payload(endpoint)),
+            stderr="")
+
+    def _payload(self, endpoint):
+        import re as _re
+        match = _re.fullmatch(r"/repos/[^/]+/[^/]+/issues/(\d+)", endpoint)
+        if match:
+            return dict(self.issues[int(match.group(1))])
+        match = _re.fullmatch(
+            r"/repos/[^/]+/[^/]+/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+        if match:
+            items = self.comments[int(match.group(1))]
+            page = int(match.group(2))
+            return [dict(item) for item in items[(page - 1) * 100:page * 100]]
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+
 class AcceptingAdapter:
     def __init__(self):
         self.batches = []
@@ -216,6 +265,19 @@ class BoardReadWatchTests(unittest.TestCase):
         kwargs.setdefault("recipient_role", "manager")
         kwargs.setdefault("recipient_session", "mgr-1")
         return read_board(self.reader(transport), **kwargs)
+
+    def cli(self, transport, *args, cache=None):
+        """Run the production `otto board read` dispatcher against a fake transport."""
+        from otto.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
+                         "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
+                         "--cache-dir", str(cache or self.cache), *args])
+        return code, out.getvalue(), err.getvalue()
 
     def test_cursor_watermark_and_proposed_scan(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
@@ -552,6 +614,65 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertFalse(state_path.exists())  # no placeholder adapter or second delivery store
 
+    def test_cli_board_read_tail_is_the_last_messages_with_a_reread_cursor(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(11, board_text("m-1")), comment(12, board_text("m-2")),
+            comment(13, board_text("m-3"))]})
+        code, out, err = self.cli(transport, "--tail", "2", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [12, 13])
+        self.assertEqual(payload["proposed_scan"], {"1": 11})
+        # Saving the proposed scan re-reads exactly the tail, never more.
+        code, out, _ = self.cli(transport, "--scan", "1:11", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual([m["comment_id"] for m in json.loads(out)["messages"]], [12, 13])
+        # The text view names the same window and cursor as the JSON view.
+        code, out, _ = self.cli(transport, "--tail", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("#13 issue 1", out)
+        self.assertNotIn("#11 issue 1", out)
+        self.assertIn("proposed scan: 1:12", out)
+
+    def test_cli_board_read_tail_zero_keeps_every_message(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(11, board_text("m-1")), comment(12, board_text("m-2")),
+            comment(13, board_text("m-3"))]})
+        code, out, err = self.cli(transport, "--tail", "0", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [11, 12, 13])
+        self.assertEqual(payload["proposed_scan"], {"1": 13})
+
+    def test_cli_board_read_tail_never_redelivers_a_consumed_segment(self):
+        successor = ("otto-board-continuation: successor=example/board-repo#2 "
+                     "board=board-x run=run-1\n")
+        predecessor = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                       "board=board-x run=run-1\n")
+        transport = FakeTransport(
+            {1: issue(1, 2, successor), 2: issue(2, 3, predecessor)},
+            {1: [comment(1, board_text("m-1")), comment(2, board_text("m-2"))],
+             2: [comment(3, board_text("m-3")), comment(4, board_text("m-4")),
+                 comment(5, board_text("m-5"))]})
+        code, out, err = self.cli(transport, "--board", "board-x", "--tail", "2", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [4, 5])
+        # Segment 1 is not in the tail and stays consumed; segment 2 re-reads 4,5.
+        self.assertEqual(payload["proposed_scan"], {"1": 2, "2": 3})
+        code, out, _ = self.cli(transport, "--board", "board-x", "--json",
+                                "--scan", "1:2", "--scan", "2:3")
+        self.assertEqual(code, 0)
+        self.assertEqual([m["comment_id"] for m in json.loads(out)["messages"]], [4, 5])
+
+    def test_cli_board_read_refuses_a_negative_tail_before_any_read(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        code, out, err = self.cli(transport, "--tail", "-1", "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("--tail must be zero or greater", err)
+        self.assertEqual(transport.requests, [])
+
     def test_role_only_and_broadcast_reads_never_offer_automatic_wake(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
             comment(1, board_text("m-broadcast", to_session="all")),
@@ -634,7 +755,8 @@ class BoardReadWatchTests(unittest.TestCase):
     def test_retry_is_durably_pending_before_submission_and_crash_does_not_resend(self):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
         path = Path(self.tmp.name) / "retry.json"
-        persist = lambda state: save_delivery_state(path, state)
+        def persist(state):
+            return save_delivery_state(path, state)
         first = watch_board(self.reader(transport), self._state(), persist=persist)
         at_signal = []
 
@@ -895,6 +1017,46 @@ class BoardReadWatchTests(unittest.TestCase):
                     [], 1, stdout="", stderr="not logged in")):
             with self.assertRaisesRegex(BoardReadError, "credential context"):
                 boards.board_credential_scope()
+
+    def test_broker_gh_host_resolves_a_credential_scope_without_a_raw_token(self):
+        run = BrokerGhRun({1: issue(1, 0)}, {1: []})
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", new=run):
+            scope = boards.board_credential_scope()
+        self.assertTrue(scope.startswith("ctx-"))
+        self.assertEqual(run.calls[0], ["gh", "auth", "token", "--hostname", "github.com"])
+        self.assertEqual(
+            run.calls[1:],
+            [["gh", "api", "--hostname", "github.com", "/installation/repositories"]])
+
+    def test_broker_gh_host_reads_a_board_through_the_default_reader(self):
+        run = BrokerGhRun({1: issue(1, 2)},
+                          {1: [comment(11, board_text("m-1")), comment(12, board_text("m-2"))]})
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", new=run):
+            reader = boards.default_board_reader(cache_dir=self.cache)
+            result = read_board(reader, repository="example/board-repo", root_issue=1,
+                                run="run-1", recipient_role="manager",
+                                recipient_session="mgr-1")
+        self.assertEqual([m.message.message_id for m in result.messages if m.message],
+                         ["m-1", "m-2"])
+
+    def test_broker_gh_failure_modes_still_fail_closed(self):
+        for run in (BrokerGhRun({1: issue(1, 1)}, {1: []}, refuse_api=True),
+                    BrokerGhRun({1: issue(1, 1)}, {1: []}, missing=True),
+                    BrokerGhRun({1: issue(1, 1)}, {1: []}, probe_body="not-json")):
+            with self.subTest(run=run), patch.dict(boards.os.environ, {}, clear=True), \
+                    patch.object(boards.subprocess, "run", new=run):
+                with self.assertRaisesRegex(BoardReadError, "credential context"):
+                    boards.board_credential_scope()
+
+    def test_a_raw_token_never_consults_the_gh_cli(self):
+        run = BrokerGhRun({1: issue(1, 1)}, {1: []}, missing=True)
+        with patch.dict(boards.os.environ, {"GH_TOKEN": "raw-token"}, clear=True), \
+                patch.object(boards.subprocess, "run", new=run):
+            scope = boards.board_credential_scope()
+        self.assertTrue(scope.startswith("ctx-"))
+        self.assertEqual(run.calls, [])
 
     def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
         from otto.cli import main
@@ -1968,6 +2130,78 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
             self.watch(transport=transport, initial=initial, capture=True)
 
 
+class BrokerBoardReadCliTests(unittest.TestCase):
+    """``otto board read`` on a GitHub App broker host.
+
+    No raw token is set and ``gh auth token`` is refused (exit 4), exactly as
+    the host's installed wrapper behaves; the credential probe and the read are
+    both served by the same read-only ``gh api``. Only ``gh`` is a fixture — the
+    production CLI dispatcher runs for real in a child interpreter.
+    """
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.cache = self.root / "cache"
+        self.board_file = self.root / "board.json"
+        self.board_file.write_text(json.dumps({
+            "issues": {"1": issue(1, 2)},
+            "comments": {"1": [comment(11, board_text("m-1")),
+                               comment(12, board_text("m-2"))]}}))
+        self.gh = self.root / "gh"
+        self.gh.write_text("#!" + sys.executable + "\n" + r'''
+import json, os, re, sys
+from pathlib import Path
+if sys.argv[1:3] == ["auth", "token"]:
+    sys.stderr.write("gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.\n")
+    sys.exit(4)
+assert sys.argv[1:3] == ["api", "--hostname"], sys.argv
+endpoint = sys.argv[-1]
+if endpoint == "/installation/repositories":
+    print(json.dumps({"total_count": 1, "repositories": []}))
+    sys.exit(0)
+data = json.loads(Path(os.environ["BROKER_BOARD_FIXTURE"]).read_text())
+issue_match = re.fullmatch(r"/repos/example/repo/issues/(\d+)", endpoint)
+comment_match = re.fullmatch(
+    r"/repos/example/repo/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+if issue_match:
+    payload = data["issues"][issue_match.group(1)]
+elif comment_match:
+    page = int(comment_match.group(2))
+    payload = data["comments"][comment_match.group(1)][(page - 1) * 100:page * 100]
+else:
+    sys.exit(4)
+sys.stdout.write('HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(payload))
+''')
+        self.gh.chmod(0o700)
+        self.env = {**os.environ,
+                    "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
+                    "BROKER_BOARD_FIXTURE": str(self.board_file),
+                    "PYTHONPATH": str(Path(boards.__file__).resolve().parent.parent)}
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            self.env.pop(name, None)
+
+    def read(self, *, code=0):
+        result = subprocess.run(
+            [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())",
+             "board", "read", "--repo", "example/repo", "--issue", "1", "--run", "run-1",
+             "--to", "manager", "--to-session", "mgr-1", "--cache-dir", str(self.cache),
+             "--json"],
+            cwd=self.root, env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def test_board_read_succeeds_without_a_raw_token(self):
+        payload = json.loads(self.read().stdout)
+        self.assertEqual([m["logical_id"] for m in payload["messages"]], ["m-1", "m-2"])
+
+    def test_board_read_fails_closed_when_gh_is_unauthenticated(self):
+        self.gh.write_text("#!" + sys.executable + "\nimport sys\nsys.exit(4)\n")
+        self.gh.chmod(0o700)
+        self.assertIn("credential context", self.read(code=1).stderr)
+
+
 class BoundBoardJournalOrderTests(unittest.TestCase):
     def test_persisted_key_order_is_not_logical_receipt_identity(self):
         """Storage-order regression only; no native delivery is simulated."""
@@ -1993,6 +2227,70 @@ class BoundBoardJournalOrderTests(unittest.TestCase):
             self.assertEqual(raw[0]["receipt"], "receipt-correction")
             self.assertNotEqual(raw[0]["attempt_id"], original["attempt_id"])
             self.assertEqual(store.journal_get("slot", "original", original["digest"], 1), original)
+
+
+class RecipientLiveness(unittest.TestCase):
+    """Opus 5.5 invariant 2: UNKNOWN never wakes, drift warns, interrupts gate."""
+
+    def test_a_missing_state_is_unknown_never_live(self):
+        for value in (None, "", "   "):
+            with self.subTest(value=value):
+                state = recipient_state(value, age_seconds=37 * 60)
+                self.assertEqual(state.state, UNKNOWN)
+                self.assertFalse(state.live)
+                self.assertEqual(state.label, "UNKNOWN @37m")
+
+    def test_known_liveness_is_normalized(self):
+        for value in ("running", "active", "ACTIVE"):
+            with self.subTest(value=value):
+                self.assertTrue(recipient_state(value).live)
+        self.assertFalse(recipient_state("paused").live)
+
+    def test_unknown_posts_normally_but_never_speculatively_wakes(self):
+        wakes, reason = wake_decision(recipient_state(None, age_seconds=30))
+        self.assertFalse(wakes)
+        self.assertIn("no speculative wake", reason)
+        self.assertIn("UNKNOWN @30s", reason)
+
+    def test_a_live_recipient_may_be_woken_and_a_paused_one_may_not(self):
+        self.assertTrue(wake_decision(recipient_state("running"))[0])
+        self.assertFalse(wake_decision(recipient_state("paused"))[0])
+
+    def test_drift_warns_only_when_a_live_snapshot_changed(self):
+        self.assertIsNone(drift_warning(recipient_state("running"),
+                                        recipient_state("running")))
+        self.assertIsNone(drift_warning(recipient_state(None), recipient_state("paused")))
+        warning = drift_warning(recipient_state("running"), recipient_state("paused"))
+        self.assertIn("drifted", warning)
+        self.assertIn("running", warning)
+        self.assertIn("paused", warning)
+
+    def test_interrupt_gate_requires_a_reason_for_a_promoted_type(self):
+        self.assertIsNone(interrupt_gate("REQUEST", interrupt=True, reason=None))
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=False, reason=None))
+        refusal = interrupt_gate("STATUS", interrupt=True, reason="  ")
+        self.assertIn("--reason", refusal)
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=True, reason="owner paged"))
+
+    def test_interrupt_gate_enforces_the_rate_cap(self):
+        refusal = interrupt_gate("STATUS", interrupt=True, reason="paged",
+                                 recent=INTERRUPT_CAP)
+        self.assertIn("rate cap", refusal)
+        self.assertIsNone(interrupt_gate("STATUS", interrupt=True, reason="paged",
+                                         recent=INTERRUPT_CAP - 1))
+
+    def test_native_interrupt_types_need_no_promotion(self):
+        """DECISION/TOOL-FAULT/REQUEST/BLOCKED/NACK already wake: `--interrupt` is a no-op."""
+        self.assertEqual(INTERRUPT_TYPES,
+                         frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"}))
+        for message_type in ("DECISION", "TOOL-FAULT"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        for message_type in ("REQUEST", "BLOCKED", "NACK"):
+            with self.subTest(message_type=message_type):
+                self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
+        # A genuinely non-interrupt type still needs a reason to be promoted.
+        self.assertIsNotNone(interrupt_gate("STATUS", interrupt=True, reason=None))
 
 
 if __name__ == "__main__":

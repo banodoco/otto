@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from otto.config import load_workspace, read_declaration
 from otto.ids import LocatedError
+from otto.repos import UnlistedRepository
 
 
 MINIMAL = '''version = 1
@@ -246,6 +247,24 @@ class ConfigTests(unittest.TestCase):
         self.refuse(bad, self.at(bad, "tag ="), "otto.tag must be nonempty")
         good = prefix + f'commit = "{"a"*40}"\ntag = "v0"\n'
         self.assertEqual(self.load(good).config.otto.tag, "v0")
+
+    def test_contribution_activation_binding(self):
+        # SW R1.6: the auto-merge activation is a workspace declaration,
+        # default off, so an undeclared workspace keeps the read-only refusal.
+        self.assertFalse(self.load(MINIMAL).config.contribution.auto_merge)
+        off = MINIMAL + "\n[contribution]\nauto_merge = false\n"
+        self.assertFalse(self.load(off).config.contribution.auto_merge)
+        on = MINIMAL + "\n[contribution]\nauto_merge = true\n"
+        self.assertTrue(self.load(on).config.contribution.auto_merge)
+        bad = MINIMAL + '\n[contribution]\nauto_merge = "true"\n'
+        self.refuse(bad, self.at(bad, "auto_merge ="),
+                    "contribution.auto_merge must be a boolean")
+        bad = MINIMAL + "\n[contribution]\nauto_merge_effect = true\n"
+        self.refuse(bad, self.at(bad, "auto_merge_effect ="),
+                    "unknown key 'auto_merge_effect' in contribution")
+        bad = MINIMAL + "\n[contribution]\nvalues = []\n"
+        self.refuse(bad, self.at(bad, "values ="),
+                    "unknown key 'values' in contribution")
 
     def test_closed_tables_unknown_key(self):
         self.adapter()
@@ -636,6 +655,77 @@ source = "stem"
                 self.assertEqual(dict(workspace.sources), {kind["name"]: () for kind in data["record_kinds"]})
                 self.assertEqual((root / "otto.toml").read_bytes(), raw)
                 self.assertEqual(original.read_bytes(), raw)
+
+
+class RepositoryDeclarationTests(unittest.TestCase):
+    """WR-1: the workspace declares the repositories it spans, once, here."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.config = self.root / "otto.toml"
+
+    def load(self, declaration: str = ""):
+        # ``repos`` is a top-level key, so it precedes the [workspace] table.
+        text = MINIMAL.replace("[workspace]", declaration + "\n[workspace]", 1)
+        self.config.write_text(text, encoding="utf-8")
+        return load_workspace(self.root)
+
+    def refused(self, declaration: str):
+        with self.assertRaises(LocatedError) as raised:
+            self.load(declaration)
+        return raised.exception
+
+    def test_an_absent_declaration_is_an_empty_registry(self):
+        workspace = self.load()
+        self.assertEqual(workspace.repositories.refs, ())
+        self.assertEqual(workspace.config.repositories.refs, ())
+
+    def test_bare_strings_resolve_into_one_registry(self):
+        workspace = self.load('repos = ["acme/lib", "acme/app"]')
+        self.assertEqual(workspace.repositories.refs, ("acme/lib", "acme/app"))
+        self.assertEqual(workspace.config.repositories.refs,
+                         workspace.repositories.refs)
+
+    def test_array_tables_carry_ref_and_resolve_the_same_way(self):
+        workspace = self.load('[[repos]]\nref = "acme/app"\n\n[[repos]]\nref = "acme/lib"')
+        self.assertEqual(workspace.repositories.refs, ("acme/app", "acme/lib"))
+
+    def test_a_declared_repository_is_admitted_and_an_undeclared_one_refused(self):
+        workspace = self.load('repos = ["acme/app"]')
+        self.assertTrue(workspace.repositories.names("acme/app"))
+        self.assertEqual(workspace.repositories.require("acme/app"), "acme/app")
+        with self.assertRaises(UnlistedRepository):
+            workspace.repositories.require("acme/other")
+
+    def test_a_non_array_declaration_is_refused(self):
+        error = self.refused('repos = "acme/app"')
+        self.assertIn("repos must be an array of repositories", str(error))
+
+    def test_an_empty_declaration_is_refused(self):
+        error = self.refused("repos = []")
+        self.assertIn("repos must name at least one repository", str(error))
+
+    def test_a_malformed_ref_is_refused(self):
+        for value in ("acme", "acme/", "/app", "acme/app/extra", "acme/app extra"):
+            with self.subTest(value=value):
+                error = self.refused(f'repos = ["{value}"]')
+                self.assertIn("expected owner/name", str(error))
+
+    def test_a_table_entry_must_carry_a_ref_and_nothing_else(self):
+        error = self.refused('[[repos]]\nname = "acme/app"')
+        self.assertIn("unknown key 'name' in repos", str(error))
+        error = self.refused("[[repos]]")
+        self.assertIn("missing required key 'ref' in repos", str(error))
+
+    def test_a_duplicate_repository_is_refused(self):
+        error = self.refused('repos = ["acme/app", "acme/app"]')
+        self.assertIn("duplicate repository 'acme/app'", str(error))
+
+    def test_no_account_or_host_identifier_can_be_declared(self):
+        error = self.refused('[[repos]]\nref = "acme/app"\naccount = "123456789012"')
+        self.assertIn("unknown key 'account' in repos", str(error))
 
 
 if __name__ == "__main__":

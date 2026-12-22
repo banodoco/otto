@@ -1,5 +1,6 @@
 """TM-3 source proof through the workspace loader and registered pack-shape check."""
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -124,7 +125,8 @@ headings = ["{heading}"]
         inventory = templates.discover_templates(load_workspace(self.root))
         self.assertEqual({name: m.kind for name, m in inventory.items()}, {
             "video": "piece", "shortfall": "gap", "cut": "release",
-            "loop": "project", "marketing": "project", "standard": "project"})
+            "loop": "project", "marketing": "project", "release-train": "project",
+            "standard": "project"})
         video = inventory["video"]
         self.assertEqual(video.commands, ("draft", "outline"))
         self.assertEqual(video.checks, ("pack-shape", "copy"))
@@ -264,6 +266,15 @@ task_reference_field = "Standing task"
         self.write("templates/video/template.toml", PIECE.replace('path = "script.md"', 'path = "."'))
         self.assertEqual(self.check(), [
             "pieces/one/README.md:1: template video: duplicate document path 'README.md'"])
+
+    def test_indented_wrong_kind_refused_without_a_kind_manifest(self):
+        # R1.8: no manifest declares the gap kind, and an indented selector is
+        # valid Markdown but never reaches the parsed fields. The wrong-kind
+        # selection must still be refused at its authored line.
+        shutil.rmtree(self.root / "templates/shortfall")
+        self.write("gaps/missing.md", "# Missing\n  **Template:** loop\n## Evidence\n")
+        self.assertEqual(self.check(), [
+            "gaps/missing.md:2: template 'loop' is for project, expected gap"])
 
     def test_qualified_workstream_resolves_the_selected_procedure(self):
         self.write("otto.toml", CONFIG + """

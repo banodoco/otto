@@ -126,6 +126,25 @@ test('commit enqueues durably and advances the cursor atomically, deduping by id
   assert.ok(DELIVERY_ID.test(d1.id));
 });
 
+test('the cursor keeps full-width ids and the comment anchor across a restart', () => {
+  const dir = tmp();
+  const file = path.join(dir, 's.jsonl');
+  writeSessionFile(file, { id: SESSION });
+  const store = new DurableStore(dir, SESSION, file);
+  // Live GitHub ids pass 2^31 (e.g. issuecomment 7560453614); a cursor must never
+  // be truncated to a negative int32, which would re-admit the whole thread.
+  store.captureBaseline({ comments: 7560453614, events: null, commentsSince: '2026-12-21T15:32:44Z' });
+  assert.deepEqual(store.cursor, { comments: 7560453614, events: null });
+  assert.equal(store.commentsSince, '2026-12-21T15:32:44Z');
+
+  const reloaded = new DurableStore(dir, SESSION, file);
+  assert.deepEqual(reloaded.cursor, { comments: 7560453614, events: null });
+  assert.equal(reloaded.commentsSince, '2026-12-21T15:32:44Z');
+  reloaded.commit([], { comments: 7560453615, events: 15_000_000_000 });
+  assert.deepEqual(reloaded.cursor, { comments: 7560453615, events: 15_000_000_000 });
+  assert.deepEqual(new DurableStore(dir, SESSION, file).cursor, { comments: 7560453615, events: 15_000_000_000 });
+});
+
 test('reconcile moves receipted deliveries to received; discard drops without receipt', () => {
   const dir = tmp();
   const file = path.join(dir, 's.jsonl');

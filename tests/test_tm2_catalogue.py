@@ -70,8 +70,16 @@ class CatalogueTests(unittest.TestCase):
                 self.assertEqual(workspace.config.organisation, selection)
                 for path in entry.starter_paths:
                     self.assertTrue((root / path).is_file(), path)
-                for path in ("projects/templates", "templates", ".github/workflows", "releases"):
+                for path in ("projects/templates", "templates", ".github/workflows"):
                     self.assertFalse((root / path).exists(), path)
+                releases = root / "releases"
+                if name == "software":
+                    # The navigation index is seeded, but no release records are.
+                    self.assertEqual(list(releases.iterdir()), [releases / "README.md"])
+                    self.assertIn("<!-- block:delivery-map:start -->",
+                                  (releases / "README.md").read_text(encoding="utf-8"))
+                else:
+                    self.assertFalse(releases.exists())
                 inventory = templates.discover_templates(workspace)
                 for project in entry.project_templates:
                     manifest = inventory[project]
@@ -121,6 +129,87 @@ class CatalogueTests(unittest.TestCase):
         pack = templates.create_project(workspace, "example")
         self.assertNotIn("Old local content", (pack / "plan.md").read_text())
         self.assertEqual(copy.read_text(), "Old local content\n")
+        self.command("--root", root, "check")
+
+    def test_later_selection_composes_the_declared_operating_model(self):
+        # R1.3: a workspace that selects an organisation later resolves the
+        # declared record inventory, not an empty skeleton. The selection is
+        # the organisation record alone; no declaration is copied by hand.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        created = load_workspace(staged)
+        self.assertTrue({"release", "lane"} <= {kind.name for kind in created.record_kinds})
+        self.command("--root", staged, "check")
+
+        root = self.outer / "later-software"
+        self.command("new", root, "--without-vision")
+        # The composed model keeps the base project kind a fresh creation
+        # writes; its directory is the workspace's to provide, exactly as the
+        # existing later-selection fixture does.
+        (root / "projects").mkdir()
+        # The sanctioned adoption writes the organisation's copied resources
+        # beside the selection; the composition itself only supplies the
+        # declarations, so the fixture places the pipeline adoption copies.
+        (root / "pipelines").mkdir()
+        (root / "pipelines/delivery.toml").write_bytes(
+            (staged / "pipelines/delivery.toml").read_bytes())
+        declaration = root / "otto.toml"
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(declaration.read_bytes() + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        self.assertEqual(workspace.config.organisation, created.config.organisation)
+        self.assertTrue({"release", "lane", "project"} <= {kind.name for kind in workspace.record_kinds})
+        self.assertEqual({relation["name"] for relation in workspace.config.relation_kinds},
+                         {"has-lane", "includes-project"})
+        self.command("--root", root, "check")
+
+    def test_later_selection_keeps_workspace_declarations(self):
+        # R1.3: the workspace's own compact kind wins over the fragment's.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        root = self.outer / "authored-lane"
+        self.command("new", root, "--without-vision")
+        (root / "projects").mkdir()
+        declaration = root / "otto.toml"
+        local = declaration.read_bytes() + (
+            b'\n[kinds.lane]\nname = "my-lanes"\nfiles = ["my-lanes/*.md"]\n')
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(local + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        lane = next(kind for kind in workspace.record_kinds if kind.name == "lane")
+        self.assertEqual(lane.files, ("my-lanes/*.md",))
+
+    def test_later_selection_folder_is_filled_afterwards(self):
+        # R1.3: the organisation supplies the project kind, so its folder is the
+        # organisation's model, not a directory the workspace promised. A later
+        # selection with no projects/ still resolves the declared model and
+        # passes check; records appear once the workspace fills the folder.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        root = self.outer / "empty-software"
+        self.command("new", root, "--without-vision")
+        self.assertFalse((root / "projects").exists())
+        for source, target in templates.ORGANISATION_CATALOGUE["software"].copies:
+            copy = root / target
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes((templates.PACKAGE_ROOT / source).read_bytes())
+        declaration = root / "otto.toml"
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(declaration.read_bytes() + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        self.assertIn("project", {kind.name for kind in workspace.record_kinds})
+        self.assertEqual(workspace.sources["project"], ())
+        self.command("--root", root, "check")
+
+        pack = templates.create_project(workspace, "example")
+        self.assertEqual(pack, root / "projects/example")
+        self.assertEqual(load_workspace(root).sources["project"], ("projects/example/plan.md",))
         self.command("--root", root, "check")
 
     def test_unknown_partial_or_changed_selection_refuses(self):
@@ -181,6 +270,42 @@ class CatalogueTests(unittest.TestCase):
         self.command("new", self.root, "--template", "projects", "--apply",
                      preview["preview_id"], status=1)
         self.assertFalse(self.root.exists())
+
+    def _inherited_operating_docs(self, root):
+        records = json.loads(self.command("--root", root, "guidance", "list", "--json"))
+        return [row for row in records
+                if row["origin"] == "otto" and row["kind"] in ("role", "workstream")]
+
+    def test_empty_base_keeps_operating_guidance_available_but_inactive(self):
+        # R1.7: an empty base has no operating model. Its inherited roles and
+        # workstreams stay available for inspection while none is active and no
+        # operating skill is generated until a template is deliberately chosen.
+        root = self.outer / "empty-model"
+        self.command("new", root, "--without-vision")
+        self.command("--root", root, "check")
+        inherited = self._inherited_operating_docs(root)
+        self.assertTrue(inherited)
+        self.assertTrue(all(row["effective"] for row in inherited))
+        self.assertFalse(any(row["active"] for row in inherited))
+        self.command("--root", root, "skills", "build")
+        output = root / load_workspace(root).skill_config.output
+        generated = {path.name for path in output.iterdir()}
+        self.assertTrue(generated)
+        self.assertFalse(generated & {row["skill_name"] for row in inherited if row["skill_name"]})
+
+    def test_selection_activates_the_declared_operating_model(self):
+        # R1.7: choosing an organisation makes its declared roles and workstreams
+        # active and generates their operating skills; the same texts stay
+        # available and ungenerated in an empty base.
+        root = self.outer / "chosen-model"
+        self.command("new", root, "--template", "projects", "--without-vision")
+        inherited = self._inherited_operating_docs(root)
+        self.assertTrue(inherited)
+        self.assertTrue(all(row["active"] for row in inherited))
+        self.command("--root", root, "skills", "build")
+        output = root / load_workspace(root).skill_config.output
+        self.assertTrue({row["skill_name"] for row in inherited if row["skill_name"]}
+                        <= {path.name for path in output.iterdir()})
 
 
 if __name__ == "__main__":

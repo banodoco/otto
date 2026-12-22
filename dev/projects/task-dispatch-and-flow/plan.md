@@ -1,5 +1,10 @@
 # Task dispatch and flow
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-task-dispatch-and-flow; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Task dispatch and flow
 
 **Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit. Anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes. Each role, at any level, can see what is waiting on it next.
