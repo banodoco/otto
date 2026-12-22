@@ -27,6 +27,8 @@ Keep authorized manager sessions progressing.
 
 For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.
 
+This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.
+
 For managed projects, [start and supervise the dispatcher](../workstreams/release-lane-delivery.md#programmatic-dispatch). Verify your own wake and the worker host's next pass separately.
 
 Launch each lane and manager session — and every replacement — through the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and require its two-way handshake proof before the session joins routine cadence.

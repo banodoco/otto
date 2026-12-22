@@ -13,7 +13,7 @@
 
 **Status:** done
 
-**State:** closed — final organizational qualification passed on 10 December 2026. CI-5S and CI-5T remain preserved in the validation backlog; SW-7 and SW-8 remain with the organisations release. No new task GO or package/consumer change is implied.
+**State:** closed — final organizational qualification passed on 10 December 2026. CI-5S and CI-5T remain preserved in the validation backlog; SW-7 and SW-8 remain with the organisations release. No new task GO or package/consumer change is implied. SW-7's bootstrap retirement is **parked**: this brief's pinned bootstrap stays live and no caller is switched until the retirement gate is met (see the release master's [Bootstrap lifetime ruling](../../workspace-delivery.md#rulings)).
 
 **Go:** Owner accepted this release-scoped four-project setup and final existing-project import on 2 December 2026, then added astrid-dev adoption as a fifth project the same day. Later on 2 December 2026 the owner launched the lane on ChatGPT: one Codex-app manager per project running ChatGPT chats, with this orchestrator handing over the launches and giving each manager its go ([ChatGPT option](#chatgpt-option)). Record actual session start and successful preflight before dispatch; unresolved design/publication decisions remain at their named gates.
 
