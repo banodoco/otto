@@ -312,7 +312,7 @@ class HelperStore:
 
         path = self._path(launch.launch_id)
         if not _write_once(path, launch.to_dict()):
-            if _read_json(path) != launch.to_dict():
+            if HelperLaunch.from_dict(_read_json(path)) != launch:
                 raise HelperError("conflicting helper launch")
         return launch
 
@@ -481,8 +481,9 @@ class HelperLauncher:
         charged = []
         try:
             for launch in launches:
-                self._limits.admit(self._capacity_of(launch), now=now)
-                charged.append(launch)
+                admission = self._limits.admit(self._capacity_of(launch), now=now)
+                if not admission.reused:
+                    charged.append(launch)
         except LimitError as error:
             self._rollback(charged, now=now)
             raise HelperError(str(error)) from error
