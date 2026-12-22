@@ -45,6 +45,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Shared GitHub reads](shared-github-reads/plan.md) (active) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Standing permissions](standing-permissions/plan.md) (active) | No lane declared |
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |

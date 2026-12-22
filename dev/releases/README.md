@@ -32,7 +32,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (queued)
+**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Standing permissions](../projects/standing-permissions/plan.md) (active) · [Workspace management](../projects/workspace-management/plan.md) (queued)
 <!-- block:delivery-map:end -->
 
 ## Current lanes
