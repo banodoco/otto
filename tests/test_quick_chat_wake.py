@@ -290,6 +290,91 @@ class FenceTests(unittest.TestCase):
                                stop=lambda job, reason: "ok")
         self.assertEqual(opened.drain(running_job="job-9").status, "kept")
 
+# --------------------------------------------------------------------------- #
+# the durable poll (``watch``) delivers through the thread, not the inner adapter
+# --------------------------------------------------------------------------- #
+class _ThreadTransport:
+    """GitHub-shaped conditional GETs for one Quick-chat thread; no network."""
+
+    def __init__(self, repository, issue, comments):
+        self.repository, self.issue = repository, issue
+        self.comments = list(comments)
+        self.etags, self.requests = {}, []
+
+    def __call__(self, endpoint, etag):
+        self.requests.append((endpoint, etag))
+        current = self.etags.get(endpoint, '"v1"')
+        if etag is not None and etag == current:
+            return boards.FetchResult(304, current, None)
+        return boards.FetchResult(200, current, self._payload(endpoint))
+
+    def _payload(self, endpoint):
+        import re as _re
+        if _re.fullmatch(r"/repos/[^/]+/[^/]+/issues/\d+", endpoint):
+            return {"number": self.issue, "comments": len(self.comments), "body": "thread"}
+        match = _re.fullmatch(
+            r"/repos/[^/]+/[^/]+/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+        if match:
+            page = int(match.group(2))
+            return [dict(item) for item in self.comments[(page - 1) * 100:page * 100]]
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+
+def github_comment(comment_id, *, author=OWNER, logical_id="req-1"):
+    """One raw GitHub comment carrying a board message authored by ``author``."""
+    return {"id": comment_id, "body": board_message(message_id=logical_id, from_role=author),
+            "user": {"login": author}, "html_url": f"https://example.test/c/{comment_id}",
+            "created_at": "2026-12-22T08:00:00Z", "updated_at": "2026-12-22T08:00:00Z"}
+
+
+class WatchPathTests(unittest.TestCase):
+    """``watch`` must poll with the thread itself as the delivery adapter.
+
+    ``LaunchOnWake.watch`` polls the board with ``adapter=self`` -- the inner
+    adapter -- so a plain delegation would let the inner ``deliver_one`` deliver
+    and skip both the bot-echo self-filter and the archive/reopen fence, which
+    live on this thread object.  Each case drives the real ``LaunchOnWake.watch``
+    over a real ``ConditionalBoardReader``, so the poll path itself is proved.
+    """
+
+    def _poll(self, temporary, *, fence_state=THREAD_OPEN, trusted=(OWNER,),
+              bot_logins=(), author=OWNER):
+        bound = binding(11, trusted=trusted)
+        backend = FakeBackend()
+        thread = wake_for(temporary, bound, fence_state=fence_state, backend=backend,
+                          bot_logins=bot_logins)
+        reader = boards.ConditionalBoardReader(
+            _ThreadTransport(REPO, 11, [github_comment(1, author=author)]), scope="quick-chat")
+        result = thread.watch(reader, Path(temporary) / "watch-state.json")
+        return backend, result
+
+    def _entry(self, result):
+        return next(e for e in result.state.journal if e.comment_id == 1)
+
+    def test_a_closed_thread_never_launches_from_the_poll(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend, result = self._poll(temporary, fence_state=THREAD_CLOSED)
+            self.assertEqual(backend.submitted, [])
+            entry = self._entry(result)
+            self.assertEqual(entry.state, "refused")
+            self.assertIn("not open", entry.reason)
+
+    def test_the_apps_own_login_never_launches_from_the_poll(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend, result = self._poll(temporary, bot_logins={"hub-app[bot]"},
+                                         trusted=(OWNER, "hub-app[bot]"), author="hub-app[bot]")
+            self.assertEqual(backend.submitted, [])
+            entry = self._entry(result)
+            self.assertEqual(entry.state, "refused")
+            self.assertIn("bot echo", entry.reason)
+
+    def test_an_open_thread_poll_launches_exactly_one_holder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend, result = self._poll(temporary)
+            self.assertEqual(len(backend.submitted), 1)
+            self.assertEqual(len(result.batch), 1)
+            self.assertEqual(self._entry(result).state, "woken")
+
 
 # --------------------------------------------------------------------------- #
 # the general-purpose brief

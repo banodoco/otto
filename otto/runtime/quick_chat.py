@@ -323,7 +323,17 @@ class QuickChatWake:
         return self.adapter.reconcile(entry)
 
     def watch(self, reader: Any, path: Any, **options: Any) -> Any:
-        """One durable poll; every admitted entry runs through :meth:`deliver_one`."""
+        """One durable poll whose delivery adapter is *this* thread, never the inner one.
+
+        ``LaunchOnWake.watch`` polls the board with ``adapter=self`` -- the
+        ``LaunchOnWake`` itself.  Delegating plainly would therefore let the
+        inner ``deliver_one`` deliver, and the bot-echo self-filter and the
+        archive/reopen fence, which live on *this* object's ``deliver_one`` and
+        ``reconcile``, would never run.  The poll is bound to this adapter so
+        every admitted entry passes the thread's own guard; a caller cannot
+        re-point it.
+        """
+        options["adapter"] = self
         return self.adapter.watch(reader, path, **options)
 
     def publish(self, answer: Any, *, post: Callable[[Any], Any]) -> QuickChatOutcome:
