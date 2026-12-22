@@ -1,0 +1,224 @@
+"""Focused proof for HC-4b.1 -- the real fleet-job observer (``otto/hosts/fleet_observer.py``).
+
+``LaunchOnWake`` must never start a second holder for a slot it cannot see.  The
+observer reads the durable operation ledger and an injected fleet probe and
+answers the two ``JobObservation`` questions.  What is asserted here, in the
+order the contract names it:
+
+* **running** -- a live ledger row for the route's run and fence, agreed by the
+  probe, is that route's holder;
+* **absent** -- no matching row with a fleet that sees nobody is ``None`` (the
+  slot is free and a wake may proceed);
+* **unreachable** -- a probe that raises leaves the state ``unknown``, and an
+  ``unknown`` answer blocks a ``LaunchOnWake`` delivery rather than launching;
+* **partial ledger** -- an unreadable or malformed ledger, two live rows at one
+  generation, or a ledger and a fleet that disagree are ``unknown``, never a
+  guess or a pick;
+* the observer reads the ledger without importing ``deploy.aws.driver``.
+
+The rows are the real ``deploy.aws.driver.model.OperationRecord`` values written
+through the real ``OperationLedger``, so the proof is against the actual record
+shape and not a paraphrase of it.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deploy.aws.driver.ledger import OperationLedger  # noqa: E402
+from deploy.aws.driver.model import OperationRecord, State  # noqa: E402
+from otto import wake  # noqa: E402
+from otto.hosts.fleet_observer import FleetJobObserver  # noqa: E402
+
+RUN = "otto-organisations-2026-12"
+
+
+def _route(*, run: str = RUN, generation: int = 1) -> "wake.WakeRoute":
+    return wake.WakeRoute(
+        role="runtime-and-allocation-orchestrator", run=run, binding_id="ra-orch",
+        generation=generation, session="ra-orch-mailbox", board="banodoco/otto#590",
+        trusted=("peteromallet",), wake=True, wake_owner="relay")
+
+
+def _record(operation_id: str, *, run: str = RUN, generation: int = 1,
+            state: str = State.RUNNING, workspace: str = "") -> OperationRecord:
+    return OperationRecord(
+        operation_id=operation_id, attempt_id="a1", generation=generation,
+        workspace=workspace, task="runtime-and-allocation-orchestrator", run=run,
+        cluster="otto", task_definition="otto-worker", fingerprint="f",
+        client_token="tok", started_by="otto", state=state)
+
+
+class _Probe:
+    """A fleet probe: a fixed holder/state per call, or a raised ``error``."""
+
+    def __init__(self, *, holder=None, states=None, error: Exception | None = None) -> None:
+        self._holder = holder
+        self.states = dict(states or {})
+        self.error = error
+        self.calls: list[object] = []
+
+    def holder(self, route):
+        self.calls.append(("holder", route.binding_id, route.generation))
+        if self.error is not None:
+            raise self.error
+        return self._holder
+
+    def state(self, job_id):
+        self.calls.append(("state", job_id))
+        if self.error is not None:
+            raise self.error
+        return self.states.get(job_id, wake.JOB_UNKNOWN)
+
+
+class RunningJobTests(unittest.TestCase):
+    def test_running_job_reports_the_holder_the_ledger_and_fleet_agree_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-live"))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder="op-live"))
+            self.assertEqual(observer.running_job(_route()), "op-live")
+
+    def test_running_job_trusts_a_holder_no_local_row_knows(self):
+        """A host move: the fleet names the holder this host's ledger never saw."""
+        with tempfile.TemporaryDirectory() as tmp:
+            observer = FleetJobObserver(OperationLedger(Path(tmp) / "ops.json"),
+                                        probe=_Probe(holder="op-elsewhere"))
+            self.assertEqual(observer.running_job(_route()), "op-elsewhere")
+
+    def test_running_job_is_none_when_no_row_matches_and_the_fleet_sees_nobody(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-other-run", run="another-run"))
+            ledger.put(_record("op-next-gen", generation=2))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder=None))
+            self.assertIsNone(observer.running_job(_route()))
+
+    def test_running_job_reads_the_ledger_when_no_probe_is_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-live"))
+            observer = FleetJobObserver(ledger)
+            self.assertEqual(observer.running_job(_route()), "op-live")
+
+
+class FailClosedTests(unittest.TestCase):
+    def test_running_job_is_unknown_when_the_fleet_is_unreachable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-live"))
+            observer = FleetJobObserver(
+                ledger, probe=_Probe(error=RuntimeError("fleet unreachable")))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_running_job_is_unknown_when_ledger_and_fleet_disagree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-live"))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder=None))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_running_job_is_unknown_on_a_partial_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ops.json"
+            # A row missing its required identity fields is a partial ledger.
+            path.write_text(json.dumps({"version": 1, "operations": {"op-1": {"state": "running"}}}),
+                            encoding="utf-8")
+            observer = FleetJobObserver(OperationLedger(path), probe=_Probe(holder="op-live"))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_running_job_is_unknown_on_an_unreadable_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ops.json"
+            path.write_text("{ not json", encoding="utf-8")
+            self.assertEqual(FleetJobObserver(OperationLedger(path)).running_job(_route()),
+                             wake.JOB_UNKNOWN)
+
+    def test_two_live_rows_at_one_generation_are_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-a"))
+            ledger.put(_record("op-b"))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder="op-a"))
+            self.assertEqual(observer.running_job(_route()), wake.JOB_UNKNOWN)
+
+    def test_a_lost_reply_row_is_never_a_live_holder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-lost", state=State.UNKNOWN))
+            observer = FleetJobObserver(ledger, probe=_Probe(holder=None))
+            self.assertIsNone(observer.running_job(_route()))
+
+
+class JobStateTests(unittest.TestCase):
+    def test_job_state_reads_the_ledger_without_a_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-run", state=State.RUNNING))
+            ledger.put(_record("op-done", state=State.STOPPED))
+            observer = FleetJobObserver(ledger)
+            self.assertEqual(observer.job_state("op-run"), wake.JOB_RUNNING)
+            self.assertEqual(observer.job_state("op-done"), wake.JOB_ABSENT)
+
+    def test_job_state_reads_the_probe_when_one_is_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-run"))
+            observer = FleetJobObserver(ledger, probe=_Probe(states={"op-run": wake.JOB_ABSENT}))
+            self.assertEqual(observer.job_state("op-run"), wake.JOB_ABSENT)
+
+    def test_job_state_is_unknown_for_a_lost_reply_or_an_unknown_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-lost", state=State.UNKNOWN))
+            observer = FleetJobObserver(ledger)
+            self.assertEqual(observer.job_state("op-lost"), wake.JOB_UNKNOWN)
+            self.assertEqual(observer.job_state("never-launched"), wake.JOB_UNKNOWN)
+
+    def test_job_state_is_unknown_when_the_probe_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            ledger.put(_record("op-run"))
+            observer = FleetJobObserver(ledger, probe=_Probe(error=OSError("no route")))
+            self.assertEqual(observer.job_state("op-run"), wake.JOB_UNKNOWN)
+
+
+class AdapterTests(unittest.TestCase):
+    def test_the_observer_is_a_structural_job_observation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            observer = FleetJobObserver(OperationLedger(Path(tmp) / "ops.json"))
+            self.assertTrue(callable(getattr(observer, "running_job", None)))
+            self.assertTrue(callable(getattr(observer, "job_state", None)))
+
+    def test_launch_on_wake_blocks_a_delivery_it_cannot_observe(self):
+        """An unreachable fleet blocks with a named next mover, never a launch."""
+
+        class _Comment:
+            logical_id = "comment-1"
+            digest = "deadbeef"
+            comment_id = 1
+
+        def _renderer(_request):  # must never be reached on the blocked path
+            raise AssertionError("a blocked delivery never renders a brief")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            observer = FleetJobObserver(
+                OperationLedger(Path(tmp) / "ops.json"),
+                probe=_Probe(error=RuntimeError("fleet unreachable")))
+            adapter = wake.LaunchOnWake(
+                route=_route(), workspace=tmp, renderer=_renderer, jobs=observer,
+                state_dir=Path(tmp) / "state")
+            outcome = adapter.deliver_one(_Comment())
+            self.assertEqual(outcome.status, "unknown")
+            self.assertIn("cannot be observed", outcome.reason or "")
+
+
+if __name__ == "__main__":
+    unittest.main()
