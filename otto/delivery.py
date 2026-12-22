@@ -13,7 +13,7 @@ import tempfile
 import tomllib
 
 from . import cli
-from .config import _Validator, read_declaration
+from .config import WorkspaceReader, read_declaration
 from .ids import RecordRef, identity_from_path
 from .pipelines import load_pipeline, load_pipelines, traverse
 from .core.documents import matches as _matches
@@ -173,7 +173,7 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
         data, source = read_declaration(declaration, display_path="otto.toml")
         # Use the existing declaration/discovery validator on the actual root,
         # with proposed bytes, before any effects. Local declarations remain local.
-        workspace = _Validator(root, data, source).validate()
+        workspace = WorkspaceReader(root, data, source).validate()
         schema = RelationshipSchema.from_workspace(workspace)
         defaults, location = read_declaration(RESOURCES / "declarations.toml")
         expected = RelationshipSchema.from_declarations(
