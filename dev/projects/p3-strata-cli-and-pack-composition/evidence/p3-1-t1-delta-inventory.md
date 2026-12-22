@@ -81,3 +81,12 @@ Two rows differ from `inputs.md` under this simple counting rule (`_parser` is a
 ## 6. Verdict
 
 The `T1-SW` → `main` delta does not move any P3-1 premise: no module pair, SCC member or violation was added. The frozen baseline in `tests/test_strata_dag.py` is therefore the `T1-SW` graph, measured at `main`. Located items for the Lead: the `session_logs` SCC (§2), the two Surface A rows and missing CSV (§5), the absent singular `transition` module (§3).
+
+## 7. Baseline refresh at the merge base
+
+The PR merges `origin/main` at `18f71ae0` and snapshots the frozen debt baseline there, per the Lead ruling ([#175/7971270190](https://github.com/banodoco/otto/issues/175#issuecomment-7971270190)). Two items move the graph past the `1f07d409` measurements above:
+
+- **`#812` (`HC-4b.6`) — 3 new function-body (`cli → packs:runtime`) edges.** `otto/cli.py` gained lazy `from .runtime.{quick_chat, github_authority, directory} import …` at `:913`, `:923` and `:932`. They are added to `BASELINE_LAZY_EDGES` as `cli → runtime.quick_chat runtime.github_authority runtime.directory`. §2's `cli/` row forbids `packs/`, so these are genuine debt, frozen now and ratcheted to zero by `P3-2`/`P3-3` once `otto/bootstrap.py` lands.
+- **`#813` (`feat/workspace-time-snapshots`) — `otto.time_snapshot` classified.** A read-only, day-granularity exchange of owned milestones; it imports only `config`/`records` (`workspace/`), `ids`/`markdown` (`core/`) and `milestones` (`packs:delivery`), so it is classified `packs:delivery` in `FLAT_MODULES`, beside `milestones` and `snapshot`. No new module pair or SCC member results from it.
+
+`python3 tests/test_strata_dag.py` → **15 tests OK** on the merge with `origin/main@18f71ae0`.

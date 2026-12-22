@@ -156,6 +156,7 @@ FLAT_MODULES = {
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
         "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
+        "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
@@ -680,8 +681,9 @@ cli -> adherence boards broker comms comms_inbox consumer_contract contribution 
     declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
     dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
     hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
-    markdown provisioning release_graph runs runtime.allocation runtime.launch runtime.routing
-    runtime.schedules skills.documents usage wake
+    markdown provisioning release_graph runs runtime.allocation runtime.directory
+    runtime.github_authority runtime.launch runtime.quick_chat runtime.routing runtime.schedules
+    skills.documents usage wake
 config -> correspondence declarations delivery_guards dispatch_config dispatch_ports
     runtime.schedules templates
 correspondence -> hosts.session_index
