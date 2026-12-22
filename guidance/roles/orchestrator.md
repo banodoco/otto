@@ -13,7 +13,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
 
-3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Release Lead for cross-lane or plan rulings; Chairman for Otto, AWS and shared-machinery `TOOL-FAULT`s; Owner (`@peteromallet`) for spend, scope and publication.
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead), machinery, platform or tooling `TOOL-FAULT`s go to the Chairman, and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 

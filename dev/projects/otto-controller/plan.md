@@ -40,6 +40,10 @@ Deliver one host-agnostic controller loop for Otto, owned by Otto dev, that turn
 - The polled read, its `since` window and the board envelope stay with the optional [`integrations/issue-channel`](../../../integrations/issue-channel/README.md) transport, and the outstanding-mail view stays with [Organisational communication](../organisational-communication/plan.md) (`OC-3`, [`otto/correspondence.py`](../../../otto/correspondence.py)). This project reads both and owns neither.
 - No new dependency, no second ledger or message bus, and no change to a consumer's pin.
 
+## Store contract and invariants
+
+**CT-3's SQLite WAL inbox is a disposable read and dedupe cache, never the truth.** GitHub comments and their links remain the sole record; the inbox keeps only what a reader can rebuild — read cursors, `since`/ETag watermarks, occurrence claims and delivery dedupe — so deleting the database loses only speed. A mid-run delete-and-rebuild must lose no ask and no resolution: the next pass re-derives every row from the repository comments it was derived from, and any fact that would not survive the delete is a Git fact instead.
+
 ## Existing work and decision
 
 Reuse is the whole design. The pieces exist and are proven in-repo: the brief-derived slot table and its `otto schedules` verb; the single-writer supervisor with its writer lock, circuit breaker and per-tick adherence record; the host-backend plug with `Local`, `Exec` and `AwsEc2` implementations; the Linux durable scheduler with `systemd --user` and `cron`; and the wake seam whose boot order verifies the envelope and the trusted triggering comment before it joins a lease, with a stop that refuses without a durable acknowledgement and exclusive ownership.

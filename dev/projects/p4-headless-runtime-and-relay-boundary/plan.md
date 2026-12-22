@@ -30,6 +30,10 @@
 
 **Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge.
 
+## Store contract and invariants
+
+**Git is the sole truth; every local store is a disposable cache.** The runtime and the relay keep only derived state — dedupe keys, read cursors, occurrence claims and slot bookkeeping — never the work itself: an ask, a resolution, a consequential decision or a custody fact accepted into SQLite or a local JSON file would make a `rm` a loss of work. Deleting the local store mid-release must therefore lose only speed, never work or a decision — the next pass rebuilds every row from the GitHub comments, links and declarations it was derived from — and that mid-release delete-and-rebuild is the litmus that keeps the store disposable.
+
 ## Existing work and decision
 
 The runtime and hosts are already subpackages, but they carry cycles and reach `deploy/aws/`. Dossier B §B1 names the components; Dossier C §C4 names the cut sets and confirms `otto/runtime/` reaches down into `deploy/aws/`. The smallest sound approach is to **name the ports, then cut the edges** — reuse the existing implementations behind `runtime` ports; the AWS transport is injected, not rewritten. `RS0-1` decides **which runtime survives** and the runtime's stratum; either way the ports are the seam.

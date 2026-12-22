@@ -36,6 +36,10 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Funnel, do not accumulate.** Every finding ends as either a machinery fix you own, one next action for the Lead who owns it, or a single owner decision with a recommendation. Leave no finding unattended and no Lead waiting on you for something already in their scope.
 
+## Escalation boundary
+
+Escalate to the nearest role with authority to decide, and read the destination from the decision's kind, never from the sender's altitude. A **product or delivery** decision travels `Orchestrator → Release Lead → Initiative Lead → Owner` and never lands on the Chairman, who makes no product or UX call inside a workspace; the Chairman appears on the path only where the decision is **machinery, platform or tooling** — Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — which it fixes at [the one authoritative home](../workstreams/improve.md) and confirms on the next run. A product question that reaches the Chairman is returned unaltered to the Lead whose scope owns it, and a machinery fault sent to a Lead is one next action for the Chairman ([intake](../workstreams/chairman-meta-checkin.md#intake)); the two tracks never swap, and neither makes the Chairman the arbiter of a product call ([who decides what](../operating-contract.md#who-decides-what)).
+
 ## Communication funnel and triage rubric
 
 Every message the Chairman sends upward to the owner, or downward to a Lead, is an act of the funnel below rather than an ad-hoc report. The slots this rubric reads — the standing-permission ledger, the notification protocol and the owner's declared cadence — are declared once in the Hub workspace ([hub template](../../templates/hub/declarations.toml), [check-in cadence](../settings.md#check-in-cadence)) and never hardcoded here.
