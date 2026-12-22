@@ -8,11 +8,39 @@ These are Otto defaults, not a run's binding record. An accepted run can choose 
 
 ## Check-in cadence
 <!-- applies_to: leader, orchestrator, manager -->
-Hourly. Continuing roles use the agreed cadence in [check-in](workstreams/check-in.md#report-by-role); a worker reports milestones instead.
+Two depths govern every continuing role: a **Fast Pulse** on an actual wake event and a scheduled **Deep Dive**. Intervals are settings that may narrow or widen; the laws they serve may not ([override precedence](#override-precedence)). A worker reports milestones instead ([check-in](workstreams/check-in.md#report-by-role)).
+
+| Role | Fast Pulse | Deep Dive |
+| --- | --- | --- |
+| Orchestrator | `board_wake` event + 30–60m fallback | 3h |
+| Release Lead | `board_wake` event + 1h fallback | 6h |
+| Initiative Lead | `board_wake` event + 6h fallback | 12h |
+| Chairman | native wake + 1h, exception-only | 24h |
+
+A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that pass, and stays silent when nothing changed. A **Deep Dive** is a fresh, independent look at the level below, defined in [check-in](workstreams/check-in.md#report-by-role): it runs as its own scheduled top-level route `T` session — never a soft clause inside a pulse — given only its brief (scope, boards, prior `DEEP` records), and that session directs its own cheap, read-only route `N` (`default_route`) scouts, so no role grades its own homework inline. The Chairman's Deep Dive is the merged behaviour-improver pass.
+
+### Override precedence
+
+A cadence comes from the narrowest source that declares one, widest first:
+
+| # | Source | Declared in |
+| --- | --- | --- |
+| 1 | Package default | this page |
+| 2 | Workspace | `otto.toml` — its settings (`[organisation.overrides]`) |
+| 3 | Release or lane | the brief's `otto-schedule` fence (`pulse`, `deep`) |
+| 4 | Temporary Lead `DECISION` | the board, carrying a mandatory `expires_at` |
+
+A temporary `DECISION` counts only with an `expires_at`; without one it is refused, and at expiry the release or lane source resumes.
+
+**Intervals are overridable; laws never are.** Every source above may change a cadence and nothing else. No cadence may override away the one-random-claim raw verification, the run's budget envelope or an owner hold; a declaration that would is refused, not applied.
 
 ## Status size
 <!-- applies_to: leader, orchestrator, manager -->
-At most ten lines for routine STATUS; "no change" may be one line. See [check-in](workstreams/check-in.md#report-by-role).
+At most ten lines for routine STATUS; an unchanged Fast Pulse posts nothing rather than a one-line "no change". See [check-in](workstreams/check-in.md#report-by-role).
+
+## Programme sweep size
+<!-- applies_to: leader, orchestrator -->
+A programme sweep pass admits at most **twelve** fixes — **one repository per item** and **one release per item** — and records overflow for the next pass. The cap is a default, not a law: a workspace may narrow or widen it, and a wider cap never widens the sweep's authority ([the bounded programme sweep](workstreams/programme-triage.md#the-bounded-programme-sweep)).
 
 ## Scheduler offset
 <!-- applies_to: leader, orchestrator, manager -->

@@ -25,6 +25,8 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
 
+This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.
+
 Launch and verify every session you start — and every replacement — against the [new-role launch and first-wake verification](../workstreams/start-session.md#new-role-launch-and-first-wake-verification) checklist, and hold the session out of routine cadence until its two-way handshake proof is in hand.
 
 ## Authority
@@ -43,7 +45,7 @@ Report tested changes, decisions and blocks.
 
 ## Scope
 
-One `Lead` role covers every delivery lead; only the scope changes. An [Initiative Lead](initiative-lead.md) runs at workspace scope, with its four outcomes, authority matrix and bounded sweep on that page. Where one release is active it is that workspace's Lead, with no extra layer; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
+One `Lead` role covers every delivery lead; only the scope changes. An **Initiative Lead** is the title of a Lead at workspace scope: where one release is active it is that workspace's Lead, with no layer added; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. Its operating rules — the bounded programme sweep and its intake cap, the daily programme zoom-out, the anti-shadow-PM timeout, the two-proposal owner queue with its "do nothing" option, and its workspace-neutral model triggers — are [Programme triage](../workstreams/programme-triage.md). A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
 
 ## Always: Lead responsibilities
 
