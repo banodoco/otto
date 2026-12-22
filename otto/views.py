@@ -44,7 +44,7 @@ class View:
 def _with_marker(view: View, content: str) -> str:
     if isinstance(view.region, str) and view.region.startswith("block:"):
         name = view.region.removeprefix("block:")
-        regions = _block_regions(content, view.target)
+        regions = block_regions(content, view.target)
         if ("block", name) not in regions:
             raise ValueError(f"view {view.name}: {view.target} must contain one <!-- block:{name}:start --> and one <!-- block:{name}:end --> line; restore them")
         _, body_start, body_end, _ = regions[("block", name)]
@@ -92,7 +92,7 @@ def touched(view: View, root: Path, base: str) -> bool:
             return text
         if isinstance(view.region, str) and view.region.startswith("block:"):
             try:
-                found = _block_regions(text, view.target).get(("block", view.region.removeprefix("block:")))
+                found = block_regions(text, view.target).get(("block", view.region.removeprefix("block:")))
             except ValueError:
                 found = None
             if found is None and not baseline:
@@ -257,7 +257,7 @@ def _region_relocation(view, path, before, after):
     """
     def body(text):
         if view.region.startswith("block:"):
-            _, start, end, _ = _block_regions(text, path)[
+            _, start, end, _ = block_regions(text, path)[
                 ("block", view.region.removeprefix("block:"))]
             return start, end
         start = f"<!-- {view.region}:start -->"
@@ -368,9 +368,9 @@ def _require_source_membership(workspace):
 
 def _require_input_versions(root, reads, phase):
     """Refuse a witness whose captured file bytes do not describe this root."""
-    from .config import _workspace_input_digest
+    from .core.inputs import workspace_input_digest
     for path, versions in sorted(reads.items()):
-        if versions != {_workspace_input_digest(root / path)}:
+        if versions != {workspace_input_digest(root / path)}:
             raise ViewDependencyError(
                 f"{path}: cannot settle {phase}: captured input changed since it was read")
 
@@ -548,12 +548,12 @@ def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
     bytes, not a copied tree, and never roll back real files. Unrelated
     dependency/I/O refusals on the ordinary path retain their old semantics.
     """
-    from .config import _capture_workspace_inputs, _workspace_input_digest
+    from .core.inputs import capture_workspace_inputs, workspace_input_digest
     root = workspace.root
     sources = provider.authored_paths()
     # Protect the real source/target snapshot as well as the candidate's.
     watched = sources | {target.relative_to(root).as_posix() for target in targets}
-    versions = {path: {_workspace_input_digest(root / path)} for path in watched}
+    versions = {path: {workspace_input_digest(root / path)} for path in watched}
     if Path(tempfile.gettempdir()).resolve().is_relative_to(root):
         raise ViewDependencyError("cannot settle gate-sensitive layout outside the workspace")
     with tempfile.TemporaryDirectory(prefix="otto-view-layout-") as directory:
@@ -572,7 +572,7 @@ def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
         # A renderer that uses a captured absolute original path instead of
         # the bound root may read an older generated dependency. Record those
         # actual reads and refuse before publication if their bytes differ.
-        with _capture_workspace_inputs(root) as outside_reads:
+        with capture_workspace_inputs(root) as outside_reads:
             with _candidate_workspace(workspace, provider, candidate):
                 # The initial closures may have captured paths under the
                 # real root. Bind live path readers before the ordered
@@ -708,12 +708,12 @@ def _blank_fences(text: str) -> str:
         return text
     # Use the record reader's fence rules, including a longer closing fence
     # and examples left open through EOF.
-    from .records import _live_lines
+    from .records import live_lines
     return "".join(line if live else re.sub(r"[^\r\n]", " ", line)
-                   for line, live in zip(text.splitlines(keepends=True), _live_lines(text)))
+                   for line, live in zip(text.splitlines(keepends=True), live_lines(text)))
 
 
-def _block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int, int, int]]:
+def block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int, int, int]]:
     """Return {(kind, name): (start marker begin, body begin, body end, end marker end)} offsets in `text`.
 
     Markers inside code fences are ignored. Unpaired or repeated markers are an error.
@@ -732,7 +732,7 @@ def _block_regions(text: str, path: str) -> dict[tuple[str, str], tuple[int, int
 
 def _owner_body(text: str, name: str, path: str) -> tuple[str, str, str]:
     """Return the owner's body, its nearest heading title and that heading's anchor."""
-    begin, body_start, body_end, _ = _block_regions(text, path)[("block-source", name)]
+    begin, body_start, body_end, _ = block_regions(text, path)[("block-source", name)]
     body = text[body_start:body_end].strip("\n")
     headings = markdown_heading_anchors(text[:begin])
     if not headings:
@@ -751,7 +751,7 @@ def _render_block(root: Path, name: str, owner: str, target: str) -> str:
     link = f"{link}#{anchor}" if anchor else link
     note = f"*From [{title or Path(owner).name}]({link}); edit it there.*"
     text = (root / target).read_text(encoding="utf-8")
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     if ("block", name) not in regions:
         raise ValueError(f"view block-{name}-{target}: {target} must contain one <!-- block:{name}:start --> and one <!-- block:{name}:end --> line; restore them")
     _, body_start, body_end, _ = regions[("block", name)]
@@ -893,7 +893,7 @@ def _now_label(value: str) -> str:
 def _open_decisions(text: str) -> list[str]:
     """The starter's Owner decisions section uses open/closed Markdown boxes."""
     from .markdown import _heading_spans
-    from .records import _live_lines
+    from .records import live_lines
 
     headings = _heading_spans(text, 2)
     positions = [i for i, (title, _, _) in enumerate(headings)
@@ -906,7 +906,7 @@ def _open_decisions(text: str) -> list[str]:
     body = text[start:end]
     # Only top-level authored decision rows, not examples or nested subtasks.
     return [match[1].strip()
-            for line in _live_lines(body)
+            for line in live_lines(body)
             if (match := re.fullmatch(r"[-*+] \[ \] (.+)", line))
             and match[1].strip()]
 
@@ -917,7 +917,7 @@ def _render_now(workspace, root: Path) -> str:
     if root.resolve() != workspace.root:
         raise ValueError("now view must render in its declared workspace")
     text = (root / "README.md").read_text(encoding="utf-8")
-    regions = _block_regions(text, "README.md")
+    regions = block_regions(text, "README.md")
     if ("block", "now") not in regions:
         raise ValueError("README.md: restore the now block marker pair")
     _, body_start, body_end, _ = regions[("block", "now")]
@@ -1296,7 +1296,7 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
     if root.resolve() != workspace.root:
         raise ValueError("now view must render in its declared workspace")
     text = (root / "README.md").read_text(encoding="utf-8")
-    regions = _block_regions(text, "README.md")
+    regions = block_regions(text, "README.md")
     if ("block", "now-lifecycle") not in regions:
         raise ValueError("README.md: restore the now-lifecycle block marker pair")
     _, body_start, body_end, _ = regions[("block", "now-lifecycle")]
@@ -1387,12 +1387,12 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     declaration = ("views", "register")
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
-    from .config import _InputReadProvenanceError, _capture_workspace_inputs
+    from .core.inputs import InputReadProvenanceError, capture_workspace_inputs
     try:
         if provider is None:
             result = factory(workspace)
         else:
-            with _capture_workspace_inputs(workspace.root) as reads:
+            with capture_workspace_inputs(workspace.root) as reads:
                 result = factory(workspace)
             # Accumulate, rather than replace: cache hits on a subsequent
             # registration do not establish that the earlier read is fresh.
@@ -1402,7 +1402,7 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
                 retained.setdefault(path, set()).update(versions)
             object.__setattr__(workspace, "_registration_input_reads", MappingProxyType({
                 path: frozenset(versions) for path, versions in retained.items()}))
-    except (FileNotFoundError, _InputReadProvenanceError) as exc:
+    except (FileNotFoundError, InputReadProvenanceError) as exc:
         located = error(f"cannot load adapter {workspace.config.adapters.module}: {exc}")
         if provider is not None:
             raise ViewDependencyError(str(located)) from exc

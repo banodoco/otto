@@ -93,7 +93,7 @@ class RecordBatch:
         return self.dates.get(ref, {}).get(field_name)
 
 
-def _live_lines(text: str) -> list[str]:
+def live_lines(text: str) -> list[str]:
     """Mask fenced examples, retaining exactly one slot per original line."""
     result = []
     fence = None
@@ -260,7 +260,7 @@ def read_record(workspace: Workspace, kind: RecordKind, path: str) -> RecordBatc
     if kind.reader == "adapter" or path not in workspace.sources.get(kind.name, ()):
         raise ValueError("read_record requires a discovered generic source")
     text = _read_source(workspace, path)
-    live = _live_lines(text)
+    live = live_lines(text)
     fields: dict[str, str] = {}
     locations: dict[str, SourceLocation] = {}
     offset = 0
@@ -478,7 +478,7 @@ def _scan_declared(workspace: Workspace, kind: RecordKind, record: Record,
                     note(match.group(1), match.group(2).strip(), index, 0)
         return occurrences
 
-    live = _live_lines(text)
+    live = live_lines(text)
     start = record.source.line - 1
     later = [line for line in boundaries.get(path, ()) if line > record.source.line]
     stop = min(later) - 1 if later else len(live)

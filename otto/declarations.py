@@ -20,7 +20,7 @@ from typing import Callable, Mapping
 
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
-from .records import _live_lines, load_records
+from .records import live_lines, load_records
 from .templates import _tables, _task_cell
 from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
 
@@ -1393,7 +1393,7 @@ def _section_span(lines, section):
 
 def _find_tables(text: str, header, section=None):
     lines = text.splitlines()
-    live = _live_lines(text)
+    live = live_lines(text)
     span = _section_span(live, section)
     if span is None:
         return None
