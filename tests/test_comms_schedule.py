@@ -117,6 +117,14 @@ class AbsentAndMalformed(unittest.TestCase):
         self.assertEqual(projection["routes"], [])
         self.assertEqual(projection["slots"], [])
 
+    def test_a_duplicate_binding_generation_fails_closed(self):
+        first = binding(assignment="first")
+        second = binding(assignment="second")  # same binding_id + generation
+        projection = export_relay_projection(
+            workspace(), bindings={"first": first, "second": second})
+        self.assertEqual(projection["routes"], [])
+        self.assertEqual(projection["slots"], [])
+
 
 class ConsumerReadback(unittest.TestCase):
     """Five rows, including two assignments of one role, read via the consumer."""
@@ -303,6 +311,13 @@ class DriftRefusal(unittest.TestCase):
             [("dev/briefs/lane.md", fence_text(b))],
             {b.assignment: binding(run=None)}, default_check_in="3h")
         self.assertEqual(findings, [])  # fail-closed on the binding side
+
+    def test_a_paused_fence_has_no_row_and_is_not_drift(self):
+        b = binding()
+        paused = fence_text(b).replace("**State:** running", "**State:** paused")
+        self.assertEqual(
+            projection_drift([("dev/briefs/lane.md", paused)], {b.assignment: b},
+                             default_check_in="3h"), [])
 
 
 class CheckEntry(unittest.TestCase):
