@@ -33,7 +33,7 @@ from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Worksp
 from .core.documents import matches as _matches
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .records import Record, RecordBatch, _live_lines, _read_source, load_records
+from .records import Record, RecordBatch, live_lines, _read_source, load_records
 
 
 def _resource_root(module_file: Path) -> Path:
@@ -195,13 +195,13 @@ def _read(path: Path, location: SourceLocation) -> str:
 
 
 def _h2(text: str) -> list[tuple[str, int]]:
-    return [(title, line) for line, value in enumerate(_live_lines(text), 1)
+    return [(title, line) for line, value in enumerate(live_lines(text), 1)
             for level, title, _ in markdown.markdown_heading_anchors(value)
             if level == 2]
 
 
 def _h1(text: str) -> int:
-    return next((line for line, value in enumerate(_live_lines(text), 1)
+    return next((line for line, value in enumerate(live_lines(text), 1)
                  if any(level == 1 for level, _, _ in markdown.markdown_heading_anchors(value))), 1)
 
 
@@ -397,7 +397,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         _error(where, f"template {name}: workstream target does not exist: {reference}")
     if separator:
         text = _read(workstream, where)
-        anchors = {value for _, _, value in markdown.markdown_heading_anchors("\n".join(_live_lines(text)))}
+        anchors = {value for _, _, value in markdown.markdown_heading_anchors("\n".join(live_lines(text)))}
         if not anchor or anchor not in anchors:
             _error(where, f"template {name}: workstream anchor does not exist: {reference}")
 
@@ -525,7 +525,7 @@ def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROO
 def _field_rows(text: str, field: str):
     """Return live header, fenced header, and live body declarations."""
     pattern = re.compile(r"^ {0,3}\*\*" + re.escape(field) + r":\*\*[ \t]*(.*)$")
-    live = _live_lines(text)
+    live = live_lines(text)
     first_h2 = next((line for _, line in _h2(text)), len(live) + 1)
     header, fenced, body = [], [], []
     for line, (raw, active) in enumerate(zip(text.splitlines(), live), 1):
@@ -623,7 +623,7 @@ def _separator(cells: tuple[str, ...] | None) -> bool:
 
 def _tables(text: str):
     """Yield live table headers, their authored lines, and consecutive data rows."""
-    lines = _live_lines(text)
+    lines = live_lines(text)
     index = 0
     while index + 1 < len(lines):
         header = _cells(lines[index])
@@ -1790,7 +1790,7 @@ def render_vision_summary(workspace: Workspace, root: Path) -> str:
                 _error(subject.source, "vision subject needs a Statement")
             output.append(f"- {link(subject)} — {label(statement)}")
             active = False
-            for level, title, anchor in markdown.markdown_heading_anchors("\n".join(_live_lines(text))):
+            for level, title, anchor in markdown.markdown_heading_anchors("\n".join(live_lines(text))):
                 if level <= 2:
                     active = level == 2 and title == "Aspirations"
                 elif level == 3 and active:

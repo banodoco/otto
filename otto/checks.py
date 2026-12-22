@@ -421,7 +421,7 @@ def _previous_project(kind, record, before):
     if "plan.md" not in before:
         return None, None, set()
     text, path = before["plan.md"], record.source.path
-    live = records._live_lines(text)
+    live = records.live_lines(text)
     fields, locations, offset = {}, {}, 0
     if kind.reader == "frontmatter":
         fields, locations, offset = records._frontmatter(text, path)
@@ -1531,8 +1531,8 @@ def check_grandfathered_tables(workspace, tables, boundary):
         if boundary == provider.boundary and provider._selection is not None:
             selection = provider._selection
         else:
-            from .config import _suspend_workspace_input_capture
-            with _suspend_workspace_input_capture():
+            from .core.inputs import suspend_workspace_input_capture
+            with suspend_workspace_input_capture():
                 selection = _grandfather_selection(
                     workspace, provider._raw, provider.tables, boundary,
                     provider.verify_current, ordinals=ordinals)
@@ -1577,9 +1577,9 @@ def _source_shape(text):
     boundaries, header fields, frontmatter, fences or relationship bodies
     cannot be certified as coordinate-only by that witness.
     """
-    from .records import _live_lines
+    from .records import live_lines
     original = text.splitlines()
-    live = _live_lines(text)
+    live = live_lines(text)
     tokens = []
     offset = 0
     if original and original[0].strip() == "---":
@@ -1663,12 +1663,12 @@ class _DeclaredBatchProvider:
         if self._failure is not None:
             raise self._failure
         if self._batch is None:
-            from .config import _suspend_workspace_input_capture
+            from .core.inputs import suspend_workspace_input_capture
             self._loading = True
             try:
                 # The canonical record/evaluation read is not an adapter
                 # registration capture; its provenance is separately owned.
-                with _suspend_workspace_input_capture():
+                with suspend_workspace_input_capture():
                     self._raw = self._reader()
                     if self.boundary is not None:
                         self._selection = _grandfather_selection(
@@ -1688,8 +1688,8 @@ class _DeclaredBatchProvider:
         return self._batch
 
     def verify_current(self):
-        from .config import _suspend_workspace_input_capture
-        with _suspend_workspace_input_capture():
+        from .core.inputs import suspend_workspace_input_capture
+        with suspend_workspace_input_capture():
             if self._selection is not None:
                 self._selection.verify(self._reader.verify_current)
             elif self.boundary is not None:

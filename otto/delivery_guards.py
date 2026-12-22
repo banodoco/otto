@@ -21,7 +21,7 @@ from .checks import Check, LINK
 from .config import load_workspace, read_declaration
 from .ids import RecordRef
 from .markdown import named_field_matches
-from .records import load_records, _live_lines
+from .records import load_records, live_lines
 from .relationships import RelationshipIndex, RelationshipSchema
 from .templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
 from .transitions import Decision, Gate, Guard, Transition
@@ -384,7 +384,7 @@ def _has_token(value, token):
 def _run_start(workspace, project, args):
     path = Path(project.source.path).with_name("inputs.md")
     # Use the same live-line masking as the generic record reader.
-    live = "\n".join(_live_lines(_read(workspace, path)))
+    live = "\n".join(live_lines(_read(workspace, path)))
     fields = named_field_matches(live, ("Run start",))
     if len(fields) != 1:
         return [f"{path}: expected one actual Run start field"]
@@ -1280,7 +1280,7 @@ def _final_paths(workspace, base):
         if mode not in (b"100644", b"100755"):
             raise ValueError(f"{path}: expected a regular base release")
         content = _git(root, "cat-file", "blob", oid.decode())
-        live = _live_lines(content.decode())
+        live = live_lines(content.decode())
         _, title = _title(live, 0, str(path))
         fields = {}
         _header_fields(live, title, str(path), fields, {})

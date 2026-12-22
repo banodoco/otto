@@ -22,7 +22,7 @@ from typing import Mapping
 
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
-from .records import Record, _live_lines
+from .records import Record, live_lines
 from .templates import _cells, _tables, _task_cell
 
 
@@ -252,7 +252,7 @@ def select_table(text: str, *, owner, table: str, header: tuple[str, ...],
     if holder_column is not None and holder_column not in header:
         raise ValueError(f"unknown table holder column {holder_column!r}")
     canonical = resolve_document(source.path, document)
-    live = _live_lines(text)
+    live = live_lines(text)
     start, stop, scope_location = _scope_span(live, heading, heading_level,
                                               canonical, source, table)
     scope_text = (f"heading {heading!r} at {_at(scope_location)}" if heading
