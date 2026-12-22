@@ -428,7 +428,15 @@ class ArchiveCatalog:
                 raise ForeignWorkspace(
                     f"archive {entry.generation} is scope {entry.scope!r}, "
                     f"not {scope.workspace!r}")
+            if not entry.matches(scope):
+                # A named generation still has to satisfy a run/task/attempt/
+                # session/root constraint: naming the key is not a licence to
+                # ignore the identity the operator asked for.
+                raise NothingToRestore(
+                    f"published archive {entry.generation} does not match "
+                    f"{scope.label()}")
             return entry
+
 
         matched = [entry for entry in self.entries() if entry.matches(scope)]
         if not matched:
@@ -481,16 +489,30 @@ class ArchiveCatalog:
 
 
 def _missing_tail(live_root, entry):
-    """Records the live home holds that the last checkpoint never committed."""
+    """Records the live home holds that the last checkpoint never committed.
+
+    A member the archive committed but whose live bytes have since grown or
+    changed (records appended to an existing transcript) is uncommitted loss
+    too: its filename is unchanged, so a name-only comparison would hide it.
+    """
     root = Path(live_root)
     sessions = root / SESSIONS_DIR if (root / SESSIONS_DIR).is_dir() else root
     if not sessions.is_dir():
         return ()
-    committed = set(entry.member_names)
+    committed = {member.name: member for member in entry.members}
     tail = []
     for path in sorted(item for item in sessions.rglob("*") if item.is_file()):
         name = path.relative_to(sessions).as_posix()
-        if name not in committed:
+        member = committed.get(name)
+        if member is None:
+            tail.append(name)
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            tail.append(name)
+            continue
+        if len(data) != member.size or _sha256(data) != member.sha256:
             tail.append(name)
     return tuple(tail)
 
@@ -533,15 +555,22 @@ def plan_restore(catalog, scope, *, live_root=None):
 
 
 def _require_workspace(entry, scope):
-    """A scope that names another workspace never restores this archive."""
+    """A scope that names another -- or a mixed -- workspace never restores.
+
+    The archive's declared manifest rows must name the archive's own scope and
+    nothing else. An archive spanning several workspaces would materialise
+    every member for one, so it is refused wholesale rather than leaking the
+    other workspace's files into the restored home.
+    """
     if scope.workspace is not None and entry.scope != scope.workspace:
         raise ForeignWorkspace(
             f"archive {entry.generation} is scope {entry.scope!r}, "
             f"not {scope.workspace!r}")
-    if entry.workspaces and entry.scope not in entry.workspaces:
+    declared = {workspace for workspace in entry.workspaces if workspace}
+    if declared - {entry.scope}:
         raise ForeignWorkspace(
-            f"archive {entry.generation} declares workspace(s) "
-            f"{list(entry.workspaces)}, not {entry.scope!r}")
+            f"archive {entry.generation} spans workspace(s) "
+            f"{sorted(declared)}, not {entry.scope!r} alone")
 
 
 def _declared_workspace(home):
@@ -603,8 +632,8 @@ def _read_home_manifests(home):
 def _redacted_index(plan, redactor, manifests):
     return {
         "schema": RESTORE_SCHEMA,
-        "archive_id": plan.entry.generation,
-        "workspace": plan.entry.scope,
+        "archive_id": redactor.redact(plan.entry.generation),
+        "workspace": redactor.redact(plan.entry.scope),
         "ok": plan.report.ok, "complete": plan.report.complete,
         "members": plan.report.members, "bytes": plan.report.bytes,
         "missing": [redactor.redact(item) for item in plan.report.missing],
@@ -613,9 +642,14 @@ def _redacted_index(plan, redactor, manifests):
         "missing_tail": [redactor.redact(item) for item in plan.report.missing_tail],
         "attempts": [
             {
-                "attempt_id": row["attempt_id"], "run": row["run"], "task": row["task"],
+                # The identity fields travel through the redactor too: an
+                # attempt, run, task or workspace name may itself be sensitive.
+                "attempt_id": redactor.redact(row["attempt_id"]),
+                "run": redactor.redact(row["run"]),
+                "task": redactor.redact(row["task"]),
                 "status": row["status"], "sequence": row["sequence"],
-                "workspace": row["workspace"], "generation": row["generation"],
+                "workspace": redactor.redact(row["workspace"]),
+                "generation": row["generation"],
                 "brief_digest": row["brief_digest"],
                 "invocations": [redactor.redact(str(item))
                                 for item in row["invocations"]],
@@ -682,7 +716,7 @@ def render_report(report, *, redactor=DEFAULT_REDACTOR):
         f"restore {redactor.redact(report.archive_id)}",
         f"  complete: {report.complete}  ok: {report.ok}",
         f"  objects: {report.verified}/{report.members} verified, {report.bytes} bytes",
-        f"  attempts: {', '.join(report.attempt_ids) or 'unknown'}",
+        f"  attempts: {', '.join(redactor.redact(a) for a in report.attempt_ids) or 'unknown'}",
     ]
     if report.missing:
         lines.append("  missing: "
@@ -696,7 +730,7 @@ def render_report(report, *, redactor=DEFAULT_REDACTOR):
     if report.missing_tail:
         lines.append("  missing tail: "
                      + ", ".join(redactor.redact(item) for item in report.missing_tail))
-    digests = ", ".join(f"{attempt}={digest}"
+    digests = ", ".join(f"{redactor.redact(attempt)}={digest}"
                         for attempt, digest in report.brief_digests)
     lines.append("  brief digests: " + (digests or "none"))
     lines.append(f"  invocations: {len(report.invocations)}")
@@ -710,7 +744,7 @@ def render_board_summary(report, *, redactor=DEFAULT_REDACTOR):
         f"restore {redactor.redact(report.archive_id)}: "
         f"{'ok' if report.ok else 'refused'}",
         f"  recovered {report.verified}/{report.members} objects, {report.bytes} bytes",
-        f"  attempts: {', '.join(report.attempt_ids) or 'unknown'}",
+        f"  attempts: {', '.join(redactor.redact(a) for a in report.attempt_ids) or 'unknown'}",
         f"  disclosed gaps: {report.disclosed_gaps()}"
         + (f" (missing tail {len(report.missing_tail)})" if report.missing_tail else ""),
     ]

@@ -39,6 +39,7 @@ import hashlib
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -415,6 +416,29 @@ class CapacityCharge(Rig):
                          [first.launch_id])
 
 
+class _RacingHelperStore(HelperStore):
+    """A store whose first ``record`` pauses, widening the publication race.
+
+    The pause lands between a call's capacity charge and its intent write -- the
+    exact window in which a second call on the same task call can observe a
+    held-but-unrecorded key.
+    """
+
+    def __init__(self, root, *, pause=0.4):
+        super().__init__(root)
+        self._pause = pause
+        self._first = True
+        self._guard = threading.Lock()
+
+    def record(self, launch):
+        with self._guard:
+            first = self._first
+            self._first = False
+        if first:
+            time.sleep(self._pause)
+        return super().record(launch)
+
+
 class AtomicCall(Rig):
     def test_a_store_conflict_charges_no_slot(self):
         # Pre-record a launch that reuses call-1/slot-1's identity but differs in
@@ -438,6 +462,39 @@ class AtomicCall(Rig):
                          "a refused call must leave no slot charged")
         self.assertEqual(launcher.store.children("op-root"), (colliding,),
                          "the conflicting record is the only intent stored")
+
+    def test_overlapping_calls_on_one_task_call_serialize_publication(self):
+        # The store-conflict check, the charge and the record are one critical
+        # section per store.  Without it two overlapping calls on one task call
+        # interleave: the first has charged the identity but not yet recorded
+        # it, so the second sees the key held but the launch unrecorded and
+        # refuses with ``capacity-key-reused`` -- a spurious refusal of a
+        # legitimate sibling.  Serialized, both replay onto one intent.
+        store = _RacingHelperStore(self.root / "launches")
+        launcher = HelperLauncher(
+            store=store, limits=self.limits(slots=2), grant=self.grant(),
+            host=HelperHost("i-test", True), brief=dict(_BRIEF), clock=lambda: 100.0)
+        outcomes, guard = [], threading.Lock()
+
+        def run():
+            try:
+                (launch,) = launcher.delegate([request("survey")], tool_call="call-1")
+                value = launch.launch_id
+            except HelperError as error:
+                value = error
+            with guard:
+                outcomes.append(value)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        refusals = [o for o in outcomes if isinstance(o, HelperError)]
+        self.assertEqual(refusals, [], f"a concurrent call spuriously refused: {refusals}")
+        self.assertEqual(len(set(outcomes)), 1, "one task call, one helper identity")
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        self.assertEqual(len(launcher.store.children("op-root")), 1)
 
 
 class StoreBoundary(Rig):

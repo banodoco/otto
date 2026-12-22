@@ -63,11 +63,11 @@ OWNER = "peteromallet"
 
 
 def route_row(issue, *, role="quick-chat", session=None, board=None, trusted=(OWNER,),
-              binding_id=None):
+              binding_id=None, repo_id=REPO_ID):
     return {"role": role, "run": RUN,
             "binding_id": binding_id or f"chat:{REPO_ID}/{issue}", "generation": 1,
             "session": session or f"quick-chat-{issue}", "board": board or f"{REPO}#{issue}",
-            "trusted": list(trusted)}
+            "trusted": list(trusted), "repo_id": repo_id}
 
 
 def routes_projection(*rows):

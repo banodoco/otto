@@ -38,6 +38,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 from pathlib import Path
@@ -55,6 +56,11 @@ OMP_17_4_0 = inv.OMP_17_4_0
 
 def new_session_id():
     return str(uuid.uuid4())
+
+
+def _hold(archive_mod, lock, entered):
+    with archive_mod.store_lock(lock):
+        entered.append("second")
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +188,11 @@ class _Fixture(unittest.TestCase):
         self._write_journal()
 
     def _write_journal(self):
+        # The lifecycle journal is durable intent: a launch row that names a
+        # child must be matched by the child's transcript, or the pack is not
+        # complete. The fixture therefore materialises the child it declares.
+        write_session(self.sessions / "child.jsonl", "child", self.workspace,
+                      entries=[message_entry("assistant", "child ok")])
         (self.sessions / LIFECYCLE_NAME).write_text(
             json.dumps({"type": "launch", "parent": "p", "call_id": "c", "slot": 0,
                         "file": "child.jsonl"}) + "\n")
@@ -217,7 +228,7 @@ class PublishTest(_Fixture):
         self.assertTrue(receipt.published)
         self.assertTrue(receipt.complete)
         self.assertFalse(receipt.replayed)
-        self.assertEqual(receipt.objects, 2)                    # session + journal
+        self.assertEqual(receipt.objects, 3)                    # root + child + journal
         self.assertGreater(receipt.bytes, 0)
         manifest = archiver.read(receipt.generation)
         self.assertEqual(manifest.scope, "ws-a")
@@ -386,8 +397,8 @@ class ReplayTest(_Fixture):
         faulty.fail_after = None
         resumed = self.archiver(destination=faulty, spool=spool)
         resumed.drain()
-        # exactly two more objects land: the blocked member and its manifest
-        self.assertEqual(faulty.stores, landed + 2)
+        # exactly three more objects land: the two blocked members and the manifest
+        self.assertEqual(faulty.stores, landed + 3)
 
     def test_transient_failure_within_retries_still_publishes(self):
         self.add_session(name="root")
@@ -643,6 +654,99 @@ class ConfigurationTest(_Fixture):
                           "import urllib", "import requests", "os.environ",
                           "subprocess"):
             self.assertNotIn(forbidden, source)
+
+
+# ---------------------------------------------------------------------------
+# Completeness reconciliation, enrollment, pending protection and the lock.
+# ---------------------------------------------------------------------------
+
+class IntegrityReconcileTest(_Fixture):
+    def test_a_declared_missing_child_makes_the_generation_incomplete(self):
+        self.add_session(name="root")
+        with (self.sessions / LIFECYCLE_NAME).open("a") as handle:
+            handle.write(json.dumps({"type": "launch", "parent": "p", "call_id": "c",
+                                     "slot": 1, "file": "ghost.jsonl"}) + "\n")
+        archiver = self.archiver()
+        receipt = archiver.checkpoint(now=0.0)
+        self.assertFalse(receipt.complete)
+        manifest = archiver.read(receipt.generation)
+        self.assertIn("ghost.jsonl", manifest.missing)
+
+    def test_a_replay_reports_the_stored_completeness(self):
+        self.add_session(name="root")
+        with (self.sessions / LIFECYCLE_NAME).open("a") as handle:
+            handle.write(json.dumps({"type": "launch", "parent": "p", "call_id": "c",
+                                     "slot": 1, "file": "ghost.jsonl"}) + "\n")
+        archiver = self.archiver()
+        first = archiver.checkpoint(now=0.0)
+        self.assertFalse(first.complete)
+        again = archiver.checkpoint(now=5.0)
+        self.assertTrue(again.replayed)
+        self.assertFalse(again.complete)         # never re-asserted complete
+
+    def test_a_replay_rechecks_the_stored_objects(self):
+        self.add_session(name="root")
+        archiver = self.archiver()
+        first = archiver.checkpoint(now=0.0)
+        victim = next(m for m in archiver.read(first.generation).members
+                      if m.name.endswith(".jsonl"))
+        archiver.destination.remove(archiver._object_key(victim.sha256))
+        again = archiver.checkpoint(now=5.0)
+        self.assertFalse(again.replayed)         # not a clean replay: bytes were gone
+        landed = archiver.destination.fetch(archiver._object_key(victim.sha256))
+        self.assertEqual(len(landed), victim.size)
+
+
+class EnrollmentTest(_Fixture):
+    def test_a_foreign_session_is_never_packed(self):
+        self.add_session(name="root")
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        sid = new_session_id()
+        write_session(self.sessions / f"{sid}.jsonl", sid, elsewhere,
+                      entries=[message_entry("user", "not ours")])
+        archiver = self.archiver(enrolled_roots=[self.workspace])
+        receipt = archiver.checkpoint(now=0.0)
+        manifest = archiver.read(receipt.generation)
+        self.assertIn(f"{sid}.jsonl", manifest.excluded)
+        self.assertNotIn(f"{sid}.jsonl", {m.name for m in manifest.members})
+
+    def test_a_symlinked_member_is_refused(self):
+        self.add_session(name="root")
+        (self.sessions / "link.jsonl").symlink_to(self.sessions / LIFECYCLE_NAME)
+        archiver = self.archiver()
+        receipt = archiver.checkpoint(now=0.0)
+        manifest = archiver.read(receipt.generation)
+        self.assertIn("link.jsonl", manifest.excluded)
+        self.assertNotIn("link.jsonl", {m.name for m in manifest.members})
+
+
+class PendingProtectionTest(_Fixture):
+    def test_prune_keeps_a_pending_generation_object(self):
+        self.add_session(name="root")
+        faulty = FaultyDestination(arch.LocalDestination(self.dest_root), fail_after=1)
+        spool = arch.Spool(self.spool_root)
+        archiver = self.archiver(destination=faulty, spool=spool, retries=0)
+        receipt = archiver.checkpoint(now=0.0)
+        self.assertFalse(receipt.published)                  # interrupted upload
+        landed = set(archiver.destination.keys(archiver._objects_prefix))
+        self.assertTrue(landed)                              # some objects did land
+        archiver.prune(now=10_000_000.0)                     # must not strand them
+        self.assertTrue(landed <= set(archiver.destination.keys(archiver._objects_prefix)))
+
+
+class StoreLockTest(_Fixture):
+    def test_the_store_lock_excludes_a_second_holder(self):
+        lock = self.spool_root / ".archive.lock"
+        entered = []
+        with arch.store_lock(lock):
+            thread = threading.Thread(
+                target=lambda: _hold(arch, lock, entered))
+            thread.start()
+            thread.join(timeout=0.3)
+            self.assertEqual(entered, [])                    # blocked while held
+        thread.join(timeout=5)
+        self.assertEqual(entered, ["second"])
 
 
 if __name__ == "__main__":

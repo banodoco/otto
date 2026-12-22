@@ -37,12 +37,15 @@ and spends nothing.  The live provider readback and the real controller
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import stat
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -281,6 +284,36 @@ def launch_id_for(parent_id: str, tool_call_id: str, slot: int) -> str:
 # Durable store: one immutable helper intent per slot, linked to its parent.
 # --------------------------------------------------------------------------- #
 
+#: The enduring lock file that serializes this store's publish and rollback.
+#: One critical section spans the store-conflict check, the capacity charge and
+#: the intent write, so two overlapping calls on one task call can never
+#: interleave and roll back a sibling the other call already returned. The lock
+#: is a fixed sibling of the intents, never an intent file itself.
+_HELPER_LOCK = ".delegate.lock"
+
+
+@contextmanager
+def _lock(path: Path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    The lock file is opened ``O_NOFOLLOW`` and verified a single-link regular
+    file, so an aliased or non-regular file is refused rather than locked; the
+    intent files are created atomically and are never locked themselves.
+    """
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise HelperError("helper-store-lock-unusable: aliased or non-regular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _write_once(path: Path, payload: dict) -> bool:
     """Create ``path`` exclusively with ``payload``; ``False`` if it existed.
 
@@ -320,6 +353,10 @@ class HelperStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+
+    def lock_path(self) -> Path:
+        """The enduring lock file this store's publish and rollback serialize on."""
+        return self.root / _HELPER_LOCK
 
     def _path(self, launch_id: str) -> Path:
         _require(_nonempty(launch_id)
@@ -520,43 +557,49 @@ class HelperLauncher:
                 capacity_key=self._capacity(request).key,
                 generation=request.generation))
 
-        # Refuse a store conflict before any slot is charged: an already-recorded
-        # launch that differs in content is a different attempt reusing one
-        # identity, and charging it first would leak a slot this call never
-        # completes.
-        for launch in launches:
-            recorded = self._store.read(launch.launch_id)
-            _require(recorded is None or recorded == launch, "conflicting-launch",
-                     f"helper launch {launch.launch_id!r} is already recorded "
-                     "with different content")
-
-        charged = []
-        try:
+        # One critical section per store: the store-conflict check, the charge
+        # and the record must be atomic, or two overlapping calls on one task
+        # call can publish half of a sibling set and roll back a launch the
+        # other call already returned. The lock is a fixed sibling file in the
+        # store root, so every writer of this directory serializes here.
+        with _lock(self._store.lock_path()):
+            # Refuse a store conflict before any slot is charged: an
+            # already-recorded launch that differs in content is a different
+            # attempt reusing one identity, and charging it first would leak a
+            # slot this call never completes.
             for launch in launches:
-                admission = self._limits.admit(self._capacity_of(launch), now=now)
-                if not admission.reused:
-                    charged.append(launch)
-                    continue
-                # A reused admission is this attempt's own lost-reply replay and
-                # nothing else.  A distinct launch id that lands on a live
-                # capacity key would share another helper's slot, so it is
-                # refused and every slot this call charged is released.
-                _require(self._store.read(launch.launch_id) is not None,
-                         "capacity-key-reused",
-                         f"capacity key {admission.key!r} is already held by another "
-                         f"helper; {launch.launch_id!r} cannot share it")
-        except (LimitError, HelperError) as error:
-            self._rollback(charged, now=now)
-            raise HelperError(str(error)) from error
+                recorded = self._store.read(launch.launch_id)
+                _require(recorded is None or recorded == launch, "conflicting-launch",
+                         f"helper launch {launch.launch_id!r} is already recorded "
+                         "with different content")
 
-        try:
-            for launch in launches:
-                self._store.record(launch)
-        except Exception as error:
-            # The store names the start; a failed write releases every slot this
-            # call charged, so a refusal leaves no orphan behind.
-            self._rollback(charged, now=now)
-            raise HelperError(str(error)) from error
+            charged = []
+            try:
+                for launch in launches:
+                    admission = self._limits.admit(self._capacity_of(launch), now=now)
+                    if not admission.reused:
+                        charged.append(launch)
+                        continue
+                    # A reused admission is this attempt's own lost-reply replay
+                    # and nothing else. A distinct launch id that lands on a live
+                    # capacity key would share another helper's slot, so it is
+                    # refused and every slot this call charged is released.
+                    _require(self._store.read(launch.launch_id) is not None,
+                             "capacity-key-reused",
+                             f"capacity key {admission.key!r} is already held by another "
+                             f"helper; {launch.launch_id!r} cannot share it")
+            except (LimitError, HelperError) as error:
+                self._rollback(charged, now=now)
+                raise HelperError(str(error)) from error
+
+            try:
+                for launch in launches:
+                    self._store.record(launch)
+            except Exception as error:
+                # The store names the start; a failed write releases every slot
+                # this call charged, so a refusal leaves no orphan behind.
+                self._rollback(charged, now=now)
+                raise HelperError(str(error)) from error
         return tuple(launches)
 
     # ----- release -------------------------------------------------------

@@ -49,7 +49,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
-| [Workspace management](workspace-management/plan.md) (queued) | No lane declared |
+| [Workspace management](workspace-management/plan.md) (active) | No lane declared |
 | [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 <!-- block:delivery-projects:end -->
 
@@ -86,7 +86,8 @@ The [qualification milestones](../releases/managed-workers.md#what-counts-as-wor
 ## Continuing and deferred work
 
 - **Standing work.** The Lead runs the [live improvement loop](live-improvement-loop/plan.md) across workspaces. Its [rounds](live-improvement-loop/rounds.md) feed other lanes. No new release or second owner is needed for those fixes.
-- **Deferred by the owner.** Revisit [Workspace management](workspace-management/plan.md), [Guided organisation design](guided-organisation-design/plan.md) and TM-6 distribution when there are more than about three workspaces. [The deferral](../releases/README.md#beyond-the-current-releases) still applies.
+- **Workspace management.** The [first slice](workspace-management/plan.md#outcome-and-scope) brings time to projects and other records, with a read-only snapshot for Hub. It has no release or lane assignment.
+- **Deferred by the owner.** Revisit [Guided organisation design](guided-organisation-design/plan.md) and TM-6 distribution when there are more than about three workspaces. [The deferral](../releases/README.md#beyond-the-current-releases) still applies.
 - **Superseded.** Declared workspace shapes replaced [Declarative workspace modelling](declarative-workspace-modelling/plan.md) and [Milestones and calendar](milestones-calendar/plan.md).
 
 ## Project records

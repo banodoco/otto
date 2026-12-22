@@ -37,13 +37,17 @@ Design decisions:
 * **The checkpoint is scoped to the assignment.** A successor may only be
   handed the checkpoint of the assignment it is recovering: the previous and
   successor assignments must name the same workspace, task, repository and
-  issue.  A checkpoint whose assignment differs is refused, not restored.
+  issue, and the stored manifest's identity is re-checked against the request
+  on restore.  A checkpoint whose assignment differs is refused, not restored.
 * **One accepted effect per attempt.** Every decision names a deterministic
   :func:`recovery_event_id`.  :class:`RecoveryLedger` records the first
-  accepted recovery atomically and returns the same receipt for a duplicate
-  delivery; a result from a superseded attempt is refused; a lost
-  acknowledgement is reconciled from the recorded operation id, never by
-  performing a second first effect.
+  accepted recovery and returns the same receipt for a duplicate delivery,
+  serialising the whole read/check/write under one enduring store lock so two
+  callers cannot both win.  A decision names the *authorized* attempt -- the
+  admitted successor for a replacement, the previous attempt for a restart --
+  and only a result from that attempt is accepted; one from a superseded
+  attempt is refused, and a lost acknowledgement is reconciled from the
+  recorded operation id, never by performing a second first effect.
 * **Shared surfaces are whitelisted and redacted.** A decision carries
   identity, counts, digests and the redacted next step -- never a payload
   object -- and free text passes through SR-2's ``Redactor``, so a registered
@@ -53,10 +57,13 @@ Inventory and design rationale live in ``tests/test_worker_recovery.py``.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -157,6 +164,34 @@ def _atomic_write(path, data):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+@contextmanager
+def _lock(path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    The lock file endures -- it is created once and never replaced -- and the
+    ledger entry is published atomically, so a reader sees either the old entry
+    or the new one.  Serialising the whole read -> check -> write of one
+    acceptance and one result record under this lock is what makes exactly one
+    accepted recovery win a race; a check-then-write in one process would let
+    two callers both report acceptance and both append a result.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+            raise RecoveryRefused(
+                UNREADABLE_LEDGER, "aliased or non-regular lock file")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
 
 
 def recovery_event_id(previous):
@@ -319,6 +354,7 @@ class RecoveryDecision:
     receipt: dict | None
     gaps: tuple
     evidence: dict
+    authorized_attempt: str | None = None
 
     def to_dict(self):
         return {
@@ -328,6 +364,7 @@ class RecoveryDecision:
             "reason": self.reason,
             "attempt": self.attempt,
             "holder": self.holder,
+            "authorized_attempt": self.authorized_attempt or self.attempt,
             "generation": self.generation,
             "restored": self.restored,
             "receipt": self.receipt,
@@ -349,6 +386,25 @@ def _same_assignment(previous, successor):
             and previous.issue == successor.issue)
 
 
+def _restored_matches(request, result):
+    """True when a restored checkpoint is the assignment this request names.
+
+    The store scopes a read to ``manifests/<attempt_id>/``, but a manifest
+    filed under that directory could still describe another workspace, task,
+    repository or issue.  The stored identity must match the previous
+    assignment exactly before its checkpoint is handed to the successor.
+    """
+    previous = request.previous
+    if getattr(result, "attempt_id", None) != previous.attempt_id:
+        return False
+    if getattr(result, "task", None) != previous.task:
+        return False
+    if getattr(result, "workspace", None) != previous.workspace:
+        return False
+    return (getattr(result, "repo", None) == previous.repo
+            and getattr(result, "issue", None) == previous.issue)
+
+
 def _restore(request, gaps):
     """Read the last complete SR-2 checkpoint for the previous attempt."""
     store = request.checkpoints
@@ -358,6 +414,10 @@ def _restore(request, gaps):
     if not getattr(result, "found", False):
         reason = getattr(result, "reason", "") or "no complete checkpoint"
         return None, gaps + (f"no complete checkpoint: {reason}",)
+    if not _restored_matches(request, result):
+        raise RecoveryRefused(
+            CROSS_ASSIGNMENT,
+            "the stored checkpoint belongs to another assignment; not restored")
     redactor = getattr(store, "redactor", None) or worker_checkpoint.DEFAULT_REDACTOR
     payload = getattr(result, "unpushed_patch", b"") or b""
     summary = {
@@ -370,14 +430,14 @@ def _restore(request, gaps):
         "unpushed_sha256": _sha256(payload),
         "unpushed_bytes": len(payload),
         "evidence": redactor.redact_list(list(result.evidence)),
-        "receipts": list(result.receipts),
-        "gaps": list(result.gaps),
+        "receipts": redactor.redact_list(list(result.receipts)),
+        "gaps": [redactor.redact(item) for item in result.gaps],
     }
     return summary, gaps + tuple(result.gaps)
 
 
 def _decision(request, event_id, outcome, reason, *, holder, generation,
-              restored, gaps):
+              restored, gaps, authorized_attempt=None):
     receipt = None
     if request.receipt is not None:
         receipt = request.receipt.to_dict()
@@ -394,7 +454,8 @@ def _decision(request, event_id, outcome, reason, *, holder, generation,
     return RecoveryDecision(
         outcome=outcome, event_id=event_id, reason=reason,
         attempt=request.previous.attempt_id, holder=holder, generation=generation,
-        restored=restored, receipt=receipt, gaps=tuple(gaps), evidence=evidence)
+        restored=restored, receipt=receipt, gaps=tuple(gaps), evidence=evidence,
+        authorized_attempt=authorized_attempt or request.previous.attempt_id)
 
 
 def plan_recovery(request):
@@ -439,7 +500,8 @@ def plan_recovery(request):
         restored, gaps = _restore(request, ())
         return _decision(request, event_id, Outcome.RESUME, "same-holder restart",
                          holder=successor.holder, generation=successor.generation,
-                         restored=restored, gaps=gaps)
+                         restored=restored, gaps=gaps,
+                         authorized_attempt=successor.attempt_id)
 
     # A replacement: a new attempt needs a confirmed transfer and fresh admission.
     release = request.release
@@ -463,7 +525,8 @@ def plan_recovery(request):
     restored, gaps = _restore(request, ())
     return _decision(request, event_id, Outcome.REPLACE, "confirmed transfer and fresh admission",
                      holder=successor.holder, generation=admission.generation,
-                     restored=restored, gaps=gaps)
+                     restored=restored, gaps=gaps,
+                     authorized_attempt=successor.attempt_id)
 
 
 class RecoveryLedger:
@@ -483,6 +546,7 @@ class RecoveryLedger:
     def __init__(self, root):
         self.root = Path(root)
         self.events = self.root / "events"
+        self.lock_path = self.root / ".lock"
 
     # -- reads -----------------------------------------------------------
     def _path(self, event_id):
@@ -537,52 +601,57 @@ class RecoveryLedger:
                 decision.reason or SILENCE,
                 "only a resume or a replace is an accepted recovery")
         event_id = decision.event_id
-        existing = self._load(event_id)
-        if existing is not None:
-            if existing.get("attempt") != decision.attempt:
-                raise RecoveryRefused(
-                    IDENTITY_MISMATCH, "the recorded operation belongs to another attempt")
-            return existing
-        entry = {
-            "schema": SCHEMA,
-            "ledger_version": LEDGER_VERSION,
-            "event_id": event_id,
-            "outcome": decision.outcome,
-            "attempt": decision.attempt,
-            "holder": decision.holder,
-            "generation": decision.generation,
-            "accepted_at": decision.evidence.get("now"),
-            "restored_sequence": (decision.restored or {}).get("sequence"),
-            "gaps": list(decision.gaps),
-            "results": [],
-        }
-        _atomic_write(self._path(event_id),
-                      json.dumps(entry, sort_keys=True, indent=2).encode("utf-8"))
-        return entry
+        with _lock(self.lock_path):
+            existing = self._load(event_id)
+            if existing is not None:
+                if existing.get("attempt") != decision.attempt:
+                    raise RecoveryRefused(
+                        IDENTITY_MISMATCH,
+                        "the recorded operation belongs to another attempt")
+                return existing
+            entry = {
+                "schema": SCHEMA,
+                "ledger_version": LEDGER_VERSION,
+                "event_id": event_id,
+                "outcome": decision.outcome,
+                "attempt": decision.attempt,
+                "authorized_attempt": decision.authorized_attempt or decision.attempt,
+                "holder": decision.holder,
+                "generation": decision.generation,
+                "accepted_at": decision.evidence.get("now"),
+                "restored_sequence": (decision.restored or {}).get("sequence"),
+                "gaps": list(decision.gaps),
+                "results": [],
+            }
+            _atomic_write(self._path(event_id),
+                          json.dumps(entry, sort_keys=True, indent=2).encode("utf-8"))
+            return entry
 
     def record_result(self, event_id, *, attempt, result_id):
         """Record one returned result; dedupe a duplicate, refuse a late one."""
         _text(attempt, "attempt")
         _text(result_id, "result_id")
-        entry = self._load(event_id)
-        if entry is None:
-            raise RecoveryRefused(
-                UNKNOWN_OPERATION, "no accepted recovery to reconcile")
-        if attempt != entry.get("attempt"):
-            raise RecoveryRefused(
-                LATE_RESULT,
-                "a result from a superseded attempt cannot cause another accepted effect")
-        results = entry.setdefault("results", [])
-        if result_id in results:
+        with _lock(self.lock_path):
+            entry = self._load(event_id)
+            if entry is None:
+                raise RecoveryRefused(
+                    UNKNOWN_OPERATION, "no accepted recovery to reconcile")
+            authorized = entry.get("authorized_attempt") or entry.get("attempt")
+            if attempt != authorized:
+                raise RecoveryRefused(
+                    LATE_RESULT,
+                    "a result from a superseded attempt cannot cause another accepted effect")
+            results = entry.setdefault("results", [])
+            if result_id in results:
+                return entry
+            if results:
+                raise RecoveryRefused(
+                    SECOND_EFFECT,
+                    "the recovered attempt already returned a result")
+            results.append(result_id)
+            _atomic_write(self._path(event_id),
+                          json.dumps(entry, sort_keys=True, indent=2).encode("utf-8"))
             return entry
-        if results:
-            raise RecoveryRefused(
-                SECOND_EFFECT,
-                "the recovered attempt already returned a result")
-        results.append(result_id)
-        _atomic_write(self._path(event_id),
-                      json.dumps(entry, sort_keys=True, indent=2).encode("utf-8"))
-        return entry
 
 
 def render_recovery(decision, *, redactor=None):

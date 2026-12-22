@@ -53,13 +53,18 @@ class FakeGitHub:
             self.response = FakeResponse(status, item)
 
         if method == "GET" and url.path == "/user":
-            return reply(200, {"login": "fixture-poster"})
+            return reply(state.get("user_status", 200),
+                         state.get("user_body", {"login": "fixture-poster"}))
         if method == "GET":
             test.assertIsNone(payload)
             if state.get("fail_get"):
                 return reply(503, {})
             if state.get("bad_get"):
                 return reply(200, {})
+            if url.path == "/repos/" + REPO:
+                if state.get("repo_status", 200) != 200:
+                    return reply(state["repo_status"], {})
+                return reply(200, {"full_name": state.get("repo_full_name", REPO)})
             if url.path in (ISSUES, COMMENTS):
                 key = "issues" if url.path == ISSUES else "comments"
                 query = parse_qs(url.query)
@@ -97,7 +102,7 @@ class FakeGitHub:
         number = 1000 + len(state[key])
         web = "https://github.com/" + REPO + "/issues/"
         api = "https://api.github.com/repos/" + REPO
-        item = dict(payload, user={"login": "fixture-poster"})
+        item = dict(payload, user={"login": state.get("author_login", "fixture-poster")})
         if key == "issues":
             item.update(number=number, id=number+10000, html_url=web + str(number),
                         repository_url=api, labels=[{"name": name} for name in payload["labels"]])
@@ -698,6 +703,129 @@ class RestEffectsTests(unittest.TestCase):
         self.assertEqual(self.load()["calls"], [])
 
 
+class RestInstallationTokenTests(unittest.TestCase):
+    """A raw GitHub App installation token (``ghs_``) cannot read ``/user``.
+
+    ``_board_credentials`` must then prove read access to the exact target
+    repository instead — never fall through on a matched login — while poster
+    identity stays fail-closed on the posted item's author.
+    """
+
+    POSTER = "astrid-worker-c954b8f9[bot]"
+
+    def setUp(self):
+        from otto import effects
+        self.effects = effects
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.state = self.root / "state.json"
+        self.save({"issues": [], "comments": [], "calls": []})
+        self.store_path = self.root / "shared-send.sqlite"
+        env = patch.dict(os.environ, {"OTTO_BOARD_SEND_STORE": str(self.store_path),
+                                      "OTTO_BOARD_POSTER": self.POSTER,
+                                      "GH_TOKEN": "fake-board-token"})
+        env.start()
+        self.addCleanup(env.stop)
+        transport = patch.object(effects.http.client, "HTTPSConnection",
+                                 side_effect=lambda host, timeout: FakeGitHub(self, host, timeout))
+        transport.start()
+        self.addCleanup(transport.stop)
+
+    def load(self):
+        return json.loads(self.state.read_text())
+
+    def save(self, data):
+        self.state.write_text(json.dumps(data))
+
+    def seed(self, **values):
+        self.save(dict(self.load(), **values))
+
+    def reset(self):
+        self.store_path.unlink(missing_ok=True)
+        self.save({"issues": [], "comments": [], "calls": []})
+
+    def run_effects(self, *effects):
+        return run_transition(None, Transition("example", "Example",
+                              effects=lambda workspace, args: effects))
+
+    def post_count(self):
+        return sum(args[0] == "POST" for args in self.load()["calls"])
+
+    def test_installation_token_proves_repository_then_posts_reads_back_and_replays(self):
+        self.seed(user_status=403, author_login=self.POSTER)
+        effect = self.effects.comment_issue(REPO, 7, "message", MARK)
+        self.assertTrue(effect.needed())
+        paths = [call[1] for call in self.load()["calls"]]
+        self.assertIn("/user", paths)
+        self.assertIn("/repos/" + REPO, paths)
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(receipt.posted,
+                         ("https://github.com/example/scratch/issues/7#issuecomment-1000",))
+        self.assertEqual(effect.confirmed_result()["provider_id"], "1000")
+        self.assertEqual(self.post_count(), 1)
+        replay = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertEqual(replay.status, "no-op")
+        self.assertEqual(self.post_count(), 1)
+
+    def test_user_login_mismatch_never_falls_through_to_the_repository(self):
+        self.seed(user_status=200, user_body={"login": "someone-else"})
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertFalse(receipt.ok)
+        self.assertIn("credentials", " ".join(receipt.errors))
+        self.assertNotIn("/repos/" + REPO, [call[1] for call in self.load()["calls"]])
+        self.assertEqual(self.post_count(), 0)
+
+    def test_unauthorized_or_wrong_repository_still_refuses_credentials(self):
+        for values in ({"user_status": 401}, {"user_status": 403, "repo_status": 503},
+                       {"user_status": 403, "repo_full_name": "someone/else"}):
+            with self.subTest(values=values):
+                self.reset()
+                self.seed(user_status=200, repo_status=200, repo_full_name=REPO)
+                self.seed(**values)
+                receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+                self.assertFalse(receipt.ok)
+                self.assertIn("credentials", " ".join(receipt.errors))
+                self.assertEqual(self.post_count(), 0)
+
+    def test_posted_author_mismatch_refuses_confirmation_at_the_transport(self):
+        from types import SimpleNamespace
+        from otto.send import Credentials, Destination, SendError
+
+        posted = {"id": 1000, "body": "message", "user": {"login": "astrid-worker[bot]"},
+                  "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-1000",
+                  "issue_url": f"https://api.github.com/repos/{REPO}/issues/7"}
+        transport = self.effects._BoardTransport(REPO, COMMENTS, {"body": "message"}, MARK, issues=False)
+        spec = SimpleNamespace(operation_id="op", binding_digest="digest",
+                               destination=Destination("github", COMMENTS, self.POSTER, self.POSTER))
+        with patch.object(self.effects, "_api", lambda *args, **kwargs: posted):
+            with self.assertRaisesRegex(SendError, "^confirmation"):
+                transport.send(spec, "attempt", b"{}", Credentials(spec.destination),
+                               follow_redirects=False)
+
+    def test_installation_token_author_mismatch_never_confirms_the_effect(self):
+        for author in ("astrid-worker[bot]", "fixture-poster"):
+            with self.subTest(author=author):
+                self.reset()
+                self.seed(user_status=403, author_login=author)
+                receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+                self.assertFalse(receipt.ok)
+                self.assertEqual(receipt.posted, ())
+                self.assertIn("unknown", " ".join(receipt.errors))
+                self.assertEqual(self.post_count(), 1)
+
+    def test_poster_login_accepts_only_the_canonical_bot_suffix(self):
+        path = self.store_path.resolve()
+        for poster in ("fixture-poster", "foo-bar", "a1", self.POSTER):
+            with self.subTest(poster=poster), patch.dict(os.environ, {"OTTO_BOARD_POSTER": poster}):
+                self.assertEqual(self.effects._board_binding(), (path, poster.lower()))
+        for poster in ("[bot]", "foo[other]", "foo[bot]bar", "foo[]", "foo[bot", "foo bar", ""):
+            with self.subTest(poster=poster), patch.dict(os.environ, {"OTTO_BOARD_POSTER": poster}):
+                with self.assertRaises(ValueError):
+                    self.effects._board_binding()
+
+
 class FakeGhResult:
     """The attributes the gh subprocess seam reads; nothing else crosses it."""
 
@@ -715,6 +843,7 @@ class FakeGh:
         self.logged_in = True
         self.missing = False
         self.refuse_after_write = False
+        self.author = "fixture-poster"
 
     def __call__(self, command, **options):
         self.test.assertEqual(command[0], "gh")
@@ -767,7 +896,7 @@ class FakeGh:
             number = int(command[3])
             test.assertTrue(any(item["number"] == number for item in state["issues"]))
             native = 5000 + len(state["comments"])
-            item = {"id": native, "body": text, "user": {"login": "fixture-poster"},
+            item = {"id": native, "body": text, "user": {"login": self.author},
                     "html_url": f"https://github.com/{REPO}/issues/{number}#issuecomment-{native}",
                     "issue_url": f"https://api.github.com/repos/{REPO}/issues/{number}"}
             state["comments"].append(item)
@@ -779,7 +908,7 @@ class FakeGh:
                     "title": command[command.index("--title") + 1], "body": text,
                     "labels": [{"name": command[index + 1]} for index, arg in enumerate(command)
                                if arg == "--label"],
-                    "user": {"login": "fixture-poster"},
+                    "user": {"login": self.author},
                     "html_url": f"https://github.com/{REPO}/issues/{number}",
                     "repository_url": f"https://api.github.com/repos/{REPO}"}
             state["issues"].append(item)
@@ -985,6 +1114,29 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual(command[4:6], ["--repo", REPO])
         self.assertNotIn("evil/x", command)
         self.assertTrue(all("-X" not in call for call in self.load()["calls"]))
+
+    def test_gh_transport_accepts_the_canonical_bot_login(self):
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        with patch.dict(os.environ, {"OTTO_BOARD_POSTER": "astrid-worker-c954b8f9[bot]"}):
+            self.board_issue()
+            receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+            self.assertTrue(receipt.ok, receipt.errors)
+            self.assertEqual(receipt.posted,
+                             ("https://github.com/example/scratch/issues/7#issuecomment-5000",))
+
+    def test_identity_never_cross_matches_a_bot_and_a_human_login(self):
+        from types import SimpleNamespace
+        from otto.send import Destination, SendError
+
+        transport = self.effects._BoardTransport(REPO, COMMENTS, {"body": "x"}, MARK, issues=False)
+        spec = SimpleNamespace(destination=Destination("github", COMMENTS, "foo[bot]", "foo[bot]"))
+        item = {"id": 1, "body": "x", "user": {"login": "foo"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-1",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7"}
+        with self.assertRaisesRegex(SendError, "^confirmation"):
+            transport._identity(item, spec)
+        item["user"] = {"login": "foo[bot]"}
+        self.assertEqual(transport._identity(item, spec), ("1", item["html_url"]))
 
 
 class ContinuationEffectsTests(unittest.TestCase):
