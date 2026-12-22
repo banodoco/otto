@@ -342,7 +342,7 @@ class WakeOwner(unittest.TestCase):
         route = routes(brief(GOOD_ROUTE))["routes"][0]
         self.assertEqual(route["wake_owner"], DEFAULT_WAKE_OWNER)
         self.assertEqual(route["wake_owner"], "relay")
-        self.assertEqual(WAKE_OWNERS, ("relay", "controller"))
+        self.assertEqual(WAKE_OWNERS, ("relay", "controller", "manual"))
 
     def test_an_explicit_controller_wake_owner_is_projected(self):
         block = GOOD_ROUTE + 'wake_owner = "controller"\n'
@@ -351,6 +351,14 @@ class WakeOwner(unittest.TestCase):
     def test_an_explicit_relay_wake_owner_is_projected(self):
         block = GOOD_ROUTE + 'wake_owner = "relay"\n'
         self.assertEqual(routes(brief(block))["routes"][0]["wake_owner"], "relay")
+
+    def test_an_explicit_manual_wake_owner_is_addressable_without_a_wake(self):
+        # CL-1: ``manual`` names a role a human wakes. The route stays
+        # addressable, but nothing here may derive an automatic wake for it,
+        # even where the block asks for one (no relay fallback).
+        route = routes(brief(GOOD_ROUTE + 'wake_owner = "manual"\n'))["routes"][0]
+        self.assertEqual(route["wake_owner"], "manual")
+        self.assertFalse(route["wake"])
 
     def test_an_unknown_wake_owner_fails_closed(self):
         for bad in ('wake_owner = "otto"\n', 'wake_owner = "RELAY"\n',

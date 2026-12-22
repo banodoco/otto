@@ -508,6 +508,73 @@ class OrchestrationConfig:
     check_in: str = DEFAULT_CHECK_IN
 
 
+#: CL-1: the three communication-line tiers. Machinery and tool faults are a
+#: message *kind*, never a tier, so this vocabulary stays exactly three wide.
+COMMS_TIERS = ("standard", "peer", "escalation")
+#: The purposes on a ``standard`` line whose sender expects an answer, so the
+#: line must carry a machine-readable ``reply_within`` window.
+_ANSWER_PURPOSES = frozenset({"ask", "coordinate", "approve"})
+#: The keys one declared line may carry. ``wake_owner`` is deliberately absent:
+#: it is a concrete instance fact, declared on the assignment binding, never on
+#: an abstract line.
+COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
+                             "reply_within", "interrupt_kinds"})
+#: The complete field set one assignment binding may carry — exactly what the
+#: generated relay/wake projection reads.
+COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
+                                "generation", "session", "timezone", "due_minutes",
+                                "trusted", "wake", "governs"})
+#: The relative recipient terms a declared ``to`` may name beside a bound role.
+COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
+
+
+@dataclass(frozen=True)
+class CommsLine:
+    """One declared abstract line: who a role may message, and how hard."""
+
+    name: str
+    to: str
+    purpose: str
+    tier: str
+    when: str
+    reply_within: str | None = None
+    interrupt_kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommsBinding:
+    """One concrete assignment: its abstract role and the projection's facts."""
+
+    assignment: str
+    role: str
+    board: str | None = None
+    wake_owner: str | None = None
+    run: str | None = None
+    binding_id: str | None = None
+    generation: int | None = None
+    session: str | None = None
+    timezone: str | None = None
+    due_minutes: tuple[int, ...] = ()
+    trusted: tuple[str, ...] = ()
+    wake: bool | None = None
+    governs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommsConfig:
+    """The workspace's declared line policy and assignment bindings (CL-1).
+
+    ``lines`` maps an abstract role to its declared lines; ``bindings`` maps an
+    assignment to its concrete facts. Both are empty for a workspace that
+    declares neither, so such a workspace resolves exactly as it does today.
+    """
+
+    lines: Mapping[str, tuple[CommsLine, ...]] = field(
+        default_factory=lambda: MappingProxyType({}))
+    bindings: Mapping[str, CommsBinding] = field(
+        default_factory=lambda: MappingProxyType({}))
+
+
 @dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
@@ -539,6 +606,9 @@ class WorkspaceConfig:
     # the work actually runs.
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The declared comms lines and their assignment bindings (CL-1); empty for
+    # a workspace that declares neither, which keeps today's behaviour.
+    comms: CommsConfig = field(default_factory=CommsConfig)
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
@@ -1702,7 +1772,7 @@ class _Validator:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos"},
+            "runtime", "orchestration", "repos", "role", "bindings"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1812,6 +1882,8 @@ class _Validator:
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
                                  repositories=self.repos_declaration(data.get("repos")),
+                                 comms=self.comms_declaration(data.get("role"),
+                                                              data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
@@ -1911,6 +1983,170 @@ class _Validator:
                 self.fail(location,
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
+
+    def comms_declaration(self, raw_role, raw_bindings) -> CommsConfig:
+        """Read the declared line policy and its assignment bindings (CL-1).
+
+        Two tables, one resolver, zero second truth: ``[[role.<abstract>.lines]]``
+        is the abstract policy (``name``, ``to``, ``purpose``, ``tier``, ``when``,
+        ``reply_within``, ``interrupt_kinds``) and ``[bindings.<assignment>]`` the
+        concrete instance facts, each naming its abstract role. Every refusal
+        here fires when the workspace is instantiated and on ``otto check``,
+        never at send time: an unbound role, an unknown ``to``, a fourth tier, a
+        missing or empty ``when``, a missing or zero ``reply_within`` on a
+        ``standard`` line that expects an answer, an unknown or empty
+        ``interrupt_kinds``, ``wake_owner`` on a line, a duplicate line name, and
+        an unknown or missing ``purpose``. A workspace that declares neither
+        table keeps today's behaviour exactly.
+        """
+
+        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .runtime.schedules import WAKE_OWNERS
+
+        role_key = ("role",)
+        role_table = self.table(raw_role if raw_role is not None else {}, role_key)
+        lines: dict[str, tuple[CommsLine, ...]] = {}
+        for abstract, entry in role_table.items():
+            location = role_key + (abstract,)
+            body = self.table(entry, location, {"lines"}, ("lines",))
+            declared = self.tables(body["lines"], location + ("lines",))
+            seen: set[str] = set()
+            parsed: list[CommsLine] = []
+            for index, item in enumerate(declared):
+                where = location + ("lines", index)
+                if "wake_owner" in item:
+                    self.fail(where + ("wake_owner",),
+                              "wake_owner is an instance fact: declare it on the "
+                              "assignment binding, never on a line")
+                line = self.table(item, where, COMMS_LINE_KEYS,
+                                  ("name", "to", "purpose", "tier", "when"))
+                name = self.string(line["name"], where + ("name",))
+                if name in seen:
+                    self.fail(where + ("name",),
+                              f"duplicate line name {name!r} for role {abstract!r}")
+                seen.add(name)
+                to = self.string(line["to"], where + ("to",))
+                if (to not in COMMS_RELATIVE_TERMS and not to.startswith("peer:")
+                        and to not in role_table):
+                    self.fail(where + ("to",),
+                              f"unknown recipient {to!r}; expected a declared role "
+                              "or a relative term (self, parent, peer:<name>)")
+                purpose = self.string(line["purpose"], where + ("purpose",))
+                if purpose not in LINE_PURPOSES:
+                    self.fail(where + ("purpose",),
+                              f"unknown purpose {purpose!r}; expected one of "
+                              + ", ".join(LINE_PURPOSES))
+                tier = self.string(line["tier"], where + ("tier",))
+                if tier not in COMMS_TIERS:
+                    self.fail(where + ("tier",),
+                              f"unknown tier {tier!r}; expected one of "
+                              + ", ".join(COMMS_TIERS))
+                when = self.string(line["when"], where + ("when",))
+                reply_within = None
+                if "reply_within" in line:
+                    reply_within = self.string(line["reply_within"],
+                                               where + ("reply_within",))
+                    if not _DURATION.fullmatch(reply_within):
+                        self.fail(where + ("reply_within",),
+                                  "reply_within must be a duration such as '3h' or '30m'")
+                elif tier == "standard" and purpose in _ANSWER_PURPOSES:
+                    self.fail(where + ("reply_within",),
+                              f"a standard {purpose!r} line expects an answer: "
+                              "declare a machine-readable reply_within")
+                interrupt_kinds: tuple[str, ...] = ()
+                if "interrupt_kinds" in line:
+                    kinds_key = where + ("interrupt_kinds",)
+                    interrupt_kinds = self.strings(line["interrupt_kinds"], kinds_key)
+                    if not interrupt_kinds:
+                        self.fail(kinds_key,
+                                  f"{self.label(kinds_key)} must name at least one kind")
+                    for position, kind in enumerate(interrupt_kinds):
+                        if kind not in INTERRUPT_TYPES:
+                            self.fail(kinds_key + (position,),
+                                      f"unknown interrupt kind {kind!r}; expected one of "
+                                      + ", ".join(INTERRUPT_TYPES))
+                parsed.append(CommsLine(name, to, purpose, tier, when,
+                                        reply_within, interrupt_kinds))
+            lines[abstract] = tuple(parsed)
+
+        binding_key = ("bindings",)
+        binding_table = self.table(raw_bindings if raw_bindings is not None else {},
+                                   binding_key)
+        bindings: dict[str, CommsBinding] = {}
+        for assignment, entry in binding_table.items():
+            location = binding_key + (assignment,)
+            body = self.table(entry, location, COMMS_BINDING_KEYS, ("role",))
+            raw_role_value = body["role"]
+            if not isinstance(raw_role_value, str):
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} binds exactly one abstract "
+                          "role, named as one string")
+            role = self.string(raw_role_value, location + ("role",))
+            if role not in lines:
+                self.fail(location + ("role",),
+                          f"assignment {assignment!r} names unknown role {role!r}; "
+                          "declare it as [role.<name>] or fix the name")
+            bindings[assignment] = CommsBinding(
+                assignment=assignment,
+                role=role,
+                board=self.string(body["board"], location + ("board",))
+                if "board" in body else None,
+                wake_owner=self._comms_wake_owner(
+                    body.get("wake_owner"), location + ("wake_owner",), WAKE_OWNERS),
+                run=self.string(body["run"], location + ("run",))
+                if "run" in body else None,
+                binding_id=self.string(body["binding_id"], location + ("binding_id",))
+                if "binding_id" in body else None,
+                generation=self._comms_generation(body.get("generation"),
+                                                  location + ("generation",)),
+                session=self.string(body["session"], location + ("session",))
+                if "session" in body else None,
+                timezone=self.string(body["timezone"], location + ("timezone",))
+                if "timezone" in body else None,
+                due_minutes=self._comms_due_minutes(body.get("due_minutes"),
+                                                    location + ("due_minutes",)),
+                trusted=self.strings(body["trusted"], location + ("trusted",))
+                if "trusted" in body else (),
+                wake=self.boolean(body["wake"], location + ("wake",))
+                if "wake" in body else None,
+                governs=self.strings(body["governs"], location + ("governs",))
+                if "governs" in body else ())
+        bound = {binding.role for binding in bindings.values()}
+        for abstract, declared in lines.items():
+            if declared and abstract not in bound:
+                self.fail(role_key + (abstract,),
+                          f"role {abstract!r} declares lines but no assignment binds it")
+        return CommsConfig(lines=MappingProxyType(lines),
+                           bindings=MappingProxyType(bindings))
+
+    def _comms_generation(self, raw, key):
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be an integer >= 1")
+        return raw
+
+    def _comms_wake_owner(self, raw, key, owners):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if value not in owners:
+            self.fail(key, f"unknown wake_owner {value!r}; expected one of "
+                      + ", ".join(owners))
+        return value
+
+    def _comms_due_minutes(self, raw, key) -> tuple[int, ...]:
+        if raw is None:
+            return ()
+        if not isinstance(raw, list):
+            self.fail(key, f"{self.label(key)} must be an array of minutes")
+        minutes: list[int] = []
+        for index, item in enumerate(raw):
+            if type(item) is not int or not 0 <= item <= 59:
+                self.fail(key + (index,),
+                          f"{self.label(key)} must be minutes 0-59, not {item!r}")
+            minutes.append(item)
+        return tuple(minutes)
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)

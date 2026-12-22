@@ -1364,6 +1364,17 @@ class WakeRouteTests(unittest.TestCase):
         self.assertIn("allowlist is not a permit", str(caught.exception))
         self.assertFalse(wake.WakeRoute.from_route(route_row(trusted=[], wake=False)).wake)
 
+    def test_a_manual_wake_owner_is_accepted_and_never_derives_a_wake(self):
+        parsed = wake.WakeRoute.from_route(route_row(wake_owner="manual", wake=False))
+        self.assertEqual(parsed.wake_owner, "manual")
+        self.assertFalse(parsed.wake)
+
+    def test_a_manual_wake_owner_refuses_a_derived_automatic_wake(self):
+        # A manual owner is a human's act; the contradiction fails closed.
+        with self.assertRaises(wake.WakeRefused) as caught:
+            wake.WakeRoute.from_route(route_row(wake_owner="manual"))
+        self.assertIn("manual", str(caught.exception))
+
     def test_a_route_board_must_be_one_owner_repo_issue(self):
         for board in ("", "banodoco/otto", "banodoco/otto#0", "otto#590"):
             with self.subTest(board=board):
