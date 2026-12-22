@@ -38,7 +38,7 @@ Follow each procedure the change requires.
 
 | Task | Procedure | Checkpoint |
 | --- | --- | --- |
-| Set up or upgrade a workspace | [Set up a workspace](workspace-setup.md) and [Stand up](../stand-up.md) | Preview the intended changes. Pin CI to an immutable commit and verify any declared tag against it. |
+| Set up or upgrade a workspace | [Set up a workspace](workspace-setup.md), [Stand up](../stand-up.md) and [Sync guidance into a workspace](sync-guidance.md) | Preview the intended changes. Pin CI to an immutable commit and verify any declared tag against it. |
 | Create or evolve a project type | [Author a template](#author-a-template) | Instantiate it in a disposable workspace and validate the result. |
 | Declare a guarded command | [Declare a command](declare-a-command.md) | Prefer built-in declarations. Prove dry-run, apply, refusal and idempotent retry. |
 | Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |
