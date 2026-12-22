@@ -353,6 +353,26 @@ def _parser() -> argparse.ArgumentParser:
     comms_send.add_argument("--for-ask", help="the id of the ask this escalation is silent on")
     comms_send.add_argument("--json", action="store_true")
 
+    comms_ack = comms_commands.add_parser(
+        "ack",
+        help="acknowledge one message you were addressed (unread -> acknowledged)",
+        epilog=("Moves one message's lifecycle row in the locked hosts.json, keyed by "
+                "the message_id and the binding generation, authenticated by the "
+                "addressed role and session. The board stays the truth; the local row "
+                "is a disposable projection."))
+    _comms_lifecycle_args(comms_ack)
+
+    comms_resolve = comms_commands.add_parser(
+        "resolve",
+        help="resolve one message you were addressed (acknowledged -> resolved)",
+        epilog=("A local-only close of an unanswered REQUEST is refused: link the "
+                "posted answer with --reply-to."))
+    _comms_lifecycle_args(comms_resolve)
+    comms_resolve.add_argument("--note", required=True,
+                               help="the resolution note (retained on the row)")
+    comms_resolve.add_argument("--reply-to",
+                               help="the posted answer this resolution links")
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -2584,6 +2604,9 @@ def _comms_command(args) -> int:
             print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
         return 0 if record.found else 1
 
+    if args.comms_command in ("ack", "resolve"):
+        return _comms_lifecycle(args, config)
+
     binding = binding_for_session(config, args.actor_session)
     if binding is None:
         raise ValueError(
@@ -2624,6 +2647,77 @@ def _comms_command(args) -> int:
     else:
         print(receipt)
     return 0
+
+
+def _comms_lifecycle_args(parser):
+    """The shared arguments for ``comms ack``/``comms resolve`` (CL-3)."""
+    parser.add_argument("message_id", metavar="ID", help="the stable message id")
+    parser.add_argument("--repo", required=True, help="authorized owner/name")
+    parser.add_argument("--issue", type=int, required=True,
+                        help="authorized board root issue")
+    parser.add_argument("--run", required=True, help="authorized run in the envelope")
+    parser.add_argument("--session", required=True,
+                        help="the addressed session; authenticates the move")
+    parser.add_argument("--state-dir", type=Path, required=True,
+                        help="the state dir holding hosts.json")
+    parser.add_argument("--json", action="store_true")
+
+
+def _comms_lifecycle(args, config):
+    """CL-3: move one addressed message's lifecycle row in the locked store.
+
+    The board is the truth: the message is read by its stable id and the caller
+    is authenticated against its own addressee (role and session).  The local
+    ``hosts.json`` row is a disposable projection keyed by the message id and the
+    binding generation."""
+    from .comms_inbox import acknowledge, resolve
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms {args.comms_command}: session {args.session!r} "
+                         "resolves to no assignment")
+    found = None
+    for message, _created in _comms_records(args):
+        if message.message_id == args.message_id:
+            found = message
+            break
+    if found is None:
+        raise ValueError(f"comms {args.comms_command}: no message "
+                         f"{args.message_id!r} on {args.repo}#{args.issue}")
+    if found.to_role not in (binding.role, "all"):
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"{found.to_role!r}, not {binding.role!r}")
+    if found.to_session is not None and found.to_session != args.session:
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"session {found.to_session!r}, not {args.session!r}")
+    generation = binding.generation or 0
+    store = BindingStore(args.state_dir)
+    if args.comms_command == "resolve":
+        reply_to = getattr(args, "reply_to", None)
+        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        row = resolve(store, message_id=args.message_id, generation=generation,
+                      role=binding.role, session=args.session, note=args.note,
+                      reply_to=reply_to, answered_request=answered)
+    else:
+        row = acknowledge(store, message_id=args.message_id, generation=generation,
+                          role=binding.role, session=args.session)
+    if args.json:
+        print(json.dumps(row.to_dict(), sort_keys=True))
+    else:
+        print(f"{args.message_id}\t{row.state}"
+              + (f"\t{row.note}" if row.note else ""))
+    return 0
+
+
+def _answer_posted(args, reply_to):
+    """Whether ``reply_to`` names a comment actually posted on the board."""
+    if not reply_to:
+        return False
+    return any(message.message_id == reply_to for message, _ in _comms_records(args))
 
 
 def _comms_scope(config, binding):
