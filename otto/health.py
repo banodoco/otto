@@ -83,9 +83,14 @@ from .boards import (ACTIONABLE, BoardFormatError, BoardMessage, DEFAULT_BOARD_T
                      INFORMATIONAL, _payload_digest, _validate_header_value,
                      parse_message, read_board)
 
+from .outcomes import Refused
 
-class HealthError(ValueError):
-    """A health setting, fixture or observation is malformed."""
+
+class HealthError(Refused):
+    """A health setting, fixture or observation is malformed (P1-0b channel)."""
+
+    def __init__(self, message: str):
+        super().__init__("health-invalid", str(message))
 
 
 def _validate_run_scope(run):
