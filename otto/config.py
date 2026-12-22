@@ -508,6 +508,18 @@ class OrchestrationConfig:
     check_in: str = DEFAULT_CHECK_IN
 
 
+@dataclass(frozen=True)
+class ContributionConfig:
+    """Whether this workspace activates the SW-6 planning auto-merge effect.
+
+    Default off: a workspace opts in with an explicit ``[contribution]
+    auto_merge = true`` table and the scoped caller reads the resolved value
+    rather than hardcoding activation. Absence keeps today's refusal (RS1-F1).
+    """
+
+    auto_merge: bool = False
+
+
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
 #: message *kind*, never a tier, so this vocabulary stays exactly three wide.
 COMMS_TIERS = ("standard", "peer", "escalation")
@@ -606,6 +618,9 @@ class WorkspaceConfig:
     # the work actually runs.
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The workspace-configured activation of the SW-6 planning auto-merge
+    # effect (SW R1.6); default off, so absence preserves today's refusal.
+    contribution: ContributionConfig = field(default_factory=ContributionConfig)
     # The declared comms lines and their assignment bindings (CL-1); empty for
     # a workspace that declares neither, which keeps today's behaviour.
     comms: CommsConfig = field(default_factory=CommsConfig)
@@ -713,6 +728,10 @@ class Workspace:
     @property
     def orchestration(self) -> OrchestrationConfig:
         return self.config.orchestration
+
+    @property
+    def contribution(self) -> ContributionConfig:
+        return self.config.contribution
 
     @property
     def issue_repository(self) -> str | None:
@@ -1772,7 +1791,7 @@ class _Validator:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "role", "bindings"},
+            "runtime", "orchestration", "repos", "role", "bindings", "contribution"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1881,6 +1900,8 @@ class _Validator:
                                  runtime=self.runtime_declaration(data.get("runtime", {})),
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
+                                 contribution=self.contribution_declaration(
+                                     data.get("contribution", {})),
                                  repositories=self.repos_declaration(data.get("repos")),
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
@@ -1983,6 +2004,21 @@ class _Validator:
                 self.fail(location,
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
+
+    def contribution_declaration(self, raw) -> ContributionConfig:
+        """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.
+
+        Default off: only an explicit ``auto_merge = true`` activates the
+        scoped caller's effect, so absence and ``false`` are the same refusal
+        and an undeclared workspace keeps RS1-F1's read-only behaviour.
+        """
+
+        key = ("contribution",)
+        table = self.table(raw, key, {"auto_merge"})
+        auto_merge = False
+        if "auto_merge" in table:
+            auto_merge = self.boolean(table["auto_merge"], key + ("auto_merge",))
+        return ContributionConfig(auto_merge=auto_merge)
 
     def comms_declaration(self, raw_role, raw_bindings) -> CommsConfig:
         """Read the declared line policy and its assignment bindings (CL-1).

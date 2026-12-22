@@ -1,5 +1,8 @@
 # RS1-F1: no planning write capability, regardless of repository settings.
 # This reusable workflow is a manual inspection tool, not a required merge gate.
+# SW R1.6: activation is workspace-declared (`[contribution] auto_merge` in
+# the caller's otto.toml), never a dispatch input, so no workflow input can arm
+# a writer. The effect stays off until the workspace opts in.
 name: Otto planning inspection (read only)
 on:
   workflow_call:
