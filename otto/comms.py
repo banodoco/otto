@@ -260,6 +260,37 @@ def build_ask_index(records) -> dict:
             for message_id, (line, recipient, run, posted_at) in parsed.items()}
 
 
+@dataclass(frozen=True)
+class Readback:
+    """One posted message re-read by its stable id: its persisted line witness.
+
+    ``found`` is false when no message on the board carries the id; ``line`` is
+    the ``@line`` name (``None`` when the witness is absent) and ``interrupt``
+    is the persisted ``@interrupt`` decision, failing closed to ``queue``."""
+
+    message_id: str
+    found: bool
+    line: str | None = None
+    interrupt: str = QUEUE
+
+
+def readback(records, message_id: str) -> Readback:
+    """Re-read one posted message by its stable ``message_id`` and never resend.
+
+    ``records`` is the same recipient-unfiltered board read
+    (:func:`otto.boards.read_messages`) the ask index uses. The sender's
+    reconciliation reads the persisted post back through this id -- its ``@line``
+    name and its ``@interrupt`` decision -- and never a resend and never the
+    recipient-only ``resolve`` (a lifecycle mutation, CL-3)."""
+    for message, _created_at in records:
+        if getattr(message, "message_id", None) != message_id:
+            continue
+        line, decision = parse_witness(getattr(message, "body", "") or "")
+        return Readback(message_id=message_id, found=True, line=line,
+                        interrupt=decision)
+    return Readback(message_id=message_id, found=False)
+
+
 def check_silence_escalation(ask, *, now, line: str, recipient: str, run: str,
                              reply_within: str | None) -> None:
     """Refuse a ``--for-ask`` escalation that is unrelated, answered or early.

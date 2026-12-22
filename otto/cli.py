@@ -323,6 +323,18 @@ def _parser() -> argparse.ArgumentParser:
     comms_lines.add_argument("--session", help="the sender's session; resolves its one assignment")
     comms_lines.add_argument("--json", action="store_true")
 
+    comms_show = comms_commands.add_parser(
+        "show",
+        help="re-read one posted message by its stable id (never a resend or a resolve)",
+        epilog=("Reads the board and prints one message's persisted @line/@interrupt "
+                "witness. It never resends and never mutates the recipient's lifecycle; "
+                "a lifecycle change is CL-3's `otto comms resolve`."))
+    comms_show.add_argument("message_id", metavar="ID", help="the stable message id to re-read")
+    comms_show.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_show.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_show.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_show.add_argument("--json", action="store_true")
+
     comms_send = comms_commands.add_parser(
         "send", help="send one declared line; resolve, validate and print the observed receipt",
         epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
@@ -2558,6 +2570,19 @@ def _comms_command(args) -> int:
             for line in lines:
                 print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
         return 0
+
+    if args.comms_command == "show":
+        record = comms_module.readback(_comms_records(args), args.message_id)
+        if args.json:
+            print(json.dumps({"message_id": record.message_id, "found": record.found,
+                              "line": record.line, "interrupt": record.interrupt},
+                             sort_keys=True))
+        elif record.found:
+            print(f"{record.message_id}\tline={record.line or '-'}\t"
+                  f"interrupt={record.interrupt}")
+        else:
+            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+        return 0 if record.found else 1
 
     binding = binding_for_session(config, args.actor_session)
     if binding is None:

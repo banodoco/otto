@@ -335,6 +335,30 @@ class CommsReceiptTests(unittest.TestCase):
         self.assertEqual(index["ask-1"].line, "lead")
         self.assertEqual(index["ask-1"].posted_at, "2026-12-22T01:00:00Z")
 
+    # -- the sender readback by stable id (Part 2) ------------------------- #
+
+    def test_readback_re_reads_the_persisted_witness_by_id(self):
+        from otto.boards import BoardMessage
+        from otto.comms import readback
+        ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", INTERRUPT) + "\nblocked: x")
+        record = readback([(ask, "2026-12-22T01:00:00Z")], "m-1")
+        self.assertTrue(record.found)
+        self.assertEqual(record.line, "lead")
+        self.assertEqual(record.interrupt, INTERRUPT)
+
+    def test_readback_of_an_unknown_id_resends_nothing(self):
+        from otto.boards import BoardMessage
+        from otto.comms import readback
+        ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
+                           to_role="lead", message_type="REQUEST", reply_to=None,
+                           body=render_witness("lead", QUEUE) + "\nblocked: x")
+        record = readback([(ask, "2026-12-22T01:00:00Z")], "absent")
+        self.assertFalse(record.found)
+        self.assertIsNone(record.line)
+        self.assertEqual(record.interrupt, QUEUE)
+
 
 if __name__ == "__main__":
     unittest.main()
