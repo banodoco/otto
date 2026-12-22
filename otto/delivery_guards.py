@@ -663,7 +663,16 @@ def _completion(workspace, args):
 
 # Generic qualification checks exact identities and the selected release's own
 # authored claim table. Publication/version-source/carry policy remains local.
+#
+# The packaged preflight spells the bar's first column ``Gate``; the generated
+# release record (``templates/delivery/release.md``) authors ``Milestone``. Both
+# name the same bar, so one shared mapping reads either spelling and every
+# consumer — the packaged preflight and the Final path — accepts the unchanged
+# generated record instead of a hand edit. A record carrying both spellings is
+# ambiguous and refused.
 QUALIFICATION_HEADER = ("Gate", "Claim", "Receiver", "Requirement")
+MILESTONES = ("Milestone", *QUALIFICATION_HEADER[1:])
+QUALIFICATION_HEADERS = (QUALIFICATION_HEADER, MILESTONES)
 IDENTITY = ("release", "gate", "source", "candidate", "tree",
             "version", "artifact", "installed")
 QUALIFICATION_ARGS = IDENTITY + ("evidence_file",)
@@ -690,15 +699,15 @@ def _receipt(value):
         return False
 
 
-def _claim_table(text, header, *, required=True):
-    tables = [rows for columns, _, rows in _tables(text) if columns == header]
+def _claim_table(text, headers, *, required=True):
+    tables = [rows for columns, _, rows in _tables(text) if columns in headers]
     if not tables and not required:
         return {}
     if len(tables) != 1:
         raise ValueError("expected one release qualification claim table")
     claims = {}
     for line, cells in tables[0]:
-        if len(cells) != len(header):
+        if len(cells) != len(headers[0]):
             raise ValueError(f"qualification table line {line}: malformed claim")
         gate, claim, receiver, requirement = cells
         if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", gate)
@@ -716,7 +725,7 @@ def _claim_table(text, header, *, required=True):
 
 
 def _qualification_policy(text, *, required=True):
-    claims = _claim_table(text, QUALIFICATION_HEADER, required=required)
+    claims = _claim_table(text, QUALIFICATION_HEADERS, required=required)
     for gate, rows in claims.items():
         if any(rows.get(claim, ("", ""))[1] != "pass"
                for claim in ("candidate-build", "installed-package")):
@@ -1194,7 +1203,6 @@ def software_close_state(session, lifecycle, bindings, read_receipt, read_result
 
 # Software release selection. The operational delivery status and the record's
 # Draft/Final lifecycle are separate, as are finality and actual publication.
-MILESTONES = ("Milestone", *QUALIFICATION_HEADER[1:])
 CARRY = ("Item", "From", "To", "Decision", "Evidence", "Remaining",
          "Continuation", "Reviews used", "Received")
 
@@ -1350,7 +1358,7 @@ def _verify_release(workspace, records, index, record, final, sends, observe):
             raise ValueError(f"{ref}: supply {field}")
     if fields.get("Release") != ref.id:
         raise ValueError(f"{ref}: reconcile the declared release identity")
-    policy = _claim_table(final, MILESTONES)
+    policy = _claim_table(final, QUALIFICATION_HEADERS)
     state = observe(ref)
     if not isinstance(state, StateRead) or state.findings:
         raise ValueError(f"{ref}: reconcile release evidence and authority")
