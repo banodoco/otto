@@ -732,6 +732,12 @@ def _parser() -> argparse.ArgumentParser:
                            help="the cadence a running lane inherits when it declares none "
                                 "(default: this workspace's [orchestration] check_in)")
     schedules.add_argument("--json", action="store_true")
+    # CL-4a: `otto schedules export --format relay --out <path>` — the one
+    # generated relay/wake projection, written from the declared bindings.
+    schedules.add_argument("--format", choices=("relay",), default=None,
+                           help="export format (only 'relay'); used with the 'export' verb")
+    schedules.add_argument("--out", type=Path, default=None, metavar="PATH",
+                           help="write the projection here (default: stdout)")
 
     adherence = commands.add_parser(
         "adherence",
@@ -1938,6 +1944,15 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check(
             "declared-transitions", "always", "Declared transitions are well-formed",
             lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
+    # CL-4a: while both a binding and its otto-schedule fence exist they must
+    # agree; the check is silent unless the workspace declares both.
+    if (workspace.config.comms.bindings
+            and not any(entry.id == "comms-schedule-drift" for entry in entries)):
+        from .runtime.schedules import check_comms_schedule_drift
+        entries += (checks.Check(
+            "comms-schedule-drift", "always",
+            "A declared binding agrees with its otto-schedule fence",
+            lambda context, _workspace=workspace: check_comms_schedule_drift(_workspace)),)
     return entries
 
 
@@ -3067,6 +3082,12 @@ def _schedules_command(args) -> int:
     installs nothing, wakes nothing, calls no model and executes no workspace
     adapter code: the declaration is resolved without discovery.
     """
+    if args.briefs[:1] == ["export"]:
+        return _schedules_export_command(args)
+    if args.format is not None or args.out is not None:
+        print("otto schedules: --format/--out are only valid with 'otto schedules "
+              "export'", file=sys.stderr)
+        return 2
     import glob
 
     from .config import DEFAULT_CHECK_IN, _DURATION
@@ -3124,6 +3145,45 @@ def _schedules_command(args) -> int:
         print(json.dumps(table, indent=2, sort_keys=True))
     else:
         _render_derived_schedules(table, default_check_in)
+    return 0
+
+
+def _schedules_export_command(args) -> int:
+    """`otto schedules export --format relay`: the one generated projection (CL-4a).
+
+    Writes the relay/wake projection from the workspace's declared
+    ``[bindings.<assignment>]`` through the single writer
+    :func:`otto.runtime.schedules.export_relay_projection` — never by calling
+    ``_schedules_command`` read-only and never through a second producer. The
+    result is validated against the pinned schema before it is written, so an
+    export the pinned consumer could not read is refused here rather than
+    discovered downstream.
+    """
+    from .config import load_workspace
+    from .runtime.schedules import export_relay_projection, read_relay_projection
+
+    if args.format != "relay":
+        print("otto schedules export: --format relay is required", file=sys.stderr)
+        return 2
+    try:
+        workspace = load_workspace(args.root, validate_registrations=False)
+    except (OSError, ValueError) as exc:
+        print(f"otto schedules export: the workspace declaration is invalid: {exc}",
+              file=sys.stderr)
+        return 3
+    try:
+        projection = read_relay_projection(
+            export_relay_projection(workspace, bindings=workspace.config.comms.bindings))
+    except (ValueError, TypeError) as exc:
+        print(f"otto schedules export: {exc}", file=sys.stderr)
+        return 3
+    payload = json.dumps(projection, indent=2, sort_keys=True) + "\n"
+    if args.out is not None:
+        args.out.write_text(payload, encoding="utf-8")
+        print(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
+              f"{len(projection['slots'])} slot(s) to {args.out}")
+    else:
+        sys.stdout.write(payload)
     return 0
 
 

@@ -533,7 +533,8 @@ COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
 #: generated relay/wake projection reads.
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
-                                "trusted", "wake", "governs"})
+                                "trusted", "wake", "governs",
+                                "scope", "resource_policy", "check_in"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -568,6 +569,11 @@ class CommsBinding:
     trusted: tuple[str, ...] = ()
     wake: bool | None = None
     governs: tuple[str, ...] = ()
+    # CL-4a: the three schedule fields the relay projection carries that the
+    # route facts do not — so one binding is the whole HB-3 row, not a subset.
+    scope: str | None = None
+    resource_policy: str | None = None
+    check_in: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2144,7 +2150,14 @@ class _Validator:
                 wake=self.boolean(body["wake"], location + ("wake",))
                 if "wake" in body else None,
                 governs=self.strings(body["governs"], location + ("governs",))
-                if "governs" in body else ())
+                if "governs" in body else (),
+                scope=self.string(body["scope"], location + ("scope",))
+                if "scope" in body else None,
+                resource_policy=self.string(body["resource_policy"],
+                                            location + ("resource_policy",))
+                if "resource_policy" in body else None,
+                check_in=self._comms_check_in(body.get("check_in"),
+                                              location + ("check_in",)))
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
@@ -2181,6 +2194,14 @@ class _Validator:
                           f"{self.label(key)} must be minutes 0-59, not {item!r}")
             minutes.append(item)
         return tuple(minutes)
+
+    def _comms_check_in(self, raw, key):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if not _DURATION.fullmatch(value):
+            self.fail(key, f"{self.label(key)} must be a duration such as '3h' or '30m'")
+        return value
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
