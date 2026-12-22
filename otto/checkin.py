@@ -27,7 +27,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-__all__ = ["CHECK_IN", "CHECK_IN_FIELDS", "parse", "render"]
+__all__ = ["CHECK_IN", "CHECK_IN_FIELDS", "parse_checkin", "render_checkin"]
 
 #: The one line, anchored to a whole line (``re.M``) so it is read off the top
 #: of a message body and never matched inside prose. ``state`` is one of the
@@ -42,7 +42,7 @@ CHECK_IN = re.compile(
 CHECK_IN_FIELDS = ("state", "slot", "did", "blocked", "ack", "next")
 
 
-def parse(text: Any) -> dict | None:
+def parse_checkin(text: Any) -> dict | None:
     """The first ``check-in:`` line in ``text``, parsed -- ``None`` when absent.
 
     Returns ``{"state", "slot", "did", "blocked", "ack", "next"}`` with ``ack`` a
@@ -64,13 +64,13 @@ def parse(text: Any) -> dict | None:
     }
 
 
-def render(*, state: str, slot: str, did: int = 0, blocked: int = 0,
-           ack: Sequence[int] | str = "none", next_at: str | None = None) -> str:
+def render_checkin(*, state: str, slot: str, did: int = 0, blocked: int = 0,
+                   ack: Sequence[int] | str = "none", next_at: str | None = None) -> str:
     """The one ``check-in:`` line, rendered from its fields (never hand-typed).
 
     ``ack`` accepts a sequence of ask comment ids, or the literal ``"none"``.
     ``next_at`` is the ISO-8601 promise (``YYYY-MM-DDTHH:MMZ``) or ``None`` to
-    write ``next=none``. The result round-trips through :func:`parse`.
+    write ``next=none``. The result round-trips through :func:`parse_checkin`.
     """
     ack_text = "none" if ack in (None, "none", (), []) else (
         ack if isinstance(ack, str) else ",".join(str(int(item)) for item in ack))

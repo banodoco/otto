@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import CHECK_IN, CHECK_IN_FIELDS, parse, render
+from otto.checkin import CHECK_IN, CHECK_IN_FIELDS, parse_checkin, render_checkin
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (
@@ -31,7 +31,7 @@ class CheckInGrammarTest(unittest.TestCase):
 
 class ParseTest(unittest.TestCase):
     def test_the_illustrative_line_parses(self):
-        self.assertEqual(parse(EXAMPLE), {
+        self.assertEqual(parse_checkin(EXAMPLE), {
             "state": "ok",
             "slot": "timeline-fit@2026-12-22T18:10Z",
             "did": 3,
@@ -42,12 +42,12 @@ class ParseTest(unittest.TestCase):
 
     def test_it_is_read_off_the_top_of_a_body(self):
         body = EXAMPLE + "\n\nSome prose below the line.\n"
-        self.assertEqual(parse(body)["slot"], "timeline-fit@2026-12-22T18:10Z")
+        self.assertEqual(parse_checkin(body)["slot"], "timeline-fit@2026-12-22T18:10Z")
 
     def test_none_ack_and_finished_next(self):
         line = ("check-in: idle | slot=w@2026-12-22T18:00Z | did=0 | blocked=0 "
                 "| ack=none | next=none")
-        self.assertEqual(parse(line), {
+        self.assertEqual(parse_checkin(line), {
             "state": "idle", "slot": "w@2026-12-22T18:00Z", "did": 0,
             "blocked": 0, "ack": [], "next": None})
 
@@ -56,7 +56,7 @@ class ParseTest(unittest.TestCase):
             with self.subTest(state=state):
                 line = (f"check-in: {state} | slot=x@2026-12-22T18:00Z | did=1 | "
                         "blocked=0 | ack=none | next=2026-12-22T19:00Z")
-                self.assertEqual(parse(line)["state"], state)
+                self.assertEqual(parse_checkin(line)["state"], state)
 
     def test_absent_or_malformed_lines_are_none(self):
         for text in ("", None, "no line here", "check-in: ok\n",
@@ -76,32 +76,32 @@ class ParseTest(unittest.TestCase):
                      "check-in: ok | slot=x@2026-12-22T18:00Z | did=0 | "
                      "blocked=0 | ack=abc | next=none"):
             with self.subTest(text=text):
-                self.assertIsNone(parse(text))
+                self.assertIsNone(parse_checkin(text))
 
     def test_the_illustrative_line_renders_exactly(self):
         self.assertEqual(
-            render(state="ok", slot="timeline-fit@2026-12-22T18:10Z", did=3,
+            render_checkin(state="ok", slot="timeline-fit@2026-12-22T18:10Z", did=3,
                    blocked=1, ack=[7889332493, 7889332501],
                    next_at="2026-12-22T19:10Z"), EXAMPLE)
 
     def test_none_defaults(self):
         self.assertEqual(
-            render(state="idle", slot="w@2026-12-22T18:00Z"),
+            render_checkin(state="idle", slot="w@2026-12-22T18:00Z"),
             "check-in: idle | slot=w@2026-12-22T18:00Z | did=0 | blocked=0 "
             "| ack=none | next=none")
 
     def test_render_then_parse_round_trips(self):
-        line = render(state="blocked", slot="orchestrator@2026-12-22T18:00Z",
+        line = render_checkin(state="blocked", slot="orchestrator@2026-12-22T18:00Z",
                       did=2, blocked=3, ack="none", next_at=None)
-        self.assertEqual(parse(line), {
+        self.assertEqual(parse_checkin(line), {
             "state": "blocked", "slot": "orchestrator@2026-12-22T18:00Z",
             "did": 2, "blocked": 3, "ack": [], "next": None})
 
     def test_a_rendered_line_re_parses_to_its_fields(self):
-        line = render(state="OK", slot="s@2026-12-22T18:00Z", did=1, blocked=0,
+        line = render_checkin(state="OK", slot="s@2026-12-22T18:00Z", did=1, blocked=0,
                       ack=(7,), next_at="2026-12-22T19:00Z")
-        self.assertEqual(parse(line)["state"], "ok")  # state is lower-cased
-        self.assertEqual(parse(line)["ack"], [7])
+        self.assertEqual(parse_checkin(line)["state"], "ok")  # state is lower-cased
+        self.assertEqual(parse_checkin(line)["ack"], [7])
 
 
 if __name__ == "__main__":
