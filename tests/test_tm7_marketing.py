@@ -4,6 +4,7 @@ Only the pinned commit is read. The opt-in test runs that commit's Marketing
 adapter on a disposable export, never in the consumer's checkout.
 """
 import io
+from contextlib import redirect_stderr, redirect_stdout
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import tempfile
 import tomllib
 import unittest
 
-from otto import checks, templates, views
+from otto import checks, cli, templates, views
 from otto.config import load_workspace
 from otto.records import load_records
 from otto.skills.builder import expected_packages
@@ -58,6 +59,43 @@ def contents(root):
 
 
 class MarketingTests(unittest.TestCase):
+    def test_marketing_organisation_is_selectable(self):
+        """R1.1: `otto new --template marketing` installs and passes `otto check`.
+
+        The bundle names the packaged production procedure and its manifest as
+        the resources it owns. Its record declarations stay with the adopting
+        workspace, so a fresh marketing workspace checks green on the common
+        packs alone; running one production end to end is TM-8.
+        """
+        self.assertIn("marketing", templates.ORGANISATION_CATALOGUE)
+        selection = templates.organisation_selection("marketing")
+        self.assertEqual((selection.name, selection.version), ("marketing", "1"))
+        self.assertRegex(selection.sha256, "^[0-9a-f]{64}$")
+        bundle = templates.organisation_bundle("marketing")
+        self.assertEqual(bundle.selection, selection)
+        self.assertIn("templates/marketing/guidance.md", bundle.resources)
+        self.assertIn("templates/marketing/template.toml", bundle.resources)
+        self.assertEqual(bundle.manifests["marketing"]["workstream"],
+                         "templates/marketing/guidance.md#procedure")
+        # The kinds, local checks, view registrations and pipelines are the
+        # adopting workspace's own declarations; the bundle neither ships nor
+        # replaces them.
+        self.assertEqual(bundle.entry.declarations, ())
+        self.assertEqual(bundle.entry.copies, ())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "studio"
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(cli.main(["new", str(root), "--template", "marketing"]), 0)
+                self.assertEqual(cli.main(["--root", str(root), "check"]), 0)
+                self.assertEqual(
+                    cli.main(["--root", str(root), "new", "project", "first",
+                              "--template", "marketing"]), 0)
+            workspace = load_workspace(root)
+            self.assertEqual(workspace.config.organisation, selection)
+            self.assertEqual(templates.discover_templates(workspace)["marketing"].workstream,
+                             MARKETING / "guidance.md")
+
     def test_project_and_local_bindings(self):
         manifest = templates.load_manifest(MARKETING / "template.toml", PACKAGE, PACKAGE / "templates")
         self.assertEqual((manifest.name, manifest.kind), ("marketing", "project"))

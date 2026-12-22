@@ -1440,14 +1440,32 @@ _HUB_V1 = OrganisationTemplate(
             *((f"templates/hub/roles/{role}.md", f"roles/{role}.md")
               for role in _HUB_ROLES)),
 )
+# The marketing workflow. It binds the common project manifests and ships the
+# packaged production procedure with its own project manifest, so
+# ``otto new --template marketing`` (organisation-templates plan, completion)
+# selects a workspace that passes ``otto check`` from an installed wheel. The
+# workspace owns the rest of its operating model — its record kinds
+# (piece, series, channel, campaign), local checks, view registrations and
+# pipelines are authored during adoption, so only Astrid Marketing supplies
+# them and only its owner switches the live pin after T1. A fresh marketing
+# workspace that runs one production end to end is TM-8, not this bundle.
+_MARKETING_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop", "marketing"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("templates/marketing/*",),
+    replaceable=_PROJECTS_V1.replaceable,
+)
 ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1,
                                            "software": _SOFTWARE_V1,
-                                           "hub": _HUB_V1})
+                                           "hub": _HUB_V1,
+                                           "marketing": _MARKETING_V1})
 # Only known, shipped descriptions can interpret an earlier pin. Old package
 # bytes may be supplied for comparison, never as executable catalogue code.
 _HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
                                         ("software", "1"): _SOFTWARE_V1,
-                                        ("hub", "1"): _HUB_V1})
+                                        ("hub", "1"): _HUB_V1,
+                                        ("marketing", "1"): _MARKETING_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
                "agent/stand-up.md", ALLOCATION_EXAMPLE,
