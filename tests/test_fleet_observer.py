@@ -47,6 +47,15 @@ from otto.hosts.fleet_observer import FleetJobObserver  # noqa: E402
 
 RUN = "otto-organisations-2026-12"
 
+#: CL-2: ``LaunchOnWake.deliver_one`` reads the post's own persisted
+#: ``@line``/``@interrupt`` witness -- never the board type -- as the single
+#: interrupt decision, and fails closed: a post carrying no witness is
+#: delivered ``queued`` and never reaches the fleet-observability check.  The
+#: ``AdapterTests`` cases below prove that check, so their comment must be a
+#: genuine actionable wake request and carry the witness a real ``otto comms``
+#: send prepends.
+ACTIONABLE_WITNESS = "@line: request\n@interrupt: interrupt\nwork the next card"
+
 
 def _route(*, run: str = RUN, generation: int = 1) -> "wake.WakeRoute":
     return wake.WakeRoute(
@@ -227,6 +236,7 @@ class AdapterTests(unittest.TestCase):
         class _Comment:
             logical_id = "comment-1"
             digest = "deadbeef"
+            body = ACTIONABLE_WITNESS
             comment_id = 1
 
         def _renderer(_request):  # must never be reached on the blocked path
@@ -249,6 +259,7 @@ class AdapterTests(unittest.TestCase):
         class _Comment:
             logical_id = "comment-lost"
             digest = "cafef00d"
+            body = ACTIONABLE_WITNESS
             comment_id = 2
 
         def _renderer(_request):  # must never be reached on the blocked path
