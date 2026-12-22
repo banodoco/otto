@@ -165,6 +165,15 @@ class ConsumerReadback(unittest.TestCase):
                 self.assertEqual(read.board, route["board"])
                 self.assertEqual(read.wake_owner, route["wake_owner"])
 
+    def test_the_export_feeds_the_in_repo_role_directory(self):
+        from otto.correspondence import role_directory
+
+        projection = export_relay_projection(workspace(), bindings=self.rows())
+        directory = role_directory(projection)
+        self.assertEqual(sorted(row["role"] for row in directory["rows"]),
+                         ["dispatcher", "dispatcher", "orchestrator",
+                          "orchestrator", "otto-lead"])
+
     def test_a_manual_binding_is_addressable_and_not_woken(self):
         manual = {"lead": binding(assignment="lead", role="otto-lead",
                                   board="banodoco/otto#174", wake_owner="manual",
