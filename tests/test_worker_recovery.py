@@ -520,6 +520,14 @@ class RenderTests(RecoveryCase):
         self.assertNotIn(SECRET, blob)
         self.assertIn("unpushed_sha256", blob)
 
+    def test_a_decision_serialises_holder_and_the_authorized_attempt(self):
+        decision = recovery.plan_recovery(
+            self.request(successor=assignment(), checkpoints=self.store))
+        payload = decision.to_dict()
+        self.assertIn("holder", payload)
+        self.assertEqual(payload["holder"], "holder-1")
+        self.assertEqual(payload["authorized_attempt"], "att-1")
+
 
 if __name__ == "__main__":
     unittest.main()

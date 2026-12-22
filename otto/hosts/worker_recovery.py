@@ -363,6 +363,7 @@ class RecoveryDecision:
             "event_id": self.event_id,
             "reason": self.reason,
             "attempt": self.attempt,
+            "holder": self.holder,
             "authorized_attempt": self.authorized_attempt or self.attempt,
             "generation": self.generation,
             "restored": self.restored,
