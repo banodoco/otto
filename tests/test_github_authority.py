@@ -9,6 +9,12 @@ contract names it:
   refused with ``StoreConflict``;
 * **stale-generation fencing** -- a claimant presenting a stale generation is
   refused rather than allowed to displace its successor;
+* **live-lease fencing** -- a claim never displaces a lease that is still live
+  (unreleased and inside its TTL) on a bare generation match; only an explicit
+  fenced takeover does, and a released or expired lease is free for the next
+  claim;
+* **one record per transition** -- a release is read back *last-wins* (matching
+  the cache's materialisation), so a repeat release is refused, never appended;
 * **host loss + cold rebuild from GitHub alone** -- a fresh authority with empty
   local state reads the same leases, asks and resolutions from the ref, and a
   disposable ``SQLiteRuntimeCache`` projects them;
@@ -70,7 +76,9 @@ class ClaimTests(unittest.TestCase):
         authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
         first = authority.claim("k", "host-a", "op-1", expected_generation=0)
         self.assertEqual((first.generation, first.predecessor, first.holder), (1, "", "host-a"))
-        second = authority.claim("k", "host-b", "op-2", expected_generation=1)
+        # Displacing a *live* holder takes an explicit, fenced takeover.
+        second = authority.claim("k", "host-b", "op-2", expected_generation=1,
+                                 allow_takeover=True)
         self.assertEqual((second.generation, second.predecessor), (2, "host-a"))
 
     def test_concurrent_claims_at_one_generation_let_exactly_one_win(self):
@@ -95,6 +103,59 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(released.released_at, 1060.0)
         with self.assertRaises(StoreConflict):
             authority.release("k", "host-b", generation=lease.generation, now=1060.0)
+
+    def test_a_live_lease_cannot_be_displaced_by_a_bare_generation_match(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        lease = authority.claim("k", "host-a", "op-a", expected_generation=0)
+        with self.assertRaises(StoreConflict):
+            authority.claim("k", "host-b", "op-b", expected_generation=lease.generation,
+                            now=1001.0)
+
+    def test_a_released_lease_is_free_for_the_next_claim(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        lease = authority.claim("k", "host-a", "op-a", expected_generation=0)
+        authority.release("k", "host-a", generation=lease.generation, now=1060.0)
+        second = authority.claim("k", "host-b", "op-b", expected_generation=lease.generation,
+                                 now=1060.0)
+        self.assertEqual((second.generation, second.predecessor), (2, "host-a"))
+
+    def test_an_expired_lease_is_free_for_the_next_claim(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        lease = authority.claim("k", "host-a", "op-a", expected_generation=0,
+                                ttl_seconds=30.0)
+        # Past the TTL the holder is gone even though it never released.
+        second = authority.claim("k", "host-b", "op-b", expected_generation=lease.generation,
+                                 now=1031.0)
+        self.assertEqual((second.generation, second.predecessor), (2, "host-a"))
+
+    def test_an_explicit_takeover_displaces_a_live_lease(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        lease = authority.claim("k", "host-a", "op-a", expected_generation=0)
+        second = authority.claim("k", "host-b", "op-b", expected_generation=lease.generation,
+                                 now=1001.0, allow_takeover=True)
+        self.assertEqual((second.generation, second.predecessor), (2, "host-a"))
+
+    def test_release_is_recorded_once_and_a_repeat_release_is_refused(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        lease = authority.claim("k", "host-a", "op-a", expected_generation=0)
+        released = authority.release("k", "host-a", generation=lease.generation, now=1060.0)
+        self.assertEqual(released.released_at, 1060.0)
+        # The closed record is what the authority now reads for the key ...
+        self.assertEqual(authority.snapshot().leases[-1]["released_at"], 1060.0)
+        # ... and a repeat release is refused, never appended as a second row.
+        with self.assertRaises(StoreConflict):
+            authority.release("k", "host-a", generation=lease.generation, now=1070.0)
+
+    def test_a_released_lease_is_projected_as_closed(self):
+        ref = _Ref(_empty())
+        authority = GitHubBackedAuthority(ref, clock=lambda: 1000.0)
+        key = lease_key(7, 590)
+        lease = authority.claim(key, "host-a", "op-a", expected_generation=0)
+        authority.release(key, "host-a", generation=lease.generation, now=1060.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = SQLiteRuntimeCache(Path(tmp) / "cache.sqlite", authority)
+            cache.rebuild()
+            self.assertEqual(cache.read(key).released_at, 1060.0)
 
 
 class HostMoveTests(unittest.TestCase):

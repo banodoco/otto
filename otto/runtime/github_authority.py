@@ -32,6 +32,12 @@ Two callers holding the same expected generation therefore cannot both win: the
 first push moves the ETag, the second's push conflicts.  A caller presenting a
 stale generation is refused rather than allowed to displace its successor, and a
 read that cannot be reached refuses rather than projecting a partial snapshot.
+A claim also refuses to displace a lease that is still **live** (unreleased and
+inside its TTL) unless ``allow_takeover`` is passed, so a bare generation match
+never steals an active holder; only ``HC-4b.4``'s drained, fenced handoff may.
+And the append-only log is read *last-wins* at the highest generation -- exactly
+as the disposable cache materialises it -- so a released lease is never read
+back as live.
 """
 from __future__ import annotations
 
@@ -168,16 +174,26 @@ class GitHubBackedAuthority:
     # -- compare-and-swap writes -------------------------------------------
     def claim(self, key: str, holder: str, operation_id: str, *,
               expected_generation: int, ttl_seconds: float | None = None,
-              now: float | None = None) -> FencedLease:
-        """Take the next generation on ``key``, or ``StoreConflict`` on a stale fence."""
+              now: float | None = None, allow_takeover: bool = False) -> FencedLease:
+        """Take the next generation on ``key``, or ``StoreConflict`` on a stale fence.
+
+        A claim is refused when the current lease is still *live* (unreleased and
+        inside its TTL) unless ``allow_takeover`` is set: an active holder is
+        only ever displaced by an explicit, fenced takeover (``HC-4b.4``'s
+        drained ``RT-1``/``RT-3`` handoff), never by a bare generation match.
+        """
         read = self._read()
-        current = max((l for l in read.leases if l.key == key),
-                      key=lambda l: l.generation, default=None)
+        current = self._current(read, key)
         held = 0 if current is None else current.generation
         if held != expected_generation:
             raise StoreConflict(
                 f"lease {key!r} is at generation {held}, not the expected "
                 f"{expected_generation}; a stale claimant never displaces its successor")
+        if current is not None and current.live(self._now(now)) and not allow_takeover:
+            raise StoreConflict(
+                f"lease {key!r} generation {current.generation} is held live by "
+                f"{current.holder!r} until {current.expires_at}; displacing it needs an "
+                f"explicit, fenced takeover")
         fields: dict[str, Any] = {
             "key": key, "holder": holder, "operation_id": operation_id,
             "generation": held + 1, "acquired_at": self._now(now),
@@ -191,13 +207,23 @@ class GitHubBackedAuthority:
 
     def release(self, key: str, holder: str, *, generation: int,
                 now: float | None = None) -> FencedLease:
-        """Close the lease ``key``/``generation`` held by ``holder``."""
+        """Close the lease ``key``/``generation`` held by ``holder``.
+
+        The closed transition is appended to the log, so the released record is
+        the latest for ``(key, generation)`` and both this module's ``_current``
+        and the cache's materialisation read the same holder.  A repeat release
+        of an already-released lease is refused.
+        """
         read = self._read()
         current = self._current(read, key)
         if current is None or current.generation != generation or current.holder != holder:
             held = "nothing" if current is None else f"generation {current.generation} held by {current.holder!r}"
             raise StoreConflict(
                 f"lease {key!r} generation {generation} for {holder!r} was superseded by {held}")
+        if current.released_at is not None:
+            raise StoreConflict(
+                f"lease {key!r} generation {generation} was already released at "
+                f"{current.released_at}")
         released = FencedLease(
             key=current.key, holder=current.holder, operation_id=current.operation_id,
             generation=current.generation, acquired_at=current.acquired_at,
@@ -249,8 +275,21 @@ class GitHubBackedAuthority:
 
     @staticmethod
     def _current(read: _Read, key: str) -> FencedLease | None:
-        return max((l for l in read.leases if l.key == key),
-                   key=lambda l: l.generation, default=None)
+        """The latest record for ``key``: the highest generation, last written.
+
+        The log is append-only, so a release appends a record *after* the lease
+        it closes and shares that lease's generation.  Selecting the last record
+        at the highest generation matches ``SQLiteRuntimeCache._materialise``
+        (``>=``, last-wins) exactly, so the authority and its projection never
+        disagree about who holds the key.
+        """
+        current: FencedLease | None = None
+        for lease in read.leases:
+            if lease.key != key:
+                continue
+            if current is None or lease.generation >= current.generation:
+                current = lease
+        return current
 
     def _write(self, read: _Read, *, leases=None, asks=None, resolutions=None) -> str:
         document = {
