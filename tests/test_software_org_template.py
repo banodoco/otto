@@ -86,7 +86,8 @@ class SoftwareOrganisationTests(unittest.TestCase):
     def test_catalogue_registers_software_and_resolves_it(self):
         self.assertIn("software", templates.ORGANISATION_CATALOGUE)
         # It ships beside the Foundation entry without changing it.
-        self.assertEqual(sorted(templates.ORGANISATION_CATALOGUE), ["hub", "projects", "software"])
+        self.assertEqual(sorted(templates.ORGANISATION_CATALOGUE),
+                         ["hub", "marketing", "projects", "software"])
         selection = templates.organisation_selection("software")
         self.assertEqual(selection.version, "1")
         self.assertRegex(selection.sha256, "^[0-9a-f]{64}$")
