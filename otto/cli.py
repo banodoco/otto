@@ -1944,6 +1944,15 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check(
             "declared-transitions", "always", "Declared transitions are well-formed",
             lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
+    # CL-4a: while both a binding and its otto-schedule fence exist they must
+    # agree; the check is silent unless the workspace declares both.
+    if (workspace.config.comms.bindings
+            and not any(entry.id == "comms-schedule-drift" for entry in entries)):
+        from .runtime.schedules import check_comms_schedule_drift
+        entries += (checks.Check(
+            "comms-schedule-drift", "always",
+            "A declared binding agrees with its otto-schedule fence",
+            lambda context, _workspace=workspace: check_comms_schedule_drift(_workspace)),)
     return entries
 
 

@@ -11,18 +11,21 @@ import contextlib
 import io
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from otto.cli import main
-from otto.config import CommsBinding
+from otto.config import CommsBinding, load_workspace
 from otto.runtime.schedules import (
     RELAY_PROJECTION_VERSION,
     binding_declaration,
+    check_comms_schedule_drift,
     derive_routes,
     derive_slots,
     export_relay_projection,
+    projection_drift,
     read_relay_projection,
 )
 from otto.wake import WakeRoute
@@ -253,6 +256,97 @@ class ExportVerb(unittest.TestCase):
             code, _ = self._run(["--root", str(root), "schedules",
                                  "--format", "relay"])
         self.assertEqual(code, 2)
+
+
+DRIFT_TOML = OTTO_TOML + '''
+[kinds.lane]
+name = "lanes"
+files = ["briefs/*.md"]
+'''
+
+
+def fence_text(b, **overrides):
+    """The same binding as a brief fence, with fields open to drift."""
+    declared = binding_declaration(replace(b, **overrides) if overrides else b)
+    return f"**State:** running\n\n```otto-schedule\n{declared}\n```\n"
+
+
+class DriftRefusal(unittest.TestCase):
+    """The fence stays authoritative: a mismatch is drift, a one-sided row is not."""
+
+    def test_a_matching_fence_and_binding_do_not_drift(self):
+        b = binding()
+        findings = projection_drift(
+            [("dev/briefs/lane.md", fence_text(b))], {b.assignment: b},
+            default_check_in="3h")
+        self.assertEqual(findings, [])
+
+    def test_a_changed_binding_drifts_from_its_fence(self):
+        b = binding()
+        findings = projection_drift(
+            [("dev/briefs/lane.md", fence_text(b, due_minutes=(5, 35)))],
+            {b.assignment: b}, default_check_in="3h")
+        self.assertTrue(findings)
+        self.assertTrue(all("drifts" in finding for finding in findings))
+
+    def test_a_row_on_only_one_side_is_the_transition_not_drift(self):
+        b = binding()
+        self.assertEqual(
+            projection_drift([("dev/briefs/lane.md", fence_text(b))], {},
+                             default_check_in="3h"), [])
+        self.assertEqual(
+            projection_drift([], {b.assignment: b}, default_check_in="3h"), [])
+
+    def test_a_malformed_binding_empties_its_side_and_reports_no_row(self):
+        b = binding()
+        findings = projection_drift(
+            [("dev/briefs/lane.md", fence_text(b))],
+            {b.assignment: binding(run=None)}, default_check_in="3h")
+        self.assertEqual(findings, [])  # fail-closed on the binding side
+
+
+class CheckEntry(unittest.TestCase):
+    """``otto check`` refuses a fence/binding drift through its own check entry."""
+
+    def _workspace(self, tmp, fence):
+        root = Path(tmp)
+        (root / "otto.toml").write_text(DRIFT_TOML, encoding="utf-8")
+        (root / "briefs").mkdir(exist_ok=True)
+        (root / "briefs" / "lane.md").write_text(fence, encoding="utf-8")
+        return load_workspace(root, validate_registrations=False)
+
+    def _matching(self, tmp):
+        b = self._workspace(tmp, "**State:** done\n").config.comms.bindings[
+            "boards-hosts-orchestrator"]
+        return b
+
+    def test_a_matching_fence_is_silent(self):
+        with TemporaryDirectory() as tmp:
+            b = self._matching(tmp)
+            workspace = self._workspace(tmp, fence_text(b))
+            findings = check_comms_schedule_drift(workspace)
+        self.assertEqual(findings, [])
+
+    def test_a_drifting_fence_is_refused(self):
+        with TemporaryDirectory() as tmp:
+            b = self._matching(tmp)
+            workspace = self._workspace(tmp, fence_text(b, due_minutes=(5, 35)))
+            findings = check_comms_schedule_drift(workspace)
+        self.assertTrue(findings)
+        self.assertTrue(all("drifts" in finding for finding in findings))
+
+    def test_a_workspace_without_bindings_is_not_checked(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "otto.toml").write_text(
+                'version = 1\n\n[workspace]\nname = "sample"\n'
+                'skill_namespace = "sample-"\n', encoding="utf-8")
+            (root / "briefs").mkdir(exist_ok=True)
+            (root / "briefs" / "lane.md").write_text("**State:** running\n",
+                                                     encoding="utf-8")
+            workspace = load_workspace(root, validate_registrations=False)
+            findings = check_comms_schedule_drift(workspace)
+        self.assertEqual(findings, [])
 
 
 if __name__ == "__main__":

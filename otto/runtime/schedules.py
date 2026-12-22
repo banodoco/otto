@@ -580,6 +580,16 @@ def _workspace_check_in(workspace: object) -> str:
     return declared or DEFAULT_CHECK_IN
 
 
+def _bindings_projection(bindings, default_check_in: str) -> dict:
+    """The projection ``derive_routes``/``derive_slots`` yield for declared bindings."""
+    pairs = [(f"bindings/{assignment}", _binding_brief(binding))
+             for assignment, binding in sorted(bindings.items())]
+    routes = derive_routes(pairs, default_check_in=default_check_in)
+    slots = derive_slots(pairs, default_check_in=default_check_in)
+    return {"version": RELAY_PROJECTION_VERSION,
+            "routes": routes["routes"], "slots": slots["slots"]}
+
+
 def export_relay_projection(workspace: object, *, bindings) -> dict:
     """The one writer: the relay/wake projection derived from the declared bindings.
 
@@ -593,13 +603,7 @@ def export_relay_projection(workspace: object, *, bindings) -> dict:
     declare); a **malformed** one fails the whole projection closed, because both
     derivations return their empty shape rather than a guessed row.
     """
-    default_check_in = _workspace_check_in(workspace)
-    pairs = [(f"bindings/{assignment}", _binding_brief(binding))
-             for assignment, binding in sorted(bindings.items())]
-    routes = derive_routes(pairs, default_check_in=default_check_in)
-    slots = derive_slots(pairs, default_check_in=default_check_in)
-    return {"version": RELAY_PROJECTION_VERSION,
-            "routes": routes["routes"], "slots": slots["slots"]}
+    return _bindings_projection(bindings, _workspace_check_in(workspace))
 
 
 def read_relay_projection(data: object) -> dict:
@@ -620,3 +624,92 @@ def read_relay_projection(data: object) -> dict:
         if not isinstance(route, dict) or not set(route) <= RELAY_ROUTE_FIELDS:
             raise ValueError("a relay route carries a field outside the pinned schema")
     return data
+
+
+def _fence_projection(briefs, default_check_in: str) -> dict:
+    """The projection the ``(source, text)`` fence briefs derive."""
+    routes = derive_routes(briefs, default_check_in=default_check_in)
+    slots = derive_slots(briefs, default_check_in=default_check_in)
+    return {"version": RELAY_PROJECTION_VERSION,
+            "routes": routes["routes"], "slots": slots["slots"]}
+
+
+def _identity(row: dict) -> tuple:
+    """The one key a fence row and a binding row share: binding id and generation."""
+    return (row.get("binding_id"), row.get("generation"))
+
+
+def _without_source(row: dict) -> dict:
+    """A row with ``source`` removed — the fence and the binding name it differently."""
+    return {name: value for name, value in row.items() if name != "source"}
+
+
+def projection_drift(fence_briefs, bindings, *, default_check_in: str) -> list[str]:
+    """Identities the fence and the binding project *differently* (CL-4a's refusal).
+
+    ``otto check`` refuses drift while both sources exist: a ``(binding_id,
+    generation)`` present in **both** the fence projection and the binding
+    projection must read back equal, ``source`` aside. An identity present in only
+    one source is the transition itself — not drift — so a half-migrated workspace
+    is never red for the rows it has not moved yet. The comparison covers both the
+    route and the slot tables. A malformed input empties its own side (the
+    derivations fail closed), so it reports every identity it still shares as
+    drift rather than a guessed row.
+    """
+    fence = _fence_projection(fence_briefs, default_check_in)
+    bound = _bindings_projection(bindings, default_check_in)
+    findings: list[str] = []
+    for table in ("routes", "slots"):
+        left = {_identity(row): row for row in fence[table]}
+        right = {_identity(row): row for row in bound[table]}
+        for ident in sorted(set(left) & set(right), key=lambda key: (str(key[0]), key[1])):
+            if _without_source(left[ident]) != _without_source(right[ident]):
+                findings.append(
+                    f"{table} row {ident[0]} gen {ident[1]} drifts between the "
+                    "otto-schedule fence and its binding")
+    return findings
+
+
+def workspace_fence_briefs(workspace: object) -> list[tuple[str, str]]:
+    """The ``(source, text)`` briefs of the workspace's own ``otto-schedule`` fences.
+
+    A workspace's lane briefs are its declared record files; this reads every
+    declared record file that carries an ``otto-schedule`` block, so the drift
+    check compares the very fences ``otto schedules`` derives from and nothing
+    else. A workspace that declares no such file simply has no fences.
+    """
+    root = Path(workspace.root)
+    patterns: list[str] = []
+    for kind in workspace.config.record_kinds:
+        patterns.extend(kind.files)
+    pairs: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+    for pattern in sorted(set(patterns)):
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file() or path in seen:
+                continue
+            seen.add(path)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if any(_OPEN.match(line) for line in text.splitlines()):
+                pairs.append((str(path.relative_to(root)), text))
+    return pairs
+
+
+def check_comms_schedule_drift(workspace: object) -> list[str]:
+    """``otto check``: refuse a fence/binding disagreement while both exist (CL-4a).
+
+    A workspace that declares no bindings has nothing to drift from, and one that
+    has no fences is mid-transition, so both are silent here — only a workspace
+    that declares *both* is compared.
+    """
+    bindings = workspace.config.comms.bindings
+    if not bindings:
+        return []
+    briefs = workspace_fence_briefs(workspace)
+    if not briefs:
+        return []
+    return projection_drift(briefs, bindings,
+                            default_check_in=_workspace_check_in(workspace))
