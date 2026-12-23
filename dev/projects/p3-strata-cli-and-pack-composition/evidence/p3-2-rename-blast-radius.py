@@ -4,8 +4,8 @@
 Reads the shipped parser (`otto.cli._parser()`) and the parser's own source, then
 reports, for each owner-ordered synonym cluster, exactly which verbs carry each
 spelling and where in `otto/cli.py` the spelling is declared. It also scans the
-repository for the soon-to-collapse spellings in invocation contexts, so the
-collapse's consumer-replay cost is sized before any rename.
+repository for the folded spellings in invocation contexts, so each collapse's
+consumer-replay cost is sized before any rename.
 
 Run from the repository root:
 
@@ -13,6 +13,16 @@ Run from the repository root:
 
 The inventory is derived, never hand-maintained: a deliberate parser change
 moves these numbers in the same change.
+
+The **ruling** on each cluster is the Lead's (23 December 2026, `#175/7995872148`):
+
+* ``path`` — RATIFIED: ``--destination`` folds onto ``--out``.
+* ``state`` — SPLIT: only ``routing *`` folds, onto ``--state-dir``; ``comms
+  check-in --state`` is a status enum and stays distinct.
+* ``output`` — REJECTED: ``--format`` carries non-JSON choices; it is not a
+  synonym of ``--json``.
+* ``recipient`` — REJECTED: ``--to`` and ``--to-session`` co-occur; they are not
+  synonyms.
 """
 from __future__ import annotations
 
@@ -22,20 +32,34 @@ import subprocess
 import sys
 from pathlib import Path
 
-#: The four owner-ordered clusters (P3-2 card text). Each is
-#: (cluster name, the canonical spelling *proposed* to survive, the spellings it
-#: folds in). The canonical choice is proposed here and ratified by the Lead
-#: before any rename lands; this script only measures.
+#: The four owner-ordered clusters (P3-2 card text), each as
+#: (cluster, canonical spelling, spellings the cluster names, ruling, note).
+#: A cluster is only a *collapse* where the ruling is RATIFIED or SPLIT; the
+#: REJECTED clusters are pinned here precisely so the false synonym is not
+#: silently folded later.
 CLUSTERS = (
-    ("output", "--json", ("--json", "--format")),
-    ("path", "--out", ("--out", "--destination")),
-    ("state", "--state-dir", ("--state", "--state-dir")),
-    ("recipient", "--to", ("--to", "--to-session")),
+    ("path", "--out", ("--out", "--destination"), "RATIFIED",
+     "`--destination` is a false synonym on one verb (`skills install`); it folds "
+     "onto `--out` and stays accepted as a hidden alias of the same `dest`."),
+    ("state", "--state-dir", ("--state-dir", "--state"), "SPLIT",
+     "Only `routing *` folds: the canonical `--state-dir` resolves `<dir>/state.json` "
+     "and the hidden compat `--state` still names the file. `comms check-in --state` "
+     "is a status enum and stays distinct (see Kept distinct)."),
+    ("output", "--json", ("--json", "--format"), "REJECTED",
+     "`--format` carries non-JSON choices on all three of its verbs, and two of them "
+     "already expose `--json`; folding would corrupt them. Kept distinct."),
+    ("recipient", "--to", ("--to", "--to-session"), "REJECTED",
+     "`--to` and `--to-session` co-occur on the same invocation; folding the second "
+     "onto the first corrupts every combined call. Kept distinct."),
 )
 
-#: `--actor-session` is deliberately *not* in the recipient cluster: the card
-#: keeps it distinct wherever actor != recipient.
-KEEP_DISTINCT = ("--actor-session",)
+#: Spellings the card deliberately keeps distinct, with the reason.
+KEEP_DISTINCT = (
+    ("--actor-session", "actor session, never the recipient; `board post`, `comms send`"),
+    ("--format", "non-JSON choices on `workstreams`, `schedules`, `calibrate card`"),
+    ("--to-session", "exact recipient session; co-occurs with `--to`"),
+    ("--state", "status enum on `comms check-in` (`ok|idle|blocked|failed`)"),
+)
 
 REPO = Path(__file__).resolve().parents[4]
 CLI_SOURCE = REPO / "otto" / "cli.py"
@@ -110,12 +134,26 @@ def main() -> int:
     inventory = flag_inventory(_parser())
     verbs = len(inventory)
 
-    print("# P3-2 — rename blast radius (four synonym clusters)\n")
+    print("# P3-2 — rename blast radius (four CLI synonym clusters)\n")
     print(f"Verbs walked: **{verbs}** (root included). Parser: `otto/cli.py`.\n")
     print("Generated mechanically by `p3-2-rename-blast-radius.py`; do not hand-edit.\n")
 
-    for name, canonical, flags in CLUSTERS:
-        print(f"## {name} cluster → `{canonical}`\n")
+    print("## Rulings\n")
+    print("| Cluster | Ruling | Canonical | Other spelling |")
+    print("| --- | --- | --- | --- |")
+    for name, canonical, flags, ruling, note in CLUSTERS:
+        folded = " — ".join(f"`{f}`" for f in flags if f != canonical)
+        becomes = {
+            "RATIFIED": f"hidden alias of `{canonical}`",
+            "SPLIT": f"hidden alias of `{canonical}` (routing only)",
+            "REJECTED": "kept distinct (false synonym)",
+        }[ruling]
+        print(f"| {name} | **{ruling}** | `{canonical}` | {folded} → {becomes} |")
+    print()
+
+    for name, canonical, flags, ruling, note in CLUSTERS:
+        print(f"## {name} cluster → `{canonical}` ({ruling})\n")
+        print(f"{note}\n")
         by_flag = cluster_verbs(inventory, flags)
         for flag in flags:
             print(f"### `{flag}` — {len(by_flag[flag])} verb(s)\n")
@@ -136,14 +174,17 @@ def main() -> int:
         print()
 
     print("## Kept distinct\n")
-    for flag in KEEP_DISTINCT:
+    for flag, reason in KEEP_DISTINCT:
         verbs_with = [v for v, fs in inventory.items() if flag in fs]
-        print(f"- `{flag}` — {len(verbs_with)} verb(s): " + ", ".join(f"`{v}`" for v in sorted(verbs_with)))
+        print(f"- `{flag}` — {len(verbs_with)} verb(s) ({reason}): "
+              + ", ".join(f"`{v}`" for v in sorted(verbs_with)))
     print()
 
     print("## Consumer replay surface (invocation-context hits)\n")
-    print("Occurrences of the soon-to-collapse spellings outside the parser, by directory.\n")
-    for name, canonical, flags in CLUSTERS:
+    print("Occurrences of each cluster's non-canonical spelling outside the parser, "
+          "by directory. For a RATIFIED/SPLIT cluster this is the alias's replay set; "
+          "for a REJECTED cluster it records the spelling a fold would have broken.\n")
+    for name, canonical, flags, ruling, note in CLUSTERS:
         for flag in flags:
             if flag == canonical:
                 continue
