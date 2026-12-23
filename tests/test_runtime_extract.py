@@ -68,6 +68,7 @@ from otto.runtime.lead_digest import (
     SUMMARY_KEYS,
     DigestInputs,
     build_lead_digest,
+    card_delta,
     classify_open_pr_queue,
     fetch_pull_requests,
     format_lead_digest_markdown,
@@ -784,6 +785,67 @@ class LeadDigestTests(unittest.TestCase):
         self.assertIsNone(parse_board_header("just prose"))
         self.assertIsNone(parse_board_header("from: a\nto: b\n\nmissing type"))
 
+
+class CardDeltaTests(unittest.TestCase):
+    """``card_delta`` reads the window's cards from the workspace root.
+
+    An Otto workspace root is normally ``dev/`` beside the package, not the git
+    repository root. ``git ls-tree`` lists paths relative to the directory it
+    runs in, while ``<revision>:<path>`` is always repository-root relative, so
+    listing without ``--full-tree`` made every read fail and reported the whole
+    delta ``n/a`` — the loop's task-completion read silently blind.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        _init_repo(self.repo)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _commit_tasks(self, *, done: bool, date: str, message: str) -> str:
+        path = self.repo / "workspace" / "projects" / "p-alpha" / "tasks.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        status = "[x]" if done else "[ ]"
+        path.write_text(TASKS_HEADER + f"| C1 | N | — | work | proof | {status} |\n",
+                        encoding="utf-8")
+        env = dict(os.environ, GIT_AUTHOR_NAME="otto-tests",
+                   GIT_AUTHOR_EMAIL="tests@example.invalid",
+                   GIT_COMMITTER_NAME="otto-tests",
+                   GIT_COMMITTER_EMAIL="tests@example.invalid",
+                   GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date,
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        for argv in (["git", "-C", str(self.repo), "add", "-A"],
+                     ["git", "-C", str(self.repo), "commit", "-m", message]):
+            subprocess.run(argv, capture_output=True, text=True, env=env)
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, env=env).stdout.strip()
+
+    def _two_commits(self) -> None:
+        self._commit_tasks(done=False, date="2026-06-01T08:00:00+00:00",
+                           message="open card")
+        self._commit_tasks(done=True, date="2026-06-01T11:50:00+00:00",
+                           message="done card")
+
+    MOMENT = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+
+    def test_reads_the_window_from_a_workspace_subdirectory(self):
+        self._two_commits()
+        delta = card_delta(self.repo / "workspace", ref="HEAD", hours=1.0,
+                           now=self.MOMENT)
+        self.assertTrue(delta["available"], delta)
+        self.assertEqual(delta["done_before"], 0)
+        self.assertEqual(delta["done_after"], 1)
+        self.assertEqual(delta["delta_done"], 1)
+        self.assertEqual(delta["total_after"], 1)
+
+    def test_reads_the_window_from_the_repository_root(self):
+        self._two_commits()
+        delta = card_delta(self.repo, ref="HEAD", hours=1.0, now=self.MOMENT)
+        self.assertTrue(delta["available"], delta)
+        self.assertEqual(delta["done_after"], 1)
 
 
 def _open_pr(number: int, *, base: str = "main", draft: bool = False,

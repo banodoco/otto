@@ -643,11 +643,20 @@ def _run_git(repo: Path | str, *args: str) -> Any:
 
 
 def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
-    """``(done, total)`` task rows in every ``tasks.md`` at ``revision``."""
-    # ``-z`` (not line splitting) because a path with a space, quote or non-ASCII
-    # character is otherwise escaped and would be handed back to ``git show``
-    # as the wrong object name.
-    listing = _run_git(repo, "ls-tree", "-r", "--name-only", "-z", revision)
+    """``(done, total)`` task rows in every ``tasks.md`` at ``revision``.
+
+    ``--full-tree`` keeps every listed path **repository-root relative**. The
+    caller passes the workspace root, which is normally a subdirectory of the
+    git repository (``dev/``); without ``--full-tree`` a ``git ls-tree`` lists
+    paths relative to that directory (``projects/p/tasks.md``), and the
+    ``<revision>:<path>`` read below — which is always root-relative — then
+    fails, so the whole delta reads ``n/a`` instead of the window's cards.
+    ``-z`` (not line splitting) because a path with a space, quote or non-ASCII
+    character is otherwise escaped and would be handed back to ``git show``
+    as the wrong object name.
+    """
+    listing = _run_git(repo, "ls-tree", "-r", "--name-only", "--full-tree",
+                       "-z", revision)
     if listing is None or listing.returncode:
         return 0, None
     done = total = 0
