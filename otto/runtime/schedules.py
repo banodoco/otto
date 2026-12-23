@@ -66,9 +66,10 @@ no host and calls no model. Standard library only (Python 3.11+).
 mailbox (``session``), the trust set (``trusted``), wake eligibility (``wake``) and
 the single wake owner (``wake_owner``), plus the assignment→board link (``board``,
 ``owner/repo#N``). ``wake_owner`` is ``relay`` (default), ``controller`` or
-``manual``; a route declares exactly one so a later cutover to ``otto-controller``
-can never double-wake a lane still on the other, and a ``manual`` owner is a
-human's act — the route stays addressable but derives no automatic wake. A route
+``manual``; a route declares exactly one so a later cutover to the controller
+(packaged by ``P4-6b``) can never double-wake a lane still on the other, and a
+``manual`` owner is a human's act — the route stays addressable but derives no
+automatic wake. A route
 exists iff the brief's canonical state is running
 **and** it declares a board, so the route keys are optional in the block but a running
 brief that declares no ``board`` is a scheduled slot, not a route. Eligibility is the
@@ -101,8 +102,9 @@ REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
 #: The three wake owners a route may name: ``relay`` (today's behaviour, the
-#: ``personal-relay`` host owns every wake), ``controller`` (``otto-controller``
-#: owns the wake) and ``manual`` (no component wakes the role automatically — a
+#: ``personal-relay`` host owns every wake), ``controller`` (the packaged
+#: controller — ``P4``/``P4-6b`` — owns the wake) and ``manual`` (no component
+#: wakes the role automatically — a
 #: human acts). A route declares exactly one, so a later cutover can never
 #: double-wake a lane still on another.
 WAKE_OWNERS = ("relay", "controller", "manual")
@@ -404,8 +406,8 @@ def _wake_owner(value: object) -> str:
     """A route's single wake owner: ``relay`` (default), ``controller`` or ``manual``.
 
     ``wake_owner`` names the one component allowed to wake the role, so a later
-    cutover to ``otto-controller`` can never double-wake a lane that still
-    declares ``relay``. ``manual`` names a role no component wakes automatically —
+    cutover to the controller (``P4``/``P4-6b``) can never double-wake a lane that
+    still declares ``relay``. ``manual`` names a role no component wakes automatically —
     a human acts — so :func:`_route` derives no wake for it. An undeclared owner
     resolves to today's behaviour (:data:`DEFAULT_WAKE_OWNER`); any other value is
     unreadable and fails closed.

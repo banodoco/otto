@@ -58,7 +58,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
 - **Wake declaration:** one canonical `otto-schedule` block declares this lane's
   wake once, in Git (C9-1/WR-5). Its `wake_owner = "relay"` names `personal-relay`
-  as the single waker while it owns wakes, so `otto-controller` can never
+  as the single waker while it owns wakes, so the controller (packaged by [P4-6b](../../../projects/p4-headless-runtime-and-relay-boundary/tasks.md)) can never
   double-wake the lane during a later cutover. Liveness is the brief's canonical
   `**State:**` leading token; the block activates only while that token is exactly
   `running`.

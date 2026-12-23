@@ -11,13 +11,15 @@
 - One controller loop, entered as `otto controller tick` (one idempotent pass) or `otto controller run` (`tick` on a declared sleep plus jitter), selects the due work from the brief-derived slot table and feeds the due lanes into the supervisor the workspace already runs. The same loop runs on the owner's local Mac or Linux host and on AWS EC2, with no forked path and no second engine.
 - A repository holds only symbolic declarations — lanes, briefs, `otto-schedule` fences. Every machine binding, account name, login, credential, ceiling and notifier secret stays in a host-local file outside git.
 
-**Status:** queued
+**Status:** done
 
-**Owner:** Unassigned
+> **Superseding into P4 — retire after RS4 ACCEPT.** Superseded, not deleted: this pack is folded into [Headless runtime and relay boundary](../p4-headless-runtime-and-relay-boundary/plan.md) (P4). Per Astra's blocking finding the directory is **kept until P4's `RS4` review returns `ACCEPT`**, so a reader can still follow the absorb; deletion is a later, separate act. Its cards re-home as: `CT-1`/`CT-2`/`CT-4` → **P4-6b** (controller packaging, host-local config, durable occurrence claim, `systemd --user` unit, observer-only `launchd` agent); the intake and delivery-state contracts (`CT-3`/`CT-7`) → P4's provider and delivery ports; `CT-5` → the P4-4 AWS provider port; `CT-6` → **P4-6**/**P4-7** (live handover, then the real migration and deletion). Its owner decisions `CT-D1`..`CT-D5` are absorbed as **P4-D1..P4-D5** in [P4 inputs](../p4-headless-runtime-and-relay-boundary/inputs.md#absorbed-decisions-from-the-retired-otto-controller-pack). Its proposed `RS1`/`RS2` stops fold into P4's single `RS4`; the manifest row below stays until P4's records carry the stop.
+
+**Owner:** Superseded — see P4's owner
 
 **Estimate:** TBD — size CT-1 and CT-2 first, then re-estimate from their measured floor. CT-2 and CT-5 carry the ordering and provider risk, so their floor is the honest one.
 
-**Waiting on:** A lane allocation and the owner's decisions CT-D1 to CT-D5 in [inputs.md](inputs.md#owner-decisions). A lane brief must record the holder before any card starts. Recording this plan authorizes no implementation.
+**Waiting on:** Retirement — this pack now waits on P4's `RS4` returning `ACCEPT`, after which its directory is deleted in a separate change. Its owner decisions `CT-D1`..`CT-D5` are recorded as `P4-D1`..`P4-D5` in [P4 inputs](../p4-headless-runtime-and-relay-boundary/inputs.md#absorbed-decisions-from-the-retired-otto-controller-pack). Recording this plan authorizes no implementation.
 
 ## Outcome and scope
 

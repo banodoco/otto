@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins
+**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins; the absorbed `otto-controller` pack's `P4-D1`..`P4-D5` (recorded in [inputs.md](inputs.md#absorbed-decisions-from-the-retired-otto-controller-pack))
 
 ## Outcome and scope
 
@@ -27,8 +27,11 @@
 - Extract AWS transport behind a **provider port**, replacing the reach from `otto/runtime/launch.py:904` into `deploy/aws/driver/ec2_fleet_transport.py` (Dossier A §A6). The port is **independent of `RS0-3`**: it exists whether or not `deploy/aws` later leaves the wheel. The same card isolates child environments: children receive only declared env, and a sentinel secret is absent from child env and diagnostics.
 - Finish the `astrid-dev/scripts/task_dispatch.py` **runner/permit cut** in two-part form: the framework proves the runner and permit lifecycle *deletable* (its pinned checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity), and the deletion itself is an `astrid-dev` **adoption handoff** — P4 edits no consumer repository.
 - Execute `RS0-1` for the `personal-relay` **handover and protocol cutover**, using the process contract narrow-facts §4 identifies (relay pulls via the `'otto task pulse'` literal), not a fork. The overlap deletion and the crash/restart + reversal proofs are **throwaway proof-only**, run strictly before `RS4`; the **live** cut is gated on `RS4` — no live authority transfers before `RS4` returns `ACCEPT`.
+- **Package the controller (P4-6b).** The absorbed controller loop ships as a **`systemd --user` unit** on Linux and an **observer-only local `launchd` agent** on macOS, both generated from the declared schedule (zero machine bindings in git), so the loop runs on the owner's own machines without a hand-written unit or a second engine.
+- **Hold one controller-level lease with durable operation IDs (P4-6b).** Custody is one generation-fenced `dedication.py` lease with a durable operation ID per external mutation and **stale-generation rejection** across launches, stops, claims and receipts — so a restart, a superseded replica or a delayed reply never mutates a lane whose lease has moved on. See [inputs.md](inputs.md#dedication-custody-controller-level-lease-durable-ids-stale-generation-rejection).
+- **Land the real `personal-relay` migration and deletion (P4-7).** The real migration plus the deletion PR is P4-7; `boundary-ready` is not `cut over` and a rehearsal is not a migration. P4-7's sunset bar is recorded in [tasks.md](tasks.md), adopted from Astra's five-point checklist ([#174, `7970495958`](https://github.com/banodoco/otto/issues/174#issuecomment-7970495958), item 3).
 
-**Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge.
+**Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge. The absorbed `otto-controller` pack retires after `RS4` returns `ACCEPT`; P4 does not delete its record directory.
 
 ## Store contract and invariants
 
@@ -48,13 +51,13 @@ The owner ruled `RS0-1` **A** and bound its execution (owner [#174, `7970495958`
 
 ## Sequence and readiness
 
-Shortest path: headless ports → break the two SCCs → provider port for AWS → merge the CLI/type duplicates → finish the runner/permit cut → prove the isolated restart/reversal (P4-5) → `RS4` → live relay operator handover (P4-6) → real `personal-relay` migration and deletion (P4-7) → `R`. Details in [tasks.md](tasks.md). The crash/restart, reversal and no-duplicate-launch proof lives in **P4-5, on a throwaway branch strictly before `RS4`**: drain and durably fence the old executor, start the single new executor, show a restart launches nothing twice, and show a reversal fences the new executor before resuming the old. **P4-6**, after `RS4 ACCEPT`, performs the **live** handover; **P4-7** then lands the real migration and its deletion PR.
+Shortest path: headless ports → break the two SCCs → provider port for AWS → merge the CLI/type duplicates → finish the runner/permit cut → prove the isolated restart/reversal (P4-5) → `RS4` → live relay operator handover (P4-6) → package the controller (P4-6b) → real `personal-relay` migration and deletion (P4-7) → `R`. Details in [tasks.md](tasks.md). The crash/restart, reversal and no-duplicate-launch proof lives in **P4-5, on a throwaway branch strictly before `RS4`**: drain and durably fence the old executor, start the single new executor, show a restart launches nothing twice, and show a reversal fences the new executor before resuming the old. **P4-6**, after `RS4 ACCEPT`, performs the **live** handover; **P4-7** then lands the real migration and its deletion PR.
 
 ## Interfaces and handoff
 
-**Consumes:** P3's packaging-neutral `runtime` port boundary and thin `cli/`; the `deploy/aws` transport behind the new provider port.
+**Consumes:** P3's packaging-neutral `runtime` port boundary and thin `cli/`; the `deploy/aws` transport behind the new provider port; the absorbed controller's config loader, occurrence claim and stage sequence (from the retired `otto-controller` pack); and the existing `otto/dedication.py` `LaneIdentity`/`Dedication` lease served through AW-3's single `Ec2TaskDriverTransport`.
 
-**Produces:** the headless `runtime.{route,brief,summarize,tick}` ports; the AWS provider port; the merged `schedule` family and `DeclaredHooks` type; the relay protocol contract. P5 consumes the provider port when it disposes of `deploy/aws`.
+**Produces:** the headless `runtime.{route,brief,summarize,tick}` ports; the AWS provider port; the merged `schedule` family and `DeclaredHooks` type; the relay protocol contract; the controller's `systemd --user` unit and observer-only local `launchd` agent (P4-6b); and one controller-level lease with durable operation IDs and stale-generation rejection. P5 consumes the provider port when it disposes of `deploy/aws`.
 
 ## Completion
 
@@ -62,8 +65,9 @@ Shortest path: headless ports → break the two SCCs → provider port for AWS �
 2. `runtime.{route,brief,summarize,tick}` run headless — no `dev/` path, no daemon — proven by a run in a bare workspace.
 3. `otto/runtime/launch.py` no longer imports `deploy/aws`; the proof is the transport reached only through the provider port.
 4. The runner/permit lifecycle is the framework's: the pinned `astrid-dev` checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity. The deletion is an `astrid-dev` adoption handoff.
-5. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **P4-5 (pre-`RS4`, throwaway proof only)** proves the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **P4-6** performs the separately authorized **live** handover and observes the receipt — or records `pending` if live authority is withheld; **P4-7** then lands the real `personal-relay` migration and its deletion PR. The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
-6. **Limit:** P4 proves the runtime boundary and the relay protocol; it does not prove pack removal (P3) or peripheral deletion (P5).
+5. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **P4-5 (pre-`RS4`, throwaway proof only)** proves the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **P4-6** performs the separately authorized **live** handover and observes the receipt — or records `pending` if live authority is withheld; **P4-7** then lands the real `personal-relay` migration and its deletion PR, meeting the five-point sunset bar in [tasks.md](tasks.md). The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
+6. **The controller is packaged and its custody is one generation-fenced lease (P4-6b).** `otto controller` installs a `systemd --user` unit on Linux and an **observer-only** local `launchd` agent on macOS from the declared schedule, with zero machine bindings in git; every external mutation carries a durable operation ID and a write naming a stale generation is **refused**, so a restart or a delayed reply never double-launches a lane.
+7. **Limit:** P4 proves the runtime boundary and the relay protocol; it does not prove pack removal (P3) or peripheral deletion (P5).
 
 ## Relationships
 
