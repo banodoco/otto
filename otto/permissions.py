@@ -72,6 +72,7 @@ from pathlib import Path, PurePosixPath
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -596,6 +597,30 @@ def _checkout(root):
     return top, prefix
 
 
+def _work_tree(root):
+    """Whether ``root`` sits inside a git work tree, without raising."""
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True, check=False,
+                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    return result.returncode == 0
+
+
+def _read_local(root, path):
+    """Read an installed workspace's elected ledger from its own directory.
+
+    Used only where there is no git work tree to resolve a protected branch
+    against; a missing or unreadable declared file is refused, never defaulted.
+    """
+    target = Path(root) / path
+    try:
+        return target.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise PermissionError(f"trusted permission ledger is missing at {target}") from exc
+    except (OSError, UnicodeError) as exc:
+        raise PermissionError(
+            f"trusted permission ledger cannot be read at {target}: {exc}") from exc
+
+
 def _trusted_ref(root, blob):
     """The protected default branch this checkout trusts, else its ``HEAD``.
 
@@ -647,6 +672,14 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
     path = permissions_path(path)
     root = _as_root(source)
     if root is not None:
+        if not _work_tree(root):
+            # A workspace installed outside any git work tree (the extracted
+            # release, a wheel-installed consumer) has no protected branch to
+            # read and no dirty tree a session could widen from - the hazard
+            # this reader exists to close. The declared file is read directly,
+            # exactly as ``otto/policies.py`` reads an installed root; the
+            # missing/unreadable refusal still names the responsible source.
+            return _read_local(root, path), ""
         _, prefix = _checkout(root)
         blob = f"{prefix}{path}"
         ref = _trusted_ref(root, blob)

@@ -582,6 +582,24 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("ahead of main", text)
         self.assertNotIn("widened in the tree", text)
 
+    def test_an_installed_workspace_outside_a_checkout_reads_its_own_file(self):
+        # A release extracted or a wheel-installed consumer has no git work tree
+        # to resolve a protected branch against, and no dirty tree a session
+        # could widen from, so its declared ledger is read directly - and a
+        # missing one is still refused rather than defaulted.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# installed"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("installed", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
     def test_a_nested_workspace_reads_its_own_dev_dot_otto(self):
         nested = self._ledger_text(decision="go").replace("worker-lock", "dev-lock")
         (self.repo / "dev" / ".otto").mkdir(parents=True)
