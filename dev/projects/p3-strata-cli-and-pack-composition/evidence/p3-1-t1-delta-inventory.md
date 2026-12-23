@@ -90,3 +90,21 @@ The PR merges `origin/main` at `18f71ae0` and snapshots the frozen debt baseline
 - **`#813` (`feat/workspace-time-snapshots`) — `otto.time_snapshot` classified.** A read-only, day-granularity exchange of owned milestones; it imports only `config`/`records` (`workspace/`), `ids`/`markdown` (`core/`) and `milestones` (`packs:delivery`), so it is classified `packs:delivery` in `FLAT_MODULES`, beside `milestones` and `snapshot`. No new module pair or SCC member results from it.
 
 `python3 tests/test_strata_dag.py` → **15 tests OK** on the merge with `origin/main@18f71ae0`.
+
+## 8. Baseline refresh at `origin/main@17ef7d4d`
+
+The Lead ruling ([#175/7972983008](https://github.com/banodoco/otto/issues/175#issuecomment-7972983008)) held `#819` for a second refresh: `main` moved `18f71ae0` → `17ef7d4d` (`#811`, `#816`, `#818`, `#820`, `#823`, `#824`) and `tests/test_strata_dag.py` failed **5/15**. The PR merges `origin/main@17ef7d4d` (commits-only) and re-snapshots the frozen debt baseline there. Four module-import edges are new since `18f71ae0`; **no edge was removed**, and every other baseline row is unchanged.
+
+| New edge | Where | §2 verdict | Frozen in |
+| --- | --- | --- | --- |
+| `runtime.lead_digest → git` | `otto/runtime/lead_digest.py:29` (`#816`) | illegal: `packs → adapters` | `BASELINE_EDGES` |
+| `cli → runtime.lead_digest` | `otto/cli.py:2337`, function body (`#816`) | illegal: `cli → packs` | `BASELINE_LAZY_EDGES` |
+| `runtime.lead_digest → templates` | `otto/runtime/lead_digest.py` (`#816`) | legal: `packs → engine` | — |
+| `comms_inbox → boards` | `otto/comms_inbox.py:26` (`#811`) | legal: same pack | — |
+
+- **`otto.checkin` (`#811`) classified `packs:runtime`.** It is the one `check-in:` line every role writes (reliability architecture §6.2) — a liveness/cadence primitive, placed beside `coordination`, `wake`, `ready`, `adherence` and `host_profile`. It imports only the standard library, so it adds no edge and no SCC member; it was the only unclassified module.
+- **The 7-node runtime-substrate SCC frozen at `18f71ae0` fused into the core-path SCC.** `#816` gave `otto/runtime/lead_digest.py` module-level `otto.git`/`otto.templates` imports and `otto/cli.py` a lazy `otto.runtime.lead_digest` import; together they join the runtime substrate to the existing 57-node core-path SCC, so the runtime/calibration/host modules that sat in their own deferred SCC become core-path SCC members (`BASELINE_CORE_PATH_SCC_MEMBERS`, **57 → 77**) and the `runtime: deferred to P4` entry leaves `DEFERRED_SCCS`. `hosts` (5) and `session_logs` (4) remain the only side SCCs.
+
+**Determination for the Lead:** this is **not** a `core`/`workspace`/`engine`-layer defect, and P3-1 does not fix the runtime. The fusion is *deferred runtime substrate* (§2: "P3 may not move the runtime"; P4 owns it), reached through `cli`'s command-surface wiring and `lead_digest`'s data-fetch helpers — the same shape as the `#812` `cli → runtime.{quick_chat,github_authority,directory}` edges already frozen at `18f71ae0`. Freezing it here keeps the ratchet honest (the debt is visible and cannot grow); the alternative — a runtime cycle-break PR — belongs to P4, not P3-1, and is **not** filed.
+
+`python3 tests/test_strata_dag.py` → **15 tests OK** on the merge with `origin/main@17ef7d4d`.

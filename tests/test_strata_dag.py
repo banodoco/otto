@@ -161,7 +161,7 @@ FLAT_MODULES = {
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
     "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
-                      "adherence worker_brief usage ready coordination"),
+                      "adherence worker_brief usage ready coordination checkin"),
     # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
 }
 
@@ -657,6 +657,7 @@ records -> checks lifecycle
 runs -> delivery_guards
 runtime.brief -> comms_inbox
 runtime.launch -> hosts.base
+runtime.lead_digest -> git
 runtime.quick_chat -> boards comms
 runtime.sweep -> boards
 session_logs.archive -> hosts.worker_checkpoint
@@ -682,8 +683,8 @@ cli -> adherence boards broker comms comms_inbox consumer_contract contribution 
     dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
     hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
     markdown provisioning release_graph runs runtime.allocation runtime.directory
-    runtime.github_authority runtime.launch runtime.quick_chat runtime.routing runtime.schedules
-    skills.documents usage wake
+    runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
+    runtime.routing runtime.schedules skills.documents usage wake
 config -> correspondence declarations delivery_guards dispatch_config dispatch_ports
     runtime.schedules templates
 correspondence -> hosts.session_index
@@ -712,28 +713,29 @@ templates -> cli
 transitions -> cli
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-agent_tests boards broker builtins calibration.card calibration.cli checks cli comms config
+adherence agent_tests boards broker builtins calibration.capture calibration.card
+calibration.cli calibration.controller calibration.corpus calibration.judge calibration.ledger
+calibration.models calibration.providers calibration.sandbox checks cli comms comms_inbox config
 conformance contribution contribution_auto_merge contribution_setup correspondence declarations
 delivery delivery_guards delivery_navigation dispatch_admission dispatch_capacity
 dispatch_commands dispatch_config dispatch_decisions dispatch_events dispatch_holders
 dispatch_known_red dispatch_ports dispatch_queues dispatch_review dispatch_state dispatch_types
-dispatch_views effects gh health impact pipelines provisioning records relationships runs
-runtime.quick_chat runtime.schedules send shared_reads skills.builder skills.documents
-skills.installer software_lifecycle tables templates transitions views wake workspace
-workstreams
+dispatch_views effects gh health host_profile impact lanes managed_models pipelines provisioning
+records relationships runs runtime runtime.allocation runtime.brief runtime.github_authority
+runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor send
+shared_reads skills.builder skills.documents skills.installer software_lifecycle tables
+templates transitions views wake workspace workstreams
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
-#: The first two are the runtime/host substrate — **DEFERRED to P4** (the
-#: headless-runtime project owns them; P3 "may not move the runtime").  They
-#: are re-measured here as a 5-node module-level runtime SCC plus the two
-#: lazily-imported members, and a 5-node hosts SCC that exists only through
-#: function-body imports.  The third is outside both §2's SCC rule and P4's
-#: stated scope; it is frozen so it is visible and cannot grow.
+#: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
+#: project owns it; P3 "may not move the runtime") — and exists only through
+#: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
+#: P4's stated scope; it is frozen so it is visible and cannot grow.  The
+#: runtime-substrate SCC frozen here at ``18f71ae0`` fused into the core-path
+#: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
+#: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
 DEFERRED_SCCS = {
-    "runtime: deferred to P4": _names("""
-        adherence managed_models runtime runtime.allocation runtime.brief runtime.launch
-        runtime.supervisor"""),
     "hosts: deferred to P4": _names("""
         hosts hosts.base hosts.omp_controller hosts.omp_relay hosts.schedule"""),
     "session_logs: no owner yet, frozen": _names("""
