@@ -1,12 +1,6 @@
 # Otto declaration schema version; the installed package version is separate.
 version = 1
 
-# The workspace's standing-permission ledger (SP-1) is not enrolled here yet: a
-# released reader refuses an unknown top-level key, so the enrolment line
-# (`permissions = ".otto/permissions.toml"`) lands with the next pin move. The
-# ledger itself already ships at .otto/permissions.toml, and it carries the same
-# nested pyramid otto/permissions.py resolves for an unenrolled workspace.
-
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
