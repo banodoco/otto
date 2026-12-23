@@ -173,7 +173,10 @@ refuse the collision before writing a composed inventory.
 
 `.otto/` is one reserved namespace, listed in `otto/config.py`'s `_RESERVED_PATHS`
 so no record kind or declared path may claim it. It has exactly one
-tracked-versus-gitignored split:
+tracked-versus-gitignored split. The workspace's tracked `bindings/<pack>/`
+answers (§9) are **outside** this namespace — a separate repository-root path not
+covered by `_RESERVED_PATHS` — and appear in the table below only to share the
+same split:
 
 | Path | State | Home | Purpose |
 | --- | --- | --- | --- |
@@ -461,6 +464,9 @@ with no entry here is **not** closed and MUST NOT be presented as if it were.
 | Template with no pack selection | `config.py` organisation lowering | `template = "made-up"`, no matching pack |
 | Extension `order` tie | `declarations.py` | two steps both at `order = 500` |
 | Shard transition off an adaptation PR | `checks.py` (`packs-isolation`) | a shard flips on a PR with no adaptation trigger |
+| Edited/forged Facts block | `checks.py` (`adapt-facts`) | `<!-- otto-facts:start -->` bytes ≠ the recorded Facts digest |
+| False fact branch | `checks.py` (`adapt-facts`) | the Facts block asserts a branch the chunk digest contradicts |
+| Out-of-target edit | `checks.py` (`packs-isolation`) | a PR edits a file outside its declared targets |
 | Span conflict on one owned span | `adaptations.py` | two passes edit the same intent span |
 | Absent role binding | `declarations.py` | an obligation names role `auditor`, never contributed |
 | Duplicate schedule identity | `adaptations.py` | two obligations share one `(id, role, due)` identity |
@@ -521,11 +527,15 @@ check-in step (even when the workspace overrides the procedure), and **one
 obligation per due period**. A workspace that selects only receipt capture MUST
 **never** schedule a second portfolio Accountant. Adding the pack without selection
 changes nothing; deselecting stops future obligations and removes only owned changes
-while retaining evidence and open investigations. Schedule identity, responsible
-role, procedure, period, time zone and required host capabilities are declared; the
-existing host planner accepts hourly slots only, so `PK-17` proves a period-aware
-due rule against authorized wakes or extends the planner — never silently
-substituting hourly work. No live collection, timer installation, credential or
+while retaining evidence and open investigations. Schedule identity (`id`),
+responsible role, period (`due`) and required host capabilities
+(`requires.capabilities`) are declared in the manifest and the obligation (§10);
+the check-in **procedure** is the host procedure the §10 extension composes onto
+(not a manifest key), and the **time zone** belongs to the separate host schedule
+binding. The existing host planner accepts hourly slots only, so `PK-17` proves a
+period-aware due rule against authorized wakes or extends the planner — never
+silently substituting hourly work. No live collection, timer installation,
+credential or
 publication is granted by this example.
 
 ## 16. What this contract does not decide
