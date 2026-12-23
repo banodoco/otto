@@ -125,6 +125,35 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(message.body, body)
         self.assertEqual(parse_message(format_message(message)), message)
 
+    def test_generation_and_seen_through_envelope_headers_round_trip(self):
+        # A Hub envelope carries the coordination generation it was composed at
+        # and the watermark it had read through; Otto must parse and re-emit
+        # both rather than refuse the fields (HC-4a-R v2 wire-format blocker 1).
+        text = MESSAGE.replace(
+            "reply_to: none\n",
+            "reply_to: none\ngeneration: 3\nseen_through: 7976058211\n")
+        message = parse_message(text)
+        self.assertEqual((message.generation, message.seen_through),
+                         ("3", "7976058211"))
+        self.assertEqual(format_message(message), text)
+        self.assertEqual(parse_message(format_message(message)), message)
+
+    def test_generation_and_seen_through_are_optional_and_independent(self):
+        message = parse_message(MESSAGE)
+        self.assertIsNone(message.generation)
+        self.assertIsNone(message.seen_through)
+        seen = parse_message(MESSAGE.replace(
+            "reply_to: none\n", "reply_to: none\nseen_through: cursor-9\n"))
+        self.assertEqual((seen.generation, seen.seen_through), (None, "cursor-9"))
+
+    def test_generation_must_be_a_nonnegative_integer(self):
+        for bad in ("generation: -1", "generation: 1.0", "generation: three",
+                    "generation: "):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(BoardFormatError, "generation"):
+                    parse_message(MESSAGE.replace(
+                        "reply_to: none\n", f"reply_to: none\n{bad}\n"))
+
     def test_malformed_headers_are_refused(self):
         for text, error in (
             (MESSAGE.replace("run: run-1", "run: run-1\nrun: other"), "duplicate.*'run'"),
