@@ -596,11 +596,25 @@ def _checkout(root):
     return top, prefix
 
 
-def _trusted_ref(root):
-    """The protected default branch this checkout trusts, else its ``HEAD``."""
+def _trusted_ref(root, blob):
+    """The protected default branch this checkout trusts, else its ``HEAD``.
+
+    ``origin/main`` is preferred only when its tree **actually carries** the
+    declared ``blob``. A workspace that enrols a ledger in the change under test
+    has not landed it on ``origin/main`` yet, so preferring the branch blindly
+    would refuse every such change as a missing ledger; the checkout's own
+    ``HEAD`` - the commit the author is on - is the trusted source in that case.
+    The working tree is still never consulted: either way the blob is read with
+    ``git show <commit>:<blob>``.
+    """
     for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
         try:
-            _git(root, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+            commit = _git(root, "rev-parse", "--verify", "--quiet",
+                          f"{candidate}^{{commit}}").strip()
+        except PermissionError:
+            continue
+        try:
+            _git(root, "cat-file", "-e", f"{commit}:{blob}")
         except PermissionError:
             continue
         return candidate
@@ -634,9 +648,9 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
     root = _as_root(source)
     if root is not None:
         _, prefix = _checkout(root)
-        ref = _trusted_ref(root)
-        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
         blob = f"{prefix}{path}"
+        ref = _trusted_ref(root, blob)
+        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
         return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
     ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
