@@ -67,7 +67,7 @@ Once a day, step back from the individual releases and read the programme as one
 
 - the **shared contracts in flight** — which release is about to change one another release consumes;
 - the **freezes approaching** — which release is closing, and which late items must become carries rather than casualties;
-- the **carries forming** — one dated note per carry, naming the source release, the exact head and the release that revisits it;
+- the **carries forming** — the **carry PR link** for each: the one atomic carry PR ([One Atomic Carry PR](release-lane-delivery.md#one-atomic-carry-pr-single-owner)) names the source release, the exact head and the release that revisits it, and the link is the record — a dated note is only a pointer to it;
 - the **collision risk** — two releases about to become competing writers of the same shared surface.
 
 The zoom-out is one short note, not a second status ledger. Its value is catching a cross-release collision a week early, at the boundary, where one ruling still fixes it.
