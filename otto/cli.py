@@ -4161,13 +4161,38 @@ def _routing_command(args) -> int:
     raise ValueError(f"unknown routing command: {command}")
 
 
+def _launch_permission_resolver(root, role):
+    """SP-2: the comms resolver a launch's Turn-1 permission block joins through.
+
+    The ledger (``otto.permissions``) stores no addressee, so the block resolves
+    its escalation through the comms side's own resolver. It is supplied here as
+    a callable because both the ledger and the launcher sit below the comms
+    stratum, so the join stays one-directional. ``None`` for a directory that
+    declares no workspace at all.
+    """
+    from .config import load_workspace
+    from .correspondence import resolve_declared_line
+
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    config = load_workspace(root, validate_registrations=False).config.comms
+    return lambda name: resolve_declared_line(name, config=config, role=role)
+
+
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
 
+    workspace_root = args.workspace if args.workspace is not None else args.root
+    try:
+        resolver = _launch_permission_resolver(workspace_root, args.role)
+    except (OSError, ValueError) as exc:
+        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
         workspace=args.workspace if args.workspace is not None else args.root,
+        permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
         release=args.release, lane=args.lane, projects=args.project,

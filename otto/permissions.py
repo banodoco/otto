@@ -1060,23 +1060,21 @@ def permission_block(ledger, *, actor, commit=None, escalation=None,
     ]) + "\n"
 
 
-def escalation_for(ledger, *, actor, config=None, binding=None, scope=None,
-                   candidates=(), amount=None, at=None):
+def escalation_for(ledger, *, actor, config=None, resolve=None, amount=None, at=None):
     """Resolve this role's escalation through the **comms** side, or record a miss.
 
-    The ledger decides that an escalation exists; ``otto.correspondence`` decides
-    to whom it goes (``resolve_declared_line``). A role with no ``ask_*`` act
-    returns ``None``; a role whose escalating line is undeclared, unbound or
-    ambiguous returns an unresolved :class:`Escalation` naming why - never a
-    guessed addressee.
+    The ledger decides that an escalation exists; the comms side decides to whom
+    it goes. ``config`` is the workspace's comms declaration, read duck-typed so
+    this module imports nothing from the comms stratum; ``resolve`` is the comms
+    side's own resolver - ``otto.correspondence.resolve_declared_line``, bound by
+    the caller to the same config, role and binding - called with the line name
+    this join selects. A role with no ``ask_*`` act returns ``None``; a role whose
+    escalating line is undeclared, unbound or ambiguous returns an unresolved
+    :class:`Escalation` naming why - never a guessed addressee.
     """
     counts, _ = _outcomes_for(ledger, actor, amount=amount, at=at)
     if not counts.get("ESCALATE"):
         return None
-    if config is None:
-        return Escalation(reason="no comms configuration is declared")
-    from .correspondence import CorrespondenceError, resolve_declared_line
-
     declared = tuple(getattr(config, "lines", {}).get(actor) or ())
     chosen = None
     for purpose in ESCALATION_PURPOSES:
@@ -1090,32 +1088,34 @@ def escalation_for(ledger, *, actor, config=None, binding=None, scope=None,
         named = ", ".join(sorted(getattr(line, "name", "?") for line in declared)) or "none"
         return Escalation(reason=f"role `{actor}` declares no escalating line "
                                  f"(declared: {named})")
+    if resolve is None:
+        return Escalation(line=chosen.name,
+                          reason="no comms resolver is bound to this session")
     try:
-        resolved = resolve_declared_line(chosen.name, config=config, role=actor,
-                                         binding=binding, scope=scope,
-                                         candidates=tuple(candidates))
-    except CorrespondenceError as exc:
+        resolved = resolve(chosen.name)
+    except ValueError as exc:
         return Escalation(line=chosen.name, reason=str(exc))
     return Escalation(line=resolved.name, recipient=resolved.recipient,
                       destination=resolved.destination, resolved=True)
 
 
-def permission_block_for(root, *, actor, declaration=None, config=None,
-                         binding=None, scope=None, candidates=(), ref=None) -> str | None:
+def permission_block_for(root, *, actor, declaration=None, config=None, resolve=None,
+                         ref=None) -> str | None:
     """The Turn-1 block for a workspace, or ``None`` when it declares no ledger.
 
     An **unenrolled** workspace (no top-level ``permissions`` key) returns
     ``None`` so the live envelope renders exactly as it did before SP-2; an
     enrolled workspace whose declared ledger is missing, malformed or unreadable
-    is **refused** (``PermissionError``), never defaulted.
+    is **refused** (``PermissionError``), never defaulted. ``config`` is the
+    workspace's comms declaration and ``resolve`` the comms resolver the
+    escalation joins through (see :func:`escalation_for`).
     """
     ledger, commit = load_workspace_permissions(root, declaration=declaration, ref=ref)
     if declaration is None:
         declaration = _read_declaration(Path(root))
     if declaration_source(declaration) is None:
         return None
-    escalation = escalation_for(ledger, actor=actor, config=config, binding=binding,
-                                scope=scope, candidates=candidates)
+    escalation = escalation_for(ledger, actor=actor, config=config, resolve=resolve)
     return permission_block(ledger, actor=actor, commit=commit, escalation=escalation)
 
 

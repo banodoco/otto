@@ -17,11 +17,11 @@ from io import StringIO
 from pathlib import Path
 
 from otto.config import CommsBinding, CommsConfig, CommsLine
+from otto.correspondence import resolve_declared_line
 from otto.permissions import (DigestStore, ESCALATION_KIND, FLAG_ID_LENGTH, FlagStore,
                               PermissionError, escalation_for, flag_for_act, flag_id,
                               flags_for_day, packaged_permissions, parse_source,
-                              permission_block,
-                              permission_block_for, render_digest)
+                              permission_block, permission_block_for, render_digest)
 from otto.runtime.brief import _render_layer_envelope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,14 +81,21 @@ def _comms(role="worker", line_to="lead", purpose="ask", name="escalate",
     return CommsConfig(lines=lines, bindings=bindings)
 
 
+def _resolver(config, role="worker"):
+    """The comms side's own resolver, bound exactly as ``otto launch`` binds it."""
+    return lambda name: resolve_declared_line(name, config=config, role=role)
+
+
 class BlockTests(unittest.TestCase):
     def ledger(self, text=BLOCK_LEDGER):
         return parse_source(text)
 
     def test_the_block_renders_four_lines_outcome_word_first(self):
+        config = _comms()
         text = permission_block(self.ledger(), actor="worker",
                                 escalation=escalation_for(
-                                    self.ledger(), actor="worker", config=_comms()))
+                                    self.ledger(), actor="worker", config=config,
+                                    resolve=_resolver(config)))
         lines = text.rstrip("\n").splitlines()
         self.assertEqual(len(lines), 4)
         for line, outcome in zip(lines, ("GO", "ACT+FLAG", "ESCALATE", "NO-GO")):
@@ -109,7 +116,9 @@ class BlockTests(unittest.TestCase):
             self.assertNotIn(rule.id, go_line)
 
     def test_the_escalation_names_the_resolved_recipient_and_prints_the_command(self):
-        escalation = escalation_for(self.ledger(), actor="worker", config=_comms())
+        config = _comms()
+        escalation = escalation_for(self.ledger(), actor="worker", config=config,
+                                    resolve=_resolver(config))
         self.assertTrue(escalation.resolved)
         self.assertEqual((escalation.recipient, escalation.destination),
                          ("lead", "banodoco/otto#174"))
@@ -121,14 +130,29 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(escalation.kind, ESCALATION_KIND)
 
     def test_a_missing_binding_is_reported_missing_and_never_authorizes_an_act(self):
-        config = CommsConfig(lines={}, bindings={})
-        escalation = escalation_for(self.ledger(), actor="worker", config=config)
+        config = CommsConfig(lines=_comms().lines, bindings={})   # declared, but unbound
+        escalation = escalation_for(self.ledger(), actor="worker", config=config,
+                                    resolve=_resolver(config))
         self.assertFalse(escalation.resolved)
+        self.assertIn("binds to no board", escalation.reason)
         text = permission_block(self.ledger(), actor="worker", escalation=escalation)
         escalate = [line for line in text.splitlines() if "**ESCALATE**" in line][0]
         self.assertIn("unresolved", escalate)
         self.assertIn("never authorizes the act", escalate)
         self.assertNotIn("otto comms send", escalate)
+
+    def test_a_role_declaring_no_escalating_line_is_reported_missing(self):
+        config = CommsConfig(lines={}, bindings={})
+        escalation = escalation_for(self.ledger(), actor="worker", config=config,
+                                    resolve=_resolver(config))
+        self.assertFalse(escalation.resolved)
+        self.assertIn("declares no escalating line", escalation.reason)
+
+    def test_a_session_with_no_bound_resolver_is_reported_missing(self):
+        escalation = escalation_for(self.ledger(), actor="worker",
+                                    config=_comms(), resolve=None)
+        self.assertFalse(escalation.resolved)
+        self.assertIn("no comms resolver", escalation.reason)
 
     def test_a_role_with_no_escalating_act_renders_none_declared(self):
         ledger = parse_source("""\
