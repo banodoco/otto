@@ -78,6 +78,7 @@ import subprocess
 import sys
 import tomllib
 
+from . import exits
 from .core.documents import matches as _matches
 
 
@@ -1018,4 +1019,4 @@ def _decision_json(decision):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)
