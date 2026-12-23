@@ -159,10 +159,15 @@ def _interval_next(seconds: int, after: datetime, anchor: str | None) -> datetim
             elapsed = (after - anchor_at).total_seconds()
             steps = int(elapsed // seconds) + 1
             return anchor_at + timedelta(seconds=steps * seconds)
-    phase = (after.replace(second=0, microsecond=0).minute * 60
-             + after.replace(second=0, microsecond=0).hour * 3600)
+    minute_aligned = after.replace(second=0, microsecond=0)
+    phase = minute_aligned.minute * 60 + minute_aligned.hour * 3600
     next_phase = ((int(phase // seconds) + 1) * seconds)
-    moment = after.replace(minute=0, second=0, microsecond=0) + timedelta(seconds=next_phase)
+    # ``next_phase`` counts seconds from midnight, so it must be added to
+    # midnight. A top-of-hour base adds the hour-of-day twice and phases every
+    # interval but the first to a wrong, later instant (e.g. a 30m slot seen at
+    # 22:31 landing at the next day's 21:00).
+    moment = after.replace(hour=0, minute=0, second=0, microsecond=0) \
+        + timedelta(seconds=next_phase)
     if moment <= after:
         moment += timedelta(seconds=seconds)
     return moment

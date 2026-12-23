@@ -425,6 +425,20 @@ class ReplayAndShadowTest(FenceTestCase):
                          spec_interval.due_slots(_at("2026-01-01T00:31:00Z"),
                                                  _at("2026-01-01T01:45:00Z")))
 
+    def test_an_interval_phase_is_measured_from_midnight_not_the_hour(self):
+        # A window in the evening, not just after midnight: the phase must be
+        # midnight + k*interval, or every 30m/1h slot but the first lands hours
+        # late and a periodic tick silently evaluates nothing.
+        half_hourly = ScheduleSpec.from_mapping({"id": "i", "kind": "interval",
+                                                 "schedule": "30m"})
+        self.assertEqual(
+            ["2026-01-01T23:00:00Z", "2026-01-01T23:30:00Z"],
+            half_hourly.due_slots(_at("2026-01-01T22:31:00Z"), _at("2026-01-01T23:45:00Z")))
+        hourly = ScheduleSpec.from_mapping({"id": "h", "kind": "interval", "schedule": "1h"})
+        self.assertEqual(
+            ["2026-01-01T23:00:00Z"],
+            hourly.due_slots(_at("2026-01-01T22:31:00Z"), _at("2026-01-01T23:45:00Z")))
+
     def test_shadow_mode_records_decisions_and_touches_no_production_ref(self):
         controller, ledger, _calls = self.runner(
             [{"id": SCHEDULE, "kind": "cron", "schedule": "0 3 * * *"}])
@@ -621,6 +635,97 @@ class ZeroEditsTest(unittest.TestCase):
             self.assertNotEqual("otto/cli.py", path)
             for reserved in self.RESERVED:
                 self.assertFalse(path.startswith(reserved), f"reserved path touched: {path}")
+
+
+class DeploymentSurfaceTest(unittest.TestCase):
+    """The leaf's host plumbing: ``systemd --user`` on Linux, observer-only ``launchd``.
+
+    ``otto/controller/deploy/install.sh`` is the one home for it. It renders the
+    platform surface (``--print``) and installs it idempotently (``--no-apply``
+    into a private dir). Both surfaces run ``--mode shadow`` and carry only
+    paths and an identity — never a credential. macOS is pinned harder: a
+    ``launchd`` agent that could run ``--mode live`` would be a second writer on
+    the same fence ref, so the installer refuses it.
+    """
+
+    DEPLOY = _REPO_ROOT / "otto" / "controller" / "deploy"
+    INSTALL = DEPLOY / "install.sh"
+
+    def _render(self, platform: str, *extra: str) -> str:
+        result = subprocess.run(
+            ["bash", str(self.INSTALL), "--print", "--platform", platform, *extra],
+            capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout
+
+    def _files(self, platform: str, *extra: str) -> dict[str, str]:
+        """The ``--print`` output, split back into ``{path: body}``."""
+        files: dict[str, str] = {}
+        for chunk in self._render(platform, *extra).split("# === ")[1:]:
+            header, _, body = chunk.partition(" ===\n")
+            files[header] = body
+        self.assertTrue(files, "the installer rendered nothing")
+        return files
+
+    def test_the_linux_surface_runs_the_leaf_once_in_shadow_mode(self):
+        files = self._files("linux")
+        service = next(body for path, body in files.items() if path.endswith(".service"))
+        timer = next(body for path, body in files.items() if path.endswith(".timer"))
+        self.assertIn("-m otto.controller --once --mode shadow", service)
+        self.assertIn("Type=oneshot", service)
+        self.assertIn("OTTO_CONTROLLER_FENCE_REPO=", service)
+        # ``--once`` evaluates one instant, so the tick must replay the interval
+        # it slept through — a zero-width window would be empty and nothing due.
+        self.assertRegex(service, r"--window-seconds [1-9][0-9]*")
+        # A late wake must never fire an overdue catch-up beside the controller.
+        self.assertIn("Persistent=false", timer)
+        self.assertIn("WantedBy=timers.target", timer)
+
+    def test_the_linux_surface_installs_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = ["bash", str(self.INSTALL), "--platform", "linux", "--no-apply",
+                    "--mode", "shadow", "--unit-dir", tmp]
+            first = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(0, first.returncode, first.stderr)
+            names = sorted(p.name for p in Path(tmp).iterdir())
+            self.assertEqual(["otto-controller.service", "otto-controller.timer"], names)
+            before = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+            second = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(0, second.returncode, second.stderr)
+            after = {p.name: p.read_bytes() for p in Path(tmp).iterdir()}
+            self.assertEqual(before, after)
+            # The second run rewrote nothing, and left no scratch file behind.
+            self.assertIn("unchanged:", second.stderr)
+            self.assertNotIn("wrote:", second.stderr)
+
+    def test_the_macos_surface_is_observer_only(self):
+        import plistlib
+
+        files = self._files("darwin")
+        (path, body), = files.items()
+        self.assertTrue(path.endswith("com.otto.controller.plist"), path)
+        plist = plistlib.loads(body.encode("utf-8"))
+        self.assertEqual("com.otto.controller", plist["Label"])
+        argv = plist["ProgramArguments"]
+        self.assertIn("--once", argv)
+        mode_at = argv.index("--mode")
+        self.assertEqual("shadow", argv[mode_at + 1])
+        window_at = argv.index("--window-seconds")
+        self.assertGreater(int(argv[window_at + 1]), 0)
+        self.assertTrue(plist["RunAtLoad"])
+
+    def test_macos_refuses_a_live_writer(self):
+        result = subprocess.run(
+            ["bash", str(self.INSTALL), "--print", "--platform", "darwin", "--mode", "live"],
+            capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("observer-only", result.stderr)
+
+    def test_the_rendered_surface_carries_no_credential(self):
+        for platform in ("linux", "darwin"):
+            rendered = self._render(platform).lower()
+            for marker in ("aws_", "secret", "password", "token", "api_key"):
+                self.assertNotIn(marker, rendered, f"{platform} surface names {marker!r}")
 
 
 class _FixedClock:
