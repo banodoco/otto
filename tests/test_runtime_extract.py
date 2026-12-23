@@ -648,6 +648,78 @@ class LeadDigestTests(unittest.TestCase):
         markdown = format_lead_digest_markdown(report)
         self.assertIn("**no ledger**", markdown)
 
+    def test_an_unknown_lane_cost_is_never_a_silent_zero(self):
+        # A lane whose record states no cost, or an unparseable one, must read
+        # ``unknown`` — never ``$0.00``. Coercing it to 0.0 under-counts the
+        # loop's spend guard, and a non-numeric total once raised out of the
+        # whole digest.
+        record = {
+            "supervisorPid": 7, "updatedAt": "2026-01-01T11:55:00Z", "model": "m",
+            "lanes": {
+                "alpha": {"lane": "alpha", "exitCode": 0, "turns": 2,
+                          "cost": {"total": 1.25}},
+                "beta": {"lane": "beta", "exitCode": 0, "turns": 1, "cost": {}},
+                "gamma": {"lane": "gamma", "exitCode": 0, "turns": 1,
+                          "cost": {"total": "n/a"}},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        by_lane = {row["lane"]: row for row in health["lanes"]}
+        self.assertEqual(by_lane["alpha"]["cost_usd"], 1.25)
+        self.assertTrue(by_lane["alpha"]["cost_known"])
+        self.assertIsNone(by_lane["beta"]["cost_usd"])     # missing => unknown
+        self.assertIsNone(by_lane["gamma"]["cost_usd"])    # unparseable => unknown
+        self.assertFalse(by_lane["beta"]["cost_known"])
+        self.assertFalse(by_lane["gamma"]["cost_known"])
+        # An incomplete sum is unknown, never the smaller "known" number.
+        self.assertIsNone(health["totals"]["cost_usd"])
+        self.assertFalse(health["totals"]["cost_known"])
+        markdown = format_lead_digest_markdown(build_lead_digest(
+            replace(_inputs(), dispatcher=health), hours=3.0, now=NOW,
+            owner_handle="peteromalley", header_parser=parse_board_header))
+        self.assertIn("unknown", markdown)
+
+    def test_known_lane_costs_still_sum_exactly(self):
+        record = {"lanes": {
+            "alpha": {"lane": "alpha", "exitCode": 0, "turns": 1,
+                      "cost": {"total": 0.75}},
+            "beta": {"lane": "beta", "exitCode": 0, "turns": 1,
+                     "cost": {"total": 0.5}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        self.assertEqual(health["totals"]["cost_usd"], 1.25)
+        self.assertTrue(health["totals"]["cost_known"])
+        summary = build_lead_digest(replace(_inputs(), dispatcher=health), hours=3.0,
+                                    now=NOW, owner_handle="peteromalley",
+                                    header_parser=parse_board_header)["summary"]
+        self.assertEqual(summary["dispatcher_cost_usd"], 1.25)
+        self.assertTrue(summary["dispatcher_cost_known"])
+
+    def test_unknown_lane_cost_surfaces_in_the_summary_contract(self):
+        record = {"lanes": {
+            "alpha": {"lane": "alpha", "exitCode": 0, "turns": 1,
+                      "cost": {"total": 0.5}},
+            "beta": {"lane": "beta", "exitCode": 0, "turns": 1,
+                     "cost": {"total": None}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        report = build_lead_digest(replace(_inputs(), dispatcher=health), hours=3.0,
+                                   now=NOW, owner_handle="peteromalley",
+                                   header_parser=parse_board_header)
+        summary = report["summary"]
+        self.assertIsNone(summary["dispatcher_cost_usd"])
+        self.assertFalse(summary["dispatcher_cost_known"])
+        self.assertIn("unknown", format_lead_digest_markdown(report))
+
     def test_lane_zoom_narrows_boards_tasks_posts_and_prs(self):
         report = self._digest(lane="alpha")
         self.assertEqual(report["scope"]["lane"], "alpha")

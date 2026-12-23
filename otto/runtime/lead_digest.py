@@ -104,7 +104,8 @@ SUMMARY_KEYS: tuple[str, ...] = (
     "tasks_created", "tasks_started_or_updated", "tasks_completed", "cards_merged",
     "commits", "waiting_on_owner", "urgent_signals", "prs_opened", "prs_merged",
     "prs_closed", "prs_scanned", "prs_skipped", "dispatcher_lanes",
-    "dispatcher_available", "dispatcher_cost_usd", "dispatcher_failing",
+    "dispatcher_available", "dispatcher_cost_usd", "dispatcher_cost_known",
+    "dispatcher_failing",
     "silent_repos", "unread_repos",
 )
 
@@ -741,6 +742,40 @@ def fetch_pull_requests(
 # --------------------------------------------------------------------------- #
 # Supervisor / dispatcher health
 # --------------------------------------------------------------------------- #
+def _cost_usd(cost: Mapping[str, Any]) -> float | None:
+    """A lane's recorded cost in USD, or ``None`` when the record states none.
+
+    A missing, null or unparseable ``total`` is *unknown*, never a silent
+    ``$0.00``: coercing with ``float(total or 0.0)`` reads "no cost recorded" as
+    "spent nothing", which under-counts the loop's cost guard, and a
+    non-numeric total raised out of the whole digest. Following
+    :func:`otto.calibration.judge.summarize_usage`, an unknown is ``None`` so
+    the caller reports it rather than guesses.
+    """
+    total = cost.get("total")
+    if total is None or isinstance(total, bool):
+        return None
+    try:
+        return float(total)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cost_totals(rows: Sequence[Mapping[str, Any]]) -> tuple[float | None, bool]:
+    """The rows' summed cost and whether every row's cost is known.
+
+    An unknown row makes the whole total ``None``: an incomplete sum is never
+    reported as a smaller number a reader could mistake for the real spend.
+    """
+    total = 0.0
+    for row in rows:
+        value = row.get("cost_usd")
+        if value is None:
+            return None, False
+        total += float(value)
+    return total, True
+
+
 def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
     """A local supervisor's per-lane record, read-only.
 
@@ -750,7 +785,8 @@ def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
     """
     report: dict[str, Any] = {
         "available": False, "path": str(path) if path else None, "supervisor": None,
-        "lanes": [], "totals": {"lanes": 0, "turns": 0, "cost_usd": 0.0, "failing": []},
+        "lanes": [], "totals": {"lanes": 0, "turns": 0, "cost_usd": 0.0,
+                                "cost_known": True, "failing": []},
         "capacity": None, "errors": [],
     }
     if not path:
@@ -775,6 +811,7 @@ def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
         cost = lane.get("cost") if isinstance(lane.get("cost"), Mapping) else {}
         tokens = lane.get("tokens") if isinstance(lane.get("tokens"), Mapping) else {}
         exit_code = lane.get("exitCode")
+        cost_usd = _cost_usd(cost)
         rows.append({
             "lane": lane.get("lane") or name,
             "board": lane.get("board"),
@@ -784,7 +821,8 @@ def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
             "exit_code": exit_code if isinstance(exit_code, int) else None,
             "turns": lane.get("turns"),
             "tokens_total": tokens.get("total"),
-            "cost_usd": float(cost.get("total") or 0.0),
+            "cost_usd": cost_usd,
+            "cost_known": cost_usd is not None,
             "duration_sec": lane.get("durationSec"),
             "last_run_at": lane.get("lastRunAt"),
             "woken_at": lane.get("wokenAt"),
@@ -792,6 +830,7 @@ def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
             "summary": _one_line(str(lane.get("stdoutTail") or ""), 180),
         })
     rows.sort(key=lambda row: str(row.get("lane")))
+    total_cost, cost_known = _cost_totals(rows)
     report.update({
         "available": True,
         "supervisor": {"pid": data.get("supervisorPid"),
@@ -801,7 +840,8 @@ def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
         "totals": {
             "lanes": len(rows),
             "turns": sum(row["turns"] or 0 for row in rows),
-            "cost_usd": sum(row["cost_usd"] for row in rows),
+            "cost_usd": total_cost,
+            "cost_known": cost_known,
             "failing": [row["lane"] for row in rows if row["exit_code"] not in (0, None)],
         },
         "capacity": data.get("capacity"),
@@ -932,10 +972,12 @@ def scope_dispatcher(dispatcher: Mapping[str, Any], lane: str | None) -> dict[st
         return scoped
     rows = [row for row in dispatcher.get("lanes") or [] if str(row.get("lane")) == lane]
     scoped["lanes"] = rows
+    total_cost, cost_known = _cost_totals(rows)
     scoped["totals"] = {
         "lanes": len(rows),
         "turns": sum(row.get("turns") or 0 for row in rows),
-        "cost_usd": sum(float(row.get("cost_usd") or 0.0) for row in rows),
+        "cost_usd": total_cost,
+        "cost_known": cost_known,
         "failing": [row["lane"] for row in rows if row.get("exit_code") not in (0, None)],
     }
     return scoped
@@ -1457,6 +1499,8 @@ def build_lead_digest(
         "dispatcher_lanes": (dispatcher.get("totals") or {}).get("lanes", 0),
         "dispatcher_available": bool(dispatcher.get("available")),
         "dispatcher_cost_usd": (dispatcher.get("totals") or {}).get("cost_usd", 0.0),
+        "dispatcher_cost_known": bool((dispatcher.get("totals") or {})
+                                      .get("cost_known", True)),
         "dispatcher_failing": list((dispatcher.get("totals") or {}).get("failing") or []),
         "silent_repos": silent_names,
         "unread_repos": unread_names,
@@ -1516,11 +1560,15 @@ def _dispatcher_lines(dispatcher: Mapping[str, Any]) -> list[str]:
         return [f"_(no supervisor record at `{dispatcher.get('path')}`)_"]
     supervisor = dispatcher.get("supervisor") or {}
     totals = dispatcher.get("totals") or {}
+    unknown = [row for row in dispatcher.get("lanes") or [] if row.get("cost_usd") is None]
+    total_cost = totals.get("cost_usd")
+    total_text = "**unknown**" if total_cost is None else f"**${float(total_cost):.4f}**"
     lines = [
         f"- supervisor record updated **{supervisor.get('updated_at') or '—'}** · pid "
         f"`{supervisor.get('pid')}` · {totals.get('lanes', 0)} lanes · "
-        f"**${float(totals.get('cost_usd') or 0.0):.4f}** total · "
-        f"{totals.get('turns', 0)} turns",
+        f"{total_text} total · "
+        f"{totals.get('turns', 0)} turns"
+        + (f" · **{len(unknown)} lane(s) with unknown cost**" if unknown else ""),
     ]
     if totals.get("failing"):
         lines.append(f"- **failing lanes:** {', '.join(str(name) for name in totals['failing'])}")
@@ -1530,8 +1578,10 @@ def _dispatcher_lines(dispatcher: Mapping[str, Any]) -> list[str]:
         exit_code = lane.get("exit_code")
         mark = "—" if exit_code is None else str(exit_code)
         turns = lane.get("turns") if lane.get("turns") is not None else "—"
+        cost = lane.get("cost_usd")
+        cost_cell = "unknown" if cost is None else f"{float(cost):.4f}"
         lines.append(f"| {lane.get('lane')} | {mark} | {turns} | "
-                     f"{float(lane.get('cost_usd') or 0.0):.4f} | "
+                     f"{cost_cell} | "
                      f"{lane.get('last_run_at') or '—'} | "
                      f"{_board_number(str(lane.get('board') or '')) or '—'} |")
     return lines
@@ -1624,6 +1674,8 @@ def format_lead_digest_markdown(report: Mapping[str, Any], *,
         names = f"{names} / lane:{scope['lane']}"
     elif scope.get("project"):
         names = f"{names} / project:{scope['project']}"
+    cost_cell = ("unknown" if summary.get("dispatcher_cost_usd") is None
+                 else f"${float(summary['dispatcher_cost_usd']):.4f}")
     lines = [
         f"# Lead digest — {names}",
         "",
@@ -1644,7 +1696,7 @@ def format_lead_digest_markdown(report: Mapping[str, Any], *,
         f"- waiting on owner: **{summary.get('waiting_on_owner', 0)}** · "
         f"urgent signals: **{summary.get('urgent_signals', 0)}**",
         f"- dispatcher: {summary.get('dispatcher_lanes', 0)} lanes · "
-        f"${float(summary.get('dispatcher_cost_usd') or 0.0):.4f} · "
+        f"{cost_cell} · "
         f"failing {', '.join(summary.get('dispatcher_failing') or []) or '—'}"
         f"{'' if summary.get('dispatcher_available') else ' · **no ledger**'}",
         "",
