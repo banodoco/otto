@@ -266,6 +266,9 @@ Authority:
     and the output wanted. Each STATUS lists the wake's job id and, per worker, the check
     and the provider/model OBSERVED in its session record; record any shortfall. A STATUS
     that omits the job id or any worker's observed model is unproved fan-out in the audit.
+    Send the batch in one dispatch call: workers sent one at a time, each after the last
+    returns, are serial work even on the right model. Each STATUS gives every worker's
+    start time.
   - A check that may outlast the wake runs once, as a detached job on a host sized for it,
     and is collected later. Never restart it in successive wakes.
   - While waiting for Freeze, check each pending pre-freeze fix as it is pushed.
@@ -298,7 +301,10 @@ Evidence home (one rolling PR, batched at checkpoints):
     needs a disposition.
   - Read hosted CI per JOB, not per run: a finished job's log can be compared while its run
     is still queued. If a needed job stays queued longer than one wake, ask the Lead to rule
-    on running it on the reserved CPU host; do not just defer it again.
+    on running it on the reserved CPU host; do not just defer it again. Every finished job in
+    a watched run is due on the next wake, red or green, even while the job that gates Freeze
+    is still running. A STATUS lists each finished job as compared or names who will compare
+    it; it never reports only the gating job.
 
 Requests to the Lead:
   - One REQUEST per root cause: SHA, exact test IDs, cause at file:line, and the decision or
