@@ -32,7 +32,7 @@ The lane grants and accepted briefs, repository and branch heads, pull-request a
 
 6. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
 
-7. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action.
+7. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action. **Challenge every open `Owner-HOLD` this pass:** re-test its stated reason against the raw record, and if that dependency does not actually block the held project, surface the hold to the Owner for release — a stale hold that quietly parks unrelated work is itself a finding, not a reason to wait.
 
 ## Fast Pulse and Deep Dive
 

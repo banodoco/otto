@@ -26,7 +26,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from ..git import git_result
 from ..repos import RepositoryRegistry, UnlistedRepository
+
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -65,6 +67,9 @@ __all__ = [
     "scope_lane_projects",
     "build_lead_digest",
     "format_lead_digest_markdown",
+    "silent_repos",
+    "card_delta",
+    "repo_window",
 ]
 
 SCHEMA_VERSION = 1
@@ -100,6 +105,7 @@ SUMMARY_KEYS: tuple[str, ...] = (
     "commits", "waiting_on_owner", "urgent_signals", "prs_opened", "prs_merged",
     "prs_closed", "prs_scanned", "prs_skipped", "dispatcher_lanes",
     "dispatcher_available", "dispatcher_cost_usd", "dispatcher_failing",
+    "silent_repos", "unread_repos",
 )
 
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -465,6 +471,189 @@ def commit_rollup(pulls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 commits.append({"repo": repo, "sha": sha, "number": row.get("number"),
                                 "title": row.get("title"), "url": row.get("url")})
     return {"count": len(commits), "recent": commits[:20]}
+
+
+# --------------------------------------------------------------------------- #
+# Silent repos and the card delta (the Lead headline's two evidence lines)
+#
+# Both answer "did anything actually happen here, and what is left?" from
+# history rather than from an assumption, and both refuse to turn "I could not
+# read it" into a zero: a repo nobody read is ``unknown``, and a window with no
+# baseline is ``n/a`` — never ``+0``.
+# --------------------------------------------------------------------------- #
+def silent_repos(pulls: Sequence[Mapping[str, Any]],
+                 commits_by_repo: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Repos with no merges **and** no default-branch commits in the window.
+
+    ``pulls`` are per-repo :func:`fetch_pull_requests` results — the merge side,
+    which is a GitHub fact. ``commits_by_repo`` is the **git** side, because a
+    direct push never appears in ``commit_rollup(pulls)``: each entry is
+    ``{"count": n}`` (commits on the default branch), optionally ``"merges": n``
+    when the caller read merges from git instead, or ``{"skipped"|"errors": ...}``
+    when the read failed.
+
+    A repo is ``silent`` only when the merge side and the commit side both
+    answered zero. A repo absent from ``pulls`` may still be judged, because a
+    git merge count answers the same question; a pull read that was *attempted*
+    and failed may not, and a failed or skipped commit read never can. Either
+    way the repo is ``unknown`` — "not read" must never look like "nothing
+    happened".
+    """
+    pull_by_repo = {str(pull.get("repo") or ""): pull for pull in pulls}
+    commits_by_repo = commits_by_repo or {}
+    order = [str(repo) for repo in commits_by_repo] + [
+        repo for repo in pull_by_repo if repo not in commits_by_repo]
+
+    def cause(value: Any) -> str:
+        if isinstance(value, (list, tuple)):
+            return "; ".join(str(item) for item in value)
+        return str(value or "")
+
+    rows: list[dict[str, Any]] = []
+    for repo in dict.fromkeys(order):
+        if not repo:
+            continue
+        pull = pull_by_repo.get(repo)
+        entry = commits_by_repo.get(repo) or {}
+        failed_pull = pull is not None and bool(pull.get("skipped") or pull.get("errors"))
+        unread_commits = bool(entry.get("skipped") or entry.get("errors")) or "count" not in entry
+        if failed_pull:
+            merges = None
+        elif pull is not None:
+            merges = len(pull.get("merged") or [])
+        else:
+            merges = entry.get("merges")
+        commits = None if unread_commits else int(entry["count"])
+        if merges is None or commits is None:
+            reasons = [cause(pull.get("skipped") or pull.get("errors")) if pull else "",
+                       cause(entry.get("skipped") or entry.get("errors")) if unread_commits
+                       else ""]
+            state = "unknown"
+            reason = "; ".join(part for part in reasons if part) or "not read"
+        elif merges == 0 and commits == 0:
+            state, reason = "silent", ""
+        else:
+            continue
+        rows.append({"repo": repo, "state": state, "merges": merges,
+                     "commits": commits, "reason": reason})
+    return rows
+
+
+def repo_window(repo: Path | str, hours: float = DEFAULT_HOURS, *,
+                now: datetime | None = None, ref: str = "HEAD") -> dict[str, Any]:
+    """Commits and merges the default-branch history recorded inside ``hours``.
+
+    The git-side read behind :func:`silent_repos`: ``count`` is what a direct
+    push shows and no pull request ever will. An unreadable repository is
+    reported ``read=False`` with its reason, never as zero.
+    """
+    moment = _now(now)
+    start = (moment - timedelta(hours=float(hours))).isoformat()
+    result: dict[str, Any] = {"repo": repo_name(repo), "path": str(repo), "ref": ref,
+                              "hours": float(hours), "as_of": _iso(moment),
+                              "count": 0, "merges": 0, "read": False, "note": ""}
+    for key, extra in (("count", ()), ("merges", ("--merges",))):
+        outcome = _run_git(repo, "rev-list", "--count", f"--since={start}",
+                           f"--until={moment.isoformat()}", *extra, ref)
+        if outcome is None or outcome.returncode:
+            result["note"] = (outcome.stderr.strip() if outcome is not None and outcome.stderr
+                              else "git rev-list failed")
+            return result
+        result[key] = int((outcome.stdout or "0").strip() or 0)
+    result["read"] = True
+    return result
+
+
+def repo_name(repo: Path | str) -> str:
+    """``owner/name`` from ``origin``, else the directory's own name."""
+    outcome = _run_git(repo, "config", "--get", "remote.origin.url")
+    url = (outcome.stdout or "").strip() if outcome is not None and not outcome.returncode else ""
+    slug = url.rstrip("/")
+    slug = slug[: -len(".git")] if slug.endswith(".git") else slug
+    for prefix in ("git@github.com:", "https://github.com/", "ssh://git@github.com/"):
+        if slug.startswith(prefix):
+            return slug[len(prefix):]
+    return Path(repo).name
+
+
+def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS,
+               now: datetime | None = None) -> dict[str, Any]:
+    """Task-card progress between the window's baseline and ``ref``.
+
+    The baseline SHA comes from ``git rev-list -1 --first-parent --before=<iso>
+    <ref>`` — **history**, never the local reflog, so a fresh clone or a bare
+    mirror still resolves the right one. Each side is then read with the one
+    card-row reader, and the two are reported side by side: ``+N new`` cards sit
+    beside ``+M done`` so that adding work can never masquerade as a regression.
+    No baseline (a shallow clone, a first push) is ``n/a``, never ``+0``.
+    """
+    moment = _now(now)
+    start = moment - timedelta(hours=float(hours))
+    result: dict[str, Any] = {
+        "repo": repo_name(repo), "path": str(repo), "ref": ref, "hours": float(hours),
+        "as_of": _iso(moment), "window_start": _iso(start), "baseline": None,
+        "available": False, "done_before": None, "done_after": 0,
+        "total_before": None, "total_after": 0, "delta_done": None, "new": None,
+        "note": "",
+    }
+    baseline = _run_git(repo, "rev-list", "-1", "--first-parent",
+                        f"--before={start.isoformat()}", ref)
+    if baseline is None or baseline.returncode:
+        result["note"] = (baseline.stderr.strip() if baseline is not None and baseline.stderr
+                          else "git rev-list failed")
+        return result
+    sha = (baseline.stdout or "").strip().split("\n")[0]
+    if not sha:
+        result["note"] = "n/a — no commit before the window start (shallow or empty history)"
+        return result
+    result["baseline"] = sha
+    for label, revision in (("before", sha), ("after", ref)):
+        done, total = _count_cards(repo, revision)
+        if total is None:
+            result["note"] = f"n/a — {revision} could not be read"
+            return result
+        result[f"done_{label}"] = done
+        result[f"total_{label}"] = total
+    result["available"] = True
+    result["delta_done"] = result["done_after"] - result["done_before"]
+    result["new"] = result["total_after"] - result["total_before"]
+    return result
+
+
+def _run_git(repo: Path | str, *args: str) -> Any:
+    """One ``git`` read in ``repo``; ``None`` when git could not be run at all."""
+    try:
+        return git_result(Path(repo), *args)
+    except OSError:  # a missing git binary, not a repository state
+        return None
+
+
+def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
+    """``(done, total)`` task rows in every ``tasks.md`` at ``revision``."""
+    # ``-z`` (not line splitting) because a path with a space, quote or non-ASCII
+    # character is otherwise escaped and would be handed back to ``git show``
+    # as the wrong object name.
+    listing = _run_git(repo, "ls-tree", "-r", "--name-only", "-z", revision)
+    if listing is None or listing.returncode:
+        return 0, None
+    done = total = 0
+    for path in (listing.stdout or "").split("\0"):
+        if not (path == "tasks.md" or path.endswith("/tasks.md")):
+            continue
+        blob = _run_git(repo, "show", f"{revision}:{path}")
+        if blob is None or blob.returncode:
+            return 0, None
+        for row in _task_rows(blob.stdout):
+            total += 1
+            if row.progress.startswith("[x]"):
+                done += 1
+    return done, total
+
+
+def _task_rows(text: str) -> tuple[Any, ...]:
+    """The one card-row reader (``otto.templates.read_task_rows``), imported late."""
+    from ..templates import read_task_rows
+    return read_task_rows(text)
 
 
 def _pull_row(pull: Mapping[str, Any]) -> dict[str, Any]:
@@ -1070,6 +1259,10 @@ class DigestInputs:
     workspaces: Sequence[Mapping[str, Any]] = ()
     board_comments: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     pull_requests: Sequence[Mapping[str, Any]] = ()
+    #: The git side of ``silent_repos``: repo → ``{"count": n, "merges": n}``
+    #: from the default branch, or a ``skipped``/``errors`` entry. A pull read
+    #: cannot see a direct push, so this is what tells a repo apart from a hole.
+    commits_by_repo: Mapping[str, Any] = field(default_factory=dict)
     dispatcher: Mapping[str, Any] = field(default_factory=dict)
     registry: Mapping[str, Any] | None = None
 
@@ -1210,6 +1403,11 @@ def build_lead_digest(
                                               wip_limit=wip_limit,
                                               prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)
+    # A repo with no merges *and* no commits has stopped moving; one nobody read
+    # is only ``unknown``. Both are named, because the difference is the point.
+    silent = silent_repos(pulls, inputs.commits_by_repo or {})
+    silent_names = [row["repo"] for row in silent if row["state"] == "silent"]
+    unread_names = [row["repo"] for row in silent if row["state"] == "unknown"]
     if dispatcher.get("path") and not dispatcher.get("available"):
         # An absent or unreadable ledger is the loop's worst silent failure: no
         # lane is supervised at all, yet ``dispatcher_failing`` is empty. Name it
@@ -1247,6 +1445,8 @@ def build_lead_digest(
         "dispatcher_available": bool(dispatcher.get("available")),
         "dispatcher_cost_usd": (dispatcher.get("totals") or {}).get("cost_usd", 0.0),
         "dispatcher_failing": list((dispatcher.get("totals") or {}).get("failing") or []),
+        "silent_repos": silent_names,
+        "unread_repos": unread_names,
     }
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1259,6 +1459,7 @@ def build_lead_digest(
         "workspaces": workspace_reports,
         "pull_requests": pulls,
         "commits": commits,
+        "silent_repos": silent,
         "dispatcher": dispatcher,
         "summary": summary,
         "open_pr_queue": open_pr_queue,
@@ -1321,6 +1522,24 @@ def _dispatcher_lines(dispatcher: Mapping[str, Any]) -> list[str]:
                      f"{lane.get('last_run_at') or '—'} | "
                      f"{_board_number(str(lane.get('board') or '')) or '—'} |")
     return lines
+
+
+def _silent_repo_line(report: Mapping[str, Any]) -> str | None:
+    """The digest's one silence line: what stopped moving, and what was never read."""
+    rows = list(report.get("silent_repos") or [])
+    silent = [row for row in rows if row.get("state") == "silent"]
+    unread = [row for row in rows if row.get("state") == "unknown"]
+    if not silent and not unread:
+        return None
+    if silent:
+        line = ("- 🔴 SILENT repos: "
+                + " · ".join(f"{row.get('repo')} = 0" for row in silent)
+                + "  (merges + commits)")
+    else:
+        line = "- ✓ no silent repos in window"
+    if unread:
+        line += f"  · ? {len(unread)} unread"
+    return line
 
 
 def _queue_item_line(row: Mapping[str, Any]) -> str:
@@ -1417,6 +1636,9 @@ def format_lead_digest_markdown(report: Mapping[str, Any], *,
         f"{'' if summary.get('dispatcher_available') else ' · **no ledger**'}",
         "",
     ]
+    silent_line = _silent_repo_line(report)
+    if silent_line:
+        lines.insert(len(lines) - 1, silent_line)
     queue = report.get("open_pr_queue")
     if queue:
         lines.extend(["## Standing Open PR Queue", ""])

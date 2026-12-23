@@ -431,7 +431,12 @@ class CliViews(unittest.TestCase):
                                     root=Path("."))
         for argv, needle in ((("task", "ready", "lane:alpha"), "READY task:alpha/D"),
                              (("task", "flow", "lane:alpha"), "median claim->proof minutes: 20.0"),
-                             (("task", "pulse"), "FLAG PROOF WAITING")):
+                             # `pulse` now prints the Lead's headline; the event
+                             # dump it used to print is what `--full` keeps.
+                             (("task", "pulse"), "🔴 0 stalled · 🟡 0 needs-decision"
+                                                 " · ⚪ 0 held · 🟢 1 moving  (lanes)"),
+                             (("task", "pulse", "--hours", "6"), "last 6h"),
+                             (("task", "pulse", "--full"), "FLAG PROOF WAITING")):
             with self.subTest(argv=argv):
                 out = io.StringIO()
                 with redirect_stdout(out):
@@ -459,3 +464,25 @@ class CliViews(unittest.TestCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["scope"], "lane:alpha")
         self.assertEqual(payload["counts"]["starts"], 3)
+
+    def test_pulse_json_keeps_its_keys_and_gains_the_executive_headline(self):
+        from otto.cli import _task_views_dispatch
+        workspace = SimpleNamespace(config=SimpleNamespace(dispatch=None), root=Path("."))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = _task_views_dispatch(self._args("task", "pulse", "--json"), workspace,
+                                        snapshot_provider=lambda ws: v01_snapshot(),
+                                        health_provider=lambda ws: HEALTHY)
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        # The TD-4 keys are untouched: the headline is an addition, not a swap.
+        self.assertEqual(set(payload["levels"]), {"workspace:fixture", "release:fixture",
+                                                 "lane:alpha", "project:alpha", "project:beta"})
+        self.assertEqual([flag["identity"][3] for flag in payload["flags"]],
+                         ["PROOF WAITING"])
+        executive = payload["executive"]
+        self.assertEqual(executive["counts"], {"stalled": 0, "needs-decision": 0,
+                                               "held": 0, "moving": 1, "unknown": 0})
+        self.assertEqual([row["name"] for row in executive["rows"]], ["alpha"])
+        self.assertEqual(executive["rows"][0]["ticks"], 6)
+        self.assertEqual(executive["rows"][0]["next_mover"], "")
