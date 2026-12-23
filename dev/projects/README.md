@@ -10,6 +10,7 @@ The directory uses the project status and every declared release and lane, inclu
 <!-- Generated view: delivery-projects-index; sources: release, lane and project records. Do not edit. -->
 | Project | Release → lane |
 | --- | --- |
+| [Actor agenda](actor-agenda/plan.md) (queued) | No lane declared |
 | [Agent hosts and boards](agent-hosts-and-boards/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Adopt the workspace delivery release in astrid-dev](astrid-dev-adoption/plan.md) (queued) | No lane declared |
 | [AWS worker environment](aws-worker-environment/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -83,6 +84,8 @@ The [qualification milestones](../releases/managed-workers.md#what-counts-as-wor
 - [Workspace independence](../releases/workspace-independence.md) uses SW-10 to distinguish machine readiness from dependence on the donor workflow.
 
 **Architecture consolidation** groups five queued projects in one proposed lane: [P1 · Read model and document spine](p1-read-model-and-document-spine/plan.md), [P2 · Decision and commit boundary](p2-decision-and-commit-boundary/plan.md), [P3 · Strata, CLI and pack composition](p3-strata-cli-and-pack-composition/plan.md), [P4 · Headless runtime and Relay boundary](p4-headless-runtime-and-relay-boundary/plan.md), and [P5 · Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md). `P1-7` can start at opening with no fork ruling (`P1-0` is waived/superseded); `P2` carries no `RS0` gate of its own and starts on file-custody release after `P1`; the remaining projects start on the owner's launch message after their `RS0` rulings. The [technical philosophy](../technical-philosophy.md) states the rules they verify.
+
+**Queued.** [Actor agenda](actor-agenda/plan.md) would give one actor one read of everything it currently owes: a stored `Charge` (`terminal` or `standing`), a derived `Trigger` (`clock`, `signal` or `message`) and an `Obligation` that is never stored but adapted from the released role queues. `otto agenda --as <actor> [--json]` is a read filter and never a credential; `otto discharge` drafts evidence and cannot clear anything; the OMP extension stays read-only. It sits above [task dispatch and flow](task-dispatch-and-flow/tasks.md)'s `TD-6b` and the `#610` `OC-3` reader without absorbing either, and stays unallocated until the owner records `AG-D1` — [the folded Opus 5.5 and Astra design](actor-agenda/evidence/sense-check-opus-astra.md) is the record.
 
 ## Continuing and deferred work
 
