@@ -1837,32 +1837,33 @@ def _inherited_document(key: str) -> bool:
 
 
 def _heading_digests(text: str) -> list:
-    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    """Ordered level-2 sections as (anchor, title, SHA-256 of the section body).
+
+    The anchor, not the title, is the identity: a document with two ``## X``
+    sections reports ``x`` and ``x-1`` rather than one collapsed entry.
+    """
     import hashlib
     from . import markdown
 
-    digests = []
-    for level, title, _ in markdown.markdown_heading_anchors(text):
-        if level != 2:
-            continue
-        body = markdown.section_by_heading(text, title) or ""
-        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
-    return digests
+    return [(anchor, title, hashlib.sha256(body.encode("utf-8")).hexdigest())
+            for title, anchor, body in markdown.section_spans(text)]
 
 
 def _heading_changes(before: str, after: str) -> list:
     """Changed, added or removed sections, each with its own authenticated digest."""
-    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    old = {anchor: (title, digest) for anchor, title, digest in _heading_digests(before)}
+    new = {anchor: (title, digest) for anchor, title, digest in _heading_digests(after)}
     changes = []
-    for title in [t for t, _ in _heading_digests(before)] + [
-            t for t, _ in _heading_digests(after) if t not in old]:
-        previous, current = old.get(title), new.get(title)
+    for anchor in [a for a, _, _ in _heading_digests(before)] + [
+            a for a, _, _ in _heading_digests(after) if a not in old]:
+        previous, current = old.get(anchor), new.get(anchor)
         if previous == current:
             continue
-        changes.append({"heading": title,
-                        "status": "changed" if title in old and title in new
-                        else ("added" if title in new else "removed"),
-                        "before_sha256": previous, "after_sha256": current})
+        changes.append({"heading": (current or previous)[0], "anchor": anchor,
+                        "status": "changed" if anchor in old and anchor in new
+                        else ("added" if anchor in new else "removed"),
+                        "before_sha256": previous[1] if previous else None,
+                        "after_sha256": current[1] if current else None})
     return changes
 
 

@@ -2518,6 +2518,31 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     return config.skills
 
 
+def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath,
+                          value: str, *, current: str | None = None) -> str:
+    """Rewrite exactly one standalone string value, addressed by its key path.
+
+    The editor is structural: the line comes from the declaration's own source
+    map, so the same call reaches a dotted table key (``("organisation",
+    "version")``) and a value inside an array-of-tables entry (``("packs", 0,
+    "ref")``), and every other byte of the document is returned unchanged. The
+    call is refused at its own line, never spliced in, when the located line is
+    not a standalone single- or double-quoted string, when its literal does not
+    equal ``current``, or when ``value`` is not a bare TOML literal token.
+    """
+    lines = text.splitlines(keepends=True)
+    index = source.line(path) - 1
+    key = path[-1]
+    match = re.fullmatch(rf"([ \t]*{re.escape(str(key))}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
+                         r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
+    if (not match or (current is not None and match[3] != current)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", value)):
+        label = ".".join(str(part) for part in path if not isinstance(part, int))
+        raise source.error(path, f"upgrade needs a standalone {label} string")
+    lines[index] = match[1] + match[2] + value + match[2] + match[4]
+    return "".join(lines)
+
+
 def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | None):
     """Validate both resolutions without importing workspace code or rewriting TOML.
 
@@ -2526,17 +2551,14 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
     """
     data, source = parse_declaration(text)
     before, _, _ = WorkspaceReader(root, data, source).declaration(bundle=current)
-    lines = text.splitlines(keepends=True)
+    edited = text
 
     def update(section, key, value):
+        nonlocal edited
         if data[section][key] == value:
             return
-        index = source.line((section, key)) - 1
-        match = re.fullmatch(rf"([ \t]*{key}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
-                             r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
-        if not match or match[3] != data[section][key] or not re.fullmatch(r"[a-zA-Z0-9._-]+", value):
-            raise source.error((section, key), f"upgrade needs a standalone {section}.{key} string")
-        lines[index] = match[1] + match[2] + value + match[2] + match[4]
+        edited = set_declaration_value(edited, source, (section, key), value,
+                                       current=data[section][key])
         data[section][key] = value
 
     if proposed:
@@ -2550,7 +2572,6 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
         update("otto", "commit", pin.commit)
         if pin.tag:
             update("otto", "tag", pin.tag)
-    edited = "".join(lines)
     parsed, locations = parse_declaration(edited)
     if parsed != data:
         raise ValueError("upgrade would change unrelated declarations")
