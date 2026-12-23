@@ -56,7 +56,7 @@ subagents: 2
 - role=reviewer check=ok route=N observed=<provider>/<model>
 ```
 
-A wake that launched no subagent writes `subagents: 0` and no bullets — an unstated list is never read as "none". The fields are the ones the [wake record](../../otto/adherence.py) carries (its `Subagent` record, schema `adherence/1`): `role` is the subagent's name, `route` is the model route it was **required** to run on, `observed` is the provider/model read from that subagent's own session file, and `check` is the verdict of comparing the two — one of `ok`, `mismatch` or `unknown`. **Only `ok` passes:** a `mismatch`, or an `unknown` whose session file could not be read, makes the wake record read `RED`, so the same failure that turns the record red is what the board shows. A subagent line that omits `observed`, or names no `route`, is itself a failure rather than a blank field.
+A wake that launched no subagent writes `subagents: 0` and no bullets — an unstated list is never read as "none". The fields are the ones the wake record carries in `otto/adherence.py` (its `Subagent` record, schema `adherence/1`): `role` is the subagent's name, `route` is the model route it was **required** to run on, `observed` is the provider/model read from that subagent's own session file, and `check` is the verdict of comparing the two — one of `ok`, `mismatch` or `unknown`. **Only `ok` passes:** a `mismatch`, or an `unknown` whose session file could not be read, makes the wake record read `RED`, so the same failure that turns the record red is what the board shows. A subagent line that omits `observed`, or names no `route`, is itself a failure rather than a blank field.
 
 ### Handoff — the relay launch fix (P4-5a / P4-7a)
 
