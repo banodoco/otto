@@ -125,10 +125,15 @@ STRATUM_DIRECTORIES = {
 }
 PACKS_DIRECTORY = "otto.packs"
 
-#: Legacy packages that are not §2 directories, placed wholesale at their
-#: destination (philosophy §2: ``adapters/`` — "files, github, hosts";
-#: ``packs/`` — "guidance, boards, delivery, runtime (placement per RS0-1)").
+#: Packages that are not §2 directories, placed wholesale at their destination
+#: (philosophy §2: ``adapters/`` — "files, github, hosts"; ``packs/`` —
+#: "guidance, boards, delivery, runtime (placement per RS0-1)").  Most are
+#: legacy debt awaiting P5; ``otto.controller`` is P4-5a's host-local leaf,
+#: written already-isolated (stdlib only, reached through the ``otto task
+#: pulse`` subprocess contract, never imported by the core path), so it is
+#: classified here rather than moved under a §2 directory.
 LEGACY_PACKAGES = {
+    "otto.controller": "adapters",
     "otto.hosts": "adapters",
     "otto.runtime": "packs:runtime",
     "otto.session_logs": "packs:runtime",
@@ -736,6 +741,8 @@ templates transitions views wake workspace workstreams
 #: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
 #: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
 DEFERRED_SCCS = {
+    "controller: P4-5a host-local leaf, frozen": _names("""
+        controller controller.fence controller.runner controller.shadow"""),
     "hosts: deferred to P4": _names("""
         hosts hosts.base hosts.omp_controller hosts.omp_relay hosts.schedule"""),
     "session_logs: no owner yet, frozen": _names("""

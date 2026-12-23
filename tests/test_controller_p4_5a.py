@@ -580,10 +580,30 @@ class ZeroEditsTest(unittest.TestCase):
     """The change is confined to the leaf and its test — no runtime, no CLI, no CODEOWNERS."""
 
     RESERVED = ("dev/otto.toml", ".github/workflows/", "deploy/aws/")
+    #: The §2 Strata-DAG ledger classifies every module, so a new leaf package
+    #: must be registered there in the same change.  It is a test-side ledger,
+    #: not runtime, CLI or CODEOWNERS surface.
+    LEDGER = "tests/test_strata_dag.py"
+    BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD")
+
+    def _base(self) -> str:
+        """The ref to diff against; ``HEAD`` when the checkout carries no base.
+
+        A CI checkout of ``refs/pull/<n>/merge`` is ``--depth=1`` and has no
+        ``origin/main``, so the diff falls back to ``HEAD`` — the working tree
+        and index — which is clean there and skips below rather than erroring.
+        """
+        preferred = os.environ.get("OTTO_CONTROLLER_BASE_REF")
+        candidates = ([preferred] if preferred else []) + list(self.BASE_CANDIDATES)
+        for ref in candidates:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                                   cwd=str(_REPO_ROOT), capture_output=True, text=True)
+            if probe.returncode == 0:
+                return ref
+        return "HEAD"
 
     def _changed(self) -> list[str]:
-        base = os.environ.get("OTTO_CONTROLLER_BASE_REF", "origin/main")
-        result = subprocess.run(["git", "diff", "--name-only", base], cwd=str(_REPO_ROOT),
+        result = subprocess.run(["git", "diff", "--name-only", self._base()], cwd=str(_REPO_ROOT),
                                 capture_output=True, text=True, check=True)
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
@@ -591,9 +611,8 @@ class ZeroEditsTest(unittest.TestCase):
         changed = self._changed()
         if not changed:
             self.skipTest("nothing changed in this tree")
-        stray = [path for path in changed
-                 if not (path.startswith("otto/controller/")
-                         or path == "tests/test_controller_p4_5a.py")]
+        allowed = ("otto/controller/", "tests/test_controller_p4_5a.py", self.LEDGER)
+        stray = [path for path in changed if not path.startswith(allowed)]
         self.assertEqual([], stray, f"edits outside the leaf: {stray}")
 
     def test_no_runtime_or_cli_or_codeowners_path_is_touched(self):
