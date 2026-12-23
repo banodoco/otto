@@ -865,7 +865,11 @@ def _parser() -> argparse.ArgumentParser:
         for child in children:
             command = subcommands.add_parser(child)
             if group == "skills" and child == "install":
-                command.add_argument("--destination", type=Path, action="append")
+                command.add_argument("--out", dest="destination", type=Path,
+                                     action="append", metavar="DIR",
+                                     help="install skills into this directory (repeatable)")
+                command.add_argument("--destination", dest="destination", type=Path,
+                                     action="append", help=argparse.SUPPRESS)
                 command.add_argument("--dry-run", action="store_true")
             if group == "pipeline" and child == "show":
                 command.add_argument("pipeline")
@@ -1106,9 +1110,25 @@ def _routing_args(parser, *, routing: bool = True, target: bool = False,
     if project:
         parser.add_argument("--project", default=None, metavar="SLUG",
                             help="narrow the override or selection to one project")
-    parser.add_argument("--state", type=Path, default=None,
-                        help="allocation state file (default: ~/.local/state/otto-routing/state.json)")
+    state = parser.add_mutually_exclusive_group()
+    state.add_argument("--state-dir", type=Path, default=None, metavar="DIR",
+                       help="allocation state directory (resolves <DIR>/state.json; "
+                            "default: ~/.local/state/otto-routing)")
+    state.add_argument("--state", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true")
+
+
+def _routing_state_path(args):
+    """The allocation state file ``otto routing`` reads and writes.
+
+    The canonical flag is ``--state-dir``; it resolves the file ``<dir>/state.json``.
+    The hidden compat spelling ``--state`` still names the file directly, so every
+    pinned invocation replays unchanged. The two are mutually exclusive (see
+    ``_routing_args``), so a caller cannot pass a directory and a file at once.
+    """
+    if args.state_dir is not None:
+        return args.state_dir / "state.json"
+    return args.state
 
 
 def _routing_scope(args):
@@ -3967,24 +3987,24 @@ def _routing_command(args) -> int:
 
         return emit(allocation_runtime.status_report(
             routing_path=args.routing, allocation_path=args.allocation,
-            workspace=args.workspace, state_path=args.state, target=args.target,
+            workspace=args.workspace, state_path=_routing_state_path(args), target=args.target,
             project=args.project,
             supported_executors=launch_runtime.supported_local_executors()))
     if command == "override":
         return emit(allocation_runtime.set_override(
             args.route, args.target, duration=args.duration, until=args.until,
             reason=args.reason, scope=_routing_scope(args), project=args.project,
-            state_path=args.state))
+            state_path=_routing_state_path(args)))
     if command == "prefer":
         return emit(allocation_runtime.set_window(
             args.window, _routing_bindings(args.bindings), until=args.until,
-            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
+            reason=args.reason, scope=_routing_scope(args), state_path=_routing_state_path(args)))
     if command == "pause":
         return emit(allocation_runtime.pause_billing(
             args.billing, duration=args.duration, until=args.until,
-            reason=args.reason, state_path=args.state))
+            reason=args.reason, state_path=_routing_state_path(args)))
     if command == "resume":
-        resumed = allocation_runtime.resume_billing(args.billing, state_path=args.state)
+        resumed = allocation_runtime.resume_billing(args.billing, state_path=_routing_state_path(args))
         return emit({"action": "resume", "billing": args.billing, "resumed": resumed})
     if command == "clear":
         kind, project = args.kind, args.project
@@ -3994,7 +4014,7 @@ def _routing_command(args) -> int:
                 print("error: clear project-override needs --project <slug>", file=sys.stderr)
                 return 2
         cleared = allocation_runtime.clear_state(kind, args.key, scope=_routing_scope(args),
-                                                 project=project, state_path=args.state)
+                                                 project=project, state_path=_routing_state_path(args))
         return emit({"action": "clear", "kind": args.kind, "key": args.key,
                      "project": project, "cleared": cleared}, 0 if cleared else 1)
     if command == "record-outcome":
@@ -4005,7 +4025,7 @@ def _routing_command(args) -> int:
         return emit(allocation_runtime.record_outcome(
             {"billing": args.billing, "requested_model": args.requested or ""},
             quota_exhausted=args.quota_exhausted, observed_model=args.observed,
-            state_path=args.state, reason=args.reason, **extra))
+            state_path=_routing_state_path(args), reason=args.reason, **extra))
     raise ValueError(f"unknown routing command: {command}")
 
 
