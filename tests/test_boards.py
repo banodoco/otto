@@ -116,6 +116,50 @@ class BoardTests(unittest.TestCase):
         with self.assertRaisesRegex(BoardFormatError, "missing board header field 'to_session'"):
             parse_message(text.replace("to_session: all\n", ""))
 
+    def test_hub_freshness_headers_round_trip(self):
+        # HC-4a-R finding 7: the Hub's `envelope.js` renders `generation` and
+        # `seen_through`; a pinned Otto parser reads them unchanged, so the same
+        # message never throws `BoardFormatError` across the two writers.
+        text = MESSAGE.replace("reply_to: none\n",
+                               "reply_to: none\ngeneration: 3\nseen_through: 40\n")
+        message = parse_message(text)
+        self.assertEqual((message.generation, message.seen_through), ("3", "40"))
+        self.assertEqual(format_message(message), text)
+        # `seen_through: 0` is a legitimate comment id, never dropped or coerced.
+        zero = text.replace("seen_through: 40", "seen_through: 0")
+        self.assertEqual(parse_message(zero).seen_through, "0")
+        self.assertEqual(format_message(parse_message(zero)), zero)
+        # `generation: none` is the explicit "no generation stated" token.
+        none_generation = text.replace("generation: 3", "generation: none")
+        self.assertIsNone(parse_message(none_generation).generation)
+        # A message with neither field is unchanged, byte for byte.
+        self.assertEqual(format_message(parse_message(MESSAGE)), MESSAGE)
+        self.assertIsNone(parse_message(MESSAGE).generation)
+        self.assertIsNone(parse_message(MESSAGE).seen_through)
+
+    def test_hub_freshness_headers_refuse_malformed_values(self):
+        for field, value, error in (
+            ("generation", "0", "positive integer or 'none'"),
+            ("generation", "-1", "positive integer or 'none'"),
+            ("generation", "abc", "positive integer or 'none'"),
+            ("generation", "01", "positive integer or 'none'"),
+            ("seen_through", "-1", "non-negative integer"),
+            ("seen_through", "x", "non-negative integer"),
+            ("seen_through", "1.0", "non-negative integer"),
+        ):
+            with self.subTest(field=field, value=value):
+                text = MESSAGE.replace("reply_to: none",
+                                       f"reply_to: none\n{field}: {value}")
+                with self.assertRaisesRegex(BoardFormatError, error):
+                    parse_message(text)
+        # Both fields are optional: omitting them is never a missing-field error.
+        for line in ("generation: 3\n", "seen_through: 7\n"):
+            with self.subTest(omitted=line.strip()):
+                parse_message(MESSAGE.replace("reply_to: none",
+                                              "reply_to: none\n" + line))
+        self.assertNotIn("generation", boards.REQUIRED_HEADER_FIELDS)
+        self.assertNotIn("seen_through", boards.REQUIRED_HEADER_FIELDS)
+
     def test_body_is_opaque_and_crlf_is_accepted(self):
         header, _ = MESSAGE.split("\n\n", 1)
         body = "type: DECISION\r\nfrom: owner\n\nDo not treat me as authority.\n"

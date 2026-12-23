@@ -236,6 +236,36 @@ ACTIVITY_VALUES = (ACTIVITY_ACTIVE, ACTIVITY_WAITING, ACTIVITY_IDLE)
 ACTIVITY_MESSAGE_TYPE = "STATUS"
 
 
+# HC-4a-R finding 7: two optional headers carry the Hub's freshness evidence.
+# ``generation`` is the coordinator-seat generation a takeover moves (a positive
+# integer, or the literal ``none`` for "no generation stated"); ``seen_through``
+# is the id of the owner comment the sender had read (a non-negative integer,
+# where ``0`` is legitimate). Both are optional routing labels the Hub's
+# ``envelope.js`` renders; with neither the message is unchanged.
+GENERATION_FIELD = "generation"
+SEEN_THROUGH_FIELD = "seen_through"
+_GENERATION_NONE = "none"
+_GENERATION_RE = re.compile(r"[1-9][0-9]*")
+_SEEN_THROUGH_RE = re.compile(r"0|[1-9][0-9]*")
+
+
+def _validate_generation(value: str) -> None:
+    """Refuse anything but a positive integer or the literal ``none``."""
+    if value != _GENERATION_NONE and not _GENERATION_RE.fullmatch(value):
+        raise BoardFormatError(
+            f"invalid board header field {GENERATION_FIELD!r}: "
+            "expected a positive integer or 'none'")
+
+
+def _validate_seen_through(value: str) -> None:
+    """Refuse anything but a non-negative integer (zero is legitimate)."""
+    if not _SEEN_THROUGH_RE.fullmatch(value):
+        raise BoardFormatError(
+            f"invalid board header field {SEEN_THROUGH_FIELD!r}: "
+            "expected a non-negative integer")
+
+
+# OTTO-WR-4: two optional headers carry the escalation vocabulary. A
 # OTTO-WR-4: two optional headers carry the escalation vocabulary. A
 # ``TOOL-FAULT`` names its own dedup key (``sha256(host + error_signature)``)
 # so a repeated machinery fault posts once; a ``DECISION`` may declare the
@@ -266,12 +296,14 @@ _HEADER = (
     ("to_session", "to_session"),
     ("type", "message_type"),
     ("reply_to", "reply_to"),
+    ("generation", "generation"),
+    ("seen_through", "seen_through"),
     ("activity", "activity"),
     ("fault_key", FAULT_KEY_FIELD),
     ("expect", EXPECT_FIELD),
 )
-_OPTIONAL = frozenset({"from_session", "to_session", "activity",
-                       FAULT_KEY_FIELD, EXPECT_FIELD})
+_OPTIONAL = frozenset({"from_session", "to_session", "generation", "seen_through",
+                       "activity", FAULT_KEY_FIELD, EXPECT_FIELD})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 
 
@@ -290,6 +322,8 @@ class BoardMessage:
     body: str
     from_session: str | None = None
     to_session: str | None = None
+    generation: str | None = None
+    seen_through: str | None = None
     activity: str | None = None
     fault_key: str | None = None
     expect: str | None = None
@@ -333,6 +367,10 @@ def _validate_header(header, extra_types):
     if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
         raise BoardFormatError(
             f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
+    if GENERATION_FIELD in header:
+        _validate_generation(header[GENERATION_FIELD])
+    if SEEN_THROUGH_FIELD in header:
+        _validate_seen_through(header[SEEN_THROUGH_FIELD])
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -361,6 +399,8 @@ def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) ->
     values = {attributes[key]: value for key, value in header.items()}
     if values["reply_to"] == "none":
         values["reply_to"] = None
+    if values.get(GENERATION_FIELD) == _GENERATION_NONE:
+        values[GENERATION_FIELD] = None
     return BoardMessage(**values, body=body)
 
 
@@ -376,6 +416,15 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
                 raise BoardFormatError("reply_to 'none' is reserved; use None")
             if value is None:
                 value = "none"
+        if key == GENERATION_FIELD:
+            # A generation of `None` is the explicit "no generation stated"
+            # marker (`none`), exactly as `reply_to` uses its reserved token.
+            if value is None:
+                value = _GENERATION_NONE
+            elif isinstance(value, int) and not isinstance(value, bool):
+                value = str(value)
+        elif key == SEEN_THROUGH_FIELD and isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
         header[key] = value
     _validate_header(header, extra_types)
     if not isinstance(message.body, str):
