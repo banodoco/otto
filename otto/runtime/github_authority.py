@@ -137,12 +137,28 @@ class FileCoordinationRef:
     a test) uses this transport; the ETag is the file's content hash, so a push
     based on a stale read is refused exactly as the Git ref refuses one. A file
     that does not exist yet reads as the empty, valid document.
+
+    The compare-and-swap is *atomic* on the local transport: :meth:`push` runs
+    the whole fetch/compare/write under one exclusive ``flock`` on a stable
+    sibling lock file and publishes with ``fsync`` + ``os.replace``, so two
+    contenders serialise rather than race and a reader never sees a partial,
+    truncated or empty document.
     """
 
     def __init__(self, path: Any) -> None:
         from pathlib import Path
 
         self.path = Path(path)
+
+    def _lock_path(self) -> Any:
+        """The one lock file every writer of this document takes first.
+
+        It is a *sibling* of the document (``<name>.lock``), never the document
+        itself: the replace that publishes a new document swaps the document's
+        inode, while the lock's inode is stable, so two contenders always
+        serialise on the same file no matter how many times the document moved.
+        """
+        return self.path.with_name(self.path.name + ".lock")
 
     def _etag(self, text: str) -> str:
         import hashlib
@@ -162,16 +178,72 @@ class FileCoordinationRef:
         return text, self._etag(text)
 
     def push(self, text: str, *, expected_etag: str) -> str:
-        current, etag = self.fetch()
-        if etag != expected_etag:
-            raise StoreConflict(
-                f"the coordination file moved from {expected_etag!r} to {etag!r}")
+        """Compare-and-swap the document, atomically and under one exclusive lock.
+
+        The whole fetch -> compare -> write runs inside one ``fcntl.flock`` on a
+        stable sibling lock file, so two contenders can never both pass the ETag
+        check and then overwrite one another: the second waits, re-reads the
+        moved document and is refused.  The write itself is *atomic* -- a
+        ``mkstemp`` scratch file in the same directory is ``fsync``-ed and then
+        ``os.replace``-d over the document -- so a reader never observes a
+        truncated or half-written document, and a crash leaves the previous
+        complete document in place rather than a partial one.
+        """
+        import fcntl
+        import os
+
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(text, encoding="utf-8")
         except OSError as exc:
             raise StoreRefused(f"the coordination file could not be written: {exc}") from exc
+        lock_path = self._lock_path()
+        try:
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        except OSError as exc:
+            raise StoreRefused(f"the coordination lock could not be opened: {exc}") from exc
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            # The compare happens *inside* the lock, so no other writer can slip
+            # a commit between the read and this one.
+            current, etag = self.fetch()
+            if etag != expected_etag:
+                raise StoreConflict(
+                    f"the coordination file moved from {expected_etag!r} to {etag!r}")
+            self._atomic_write(text)
+        except OSError as exc:
+            raise StoreRefused(f"the coordination file could not be written: {exc}") from exc
+        finally:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
         return self._etag(text)
+
+    def _atomic_write(self, text: str) -> None:
+        """Publish ``text`` by writing a scratch file, ``fsync``-ing and replacing."""
+        import os
+        import tempfile
+
+        directory = self.path.parent
+        fd, scratch = tempfile.mkstemp(dir=directory, prefix=self.path.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(scratch, self.path)
+            # Durably record the rename in the directory itself.
+            dir_fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            try:
+                os.unlink(scratch)
+            except OSError:
+                pass
+            raise
 
 
 def _ask_record(data: Any, fields: tuple[str, ...], kind: str) -> Mapping[str, Any]:
@@ -349,6 +421,63 @@ class GitHubBackedAuthority:
         ask = {"repo": repo, "issue": issue, "comment_id": comment_id, "asked_at": self._now(now)}
         self._write(read, asks=(*read.asks, ask))
         return ask
+
+    def owner_last_comment_id(self, repo: str, issue: int) -> int:
+        """The newest **recorded** owner comment on ``(repo, issue)``, or ``0``.
+
+        The owner's comments are recorded as asks (that is what they are: the
+        owner asking the thread to act).  A coordinator must read the freshness
+        fence from here -- the durable, GitHub-visible record -- rather than
+        trust a number handed to it, so a command can never claim to have seen a
+        comment that is not in the record.
+        """
+        read = self._read()
+        return max((int(a["comment_id"]) for a in read.asks
+                    if a["repo"] == repo and int(a["issue"]) == issue), default=0)
+
+    def commit_command(self, key: str, holder: str, *, generation: int,
+                       expected_generation: int, now: float | None = None) -> FencedLease:
+        """Conditionally commit a coordinator command at the fence it was composed at.
+
+        The seat must still be at ``expected_generation`` **and** held by
+        ``holder``; the commit then appends the next generation for the same
+        holder (the seat never moves to another holder on a mere command, and a
+        live command is not a *displacement*, so the ordinary ``claim``'s
+        live-lease guard does not apply here).  The append is one compare-and-swap
+        on the ref's ETag, so two concurrent commands admit exactly one winner and
+        a fence that moved between validate and publish is refused rather than
+        silently accepted.
+        """
+        slot = scoped_lease_key(key, COORDINATOR)
+        moment = self._now(now)
+        read = self._read()
+        current = self._current(read, slot)
+        held = 0 if current is None else current.generation
+        if current is None or current.generation != expected_generation:
+            raise StoreConflict(
+                f"coordinator seat {slot!r} is at generation {held}, not the expected "
+                f"{expected_generation}; a fenced command never commits")
+        if current.holder != holder:
+            raise StoreConflict(
+                f"coordinator seat {slot!r} is held by {current.holder!r}, not "
+                f"{holder!r}; a fenced command never commits")
+        if not current.live(moment):
+            raise StoreConflict(
+                f"coordinator seat {slot!r} generation {current.generation} ended at "
+                f"{current.expires_at}; a lapsed command never commits")
+        if generation != expected_generation:
+            raise StoreConflict(
+                f"the command names generation {generation} but the seat is at "
+                f"{expected_generation}; the command is stale")
+        fields: dict[str, Any] = {
+            "key": slot, "holder": holder, "operation_id": current.operation_id,
+            "generation": current.generation + 1, "acquired_at": moment,
+            "ttl_seconds": current.ttl_seconds, "released_at": None,
+            "predecessor": current.predecessor,
+        }
+        lease = FencedLease.from_dict(fields)
+        self._write(read, leases=(*read.leases, lease))
+        return lease
 
     def resolve(self, repo: str, issue: int, comment_id: int, *,
                 now: float | None = None) -> Mapping[str, Any]:

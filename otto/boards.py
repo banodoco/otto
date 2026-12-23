@@ -469,8 +469,14 @@ _NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
 UNKNOWN = "UNKNOWN"
 #: The states in which a recipient is live and may be woken.
 LIVE_STATES = frozenset({"running", "active"})
-#: Types that already wake their recipient by design, so `--interrupt` is a no-op.
-INTERRUPT_TYPES = frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"})
+#: Types that already wake their recipient by design, so `--interrupt` is a
+#: no-op. This is the **sole** authoritative home of the interrupt vocabulary
+#: (reliability architecture §6.1/§7 Phase 3): ``correspondence`` and
+#: ``comms_inbox`` import it rather than re-declaring a drifting subset, and it
+#: is exported verbatim to the relay. A tuple, in this declared order, so the
+#: exported vocabulary is deterministic (a frozenset's iteration order is not).
+INTERRUPT_TYPES = ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED",
+                   "TOOL-FAULT", "NACK")
 #: The default promotion window and cap: at most this many `--interrupt` promotions
 #: per recipient per window, so a promoted post can never become an off-cron loop.
 INTERRUPT_WINDOW_SECONDS = 3600.0

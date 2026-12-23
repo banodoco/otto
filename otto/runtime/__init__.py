@@ -137,6 +137,7 @@ from .lead_digest import (
     classify_open_pr_queue,
     hold_label,
     fetch_pull_requests,
+    card_delta,
     format_lead_digest_markdown,
     lane_board_ref,
     merged_card_ids,
@@ -151,6 +152,8 @@ from .lead_digest import (
     scope_task_buckets,
     split_comments,
     task_buckets,
+    silent_repos,
+    repo_window,
 )
 from .launch import (
     APPOINTMENT_SCHEMA_VERSION,
@@ -314,6 +317,9 @@ __all__ = [
     "scope_lane_projects",
     "build_lead_digest",
     "format_lead_digest_markdown",
+    "silent_repos",
+    "card_delta",
+    "repo_window",
     # lanes
     "DEFAULT_BUDGET",
     "BREAKER_WINDOW_SECONDS",

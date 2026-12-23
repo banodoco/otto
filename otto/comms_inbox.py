@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from .boards import INTERRUPT_TYPES
+
 #: The three lifecycle states, in order.
 UNREAD = "unread"
 ACKNOWLEDGED = "acknowledged"
@@ -40,7 +42,8 @@ INBOX_LIMIT = 5
 STORE_KEY = "inbox_lifecycle"
 
 #: Board types that interrupt a live, off-turn session when addressed to it.
-INTERRUPT_TYPES = ("DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED")
+#: The one authoritative home is :mod:`otto.boards` (reliability architecture
+#: §6.1); importing it here is what keeps the vocabulary from drifting.
 
 
 class InboxError(ValueError):

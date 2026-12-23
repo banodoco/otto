@@ -112,10 +112,10 @@ DEFAULT_WAKE_OWNER = "relay"
 
 #: The complete ``otto-schedule`` key set — the required fields plus the optional ones
 #: (``state``, ``check_in``, ``schedule`` for the slot; ``host`` for the static
-#: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner`` for the route).
-#: Any other key is a schema error, never a forward-compatible extra.
+#: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``
+#: for the route). Any other key is a schema error, never a forward-compatible extra.
 OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted",
-                   "wake", "wake_owner", "repo_id")
+                   "wake", "wake_owner", "reports_to", "repo_id")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -417,6 +417,20 @@ def _wake_owner(value: object) -> str:
     return value
 
 
+def _reports_to(value: object) -> str | None:
+    """A route's parent role, or ``None`` when the binding declares none (§7 Phase 3).
+
+    A role name the relay escalates along — never a board link (that is ``board``)
+    and never a machine. An undeclared parent adds no key, so the export carries
+    no ``reports_to: null``; a declared one must be one nonempty exact string.
+    """
+    if value is _MISSING or value is None:
+        return None
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("reports_to must be one nonempty exact role name")
+    return value
+
+
 def _route(source: str, data: dict, default_check_in: str) -> dict:
     """One assignment route from one parsed declaration, or raise (never guess)."""
     route = _row(source, data, default_check_in)
@@ -425,6 +439,9 @@ def _route(source: str, data: dict, default_check_in: str) -> dict:
     route["trusted"] = _trusted(data.get("trusted", []))
     route["wake"] = _wake(data.get("wake", _MISSING))
     route["wake_owner"] = _wake_owner(data.get("wake_owner", _MISSING))
+    reports_to = _reports_to(data.get("reports_to", _MISSING))
+    if reports_to is not None:
+        route["reports_to"] = reports_to
     if route["wake_owner"] == "manual":
         # A manual owner is never an automatic wake: the route stays addressable,
         # but nothing here may derive a wake for it (no relay fallback).
@@ -526,7 +543,8 @@ RELAY_PROJECTION_VERSION = 1
 RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                                 "session", "timezone", "recurrence", "due_minutes",
                                 "check_in", "scope", "resource_policy",
-                                "board", "trusted", "wake", "wake_owner", "repo_id"})
+                                "board", "trusted", "wake", "wake_owner",
+                                "reports_to", "repo_id"})
 
 #: The schedule facts every projected binding must declare. A binding missing one
 #: renders an empty scalar, which the derivation refuses — so a malformed
@@ -535,7 +553,8 @@ _BINDING_REQUIRED = ("role", "run", "binding_id", "generation", "session",
                      "timezone", "due_minutes", "scope", "resource_policy")
 
 #: The optional schedule facts, rendered only when the binding declares them.
-_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner", "repo_id")
+_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner", "reports_to",
+                     "repo_id")
 
 
 def _toml_scalar(value: object) -> str:
