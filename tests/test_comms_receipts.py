@@ -21,10 +21,12 @@ from unittest.mock import patch
 from otto import boards, effects
 from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
                          RecipientState, validate_body_form, wake_decision)
+from otto.checkin import lint_flow_lines, parse_flow, render_flow
 from otto.comms import (
     INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton,
-    line_interrupt, parse_field_block, parse_witness, plan_send, render_receipt,
-    render_witness, reply_deadline, validate_escalation)
+    line_interrupt, lint_authored_request, parse_field_block, parse_witness,
+    plan_checkin, plan_dive_record, plan_send, render_checkin, render_receipt,
+    render_witness, reply_deadline, require_log_home, validate_escalation)
 from otto.config import load_workspace
 from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
                                  reroute_chain)
@@ -534,6 +536,323 @@ class SendStoreReplayTests(unittest.TestCase):
         posted = boards.parse_message(self.comments[0]["body"])
         self.assertEqual(parse_witness(posted.body), ("lead", INTERRUPT))
         self.assertTrue(effective_wake(parse_witness(posted.body)[1]))
+
+
+class CheckinPlanTests(unittest.TestCase):
+    """CL-4: the check-in and dive-record plans, and the DEEP home guard."""
+
+    def _checkin_record(self, role, line):
+        return (BoardMessage(run="r", message_id="m-" + role, from_role=role,
+                             to_role=role, message_type="STATUS", reply_to=None, body=line),
+                "2026-12-22T01:00:00Z")
+
+    def test_message_id_is_namespaced_by_workspace_role_and_slot(self):
+        plan = plan_checkin((), workspace="otto-dev", role="lead", slot="s@2026-12-22T18:00Z",
+                            fields={"state": "ok", "slot": "s@2026-12-22T18:00Z", "did": 1},
+                            body="progress")
+        self.assertEqual(plan.message_id, "checkin:otto-dev:lead:s@2026-12-22T18:00Z")
+
+    def test_a_substantive_body_always_posts_even_when_unchanged(self):
+        prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z")
+        records = (self._checkin_record("lead", prev),)
+        fields = {"state": "idle", "slot": "s@2026-12-22T18:00Z", "did": 0, "blocked": 0,
+                  "ack": "none", "next": None}
+        silent = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                              fields=fields, body="")
+        self.assertFalse(silent.post)
+        self.assertIn("unchanged since", silent.reason)
+        spoken = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                              fields=fields, body="A real note that must not be dropped.")
+        self.assertTrue(spoken.post)
+        self.assertIn("A real note", spoken.body)
+
+    def test_a_failed_read_is_never_an_empty_one(self):
+        # An empty tuple means "no prior line" (post); a caller whose read failed
+        # must let that exception propagate rather than pass () here.
+        plan = plan_checkin((), workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                            fields={"state": "ok", "slot": "s@2026-12-22T18:00Z", "did": 0},
+                            body="")
+        self.assertTrue(plan.post)
+
+    def test_dive_record_requires_the_configured_log(self):
+        with self.assertRaises(CommsError) as raised:
+            plan_dive_record("window: w", workspace="w", role="chairman", slot="s",
+                             log=None)
+        self.assertIn("[boards] deep_dive_log", str(raised.exception))
+
+    def test_dive_record_fields_must_be_in_order_and_within_ten_lines(self):
+        body = ("window: 2026-12-22\npattern: p\nevidence: e\nchange made: c\nescalation: none")
+        plan = plan_dive_record(body, workspace="otto-dev", role="chairman", slot="d",
+                                log="banodoco/otto#839")
+        self.assertEqual((plan.repo, plan.issue), ("banodoco/otto", 839))
+        self.assertEqual(plan.message_id, "deep:otto-dev:chairman:d")
+        reordered = "pattern: p\nwindow: 2026-12-22\nevidence: e\nchange made: c\nescalation: none"
+        with self.assertRaises(CommsError):
+            plan_dive_record(reordered, workspace="w", role="chairman", slot="d",
+                             log="banodoco/otto#839")
+        eleven = "window: w\n" + "\n".join(f"pattern: {i}" for i in range(10))
+        with self.assertRaises(CommsError):
+            plan_dive_record(eleven, workspace="w", role="chairman", slot="d",
+                             log="banodoco/otto#839")
+
+    def test_require_log_home_refuses_a_deep_record_off_the_log(self):
+        require_log_home("DEEP", "banodoco/otto#839", "banodoco/otto#839")  # home is allowed
+        with self.assertRaises(CommsError):
+            require_log_home("DEEP", "other/repo#1", "banodoco/otto#839")
+        require_log_home("REQUEST", "other/repo#1", "banodoco/otto#839")  # non-DEEP untouched
+
+    def test_flow_lint_runs_only_on_authored_requests(self):
+        bad = "FLOW: FEED | evidence= | ask=x | reply-by=none"
+        self.assertTrue(lint_authored_request("REQUEST", bad))
+        # A typed dispatch payload that merely carries a FLOW value is untouched.
+        self.assertEqual(lint_authored_request("RESERVED", bad), [])
+        self.assertEqual(lint_authored_request("STATUS", bad), [])
+
+    def test_authored_request_is_refused_before_any_write(self):
+        from types import SimpleNamespace
+        from otto.cli import _check_authored_body
+
+        workspace = SimpleNamespace(config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+        def message(kind, body):
+            return BoardMessage(run="r", message_id="m-1", from_role="lead", to_role="lead",
+                                message_type=kind, reply_to=None, body=body)
+        with self.assertRaises(ValueError) as raised:
+            _check_authored_body(workspace, message("REQUEST", "FLOW: FEED | evidence= | ask=x "
+                                                    "| reply-by=none"), "banodoco/otto#1")
+        self.assertIn("malformed FLOW", str(raised.exception))
+        # A typed dispatch payload carrying the same value is untouched.
+        _check_authored_body(workspace, message("RESERVED", "FLOW: FEED | evidence= | ask=x"),
+                             "banodoco/otto#1")
+        # A DEEP record off its configured home is refused; on it, allowed.
+        with self.assertRaises(CommsError):
+            _check_authored_body(workspace, message("DEEP", "window: w"), "other/repo#9")
+        _check_authored_body(workspace, message("DEEP", "window: w"), "banodoco/otto#839")
+
+
+class ReconcileContentTests(unittest.TestCase):
+    """Astra #4: an existing marker never silently discards a changed body."""
+
+    def _record(self, message_id, body):
+        return (BoardMessage(run="r", message_id=message_id, from_role="lead",
+                             to_role="lead", message_type="STATUS", reply_to=None,
+                             body=body), "2026-12-22T01:00:00Z")
+
+    def test_an_identical_body_is_an_idempotent_replay(self):
+        from otto.comms import reconcile_posted
+        line = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
+        result = reconcile_posted((self._record("m-1", line),), "m-1", line)
+        self.assertTrue(result.found)
+        self.assertTrue(result.same)
+
+    def test_a_changed_body_under_the_same_id_is_a_conflict(self):
+        from otto.comms import reconcile_posted
+        posted = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
+        intended = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=9)
+        result = reconcile_posted((self._record("m-1", posted),), "m-1", intended)
+        self.assertTrue(result.found)
+        self.assertFalse(result.same)
+
+    def test_trailing_blank_lines_and_crlf_are_not_a_change(self):
+        from otto.comms import reconcile_posted
+        line = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
+        result = reconcile_posted((self._record("m-1", line + "\r\n\r\n"),), "m-1", line)
+        self.assertTrue(result.same)
+
+    def test_an_absent_id_is_never_read_as_a_replay(self):
+        from otto.comms import reconcile_posted
+        result = reconcile_posted((), "m-1", "anything")
+        self.assertFalse(result.found)
+
+
+class CanonicalIssueRefTests(unittest.TestCase):
+    """Astra #5: case variants and issue URLs name the same GitHub issue."""
+
+    def test_case_variants_and_urls_normalize_to_one_form(self):
+        from otto.comms import canonical_issue_ref
+        want = "banodoco/otto#839"
+        for spelling in ("banodoco/otto#839", "Banodoco/Otto#839",
+                         "https://github.com/banodoco/otto/issues/839",
+                         "https://github.com/Banodoco/Otto/issues/839/",
+                         "http://github.com/banodoco/otto/issues/839#issuecomment-1"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(canonical_issue_ref(spelling), want)
+
+    def test_a_non_issue_board_name_is_never_mistaken_for_a_reference(self):
+        from otto.comms import canonical_issue_ref
+        self.assertIsNone(canonical_issue_ref("operational-board"))
+        self.assertIsNone(canonical_issue_ref(""))
+        self.assertIsNone(canonical_issue_ref("owner/repo"))
+
+
+class FlowValidationTests(unittest.TestCase):
+    """Astra #6: whitespace-only evidence/ask and impossible instants refuse."""
+
+    def test_whitespace_only_evidence_or_ask_do_not_parse(self):
+        self.assertIsNone(parse_flow(
+            "FLOW: FEED | evidence=   | ask=x | reply-by=2026-12-22T21:00Z"))
+        self.assertIsNone(parse_flow(
+            "FLOW: FEED | evidence=e | ask=\t  | reply-by=2026-12-22T21:00Z"))
+
+    def test_impossible_instants_do_not_parse(self):
+        for stamp in ("2026-13-01T00:00Z", "2026-12-99T00:00Z",
+                      "2026-12-22T24:00Z", "2026-12-22T00:60Z"):
+            with self.subTest(stamp=stamp):
+                self.assertIsNone(parse_flow(
+                    f"FLOW: FEED | evidence=e | ask=x | reply-by={stamp}"))
+
+    def test_a_real_instant_still_round_trips(self):
+        line = render_flow(decision="FEED", evidence="runway=9h", ask="go",
+                           reply_by="2026-12-22T21:00Z")
+        self.assertEqual(parse_flow(line)["reply_by"], "2026-12-22T21:00Z")
+
+    def test_render_refuses_a_blank_field_or_impossible_instant(self):
+        with self.assertRaises(ValueError):
+            render_flow(decision="FEED", evidence="  ", ask="go",
+                        reply_by="2026-12-22T21:00Z")
+        with self.assertRaises(ValueError):
+            render_flow(decision="FEED", evidence="e", ask="go",
+                        reply_by="2026-12-99T00:00Z")
+
+    def test_lint_reports_a_whitespace_only_field_line(self):
+        problems = lint_flow_lines(
+            "FLOW: FEED | evidence=  | ask=x | reply-by=2026-12-22T21:00Z")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 1", problems[0])
+
+
+class _CheckinArgs:
+    """The argument surface :func:`otto.cli._comms_check_in` reads."""
+
+    def __init__(self, root):
+        self.root = root
+        self.state = "ok"
+        self.slot = "s@2026-12-22T18:00Z"
+        self.did = 1
+        self.blocked = 0
+        self.ack = "none"
+        self.next_at = None
+        self.role = "lead"
+        self.body_file = None
+        self.to = "self"
+        self.repo = "banodoco/otto"
+        self.issue = 174
+        self.run = "run-1"
+        self.actor = "lead"
+        self.actor_session = "lead-session"
+        self.json = False
+
+
+class CheckinReaderFailureTests(unittest.TestCase):
+    """Astra #7: a failing board read raises and prints NO check-in line."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        (self.root / "otto.toml").write_text(BASE + ROLES + STANDARD, encoding="utf-8")
+
+    def test_a_failing_reader_raises_and_prints_no_line(self):
+        import contextlib
+        import io
+        from otto import cli
+
+        class Boom(boards.BoardReadError):
+            pass
+
+        def failing_reader(*args, **kwargs):
+            raise Boom("board read failed")
+
+        args = _CheckinArgs(self.root)
+        workspace = load_workspace(self.root)
+        buffer = io.StringIO()
+        with patch.object(boards, "read_messages", side_effect=failing_reader), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                contextlib.redirect_stdout(buffer), self.assertRaises(Boom):
+            cli._comms_check_in(args, workspace, workspace.config.comms)
+        # The failure is in no way read as an empty board: no line printed and
+        # nothing on stdout that could be mistaken for a closed slot.
+        self.assertEqual(buffer.getvalue(), "")
+
+    def test_a_changed_check_in_under_the_same_id_refuses_and_prints_no_line(self):
+        import contextlib
+        import io
+        from otto import cli
+
+        args = _CheckinArgs(self.root)
+        workspace = load_workspace(self.root)
+        # The board already carries this id's record, but with a *different*
+        # count: the id matches, the content does not -- a conflict, not a replay.
+        posted = render_checkin(state="ok", slot=args.slot, did=7)
+        record = (BoardMessage(run=args.run, message_id=f"checkin:sample:{args.role}:{args.slot}",
+                               from_role=args.role, to_role="self", message_type="STATUS",
+                               reply_to=None, body=posted), "2026-12-22T01:00:00Z")
+        buffer = io.StringIO()
+        with patch.object(boards, "read_messages", return_value=(record,)), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                contextlib.redirect_stdout(buffer):
+            with self.assertRaises(ValueError) as raised:
+                cli._comms_check_in(args, workspace, workspace.config.comms)
+        self.assertIn("different body", str(raised.exception))
+        # The new, unposted check-in line is never printed as if it had posted.
+        self.assertNotIn("check-in:", buffer.getvalue())
+
+    def test_an_identical_replayed_check_in_returns_the_receipt_without_posting(self):
+        import contextlib
+        import io
+        from otto import cli
+
+        args = _CheckinArgs(self.root)
+        workspace = load_workspace(self.root)
+        line = render_checkin(state=args.state, slot=args.slot, did=args.did)
+        record = (BoardMessage(run=args.run, message_id=f"checkin:sample:{args.role}:{args.slot}",
+                               from_role=args.role, to_role="self", message_type="STATUS",
+                               reply_to=None, body=line), "2026-12-22T01:00:00Z")
+        buffer = io.StringIO()
+        with patch.object(boards, "read_messages", return_value=(record,)), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                patch.object(boards, "post_message",
+                             side_effect=AssertionError("must not post")), \
+                contextlib.redirect_stdout(buffer):
+            self.assertEqual(cli._comms_check_in(args, workspace, workspace.config.comms), 0)
+        self.assertIn("reconciled, not resent", buffer.getvalue())
+        self.assertIn(line, buffer.getvalue())
+
+
+class _DiveBriefArgs:
+    """The argument surface :func:`otto.cli._comms_dive_brief` reads."""
+
+    def __init__(self, boards, pass_no=1):
+        self.pass_no = pass_no
+        self.scope = "lane"
+        self.board = list(boards)
+        self.window = "24h"
+        self.json = False
+
+
+class PassOneExclusionTests(unittest.TestCase):
+    """Astra #5: the Deep Dive log is excluded however it is spelled."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.workspace = SimpleNamespace(
+            config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+
+    def test_case_variant_and_url_spellings_of_the_log_are_both_rejected(self):
+        from otto.cli import _comms_dive_brief
+
+        for spelling in ("banodoco/otto#839", "Banodoco/Otto#839",
+                         "https://github.com/banodoco/otto/issues/839"):
+            with self.subTest(spelling=spelling):
+                with self.assertRaises(ValueError) as raised:
+                    _comms_dive_brief(_DiveBriefArgs(["a/b#1", spelling]), self.workspace)
+                self.assertIn("Pass 2 only link", str(raised.exception))
+
+    def test_an_unrelated_board_is_allowed_in_pass_one(self):
+        from otto.cli import _comms_dive_brief
+
+        self.assertEqual(
+            _comms_dive_brief(_DiveBriefArgs(["other/repo#7"]), self.workspace), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

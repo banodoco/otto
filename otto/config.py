@@ -624,6 +624,11 @@ class WorkspaceConfig:
     # closed mode. None inventory means open syntactic mode (no live fetch).
     issue_repository: str | None = None
     issue_inventory: tuple[str, ...] | None = None
+    # The workspace's Deep Dive log (CL-4): the one open issue every role posts
+    # its ``type: DEEP`` record to, written ``owner/repo#N``. ``None`` means the
+    # workspace declares none, and a ``DEEP`` record is then refused rather than
+    # guessed onto a role board.
+    deep_dive_log: str | None = None
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
@@ -1899,10 +1904,12 @@ class WorkspaceReader:
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types,
                                                              ("repository", "inventory")),
-                                 board_types=self.vocabulary("boards", board_types),
+                                 board_types=self.vocabulary("boards", board_types,
+                                                             ("deep_dive_log",)),
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
                                  issue_inventory=issue_inventory,
+                                 deep_dive_log=self.deep_dive_log(),
                                  runtime=self.runtime_declaration(data.get("runtime", {})),
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
@@ -2263,6 +2270,24 @@ class WorkspaceReader:
         except ValueError as exc:
             self.fail(key + ("manifest",), str(exc))
         return DispatchRegistration(authored)
+
+    def deep_dive_log(self) -> str | None:
+        """Read the workspace's Deep Dive log address (CL-4), or ``None``.
+
+        ``[boards] deep_dive_log`` names the one open issue every role posts its
+        ``type: DEEP`` record to, written ``owner/repo#N``. It is validated at
+        its authored location with the same ``owner/repo`` grammar the issue
+        endpoint uses, so a malformed address is refused where it is written and
+        never silently accepted as a role board."""
+        key = ("boards",)
+        raw = self.data.get("boards", {})
+        if "deep_dive_log" not in raw:
+            return None
+        value = self.string(raw["deep_dive_log"], key + ("deep_dive_log",), nonempty=False)
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#\d+", value):
+            self.fail(key + ("deep_dive_log",),
+                      f"boards.deep_dive_log {value!r} must look like 'owner/repo#number'")
+        return value
 
     def issue_endpoint(self):
         """Read the external issue endpoint declaration (DS-2).

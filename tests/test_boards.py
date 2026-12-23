@@ -24,7 +24,7 @@ from otto.boards import (
     RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
     format_message, initial_delivery_state, interrupt_gate, issue_types,
     load_delivery_state, parse_message, read_board, recipient_state,
-    save_delivery_state, wake_decision, watch_board,
+    save_delivery_state, validate_body_form, wake_decision, watch_board,
 )
 
 
@@ -46,11 +46,42 @@ class BoardTests(unittest.TestCase):
                                "Evidence and next action.\n")
         self.assertEqual(parse_message(MESSAGE), message)
         self.assertEqual(format_message(message), MESSAGE)
-        self.assertEqual(set(board_types()), {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED"})
+        self.assertEqual(set(board_types()),
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "DEEP"})
         for name in board_types():
             with self.subTest(name=name):
                 candidate = replace(message, message_type=name)
                 self.assertEqual(parse_message(format_message(candidate)), candidate)
+
+    def test_deep_record_declares_its_five_field_body(self):
+        form = boards.body_form_registry()["DEEP"]
+        self.assertEqual(form.required_fields,
+                         ("window", "pattern", "evidence", "change made", "escalation"))
+        body = ("check-in: ok | slot=deep@2026-12-22T18:10Z | did=1 | blocked=0 | ack=none "
+                "| next=2026-12-23T18:10Z\n"
+                "window: 2026-12-22T00:00Z..2026-12-22T18:00Z\n"
+                "pattern: repeated rebase waits\n"
+                "evidence: PR #837, run 1\n"
+                "change made: pinned the base in the brief\n"
+                "escalation: none")
+        message = parse_message(MESSAGE.replace("type: STATUS", "type: DEEP")
+                                .replace("Evidence and next action.\n", body))
+        self.assertEqual(message.message_type, "DEEP")
+        self.assertEqual(validate_body_form(message),
+                         {"check-in": "ok | slot=deep@2026-12-22T18:10Z | did=1 | blocked=0 "
+                                      "| ack=none | next=2026-12-23T18:10Z",
+                          "window": "2026-12-22T00:00Z..2026-12-22T18:00Z",
+                          "pattern": "repeated rebase waits",
+                          "evidence": "PR #837, run 1",
+                          "change made": "pinned the base in the brief",
+                          "escalation": "none"})
+        for field in ("pattern", "evidence", "change made", "escalation"):
+            with self.subTest(missing=field):
+                with self.assertRaisesRegex(BoardFormatError, f"missing field '{field}'"):
+                    validate_body_form(replace(message,
+                                               body=body.replace(f"{field}: ", "unknown: ", 1)))
+        self.assertEqual(set(board_types()) - {"DEEP"},
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED"})
 
     def test_extended_type_round_trips(self):
         extra = {"READY-PROOF": "The author's exact candidate and proof."}
@@ -93,6 +124,35 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(message.from_role, "author")
         self.assertEqual(message.body, body)
         self.assertEqual(parse_message(format_message(message)), message)
+
+    def test_generation_and_seen_through_envelope_headers_round_trip(self):
+        # A Hub envelope carries the coordination generation it was composed at
+        # and the watermark it had read through; Otto must parse and re-emit
+        # both rather than refuse the fields (HC-4a-R v2 wire-format blocker 1).
+        text = MESSAGE.replace(
+            "reply_to: none\n",
+            "reply_to: none\ngeneration: 3\nseen_through: 7976058211\n")
+        message = parse_message(text)
+        self.assertEqual((message.generation, message.seen_through),
+                         ("3", "7976058211"))
+        self.assertEqual(format_message(message), text)
+        self.assertEqual(parse_message(format_message(message)), message)
+
+    def test_generation_and_seen_through_are_optional_and_independent(self):
+        message = parse_message(MESSAGE)
+        self.assertIsNone(message.generation)
+        self.assertIsNone(message.seen_through)
+        seen = parse_message(MESSAGE.replace(
+            "reply_to: none\n", "reply_to: none\nseen_through: cursor-9\n"))
+        self.assertEqual((seen.generation, seen.seen_through), (None, "cursor-9"))
+
+    def test_generation_must_be_a_nonnegative_integer(self):
+        for bad in ("generation: -1", "generation: 1.0", "generation: three",
+                    "generation: "):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(BoardFormatError, "generation"):
+                    parse_message(MESSAGE.replace(
+                        "reply_to: none\n", f"reply_to: none\n{bad}\n"))
 
     def test_malformed_headers_are_refused(self):
         for text, error in (

@@ -1,12 +1,18 @@
 """The standing-permission ledger: one declared, resolvable home for authority.
 
 A workspace declares, once, **what each role may do without asking**. The ledger
-lives at ``.otto/permissions.toml`` and is read only from a trusted source (a
-supplied trusted checkout root, or a trusted git ref such as ``origin/main``) -
-never from the dirty working tree a session is editing, which could widen its
-own authority mid-run. It is the second instance of the pattern
-:mod:`otto.policies` already proves for branch policy: an input that cannot be
-trusted is refused, never defaulted.
+lives at ``.otto/permissions.toml`` and is read only from a trusted source - a
+git checkout resolved to **one immutable commit** (``origin/main`` when the
+checkout has it, else its ``HEAD``) or an explicit git ref such as
+``origin/main`` - never from the dirty working tree a session is editing, which
+could widen its own authority mid-run. Both paths read the committed blob with
+``git show <commit>:<path>``, so the bytes and the reported commit always agree.
+It is the second instance of the pattern :mod:`otto.policies` already proves for
+branch policy: an input that cannot be trusted is refused, never defaulted.
+
+``.otto/permissions.toml`` is the **role-action** ledger only; a workspace's
+**pack admission** stays in ``.otto/trust.toml``. The two boundaries share this
+one verified-commit reader, so neither is ever read from an editable tree.
 
 Two cases stay cleanly apart on the workspace declaration's top-level
 ``permissions = ".otto/permissions.toml"`` key: a workspace that declares no
@@ -20,6 +26,23 @@ temporary ``supersedes`` grant. It keeps the nested pyramid honest in both
 directions: an ``ask_*`` addressed to the actor's own level or below is not an
 escalation and resolves to ``go + daily_flag``, and no lower role's rule ever
 constrains a higher role.
+
+Three converged bindings hold the model honest (owner, 22 December 2026):
+
+* **S1 - broker custody.** ``owner_only`` names the owner's own authority; a
+  caller is trusted to be the owner only when its custody is independently
+  verified. This module models the actor, not the custody check, which stays
+  with the broker.
+* **S2 - bound, scoped, single grants.** A ``supersedes`` grant is bound to the
+  **canonical content hash** of the rule it names and carries a **monotonic
+  revision**; a changed base rule voided the binding refuses at parse. A grant
+  amends its base rule only inside its own ``(actor, action)`` scope, and at most
+  **one live grant per scoped rule** may govern a query. Expiry is revalidated
+  against a trusted instant (``git_commit_time``), never the wall clock of the
+  session under test.
+* **S3 - no silent self-approval.** The fallback for an *unmatched* action may
+  never be ``go``; ``coverage_findings`` lints every declared action for an
+  explicit rule per role rather than trusting a broad ``*`` glob.
 
 Pure standard library; the only Otto import is the existing root-anchored
 matcher, so this module adds no second glob.
@@ -47,6 +70,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -58,6 +82,8 @@ from .core.documents import matches as _matches
 
 DEFAULT_PERMISSIONS_PATH = ".otto/permissions.toml"
 DEFAULT_PERMISSIONS_REF = "origin/main"
+#: The pack-admission boundary; role actions never live here.
+TRUST_PATH = ".otto/trust.toml"
 PERMISSIONS_KEY = "permissions"
 
 SCHEMA = 1
@@ -68,6 +94,8 @@ ASK_CHAIRMAN = "ask_chairman"
 OWNER_ONLY = "owner_only"
 DENY = "deny"
 DECISIONS = (GO, ASK_LEAD, ASK_CHAIRMAN, OWNER_ONLY, DENY)
+#: S3: an unmatched action may fall back to any of these, but never to ``go``.
+DEFAULT_DECISIONS = (ASK_LEAD, ASK_CHAIRMAN, OWNER_ONLY, DENY)
 
 SILENT = "silent"
 DAILY_FLAG = "daily_flag"
@@ -120,8 +148,9 @@ ACTIONS = (
 ACTION_SET = frozenset(ACTIONS)
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_HASH = re.compile(r"[0-9a-f]{64}")
 _RULE_FIELDS = {"id", "actor", "action", "decision", "notify",
-                "expires", "ceiling", "supersedes"}
+                "expires", "ceiling", "supersedes", "supersedes_hash", "revision"}
 _TOP_FIELDS = {"schema", "default", "rules"}
 
 
@@ -178,6 +207,11 @@ class PermissionRule:
 
     ``line`` is the declaration line when the source text is known, so a verdict
     prints the winning rule's id **and** its source line rather than a guess.
+
+    ``supersedes``/``supersedes_hash``/``revision`` describe a temporary grant:
+    the base rule it amends, the **canonical content hash** that amendment was
+    authored against (S2), and a monotonic revision. ``expires`` bounds it,
+    ``ceiling`` bounds a numeric amount.
     """
     id: str
     actor: str
@@ -187,6 +221,8 @@ class PermissionRule:
     expires: datetime | None = None
     ceiling: int | None = None
     supersedes: str | None = None
+    supersedes_hash: str | None = None
+    revision: int | None = None
     line: int = 0
 
     def actor_matches(self, actor: str) -> bool:
@@ -199,24 +235,79 @@ class PermissionRule:
         return self.expires is None or at < self.expires
 
 
+def rule_content_hash(rule: "PermissionRule") -> str:
+    """The canonical content hash of a rule's **effective** authority (S2).
+
+    A ``supersedes`` grant names a base rule and the hash above; if the base
+    rule's effective content ever changes, the hash no longer matches and the
+    grant is void rather than silently widening. The grant machinery itself
+    (``supersedes``/``supersedes_hash``/``revision``/``line``) is not content.
+    """
+    canonical = "\x1f".join((
+        "id", rule.id,
+        "actor", rule.actor,
+        "action", rule.action,
+        "decision", rule.decision,
+        "notify", rule.notify,
+        "expires", rule.expires.isoformat() if rule.expires else "",
+        "ceiling", "" if rule.ceiling is None else str(rule.ceiling),
+    ))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True)
 class PermissionLedger:
     """A whole declaration: the fallback ``default`` and the declared rules."""
     default: str
     rules: tuple[PermissionRule, ...]
 
+    def _by_id(self):
+        return {rule.id: rule for rule in self.rules}
+
     def _live(self, at):
         return tuple(rule for rule in self.rules if rule.live(at))
 
-    def superseded(self, at) -> frozenset:
-        """The rule ids a live temporary grant amends (and so hides)."""
-        return frozenset(rule.supersedes for rule in self._live(at)
-                         if rule.supersedes is not None)
+    def _hidden_for(self, actor, action, *, amount=None, at=None):
+        """Base-rule ids a live, binding-valid grant hides for *exactly* this query.
+
+        A grant only amends the rule it names **inside its own ``(actor,
+        action)`` scope** (S2), so a grant scoped to the worker never hides an
+        actor-wide base rule from a chairman. A grant whose recorded canonical
+        hash no longer matches its base rule is void (the base rule changed) and
+        the base rule governs again. More than one live grant governing the same
+        scoped query is refused - one live grant per scoped rule.
+        """
+        by_id = self._by_id()
+        hidden: dict[str, list[PermissionRule]] = {}
+        for grant in self.rules:
+            if grant.supersedes is None or not grant.live(at):
+                continue
+            base = by_id.get(grant.supersedes)
+            if base is None:
+                continue
+            if grant.supersedes_hash != rule_content_hash(base):
+                continue
+            if not (grant.actor_matches(actor) and grant.action_matches(action)):
+                continue
+            if grant.ceiling is not None and amount is not None and amount > grant.ceiling:
+                continue
+            hidden.setdefault(base.id, []).append(grant)
+        for base_id, grants in hidden.items():
+            if len(grants) > 1:
+                names = ", ".join(sorted(grant.id for grant in grants))
+                raise PermissionError(
+                    f"rule {base_id!r} is amended by more than one live grant ({names}): "
+                    "one live grant per scoped rule")
+        return frozenset(hidden)
 
     def matching(self, actor, action, *, amount=None, at=None):
-        """Every live rule that matches ``(actor, action)``, in declaration order."""
+        """Every live rule that matches ``(actor, action)``, in declaration order.
+
+        A base rule a live grant amends *for this query* is skipped; the grant
+        itself is a normal candidate, so the strictest of the two still wins.
+        """
         at = at or datetime.now(timezone.utc)
-        hidden = self.superseded(at)
+        hidden = self._hidden_for(actor, action, amount=amount, at=at)
         found = []
         for index, rule in enumerate(self.rules):
             if rule.id in hidden or not rule.live(at):
@@ -352,6 +443,9 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
     default = data.get("default", ASK_LEAD)
     if default not in DECISIONS:
         raise PermissionError(f"default must be one of {', '.join(DECISIONS)}: {default!r}")
+    if default == GO:
+        raise PermissionError(
+            "default may never be 'go': an unmatched action must never self-resolve to go")
     raw_rules = data.get("rules", [])
     if not isinstance(raw_rules, list):
         raise PermissionError("rules must be an array of tables")
@@ -366,8 +460,10 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
         seen[rule.id] = rule
         rules.append(rule)
 
-    # A ``supersedes`` names exactly one rule, and never a ``deny`` or an
-    # ``owner_only``: expiry must always restore the base rule unchanged.
+    # A ``supersedes`` names exactly one rule, never a ``deny`` or ``owner_only``
+    # (expiry must always restore the base rule unchanged), and is bound to that
+    # rule's canonical content hash: a base rule that changed since the grant was
+    # authored makes the binding void and is refused, never widened (S2).
     for rule in rules:
         if rule.supersedes is None:
             continue
@@ -379,6 +475,12 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
             raise PermissionError(
                 f"rule {rule.id!r} supersedes {rule.supersedes!r}, "
                 f"which is {target.decision} and may never be superseded")
+        expected = rule_content_hash(target)
+        if rule.supersedes_hash != expected:
+            raise PermissionError(
+                f"rule {rule.id!r} supersedes {rule.supersedes!r} bound to hash "
+                f"{rule.supersedes_hash!r}, but its canonical content hash is {expected!r}: "
+                "the base rule changed, refusing rather than widening the grant")
     return PermissionLedger(default, tuple(rules))
 
 
@@ -409,8 +511,23 @@ def _rule(entry, label, lines):
     expires = _timestamp(entry["expires"], f"{label}.expires") if "expires" in entry else None
     ceiling = _positive_int(entry["ceiling"], f"{label}.ceiling") if "ceiling" in entry else None
     supersedes = _slug(entry["supersedes"], f"{label}.supersedes") if "supersedes" in entry else None
+    supersedes_hash = entry.get("supersedes_hash")
+    revision = _positive_int(entry["revision"], f"{label}.revision") if "revision" in entry else None
+    if supersedes is not None:
+        if not isinstance(supersedes_hash, str) or not _HASH.fullmatch(supersedes_hash):
+            raise PermissionError(
+                f"{label}.supersedes_hash is required with supersedes: a grant is bound to "
+                "the canonical content hash of the rule it names (64 lowercase hex)")
+        if revision is None:
+            raise PermissionError(
+                f"{label}.revision is required with supersedes: a grant carries a "
+                "monotonic revision")
+    elif supersedes_hash is not None or revision is not None:
+        raise PermissionError(
+            f"{label}: supersedes_hash/revision are only valid beside supersedes")
     return PermissionRule(rule_id, actor, action, decision, notify,
                           expires=expires, ceiling=ceiling, supersedes=supersedes,
+                          supersedes_hash=supersedes_hash, revision=revision,
                           line=lines.get(rule_id, 0))
 
 
@@ -467,39 +584,79 @@ def _as_root(value):
         return None
 
 
-def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
-    """Return ``(text, commit)`` read from a trusted root or git ref.
+def _checkout(root):
+    """``(top-level, workspace-prefix)`` for a checkout-relative ``root``.
 
-    ``source`` is a trusted checkout root (an existing directory, read from
-    disk) or a git ref such as ``origin/main`` (read with ``git show``, relative
-    to ``repo``). The working tree is never consulted when a ref is named: that
-    is the whole point of the mechanism, so a session that edits the ledger - or
-    moves the local ref its checkout calls ``origin/main`` - resolves the
-    **committed** answer.
+    The prefix (``""`` at the top level, ``"dev/"`` for the ``dev/`` workspace)
+    is what makes a **nested** workspace's ledger resolve at ``dev/.otto/...``
+    instead of the repository root.
+    """
+    top = _git(root, "rev-parse", "--show-toplevel").strip()
+    prefix = _git(root, "rev-parse", "--show-prefix").strip()
+    return top, prefix
+
+
+def _trusted_ref(root):
+    """The protected default branch this checkout trusts, else its ``HEAD``."""
+    for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
+        try:
+            _git(root, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+        except PermissionError:
+            continue
+        return candidate
+    return "HEAD"
+
+
+def _show_blob(root, commit, blob, *, where):
+    """Read ``blob`` at exactly ``commit`` - the immutable object, never the tree."""
+    try:
+        return _git(root, "show", f"{commit}:{blob}")
+    except PermissionError as exc:
+        detail = str(exc)
+        if ("does not exist in" in detail or "exists on disk, but not in" in detail
+                or "unknown revision" in detail or "invalid object name" in detail):
+            raise PermissionError(f"trusted permission ledger is missing at {where}") from exc
+        raise
+
+
+def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
+    """Return ``(text, commit)`` read from a trusted checkout or git ref.
+
+    ``source`` is a trusted checkout root (read from its protected default
+    branch, ``origin/main`` when present, else its ``HEAD``) or a git ref such as
+    ``origin/main`` (read relative to ``repo``). Either way the commit is
+    resolved **once** and the blob read at that immutable commit with ``git
+    show``: the working tree is never consulted, so a session that edits the
+    ledger - or moves the local ref its checkout calls ``origin/main`` - still
+    resolves the committed answer, and a caller can pin the returned commit.
     """
     path = permissions_path(path)
     root = _as_root(source)
     if root is not None:
-        target = root / path
-        try:
-            text = target.read_text(encoding="utf-8")
-        except FileNotFoundError as exc:
-            raise PermissionError(f"trusted permission ledger is missing at {target}") from exc
-        except (OSError, UnicodeError) as exc:
-            raise PermissionError(f"trusted permission ledger cannot be read at {target}: {exc}") from exc
-        return text, _git(root, "rev-parse", "HEAD").strip()
+        _, prefix = _checkout(root)
+        ref = _trusted_ref(root)
+        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
+        blob = f"{prefix}{path}"
+        return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
     ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
     if base is None:
         raise PermissionError(
             f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
-    try:
-        text = _git(base, "show", f"{ref}:{path}")
-    except PermissionError as exc:
-        if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
-            raise PermissionError(f"trusted permission ledger is missing at {ref}:{path}") from exc
-        raise
-    return text, _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    _, prefix = _checkout(base)
+    commit = _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    blob = f"{prefix}{path}"
+    return _show_blob(base, commit, blob, where=f"{ref}:{blob}"), commit
+
+
+def git_commit_time(root, commit) -> datetime:
+    """The committer instant of ``commit`` (trusted UTC).
+
+    Expiry is revalidated against this rather than the wall clock of the session
+    under test: pass ``at=git_commit_time(...)`` to :meth:`PermissionLedger.resolve`.
+    """
+    return _timestamp(_git(Path(root), "show", "-s", "--format=%cI", commit).strip(),
+                      "commit time")
 
 
 def parse_source(text) -> PermissionLedger:
@@ -512,7 +669,7 @@ def parse_source(text) -> PermissionLedger:
 
 
 def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
-    """Parse the ledger read from the trusted root or ref."""
+    """Parse the ledger read from the trusted checkout or ref."""
     text, ledger_commit = read_source_permissions(source, repo=repo, path=path)
     return parse_source(text), ledger_commit
 
@@ -545,6 +702,23 @@ def _read_declaration(root):
         return None
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         raise PermissionError(f"cannot read the workspace declaration at {path}: {exc}") from exc
+
+
+def coverage_findings(ledger) -> tuple:
+    """The ``(role, action)`` pairs an explicit rule does not pin (S3 lint).
+
+    S3: every declared action should carry an explicit rule per role rather than
+    riding a broad ``*`` glob. This reports the gaps; it refuses nothing, so a
+    workspace keeps resolving while an author tightens the ledger.
+    """
+    findings = []
+    for role in ROLES:
+        for action in ACTIONS:
+            explicit = any(rule.action == action and rule.actor in (role, ANY)
+                           for rule in ledger.rules)
+            if not explicit:
+                findings.append((role, action))
+    return tuple(findings)
 
 
 #: The shipped ledger: the nested pyramid, wide where the work is, and
@@ -766,7 +940,8 @@ def _rule_json(rule):
     return {"id": rule.id, "actor": rule.actor, "action": rule.action,
             "decision": rule.decision, "notify": rule.notify, "line": rule.line,
             "expires": rule.expires.isoformat() if rule.expires else None,
-            "ceiling": rule.ceiling, "supersedes": rule.supersedes}
+            "ceiling": rule.ceiling, "supersedes": rule.supersedes,
+            "supersedes_hash": rule.supersedes_hash, "revision": rule.revision}
 
 
 def _decision_json(decision):

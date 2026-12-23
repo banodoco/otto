@@ -201,11 +201,127 @@ Push and preserve in-flight work, or explicitly inventory local/unpushed work an
 
 Use [Release qualification and closure](release-qualification.md#procedure). The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one. The lead also dispositions every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) as `landed`, `carried` or `declined` before the release closes.
 
+#### Release qualification triggers and ownership
+
+Two triggers start qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence).
+
+- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.
+- **Automatic Freeze and full qualification** — once **all three** hold, within **one Fast Pulse**:
+  1. every plan and fix row is `merged` on `release/<N>/main` or explicitly `carried` (no row still open);
+  2. **zero** new failures against the served release on the exact head;
+  3. `unresolved(release) == []` — every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) has reached one terminal state (`landed`, `carried` or `declined`).
+
+  At that point the Release Lead freezes the exact integrated candidate and runs the full qualification in the same pass. No separate authorisation is needed: the trigger *is* the authorisation within the release's accepted bar.
+
+**Cut-date backstop.** When the automatic trigger has not fired by the declared cut date, the Release Lead reserves `cut date − (full run + one fix + re-run)` to prove or fail the release. Any plan or fix row still unfinished at that reserve line is escalated to the **Owner** as an unfinished item — carried or cut by the Owner's decision, never silently absorbed.
+
+**CI-Starvation and release-speed escalation (AWS proof offload).** Hosted CI is a shared dependency, not an authority. When hosted CI stalls org-wide — `in_progress == 0` with `queued > 0` for **more than 15 minutes**, the signature of a billing/account/concurrency freeze — or when hosted queue depth threatens a release Freeze/Qualification cut-line, the Release Lead does **both**: (a) immediately **raises a Tier-3 Owner escalation** to check org billing and Actions status, and (b) **offloads Linux and Windows proofs immediately to dedicated AWS EC2 proof hosts** (`t3.2xlarge`, isolated checkout per shard, the exact `.github/workflows` environment and filters) rather than idling on hosted queues. The offloaded proof is the same command on the same pinned head; a hosted queue is never a qualification blocker while a reviewed proof host is available. This is a routing decision inside the release's accepted bar, not a new spend or permission: record the host, shard and exact command with the result.
+
+**Explicit multi-OS proof coverage and AWS Windows proof hosts.** Qualification evidence records **Linux, Windows and macOS separately**; one green OS never stands in for another. Linux and **Windows Server** (real x86_64 Windows — NT/NTFS/PowerShell/Win32, the same OS family as `windows-latest`) are first-class AWS EC2 proof targets: Windows via an owner-deployed Windows LaunchTemplate plus a `WindowsJobDocument` using `aws:runPowerShellScript`, or hosted `windows-latest` runners when available. **macOS** stays on hosted / per-minute Apple-Silicon runners, or on a single 24h `mac2.metal` Dedicated Host strictly for release-qualification emergencies, because Apple's 24h allocation lock makes it unsuitable for routine proof. The Release Lead names the required OS set from the release bar and records each OS result against the exact candidate; a missing OS is a missing claim, never an implicit pass.
+
+**Early cut — assigned to the Initiative Lead.** The Initiative Lead never freezes and never runs a qualification check; its cut role is to **flag** an early cut when **all four** conditions below hold at the same time, then hand the Release Lead the facts. Flagging is not deciding — the Release Lead confirms the facts and the Owner decides (see the [request template](programme-triage.md#early-cut-request)). The four conditions are:
+
+1. **>= 80%** of included plans are `merged` on `release/<N>/main`, with **at least one complete headline promise** landed;
+2. **<= 3** plans remain, each forecast to take **more than one full qualification cycle**, or with **zero landings across two Deep Dives / 24h**;
+3. **no landed plan depends on the remaining tail**, and **no never-slips item sits in the tail**;
+4. **`Release N-1` is already published** or will be published before `N` qualifies.
+
+If the tail is **entangled** with landed work — a shared surface, pin or contract — the Initiative Lead must **not** propose a cut; it asks the Release Lead for a **separation plan** instead, so the tail can be decoupled before any cut is considered.
+
 Freeze or identify the exact integrated candidate as the local bar requires. Separate project acceptance, package/release publication, installed artifact identity and actual consumer adoption. A version string, tag, reviewed PR or merged project does not establish qualification. Verify the immutable source-to-artifact mapping and actual authorized publication decision; do not move tags or consumer pins, turn on live automation, or spend without authority. Required missing/stale proof blocks qualification; explicitly record accepted limitations at the proper decision level. Use the selected workspace's accepted qualification/publication/carry procedure and guard when available; the lead remains the accountable receiver for missing claims. If the required guard or integrated proof does not exist, stop at that boundary rather than inventing a passing check or publication command. This page only hands off those decisions and evidence.
 
 When work is carried, the lead and receiving owner record moved scope, existing canonical project/task and continuing lane refs, exact continuation head, decisions, holds, evidence, consumed reviews, actual receiver or explicitly unassigned state. Preserve the sending release's historical result; do not duplicate the lane or overwrite progress. Reconcile retained writers and changed local custody before continuing.
 
+##### Continuous-Execution Carry Invariant
+
+Carrying a live plan or lane from Release `N` to `N+1` moves **live execution authority**, not just plan rows. A carry is incomplete until the receiving Release Lead records `State: running`, inherits `Go:` unless the Owner has explicitly written `HOLD`, binds the active host/holder and schedule, and keeps Stage-1 workers executing on the existing branch until the single atomic branch-retarget lands. A live carried lane MUST NOT revert to `prepared`/standby; a row that shows a carried lane as merely re-planned has lost its authority and must be corrected before any dependent starts.
+
 For populated adoption, use the accepted foundation preview/apply with the actual current preservation snapshot, exact released pin and reviewed delta; rehearse before applying. Preserve all authored state, IDs, live tasks, evidence, boards, branches and writers. Refuse stale/conflicting/foreign targets before effects; report actual partial/uncertain effects and bounded recovery without undoing later authored work. Repeat to prove the no-op. Only retire an old bootstrap after installed inherited reading and actual supported handoff replace every required binding. A review of the proposal or package publication is not proof of later adoption. The lead closes the organizational release only after all required actual receipts and remaining-claim dispositions are accepted.
+
+#### Qualification session brief
+
+One compact, reusable brief starts a **Qualifier** for a release. It is a bounded role, not a second release lead and not a new capability band: the Qualifier maps to the existing pooled **`lead` route** — Gemini 4 Neon (`gcp/google/gemini-4-neon`) with `delegate_to: N` — so it runs the reserved GPU/budget host itself, keeps the judgment and the frozen verdict, and **farms the individual checks out to cheap DeepSeek `N` workers**. Copy the block below into the release's dedicated Qualification issue and fill the angle-bracketed fields; keep it short — the release master and its linked project records hold the detail, this brief only points at them.
+
+```text
+Qualification session — <release>
+
+Role:        qualifier            (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
+Candidate:   <repo>@<frozen SHA>  (post-Freeze; any SHA change invalidates the affected proof)
+Release lead:<role token>         (sole merge, freeze and cut authority)
+Board:       <dedicated Qualification issue #N>, bidirectionally linked to the Release Lead
+             board <owner/repo#M> — the two issues link each other, not to a stray comment.
+
+Authority:
+  - The Qualifier is READ / VERIFY / PROOF only. It may check out the candidate, run the
+    focused commands and post evidence. It has ZERO independent greenlight: it never
+    merges, freezes, cuts, tags, publishes, moves a consumer pin, or turns on live
+    automation. The Release Lead is the only actor who merges, freezes and cuts.
+  - Farming: hand each separable check (checkout, GitHub/workflow access, focused tests,
+    per-artefact digests) to an `N` worker; the Qualifier keeps the judgment and the
+    final verdict. The helper grant is `N`; record any shortfall.
+
+Launch preflight (assert, do not assume — fail loudly, never degrade silently):
+  - Model resolution: confirm the host's `modelRoles` resolves `N`/DeepSeek to the
+    intended deployment, and that `~/.omp/agent/config.yml` is synced (run `sync-omp`
+    after any `modelRoles` edit). Then SPAWN one real `scout`/`task` subagent and prove,
+    from its observed route line, that it actually ran on route `N` / DeepSeek — a
+    silent fallback to Neon is a launch failure, not a pass. Record the observed route.
+  - GitHub broker auth: verify `gh` is authenticated and can read the candidate repo and
+    its workflows BEFORE the first live pass; a passed preflight with an unauthenticated
+    broker is void.
+  - Record each assertion's exact command and exit on the Qualification issue.
+
+Feedback loop (durable, not ad-hoc):
+  - Every 3h, fold live qualification friction back into the CANONICAL sources:
+    this `qualifier` role and brief, and the new-role/host launch process
+    ([Start a session](start-session.md)). A friction that is not yet encoded there is
+    not fixed — file the concrete PR/backlog item, never just a nudge comment.
+
+Evidence home (one rolling PR, batched at checkpoints):
+  - ONE SHA-keyed evidence PR per candidate, keyed by the candidate SHA and carrying
+    `checks.md`. Use one rolling PR for the whole qualification rather than a PR per
+    check; append each completed check and push at the agreed checkpoints (never
+    per-command, never live-streamed).
+
+Phases:
+  - Phase-0 Pre-Qual — cheap preflight started as soon as the candidate ref exists:
+    repo checkout, GitHub/workflow access, routing/aliases resolve, focused commands
+    run. Coalesced wakes (no per-command restart), deliberately low cost. A
+    `--workspace home` run is COORDINATION ONLY — it proves the host can reach the
+    candidate and the tools, never that an artefact installs or behaves.
+  - Phase-1 Immutable Full-Qual — runs only AFTER the Release Lead's Freeze, against the
+    frozen SHA, under the reserved GPU/budget reference. ANY SHA change invalidates the
+    proof for every artefact it covered; re-run the affected checks, keep the rest.
+
+Budget/host:  <reserved GPU/budget ref>   (never spend outside the reservation)
+Wake path:    <cadence schedule>   and   <event wake channel + cursor>
+Return:       READY-PROOF per check on the Qualification issue, and a CLAIM/STATUS
+              cadence there; the Qualifier never posts a greenlight on the Lead board.
+```
+
+The brief is bound from the release master; the Qualifier holds no authority the lead did not delegate, and a routine preflight pass cannot stand in for the phased proof above. Keep both wake paths (scheduled cadence and event wake) and the reachability directory in the brief, as [Start a session](start-session.md#new-role-launch-and-first-wake-verification) requires.
+
+#### Lead → Operator launch contract
+
+The Release Lead never stands up a Qualifier host by hand inside the release records. It issues **one launch request** to the Operator (through the relay) naming exactly what to bring up and under what authority; the Operator brings up the host and reports the observed first wake, and the **receiver's proof — not the launch text — closes the start** ([Start a session](start-session.md#launch)).
+
+```text
+REQUEST — launch a Qualification host (Lead → Operator/Relay)
+
+Candidate release:  <release name/id>
+Dedicated issue:    <owner/repo#N>   (Qualification issue, bidirectionally linked to the
+                                      Release Lead board <owner/repo#M>)
+Host size:          <e.g. t3.large>  (sized to Phase-0 Pre-Qual; escalated only on evidence)
+Workspace mode:     <--workspace home | pinned workspace>   (the launch mode the Qualifier runs in)
+Route / role:       qualifier        (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
+GPU budget ref:     <reserved GPU/budget reference, or "none for Phase-0">
+Freeze gate:        Phase-1 Immutable Full-Qual starts only after the Release Lead's Freeze.
+Return:             Operator reports the host identity and the observed first wake; the
+                    Qualifier posts CLAIM + first STATUS on <owner/repo#N>. Otto installs
+                    no schedule (operator-managed): the Operator installs both wake paths.
+```
+
+The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode and the GPU budget reference, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
 
 ## Completion
 

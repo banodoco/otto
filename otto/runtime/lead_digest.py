@@ -578,14 +578,17 @@ def repo_name(repo: Path | str) -> str:
 
 def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS,
                now: datetime | None = None) -> dict[str, Any]:
-    """Task-card progress between the window's baseline and ``ref``.
+    """Task-card progress between the window's baseline and its end at ``now``.
 
-    The baseline SHA comes from ``git rev-list -1 --first-parent --before=<iso>
-    <ref>`` — **history**, never the local reflog, so a fresh clone or a bare
-    mirror still resolves the right one. Each side is then read with the one
-    card-row reader, and the two are reported side by side: ``+N new`` cards sit
-    beside ``+M done`` so that adding work can never masquerade as a regression.
-    No baseline (a shallow clone, a first push) is ``n/a``, never ``+0``.
+    Both ends come from ``git rev-list -1 --first-parent --before=<iso> <ref>``
+    — **history**, never the local reflog, so a fresh clone or a bare mirror
+    still resolves the right one: the baseline at the window's start, the tip at
+    ``now``. Reading the tip at ``now`` rather than at ``ref`` itself is what keeps
+    ``otto task pulse --at <t>`` honest: a card completed after ``<t>`` is not in
+    ``<t>``'s window. Each side is then read with the one card-row reader, and the
+    two are reported side by side: ``+N new`` cards sit beside ``+M done`` so that
+    adding work can never masquerade as a regression. No baseline, or no commit at
+    the window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
     """
     moment = _now(now)
     start = moment - timedelta(hours=float(hours))
@@ -602,12 +605,22 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
         result["note"] = (baseline.stderr.strip() if baseline is not None and baseline.stderr
                           else "git rev-list failed")
         return result
+    end_read = _run_git(repo, "rev-list", "-1", "--first-parent",
+                        f"--before={moment.isoformat()}", ref)
+    if end_read is None or end_read.returncode:
+        result["note"] = (end_read.stderr.strip() if end_read is not None and end_read.stderr
+                          else "git rev-list failed")
+        return result
     sha = (baseline.stdout or "").strip().split("\n")[0]
     if not sha:
         result["note"] = "n/a — no commit before the window start (shallow or empty history)"
         return result
     result["baseline"] = sha
-    for label, revision in (("before", sha), ("after", ref)):
+    tip = (end_read.stdout or "").strip().split("\n")[0]
+    if not tip:
+        result["note"] = "n/a — no commit at the window end (shallow or empty history)"
+        return result
+    for label, revision in (("before", sha), ("after", tip)):
         done, total = _count_cards(repo, revision)
         if total is None:
             result["note"] = f"n/a — {revision} could not be read"

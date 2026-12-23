@@ -1,10 +1,11 @@
-"""SP-1: the standing-permission ledger, its trusted reader and strict resolver.
+"""SP-1: the standing-permission ledger, its verified-commit reader, strict resolver.
 
 Behavioural fixtures, not implementation tests: the strict order and its
 deterministic tie-break, the two clean missing-ledger cases, the trusted-source
-read that a dirty tree or a moved ref cannot widen, expiry, ceilings, the
-temporary ``supersedes`` grant, the four gates, and the refusal of anything
-outside the declared vocabularies.
+read that a dirty tree, an uncommitted file or a moved ref cannot widen, expiry,
+ceilings, the **bound and scoped** temporary ``supersedes`` grant (S2), the
+no-silent-self-approval fallback (S3), the four gates, and the refusal of
+anything outside the declared vocabularies.
 """
 import json
 import subprocess
@@ -17,10 +18,11 @@ from pathlib import Path
 
 from otto.permissions import (ACTION_SET, ACTIONS, ASK_CHAIRMAN, ASK_LEAD, DECISIONS,
                               DENY, GATES, GO, NOTIFIES, OWNER_ONLY, ROLES, SILENT,
-                              INTERRUPT, DAILY_FLAG, PermissionError, declaration_source,
-                              load_permissions, load_workspace_permissions, main,
-                              owner_only_gates, packaged_permissions, parse_permissions,
-                              parse_source, permissions_path, read_source_permissions,
+                              INTERRUPT, DAILY_FLAG, PermissionError, coverage_findings,
+                              declaration_source, git_commit_time, load_permissions,
+                              load_workspace_permissions, main, owner_only_gates,
+                              packaged_permissions, parse_permissions, parse_source,
+                              permissions_path, read_source_permissions, rule_content_hash,
                               who_decides_what)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +32,24 @@ NOW = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
 
 def _ledger(body, default='ask_lead'):
     return parse_source(f'schema = 1\ndefault = "{default}"\n' + textwrap.dedent(body))
+
+
+def _rule_block(**fields):
+    """Render one ``[[rules]]`` table; ``supersedes_hash``/``revision`` included."""
+    rows = ["[[rules]]"]
+    for key, value in fields.items():
+        rows.append(f'{key} = "{value}"' if isinstance(value, str) else f"{key} = {value}")
+    return "\n".join(rows)
+
+
+def _content_hash(**fields):
+    """The canonical content hash the module assigns one simple rule (S2 binding)."""
+    ledger = parse_source('schema = 1\ndefault = "ask_lead"\n' + _rule_block(**fields))
+    return rule_content_hash(ledger.rules[0])
+
+
+def _ledger_with(*blocks, default="ask_lead"):
+    return parse_source(f'schema = 1\ndefault = "{default}"\n' + "\n".join(blocks) + "\n")
 
 
 #: A ledger that exercises every field: a broad ``go``, a stricter specific
@@ -85,6 +105,11 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             parse_permissions({"schema": 1, "default": "maybe", "rules": []})
 
+    def test_default_may_never_be_go(self):
+        # S3: an unmatched action must never self-resolve to go.
+        with self.assertRaises(PermissionError):
+            parse_permissions({"schema": 1, "default": "go", "rules": []})
+
     def test_unknown_rule_field_is_refused(self):
         with self.assertRaises(PermissionError):
             parse_permissions({"rules": [
@@ -131,6 +156,49 @@ class ParseTests(unittest.TestCase):
             parse_permissions({"rules": [
                 {"id": "a", "actor": "worker", "action": "*", "decision": "go",
                  "notify": "silent", "expires": "soon"}]})
+
+    def test_a_grant_without_a_binding_hash_is_refused(self):
+        # S2: a supersedes grant must be bound to the base rule's content hash.
+        with self.assertRaises(PermissionError):
+            _ledger("""
+                [[rules]]
+                id = "base"
+                actor = "worker"
+                action = "board.post"
+                decision = "ask_lead"
+                notify = "silent"
+
+                [[rules]]
+                id = "temp"
+                actor = "worker"
+                action = "board.post"
+                decision = "go"
+                notify = "daily_flag"
+                supersedes = "base"
+                revision = 1
+            """)
+
+    def test_a_grant_without_a_revision_is_refused(self):
+        base = dict(id="base", actor="worker", action="board.post",
+                    decision="ask_lead", notify="silent")
+        with self.assertRaises(PermissionError):
+            _ledger(_rule_block(**base) + "\n" + _rule_block(
+                id="temp", actor="worker", action="board.post", decision="go",
+                notify="daily_flag", supersedes="base",
+                supersedes_hash=_content_hash(**base)))
+
+    def test_a_grant_bound_to_a_changed_base_rule_is_refused(self):
+        # The hash pins the base rule's canonical content: a later edit of the
+        # base rule (same id, new decision) voids the binding and is refused.
+        stale = _content_hash(id="base", actor="worker", action="board.post",
+                              decision="ask_lead", notify="silent")
+        changed = dict(id="base", actor="worker", action="board.post",
+                       decision="deny", notify="silent")
+        with self.assertRaises(PermissionError):
+            _ledger(_rule_block(**changed) + "\n" + _rule_block(
+                id="temp", actor="worker", action="board.post", decision="go",
+                notify="daily_flag", supersedes="base",
+                supersedes_hash=stale, revision=1))
 
 
 class ResolverTests(unittest.TestCase):
@@ -279,53 +347,42 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(outside.rule, "core")
 
     def test_a_superseding_grant_hides_only_the_rule_it_names(self):
-        ledger = _ledger("""
-            [[rules]]
-            id = "core"
-            actor = "worker"
-            action = "*"
-            decision = "ask_lead"
-            notify = "silent"
-
-            [[rules]]
-            id = "other"
-            actor = "worker"
-            action = "board.post"
-            decision = "deny"
-            notify = "silent"
-
-            [[rules]]
-            id = "temp"
-            actor = "worker"
-            action = "board.post"
-            decision = "go"
-            notify = "daily_flag"
-            supersedes = "core"
-            expires = "2026-12-24T00:00:00+00:00"
-        """)
+        core = dict(id="core", actor="worker", action="*", decision="ask_lead", notify="silent")
+        other = dict(id="other", actor="worker", action="board.post", decision="deny",
+                     notify="silent")
+        grant = dict(id="temp", actor="worker", action="board.post", decision="go",
+                     notify="daily_flag", supersedes="core",
+                     supersedes_hash=_content_hash(**core), revision=1,
+                     expires="2026-12-24T00:00:00+00:00")
+        ledger = _ledger_with(_rule_block(**core), _rule_block(**other), _rule_block(**grant))
         # The grant hides `core`; `other` (a deny on the same action) still governs.
         self.assertEqual(ledger.resolve("worker", "board.post", at=NOW).rule, "other")
         self.assertEqual(ledger.resolve("worker", "board.post",
                                         at=NOW + timedelta(days=2)).rule, "other")
 
-    def test_a_superseding_grant_restores_the_base_rule_on_expiry(self):
-        ledger = _ledger("""
-            [[rules]]
-            id = "core"
-            actor = "worker"
-            action = "board.post"
-            decision = "ask_lead"
-            notify = "silent"
+    def test_a_grant_only_amends_inside_its_own_scope(self):
+        # S2: the grant is scoped to the worker, so the actor-wide base rule is
+        # not hidden from a chairman - the fix for a global ``superseded`` set.
+        core = dict(id="core", actor="*", action="board.post", decision="go", notify="silent")
+        grant = dict(id="temp", actor="worker", action="board.post", decision="ask_lead",
+                     notify="silent", supersedes="core",
+                     supersedes_hash=_content_hash(**core), revision=1,
+                     expires="2026-12-24T00:00:00+00:00")
+        ledger = _ledger_with(_rule_block(**core), _rule_block(**grant))
+        self.assertEqual(ledger.resolve("worker", "board.post", at=NOW).rule, "temp")
+        self.assertEqual(ledger.resolve("worker", "board.post", at=NOW).decision, ASK_LEAD)
+        # The chairman is outside the grant's scope: the base rule governs unchanged.
+        self.assertEqual(ledger.resolve("chairman", "board.post", at=NOW).rule, "core")
+        self.assertEqual(ledger.resolve("chairman", "board.post", at=NOW).decision, GO)
 
-            [[rules]]
-            id = "temp"
-            actor = "worker"
-            action = "board.post"
-            decision = "go"
-            notify = "daily_flag"
-            supersedes = "core"
-            expires = "2026-12-23T00:30:00+00:00"
-        """)
+    def test_a_superseding_grant_restores_the_base_rule_on_expiry(self):
+        core = dict(id="core", actor="worker", action="board.post", decision="ask_lead",
+                    notify="silent")
+        grant = dict(id="temp", actor="worker", action="board.post", decision="go",
+                     notify="daily_flag", supersedes="core",
+                     supersedes_hash=_content_hash(**core), revision=1,
+                     expires="2026-12-23T00:30:00+00:00")
+        ledger = _ledger_with(_rule_block(**core), _rule_block(**grant))
         live = ledger.resolve("worker", "board.post", at=NOW)
         self.assertEqual(live.rule, "temp")
         self.assertEqual(live.outcome, "ACT+FLAG")
@@ -333,25 +390,29 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(lapsed.rule, "core")
         self.assertEqual(lapsed.decision, ASK_LEAD)
 
+    def test_two_live_grants_for_one_rule_are_refused(self):
+        # S2: one live grant per scoped rule.
+        core = dict(id="core", actor="worker", action="board.post", decision="ask_lead",
+                    notify="silent")
+        binding = dict(supersedes="core", supersedes_hash=_content_hash(**core),
+                       expires="2026-12-24T00:00:00+00:00")
+        first = dict(id="grant-a", actor="worker", action="board.post", decision="go",
+                     notify="silent", revision=1, **binding)
+        second = dict(id="grant-b", actor="worker", action="board.post", decision="go",
+                      notify="daily_flag", revision=2, **binding)
+        ledger = _ledger_with(_rule_block(**core), _rule_block(**first), _rule_block(**second))
+        with self.assertRaises(PermissionError):
+            ledger.resolve("worker", "board.post", at=NOW)
+
     def test_a_grant_may_never_supersede_a_deny_or_owner_only(self):
         for target in ("deny", "owner_only"):
+            base = dict(id="base", actor="worker", action="security.iam",
+                        decision=target, notify="silent")
             with self.assertRaises(PermissionError):
-                _ledger(f"""
-                    [[rules]]
-                    id = "base"
-                    actor = "worker"
-                    action = "security.iam"
-                    decision = "{target}"
-                    notify = "silent"
-
-                    [[rules]]
-                    id = "temp"
-                    actor = "worker"
-                    action = "security.iam"
-                    decision = "go"
-                    notify = "daily_flag"
-                    supersedes = "base"
-                """)
+                _ledger(_rule_block(**base) + "\n" + _rule_block(
+                    id="temp", actor="worker", action="security.iam", decision="go",
+                    notify="daily_flag", supersedes="base",
+                    supersedes_hash=_content_hash(**base), revision=1))
 
     def test_a_grant_superseding_an_unknown_rule_is_refused(self):
         with self.assertRaises(PermissionError):
@@ -363,7 +424,27 @@ class ResolverTests(unittest.TestCase):
                 decision = "go"
                 notify = "silent"
                 supersedes = "ghost"
-            """)
+                supersedes_hash = "%s"
+                revision = 1
+            """ % ("0" * 64))
+
+
+class CoverageTests(unittest.TestCase):
+    def test_the_lint_reports_actions_no_explicit_rule_pins(self):
+        # S3: the packaged defaults ride broad globs, so most actions are unpinned.
+        findings = coverage_findings(packaged_permissions())
+        self.assertIn(("worker", "spend.commit"), findings)
+        self.assertIn(("chairman", "board.post"), findings)
+
+    def test_a_fully_pinned_ledger_has_no_findings(self):
+        blocks = []
+        for role in ROLES:
+            for action in ACTIONS:
+                blocks.append(_rule_block(id=f"{role}-{action.replace('.', '-')}",
+                                          actor=role, action=action, decision="go",
+                                          notify="silent"))
+        ledger = _ledger_with(*blocks)
+        self.assertEqual(coverage_findings(ledger), ())
 
 
 class PackagedDefaultTests(unittest.TestCase):
@@ -465,6 +546,38 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("worker-lock", text)
         self.assertEqual(commit, self._git("rev-parse", "HEAD"))
 
+    def test_a_checkout_read_never_consults_the_dirty_tree(self):
+        # The committed blob is read, so an uncommitted widening changes nothing.
+        self._write(LEDGER_PATH, self._ledger_text(decision="go"))
+        ledger, commit = load_permissions(self.repo, path=LEDGER_PATH)
+        self.assertEqual(commit, self._git("rev-parse", "origin/main"))
+        self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, DENY)
+
+    def test_an_uncommitted_ledger_is_not_trusted(self):
+        (self.repo / "dev").mkdir()
+        self._write("dev/.otto-marker", "x")
+        self._commit("a committed tree")
+        (self.repo / "dev" / ".otto").mkdir()
+        self._write("dev/.otto/permissions.toml", self._ledger_text(decision="go"))
+        with self.assertRaises(PermissionError):
+            read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+
+    def test_a_nested_workspace_reads_its_own_dev_dot_otto(self):
+        nested = self._ledger_text(decision="go").replace("worker-lock", "dev-lock")
+        (self.repo / "dev" / ".otto").mkdir(parents=True)
+        self._write("dev/.otto/permissions.toml", nested)
+        self._commit("add the nested workspace ledger")
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD")
+        # The `dev/` workspace resolves `dev/.otto/permissions.toml`...
+        text, commit = read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        self.assertIn("dev-lock", text)
+        self.assertNotIn("worker-lock", text)
+        self.assertEqual(commit, self._git("rev-parse", "HEAD"))
+        # ...while the repository root resolves its own `.otto/permissions.toml`.
+        root_text, _ = read_source_permissions(self.repo, path=".otto/permissions.toml")
+        self.assertIn("worker-lock", root_text)
+        self.assertNotIn("dev-lock", root_text)
+
     def test_a_ref_read_returns_the_committed_answer(self):
         ledger, commit = load_permissions("origin/main", repo=self.repo, path=LEDGER_PATH)
         self.assertEqual(commit, self._git("rev-parse", "origin/main"))
@@ -493,6 +606,11 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             load_permissions("origin/main", repo=self.repo, path=".otto/absent.toml")
 
+    def test_git_commit_time_is_the_trusted_instant(self):
+        when = git_commit_time(self.repo, self._git("rev-parse", "HEAD"))
+        self.assertEqual(when.tzinfo, timezone.utc)
+        self.assertIsInstance(when, datetime)
+
     def test_an_enrolled_workspace_whose_ledger_is_missing_is_refused(self):
         (self.repo / "otto.toml").write_text(
             'version = 1\npermissions = ".otto/absent.toml"\n', encoding="utf-8")
@@ -514,6 +632,8 @@ class ReaderTests(unittest.TestCase):
 
     def test_a_malformed_enrolled_ledger_is_refused(self):
         self._write(LEDGER_PATH, "schema = 1\n[[rules]]\nid = \"x\"\n")
+        self._commit("malform the ledger")
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD")
         (self.repo / "otto.toml").write_text(
             f'version = 1\npermissions = "{LEDGER_PATH}"\n', encoding="utf-8")
         with self.assertRaises(PermissionError):
