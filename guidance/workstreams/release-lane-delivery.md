@@ -207,6 +207,91 @@ When work is carried, the lead and receiving owner record moved scope, existing 
 
 For populated adoption, use the accepted foundation preview/apply with the actual current preservation snapshot, exact released pin and reviewed delta; rehearse before applying. Preserve all authored state, IDs, live tasks, evidence, boards, branches and writers. Refuse stale/conflicting/foreign targets before effects; report actual partial/uncertain effects and bounded recovery without undoing later authored work. Repeat to prove the no-op. Only retire an old bootstrap after installed inherited reading and actual supported handoff replace every required binding. A review of the proposal or package publication is not proof of later adoption. The lead closes the organizational release only after all required actual receipts and remaining-claim dispositions are accepted.
 
+#### Qualification session brief
+
+One compact, reusable brief starts a **Qualifier** for a release. It is a bounded role, not a second release lead and not a new capability band: the Qualifier maps to the existing pooled **`lead` route** — Gemini 4 Neon (`gcp/google/gemini-4-neon`) with `delegate_to: N` — so it runs the reserved GPU/budget host itself, keeps the judgment and the frozen verdict, and **farms the individual checks out to cheap DeepSeek `N` workers**. Copy the block below into the release's dedicated Qualification issue and fill the angle-bracketed fields; keep it short — the release master and its linked project records hold the detail, this brief only points at them.
+
+```text
+Qualification session — <release>
+
+Role:        qualifier            (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
+Candidate:   <repo>@<frozen SHA>  (post-Freeze; any SHA change invalidates the affected proof)
+Release lead:<role token>         (sole merge, freeze and cut authority)
+Board:       <dedicated Qualification issue #N>, bidirectionally linked to the Release Lead
+             board <owner/repo#M> — the two issues link each other, not to a stray comment.
+
+Authority:
+  - The Qualifier is READ / VERIFY / PROOF only. It may check out the candidate, run the
+    focused commands and post evidence. It has ZERO independent greenlight: it never
+    merges, freezes, cuts, tags, publishes, moves a consumer pin, or turns on live
+    automation. The Release Lead is the only actor who merges, freezes and cuts.
+  - Farming: hand each separable check (checkout, GitHub/workflow access, focused tests,
+    per-artefact digests) to an `N` worker; the Qualifier keeps the judgment and the
+    final verdict. The helper grant is `N`; record any shortfall.
+
+Launch preflight (assert, do not assume — fail loudly, never degrade silently):
+  - Model resolution: confirm the host's `modelRoles` resolves `N`/DeepSeek to the
+    intended deployment, and that `~/.omp/agent/config.yml` is synced (run `sync-omp`
+    after any `modelRoles` edit). Then SPAWN one real `scout`/`task` subagent and prove,
+    from its observed route line, that it actually ran on route `N` / DeepSeek — a
+    silent fallback to Neon is a launch failure, not a pass. Record the observed route.
+  - GitHub broker auth: verify `gh` is authenticated and can read the candidate repo and
+    its workflows BEFORE the first live pass; a passed preflight with an unauthenticated
+    broker is void.
+  - Record each assertion's exact command and exit on the Qualification issue.
+
+Feedback loop (durable, not ad-hoc):
+  - Every 3h, fold live qualification friction back into the CANONICAL sources:
+    this `qualifier` role and brief, and the new-role/host launch process
+    ([Start a session](start-session.md)). A friction that is not yet encoded there is
+    not fixed — file the concrete PR/backlog item, never just a nudge comment.
+
+Evidence home (one rolling PR, batched at checkpoints):
+  - ONE SHA-keyed evidence PR per candidate, keyed by the candidate SHA and carrying
+    `checks.md`. Use one rolling PR for the whole qualification rather than a PR per
+    check; append each completed check and push at the agreed checkpoints (never
+    per-command, never live-streamed).
+
+Phases:
+  - Phase-0 Pre-Qual — cheap preflight started as soon as the candidate ref exists:
+    repo checkout, GitHub/workflow access, routing/aliases resolve, focused commands
+    run. Coalesced wakes (no per-command restart), deliberately low cost. A
+    `--workspace home` run is COORDINATION ONLY — it proves the host can reach the
+    candidate and the tools, never that an artefact installs or behaves.
+  - Phase-1 Immutable Full-Qual — runs only AFTER the Release Lead's Freeze, against the
+    frozen SHA, under the reserved GPU/budget reference. ANY SHA change invalidates the
+    proof for every artefact it covered; re-run the affected checks, keep the rest.
+
+Budget/host:  <reserved GPU/budget ref>   (never spend outside the reservation)
+Wake path:    <cadence schedule>   and   <event wake channel + cursor>
+Return:       READY-PROOF per check on the Qualification issue, and a CLAIM/STATUS
+              cadence there; the Qualifier never posts a greenlight on the Lead board.
+```
+
+The brief is bound from the release master; the Qualifier holds no authority the lead did not delegate, and a routine preflight pass cannot stand in for the phased proof above. Keep both wake paths (scheduled cadence and event wake) and the reachability directory in the brief, as [Start a session](start-session.md#new-role-launch-and-first-wake-verification) requires.
+
+#### Lead → Operator launch contract
+
+The Release Lead never stands up a Qualifier host by hand inside the release records. It issues **one launch request** to the Operator (through the relay) naming exactly what to bring up and under what authority; the Operator brings up the host and reports the observed first wake, and the **receiver's proof — not the launch text — closes the start** ([Start a session](start-session.md#launch)).
+
+```text
+REQUEST — launch a Qualification host (Lead → Operator/Relay)
+
+Candidate release:  <release name/id>
+Dedicated issue:    <owner/repo#N>   (Qualification issue, bidirectionally linked to the
+                                      Release Lead board <owner/repo#M>)
+Host size:          <e.g. t3.large>  (sized to Phase-0 Pre-Qual; escalated only on evidence)
+Workspace mode:     <--workspace home | pinned workspace>   (the launch mode the Qualifier runs in)
+Route / role:       qualifier        (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
+GPU budget ref:     <reserved GPU/budget reference, or "none for Phase-0">
+Freeze gate:        Phase-1 Immutable Full-Qual starts only after the Release Lead's Freeze.
+Return:             Operator reports the host identity and the observed first wake; the
+                    Qualifier posts CLAIM + first STATUS on <owner/repo#N>. Otto installs
+                    no schedule (operator-managed): the Operator installs both wake paths.
+```
+
+The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode and the GPU budget reference, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
+
 ## Completion
 
 For a supported selected run, the canonical records and durable handoffs show who governed, assigned, proved, integrated and accepted each exact candidate; replacement did not create a second writer, qualification received every claim, and the local publication/adoption or carry-forward result is honest. For a refused start or unavailable host, the exact unmet condition, responsible receiver and supported continuation are visible. A release-less project remains valid.
