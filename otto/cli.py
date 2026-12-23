@@ -4259,8 +4259,10 @@ def _adherence_command(args) -> int:
             body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
                     f"bytes={cell.get('prompt_bytes') if cell.get('prompt_bytes') is not None else '-'}")
             reason = f" ({cell['reason']})" if cell.get("reason") else ""
+            peak = cell.get("max_concurrency")
+            workers = f" workers={peak}" if peak is not None else ""
             print(f"    {cell['window']} {cell['state']} "
-                  f"{cell.get('outcome') or '-'} {body}{reason}")
+                  f"{cell.get('outcome') or '-'} {body}{workers}{reason}")
     return 0 if report["state"] == "GREEN" else 1
 
 
