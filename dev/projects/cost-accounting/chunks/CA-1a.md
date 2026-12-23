@@ -2,15 +2,23 @@
 
 [Plan](../plan.md) · [Tasks](../tasks.md) · [Inputs](../inputs.md#owner-decisions)
 
-Route `S`. Depends on nothing. Reviewed at `RS1` before `CA-2`.
+Route `S`. This contract is split into two cards: **`CA-1a.0`** (schema-only, depends on nothing) and **`CA-1a`** (wires the schemas into the leased consumers, depends on `CA-1a.0`). Both are reviewed at `RS1` before `CA-2`.
 
 ## Deliverables
 
+### `CA-1a.0` — schema-only, zero leased surface
+
 - `otto/accounting/schema.py` — the v2 leaf usage record, the canonical `invocation_id`, the three-basis pricing schema, and the credit-pool schema.
-- `otto/usage.py` — HB-5 v2 evolution beside the frozen v1 verifier.
-- `otto/config.py` — the closed `[accounting]` block.
+- A seeded `pricing.yaml` template and `tests/accounting/test_schema.py`.
+
+`CA-1a.0` touches **only** `otto/accounting/schema.py`, its `pricing.yaml` template and `tests/accounting/test_schema.py` — it must **not** edit `otto/config.py`, `otto/usage.py` or `otto/hosts/session_index.py`, so it can land without contending for a leased file.
+
+### `CA-1a` — wire the schemas into the leased consumers (depends on `CA-1a.0`)
+
+- `otto/usage.py` — HB-5 v2 evolution beside the frozen v1 verifier, importing the v2 schema from `CA-1a.0`.
+- `otto/config.py` — the closed `[accounting]` block, importing the v2 schema from `CA-1a.0`.
 - `otto/hosts/session_index.py` — mixed v1/v2 consumption with no change to v1 semantics.
-- A seeded `pricing.yaml` template and `tests/accounting/test_schema.py`, `tests/test_usage.py`, `tests/test_session_index.py`.
+- `tests/test_usage.py`, `tests/test_session_index.py`.
 
 ## Frozen HB-5 v1
 
