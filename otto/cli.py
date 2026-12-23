@@ -459,6 +459,25 @@ def _parser() -> argparse.ArgumentParser:
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
     permissions_check.add_argument("--json", action="store_true")
+    permissions_flag = permissions_commands.add_parser(
+        "flag", help="write one PASSIVE-FLAG for a go + daily_flag act (SP-2)")
+    permissions_flag.add_argument("--actor", required=True)
+    permissions_flag.add_argument("--action", required=True)
+    permissions_flag.add_argument("--undo", required=True, help="the revert that undoes the act")
+    permissions_flag.add_argument("--ref", required=True, help="the URL where the act is visible")
+    permissions_flag.add_argument("--id", dest="flag_id",
+                                  help="the stable id (defaults to a content hash of the act)")
+    permissions_flag.add_argument("--amount", type=int,
+                                  help="the act's magnitude, compared with a rule's ceiling")
+    permissions_flag.add_argument("--store", type=Path,
+                                  help="the write-ahead flag store (default .otto/flags.jsonl)")
+    permissions_flag.add_argument("--json", action="store_true")
+    permissions_digest = permissions_commands.add_parser(
+        "digest", help="roll the day's flags into one Owner Digest entry (SP-2)")
+    permissions_digest.add_argument("--day", help="the UTC day (YYYY-MM-DD; defaults to today)")
+    permissions_digest.add_argument("--store", type=Path,
+                                    help="the write-ahead digest store (default .otto/digests.jsonl)")
+    permissions_digest.add_argument("--json", action="store_true")
 
     host = commands.add_parser(
         "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
@@ -3041,12 +3060,73 @@ def _permissions_command(args) -> int:
                       f"{rule.decision}\t{rule.notify}\tline={rule.line}")
         return 0
 
+    if args.permissions_command == "flag":
+        return _permissions_flag(workspace, ledger, args)
+    if args.permissions_command == "digest":
+        return _permissions_digest(workspace, args)
+
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
         print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
     else:
         print(decision.render())
     return 0 if decision.outcome != "NO-GO" else 1
+
+
+def _permissions_flag(workspace, ledger, args) -> int:
+    """SP-2: write exactly one ``PASSIVE-FLAG`` for a ``go + daily_flag`` act.
+
+    A ``go + silent`` act writes none, an escalation is the comms side's and a
+    ``NO-GO`` act is refused - each with its own reason. The record is written
+    **before** it is posted and deduplicated by its stable ``id`` on retry.
+    """
+    from . import permissions as permissions_module
+
+    flag = permissions_module.flag_for_act(
+        ledger, actor=args.actor, action=args.action, undo=args.undo,
+        ref=args.ref, amount=args.amount, id=args.flag_id)
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    status, recorded = store.record(flag)
+    if status == "duplicate":
+        print(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
+        return 0
+    if status == "new":
+        # The write-ahead record is durable before the post; a post that fails
+        # leaves the record unposted, so a retry recovers it rather than losing it.
+        store.mark_posted(recorded.id)
+    if args.json:
+        print(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
+    else:
+        print(recorded.line())
+        if status == "recovered":
+            print(f"(recovered: flag {recorded.id} was written but never posted)")
+    return 0
+
+
+def _permissions_digest(workspace, args) -> int:
+    """SP-2: roll the day's flags into **one** Owner Digest entry, deduplicated."""
+    from datetime import datetime, timezone
+
+    from . import permissions as permissions_module
+
+    day = args.day or datetime.now(timezone.utc).date().isoformat()
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    flags = permissions_module.flags_for_day(store.entries(), day=day)
+    text = permissions_module.render_digest(flags, day=day)
+    digest = permissions_module.digest_id(day, flags)
+    digests = permissions_module.DigestStore(
+        Path(workspace.root) / permissions_module.DEFAULT_DIGEST_STORE)
+    fresh = digests.record_digest(digest, day=day) if flags else False
+    if args.json:
+        print(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
+                          "posted": fresh}, sort_keys=True))
+    else:
+        print(text, end="")
+        if flags and not fresh:
+            print(f"(duplicate: digest {digest} for {day} was already rolled up)")
+    return 0
 
 
 def _comms_command(args) -> int:
@@ -4081,13 +4161,38 @@ def _routing_command(args) -> int:
     raise ValueError(f"unknown routing command: {command}")
 
 
+def _launch_permission_resolver(root, role):
+    """SP-2: the comms resolver a launch's Turn-1 permission block joins through.
+
+    The ledger (``otto.permissions``) stores no addressee, so the block resolves
+    its escalation through the comms side's own resolver. It is supplied here as
+    a callable because both the ledger and the launcher sit below the comms
+    stratum, so the join stays one-directional. ``None`` for a directory that
+    declares no workspace at all.
+    """
+    from .config import load_workspace
+    from .correspondence import resolve_declared_line
+
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    config = load_workspace(root, validate_registrations=False).config.comms
+    return lambda name: resolve_declared_line(name, config=config, role=role)
+
+
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
 
+    workspace_root = args.workspace if args.workspace is not None else args.root
+    try:
+        resolver = _launch_permission_resolver(workspace_root, args.role)
+    except (OSError, ValueError) as exc:
+        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
         workspace=args.workspace if args.workspace is not None else args.root,
+        permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
         release=args.release, lane=args.lane, projects=args.project,
