@@ -631,6 +631,11 @@ def _trusted_ref(root, blob):
     ``HEAD`` - the commit the author is on - is the trusted source in that case.
     The working tree is still never consulted: either way the blob is read with
     ``git show <commit>:<blob>``.
+
+    Returns ``None`` when the work tree carries **no commit at all** - a freshly
+    ``git init``-ed checkout with an unborn ``HEAD`` - so the caller reads the
+    declared file directly: there is no committed source to protect and no dirty
+    tree a session could widen from.
     """
     for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
         try:
@@ -643,6 +648,14 @@ def _trusted_ref(root, blob):
         except PermissionError:
             continue
         return candidate
+    # Neither ref carries the blob. Distinguish the two cases the caller must
+    # treat differently: a ``HEAD`` that resolves is still the trusted commit to
+    # refuse *against* (an enrolment not yet committed), while a work tree with
+    # no commit has nothing to refuse against.
+    try:
+        _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    except PermissionError:
+        return None
     return "HEAD"
 
 
@@ -683,6 +696,12 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
         _, prefix = _checkout(root)
         blob = f"{prefix}{path}"
         ref = _trusted_ref(root, blob)
+        if ref is None:
+            # The work tree has no commit at all (``git init`` and nothing
+            # else), so there is no protected branch and no committed blob to
+            # refuse against; the declared file is read directly, exactly as for
+            # an installed workspace, and a missing one is still refused.
+            return _read_local(root, path), ""
         commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
         return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
     ref = str(source)

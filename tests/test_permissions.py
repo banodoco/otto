@@ -600,6 +600,25 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             read_source_permissions(root, path=LEDGER_PATH)
 
+    def test_a_work_tree_with_no_commit_reads_its_own_declared_file(self):
+        # ``git init`` and nothing else: the checkout has a work tree but no
+        # commit, so there is no protected branch and no committed blob to
+        # refuse against - the declared ledger is read directly, exactly as for
+        # an installed workspace, and a missing one is still refused.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# unborn head"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("unborn head", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
     def test_a_nested_workspace_reads_its_own_dev_dot_otto(self):
         nested = self._ledger_text(decision="go").replace("worker-lock", "dev-lock")
         (self.repo / "dev" / ".otto").mkdir(parents=True)
