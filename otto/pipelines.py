@@ -8,7 +8,7 @@ import stat
 from types import MappingProxyType
 from typing import Iterable, Iterator, Mapping
 
-from .config import DeclarationSourceMap, KeyPath, Workspace, _Validator, _inside, read_declaration
+from .config import DeclarationSourceMap, KeyPath, Workspace, WorkspaceReader, _inside, read_declaration
 from .ids import LocatedError, RecordRef, SourceLocation
 from .records import load_records
 from .relationships import (
@@ -76,7 +76,7 @@ class PipelinePath:
     edges: tuple[Relationship | None, ...]
 
 
-class _Declaration(_Validator):
+class _Declaration(WorkspaceReader):
     """Use the workspace reader's structural checks with a pipeline root label."""
 
     @staticmethod

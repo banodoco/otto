@@ -180,6 +180,25 @@ class Redactor:
     def redact_list(self, values):
         return [self.redact(value) for value in values]
 
+    def redact_bytes(self, data: bytes) -> bytes:
+        """Mask secrets inside raw bytes before they are uploaded.
+
+        Free text is redacted through :meth:`redact`; a byte blob (a diff, a log
+        tail) must be redacted too, rather than relying on the surrounding
+        metadata alone, so a registered secret can never leave in the payload.
+        Non-UTF-8 bytes are handled without loss: the replacement is applied on
+        the decoded text with ``surrogateescape`` and re-encoded the same way.
+        """
+        if not isinstance(data, (bytes, bytearray)):
+            raise TypeError("redact_bytes needs bytes")
+        text = bytes(data).decode("utf-8", "surrogateescape")
+        for secret in self.secrets:
+            if secret:
+                text = text.replace(secret, REDACTED)
+        for pattern in _TOKEN_PATTERNS:
+            text = pattern.sub(REDACTED, text)
+        return text.encode("utf-8", "surrogateescape")
+
 
 DEFAULT_REDACTOR = Redactor()
 

@@ -438,22 +438,45 @@ class QuietTests(unittest.TestCase):
             self.assertEqual(report["roster"][0]["last_tick_at"],
                              "2026-12-10T10:05:00+00:00")
 
-    def test_supported_scheduler_without_latency_is_unevaluable(self):
+    def test_supported_scheduler_defaults_latency_to_twice_declared_cadence(self):
+        """A supported scheduler with a declared cadence gets a verdict, not ``unknown``.
+
+        Glaring blockages B: ``slot_lateness_minutes`` defaults to 2× the declared
+        cadence. A single daily slot is a 1440-minute cadence, so the bound is
+        2880 minutes and the member is judged rather than left unevaluable.
+        """
         member = self.member(slots=[600], slot_lateness_minutes=None)
         at = lambda mm: NOW.replace(hour=10, minute=mm)
         raw = {"members": [member], "quiet_window_hours": 2,
                "quiet_missed_slots": 1}
         report = board_health([], health_settings(raw), now=at(10), expected_run="run-1")
-        self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
-        self.assertIn("latency bound is unknown", signals(report, "quiet")[0]["observed"])
+        # The 10:00 slot carries a 2880-minute bound: not yet due at 10:10, so
+        # this is measured-healthy, never unevaluable.
+        self.assertEqual(report["signal_coverage"]["quiet"]["state"], "measured-healthy")
+        self.assertEqual(signals(report, "quiet"), [])
         entry = report["roster"][0]
         self.assertEqual(entry["coverage"]["scheduler"], "supported")
-        self.assertEqual(entry["coverage"]["scheduler_latency"], "unknown")
-        self.assertIsNone(entry["next_expected_tick"])
-        self.assertIsNone(entry["slot_lateness_minutes"])
-        # An explicitly configured applicable global bound is sufficient.
+        self.assertEqual(entry["coverage"]["scheduler_latency"], "declared")
+        self.assertEqual(entry["slot_lateness_minutes"], 2 * 1440)
+        self.assertIsNotNone(entry["next_expected_tick"])
+        # A half-hourly cadence derives a 60-minute bound that does fire: with no
+        # ticks, the 08:30 and 09:00 slots are past their bound at 10:10.
+        half = self.member(slots=list(range(0, 1440, 30)), slot_lateness_minutes=None)
+        fired = board_health([], health_settings({**raw, "members": [half]}),
+                             now=at(10), expected_run="run-1")
+        self.assertEqual(fired["roster"][0]["slot_lateness_minutes"], 60)
+        self.assertIn("missed", signals(fired, "quiet")[0]["observed"])
+        # A member that declares no cadence has no evidenced bound; the helper
+        # returns None rather than inventing one (a slotless member is simply not
+        # judged on cadence at all).
+        import otto.health as health_module
+        cadenceless = {**self.member(slots=[], slot_lateness_minutes=None),
+                       "role": "worker", "session": "work-1"}
+        self.assertIsNone(health_module._lateness_bound(cadenceless, health_settings()))
+        # An explicitly configured applicable global bound wins over the default.
         known = health_settings({**raw, "slot_lateness_minutes": 7})
-        self.assertEqual(signals(board_health([], known, now=at(6), expected_run="run-1"), "quiet"), [])
+        self.assertEqual(signals(board_health([], known, now=at(6), expected_run="run-1"), "quiet"),
+                         [])
         report = board_health([], known, now=at(7), expected_run="run-1")
         self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
         self.assertEqual(report["roster"][0]["slot_lateness_minutes"], 7)
@@ -463,7 +486,7 @@ class QuietTests(unittest.TestCase):
                                  "members": [self.member(slots=[600])]})
         self.assertEqual(signals(board_health([], local, now=at(7), expected_run="run-1"), "quiet"), [])
         self.assertIn("missed 1 of 1", signals(board_health([], local, now=at(10), expected_run="run-1"),
-                                               "quiet")[0]["observed"])
+                                              "quiet")[0]["observed"])
 
     def test_quoted_tick_fields_do_not_turn_status_into_execution(self):
         settings = self._single_slot_settings()

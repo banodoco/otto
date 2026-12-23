@@ -29,7 +29,7 @@ This brief is the orchestrator's master document: current state only. The releas
 
 A workspace can start empty or select a pinned template from the catalogue. The software development template gives a team working defaults drawn from Otto dev and astrid-dev. The team keeps its own records, policies and product bindings. It can change exposed settings and preview upgrades that preserve compatible overrides. Distinguish guidance from settings that drive commands or schedules. Trace those values to the code that uses them.
 
-Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently without waiting on Marketing (`T1-TM`). SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
+Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9), the fresh-workspace rehearsal (SW-10) and the owner's next workspace (SW-11) execute against `main` ahead of the `T1-SW` tag (owner, 23 December 2026) and can run independently without waiting on Marketing (`T1-TM`); the tag records the published pin and live switch, not a precondition of the rehearsals. SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
 
 ## Projects and order
 
@@ -54,8 +54,8 @@ Both project `R` rounds closed with blocking findings. Under the [22 December 20
 | --- | --- | --- | --- |
 | `T1-SW` | 1–3 | `TM R1.5`, `TM R1.3` + `SW R1.1`, `TM R1.6`–`TM R1.7`, `SW R1.2` | Landed on `main`. |
 | `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Landed on `main`. |
-| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Landed on `main`. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
-| `T1-TM` | 6 | `TM R1.1`, `TM R1.2`, `TM R1.9` (all solo) — landed on `main`; `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, boundary rehearsal and commit-only creation (`TM R1.9`, [#800](https://github.com/banodoco/otto/pull/800) `4be5da92`) landed on `main`; only the fresh Marketing rehearsal (`TM-8`) remains, gated on `T1-TM`. `SW R1` + `TM R1` read 100% closed on `main`. |
+| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Landed on `main`. `SW-9` (`astrid-dev` adoption), `SW-10` (clean-room rehearsal) and `SW-11` (owner's next workspace) now execute against `main` ahead of the `T1-SW` tag (owner, 23 December 2026); the owner still publishes the tag and authorizes the live switch. |
+| `T1-TM` | 6 | `TM R1.1`, `TM R1.2`, `TM R1.9` (all solo) — landed on `main`; `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, boundary rehearsal and commit-only creation (`TM R1.9`, [#800](https://github.com/banodoco/otto/pull/800) `4be5da92`) landed on `main`; the fresh Marketing rehearsal (`TM-8`) executes against `main` ahead of the `T1-TM` tag (owner, 23 December 2026). `SW R1` + `TM R1` read 100% closed on `main`. |
 
 ## Queue
 

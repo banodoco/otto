@@ -27,7 +27,7 @@ This map follows the recorded relationships. Read the [project directory](projec
 | [Complete workspace delivery](releases/workspace-delivery.md) (done) | [Workspace delivery](releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](releases/workspace-independence.md) (draft) | [Workspace portability](releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Actor agenda](projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Workspace management](projects/workspace-management/plan.md) (active)
+**No lane declared** · [Actor agenda](projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](projects/pluggable-cli-executors/plan.md) (queued) · [Workspace management](projects/workspace-management/plan.md) (active)
 <!-- block:delivery-map:end -->
 
 ## Release sequencing and gating rules

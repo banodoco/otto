@@ -94,6 +94,22 @@ class ExportParity(unittest.TestCase):
             workspace(check_in="90m"), bindings={b.assignment: b})
         self.assertEqual(projection["slots"][0]["check_in"], "30m")
 
+    def test_a_declared_reports_to_is_carried_onto_the_route(self):
+        b = binding(reports_to="release-lead")
+        projection = export_relay_projection(
+            workspace(), bindings={b.assignment: b})
+        self.assertEqual(projection["routes"][0]["reports_to"], "release-lead")
+        # The fence spells the same key, so the projection still equals it.
+        source, text = fence(b, source=f"bindings/{b.assignment}")
+        expected = derive_routes([(source, text)], default_check_in="3h")
+        self.assertEqual(projection["routes"], expected["routes"])
+
+    def test_an_undeclared_reports_to_adds_no_key(self):
+        b = binding()
+        projection = export_relay_projection(
+            workspace(), bindings={b.assignment: b})
+        self.assertNotIn("reports_to", projection["routes"][0])
+
 
 class AbsentAndMalformed(unittest.TestCase):
     """An absent binding generates nothing; a malformed one fails closed."""

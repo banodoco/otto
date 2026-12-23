@@ -272,7 +272,7 @@ def records(workspace): raise AssertionError("record loader must not run")
 def register_checks(workspace): raise AssertionError("check factory must not run")
 def register_views(workspace): raise AssertionError("view factory must not run")
 """)
-        with patch("otto.config._Validator.discover", side_effect=AssertionError("discovery")), \
+        with patch("otto.config.WorkspaceReader.discover", side_effect=AssertionError("discovery")), \
              patch("otto.config._load_adapter", side_effect=AssertionError("adapter execution")):
             self.assertEqual(load_skill_config(self.root), CUSTOM)
         self.assertFalse(marker.exists())

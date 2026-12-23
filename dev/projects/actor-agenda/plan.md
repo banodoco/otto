@@ -1,5 +1,10 @@
 # Actor agenda
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-actor-agenda; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
 **Project:** Actor agenda
 
 **Goal:**

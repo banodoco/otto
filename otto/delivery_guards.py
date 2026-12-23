@@ -1247,7 +1247,7 @@ CARRY = ("Item", "From", "To", "Decision", "Evidence", "Remaining",
 def _final_paths(workspace, base):
     """Enumerate the base's release sources even after deletion or a glob change."""
     from .checks import GrandfatherBoundary
-    from .config import _Validator
+    from .config import WorkspaceReader
     from .records import _header_fields, _title
     from .core.documents import matches as _matches
     from .templates import _base_commit
@@ -1256,7 +1256,7 @@ def _final_paths(workspace, base):
     commit = _base_commit(root, base)
     # Read only data from history. Never import the base workspace's adapter.
     raw = tomllib.loads(_git(root, "cat-file", "blob", f"{commit}:./otto.toml").decode())
-    validator = _Validator(root, raw, workspace.source_map)
+    validator = WorkspaceReader(root, raw, workspace.source_map)
     data = validator.compact_kinds(raw)
     kinds = validator.records(data.get("record_kinds", []))
     kind = next((k for k in kinds if k.name == "release"), None)

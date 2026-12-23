@@ -953,6 +953,7 @@ def _chat_command(args) -> int:
             return 0
 
         if args.chat_command == "next":
+            from .runtime import quick_chat
             from .runtime.quick_chat import read_next
 
             if args.owner_id is None:
@@ -962,8 +963,21 @@ def _chat_command(args) -> int:
                         if args.comments else [])
 
             class _FileReader:
+                """A comments file read *for one thread only*.
+
+                The file is a projection of one thread's comments, but it is the
+                reader that must honour ``repository``/``issue``: a row naming a
+                different repository or issue is dropped here rather than folded
+                into this thread's transcript, so two threads can never bleed
+                into one another.  Rows that name no thread at all are dropped as
+                well -- a comment whose thread cannot be read is never assumed to
+                belong to this one.
+                """
+
                 def comments_after(self, *, repository, issue, after_id):
-                    return [row for row in comments
+                    scoped = quick_chat.scope_comments(
+                        comments, repository=repository, issue=issue)
+                    return [row for row in scoped
                             if int(row.get("comment_id") or 0) > after_id]
 
             event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
@@ -1066,7 +1080,7 @@ def _task_views_parser(parser):
     subcommands = task.add_subparsers(dest="task_command", required=True)
     for name, help_text in (("ready", "card-check readiness rows with a fix per failing row"),
                             ("flow", "held by state, capacity and accepted durations"),
-                            ("pulse", "window counts, held states, timelines and flags")):
+                            ("pulse", "the Lead's headline: lane states, cards and silent repos")):
         sub = subcommands.add_parser(name, help=help_text)
         sub.add_argument("scope", nargs="?",
                          help="canonical scope (workspace:, release:, lane: or project:)")
@@ -1074,6 +1088,11 @@ def _task_views_parser(parser):
                          help="pulse/flow window length (default 10800)")
         sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
         sub.add_argument("--json", action="store_true", help="print structured JSON")
+    pulse = subcommands.choices["pulse"]
+    pulse.add_argument("--hours", type=float, default=None,
+                       help="window length in hours; overrides --window-seconds")
+    pulse.add_argument("--full", action="store_true",
+                       help="print the full event dump instead of the headline")
     return task
 
 
@@ -2240,10 +2259,17 @@ def _transitions_inspect(args) -> int:
 
 
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
-    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view."""
+    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view.
+
+    ``pulse`` prints the Lead's twelve-line headline; ``--full`` keeps the event
+    dump and ``--hours`` sets the window in the units the check-in is scheduled
+    in. The headline's git reads are the workspace repository's: the dispatch
+    record supplies the lanes, git supplies the cards and the silence.
+    """
     from .dispatch_types import canonical_scope, utc
     from .dispatch_views import (Window, flow_view, pulse_view, readiness_view,
-                                  render_flow, render_pulse, render_readiness, view_to_dict)
+                                  render_executive, render_flow, render_pulse,
+                                  render_readiness, view_to_dict)
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
         print("task views require a dispatch-opted workspace ([dispatch] in otto.toml)",
@@ -2253,6 +2279,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     arguments = {"at": args.at} if args.task_command == "pulse" and args.at else {}
     inv_value = Invocation(f"task-{args.task_command}", workspace.root, arguments, workspace=workspace)
     next_mover_opportunities = None
+    window_seconds = int(args.hours * 3600) if getattr(args, "hours", None) else args.window_seconds
     try:
         if snapshot_provider is not None:
             snapshot, health = snapshot_provider(workspace), None
@@ -2269,7 +2296,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
             health = health_provider(workspace)
         scope = canonical_scope(args.scope or snapshot.scope.workspace)
         end = utc(args.at) if args.at else snapshot.identity.observed_at
-        window = Window.ending_at(end, args.window_seconds)
+        window = Window.ending_at(end, window_seconds)
         if snapshot_provider is None and args.task_command == "pulse":
             from .dispatch_config import load_manifest
             from .dispatch_ports import read_command_schedule
@@ -2280,6 +2307,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         print(f"task view unavailable: {exc}", file=sys.stderr)
         return 1
     health_value = health
+    executive = None
     if args.task_command == "ready":
         result = readiness_view(snapshot, scope)
         text = render_readiness(result)
@@ -2290,11 +2318,40 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         result = pulse_view(snapshot, window, health=health_value, invocation=inv_value,
                             next_mover_opportunities=next_mover_opportunities)
         text = render_pulse(result)
+        executive = _executive_headline(workspace, snapshot, window, window_seconds, end)
+        if not args.full:
+            text = render_executive(executive)
     if args.json:
-        print(json.dumps(view_to_dict(result), ensure_ascii=False, indent=2, sort_keys=True))
+        payload = view_to_dict(result)
+        if executive is not None:
+            payload["executive"] = view_to_dict(executive)
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
         print(text, end="")
     return 0
+
+
+def _executive_headline(workspace, snapshot, window, window_seconds, end):
+    """One window's headline: the record gives the lanes, git the cards and silence."""
+    from .dispatch_views import executive_lanes, executive_view
+    from .runtime.lead_digest import card_delta, repo_window, silent_repos
+
+    hours = window_seconds / 3600.0
+    root = workspace.root
+    silent, unread, repos = (), (), None
+    reads = repo_window(root, hours, now=end)
+    if reads["read"]:
+        rows = silent_repos((), {reads["repo"]: {"count": reads["count"],
+                                                "merges": reads["merges"]}})
+        silent = tuple(row for row in rows if row["state"] == "silent")
+        unread = tuple(row["repo"] for row in rows if row["state"] == "unknown")
+        repos = {"merges": reads["merges"], "commits": reads["count"],
+                 "active": int(bool(reads["count"] or reads["merges"])), "total": 1}
+    return executive_view(
+        workspace=str(snapshot.scope.workspace).split(":", 1)[-1],
+        hours=hours, now=end, lanes=executive_lanes(snapshot, window),
+        cards=card_delta(root, "HEAD", hours, now=end), repos=repos,
+        silent=silent, unread=unread)
 
 
 def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
