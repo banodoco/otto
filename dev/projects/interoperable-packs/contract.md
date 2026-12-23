@@ -189,6 +189,19 @@ or a missing `--previous-package`.
 **Negative example:** a workspace declares a record kind under `.otto/` → refused
 (`path reserved`). A missing provenance shard → named integrity failure, not an empty diff.
 
+### Trust protocol (D-1)
+
+Execution authority is granted by `.otto/trust.toml`, read **only** from the
+immutable Git OID. By the owner's **D-1** decision it lands as **two pull
+requests**: an owner-approved `.otto/trust.toml` grant lands on `main` first, then
+the pack pin or bump PR lands. The same-PR alternative is allowed **only** when an
+owner approval binds the exact head SHA through a distinct trusted approval
+verifier. A **wheel pin is never implicit execution authority**: installation
+authenticates bytes, selection activates data, and execution requires the named
+authority plus a tamper-before-execution byte check — for **every** origin
+(`wheel`, `git`, `local`). The grant protocol's verification machinery is shared
+with [`standing-permissions`](../standing-permissions/plan.md) where compatible.
+
 ## 5. Version-stamped overrides
 
 The workspace changes a pack's data through `.otto/overrides/<pack>.toml`, never by
