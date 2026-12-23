@@ -2,11 +2,11 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-Queued outline. Confirm the contract, the pinned baseline and the routes against the installed package before assignment. No active lane or execution permission.
+Authorized outline. Confirm the contract, the pinned baseline and the routes against the installed package before assignment. Lane `pack-integration` is live on board [#863](https://github.com/banodoco/otto/issues/863); **`PK-0`, `PK-1` and `RS1` start immediately** on the owner's 22 December authorization ([#174#issuecomment-7961773642](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), hold the `PK-0` merge until `T1-SW` publishes, and every downstream card keeps its recorded gate.
 
 **Stages:** **Stage A** (`PK-0`…`PK-8` with `PK-4a`, `PK-4b-core`, `PK-5a`/`PK-5b`, then `PK-9a`, `PK-9b`, `PK-10`, `PK-11a`, `PK-11b`, `PK-13a`, `PK-17`) closes on the `RA` review; **Stage B** (`PK-12`, `PK-4b-semantic`, `PK-13b`, `PK-14`, `PK-15`, `PK-16`) closes on `R`. Stage A offers no destructive path before `PK-4b-core`, and a pack needing Semantic adaptation is refused until `PK-4b-semantic` exists — per [Extensions](../../releases/extensions.md#stages-and-reviews).
 
-**Opening conditions:** both template `R1` correction handoffs (`SW R1` and `TM R1`) close before this project opens, per [Organisations](../../releases/organisations.md#timeline) and its [R1 corrections queue](../../releases/organisations/briefs/templates.md#r1-corrections). This project never gates `T1-SW`/`SW-9`, and `T1-TM` is not a prerequisite. `standing-permissions` is **0/4** on `main` — a shared verifier *shape*, never a shipped dependency.
+**Opening conditions:** `PK-0`, `PK-1` and `RS1` **opened immediately** on the owner's 22 December authorization, with the `PK-0` **merge** held until `T1-SW` publishes. The two template `R1` correction handoffs (`SW R1` and `TM R1`) gate only the downstream `PK` code, per [Organisations](../../releases/organisations.md#timeline) and its [R1 corrections queue](../../releases/organisations/briefs/templates.md#r1-corrections). This project never gates `T1-SW`/`SW-9`, and `T1-TM` is not a prerequisite. `standing-permissions` is **0/4** on `main` — a shared verifier *shape*, never a shipped dependency.
 
 ## Module and shared-file custody
 

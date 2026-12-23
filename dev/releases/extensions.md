@@ -7,15 +7,15 @@
 
 **Release:** extensions
 
-**Status:** draft
+**Status:** active
 
-**State:** Proposed on 20 December 2026. Scope and opening await the owner.
+**State:** Opened 22 December 2026 on the owner's decision (`banodoco/otto#793` merged, both releases opened). Pack integration is authorized to start; cost accounting waits on the owner's Phase 1 decisions.
 
-**Owner:** not assigned
+**Owner:** @peteromallet
 
-**Release lead:** not assigned
+**Release lead:** otto-lead
 
-**Board:** not opened
+**Board:** #174
 
 ## Intent
 

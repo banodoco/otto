@@ -20,7 +20,7 @@ This map follows the recorded relationships. Read the [project directory](projec
 | --- | --- |
 | [Consolidate Otto around one neutral core](releases/architecture-consolidation.md) (active) | [architecture-consolidation](releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](releases/dispatch-mechanism.md) (active) | [Boards and hosts](releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
-| [Extend an organisation with packs](releases/extensions.md) (draft) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (draft) |
+| [Extend an organisation with packs](releases/extensions.md) (active) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](releases/managed-workers.md) (active) | [Fleet operations](releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](releases/operational-control.md) (draft) | No lanes declared |
 | [Organisations from Otto](releases/organisations.md) (active) | [Multi-repo delivery](releases/organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md) (running) · [Templates](releases/organisations/briefs/templates.md) (active) |
