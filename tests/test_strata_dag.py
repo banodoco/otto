@@ -146,7 +146,7 @@ MODULE_OVERRIDES = {
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
     "core": "ids markdown outcomes",
-    "workspace": "config records repos relationships tables pipelines",
+    "workspace": "config records repos relationships tables pipelines permissions",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates"),
     "adapters": "gh git github_budget shared_reads",
