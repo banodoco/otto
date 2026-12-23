@@ -98,6 +98,7 @@ class CliTests(unittest.TestCase):
             "shrinkage pr Check the diff deletes no test, adds no skip and weakens no criterion\n"
             "model-routing always Check the workspace routing table\n"
             "allocation-valid always Check the workspace allocation sidecar\n"
+            "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             ""))
@@ -159,6 +160,7 @@ class CliTests(unittest.TestCase):
             "shrinkage pr Check the diff deletes no test, adds no skip and weakens no criterion\n"
             "model-routing always Check the workspace routing table\n"
             "allocation-valid always Check the workspace allocation sidecar\n"
+            "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             "",

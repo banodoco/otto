@@ -10,6 +10,7 @@ The directory uses the project status and every declared release and lane, inclu
 <!-- Generated view: delivery-projects-index; sources: release, lane and project records. Do not edit. -->
 | Project | Release → lane |
 | --- | --- |
+| [Actor agenda](actor-agenda/plan.md) (queued) | No lane declared |
 | [Agent hosts and boards](agent-hosts-and-boards/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Adopt the workspace delivery release in astrid-dev](astrid-dev-adoption/plan.md) (queued) | No lane declared |
 | [AWS worker environment](aws-worker-environment/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -17,19 +18,20 @@ The directory uses the project status and every declared release and lane, inclu
 | [Comms lines and CLI](comms-lines-and-cli/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Complete the inherited workspace foundation](complete-workspace-foundation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Shared contribution automation](contribution-automation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
-| [Unified Cost Accounting and Reconciliation](cost-accounting/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (draft) → [Cost accounting](../releases/extensions/briefs/accounting.md) (draft) |
+| [Unified Cost Accounting and Reconciliation](cost-accounting/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Cost accounting](../releases/extensions/briefs/accounting.md) (draft) |
 | [Declarative workspace modelling](declarative-workspace-modelling/plan.md) (cancelled) | No lane declared |
 | [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Astrid Dev implementation and fleet qualification](fleet-qualification/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
 | [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
-| [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (draft) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (draft) |
+| [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (active) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (active) |
 | [Live improvement loop](live-improvement-loop/plan.md) (active) | No lane declared |
 | [Managed worker retirement](managed-worker-retirement/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Milestones and unified calendar](milestones-calendar/plan.md) (cancelled) | No lane declared |
 | [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+| [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Organisational communication](organisational-communication/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
@@ -58,7 +60,7 @@ The directory uses the project status and every declared release and lane, inclu
 
 ### Dispatch mechanism
 
-Use the shared state reader for transitions and dispatch. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. Shapes and communication can progress independently once each has its prerequisites. The communication reader supplies evidence for the proposed actor agenda.
+Use the shared state reader for transitions and dispatch. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. Shapes and communication can progress independently once each has its prerequisites. The communication reader supplies evidence for the proposed actor agenda. [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) stays **queued, not launched**: one read-only `otto task pulse` read shows several windows together with an honest, domain-neutral stall reason per row, and a template-supplied adapter gives a non-software workspace the same view until the owner's `MV-D1`–`MV-D4` rulings and a separate start.
 
 ### Consumer adoption
 
@@ -83,6 +85,8 @@ The [qualification milestones](../releases/managed-workers.md#what-counts-as-wor
 - [Workspace independence](../releases/workspace-independence.md) uses SW-10 to distinguish machine readiness from dependence on the donor workflow.
 
 **Architecture consolidation** groups five queued projects in one proposed lane: [P1 · Read model and document spine](p1-read-model-and-document-spine/plan.md), [P2 · Decision and commit boundary](p2-decision-and-commit-boundary/plan.md), [P3 · Strata, CLI and pack composition](p3-strata-cli-and-pack-composition/plan.md), [P4 · Headless runtime and Relay boundary](p4-headless-runtime-and-relay-boundary/plan.md), and [P5 · Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md). `P1-7` can start at opening with no fork ruling (`P1-0` is waived/superseded); `P2` carries no `RS0` gate of its own and starts on file-custody release after `P1`; the remaining projects start on the owner's launch message after their `RS0` rulings. The [technical philosophy](../technical-philosophy.md) states the rules they verify.
+
+**Queued.** [Actor agenda](actor-agenda/plan.md) would give one actor one read of everything it currently owes: a stored `Charge` (`terminal` or `standing`), a derived `Trigger` (`clock`, `signal` or `message`) and an `Obligation` that is never stored but adapted from the released role queues. `otto agenda --as <actor> [--json]` is a read filter and never a credential; `otto discharge` drafts evidence and cannot clear anything; the OMP extension stays read-only. It sits above [task dispatch and flow](task-dispatch-and-flow/tasks.md)'s `TD-6b` and the `#610` `OC-3` reader without absorbing either, and stays unallocated until the owner records `AG-D1` — [the folded Opus 5.5 and Astra design](actor-agenda/evidence/sense-check-opus-astra.md) is the record.
 
 ## Continuing and deferred work
 

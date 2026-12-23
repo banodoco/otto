@@ -2175,6 +2175,25 @@ def coverage_floor(context):
     return coverage_floor_findings(PACKAGE_ROOT)
 
 
+def _permissions_findings(workspace):
+    """SP-1: the workspace's declared ledger must load, or it is refused.
+
+    An **unenrolled** workspace resolves the packaged nested-pyramid defaults and
+    passes; an **enrolled** workspace whose declared ledger is missing, malformed
+    or unreadable is refused, naming the responsible source.
+    """
+    from .permissions import (DEFAULT_PERMISSIONS_PATH, PermissionError,
+                              load_workspace_permissions)
+
+    declaration = ({"permissions": workspace.config.permissions}
+                   if workspace.config.permissions else None)
+    try:
+        load_workspace_permissions(workspace.root, declaration=declaration)
+    except PermissionError as exc:
+        return [f"{workspace.config.permissions or DEFAULT_PERMISSIONS_PATH}: {exc}"]
+    return []
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2451,6 +2470,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               model_routing),
         Check("allocation-valid", "always", "Check the workspace allocation sidecar",
               allocation_valid),
+        Check("permissions-ledger", "always",
+              "Check the workspace standing-permission ledger (SP-1)",
+              lambda context: _permissions_findings(workspace)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",
