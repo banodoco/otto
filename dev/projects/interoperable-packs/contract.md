@@ -25,7 +25,7 @@ and §2 of the [philosophy](../../technical-philosophy.md#2-the-cohesive-one-pac
 
 | # | Decision | Surface | Grants |
 | --- | --- | --- | --- |
-| 1 | **Install** — bytes arrive | the `wheel`, `git` or `local` origin; `.otto/packs/<name>/` vendoring | nothing but bytes; the `sha256` is recorded |
+| 1 | **Install** — bytes arrive | the `wheel`, `git` or `local` origin; a `git`/`local` pack's bytes vendored under `.otto/packs/<name>/`, a `wheel` pack carried in-wheel | nothing but bytes; the `sha256` is recorded |
 | 2 | **Select** — data activates | `[[packs]]` in `otto.toml` | kinds, relations, checks, views, transitions, guidance, bindings, obligations — **data only** |
 | 3 | **Execute** — code runs | a named authority in ref-only `.otto/trust.toml` **and** a tamper-before-execution byte check | the pack's declared tool operations only |
 
@@ -58,6 +58,9 @@ applies_to = ["software", "hub"]
 capabilities = ["releases", "checks", "boards"]
 # Versioned packs this pack needs. Resolved and checked; NEVER auto-activated.
 packs = ["delivery"]
+# Declared-rule names this pack's transitions rely on. Validated at declaration
+# time by `otto/declarations.py` (`PK-6`); an unknown name is refused by name, never created.
+rules = ["guarded-intake"]
 
 # --- contributions: all inert until selected (decision 2) ---
 [contributes.roles.accountant]
@@ -66,7 +69,8 @@ description = "Portfolio cost reconciliation, reporting to the Chairman."
 [contributes.workstreams.investigate]
 source = "workstreams/investigate.md"
 
-[contributes.obligations.reconcile-daily]
+[[contributes.obligations]]
+id = "reconcile-daily"
 role = "accountant"
 due = "daily"
 clear = "period-reconciled"
@@ -102,6 +106,7 @@ proof = "reconciles-to-source"
 | `applies_to` | `"*"` or `["software", ...]` | Declarative **eligibility** — which host templates may host the pack | selection resolution |
 | `requires.capabilities` | `["releases", "checks", "boards"]` | What the pack **needs** from its host template | selection resolution |
 | `requires.packs` | `["delivery"]` | **Versioned** pack dependencies; resolved and checked, never auto-activated | selection resolution |
+| `requires.rules` | `["guarded-intake"]` | Declared-rule names the pack's transitions rely on | declaration resolution |
 | `contributes.*` | tables / arrays | Data the pack activates when selected | composition |
 | `[[bindings]]` | `id`, `instructions`, `schema`, `proof` | Questions the workspace answers (§9) | binding validation |
 | `[[contributes.extensions]]` | `point`, `step`, `order` | Ordered insertions into a declared hook (§10) | extension resolution |
@@ -276,6 +281,12 @@ class Inventory(Protocol):
         """Every closed-surface refusal, as (site, code, detail). Empty is the only pass."""
 ```
 
+The two element types are **fixed here**, not left thin, so `PK-3`, `PK-5a` and
+`PK-5b` do not each invent them: `PackRef = (id, origin, version, digest)` and
+`Contribution = (pack, kind, id, source)`, both compared order-independently —
+`packs()` sorts by `(kind, id)` and `contributions()` by `(pack, kind, id)`. The
+`refusals()` triple is `(site, code, detail)`.
+
 **Fixture contract (frozen here).** A minimal fixture set with a fixed expected
 result; `PK-3`, `PK-5a`, `PK-6` and `PK-11a` build against it:
 
@@ -445,6 +456,13 @@ with no entry here is **not** closed and MUST NOT be presented as if it were.
 | Duplicate extension step | `declarations.py` | two packs insert `review` |
 | Ambiguous finding match | guarded intake | two cards match one finding |
 | Foreign-span edit | `checks.py` | adaptation edits an unowned span |
+| Wildcard selection | selection resolution | `select = ["*"]` |
+| Template with no pack selection | `config.py` organisation lowering | `template = "made-up"`, no matching pack |
+| Extension `order` tie | `declarations.py` | two steps both at `order = 500` |
+| Shard transition off an adaptation PR | `checks.py` (`packs-isolation`) | a shard flips on a PR with no adaptation trigger |
+| Span conflict on one owned span | `adaptations.py` | two passes edit the same intent span |
+| Absent role binding | `declarations.py` | an obligation names role `auditor`, never contributed |
+| Duplicate schedule identity | `adaptations.py` | two obligations share one `(id, role, due)` identity |
 
 ## 15. Accounting example (required)
 
@@ -466,10 +484,12 @@ description = "Portfolio cost reconciliation, reporting to the Chairman."
 id = "reconcile-daily"
 role = "accountant"
 due = "daily"
+clear = "period-reconciled"
 [[contributes.obligations]]
 id = "review-weekly"
 role = "accountant"
 due = "weekly"
+clear = "week-reviewed"
 
 [[contributes.extensions]]
 point = "chairman.check-in"
