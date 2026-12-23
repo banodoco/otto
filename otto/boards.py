@@ -257,6 +257,13 @@ def fault_key(host: str, error_signature: str) -> str:
 
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
+#
+# ``generation`` and ``seen_through`` are optional envelope headers the Hub's
+# ``renderEnvelope`` writes: the coordination generation the envelope was
+# composed at and the watermark it had read through. They are routing labels a
+# reader may use and never proof or authority, so Otto parses and re-emits an
+# envelope it did not compose rather than refusing the fields (HC-4a-R v2
+# wire-format blocker 1).
 _HEADER = (
     ("run", "run"),
     ("message_id", "message_id"),
@@ -269,10 +276,16 @@ _HEADER = (
     ("activity", "activity"),
     ("fault_key", FAULT_KEY_FIELD),
     ("expect", EXPECT_FIELD),
+    ("generation", "generation"),
+    ("seen_through", "seen_through"),
 )
 _OPTIONAL = frozenset({"from_session", "to_session", "activity",
-                       FAULT_KEY_FIELD, EXPECT_FIELD})
+                       FAULT_KEY_FIELD, EXPECT_FIELD,
+                       "generation", "seen_through"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
+#: ``generation`` is the coordination generation the Hub composed an envelope
+#: at: a nonnegative integer, on the same rule as ``otto/coordination.py``.
+_GENERATION_DIGITS = re.compile(r"[0-9]+")
 
 
 class BoardFormatError(ValueError):
@@ -293,6 +306,8 @@ class BoardMessage:
     activity: str | None = None
     fault_key: str | None = None
     expect: str | None = None
+    generation: str | None = None
+    seen_through: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -333,6 +348,10 @@ def _validate_header(header, extra_types):
     if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
         raise BoardFormatError(
             f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
+    generation = header.get("generation")
+    if generation is not None and not _GENERATION_DIGITS.fullmatch(generation):
+        raise BoardFormatError(
+            "invalid board header field 'generation': expected a nonnegative integer")
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:

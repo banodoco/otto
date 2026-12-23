@@ -193,6 +193,23 @@ files = ["vision.md"]
             load_workspace(self.root)
         self.assertEqual(str(raised.exception), f"otto.toml:{line}: {message}")
 
+    def test_deep_dive_log_is_absent_by_default(self):
+        self.assertIsNone(self.load().config.deep_dive_log)
+
+    def test_deep_dive_log_loads_a_qualified_address(self):
+        config = self.load('\n[boards]\ndeep_dive_log = "banodoco/otto#839"').config
+        self.assertEqual(config.deep_dive_log, "banodoco/otto#839")
+
+    def test_deep_dive_log_is_refused_at_its_authored_location(self):
+        for value in ("otto", "banodoco/otto", "banodoco/otto#x", "#839"):
+            with self.subTest(value=value):
+                self.refuse(f'[boards]\ndeep_dive_log = "{value}"', "deep_dive_log =",
+                            f"boards.deep_dive_log {value!r} must look like 'owner/repo#number'")
+
+    def test_unknown_boards_key_is_still_refused(self):
+        self.refuse("[boards]\ndeep_dive_logs = \"a/b#1\"", "deep_dive_logs =",
+                    "unknown key 'deep_dive_logs' in boards")
+
 
 if __name__ == "__main__":
     unittest.main()
