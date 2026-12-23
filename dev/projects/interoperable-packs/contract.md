@@ -282,7 +282,7 @@ class Inventory(Protocol):
 ```
 
 The two element types are **fixed here**, not left thin, so `PK-3`, `PK-5a` and
-`PK-5b` do not each invent them: `PackRef = (id, origin, version, digest)` and
+`PK-5b` do not each invent them: `PackRef = (kind, id, origin, version, digest)` and
 `Contribution = (pack, kind, id, source)`, both compared order-independently —
 `packs()` sorts by `(kind, id)` and `contributions()` by `(pack, kind, id)`. The
 `refusals()` triple is `(site, code, detail)`.
@@ -441,6 +441,7 @@ with no entry here is **not** closed and MUST NOT be presented as if it were.
 | Unknown `pack.toml` key | `pack_manifest.py` load | `foo = 1` at top level |
 | Missing/incompatible `requires.packs` | selection resolution | `requires.packs=["delivery"]`, none compatible |
 | Missing `requires.capabilities` | selection resolution | pack needs `boards`, host lacks it |
+| Unknown `requires.rules` name | `declarations.py` | `rules = ["made-up"]`, host exports no such rule |
 | `applies_to` mismatch | selection resolution | `applies_to=["hub"]` hosted by `software` |
 | Floating ref | `[[packs]]` parse | `branch = "main"` |
 | Bad digest / symlink / escape | vendoring | vendored bytes ≠ recorded `sha256` |
