@@ -61,6 +61,9 @@ Declared schema (``executor.toml``)::
     metered = false
     basis = "none"
 
+    [delivery]                           # optional; absent means cold-only
+    resume_argv = ["exec", "--resume", "{session}"]
+
 The loader refuses, each with its own message:
 
 * an unknown ``schema``;
@@ -73,7 +76,11 @@ The loader refuses, each with its own message:
   in particular a **GitHub or fleet token**, which can never be requested;
 * a **digest mismatch** between the pack and the owner-approved digests;
 * a ``[capabilities]`` flag set ``true`` before its probe passes;
-* a **metered pack without an enforceable basis**.
+* a **metered pack without an enforceable basis**;
+* a ``[delivery]`` block that names an unknown field, a ``[delivery].resume_argv``
+  that is a shell string rather than an argv array or does not name ``{session}``,
+  a ``{session}`` placeholder outside ``[delivery].resume_argv``, or a resume
+  recipe that disagrees with ``supports_resume`` or the ``session`` output pointer.
 
 A pack that is simply **not owner-approved** loads **disabled** and receives no
 credentials — community contributions are disabled by default, and a PR may
@@ -98,12 +105,15 @@ __all__ = [
     "MANIFEST_FILENAME",
     "PLACEHOLDERS",
     "PROMPT_CHANNELS",
+    "RESUME_PLACEHOLDERS",
+    "DELIVERY_KEYS",
     "REDUCERS",
     "REDUCER_REGISTRY",
     "OUTPUT_FORMATS",
     "OUTPUT_POINTERS",
     "CLASSIFICATIONS",
     "CAPABILITIES",
+    "RESUME_REFUSALS",
     "BILLING_BASES",
     "ENFORCEABLE_BILLING",
     "CORE_CREDENTIAL_POLICY",
@@ -114,6 +124,8 @@ __all__ = [
     "ApprovedExecutors",
     "ExecutorManifest",
     "ExecutorReceipt",
+    "SessionBinding",
+    "resume_refusal",
     "manifest_digest",
     "canonical_invocation_id",
     "receipt_scalar",
@@ -133,6 +145,16 @@ MANIFEST_FILENAME = "executor.toml"
 PLACEHOLDERS = ("provider", "model", "effort", "prompt_file")
 PROMPT_CHANNELS = ("stdin", "file")
 
+#: ``{session}`` is the observed session identity a resume recipe substitutes.
+#: It is valid **only** inside ``[delivery].resume_argv`` — never a launch
+#: argument — so the closed set here is the launch set plus ``session``.
+RESUME_PLACEHOLDERS = PLACEHOLDERS + ("session",)
+
+#: The one optional ``[delivery]`` field. ``[delivery].live``, ``[delivery].hook``
+#: and vendor event names are deliberately absent: they conflate CLI execution
+#: with host lifecycle, which this contract never owns.
+DELIVERY_KEYS = ("resume_argv",)
+
 #: The one closed, core-owned reducer registry. Packs ship **zero executable
 #: logic**; a reducer is added here only against a real fixture. ``last``/``max``
 #: read a **cumulative snapshot** stream, ``sum``/``count`` read **incremental**
@@ -143,6 +165,19 @@ OUTPUT_FORMATS = ("jsonl", "json", "text")
 OUTPUT_POINTERS = ("final", "model", "usage", "session")
 CLASSIFICATIONS = ("success", "quota", "interrupted", "uncertain")
 CAPABILITIES = ("supports_resume", "supports_subagents", "supports_streaming", "supports_usage")
+
+#: The D1 refusal matrix. Resume is refused — never silently downgraded — when
+#: the pack declares no recipe, the session is still live, or the request crosses
+#: the bound principal, workspace, executor, generation or session format.
+RESUME_REFUSALS = (
+    "cold-only",
+    "live-session",
+    "principal-mismatch",
+    "workspace-mismatch",
+    "executor-mismatch",
+    "stale-generation",
+    "incompatible-format",
+)
 
 #: Metered execution needs an **enforceable** basis (PE-D3): independently
 #: observable billing or a pre-authorized, externally enforceable maximum
@@ -184,7 +219,7 @@ USAGE_KEYS = ("input", "output", "total", "cache_read", "cache_write", "reasonin
 _TOP_LEVEL = (
     "schema", "id", "binary", "version_argv", "argv", "prompt",
     "models", "effort", "capabilities", "process", "output", "security",
-    "install", "billing",
+    "install", "billing", "delivery",
 )
 _REQUIRED_TOP_LEVEL = ("schema", "id", "binary", "argv", "prompt", "install")
 _PROCESS_KEYS = ("grace_seconds", "exit", "signal")
@@ -275,7 +310,7 @@ def _pointer(value, label):
     return value
 
 
-def _placeholders(tokens):
+def _placeholders(tokens, allowed=PLACEHOLDERS):
     """Every placeholder across ``tokens``, refusing a malformed brace or unknown name."""
     found = []
     for token in tokens:
@@ -286,10 +321,10 @@ def _placeholders(tokens):
             if name == "prompt":
                 raise ExecutorManifestError(
                     "a prompt must travel on stdin or a file, never through argv ({prompt})")
-            if name not in PLACEHOLDERS:
+            if name not in allowed:
                 raise ExecutorManifestError(
                     f"unknown placeholder {{{name}}}; the closed set is "
-                    f"{', '.join('{' + p + '}' for p in PLACEHOLDERS)}")
+                    f"{', '.join('{' + p + '}' for p in allowed)}")
             found.append(name)
     return found
 
@@ -358,6 +393,7 @@ class ExecutorManifest:
     binary: str
     version_argv: tuple[str, ...]
     argv: tuple[str, ...]
+    delivery_resume_argv: tuple[str, ...] | None
     prompt: str
     models: Mapping[str, str]
     effort: Mapping[str, str]
@@ -385,6 +421,8 @@ class ExecutorManifest:
             "binary": self.binary,
             "version_argv": list(self.version_argv),
             "argv": list(self.argv),
+            "delivery_resume_argv": (
+                list(self.delivery_resume_argv) if self.delivery_resume_argv is not None else None),
             "prompt": self.prompt,
             "models": dict(self.models),
             "effort": dict(self.effort),
@@ -503,6 +541,33 @@ def _parse_install(table, label):
     )
 
 
+def _parse_delivery(table, label, capabilities, pointers):
+    """The optional ``[delivery]`` block — absent means cold-only.
+
+    A present ``resume_argv`` must be an argv array, must name ``{session}``, and
+    must agree with the declared ``supports_resume`` capability and the
+    ``session`` output pointer that carries the observed identity.
+    """
+    table = _table(table, label)
+    _no_unknown_keys(table, DELIVERY_KEYS, label)
+    if "resume_argv" not in table:
+        return None
+    argv = _string_list(table["resume_argv"], f"{label}.resume_argv")
+    used = _placeholders(argv, allowed=RESUME_PLACEHOLDERS)
+    if "session" not in used:
+        raise ExecutorManifestError(
+            f"{label}.resume_argv must name the session with {{session}}")
+    if "supports_resume" not in capabilities:
+        raise ExecutorManifestError(
+            f"{label}.resume_argv declares a resume recipe but "
+            "[capabilities].supports_resume is not declared")
+    if "session" not in pointers:
+        raise ExecutorManifestError(
+            f"{label}.resume_argv declares a resume recipe but [output.pointers].session is absent; "
+            "the observed session identity cannot be read")
+    return argv
+
+
 def _parse_mapping_of_text(table, label, key_label):
     table = _table(table, label)
     out = {}
@@ -583,6 +648,8 @@ def parse_executor_manifest(
 
     grace, exit_codes, signals = _parse_process(data.get("process", {}), f"{source}: process")
     output_format, pointers, reducers = _parse_output(data.get("output", {}), f"{source}: output")
+    delivery_resume_argv = _parse_delivery(
+        data.get("delivery", {}), f"{source}: delivery", capabilities, pointers)
     requested_key_env = _parse_security(data.get("security", {}), f"{source}: security")
     install_source, install_version, artifact_sha256 = _parse_install(data["install"], f"{source}: install")
 
@@ -620,6 +687,7 @@ def parse_executor_manifest(
         binary=binary,
         version_argv=version_argv,
         argv=argv,
+        delivery_resume_argv=delivery_resume_argv,
         prompt=prompt,
         models=models,
         effort=effort,
@@ -817,3 +885,52 @@ class ExecutorReceipt:
             "transcript_sha256": receipt_scalar(self.transcript_sha256),
             "coverage": self.coverage,
         }
+
+
+# --------------------------------------------------------------------------- #
+# resume — the D1 [delivery] refusal matrix (custody-fenced, fail closed)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class SessionBinding:
+    """The identity a session was created under, revalidated before resume.
+
+    ``supports_resume`` is a capability, never an authorization: a resume is
+    legal only when the recipe, this binding and the current authority-issued
+    custody generation all agree.
+    """
+    principal: str
+    workspace: str
+    executor: str
+    generation: str
+    format: str
+
+    def __post_init__(self):
+        for name in ("principal", "workspace", "executor", "generation", "format"):
+            _text(getattr(self, name), f"binding.{name}")
+
+
+def resume_refusal(manifest: "ExecutorManifest", *, bound: "SessionBinding",
+                   current: "SessionBinding", session_live: bool) -> str | None:
+    """``None`` when resume is permitted, else the D1 refusal reason.
+
+    Resume is refused — never silently downgraded to a cold start — when the pack
+    declares no recipe (``cold-only``), the session is still live, or the request
+    crosses the bound principal, workspace, executor, generation or session
+    format. A caller revalidates before resume and every authoritative write.
+    """
+    _flag(session_live, "session_live")
+    if manifest.delivery_resume_argv is None:
+        return "cold-only"
+    if session_live:
+        return "live-session"
+    if current.principal != bound.principal:
+        return "principal-mismatch"
+    if current.workspace != bound.workspace:
+        return "workspace-mismatch"
+    if current.executor != bound.executor:
+        return "executor-mismatch"
+    if current.generation != bound.generation:
+        return "stale-generation"
+    if current.format != bound.format:
+        return "incompatible-format"
+    return None

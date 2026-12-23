@@ -15,6 +15,8 @@ from otto.executor_manifest import (
     ExecutorManifestError,
     ExecutorReceipt,
     REDUCER_REGISTRY,
+    RESUME_REFUSALS,
+    SessionBinding,
     UNKNOWN,
     canonical_invocation_id,
     load_executor_manifest,
@@ -22,6 +24,7 @@ from otto.executor_manifest import (
     normalise_usage,
     parse_executor_manifest,
     receipt_scalar,
+    resume_refusal,
 )
 
 ARTIFACT = "b" * 64
@@ -73,6 +76,13 @@ artifact_sha256 = "{ARTIFACT}"
 [billing]
 metered = false
 basis = "none"
+'''
+
+#: ``VALID`` plus the D1 ``[delivery]`` recipe, consistent with the declared
+#: ``supports_resume`` capability and the ``session`` output pointer.
+RESUMABLE = VALID + '''
+[delivery]
+resume_argv = ["exec", "--resume", "{session}"]
 '''
 
 
@@ -221,6 +231,89 @@ class RefusalMatrixTests(unittest.TestCase):
                              ', "--prompt-file", "{prompt_file}", "{effort}"')
         text = text.replace('[effort]\nhigh = "high"\n', "")
         self.assert_refused(text, "declares no [effort]")
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_resume_recipe_is_optional_and_absent_is_cold_only(self):
+        manifest = parse(VALID)
+        self.assertIsNone(manifest.delivery_resume_argv)
+        self.assertIsNone(manifest.to_dict()["delivery_resume_argv"])
+
+    def test_a_consistent_resume_recipe_is_accepted(self):
+        manifest = parse(RESUMABLE)
+        self.assertEqual(manifest.delivery_resume_argv, ("exec", "--resume", "{session}"))
+        self.assertEqual(manifest.to_dict()["delivery_resume_argv"], ["exec", "--resume", "{session}"])
+
+    def test_resume_recipe_requires_the_supports_resume_capability(self):
+        text = RESUMABLE.replace("supports_resume = false\n", "")
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(text)
+        self.assertIn("supports_resume is not declared", str(ctx.exception))
+
+    def test_resume_recipe_requires_the_session_output_pointer(self):
+        text = RESUMABLE.replace('session = "/session_id"\n', "")
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(text)
+        self.assertIn("[output.pointers].session is absent", str(ctx.exception))
+
+    def test_resume_recipe_must_name_the_session(self):
+        text = RESUMABLE.replace('resume_argv = ["exec", "--resume", "{session}"]',
+                                 'resume_argv = ["exec", "--resume"]')
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(text)
+        self.assertIn("must name the session", str(ctx.exception))
+
+    def test_session_placeholder_is_valid_only_in_resume_argv(self):
+        text = VALID.replace('"--prompt-file", "{prompt_file}"]',
+                             '"--prompt-file", "{prompt_file}", "{session}"]')
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(text)
+        self.assertIn("unknown placeholder {session}", str(ctx.exception))
+
+    def test_resume_argv_must_be_an_array_not_a_shell_string(self):
+        text = RESUMABLE.replace('resume_argv = ["exec", "--resume", "{session}"]',
+                                 'resume_argv = "exec --resume {session}"')
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(text)
+        self.assertIn("resume_argv", str(ctx.exception))
+        self.assertIn("shell string", str(ctx.exception))
+
+    def test_unknown_delivery_field_is_refused(self):
+        with self.assertRaises(ExecutorManifestError) as ctx:
+            parse(RESUMABLE + "live = true\n")
+        self.assertIn("delivery: unknown field 'live'", str(ctx.exception))
+
+    def test_resume_refusal_matrix(self):
+        manifest = parse(RESUMABLE)
+        bound = SessionBinding(principal="p", workspace="w", executor="muse",
+                               generation="g1", format="omp-jsonl")
+
+        def current(**over):
+            data = dict(principal="p", workspace="w", executor="muse",
+                        generation="g1", format="omp-jsonl")
+            data.update(over)
+            return SessionBinding(**data)
+
+        self.assertIsNone(resume_refusal(manifest, bound=bound, current=current(), session_live=False))
+        # No recipe is cold-only: resume is never silently substituted.
+        self.assertEqual(resume_refusal(parse(VALID), bound=bound, current=current(), session_live=False),
+                         "cold-only")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(), session_live=True),
+                         "live-session")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(principal="q"), session_live=False),
+                         "principal-mismatch")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(workspace="x"), session_live=False),
+                         "workspace-mismatch")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(executor="codex"), session_live=False),
+                         "executor-mismatch")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(generation="g2"), session_live=False),
+                         "stale-generation")
+        self.assertEqual(resume_refusal(manifest, bound=bound, current=current(format="other"), session_live=False),
+                         "incompatible-format")
+        self.assertEqual(set(RESUME_REFUSALS), {
+            "cold-only", "live-session", "principal-mismatch", "workspace-mismatch",
+            "executor-mismatch", "stale-generation", "incompatible-format",
+        })
 
 
 class ReducerRegistryTests(unittest.TestCase):
