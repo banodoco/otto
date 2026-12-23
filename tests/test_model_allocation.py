@@ -1175,7 +1175,9 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertIn("video_qa", result["managed"])
         text = config.read_text(encoding="utf-8")
         self.assertIn("  video_qa: vendor-a/team.primary-model\n", text)
-        self.assertIn("  smol: local/smol-model:low   # the operator's own cheap default\n", text)
+        # ``smol`` is a managed OMP role alias: re-pointed at the worker route,
+        # with its comment preserved. ``vision`` is genuinely unmanaged.
+        self.assertIn("  smol: local/fast-model:low  # the operator's own cheap default\n", text)
         self.assertIn("  vision: local/vision-model\n", text)
 
 
