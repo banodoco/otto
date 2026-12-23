@@ -76,6 +76,15 @@ Run the independent starts in parallel when capacity permits. Use one worker per
 - Recheck [worker profiles #388](https://github.com/banodoco/otto/pull/388), [dispatch rules #391](https://github.com/banodoco/otto/pull/391) and [bounded autonomy #287](https://github.com/banodoco/otto/pull/287) before implementing any provider capacity or trigger policy. Remove any covered scope through the amendment procedure. A draft PR is not an installed dependency.
 - [Astrid adoption](../../../projects/astrid-dev-adoption/plan.md) and [#389](https://github.com/banodoco/otto/pull/389) govern related consumer changes. Keep HB-9, TD-5b and SW-9 prerequisites intact where applicable. A new lane cannot move an incumbent, repin a workspace or retire an existing dispatcher.
 
+## Assigned cross-release support — `P4-5a` deployment and contention proof (owner assignment, 23 December 2026)
+
+This lane **supports** architecture-consolidation's **Track X** relay/controller sunset ([P4 — headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/tasks.md)), executed on the [transitions-and-dispatch lane](../../dispatch-mechanism/briefs/transitions-and-dispatch.md) under owner authorization of 23 December 2026.
+
+- **Scope of the support.** Deployment of the **`otto/controller/**`** leaf — `python -m otto.controller` under a `systemd --user` unit on Linux and an observer-only `launchd` agent on macOS — and the **two-host contention proof** on the real `refs/otto/coordination` ref.
+- **Where the work is proved.** `P4-5a` (fence) and `P4-6b` (packaging + credentialless shadow) own the proofs; this lane supplies the **hosts and the real deployment surface**, and does not author the fence.
+- **Boundary.** No provider caller, IAM policy or capacity change is authorized here beyond what the existing fleet assignments already grant. `deploy/aws/**` remains custodied per-file under this lane; P4's provider-port card is read-only against those files and any edit is a handoff to the owning card.
+- **Gate.** The controller holds **zero launch credentials** until `RS4` returns `ACCEPT`. Support work must not create a production slot claim on the shadow host.
+
 ## Lane check-in and handoff
 
 At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record. Use the [managed worker brief and delegation rules](../dispatch.md) for every launch. Follow the [issue handoff and retrospective accounting rules](../issues.md) for GH-2, SR-1, SR-4 and FQ-1b through FQ-3a.

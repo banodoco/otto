@@ -9,13 +9,13 @@
 
 **Goal:** Extract a headless `runtime` that runs without `dev/` or a daemon, break the two remaining runtime/host cycles, and cut the `personal-relay` boundary to a versioned protocol.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** TBD (manager, under the lane orchestrator)
+**Owner:** `transitions-dispatch-manager` for **Track X** (`P4-5a`, `P4-6b`, `P4-6`, `P4-7`, `P4-7a`), per the owner's lane assignment of 23 December 2026 (lane board [#175](https://github.com/banodoco/otto/issues/175)); the architecture-consolidation manager keeps **Track Y** (`P4-2`, `P4-3`, `P4-4`, `P4-5b`) and `P4-1`. Deployment and the two-host contention proof are supported by **`#422` (`fleet-operations`)**.
 
-**Estimate:** TBD
+**Estimate:** TBD. **Track X is authorized to start immediately** (owner, 23 December 2026: "Let's get it done ASAP" on the `personal-relay` deprecation) once `P4-1`'s pins are frozen; **Track Y stays queued** on the P3 `R` landing SHA.
 
-**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins
+**Waiting on:** P3 `R` landing SHA on main for **Track Y** only (`P4-2`/`P4-3`/`P4-4`/`P4-5b`); `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins. **Track X (`P4-5a` → `P4-6b` → `RS4` → `P4-6` → `P4-7` → `P4-7a`) waits only on `P4-1` (the frozen pins and the owner's positive decision, both recorded)**: the owner approved the `personal-relay` deprecation for immediate start on **23 December 2026**, so the deprecation path is **authorized now** and is **not** gated on the runtime consolidation.
 
 ## Outcome and scope
 
@@ -27,6 +27,9 @@
 - Extract AWS transport behind a **provider port**, replacing the reach from `otto/runtime/launch.py:904` into `deploy/aws/driver/ec2_fleet_transport.py` (Dossier A §A6). The port is **independent of `RS0-3`**: it exists whether or not `deploy/aws` later leaves the wheel. **P4-4 cuts `AwsEc2Backend`'s CLI/import reaches under custody; it is not a `CE-3` dependency, and `CE` and `P4` advance independently** — `CE` owns classification and executor selection, P4 owns compute transport, and **executor is explicitly separated from compute provider** (a `cli-executor` pack translates a frozen request into a process; the provider port selects the machine). The same card isolates child environments: children receive only declared env, and a sentinel secret is absent from child env and diagnostics.
 - Finish the `astrid-dev/scripts/task_dispatch.py` **runner/permit cut** in two-part form: the framework proves the runner and permit lifecycle *deletable* (its pinned checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity), and the deletion itself is an `astrid-dev` **adoption handoff** — P4 edits no consumer repository.
 - Execute `RS0-1` for the `personal-relay` **handover and protocol cutover**, using the process contract narrow-facts §4 identifies (relay pulls via the `'otto task pulse'` literal), not a fork. The overlap deletion and the crash/restart + reversal proofs are **throwaway proof-only**, run strictly before `RS4`; the **live** cut is gated on `RS4` — no live authority transfers before `RS4` returns `ACCEPT`.
+- **Ship the controller as a dependency-isolated leaf (`P4-5a`).** `otto/controller/**`, driven by `python -m otto.controller`, with **zero edits to `otto/runtime/**` or `otto/cli.py`**: it reaches the pinned Otto only through the **versioned `otto task pulse` subprocess contract**. This is what lets the authorized ASAP deprecation run **independently of the runtime consolidation** — the two tracks of this project do not block each other.
+- **Prove the bilateral fence (`P4-5a`).** One Git CAS over **`refs/otto/coordination`** (no SQLite/flock cross-host fencing, no S3 lock — the owner ruled S3 **export only**). **Uniqueness is `(schedule_id, canonical_UTC_slot)`; `generation` fences ownership only, never uniqueness** — so a takeover can never launch the same slot twice. Owner/generation validation and the durable slot reservation are **atomic and precede dispatch**; launch intent and receipt are persisted; an **ambiguous outcome fails closed pending reconciliation and is never auto-relaunched**; a deferred retry requires evidence of no launch; **shadow mode observes without claiming production slots**.
+- **Separate packaging from live authority.** `P4-6b` installs the units and runs a **credentialless 24-hour shadow that claims no production slot**; the fence is proven in `P4-5a` **before** `RS4`, and `P4-6` performs the **live staged transfer** only after `RS4` returns `ACCEPT`.
 
 **Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge.
 
@@ -55,19 +58,29 @@ The runtime and hosts are already subpackages, but they carry cycles and reach `
 
 The owner ruled `RS0-1` **A** and bound its execution (owner [#174, `7970495958`](https://github.com/banodoco/otto/issues/174#issuecomment-7970495958), item 3; relayed by the Lead on [#175, `7971270190`](https://github.com/banodoco/otto/issues/175#issuecomment-7971270190)). P4 applies all three before **P4-2** starts:
 
-- **Ownership split.** Otto owns orchestration semantics, check-ins, custody, escalation decisions and launch claims; `personal-relay` owns scheduling, wake delivery, notifications and presentation. The **real** `personal-relay` migration and its deletion PR is the new card **P4-7** — a rehearsal is not a migration, and `boundary-ready` is not `cut over`.
+- **Ownership split.** Otto owns orchestration semantics, check-ins, custody, escalation decisions and launch claims; `personal-relay` owns scheduling, wake delivery, notifications and presentation. The **real** `personal-relay` migration and its deletion PR is the new card **P4-7** — a rehearsal is not a migration, and `boundary-ready` is not `cut over`. The migration then **finalizes at `P4-7a`**, which deletes the overlapping implementations.
 - **Sole durable authority.** `GitHubBackedAuthority` is the sole durable authority for custody, generations and claims; the SQLite store is rebuildable and S3 is export only. The store-disposability litmus runs **as one exercise**: supervisor + `board_wake` + coordinator expiry + `/otto` adoption + a mid-flight SQLite delete.
 - **One executor contract.** P4 builds **no second `ExecutorPort`**: it consumes the `pluggable-cli-executors` project (policy amendment `#814`, merged `12382f43`) and versions the `#811`/`#812` envelope cleanly.
 
 ## Sequence and readiness
 
-Shortest path: headless ports → break the two SCCs → provider port for AWS → merge the CLI/type duplicates → finish the runner/permit cut → prove the isolated restart/reversal (P4-5) → `RS4` → live relay operator handover (P4-6) → real `personal-relay` migration and deletion (P4-7) → `R`. Details in [tasks.md](tasks.md). The crash/restart, reversal and no-duplicate-launch proof lives in **P4-5, on a throwaway branch strictly before `RS4`**: drain and durably fence the old executor, start the single new executor, show a restart launches nothing twice, and show a reversal fences the new executor before resuming the old. **P4-6**, after `RS4 ACCEPT`, performs the **live** handover; **P4-7** then lands the real migration and its deletion PR.
+**Two tracks joining only at `R`.** The project runs as **two independent tracks** so the owner-authorized deprecation is never held behind the runtime refactor:
+
+- **Track X — the relay/controller sunset (the authorized ASAP path):** `P4-1` → **`P4-5a`** → `P4-6b` → `RS4` → `P4-6` → `P4-7` → `P4-7a`. `P4-5a` is a **dependency-isolated leaf** (pinned Otto reached only through the versioned `otto task pulse` subprocess contract), so Track X runs **without** `P4-2`/`P4-3`.
+- **Track Y — the runtime consolidation:** `P4-1` → `P4-2` → `P4-3` → `P4-4` → `P4-5b`. This is the pre-existing sequence; its tail card is now `P4-5b`.
+- **Convergence:** both tracks meet at **`P4-7a`**, and **`R`** verifies the integrated landing of both.
+
+Shortest path (Track X): **`P4-5a`** decouples the controller and proves the bilateral fence → **`P4-6b`** packages it and runs the **credentialless 24-hour shadow** (claims no production slot) → **`RS4`** returns `ACCEPT` on zero unexplained diffs plus every mandatory proof → **`P4-6`** performs the **live staged transfer** (one read-only schedule, then batches, `board_wake` last — the relay drops each schedule *before* Otto claims it) and starts the **24-hour soak after the final transfer** → **`P4-7`** migrates the remaining duties and stops the relay's systemd unit → **`P4-7a`** deletes the overlapping implementations and finalizes the sunset. Details in [tasks.md](tasks.md).
+
+**The fence is proven before any live authority moves.** `P4-5a` runs the isolated harness on throwaway branches **strictly before `RS4`**: two-host contention on the real ref, crash at the reservation, dispatch and receipt boundaries, simulated weekly/`once`/deferred replay, mid-flight SQLite deletion, paginated recovery, a wedged child and a wall-clock jump. **`RS4` is a one-round gate and a material fix resets it.** Live transfer stays blocked until it returns `ACCEPT`; if live authority is withheld, `P4-6` records `pending` rather than executing.
+
+**Lane assignment (owner-authorized, 23 December 2026).** **`#175` (`transitions-and-dispatch`)** owns `P4-5a` through `P4-7` **immediately**; **`#422` (`fleet-operations`)** supports deployment and the two-host contention proof.
 
 ## Interfaces and handoff
 
-**Consumes:** P3's packaging-neutral `runtime` port boundary and thin `cli/`; the `deploy/aws` transport behind the new provider port.
+**Consumes:** the pinned Otto's versioned **`otto task pulse`** subprocess contract (Track X — no import coupling); P3's packaging-neutral `runtime` port boundary and thin `cli/` (Track Y); the `deploy/aws` transport behind the new provider port.
 
-**Produces:** the headless `runtime.{route,brief,summarize,tick}` ports; the AWS provider port; the merged `schedule` family and `DeclaredHooks` type; the relay protocol contract. P5 consumes the provider port when it disposes of `deploy/aws`.
+**Produces:** the dependency-isolated **`otto.controller`** leaf (bilateral Git CAS fence over `refs/otto/coordination`, packaging and credentialless shadow mode) and the versioned `otto task pulse` contract it consumes; the headless `runtime.{route,brief,summarize,tick}` ports; the AWS provider port; the merged `schedule` family and `DeclaredHooks` type; the relay protocol contract. P5 consumes the provider port when it disposes of `deploy/aws`.
 
 ## Completion
 
@@ -75,8 +88,9 @@ Shortest path: headless ports → break the two SCCs → provider port for AWS �
 2. `runtime.{route,brief,summarize,tick}` run headless — no `dev/` path, no daemon — proven by a run in a bare workspace.
 3. `otto/runtime/launch.py` no longer imports `deploy/aws`; the proof is the transport reached only through the provider port.
 4. The runner/permit lifecycle is the framework's: the pinned `astrid-dev` checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity. The deletion is an `astrid-dev` adoption handoff.
-5. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **P4-5 (pre-`RS4`, throwaway proof only)** proves the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **P4-6** performs the separately authorized **live** handover and observes the receipt — or records `pending` if live authority is withheld; **P4-7** then lands the real `personal-relay` migration and its deletion PR. The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
-6. **Limit:** P4 proves the runtime boundary and the relay protocol; it does not prove pack removal (P3) or peripheral deletion (P5).
+5. **The controller is a dependency-isolated leaf and the bilateral fence holds.** `otto/controller/**` runs via `python -m otto.controller` with **zero edits to `otto/runtime/**` or `otto/cli.py`**, reaching pinned Otto only through the versioned `otto task pulse` subprocess contract; the **import-closure proof** shows its transitive imports exclude `otto.runtime` and `otto.cli`. One Git CAS over `refs/otto/coordination` gives **uniqueness on `(schedule_id, canonical_UTC_slot)`** and **ownership on `generation`** only, so a takeover can never launch the same slot twice; reservation is atomic and precedes dispatch; an ambiguous crash outcome fails closed pending reconciliation and is never auto-relaunched.
+6. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **`P4-5a` (pre-`RS4`, throwaway proof only)** proves the aggregate as one property of the *pair* — two-host contention on the real ref yields exactly one launch, and the unique-`(slot)`/`generation` split holds — plus the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **`P4-6b`** adds the **credentialless 24-hour shadow**, which claims **no** production slot and shows zero unexplained diffs. **`RS4`** is a **one-round** gate verifying the shadow plus every mandatory proof; **a material fix resets it**. **`P4-6`** then performs the separately authorized **live staged transfer** — read-only schedule first, then batches, `board_wake` last, the relay dropping each schedule before Otto claims it — observes the receipt, and runs the **24-hour soak after the final transfer** (or records `pending` if live authority is withheld); **`P4-7`** migrates the remaining duties and stops the relay's systemd unit; **`P4-7a`** deletes the overlapping implementations and finalizes the sunset. The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
+7. **Limit:** P4 proves the runtime boundary and the relay protocol; it does not prove pack removal (P3) or peripheral deletion (P5).
 
 ## Relationships
 
