@@ -3188,12 +3188,32 @@ def _comms_inbox(args, config):
     block = inbox_view(_comms_records(args), BindingStore(args.state_dir),
                        role=args.role, session=args.session,
                        generation=binding.generation or 0,
-                       board_url=f"{args.repo}#{args.issue}")
+                       board_url=f"{args.repo}#{args.issue}",
+                       reply_windows=_line_reply_windows(config))
     if args.json:
         print(json.dumps({"role": args.role, "session": args.session,
                           "inbox": block}, sort_keys=True))
     else:
         print(block, end="")
+    return 0
+
+
+def _line_reply_windows(config):
+    """The declared ``reply_within`` window per line name, from the config.
+
+    The one mapping ``project_inbox`` reads to give each ask its own deadline:
+    ``{line_name: window}`` over every ``[[lines]]`` declaration that carries a
+    ``reply_within``. A line without a window is simply absent, so its asks fall
+    back to the generic stale window rather than inventing a deadline."""
+    windows = {}
+    for lines in (getattr(config, "lines", None) or {}).values():
+        for line in lines:
+            window = getattr(line, "reply_within", None)
+            if window:
+                windows.setdefault(line.name, window)
+    return windows
+
+
 def _comms_dive_brief(args, workspace) -> int:
     """Render one Deep Dive brief for its pass (CL-4).
 
@@ -3354,10 +3374,23 @@ def _comms_check_in(args, workspace, config) -> int:
 
 
 def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a comment actually posted on the board."""
+    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+
+    The linked comment must both exist and carry a resolution type
+    (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
+    ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
+    ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
+    answers the ask -- so admitting it here would let the very chatter the ask
+    waits through close the ask and disable its silence escalation. This mirrors
+    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
+    agree on exactly what "answered" means."""
     if not reply_to:
         return False
-    return any(message.message_id == reply_to for message, _ in _comms_records(args))
+    from .comms import RESOLUTION_MESSAGE_TYPES
+
+    return any(message.message_id == reply_to
+               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
+               for message, _ in _comms_records(args))
 
 
 def _comms_scope(config, binding):

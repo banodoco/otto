@@ -1644,6 +1644,7 @@ def render_brief(
     inbox_role: str | None = None,
     inbox_session: str | None = None,
     inbox_generation: int = 0,
+    inbox_reply_windows: Mapping | None = None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1798,7 +1799,8 @@ def render_brief(
         inbox_block = inbox_view(
             inbox_messages, inbox_store, role=inbox_role or role,
             session=inbox_session or "", generation=inbox_generation,
-            board_url=inbox_url, now=inbox_now)
+            board_url=inbox_url, now=inbox_now,
+            reply_windows=inbox_reply_windows)
     else:
         inbox_block = render_inbox(inbox_rows, board_url=inbox_url,
                                    readable=inbox_readable, now=inbox_now)

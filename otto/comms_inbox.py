@@ -23,8 +23,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from typing import Mapping
+
 from .boards import INTERRUPT_TYPES
-from .comms import RESOLUTION_MESSAGE_TYPES
+from .comms import RESOLUTION_MESSAGE_TYPES, parse_witness, reply_deadline
 
 #: The three lifecycle states, in order.
 UNREAD = "unread"
@@ -234,7 +236,8 @@ def _answered_ids(messages) -> set:
 
 
 def project_inbox(messages, store, *, role: str, session: str, generation: int,
-                  now=None) -> list[InboxRow]:
+                  now=None, reply_windows: Mapping[str, str] | None = None
+                  ) -> list[InboxRow]:
     """Rebuild the Turn-1 inbox from the board alone, overlaying the local cache.
 
     ``messages`` is the transport's own ``(BoardMessage, created_at)`` stream, as
@@ -246,11 +249,22 @@ def project_inbox(messages, store, *, role: str, session: str, generation: int,
     resolves (or that the local store already resolved) is **dropped**: resolved
     mail is history, not open mail, and rendering it would re-open a closed ask.
 
+    ``reply_windows`` maps a declared line name to its ``reply_within`` window
+    (the config's own ``[[lines]]`` declarations). When given, each row's
+    ``due_at`` is the ask's **own** deadline -- ``posted_at + reply_within``,
+    derived by :func:`otto.comms.reply_deadline` from the authoritative posted
+    timestamp, never a local clock -- so :func:`_overdue` and :func:`render_inbox`
+    escalate an unanswered interrupt at its declared deadline rather than falling
+    back to the generic stale window. A message whose ``@line`` is unknown, or a
+    caller that passes no windows, leaves ``due_at`` ``None`` and the row falls
+    back to :data:`STALE_INTERRUPT_AFTER`.
+
     The store is a disposable projection, never the truth: deleting it mid-run
     loses no ask (every ask comes from the board) and no resolution (a resolution
     is a posted answer).  The next read rebuilds every ``unread ->
     acknowledged -> resolved`` row from the comments it was derived from."""
     answered = _answered_ids(messages)
+    windows = reply_windows or {}
     rows: list[InboxRow] = []
     for message, created in messages:
         if message.to_role not in (role, "all"):
@@ -261,10 +275,13 @@ def project_inbox(messages, store, *, role: str, session: str, generation: int,
         state = RESOLVED if message.message_id in answered else cached.state
         if state == RESOLVED:
             continue
+        line_name, _decision = parse_witness(getattr(message, "body", "") or "")
+        window = windows.get(line_name) if line_name else None
+        due_at = reply_deadline(created, window) if (window and created) else None
         rows.append(InboxRow(message_id=message.message_id,
                              message_type=message.message_type,
                              sender=message.from_role, posted_at=created,
-                             state=state))
+                             state=state, due_at=due_at))
     return rows
 
 
@@ -333,15 +350,17 @@ def render_inbox(rows, *, board_url: str, readable: bool = True, now=None) -> st
 
 
 def inbox_view(messages, store, *, role: str, session: str, generation: int,
-               board_url: str, now=None) -> str:
+               board_url: str, now=None, reply_windows: Mapping[str, str] | None = None
+               ) -> str:
     """The Turn-1 inbox block for one role, from the board read and the store.
 
     The one entrypoint a caller needs: it :func:`project_inbox`\\ s the live
-    ``(BoardMessage, created_at)`` stream -- dropping resolved mail and overlaying
-    the disposable ``hosts.json`` cache -- and :func:`render_inbox`\\ s the result
-    (overdue first, then oldest). It is what the brief, the wake prompt builder
-    and ``otto comms inbox`` all call, so the projection is never dead code and
-    never re-derived at a second call site."""
+    ``(BoardMessage, created_at)`` stream -- dropping resolved mail, overlaying
+    the disposable ``hosts.json`` cache and deriving each ask's own ``due_at``
+    from ``reply_windows`` -- and :func:`render_inbox`\\ s the result (overdue
+    first, then oldest). It is what the brief, the wake prompt builder and
+    ``otto comms inbox`` all call, so the projection is never dead code and never
+    re-derived at a second call site."""
     rows = project_inbox(messages, store, role=role, session=session,
-                         generation=generation, now=now)
+                         generation=generation, now=now, reply_windows=reply_windows)
     return render_inbox(rows, board_url=board_url, now=now)

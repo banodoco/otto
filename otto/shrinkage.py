@@ -49,11 +49,15 @@ _SKIP_MARKER = re.compile(
     r"(?:skip|skipif|xfail|expectedFailure)\b"
     r"|\.(?:skip|skipIf|skipUnless|xfail)\s*\(")
 
-#: An acceptance-criteria line: a task/plan checklist item (``- [ ]`` or a bare
-#: ``[ ]``) or a bolded ``Acceptance:`` label. Used to tell a criterion from
-#: ordinary prose, so a plan's prose edit is never mistaken for a weakened one.
+#: An acceptance-criteria line: a task/plan **checkbox** item (``- [ ]`` or a
+#: bare ``[ ]``) or a bolded ``Acceptance:`` label. Used to tell a criterion
+#: from ordinary prose, so a plan's prose edit is never mistaken for a weakened
+#: one. A bare ``- ``/``* `` bullet or ``1. `` numbered line is deliberately
+#: **not** a criterion: task/plan documents are full of such bullets (scope,
+#: dependencies, notes), and treating each as a criterion would flag every
+#: reworded bullet as a weakened acceptance criterion.
 _CRITERION = re.compile(
-    r"^\s*(?:[-*+]\s*\[[ xX]\]|\[[ xX]\]|[-*+]\s|\d+\.\s)"  # checklist / bullet / numbered
+    r"^\s*(?:[-*+]\s*\[[ xX]\]|\[[ xX]\])"  # checklist item
     r"|\*\*acceptance", re.IGNORECASE)
 
 

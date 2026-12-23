@@ -289,6 +289,104 @@ class ShrinkageTest(unittest.TestCase):
         report = analyze_diff(diff)
         self.assertIn("deleted-test-file", {f.kind for f in report.findings})
 
+    def test_reworded_prose_bullet_is_not_a_criterion(self):
+        # A tasks.md/plan.md is full of ordinary bullets and numbered lists;
+        # rewording one is a prose edit, never a weakened acceptance criterion.
+        for old, new in (("- the comms R owner pin is cleared",
+                          "- the comms R owner pin is now pending"),
+                         ("* scope wording about the pack here",
+                          "* scope wording about the pack revised"),
+                         ("1. Ship SP-1 then SP-2 then SP-3",
+                          "1. Ship SP-1 then SP-2 then SP-3 (reordered)")):
+            diff = ("diff --git a/dev/projects/p/tasks.md b/dev/projects/p/tasks.md\n"
+                    "--- a/dev/projects/p/tasks.md\n+++ b/dev/projects/p/tasks.md\n"
+                    f"@@ -1,1 +1,1 @@\n-{old}\n+{new}\n")
+            self.assertTrue(analyze_diff(diff).clean,
+                            f"prose bullet flagged: {old!r}")
+
+    def test_a_checkbox_criterion_removal_is_still_flagged(self):
+        diff = ("diff --git a/dev/projects/p/tasks.md b/dev/projects/p/tasks.md\n"
+                "--- a/dev/projects/p/tasks.md\n+++ b/dev/projects/p/tasks.md\n"
+                "@@ -1,1 +1,1 @@\n"
+                "-- [ ] AC1: the recovery path is proved end to end\n"
+                "+ # Tasks\n")
+        self.assertEqual([f.kind for f in analyze_diff(diff).findings],
+                         ["weakened-acceptance-criteria"])
+
+
+class AnswerPostedResolutionTest(unittest.TestCase):
+    """Fix 1 (continued): ``comms resolve`` counts only a resolution-type reply."""
+
+    def _patch_records(self, *messages):
+        from otto import cli
+        original = cli._comms_records
+        cli._comms_records = lambda args: _records(*messages)
+        self.addCleanup(lambda: setattr(cli, "_comms_records", original))
+
+    def test_a_non_resolution_reply_never_answers_the_ask(self):
+        from otto import cli
+        for kind in ("ACK", "NOTE", "STATUS"):
+            self._patch_records(_Msg("ask-1"),
+                                _Msg("reply-1", mtype=kind, reply_to="ask-1"))
+            self.assertFalse(cli._answer_posted(None, "reply-1"),
+                             f"{kind} counted as an answer")
+
+    def test_a_resolution_type_reply_answers_the_ask(self):
+        from otto import cli
+        for kind in ("ANSWER", "DECISION", "RULING", "NACK"):
+            self._patch_records(_Msg("ask-1"),
+                                _Msg("reply-1", mtype=kind, reply_to="ask-1"))
+            self.assertTrue(cli._answer_posted(None, "reply-1"),
+                            f"{kind} not counted as an answer")
+
+    def test_an_absent_reply_id_is_not_an_answer(self):
+        from otto import cli
+        self._patch_records(_Msg("ask-1"))
+        self.assertFalse(cli._answer_posted(None, "missing"))
+
+
+class DueAtDerivationTest(unittest.TestCase):
+    """Fix 2 (continued): the ask's own ``reply_within`` populates ``due_at``."""
+
+    def _store(self):
+        import tempfile
+        from otto.hosts.base import BindingStore
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return BindingStore(Path(tmp.name))
+
+    def test_due_at_is_the_ask_own_declared_deadline(self):
+        from otto.comms_inbox import project_inbox
+        rows = project_inbox(_records(_Msg("ask-1", body="@line: ask\n@interrupt: interrupt\nx")),
+                             self._store(), role="worker", session="s-1", generation=1,
+                             reply_windows={"ask": "3h"})
+        self.assertEqual(rows[0].due_at, "2026-01-01T03:00:00Z")
+
+    def test_no_window_or_unknown_line_leaves_due_at_none(self):
+        from otto.comms_inbox import project_inbox
+        for windows in ({}, {"other": "3h"}):
+            rows = project_inbox(_records(_Msg("ask-1")), self._store(),
+                                 role="worker", session="s-1", generation=1,
+                                 reply_windows=windows)
+            self.assertIsNone(rows[0].due_at)
+
+    def test_declared_deadline_escalates_rather_than_the_stale_window(self):
+        from datetime import datetime, timezone
+        from otto.comms_inbox import project_inbox, render_inbox
+        rows = project_inbox(_records(_Msg("ask-1", body="@line: ask\n@interrupt: interrupt\nx")),
+                             self._store(), role="worker", session="s-1", generation=1,
+                             reply_windows={"ask": "3h"})
+        # 2h after the post: inside the declared 3h window (and inside the 4h
+        # stale window), so it is not yet overdue.
+        early = render_inbox(rows, board_url="x#1",
+                             now=datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc))
+        self.assertNotIn("OVERDUE", early)
+        # 4h after the post: past the declared 3h deadline, so it escalates.
+        late = render_inbox(rows, board_url="x#1",
+                            now=datetime(2026, 1, 1, 4, 0, tzinfo=timezone.utc))
+        self.assertIn("OVERDUE", late)
+        self.assertIn("2026-01-01T03:00:00Z", late)
+
 
 if __name__ == "__main__":
     unittest.main()
