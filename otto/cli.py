@@ -8,7 +8,7 @@ import subprocess
 import re
 import json
 
-from . import __version__, agent_tests, checks, transitions, views
+from . import __version__, agent_tests, checks, exits, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -4147,9 +4147,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"otto {__version__}")
         return 0
     if args.command is None:
-        parser.error("a command is required")
+        exits.refuse("a command is required", parser=parser)
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
-        parser.error("--base and one of --event or --body-file must be supplied together")
+        exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
@@ -4272,4 +4272,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)

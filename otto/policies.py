@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tomllib
 
+from . import exits
 from .core.documents import matches as _matches
 
 
@@ -361,4 +362,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)

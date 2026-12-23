@@ -151,7 +151,7 @@ MODULE_OVERRIDES = {
 #: ``packs:<id>`` names the first-party pack (``guidance``, ``boards``,
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
-    "core": "ids markdown outcomes",
+    "core": "ids markdown outcomes exits",
     "workspace": "config records repos relationships tables pipelines permissions",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates executor_manifest"),
@@ -639,8 +639,8 @@ def _names(text: str) -> frozenset:
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
 checks -> lifecycle
-cli -> agent_tests checks config pipelines skills.builder skills.installer templates transitions
-    views workstreams
+cli -> agent_tests checks config exits pipelines skills.builder skills.installer templates
+    transitions views workstreams
 config -> boards checks lifecycle skills
 contribution -> boards
 contribution_auto_merge -> cli
