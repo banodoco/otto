@@ -27,7 +27,7 @@ def _parser() -> argparse.ArgumentParser:
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
             "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
-            "graph resolve, graph capture."
+            "graph resolve, graph capture, packs check."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -118,6 +118,10 @@ def _parser() -> argparse.ArgumentParser:
         help="calibrate the agent arms against a task corpus, blind and deterministic")
     from .calibration import cli as calibration_cli
     calibration_cli.add_arguments(calibrate)
+
+    packs = commands.add_parser("packs", help="inspect and validate packs")
+    from . import pack_cli
+    pack_cli.add_arguments(packs)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -4194,6 +4198,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "packs":
+            from .pack_cli import run as packs_run
+            return packs_run(args.root, args)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":
