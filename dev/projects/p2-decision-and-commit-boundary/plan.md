@@ -34,6 +34,13 @@
 
 The transition machinery exists (`otto/transitions.py`, `otto/effects.py`) and `astrid-dev` already wires it — but it writes its own guards, routing and board updates, and reaches `otto/effects.py` privates `_api` / `_board_binding`. The smallest sound approach is to **name the commit seam and move the generic lifecycle into a pack**, so the consumer's `otto_dev.py` code dies as a substitution, not a rewrite. Dossier A §A3/A4 gives the sections; narrow-facts §3 proves the rows are generic. `RS2` reviews the boundary before any live write.
 
+## Plan rebase — Chairman audit (23 December 2026)
+
+The Chairman's Opus 5.6 convergence audit returned **NEEDS_REBASE** on P2 ([#174, `7997517381`](https://github.com/banodoco/otto/issues/174#issuecomment-7997517381)); this plan records it before `P2-2` starts:
+
+- **Join authority to commit.** `application.apply()` takes the **permission decision** and the **custody generation** as separate inputs rather than reading either for itself — the permission decision from `otto/permissions.py` once `standing-permissions` SP-1 lands (today `otto/policies.py`). A commit names both, so authority is a caller fact and never inferred inside the writer.
+- **Stale paths corrected.** `otto/application.py` **already exists** (P1-4's read-model facade, `describe`): `P2-2` **extends** it and creates no second module. `otto/engine/` **does not exist**: `P2-5`'s primitives land in `otto/transitions.py` and `otto/effects.py`, where the `transitions.plan()` engine already lives.
+
 ## Sequence and readiness
 
 Shortest path: pure decision → single `apply()` with revision/replay rejection and the Authority Map → board codec split → fold health → declarative lifecycle pack → consumer parity → `RS2` → `R`. Details in [tasks.md](tasks.md). P2 is the first project that writes state; it may not take live write authority until `RS2` passes, the Authority Map proof is green, and the dry-plan proof is green on all three consumers.

@@ -10,6 +10,8 @@
 
 **Approach:** Headless-first. Extract `runtime.{route,brief,summarize,tick}` as ports; the daemon and `dev/` become callers, not dependencies. The AWS transport becomes an injected provider; the runner/permit lifecycle moves from `astrid-dev` to the framework. Nothing is rewritten that can be re-homed.
 
+**Rebase (Chairman audit, 23 December 2026):** the Opus 5.6 convergence audit returned **NEEDS_REBASE** on P4 ([#174, `7997517381`](https://github.com/banodoco/otto/issues/174#issuecomment-7997517381), item 1) — folded into [plan.md](plan.md#store-contract-and-invariants) as the **one-custody-store freeze rule** and into [tasks.md](tasks.md) as card **`P4-8`**, with `P4-4` gated after `CE-3` and `#828`'s `Dedication` duplication resolved before its merge. The `otto chat` thread-authority seam is the same fold ([#174, `7997597723`](https://github.com/banodoco/otto/issues/174#issuecomment-7997597723), item 2).
+
 **Challenge:** `RS4` stress-tests the risk that "headless ports" becomes a second runtime. The correction: the ports are the **only** runtime; the daemon is a thin caller. A provider port that hosts a whole second implementation is refused.
 
 **Taste / UX check:** The reader is an operator who runs dispatch without a workspace or a daemon. The criterion `T` will apply: the headless run is honest — no hidden `dev/` fallback, no daemon handshake — and the relay cutover is a clean protocol, not an in-process mutation.
