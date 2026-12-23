@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 __all__ = [
@@ -120,6 +121,27 @@ FLOW = re.compile(
     r"reply-by=(\d{4}-\d\d-\d\dT\d\d:\d\dZ)$", re.M)
 #: The fields :func:`parse_flow` returns, in order.
 FLOW_FIELDS = ("decision", "evidence", "ask", "reply_by")
+#: The ``reply-by`` instant's shape, checked as a whole line so a whitespace-only
+#: or impossible timestamp is refused rather than captured opaquely.
+_REPLY_BY = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\dZ$")
+
+
+def _valid_reply_by(value: str) -> bool:
+    """Whether ``value`` is a real UTC instant ``YYYY-MM-DDTHH:MMZ``.
+
+    The shape alone is not enough: ``2026-13-99T00:00Z`` matches the pattern
+    ``\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\dZ`` but names no instant, so the field is
+    re-derived through :class:`datetime` and a calendar-invalid month or day is
+    refused. ``HH`` 24 and ``MM`` 60 are rejected too (``datetime`` would roll
+    them over), so an impossible timestamp never parses as a UTC instant.
+    """
+    if not _REPLY_BY.match(value or ""):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return True
 
 
 def render_flow(*, decision: str, evidence: str, ask: str, reply_by: str) -> str:
@@ -132,22 +154,31 @@ def render_flow(*, decision: str, evidence: str, ask: str, reply_by: str) -> str
     word = str(decision).strip().upper()
     if word not in FLOW_DECISIONS:
         raise ValueError(f"FLOW decision {decision!r} is not one of {', '.join(FLOW_DECISIONS)}")
-    return (f"FLOW: {word} | evidence={str(evidence).strip()} | "
+    line = (f"FLOW: {word} | evidence={str(evidence).strip()} | "
             f"ask={str(ask).strip()} | reply-by={str(reply_by).strip()}")
+    if parse_flow(line) is None:
+        raise ValueError(
+            "FLOW evidence/ask must be nonempty and reply-by a real UTC instant "
+            "YYYY-MM-DDTHH:MMZ")
+    return line
 
 
 def parse_flow(line: str) -> dict | None:
     """The first ``FLOW:`` line in ``line``, parsed -- ``None`` when absent.
 
     Returns ``{"decision", "evidence", "ask", "reply_by"}``. A malformed line
-    (unknown decision, an empty field, a ``reply-by`` that is not ``none`` or a
-    UTC instant) returns ``None``, so a caller can refuse it rather than read a
-    half-parsed prompt.
+    (unknown decision, a whitespace-only ``evidence``/``ask``, or a ``reply-by``
+    that is not a real UTC instant ``YYYY-MM-DDTHH:MMZ``) returns ``None``, so a
+    caller can refuse it rather than read a half-parsed prompt.
     """
     match = FLOW.search(str(line or ""))
     if not match:
         return None
     decision, evidence, ask, reply_by = match.groups()
+    if not evidence.strip() or not ask.strip():
+        return None
+    if not _valid_reply_by(reply_by):
+        return None
     return {"decision": decision, "evidence": evidence.strip(),
             "ask": ask.strip(), "reply_by": reply_by}
 

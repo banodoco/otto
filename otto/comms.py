@@ -294,6 +294,90 @@ def readback(records, message_id: str) -> Readback:
     return Readback(message_id=message_id, found=False)
 
 
+def canonical_issue_ref(value: str) -> str | None:
+    """The canonical ``owner/repo#N`` form of an issue reference, lowercased.
+
+    GitHub issue references reach a command in more than one spelling that names
+    the *same* issue: ``Banodoco/Otto#839`` differs from the configured
+    ``banodoco/otto#839`` only in case, and a full URL
+    (``https://github.com/banodoco/otto/issues/839``) names it too. A caller
+    that compares a reference against a configured address must compare these
+    canonical forms, or a differently-spelled reference slips past the
+    comparison (CL-4 Pass 1 exclusion). Returns ``None`` for anything that is
+    not a recognisable issue reference, so an operational board name that is not
+    an issue reference is never mistaken for one.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    url = re.fullmatch(
+        r"https?://github\.com/([^/\s]+)/([^/\s]+)/issues/(\d+)/?(?:[#?].*)?",
+        text, re.IGNORECASE)
+    if url:
+        owner, repo, number = url.groups()
+        return f"{owner}/{repo}#{number}".lower()
+    short = re.fullmatch(r"([^/\s#]+)/([^/\s#]+)#(\d+)", text)
+    if short:
+        owner, repo, number = short.groups()
+        return f"{owner}/{repo}#{number}".lower()
+    return None
+
+
+def normalize_reconcile_text(text: str) -> str:
+    """The comparison form of a message body: line endings unified, trailing
+    whitespace and blank lines beside the content dropped.
+
+    Reconciliation must compare *content*, not byte layout: GitHub round-trips
+    ``\\r\\n`` and a re-render may differ only in trailing blank lines, neither
+    of which is a changed body. Interior blank lines and indentation are kept,
+    so two genuinely different bodies never normalize to the same string.
+    """
+    lines = [line.rstrip() for line in str(text or "").replace("\r\n", "\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def reconcile_posted(records, message_id: str, intended_body: str) -> "ReconcileResult":
+    """Reconcile an intended post against the record that already carries its id.
+
+    The deterministic ``message_id`` is namespaced by scope, so a retry after a
+    crash or a reassignment reuses the same id -- but the **content** may differ:
+    a check-in whose counts moved, or a dive record whose five fields changed,
+    reuses the id while the body is a genuinely new record. This reads the
+    comment already on the board back and compares its normalized body against
+    the body the caller was about to post:
+
+    * ``found`` is false when no record carries the id -- the caller posts;
+    * ``found`` with ``same`` true is an **idempotent replay** -- the caller
+      returns its receipt and posts nothing;
+    * ``found`` with ``same`` false is a **conflict** -- the caller must refuse
+      (non-zero exit), never silently discard the new body and never print an
+      unposted line.
+
+    ``records`` is the same recipient-unfiltered board read the ask index uses;
+    a failed read must be raised by the caller, never passed here as an empty
+    tuple."""
+    for message, _created_at in records:
+        if getattr(message, "message_id", None) != message_id:
+            continue
+        posted = normalize_reconcile_text(getattr(message, "body", "") or "")
+        return ReconcileResult(message_id=message_id, found=True,
+                               same=posted == normalize_reconcile_text(intended_body))
+    return ReconcileResult(message_id=message_id, found=False, same=False)
+
+
+@dataclass(frozen=True)
+class ReconcileResult:
+    """One posted record reconciled against an intended body (§CL-4)."""
+
+    message_id: str
+    found: bool
+    same: bool
+
+
 def check_silence_escalation(ask, *, now, line: str, recipient: str, run: str,
                              reply_within: str | None) -> None:
     """Refuse a ``--for-ask`` escalation that is unrelated, answered or early.

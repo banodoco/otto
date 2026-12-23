@@ -3052,9 +3052,18 @@ def _comms_command(args) -> int:
     _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
     # A write whose outcome is unknown (a crash after GitHub accepted, or a
     # cross-host replay) is reconciled against GitHub's own ``message_id``
-    # marker before any retry: if the id is already on the board, the post is
-    # the one that landed and no second comment is written.
-    if _comms_posted_at(args, plan.message_id) is not None:
+    # marker before any retry: if the id is already on the board with an
+    # identical body, the post is the one that landed and no second comment is
+    # written. A record whose body differs under the same id is a conflict and
+    # is refused rather than silently discarded.
+    reconciliation = comms_module.reconcile_posted(
+        _comms_records(args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms send: {plan.message_id} is already on {args.repo}#{args.issue} "
+                "with a different body; refusing to discard the new message — reissue "
+                "it under a new --message-id or reconcile the existing comment")
         print(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         return 0
@@ -3151,11 +3160,17 @@ def _comms_dive_brief(args, workspace) -> int:
     among the operational ``--board`` values *before* the renderer is called, so
     the exclusion is enforced at the caller and not merely withheld from the
     renderer. Pass 2 links the log."""
-    from .comms import render_dive_brief
+    from .comms import canonical_issue_ref, render_dive_brief
 
     log = workspace.config.deep_dive_log
     if args.pass_no == 1:
-        offending = [board for board in args.board if log and board.strip() == log]
+        # Compare canonical issue references, not raw spellings: the configured
+        # log's case-variant (``Banodoco/Otto#839``) and its full issue URL
+        # (``https://github.com/banodoco/otto/issues/839``) both name the same
+        # issue and are just as excluded from the blind pass.
+        log_ref = canonical_issue_ref(log)
+        offending = [board for board in args.board
+                     if log_ref and canonical_issue_ref(board) == log_ref]
         if offending:
             raise ValueError(
                 f"dive-brief --pass 1: the Deep Dive log {log!r} is a Pass 2 only link "
@@ -3179,7 +3194,7 @@ def _comms_dive_record(args, workspace, config) -> int:
     crash after GitHub accepted the comment never posts a second record."""
     from .boards import BoardMessage, post_message
 
-    from .comms import plan_dive_record
+    from .comms import plan_dive_record, reconcile_posted
 
     log = workspace.config.deep_dive_log
     raw = (sys.stdin.read() if args.body_file == Path("-")
@@ -3189,14 +3204,24 @@ def _comms_dive_record(args, workspace, config) -> int:
     extra_types = workspace.config.board_type_extensions
     read_args = _RecordProbe(repo=plan.repo, issue=plan.issue, run=args.run,
                              root=args.root)
-    if _comms_posted_at(read_args, plan.message_id) is not None:
-        print(f"comms dive-record: {plan.message_id} already on "
-              f"{plan.repo}#{plan.issue}; reconciled, not resent")
-        return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="DEEP", reply_to=None, body=plan.body,
         from_session=args.actor_session, to_session=None)
+    # The id is derived, so a retry reuses it; the *content* is compared, so a
+    # changed DEEP record is refused rather than silently discarded under an
+    # existing marker (an identical one replays idempotently).
+    reconciliation = reconcile_posted(
+        _comms_records(read_args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms dive-record: {plan.message_id} is already on "
+                f"{plan.repo}#{plan.issue} with a different body; refusing to discard "
+                "the new record — reconcile the existing record before retrying")
+        print(f"comms dive-record: {plan.message_id} already on "
+              f"{plan.repo}#{plan.issue}; reconciled, not resent")
+        return 0
     effect = post_message(plan.repo, plan.issue, message, run=args.run, actor=args.actor,
                           actor_session=args.actor_session, extra_types=extra_types,
                           reconcile=True)
@@ -3232,7 +3257,7 @@ def _comms_check_in(args, workspace, config) -> int:
     """
     from .boards import BoardMessage, post_message
 
-    from .comms import plan_checkin
+    from .comms import plan_checkin, reconcile_posted
 
     fields = {"state": args.state, "slot": args.slot, "did": args.did,
               "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
@@ -3250,22 +3275,27 @@ def _comms_check_in(args, workspace, config) -> int:
         # the slot without a board write.
         print(plan.line)
         return 0
-    _check_authored_body(workspace,
-                         BoardMessage(run=args.run, message_id=plan.message_id,
-                                      from_role=args.actor, to_role=args.to,
-                                      message_type="STATUS", reply_to=None,
-                                      body=plan.body, from_session=args.actor_session,
-                                      to_session=None),
-                         f"{args.repo}#{args.issue}")
-    if _comms_posted_at(args, plan.message_id) is not None:
-        print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
-              "reconciled, not resent")
-        print(plan.line)
-        return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
         from_session=args.actor_session, to_session=None)
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    # A record already carrying this deterministic id is reconciled by
+    # *content*: an identical body is an idempotent replay (receipt, no post),
+    # a different body is a conflict refused before any write, so a changed
+    # check-in is never silently discarded and its new line is never printed
+    # as if it had posted.
+    reconciliation = reconcile_posted(records, plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms check-in: {plan.message_id} is already on {args.repo}#"
+                f"{args.issue} with a different body; refusing to discard the new "
+                "check-in — post it under a new slot or reconcile the existing record")
+        print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
+              "reconciled, not resent")
+        print(plan.line)
+        return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
                           actor_session=args.actor_session,
                           extra_types=workspace.config.board_type_extensions,
@@ -3346,6 +3376,8 @@ def _check_for_ask(config, binding, plan, args):
     (an answered ask refuses), and its declared ``reply_within`` window must have
     elapsed (a send at the deadline is allowed; one instant before it refuses)."""
     from datetime import datetime, timezone
+
+    from . import comms as comms_module
 
     index = comms_module.build_ask_index(_comms_records(args))
     ask = index.get(args.for_ask)
