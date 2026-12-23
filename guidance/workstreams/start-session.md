@@ -102,6 +102,10 @@ Any failed assertion prints one line, `PREFLIGHT FAIL <assertion> expected=<x> o
 
    Until the launcher holds that `ANSWER` the session is prepared/unconfirmed, never running.
 
+### Detached work is running only once its receipt is read
+
+A host that is up is not work running, and neither is a job merely submitted. Any host or role launch that submits **detached work** applies the same rule as the [detached proof jobs](release-lane-delivery.md#detached-proof-jobs-running-means-observed): the job is `dispatched` until its **start receipt** is read back from durable storage, the launcher — a named owner — owns a **10-minute** receipt deadline and relaunches a missing one then, and one unit is proved end to end before fan-out.
+
 ## Planning-only binding example
 
 This is an illustrative connector-only worker, not a running session or a new ledger.
