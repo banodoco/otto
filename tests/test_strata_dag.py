@@ -688,7 +688,7 @@ cli -> adherence boards broker comms comms_inbox consumer_contract contribution 
     declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
     dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
     hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
-    markdown provisioning release_graph runs runtime.allocation runtime.directory
+    markdown permissions provisioning release_graph runs runtime.allocation runtime.directory
     runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
     runtime.routing runtime.schedules skills.documents usage wake
 config -> correspondence declarations delivery_guards dispatch_config dispatch_ports

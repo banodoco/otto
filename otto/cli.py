@@ -445,6 +445,21 @@ def _parser() -> argparse.ArgumentParser:
     from .usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
 
+    permissions = commands.add_parser(
+        "permissions", help="read and resolve the standing-permission ledger (SP-1)")
+    permissions_commands = permissions.add_subparsers(dest="permissions_command",
+                                                      required=True)
+    permissions_show = permissions_commands.add_parser(
+        "show", help="print the workspace's governing rules and their origins")
+    permissions_show.add_argument("--json", action="store_true")
+    permissions_check = permissions_commands.add_parser(
+        "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
+    permissions_check.add_argument("--actor", required=True)
+    permissions_check.add_argument("--action", required=True)
+    permissions_check.add_argument("--amount", type=int,
+                                   help="the act's magnitude, compared with a rule's ceiling")
+    permissions_check.add_argument("--json", action="store_true")
+
     host = commands.add_parser(
         "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
     host_commands = host.add_subparsers(dest="host_command", required=True)
@@ -2997,6 +3012,43 @@ def _board_ensure(args) -> int:
     return 0
 
 
+def _permissions_command(args) -> int:
+    """SP-1: read the workspace's ledger and resolve one ``(actor, action)`` pair.
+
+    The ledger is read from the workspace's trusted source: an **unenrolled**
+    workspace (whose declaration carries no ``permissions`` key) resolves the
+    packaged nested-pyramid defaults, while an **enrolled** workspace whose
+    declared ledger is missing, malformed or unreadable is refused.
+    """
+    from . import permissions as permissions_module
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    declaration = ({"permissions": workspace.config.permissions}
+                   if workspace.config.permissions else None)
+    ledger, commit = permissions_module.load_workspace_permissions(
+        workspace.root, declaration=declaration)
+
+    if args.permissions_command == "show":
+        if args.json:
+            print(json.dumps(
+                {"commit": commit, "default": ledger.default,
+                 "rules": [permissions_module._rule_json(rule) for rule in ledger.rules]},
+                sort_keys=True))
+        else:
+            print(f"default\t{ledger.default}\tcommit={commit or '-'}")
+            for rule in ledger.rules:
+                print(f"{rule.id}\t{rule.actor}\t{rule.action}\t"
+                      f"{rule.decision}\t{rule.notify}\tline={rule.line}")
+        return 0
+
+    decision = ledger.resolve(args.actor, args.action, amount=args.amount)
+    if args.json:
+        print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
+    else:
+        print(decision.render())
+    return 0 if decision.outcome != "NO-GO" else 1
+
+
 def _comms_command(args) -> int:
     """CL-2: the sender's declared lines, and one validated send with its receipt."""
     from dataclasses import asdict
@@ -4172,6 +4224,8 @@ def main(argv: list[str] | None = None) -> int:
             return _board_command(args)
         if args.command == "comms":
             return _comms_command(args)
+        if args.command == "permissions":
+            return _permissions_command(args)
         if args.command == "launch":
             return _launch_command(args)
         if args.command == "claim":

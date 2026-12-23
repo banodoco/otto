@@ -562,6 +562,63 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
 
+    def test_a_ledger_committed_ahead_of_origin_main_is_read_from_head(self):
+        # A workspace that enrols a ledger in the very change under test has not
+        # landed it on the protected branch yet; the checked-out commit is the
+        # trusted source, and the read still resolves the committed blob rather
+        # than refusing the workspace or reading the dirty tree.
+        bronze = "dev/.otto/permissions.toml"
+        (self.repo / "dev" / ".otto").mkdir(parents=True)
+        self._write(bronze, self._ledger_text(decision="go", note="# ahead of main"))
+        self._commit("enrol the ledger, not yet on the protected branch")
+        # The protected branch predates the enrolment entirely.
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+        text, commit = read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        self.assertIn("ahead of main", text)
+        self.assertEqual(commit, self._git("rev-parse", "HEAD"))
+        # The dirty tree is still never consulted: widening it changes nothing.
+        self._write(bronze, self._ledger_text(decision="go", note="# widened in the tree"))
+        text, _ = read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        self.assertIn("ahead of main", text)
+        self.assertNotIn("widened in the tree", text)
+
+    def test_an_installed_workspace_outside_a_checkout_reads_its_own_file(self):
+        # A release extracted or a wheel-installed consumer has no git work tree
+        # to resolve a protected branch against, and no dirty tree a session
+        # could widen from, so its declared ledger is read directly - and a
+        # missing one is still refused rather than defaulted.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# installed"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("installed", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
+    def test_a_work_tree_with_no_commit_reads_its_own_declared_file(self):
+        # ``git init`` and nothing else: the checkout has a work tree but no
+        # commit, so there is no protected branch and no committed blob to
+        # refuse against - the declared ledger is read directly, exactly as for
+        # an installed workspace, and a missing one is still refused.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# unborn head"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("unborn head", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
     def test_a_nested_workspace_reads_its_own_dev_dot_otto(self):
         nested = self._ledger_text(decision="go").replace("worker-lock", "dev-lock")
         (self.repo / "dev" / ".otto").mkdir(parents=True)

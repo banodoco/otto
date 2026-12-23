@@ -72,6 +72,7 @@ from pathlib import Path, PurePosixPath
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -596,14 +597,65 @@ def _checkout(root):
     return top, prefix
 
 
-def _trusted_ref(root):
-    """The protected default branch this checkout trusts, else its ``HEAD``."""
+def _work_tree(root):
+    """Whether ``root`` sits inside a git work tree, without raising."""
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True, check=False,
+                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    return result.returncode == 0
+
+
+def _read_local(root, path):
+    """Read an installed workspace's elected ledger from its own directory.
+
+    Used only where there is no git work tree to resolve a protected branch
+    against; a missing or unreadable declared file is refused, never defaulted.
+    """
+    target = Path(root) / path
+    try:
+        return target.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise PermissionError(f"trusted permission ledger is missing at {target}") from exc
+    except (OSError, UnicodeError) as exc:
+        raise PermissionError(
+            f"trusted permission ledger cannot be read at {target}: {exc}") from exc
+
+
+def _trusted_ref(root, blob):
+    """The protected default branch this checkout trusts, else its ``HEAD``.
+
+    ``origin/main`` is preferred only when its tree **actually carries** the
+    declared ``blob``. A workspace that enrols a ledger in the change under test
+    has not landed it on ``origin/main`` yet, so preferring the branch blindly
+    would refuse every such change as a missing ledger; the checkout's own
+    ``HEAD`` - the commit the author is on - is the trusted source in that case.
+    The working tree is still never consulted: either way the blob is read with
+    ``git show <commit>:<blob>``.
+
+    Returns ``None`` when the work tree carries **no commit at all** - a freshly
+    ``git init``-ed checkout with an unborn ``HEAD`` - so the caller reads the
+    declared file directly: there is no committed source to protect and no dirty
+    tree a session could widen from.
+    """
     for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
         try:
-            _git(root, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+            commit = _git(root, "rev-parse", "--verify", "--quiet",
+                          f"{candidate}^{{commit}}").strip()
+        except PermissionError:
+            continue
+        try:
+            _git(root, "cat-file", "-e", f"{commit}:{blob}")
         except PermissionError:
             continue
         return candidate
+    # Neither ref carries the blob. Distinguish the two cases the caller must
+    # treat differently: a ``HEAD`` that resolves is still the trusted commit to
+    # refuse *against* (an enrolment not yet committed), while a work tree with
+    # no commit has nothing to refuse against.
+    try:
+        _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    except PermissionError:
+        return None
     return "HEAD"
 
 
@@ -633,10 +685,24 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
     path = permissions_path(path)
     root = _as_root(source)
     if root is not None:
+        if not _work_tree(root):
+            # A workspace installed outside any git work tree (the extracted
+            # release, a wheel-installed consumer) has no protected branch to
+            # read and no dirty tree a session could widen from - the hazard
+            # this reader exists to close. The declared file is read directly,
+            # exactly as ``otto/policies.py`` reads an installed root; the
+            # missing/unreadable refusal still names the responsible source.
+            return _read_local(root, path), ""
         _, prefix = _checkout(root)
-        ref = _trusted_ref(root)
-        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
         blob = f"{prefix}{path}"
+        ref = _trusted_ref(root, blob)
+        if ref is None:
+            # The work tree has no commit at all (``git init`` and nothing
+            # else), so there is no protected branch and no committed blob to
+            # refuse against; the declared file is read directly, exactly as for
+            # an installed workspace, and a missing one is still refused.
+            return _read_local(root, path), ""
+        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
         return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
     ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
