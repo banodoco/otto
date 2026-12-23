@@ -303,8 +303,9 @@ class FenceTests(unittest.TestCase):
     def test_draining_a_closed_thread_stops_the_live_worker_and_never_stops_blind(self):
         stopped = []
         fence = QuickChatFence(lambda thread: THREAD_CLOSED)
-        thread = QuickChatWake(binding(11), adapter=object(), fence=fence,
-                               stop=lambda job, reason: stopped.append((job, reason)) or "ok")
+        thread = QuickChatWake(
+            binding(11), adapter=object(), fence=fence,
+            stop=lambda job, reason: stopped.append((job, reason)) or {"stopped": True})
         self.assertEqual(thread.drain(running_job=wake.JOB_UNKNOWN).status, "unknown")
         self.assertEqual(stopped, [])
         self.assertEqual(thread.drain(running_job=None).status, "none")
@@ -312,8 +313,26 @@ class FenceTests(unittest.TestCase):
         self.assertEqual(stopped, [("job-9", "the thread was archived")])
         open_fence = QuickChatFence(lambda thread: THREAD_OPEN)
         opened = QuickChatWake(binding(11), adapter=object(), fence=open_fence,
-                               stop=lambda job, reason: "ok")
+                               stop=lambda job, reason: {"stopped": True})
         self.assertEqual(opened.drain(running_job="job-9").status, "kept")
+
+    def test_draining_an_unknown_thread_state_never_stops(self):
+        stopped = []
+        thread = QuickChatWake(
+            binding(11), adapter=object(), fence=QuickChatFence(lambda thread: THREAD_UNKNOWN),
+            stop=lambda job, reason: stopped.append(job) or {"stopped": True})
+        outcome = thread.drain(running_job="job-9")
+        self.assertEqual(outcome.status, "unknown")
+        self.assertEqual(stopped, [])
+
+    def test_a_bare_truthy_stop_receipt_is_not_a_confirmation(self):
+        for receipt in ("ok", True, object(), {"state": "maybe"}, ""):
+            with self.subTest(receipt=receipt):
+                thread = QuickChatWake(
+                    binding(11), adapter=object(),
+                    fence=QuickChatFence(lambda thread: THREAD_CLOSED),
+                    stop=lambda job, reason, r=receipt: r)
+                self.assertEqual(thread.drain(running_job="job-9").status, "unknown")
 
 # --------------------------------------------------------------------------- #
 # the durable poll (``watch``) delivers through the thread, not the inner adapter
@@ -456,6 +475,69 @@ class IdleStopTests(unittest.TestCase):
                           checkpoint_store=object(), assignment=object(),
                           progress="not bytes", base_revision="a", next_step="b",
                           uploaded_at="c", operation_id="o", holder="h", stop=lambda *a: None)
+
+    def test_a_bare_truthy_stop_retains_custody_and_never_releases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            store = CheckpointStore(Path(temporary) / "cp", redactor=Redactor())
+            auth = GitHubBackedAuthority(_Ref(empty_document()), clock=lambda: 1000.0)
+            auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+            for receipt in ("ok", True, {"state": "pending"}):
+                with self.subTest(receipt=receipt):
+                    receipt_out = idle_stop(
+                        binding=bound, authority=auth, checkpoint_store=store,
+                        assignment=Assignment(attempt_id="att-1", run=RUN, task="chat-11",
+                                              repo=REPO, issue=11),
+                        progress=b"diff\n", base_revision="abc", next_step="wait",
+                        uploaded_at="t", operation_id="op-1", holder="worker-a",
+                        stop=lambda operation_id, reason, r=receipt: r)
+                    self.assertFalse(receipt_out.stopped)
+                    self.assertEqual(receipt_out.released_generation, 0)
+            self.assertIsNone(auth.current(bound.identity).released_at)
+
+    def test_the_generation_is_read_before_the_worker_is_stopped(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            store = CheckpointStore(Path(temporary) / "cp", redactor=Redactor())
+            auth = GitHubBackedAuthority(_Ref(empty_document()), clock=lambda: 1000.0)
+            auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+            observed = []
+
+            def stop(operation_id, reason):
+                # The generation for the release must already be known here; a
+                # re-read *after* this point could name a successor's fence.
+                observed.append(auth.generation(bound.identity))
+                return {"stopped": True}
+
+            receipt = idle_stop(
+                binding=bound, authority=auth, checkpoint_store=store,
+                assignment=Assignment(attempt_id="att-1", run=RUN, task="chat-11",
+                                      repo=REPO, issue=11),
+                progress=b"diff\n", base_revision="abc", next_step="go",
+                uploaded_at="t", operation_id="op-1", holder="worker-a", stop=stop)
+            self.assertEqual(observed, [1])
+            self.assertTrue(receipt.stopped)
+            self.assertEqual(receipt.released_generation, 1)
+
+    def test_raw_progress_bytes_are_redacted_before_upload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            store = CheckpointStore(Path(temporary) / "cp",
+                                    redactor=Redactor(secrets=("s3cr3t-token",)))
+            auth = GitHubBackedAuthority(_Ref(empty_document()), clock=lambda: 1000.0)
+            auth.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+            idle_stop(
+                binding=bound, authority=auth, checkpoint_store=store,
+                assignment=Assignment(attempt_id="att-1", run=RUN, task="chat-11",
+                                      repo=REPO, issue=11),
+                progress=b"+token=s3cr3t-token\n", base_revision="abc", next_step="go",
+                uploaded_at="t", operation_id="op-1", holder="worker-a",
+                stop=lambda operation_id, reason: {"stopped": True})
+            restored = store.restore("att-1")
+            self.assertTrue(restored.found)
+            blob = b"".join(rng.data for rng in restored.ranges)
+            self.assertNotIn(b"s3cr3t-token", blob)
+            self.assertIn(REDACTED.encode(), blob)
 
 
 class ResumeTests(unittest.TestCase):

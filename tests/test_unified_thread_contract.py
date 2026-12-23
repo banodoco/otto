@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from otto import boards  # noqa: E402
 from otto.hosts.worker_checkpoint import REDACTED, Assignment, CheckpointStore, Redactor  # noqa: E402
 from otto.runtime import directory as directory_mod  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
@@ -395,6 +396,8 @@ class PromptTests(unittest.TestCase):
 # the cursor-based blocking read
 # --------------------------------------------------------------------------- #
 class _Reader:
+    """A reader that, like GitHub, echoes every comment with its own thread."""
+
     def __init__(self, rows):
         self.rows = rows
 
@@ -402,15 +405,20 @@ class _Reader:
         return [row for row in self.rows if row["comment_id"] > after_id]
 
 
+def scoped(rows, *, repository=REPO, issue=11):
+    """Stamp rows with the thread they belong to, as the wire reader does."""
+    return [dict(row, repository=repository, issue=issue) for row in rows]
+
+
 class ReadNextTests(unittest.TestCase):
     def test_next_returns_one_actionable_event_and_moves_the_cursor(self):
         bound = binding(11)
-        rows = [
+        rows = scoped([
             {"comment_id": 1, "author_id": 777, "author_login": "someone", "body": "hi"},
             {"comment_id": 2, "author_id": OWNER_ID, "author_login": OWNER,
              "body": "do the thing"},
             {"comment_id": 3, "author_id": OWNER_ID, "author_login": OWNER, "body": "and this"},
-        ]
+        ])
         reader = _Reader(rows)
         first = read_next(reader, binding=bound, owner_id=OWNER_ID)
         self.assertEqual((first.comment_id, first.kind, first.actionable),
@@ -423,9 +431,40 @@ class ReadNextTests(unittest.TestCase):
 
     def test_wait_returns_none_when_nothing_actionable_arrives(self):
         bound = binding(11)
-        reader = _Reader([{"comment_id": 1, "author_id": 777, "author_login": "x", "body": "y"}])
+        reader = _Reader(scoped([
+            {"comment_id": 1, "author_id": 777, "author_login": "x", "body": "y"}]))
         event = read_next(reader, binding=bound, owner_id=OWNER_ID, wait=True, timeout=0.0)
         self.assertIsNone(event)
+
+    def test_a_comment_from_another_thread_is_never_folded_in(self):
+        bound = binding(11)
+        rows = [
+            # Names another repository and another issue: neither may be read here.
+            {"comment_id": 5, "author_id": OWNER_ID, "author_login": OWNER, "body": "hi",
+             "repository": OTHER_REPO, "issue": 11},
+            {"comment_id": 6, "author_id": OWNER_ID, "author_login": OWNER, "body": "hi",
+             "repository": REPO, "issue": 12},
+            # Names no thread at all: dropped rather than assumed to belong here.
+            {"comment_id": 7, "author_id": OWNER_ID, "author_login": OWNER, "body": "hi"},
+            # The one comment that names *this* thread.
+            {"comment_id": 8, "author_id": OWNER_ID, "author_login": OWNER, "body": "mine",
+             "repository": REPO, "issue": 11},
+        ]
+        event = read_next(_Reader(rows), binding=bound, owner_id=OWNER_ID)
+        self.assertEqual(event.comment_id, 8)
+        self.assertEqual(event.kind, "owner-instruction")
+
+    def test_a_request_from_an_untrusted_author_is_never_actionable(self):
+        bound = binding(11)
+        request = boards.format_message(boards.BoardMessage(
+            run=RUN, message_id="r", from_role="co-demo", to_role="quick-chat",
+            message_type="REQUEST", reply_to=None, body="do it",
+            from_session="co-demo", to_session="quick-chat-11"))
+        rows = scoped([{"comment_id": 4, "author_id": 9001, "author_login": "co-demo",
+                        "body": request}])
+        event = read_next(_Reader(rows), binding=bound, owner_id=OWNER_ID)
+        self.assertEqual(event.kind, "context")
+        self.assertFalse(event.actionable)
 
 
 # --------------------------------------------------------------------------- #
@@ -482,6 +521,25 @@ class DirectoryTests(unittest.TestCase):
             self.assertEqual(set(contact), directory_mod.CONTACT_FIELDS)
             self.assertEqual(set(contact["liveness"]), directory_mod.LIVENESS_FIELDS)
 
+    def test_a_board_must_be_a_strict_owner_repo_issue(self):
+        for bad in ("owner/repo", "owner/repo#0", "owner/repo#01", "a/b/c#1",
+                    "/repo#1", "owner/#1", "../etc#1", "owner/repo#x", 12, None):
+            with self.subTest(bad=bad):
+                document = directory_mod.build_directory(
+                    bindings=[{"role": "lane-a", "board": bad}],
+                    generated_at="2026-12-22T00:00:00Z")
+                contact = document["contacts"][0]
+                self.assertFalse(contact["address_valid"], bad)
+                self.assertFalse(directory_mod.sendable(contact))
+
+    def test_a_well_formed_board_is_valid(self):
+        document = directory_mod.build_directory(
+            bindings=[{"role": "lane-a", "board": f"{REPO}#7"}],
+            generated_at="2026-12-22T00:00:00Z")
+        contact = document["contacts"][0]
+        self.assertTrue(contact["address_valid"])
+        self.assertEqual(contact["repo"], REPO)
+
     def test_a_newer_or_malformed_snapshot_is_refused(self):
         with self.assertRaises(directory_mod.DirectoryRefused):
             directory_mod.parse_liveness_snapshot({"version": 2, "roles": {}})
@@ -506,6 +564,128 @@ class SingleParserHomeTests(unittest.TestCase):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "parse":
                     offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, ["otto/core/documents.py"])
+
+
+# --------------------------------------------------------------------------- #
+# the local coordination ref is atomic under concurrency (finding 4)
+# --------------------------------------------------------------------------- #
+class AtomicCoordinationRefTests(unittest.TestCase):
+    """``FileCoordinationRef.push`` is one locked compare-and-swap and atomic write.
+
+    Two contenders reading the same ETag and pushing at once must not both win,
+    and a reader must never observe a partial or empty document -- the write goes
+    through a temp file, an ``fsync`` and ``os.replace``.
+    """
+
+    def _ref(self, temporary):
+        return FileCoordinationRef(Path(temporary) / "coordination.json")
+
+    def test_a_stale_push_is_refused_and_a_fresh_one_commits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ref = self._ref(temporary)
+            text, etag = ref.fetch()
+            new_etag = ref.push(_with_ask(text, comment_id=1), expected_etag=etag)
+            self.assertNotEqual(new_etag, etag)
+            # A push built on the stale ETag is refused, never an overwrite.
+            with self.assertRaises(StoreConflict):
+                ref.push(_with_ask(text, comment_id=2), expected_etag=etag)
+
+    def test_two_contenders_reading_the_same_etag_admit_one_winner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ref = self._ref(temporary)
+            text, etag = ref.fetch()
+            ref.push(_with_ask(text, comment_id=1), expected_etag=etag)
+            # The second contender still holds the *old* etag: it must be refused.
+            with self.assertRaises(StoreConflict):
+                ref.push(_with_ask(text, comment_id=2), expected_etag=etag)
+            document = json.loads((Path(temporary) / "coordination.json").read_text())
+            self.assertEqual([a["comment_id"] for a in document["asks"]], [1])
+
+    def test_a_reader_never_sees_a_partial_or_empty_document(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "coordination.json"
+            ref = FileCoordinationRef(path)
+            text, etag = ref.fetch()
+            ref.push(_with_ask(text, comment_id=7), expected_etag=etag)
+            # The publish is a rename, so the file is always a complete document.
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["version"], VERSION)
+            self.assertIn("leases", parsed)
+            # No scratch file is left behind.
+            leftovers = [p.name for p in Path(temporary).iterdir()
+                         if p.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+
+def _with_ask(text, *, comment_id):
+    document = json.loads(text)
+    document.setdefault("asks", []).append(
+        {"repo": REPO, "issue": 11, "comment_id": comment_id, "asked_at": 1.0})
+    return json.dumps(document, sort_keys=True, indent=2) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# the repository override is validated, never trusted (finding 2)
+# --------------------------------------------------------------------------- #
+class StrictRepositoryTests(unittest.TestCase):
+    def test_a_malformed_repository_override_is_refused(self):
+        for bad in ("not-a-repo", "a/b/c", "owner/", "/repo", "owner/repo/../etc",
+                    " owner/repo", "owner/repo\n", 12):
+            with self.subTest(bad=bad):
+                with self.assertRaises(QuickChatRefused):
+                    resolve_binding(projection(route_row(11)), repo_id=REPO_ID, issue=11,
+                                    repository=bad)
+
+    def test_a_well_formed_override_is_accepted(self):
+        bound = resolve_binding(projection(route_row(11)), repo_id=REPO_ID, issue=11,
+                                repository="new/name")
+        self.assertEqual(bound.repository, "new/name")
+        self.assertEqual(bound.thread, ThreadKey(REPO_ID, 11))
+
+
+# --------------------------------------------------------------------------- #
+# the coordinator command reads its fence from the authority and commits (finding 6/8)
+# --------------------------------------------------------------------------- #
+class CoordinatorCommitTests(unittest.TestCase):
+    def _seated(self, *, holder="term-a"):
+        bound = binding(11)
+        auth = authority()
+        claim_coordinator(bound, auth, holder=holder, operation_id="op")
+        return bound, auth
+
+    def test_a_caller_cannot_lower_the_freshness_fence(self):
+        bound, auth = self._seated()
+        # The authority records an owner comment at 9; a caller claiming 0 must not
+        # be able to answer a command that only saw comment 4.
+        auth.record_ask(bound.repository, bound.thread.issue, 9)
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=4),
+                       binding=bound, authority=auth)
+        # Seeing the recorded owner comment passes and commits the next generation.
+        committed = coordinate(
+            CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+            binding=bound, authority=auth)
+        self.assertEqual(committed.generation, 2)
+
+    def test_a_command_that_answers_an_owner_only_envelope_is_refused(self):
+        bound, auth = self._seated()
+        envelope = boards.format_message(boards.BoardMessage(
+            run=RUN, message_id="m", from_role="quick-chat", to_role="owner",
+            message_type="REQUEST", reply_to=None, body="decide",
+            from_session="quick-chat-11", to_session="owner"))
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9,
+                                          body=envelope),
+                       binding=bound, authority=auth)
+
+    def test_two_concurrent_commits_at_one_generation_admit_one_winner(self):
+        bound, auth = self._seated()
+        coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                   binding=bound, authority=auth)
+        # The seat moved to generation 2; a second command still at 1 is fenced.
+        with self.assertRaises(StoreConflict):
+            auth.commit_command(bound.identity, "term-a", generation=1,
+                                expected_generation=1)
 
 
 if __name__ == "__main__":

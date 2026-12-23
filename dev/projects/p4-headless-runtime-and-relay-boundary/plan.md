@@ -38,9 +38,17 @@
 
 The runtime and hosts are already subpackages, but they carry cycles and reach `deploy/aws/`. Dossier B §B1 names the components; Dossier C §C4 names the cut sets and confirms `otto/runtime/` reaches down into `deploy/aws/`. The smallest sound approach is to **name the ports, then cut the edges** — reuse the existing implementations behind `runtime` ports; the AWS transport is injected, not rewritten. `RS0-1` decides **which runtime survives** and the runtime's stratum; either way the ports are the seam.
 
+## RS0-1 execution bindings (owner, 22 December 2026)
+
+The owner ruled `RS0-1` **A** and bound its execution (owner [#174, `7970495958`](https://github.com/banodoco/otto/issues/174#issuecomment-7970495958), item 3; relayed by the Lead on [#175, `7971270190`](https://github.com/banodoco/otto/issues/175#issuecomment-7971270190)). P4 applies all three before **P4-2** starts:
+
+- **Ownership split.** Otto owns orchestration semantics, check-ins, custody, escalation decisions and launch claims; `personal-relay` owns scheduling, wake delivery, notifications and presentation. The **real** `personal-relay` migration and its deletion PR is the new card **P4-7** — a rehearsal is not a migration, and `boundary-ready` is not `cut over`.
+- **Sole durable authority.** `GitHubBackedAuthority` is the sole durable authority for custody, generations and claims; the SQLite store is rebuildable and S3 is export only. The store-disposability litmus runs **as one exercise**: supervisor + `board_wake` + coordinator expiry + `/otto` adoption + a mid-flight SQLite delete.
+- **One executor contract.** P4 builds **no second `ExecutorPort`**: it consumes the `pluggable-cli-executors` project (policy amendment `#814`, merged `12382f43`) and versions the `#811`/`#812` envelope cleanly.
+
 ## Sequence and readiness
 
-Shortest path: headless ports → break the two SCCs → provider port for AWS → merge the CLI/type duplicates → finish the runner/permit cut → prove the isolated restart/reversal (P4-5) → `RS4` → live relay operator handover (P4-6) → `R`. Details in [tasks.md](tasks.md). The crash/restart, reversal and no-duplicate-launch proof lives in **P4-5, on a throwaway branch strictly before `RS4`**: drain and durably fence the old executor, start the single new executor, show a restart launches nothing twice, and show a reversal fences the new executor before resuming the old. Only **P4-6**, after `RS4 ACCEPT`, performs the **live** handover.
+Shortest path: headless ports → break the two SCCs → provider port for AWS → merge the CLI/type duplicates → finish the runner/permit cut → prove the isolated restart/reversal (P4-5) → `RS4` → live relay operator handover (P4-6) → real `personal-relay` migration and deletion (P4-7) → `R`. Details in [tasks.md](tasks.md). The crash/restart, reversal and no-duplicate-launch proof lives in **P4-5, on a throwaway branch strictly before `RS4`**: drain and durably fence the old executor, start the single new executor, show a restart launches nothing twice, and show a reversal fences the new executor before resuming the old. **P4-6**, after `RS4 ACCEPT`, performs the **live** handover; **P4-7** then lands the real migration and its deletion PR.
 
 ## Interfaces and handoff
 
@@ -54,7 +62,7 @@ Shortest path: headless ports → break the two SCCs → provider port for AWS �
 2. `runtime.{route,brief,summarize,tick}` run headless — no `dev/` path, no daemon — proven by a run in a bare workspace.
 3. `otto/runtime/launch.py` no longer imports `deploy/aws`; the proof is the transport reached only through the provider port.
 4. The runner/permit lifecycle is the framework's: the pinned `astrid-dev` checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity. The deletion is an `astrid-dev` adoption handoff.
-5. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **P4-5 (pre-`RS4`, throwaway proof only)** proves the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **P4-6** performs the separately authorized **live** handover and observes the receipt — or records `pending` if live authority is withheld. The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
+5. `personal-relay` cuts over under `RS0-1` on and after `RS4 ACCEPT`. **P4-5 (pre-`RS4`, throwaway proof only)** proves the isolated drain-and-durable-fence, the single new executor started, a crash/restart with in-flight work that launches nothing twice, and a reversal that fences the new executor before resuming the old. **P4-6** performs the separately authorized **live** handover and observes the receipt — or records `pending` if live authority is withheld; **P4-7** then lands the real `personal-relay` migration and its deletion PR. The isolated harness additionally proves a wedged child plus a wall-clock jump fail bounded, with child cleanup, lock release and no false success.
 6. **Limit:** P4 proves the runtime boundary and the relay protocol; it does not prove pack removal (P3) or peripheral deletion (P5).
 
 ## Relationships

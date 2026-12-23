@@ -1372,14 +1372,16 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: (``board``, ``trusted``, ``wake``, ``wake_owner``), plus the immutable
-#: ``repo_id`` a Quick-chat thread keys its identity by. A row carrying anything
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``), plus the
+#: immutable ``repo_id`` a Quick-chat thread keys its identity by. A row carrying
+#: anything
 #: else is refused rather than read, so a second declaration cannot be smuggled
 #: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake", "wake_owner", "repo_id"})
+                          "board", "trusted", "wake", "wake_owner", "reports_to",
+                          "repo_id"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 

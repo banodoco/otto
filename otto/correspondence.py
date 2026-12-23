@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .health import FIXTURE_CLASSIFICATION, ask_threads, settings_run_scope
+from .boards import INTERRUPT_TYPES
 from .ids import SourceLocation
 
 # Reporting lines are read in this order, so a reader sees its obligations
@@ -898,8 +899,9 @@ def resolve_declared_line(name, *, config, role, binding=None, scope=None,
 # with no controller evidence it is ``UNKNOWN``.
 # --------------------------------------------------------------------------- #
 
-#: Types that interrupt a live, off-turn session when addressed to it.
-INTERRUPT_TYPES = ("DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED")
+#: Types that interrupt a live, off-turn session when addressed to it. The one
+#: authoritative home is :mod:`otto.boards` (reliability architecture §6.1); a
+#: copy here is how the fleet drifted to three different answers.
 #: Types a bound session reads on its next natural turn (a ``to: all`` too).
 CHECKIN_TYPES = ("STATUS", "CLAIM", "RECEIPT", "NOTE")
 #: Delivery states a route may report; ``UNKNOWN`` is the offline default.
@@ -932,17 +934,29 @@ def reroute_chain(target, *, lead_of=None, chairman="chairman", blocked=BLOCKED)
     """The loop-free ``PAUSED + INTERRUPT`` reroute chain for one paused target.
 
     A paused target that still owes an interrupt reroutes
-    ``target -> accountable Lead -> Chairman -> BLOCKED``. ``lead_of`` names the
-    accountable Lead for a role (a mapping or a callable); a hop already on the
-    chain, or an absent Lead, is skipped, so a cyclic or mis-declared relation
-    can never loop and the chain always ends in ``blocked``."""
+    ``target -> accountable Lead -> ... -> Chairman -> BLOCKED``, following
+    ``lead_of`` **transitively**: an orchestrator's Lead is a Release Lead whose
+    own Lead is the Initiative Lead, so a climb that stopped after one hop would
+    never surface a Release-Lead outage to the Initiative Lead (reliability
+    architecture §7 Phase 3, matching the relay's escalation chain). ``lead_of``
+    names the accountable Lead for a role (a mapping or a callable); a hop
+    already on the chain, an absent Lead, or the Chairman itself ends the climb,
+    so a cyclic or mis-declared relation can never loop and the chain always
+    ends in ``blocked``."""
     if not target:
         raise CorrespondenceError("reroute_chain: a target role is required")
-    lead = lead_of(target) if callable(lead_of) else (lead_of or {}).get(target)
+    parent = lead_of if callable(lead_of) else (lead_of or {}).get
     chain = [target]
-    for role in (lead, chairman, blocked):
-        if role and role not in chain:
+    seen = {target}
+    role = parent(target)
+    while role and role not in seen and role != chairman:
+        chain.append(role)
+        seen.add(role)
+        role = parent(role)
+    for role in (chairman, blocked):
+        if role and role not in seen:
             chain.append(role)
+            seen.add(role)
     if chain[-1] != blocked:
         chain.append(blocked)
     return tuple(chain)
