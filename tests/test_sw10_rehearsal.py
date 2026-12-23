@@ -6,9 +6,10 @@ The card's focused proof is: *a project through merged-head proof, approval,
 publication and carry; an addressed wake and handoff; a stale proof refused; an
 interrupted session recovered; the next agent recovering state from the records;
 an independent receiver*, and the fresh-clone dispatcher checks run through the
-installed pin — a second clone, recovery, and an upgrade that preserves local
-overrides; two workspaces using the same installed software template with
-different local settings, both upgraded, with their effective outputs compared.
+installed pin — a second clone, a denied start, recovery, and an upgrade that
+preserves local overrides; two workspaces using the same installed software
+template with different local settings, both upgraded, with their effective
+outputs compared.
 
 The clean-room rule the card sets: the actor has only the shipped front door, a
 toy product and one named qualification command, and no astrid-dev or Astrid
@@ -33,7 +34,7 @@ from unittest.mock import patch
 
 from otto import cli, delivery_guards, templates
 from otto.config import load_workspace
-from otto.hosts import issue_handoff, worker_checkpoint
+from otto.hosts import issue_handoff, worker_checkpoint, worker_start
 
 # The toy product the fresh actor runs end to end.
 PRODUCTION = "toy"
@@ -323,6 +324,62 @@ class HandoffRehearsalTests(unittest.TestCase):
         self.assertTrue(handoff.refused)
         self.assertFalse(handoff.found)
         self.assertIn(issue_handoff.DENIED_ACCESS, handoff.reason)
+
+
+class DeniedStartTests(unittest.TestCase):
+    """The fresh-clone dispatcher checks: two clones that share one coordinator
+    journal cannot both start the same assignment, so the clone denied custody
+    stays read-only rather than launching on its own authority."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="otto-sw10-start-")
+        self.addCleanup(temp.cleanup)
+        # The one local journal the two clones share — the same authority, so
+        # one reservation can admit exactly one start.
+        self.store = worker_start.LaunchStore(Path(temp.name) / "coord")
+
+    def intent(self, **overrides):
+        values = {
+            "workspace": "/work/toy",
+            "issue": "426",
+            "run": RUN,
+            "task": TASK,
+            "attempt_id": "att-1",
+            "generation": 1,
+            "host_binding": "binding-a",
+            "role": "worker",
+            "session_ref": "session-a",
+            "governing_owner": "owner",
+            "repository": "owner/repo",
+            "base": "0" * 40,
+            "host": "host-a",
+            "operation_id": "op-1",
+            "predecessor": None,
+            "brief_sha256": "d" * 64,
+        }
+        values.update(overrides)
+        return worker_start.LaunchIntent(**values)
+
+    def test_a_denied_start_leaves_the_second_clone_read_only(self):
+        first = self.intent()
+        self.store.record(first)
+        self.store.claim_native(first, "native-a")
+        self.assertEqual(self.store.native_id("att-1"), "native-a")
+
+        # A second clone sharing the journal cannot take the one start: its
+        # competing attempt for the same reservation generation is refused and
+        # nothing is recorded, so it stays read-only.
+        second = self.intent(attempt_id="att-2", operation_id="op-2")
+        with self.assertRaisesRegex(worker_start.LaunchError, "already holds generation"):
+            self.store.record(second)
+        self.assertIsNone(self.store.read("att-2"))
+
+        # A superseded generation cannot take custody from the holder either.
+        stale = self.intent(attempt_id="att-0", generation=0)
+        with self.assertRaisesRegex(worker_start.LaunchError, "superseded"):
+            self.store.record(stale)
+        self.assertEqual(
+            self.store.current_custody("/work/toy", "426", TASK).attempt_id, "att-1")
 
 
 if __name__ == "__main__":
