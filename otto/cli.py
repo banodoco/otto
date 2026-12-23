@@ -953,6 +953,7 @@ def _chat_command(args) -> int:
             return 0
 
         if args.chat_command == "next":
+            from .runtime import quick_chat
             from .runtime.quick_chat import read_next
 
             if args.owner_id is None:
@@ -962,8 +963,21 @@ def _chat_command(args) -> int:
                         if args.comments else [])
 
             class _FileReader:
+                """A comments file read *for one thread only*.
+
+                The file is a projection of one thread's comments, but it is the
+                reader that must honour ``repository``/``issue``: a row naming a
+                different repository or issue is dropped here rather than folded
+                into this thread's transcript, so two threads can never bleed
+                into one another.  Rows that name no thread at all are dropped as
+                well -- a comment whose thread cannot be read is never assumed to
+                belong to this one.
+                """
+
                 def comments_after(self, *, repository, issue, after_id):
-                    return [row for row in comments
+                    scoped = quick_chat.scope_comments(
+                        comments, repository=repository, issue=issue)
+                    return [row for row in scoped
                             if int(row.get("comment_id") or 0) > after_id]
 
             event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
