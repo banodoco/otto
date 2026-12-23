@@ -19,6 +19,19 @@ from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT
                         workspace_files)
 
 
+def _add_mutation_flags(parser) -> None:
+    """The flags every audited ``permissions`` mutation shares (SP-3)."""
+    parser.add_argument("--by", required=True,
+                        help="the effective role making the change (worker|orchestrator|lead|chairman|owner)")
+    parser.add_argument("--approval-file", type=Path,
+                        help="an independently authenticated owner approval record (JSON; S1)")
+    parser.add_argument("--store", type=Path,
+                        help="the single-use approval store (default .otto/approvals.jsonl)")
+    parser.add_argument("--write", action="store_true",
+                        help="write the new ledger (default: print the proposal only)")
+    parser.add_argument("--json", action="store_true")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="otto",
@@ -458,7 +471,37 @@ def _parser() -> argparse.ArgumentParser:
     permissions_check.add_argument("--action", required=True)
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
+    permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
+                                   help="check the declared ledger against the live fences (SP-3)")
+    permissions_check.add_argument("--platform-allowlist", type=Path,
+                                   help="a live platform-fence record (JSON); absent refuses")
+    permissions_check.add_argument("--broker-allowlist", type=Path,
+                                   help="a live broker allow-list record (JSON); absent refuses")
     permissions_check.add_argument("--json", action="store_true")
+    permissions_grant = permissions_commands.add_parser(
+        "grant", help="write one audited rule to the ledger, compared with your authority (SP-3)")
+    permissions_grant.add_argument("--rule", required=True, help="the new rule's stable id")
+    permissions_grant.add_argument("--actor", required=True, help="the role the rule is for")
+    permissions_grant.add_argument("--action", required=True, help="the action glob the rule covers")
+    permissions_grant.add_argument("--decision", default="go",
+                                   help="go | ask_lead | ask_chairman | owner_only | deny")
+    permissions_grant.add_argument("--notify", default="silent",
+                                   help="silent | daily_flag | interrupt")
+    permissions_grant.add_argument("--expires", help="an ISO-8601 UTC instant the grant lapses at")
+    permissions_grant.add_argument("--ceiling", type=int, help="the numeric ceiling the rule binds")
+    permissions_grant.add_argument("--supersedes", help="the rule id a temporary grant amends")
+    permissions_grant.add_argument("--revision", type=int, help="the grant's monotonic revision")
+    _add_mutation_flags(permissions_grant)
+    permissions_revoke = permissions_commands.add_parser(
+        "revoke", help="remove one audited rule, compared with your authority (SP-3)")
+    permissions_revoke.add_argument("--rule", required=True, help="the rule id to revoke")
+    _add_mutation_flags(permissions_revoke)
+    permissions_tighten = permissions_commands.add_parser(
+        "tighten", help="narrow one declared rule, compared with your authority (SP-3)")
+    permissions_tighten.add_argument("--rule", required=True, help="the rule id to tighten")
+    permissions_tighten.add_argument("--decision", help="the stricter decision (never wider)")
+    permissions_tighten.add_argument("--notify", help="the more visible notify (never lower)")
+    _add_mutation_flags(permissions_tighten)
     permissions_flag = permissions_commands.add_parser(
         "flag", help="write one PASSIVE-FLAG for a go + daily_flag act (SP-2)")
     permissions_flag.add_argument("--actor", required=True)
@@ -3064,6 +3107,10 @@ def _permissions_command(args) -> int:
         return _permissions_flag(workspace, ledger, args)
     if args.permissions_command == "digest":
         return _permissions_digest(workspace, args)
+    if args.permissions_command in ("grant", "revoke", "tighten"):
+        return _permissions_write(workspace, args)
+    if getattr(args, "verify_fences", False):
+        return _permissions_verify_fences(workspace, ledger, args)
 
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
@@ -3071,6 +3118,120 @@ def _permissions_command(args) -> int:
     else:
         print(decision.render())
     return 0 if decision.outcome != "NO-GO" else 1
+
+
+def _permissions_write(workspace, args) -> int:
+    """SP-3: one audited mutation, compared with the actor's authority at the base.
+
+    The comparison is against the ledger read from the workspace's **trusted
+    source** (the protected branch), never the working tree, so a session that
+    writes its own checkout mints no authority; ``--write`` lands the reviewed
+    change as an ordinary file edit for the normal review path. Refusals change
+    nothing and exit 2.
+    """
+    from . import permissions as permissions_module
+
+    declared = ({"permissions": workspace.config.permissions}
+                if workspace.config.permissions else None)
+    path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
+    try:
+        source_text, commit = permissions_module.read_source_permissions(
+            workspace.root, path=path)
+    except permissions_module.PermissionError:
+        # An unenrolled workspace with no committed ledger yet: the proposal is
+        # authored from the packaged defaults, still with no committed source to widen.
+        source_text, commit = permissions_module.render_ledger(
+            permissions_module.packaged_permissions()), ""
+    try:
+        expires = (permissions_module._timestamp(args.expires, "expires")
+                   if getattr(args, "expires", None) else None)
+        request = permissions_module.MutationRequest(
+            kind=args.permissions_command, rule_id=args.rule,
+            actor=getattr(args, "actor", None) or permissions_module.ANY,
+            action=getattr(args, "action", None) or "*",
+            decision=args.decision,
+            notify=args.notify or permissions_module.SILENT,
+            expires=expires, ceiling=getattr(args, "ceiling", None),
+            supersedes=getattr(args, "supersedes", None),
+            revision=getattr(args, "revision", None), policy_revision=commit)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    approval = None
+    if args.approval_file:
+        try:
+            approval = permissions_module.Approval.from_dict(
+                json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError, permissions_module.PermissionError) as exc:
+            print(f"cannot read the approval record at {args.approval_file}: {exc}",
+                  file=sys.stderr)
+            return 2
+    store = permissions_module.ApprovalStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
+    try:
+        new_text, status = permissions_module.apply_mutation_text(
+            source_text, request, by=args.by, approval=approval, approval_store=store)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    written = bool(args.write and status == "applied")
+    if written:
+        target = Path(workspace.root) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(new_text, encoding="utf-8")
+    if args.json:
+        print(json.dumps({"status": status, "path": path, "commit": commit,
+                          "written": written, "by": args.by}, sort_keys=True))
+    else:
+        print(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
+              + (" -> " + path if written else " (dry run; pass --write to land it)"))
+        if status == "applied" and not written:
+            print(new_text, end="")
+    return 0
+
+
+def _read_fence(path, name):
+    """Read one live fence record; a missing record is unavailable, not empty."""
+    from . import permissions as permissions_module
+
+    if not path:
+        return permissions_module.LiveFence(name=name, available=False)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return permissions_module.LiveFence(name=name, available=False)
+    return permissions_module.LiveFence(
+        name=str(data.get("name", name)),
+        covered=frozenset(data.get("covered", ())),
+        actions=frozenset(data.get("actions", ())),
+        available=bool(data.get("available", True)))
+
+
+def _permissions_verify_fences(workspace, ledger, args) -> int:
+    """SP-3: compare the declared ledger against the live fences (``--verify-fences``).
+
+    An over-claim is refused (exit 1); a workspace that tightens below the
+    packaged defaults passes with its under-claims reported; a source that is
+    unavailable, or a rule outside every source's declared coverage, is refused
+    rather than guessed at.
+    """
+    from . import permissions as permissions_module
+
+    platform = _read_fence(args.platform_allowlist, "platform")
+    broker = _read_fence(args.broker_allowlist, "broker")
+    findings = permissions_module.verify_fences(ledger, platform=platform, broker=broker)
+    blocked = any(finding.kind != "under_claim" for finding in findings)
+    if args.json:
+        print(json.dumps({"ok": not blocked,
+                          "findings": [{"kind": f.kind, "rule": f.rule, "action": f.action,
+                                        "detail": f.detail} for f in findings]},
+                         sort_keys=True))
+    elif findings:
+        for finding in findings:
+            print(finding.render())
+    else:
+        print("fences ok: the declared ledger claims nothing the live sources block")
+    return 1 if blocked else 0
 
 
 def _permissions_flag(workspace, ledger, args) -> int:
