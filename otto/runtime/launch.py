@@ -1806,6 +1806,28 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str,
     return None
 
 
+def _permission_block(root, role):
+    """SP-2: the Turn-1 ``GO / ACT+FLAG / ESCALATE / NO-GO`` block, or ``None``.
+
+    An **unenrolled** workspace (no top-level ``permissions`` key) declares no
+    ledger, so it renders no block and its envelope is byte-identical; a role
+    outside the ledger's vocabulary renders none either. An **enrolled**
+    workspace whose declared ledger is missing, malformed or unreadable is
+    refused (``otto.permissions.PermissionError``), never defaulted.
+    """
+    from .. import permissions as permissions_module
+    from ..config import load_workspace
+
+    if role not in permissions_module.ROLES:
+        return None
+    if not (Path(root) / "otto.toml").is_file():
+        # A launch rooted outside a declared workspace has no ledger to read and
+        # no declaration to enrol one, so there is no block to render.
+        return None
+    comms = load_workspace(root, validate_registrations=False).config.comms
+    return permissions_module.permission_block_for(root, actor=role, config=comms)
+
+
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
     """A launch refused before any appointment existed: nothing was written."""
     return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
@@ -1904,6 +1926,11 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     # The brief renders straight from the frozen decision, so its route, model
     # and effort are exactly the ones the appointment and the command carry.
     brief_route = decision["selection"]["route"] if decision is not None else route
+    from .. import permissions as permissions_module
+    try:
+        permission_block = _permission_block(root, role)
+    except permissions_module.PermissionError as exc:
+        return _refused_launch(role, target, [f"standing-permission ledger: {exc}"])
     rendered = render_brief(
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
@@ -1913,6 +1940,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         repo=repo, test_cmd=test_cmd, run_id=run_id, route=brief_route,
         model=effective_model, binding=(decision["binding"] if decision is not None else None),
         otto_dir=name, release_page=release_page, cadence=cadence,
+        permission_block=permission_block,
     )
     if not rendered.get("ok"):
         return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,

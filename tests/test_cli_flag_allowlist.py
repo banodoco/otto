@@ -122,6 +122,8 @@ ALLOWLIST = {
     'new': frozenset({'--apply', '--ci', '--name', '--pin-commit', '--pin-tag', '--preview', '--repo-root', '--root', '--template', '--title', '--without-vision'}),
     'permissions': frozenset({}),
     'permissions check': frozenset({'--action', '--actor', '--amount', '--json'}),
+    'permissions digest': frozenset({'--day', '--json', '--store'}),
+    'permissions flag': frozenset({'--action', '--actor', '--amount', '--id', '--json', '--ref', '--store', '--undo'}),
     'permissions show': frozenset({'--json'}),
     'pipeline': frozenset({}),
     'pipeline list': frozenset({}),

@@ -951,6 +951,372 @@ def who_decides_what(ledger) -> str:
     return "\n".join(rows)
 
 
+# --------------------------------------------------------------------------- #
+# SP-2 -- the Turn-1 permission block, the comms join and the ``PASSIVE-FLAG``.
+#
+# SP-1 decides *whether* an act needs escalation and stores **no** addressee; the
+# comms pack decides *to whom* it goes. This section renders that decision as a
+# four-line ``GO / ACT+FLAG / ESCALATE / NO-GO`` block beside the comms lines and
+# joins the addressee through the comms resolver - reporting an unresolved
+# recipient as **missing** rather than guessing one, so a miss can never
+# authorize an act. It adds no second resolver, no second flag store and no
+# second digest.
+# --------------------------------------------------------------------------- #
+
+#: The write-ahead stores. A record is written **before** its post, so an
+#: interrupted write is recovered on retry rather than lost.
+DEFAULT_FLAG_STORE = ".otto/flags.jsonl"
+DEFAULT_DIGEST_STORE = ".otto/digests.jsonl"
+
+#: The board kind an escalation line is sent as (CL-2 ``--kind``).
+ESCALATION_KIND = "REQUEST"
+#: The comms line purposes that reach upward, most specific first.
+ESCALATION_PURPOSES = ("ask", "exception", "approve")
+#: How much of a content hash names a flag.
+FLAG_ID_LENGTH = 12
+
+
+@dataclass(frozen=True)
+class Escalation:
+    """One escalation's **resolved** addressee, or a recorded miss.
+
+    ``resolved`` is False when the role declares no escalating line or the comms
+    resolver refuses it; ``reason`` then names why. A miss renders as missing and
+    never as a guessed addressee, so it cannot authorize an act.
+    """
+    line: str = ""
+    recipient: str = ""
+    destination: str = ""
+    kind: str = ESCALATION_KIND
+    resolved: bool = False
+    reason: str = ""
+
+    def command(self, *, actor: str) -> str:
+        """The exact, copyable ``otto comms send`` command for this escalation."""
+        return (f"otto comms send {self.line or '<line>'} --kind {self.kind} "
+                "--body-file <path> --repo <owner/name> --issue <n> --run <run> "
+                f"--actor {actor} --actor-session <session> --message-id <id>")
+
+    def describe(self, *, actor: str) -> str:
+        if not self.resolved:
+            return (f"unresolved (`{self.line or 'no escalating line'}`): "
+                    f"{self.reason or 'no binding'} — a missing recipient never "
+                    "authorizes the act")
+        where = f" (board `{self.destination}`)" if self.destination else ""
+        return f"`{self.recipient}`{where}; run: `{self.command(actor=actor)}`"
+
+    def to_dict(self):
+        return {"line": self.line, "recipient": self.recipient,
+                "destination": self.destination, "kind": self.kind,
+                "resolved": self.resolved, "reason": self.reason}
+
+
+def _outcomes_for(ledger, actor, *, amount=None, at=None):
+    """Bucket the closed action vocabulary by the outcome it resolves to."""
+    counts: dict[str, int] = {}
+    rules: dict[str, list[str]] = {}
+    for action in ACTIONS:
+        decision = ledger.resolve(actor, action, amount=amount, at=at)
+        counts[decision.outcome] = counts.get(decision.outcome, 0) + 1
+        named = rules.setdefault(decision.outcome, [])
+        if decision.rule not in named:
+            named.append(decision.rule)
+    return counts, rules
+
+
+def _named_rules(rules, outcome):
+    named = [rule for rule in rules.get(outcome, []) if rule != "(default)"]
+    return ", ".join(f"`{rule}`" for rule in named) or "_(none)_"
+
+
+def permission_block(ledger, *, actor, commit=None, escalation=None,
+                     amount=None, at=None) -> str:
+    """Render the 4-line Turn-1 ``GO / ACT+FLAG / ESCALATE / NO-GO`` block.
+
+    Outcome word first on every line. The ``GO`` line is a **compact summary**
+    that points the reader at ``otto permissions show`` rather than restating the
+    ledger; the ``ESCALATE`` line carries the **resolved** addressee and the
+    exact ``otto comms send`` command. Pure and offline: identical inputs give
+    identical output, and the caller supplies the ledger it trusted.
+    """
+    counts, rules = _outcomes_for(ledger, actor, amount=amount, at=at)
+    total = len(ACTIONS)
+    pointer = f" (ledger commit `{commit}`)" if commit else ""
+    if counts.get("ESCALATE"):
+        addressee = escalation or Escalation(
+            reason="no comms resolver supplied")
+        escalate = (f"- **ESCALATE** — {_named_rules(rules, 'ESCALATE')}: send upward to "
+                    + addressee.describe(actor=actor) + ".")
+    else:
+        escalate = ("- **ESCALATE** — _(none declared)_: nothing this role does "
+                    "reaches upward.")
+    return "\n".join([
+        f"- **GO** — {counts.get('GO', 0)}/{total} declared actions may be taken "
+        f"unasked{pointer}; run `otto permissions show` for the rules.",
+        f"- **ACT+FLAG** — allowed while writing one `PASSIVE-FLAG`: "
+        f"{_named_rules(rules, 'ACT+FLAG')}.",
+        escalate,
+        f"- **NO-GO** — never: {_named_rules(rules, 'NO-GO')}.",
+    ]) + "\n"
+
+
+def escalation_for(ledger, *, actor, config=None, binding=None, scope=None,
+                   candidates=(), amount=None, at=None):
+    """Resolve this role's escalation through the **comms** side, or record a miss.
+
+    The ledger decides that an escalation exists; ``otto.correspondence`` decides
+    to whom it goes (``resolve_declared_line``). A role with no ``ask_*`` act
+    returns ``None``; a role whose escalating line is undeclared, unbound or
+    ambiguous returns an unresolved :class:`Escalation` naming why - never a
+    guessed addressee.
+    """
+    counts, _ = _outcomes_for(ledger, actor, amount=amount, at=at)
+    if not counts.get("ESCALATE"):
+        return None
+    if config is None:
+        return Escalation(reason="no comms configuration is declared")
+    from .correspondence import CorrespondenceError, resolve_declared_line
+
+    declared = tuple(getattr(config, "lines", {}).get(actor) or ())
+    chosen = None
+    for purpose in ESCALATION_PURPOSES:
+        for line in declared:
+            if getattr(line, "purpose", None) == purpose:
+                chosen = line
+                break
+        if chosen is not None:
+            break
+    if chosen is None:
+        named = ", ".join(sorted(getattr(line, "name", "?") for line in declared)) or "none"
+        return Escalation(reason=f"role `{actor}` declares no escalating line "
+                                 f"(declared: {named})")
+    try:
+        resolved = resolve_declared_line(chosen.name, config=config, role=actor,
+                                         binding=binding, scope=scope,
+                                         candidates=tuple(candidates))
+    except CorrespondenceError as exc:
+        return Escalation(line=chosen.name, reason=str(exc))
+    return Escalation(line=resolved.name, recipient=resolved.recipient,
+                      destination=resolved.destination, resolved=True)
+
+
+def permission_block_for(root, *, actor, declaration=None, config=None,
+                         binding=None, scope=None, candidates=(), ref=None) -> str | None:
+    """The Turn-1 block for a workspace, or ``None`` when it declares no ledger.
+
+    An **unenrolled** workspace (no top-level ``permissions`` key) returns
+    ``None`` so the live envelope renders exactly as it did before SP-2; an
+    enrolled workspace whose declared ledger is missing, malformed or unreadable
+    is **refused** (``PermissionError``), never defaulted.
+    """
+    ledger, commit = load_workspace_permissions(root, declaration=declaration, ref=ref)
+    if declaration is None:
+        declaration = _read_declaration(Path(root))
+    if declaration_source(declaration) is None:
+        return None
+    escalation = escalation_for(ledger, actor=actor, config=config, binding=binding,
+                                scope=scope, candidates=candidates)
+    return permission_block(ledger, actor=actor, commit=commit, escalation=escalation)
+
+
+def flag_id(*, rule, actor, action, undo, ref) -> str:
+    """The **stable** id of one flagged act: a content hash of the act it names."""
+    canonical = "\x1f".join(("rule", rule, "actor", actor, "action", action,
+                             "undo", undo, "ref", ref))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:FLAG_ID_LENGTH]
+
+
+@dataclass(frozen=True)
+class Flag:
+    """One ``PASSIVE-FLAG`` line: ``id | rule | actor | action | undo | ref``."""
+    id: str
+    rule: str
+    actor: str
+    action: str
+    undo: str
+    ref: str
+    posted: bool = False
+    created: str = ""
+
+    def line(self) -> str:
+        return (f"id={self.id} | rule={self.rule} | actor={self.actor} | "
+                f"action={self.action} | undo={self.undo} | ref={self.ref}")
+
+    def to_dict(self):
+        return {"id": self.id, "rule": self.rule, "actor": self.actor,
+                "action": self.action, "undo": self.undo, "ref": self.ref,
+                "posted": self.posted, "created": self.created}
+
+    def with_posted(self, posted=True):
+        return Flag(self.id, self.rule, self.actor, self.action, self.undo,
+                    self.ref, posted, self.created)
+
+
+def flag_for_act(ledger, *, actor, action, undo, ref, amount=None, at=None,
+                 id=None) -> Flag:
+    """Build the flag one act earns, refusing any act that is not ``ACT+FLAG``.
+
+    Only a ``go + daily_flag`` act flags: a ``go + silent`` act writes **no**
+    flag, an escalation is the comms side's business and a ``NO-GO`` act is
+    refused - each with its own reason, never a silent no-op.
+    """
+    decision = ledger.resolve(actor, action, amount=amount, at=at)
+    if decision.outcome != "ACT+FLAG":
+        raise PermissionError(
+            f"{actor} {action} resolves to {decision.outcome}, not ACT+FLAG "
+            f"(rule {decision.rule}): only a `go + daily_flag` act writes a "
+            "PASSIVE-FLAG")
+    resolved_id = id or flag_id(rule=decision.rule, actor=actor, action=action,
+                                undo=undo, ref=ref)
+    return Flag(id=resolved_id, rule=decision.rule, actor=actor, action=action,
+                undo=undo, ref=ref, posted=False,
+                created=datetime.now(timezone.utc).replace(microsecond=0).isoformat())
+
+
+class FlagStore:
+    """An append-only, write-ahead JSONL store: one record per stable flag id.
+
+    A record is written **before** it is posted, so an interrupted post is
+    recovered on retry (``posted`` stays False and the same id is re-posted
+    rather than written twice) and a repeat of a posted id is a duplicate.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def entries(self):
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        except (OSError, UnicodeError) as exc:
+            raise PermissionError(f"cannot read the flag store at {self.path}: {exc}") from exc
+        flags = []
+        for number, raw in enumerate(text.splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                flags.append(Flag(**json.loads(raw)))
+            except (ValueError, TypeError) as exc:
+                raise PermissionError(
+                    f"the flag store at {self.path}:{number} is malformed: {exc}") from exc
+        return tuple(flags)
+
+    def get(self, flag_id_value):
+        for flag in self.entries():
+            if flag.id == flag_id_value:
+                return flag
+        return None
+
+    def record(self, flag):
+        """Record ``flag`` once: ``("new"|"duplicate"|"recovered", Flag)``."""
+        existing = self.get(flag.id)
+        if existing is not None:
+            return ("duplicate" if existing.posted else "recovered", existing)
+        self._append(flag)
+        return ("new", flag)
+
+    def mark_posted(self, flag_id_value):
+        """Mark one recorded flag posted, rewriting the store atomically."""
+        flags = list(self.entries())
+        found = None
+        for index, flag in enumerate(flags):
+            if flag.id == flag_id_value:
+                found = flags[index] = flag.with_posted(True)
+        if found is None:
+            raise PermissionError(f"no recorded flag {flag_id_value!r} to mark posted")
+        self._rewrite(flags)
+        return found
+
+    def _append(self, flag):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(flag.to_dict(), sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _rewrite(self, flags):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        with open(temporary, "w", encoding="utf-8") as handle:
+            for flag in flags:
+                handle.write(json.dumps(flag.to_dict(), sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, self.path)
+
+
+def digest_id(day, flags) -> str:
+    """The **stable** id of one day's roll-up: a content hash of the day's acts."""
+    canonical = "\x1f".join((str(day),) + tuple(sorted(flag.id for flag in flags)))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:FLAG_ID_LENGTH]
+
+
+def render_digest(flags, *, day) -> str:
+    """Render one Owner Digest entry rolling up a day's flags - never one each."""
+    flags = tuple(flags)
+    noun = "act" if len(flags) == 1 else "acts"
+    lines = [f"**Owner Digest — {day}** ({len(flags)} flagged {noun}; "
+             f"digest `{digest_id(day, flags)}`)", ""]
+    for flag in flags:
+        lines.append(f"- {flag.line()} — `revert #{flag.id}` undoes it")
+    return "\n".join(lines) + "\n"
+
+
+def flags_for_day(flags, *, day) -> tuple:
+    """The day's flags, deduplicated by stable id (a retry is not a second act)."""
+    day = str(day)
+    seen = set()
+    ordered = []
+    for flag in flags:
+        if not flag.created.startswith(day) or flag.id in seen:
+            continue
+        seen.add(flag.id)
+        ordered.append(flag)
+    return tuple(ordered)
+
+
+class DigestStore:
+    """The once-a-day roll-up store: one record per digest id, deduplicated."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def digests(self):
+        """Every digest id already rolled up, in the order it was recorded."""
+        return tuple(entry.get("id") for entry in self._entries_raw())
+
+    def record_digest(self, digest, *, day):
+        existing = set(self.digests())
+        if digest in existing:
+            return False
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"id": digest, "day": str(day)}, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return True
+
+    def _entries_raw(self):
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        except (OSError, UnicodeError) as exc:
+            raise PermissionError(
+                f"cannot read the digest store at {self.path}: {exc}") from exc
+        records = []
+        for number, raw in enumerate(text.splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                records.append(json.loads(raw))
+            except ValueError as exc:
+                raise PermissionError(
+                    f"the digest store at {self.path}:{number} is malformed: {exc}") from exc
+        return tuple(records)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Read, show and resolve the standing-permission ledger.")

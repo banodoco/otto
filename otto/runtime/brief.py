@@ -1469,7 +1469,8 @@ def render_held_check_ins(entries) -> str:
 def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
                            commands=None, run_id=None, directory_rows=(),
-                           delivery_state=None, held=(), inbox_block=None) -> str:
+                           delivery_state=None, held=(), inbox_block=None,
+                           permission_block=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1504,6 +1505,12 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         # above the communication lines table -- the one block a session both is
         # woken with (wake.py) and then reads (this layer).
         lines.append(inbox_block.rstrip("\n"))
+        lines.append("")
+    if permission_block:
+        # SP-2: the Turn-1 GO / ACT+FLAG / ESCALATE / NO-GO block renders at the
+        # top of the live envelope layer, beside the comms lines. A workspace that
+        # declares no ledger passes nothing, so its envelope is byte-identical.
+        lines.append(permission_block.rstrip("\n"))
         lines.append("")
     lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
     lines.append("")
@@ -1635,6 +1642,9 @@ def render_brief(
     inbox_board_url: str | None = None,
     inbox_readable: bool = True,
     inbox_now=None,
+    # Layer 3 — the Turn-1 permission block (SP-2): pre-rendered beside the comms
+    # lines. ``None`` (an unenrolled workspace) leaves the envelope byte-identical.
+    permission_block: str | None = None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1790,7 +1800,7 @@ def render_brief(
         lead_board=lead_board, rulings=rulings, board=board, lane=lane,
         model=resolved_model, commands=commands, run_id=run_id,
         directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
-        inbox_block=inbox_block,
+        inbox_block=inbox_block, permission_block=permission_block,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
