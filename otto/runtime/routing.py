@@ -68,6 +68,8 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from otto import exits
+
 __all__ = [
     "DEFAULT_FILENAME",
     "ENV_VAR",
@@ -1151,4 +1153,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through main()
-    raise SystemExit(main())
+    exits.run(main)

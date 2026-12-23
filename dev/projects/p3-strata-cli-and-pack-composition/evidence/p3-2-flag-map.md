@@ -8,7 +8,9 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-**Verbs:** 135 (root included). **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
+**Verbs:** 138 (root included; 135 at the slice base plus SP-1's three `permissions`
+verb paths, added to the inventory below and to the mechanical allowlist test in the
+same change). **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
 ## Per-verb inventory
 
@@ -86,6 +88,9 @@ mechanical allowlist test consume it.
 | `usage` | — | — | — |
 | `usage record` | — | `--actor`, `--basis`, `--evidence`, `--host-binding`, `--input-tokens`, `--invocation-id`, `--json`, `--model`, `--observed-at`, `--output-tokens`, `--override`, `--provider`, `--reasoning-effort`, `--role`, `--route`, `--run`, `--store`, `--supersedes`, `--task`, `--total-tokens` | role/actor, output, path/state |
 | `usage summary` | — | `--json`, `--store` | output, path/state |
+| `permissions` | — | — | — |
+| `permissions show` | — | `--json` | output |
+| `permissions check` | — | `--action`, `--actor`, `--amount`, `--json` | output |
 | `host` | — | — | — |
 | `host capabilities` | — | `--adapter`, `--base-url`, `--binding-id`, `--generation`, `--json`, `--native-id`, `--session`, `--state-dir`, `--url` | role/actor, output, path/state |
 | `host start` | — | `--actor`, `--adapter`, `--adopt`, `--base-url`, `--binding-id`, `--changes-evidence`, `--confirmation-evidence`, `--confirmed-by`, `--generation`, `--governing-owner`, `--json`, `--native-id`, `--predecessor-pid`, `--retirement-evidence`, `--run`, `--session`, `--state-dir`, `--url` | role/actor, output, path/state |

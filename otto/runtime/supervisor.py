@@ -43,7 +43,7 @@ Standard library only (Python 3.11+).
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -108,7 +108,14 @@ def _stamp(moment: datetime) -> str:
 
 @dataclass(frozen=True)
 class LaneRun:
-    """One lane's executed outcome, exactly as the caller observed it."""
+    """One lane's executed outcome, exactly as the caller observed it.
+
+    ``subagents`` is what the caller read back for every subagent this wake
+    launched — each a :class:`otto.adherence.Subagent` or a mapping of the same
+    fields — and is carried into the adherence record, so a subagent that ran on
+    another route fails the tick. With no window declared the record is not
+    written and the field is inert.
+    """
 
     exit_code: int = 0
     stdout_tail: str = ""
@@ -120,6 +127,7 @@ class LaneRun:
     dry_run: bool = False
     brief: Mapping[str, Any] | None = None
     artifact_at: str | None = None
+    subagents: Sequence[Any] = ()
 
 
 class Supervisor:
@@ -290,6 +298,7 @@ class Supervisor:
         tick = module.build_tick(
             lane, window, outcome, at=_stamp(moment),
             brief=(run.brief if run is not None else None),
+            subagents=(run.subagents if run is not None else ()),
             artifact_at=(run.artifact_at if run is not None else None),
             detail=detail,
         )

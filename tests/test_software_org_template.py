@@ -246,6 +246,29 @@ def digest_of_section(path: Path, title: str) -> str:
     return hashlib.sha256((markdown.section_by_heading(text, title) or "").encode("utf-8")).hexdigest()
 
 
+class HeadingDiffTests(unittest.TestCase):
+    """PK-2: the upgrade heading diff keys sections by anchor, not by title."""
+
+    def test_two_identical_h2_titles_are_reported_distinctly(self):
+        before = "## Alpha\n\none\n\n## Alpha\n\ntwo\n\n## Beta\n\nkeep\n"
+        after = "## Alpha\n\nONE\n\n## Alpha\n\nTWO\n\n## Beta\n\nkeep\n"
+        changes = cli._heading_changes(before, after)
+        self.assertEqual([change["anchor"] for change in changes], ["alpha", "alpha-1"])
+        self.assertEqual([change["heading"] for change in changes], ["Alpha", "Alpha"])
+        self.assertEqual([change["status"] for change in changes], ["changed", "changed"])
+        # Each entry authenticates its own body, so they are not the same digest.
+        self.assertNotEqual(changes[0]["before_sha256"], changes[1]["before_sha256"])
+        # An unchanged section is not reported at all.
+        self.assertNotIn("beta", [change["anchor"] for change in changes])
+
+    def test_added_and_removed_sections_keep_their_anchors(self):
+        before = "## Keep\n\nsame\n\n## Gone\n\nbye\n"
+        after = "## Keep\n\nsame\n\n## New\n\nhi\n"
+        changes = cli._heading_changes(before, after)
+        self.assertEqual([(c["anchor"], c["status"]) for c in changes],
+                         [("gone", "removed"), ("new", "added")])
+        self.assertEqual(changes[0]["after_sha256"], None)
+        self.assertEqual(changes[1]["before_sha256"], None)
 
 
 class OverrideInventoryTests(unittest.TestCase):

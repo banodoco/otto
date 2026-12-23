@@ -7,8 +7,13 @@ window)`` gap or a duplicate all read ``RED`` rather than a silent pass. Each
 record carries the resolved ``model_id``, the ``prompt_sha256`` and
 ``prompt_bytes`` of the exact prompt sent, and the required layer markers from
 :func:`otto.runtime.brief.render_brief`; a mismatch fails the tick instead of
-warning. The age of the lane's last real artifact is tracked so a lane that
-keeps exiting zero while producing nothing reads ``RED`` after ``N`` windows.
+warning. Every subagent the wake launched is listed alongside it — the
+provider/model read back from that subagent's own session file and the verdict
+of the route check over it — and a subagent whose check is not ``ok`` (a
+different route, or an unreadable session file) fails the whole record ``RED``
+rather than passing silently. The age of the lane's last real artifact is
+tracked so a lane that keeps exiting zero while producing nothing reads ``RED``
+after ``N`` windows.
 
 Core owns the record and its invariants and names no repository, workspace,
 model or operator path: the writer consumes the lane name, the window, the
@@ -36,9 +41,12 @@ __all__ = [
     "EXECUTED",
     "GREEN",
     "OUTCOMES",
+    "PASSING_SUBAGENT_CHECK",
     "RED",
     "REQUIRED_MARKERS",
     "SCHEMA_VERSION",
+    "SUBAGENT_CHECKS",
+    "Subagent",
     "Tick",
     "UNKNOWN",
     "append_tick",
@@ -72,6 +80,15 @@ OUTCOMES: frozenset[str] = frozenset(
 GREEN = "GREEN"
 RED = "RED"
 UNKNOWN = "UNKNOWN"
+
+#: Every verdict a wake's subagent check may carry. ``ok`` is the only passing
+#: verdict: ``mismatch`` means the subagent's session file showed a
+#: provider/model other than the route it was required to run on, and
+#: ``unknown`` means that session file could not be read.
+SUBAGENT_CHECKS: tuple[str, ...] = ("ok", "mismatch", "unknown")
+
+#: The one passing subagent verdict; any other value fails the whole record.
+PASSING_SUBAGENT_CHECK = "ok"
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 """A prompt digest is exactly a lowercase SHA-256 hex string."""
@@ -140,6 +157,59 @@ def missing_markers(markers: Iterable[str]) -> list[str]:
 # the record
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
+class Subagent:
+    """One subagent a wake launched, and the conformance check over it.
+
+    ``route`` is the model route the subagent was required to run on;
+    ``observed`` is the provider/model read back from the subagent's own session
+    file (``"unknown"`` when that file could not be read); ``check`` is the
+    verdict of comparing the two, one of :data:`SUBAGENT_CHECKS`. Only ``ok``
+    passes: a ``mismatch`` or ``unknown`` check fails the whole tick ``RED``, so
+    a subagent that silently ran on the wrong model can never read green.
+    """
+
+    role: str
+    route: str
+    observed: str
+    check: str = PASSING_SUBAGENT_CHECK
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"role": self.role, "route": self.route,
+                "observed": self.observed, "check": self.check}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "Subagent":
+        """Rebuild one subagent record; a field it omits stays empty, never guessed."""
+        data = data if isinstance(data, Mapping) else {}
+        check = data.get("check")
+        return cls(
+            role=str(data.get("role") or ""),
+            route=str(data.get("route") or ""),
+            observed=str(data.get("observed") or ""),
+            check=check if isinstance(check, str) else "",
+        )
+
+
+def _subagent_records(values: Iterable[Any] | None) -> tuple[Subagent, ...]:
+    """Normalize a wake's subagent observations into records.
+
+    A :class:`Subagent` is kept as-is and a mapping is read through
+    :meth:`Subagent.from_dict`; an entry of any other shape becomes an empty
+    record that fails the invariants, so a malformed observation reads ``RED``
+    rather than being silently dropped from the list.
+    """
+    records: list[Subagent] = []
+    for item in values or ():
+        if isinstance(item, Subagent):
+            records.append(item)
+        elif isinstance(item, Mapping):
+            records.append(Subagent.from_dict(item))
+        else:
+            records.append(Subagent(role="", route="", observed="", check=""))
+    return tuple(records)
+
+
+@dataclass(frozen=True)
 class Tick:
     """One ``(lane, window)`` tick, exactly as the writer observed it."""
 
@@ -151,6 +221,7 @@ class Tick:
     prompt_sha256: str | None = None
     prompt_bytes: int | None = None
     markers: tuple[str, ...] = ()
+    subagents: tuple[Subagent, ...] = ()
     ok: bool = True
     reasons: tuple[str, ...] = ()
     artifact_at: str | None = None
@@ -165,6 +236,7 @@ class Tick:
             "ok": self.ok,
             "reasons": list(self.reasons),
             "markers": list(self.markers),
+            "subagents": [subagent.as_dict() for subagent in self.subagents],
         }
         for name in ("model_id", "prompt_sha256", "prompt_bytes", "artifact_at",
                      "detail"):
@@ -186,6 +258,9 @@ class Tick:
         markers = data.get("markers")
         reasons = data.get("reasons")
         recorded_ok = data.get("ok")
+        raw_subagents = data.get("subagents")
+        subagents = (_subagent_records(raw_subagents)
+                     if isinstance(raw_subagents, list) else ())
         # A field the record omits is ``None``/empty, never a guessed default: a
         # missing, non-string or empty ``outcome`` stays empty and fails the
         # outcome invariant rather than becoming a benign ``"unknown"``.
@@ -202,6 +277,7 @@ class Tick:
                           if isinstance(data.get("prompt_bytes"), int)
                           and not isinstance(data.get("prompt_bytes"), bool) else None),
             markers=tuple(str(m) for m in markers) if isinstance(markers, list) else (),
+            subagents=subagents,
             ok=recorded_ok is True,
             reasons=tuple(str(r) for r in reasons) if isinstance(reasons, list) else (),
             artifact_at=(data.get("artifact_at")
@@ -213,6 +289,10 @@ class Tick:
             problems.append("ok_invalid")
         elif recorded_ok is False and not problems:
             problems.append("ok_false")
+        if raw_subagents is not None and not isinstance(raw_subagents, list):
+            # A present-but-unreadable subagent list is a failure, not a field to
+            # silently drop: dropping it would hide every subagent this wake ran.
+            problems.append("subagents_invalid")
         raw_artifact = data.get("artifact_at")
         if raw_artifact is not None and not isinstance(raw_artifact, str):
             # A present-but-unreadable artifact fact is a failure, not a field to
@@ -222,20 +302,25 @@ class Tick:
         problems.extend(_invariant_problems(
             lane=tick.lane, outcome=tick.outcome, at=tick.at, model_id=tick.model_id,
             prompt_sha256=tick.prompt_sha256, prompt_bytes=tick.prompt_bytes,
-            markers=tick.markers))
+            markers=tick.markers, subagents=tick.subagents))
         deduped = tuple(dict.fromkeys(problems))
         return replace(tick, ok=not deduped, reasons=deduped)
 
 
 def _invariant_problems(*, lane: str, outcome: str, at: str, model_id: str | None,
                         prompt_sha256: str | None, prompt_bytes: int | None,
-                        markers: Iterable[str]) -> list[str]:
+                        markers: Iterable[str],
+                        subagents: Sequence[Subagent] = ()) -> list[str]:
     """The field invariants for one tick, shared by :func:`build_tick` and read-back.
 
     An executed outcome (:data:`EXECUTED`) must carry a model id, a prompt digest,
     a byte count and every required marker; a refusal, deferral or lock skip
-    legitimately renders no prompt. Read-back runs the same checks, so a record
-    that dropped a field no longer passes just because it says ``ok: true``.
+    legitimately renders no prompt. Every listed subagent must name its role, its
+    required route and its observed provider/model, and carry a passing
+    :data:`SUBAGENT_CHECKS` verdict: a subagent on another route — or one whose
+    session file could not be read — fails the tick. Read-back runs the same
+    checks, so a record that dropped a field no longer passes just because it
+    says ``ok: true``.
     """
     problems: list[str] = []
     if not str(lane or "").strip():
@@ -258,6 +343,18 @@ def _invariant_problems(*, lane: str, outcome: str, at: str, model_id: str | Non
         missing = missing_markers(markers)
         if missing:
             problems.append("markers_missing:" + ",".join(missing))
+    for index, subagent in enumerate(subagents):
+        where = subagent.role.strip() or f"#{index}"
+        if not subagent.role.strip():
+            problems.append(f"subagent_role_missing:{index}")
+        if not subagent.route.strip():
+            problems.append(f"subagent_route_missing:{where}")
+        if not subagent.observed.strip():
+            problems.append(f"subagent_observed_missing:{where}")
+        if subagent.check not in SUBAGENT_CHECKS:
+            problems.append(f"subagent_check_unknown:{where}:{subagent.check}")
+        elif subagent.check != PASSING_SUBAGENT_CHECK:
+            problems.append(f"subagent_check_failed:{where}:{subagent.check}")
     return problems
 
 
@@ -266,6 +363,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
                prompt_sha256: str | None = None, prompt_bytes: int | None = None,
                markers: Iterable[str] | None = None,
                brief: Mapping[str, Any] | None = None,
+               subagents: Iterable[Any] | None = None,
                artifact_at: str | None = None,
                detail: str | None = None) -> Tick:
     """Validate one tick and return it; invalid input yields ``ok=False`` + reasons.
@@ -312,9 +410,11 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
             problems.append("prompt_bytes_mismatch")
 
     marker_tuple = tuple(str(marker) for marker in (markers or ()))
+    subagent_records = _subagent_records(subagents)
     problems.extend(_invariant_problems(
         lane=lane, outcome=outcome, at=at, model_id=model_id,
-        prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple))
+        prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple,
+        subagents=subagent_records))
 
     if artifact_at is not None and not isinstance(artifact_at, str):
         # A caller-supplied artifact fact that is not a stamp is a failure, not a
@@ -327,7 +427,8 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
         prompt_sha256=prompt_sha256 if isinstance(prompt_sha256, str) else None,
         prompt_bytes=prompt_bytes if isinstance(prompt_bytes, int)
         and not isinstance(prompt_bytes, bool) else None,
-        markers=marker_tuple, ok=not problems, reasons=tuple(problems),
+        markers=marker_tuple, subagents=subagent_records,
+        ok=not problems, reasons=tuple(problems),
         artifact_at=artifact_at if isinstance(artifact_at, str) else None,
         detail=detail,
     )
@@ -426,7 +527,8 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
                             model_id=tick.model_id,
                             prompt_sha256=tick.prompt_sha256,
                             prompt_bytes=tick.prompt_bytes,
-                            markers=list(tick.markers))
+                            markers=list(tick.markers),
+                            subagents=[s.as_dict() for s in tick.subagents])
                 if not tick.ok:
                     cell.update(state=RED, reason="invalid:" + ",".join(tick.reasons))
                 elif tick.outcome == "failed":

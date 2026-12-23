@@ -20,14 +20,14 @@ This map follows the recorded relationships. Read the [project directory](projec
 | --- | --- |
 | [Consolidate Otto around one neutral core](releases/architecture-consolidation.md) (active) | [architecture-consolidation](releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](releases/dispatch-mechanism.md) (active) | [Boards and hosts](releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
-| [Extend an organisation with packs](releases/extensions.md) (draft) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (draft) |
+| [Extend an organisation with packs](releases/extensions.md) (active) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](releases/managed-workers.md) (active) | [Fleet operations](releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](releases/operational-control.md) (draft) | No lanes declared |
 | [Organisations from Otto](releases/organisations.md) (active) | [Multi-repo delivery](releases/organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md) (running) · [Templates](releases/organisations/briefs/templates.md) (active) |
 | [Complete workspace delivery](releases/workspace-delivery.md) (done) | [Workspace delivery](releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](releases/workspace-independence.md) (draft) | [Workspace portability](releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](projects/pluggable-cli-executors/plan.md) (queued) · [Workspace management](projects/workspace-management/plan.md) (active)
+**No lane declared** · [Actor agenda](projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](projects/pluggable-cli-executors/plan.md) (queued) · [Workspace management](projects/workspace-management/plan.md) (active)
 <!-- block:delivery-map:end -->
 
 ## Release sequencing and gating rules

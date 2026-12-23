@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-interoperable-packs; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (draft) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (draft)
+[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (active)
 <!-- block:delivery-links:end -->
 
 **Declarative contribution shapes (Stream B).** A pack may declaratively contribute **role vocabulary, line names, message types (existing `@body-fields` grammar) and suggested intake labels** — **shapes only**. It may **not** carry concrete live assignments, authority, executable behaviour or wake ownership, and a name collision is a **refusal**. The shapes are resolved by the composed readers (`PK-5b`), which never grant a permission from vocabulary alone.
@@ -11,13 +11,13 @@
 
 **Goal:** Any Otto workspace can pin, select and share interoperable packs from any Git source, run their declared tools and checks deterministically and offline, and carry perspective-driven Semantic PRs that rebase themselves as the workspace, its templates and its sibling packs change.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** otto-lead (release lead), packing the `pack-integration` lane
 
 **Estimate:** Size after PK-1 fixes the contract and **`PK-S`** (`RS1` + `PK-3` + `PK-4a` + `PK-5a`/`PK-5b`) proves the manifest, resolution and composition layers against the installed package.
 
-**Waiting on:** both template `R1` correction handoffs — [`SW R1` and `TM R1`](../../releases/organisations/briefs/templates.md#r1-corrections) — because packs compose on the `[organisation]` selection and the manifest those two projects fix (see [Organisations](../../releases/organisations.md)). This project never gates the template milestones: **`T1-SW` and `SW-9` are unblocked by `PK`/`P3`**, packs consume the template contract rather than the reverse, and `T1-TM` is not a prerequisite. Outside the [current release order](../../releases/README.md#release-order). The owner decides allocation and start.
+**Waiting on:** the downstream gates only (**`PK` code** waits on `RS1` ACCEPT + both `SW R1`/`TM R1`; `PK-4b-core` on `P2 R`; `PK-5b` on `P1 R`). `PK-0`, `PK-1` and `RS1` started immediately on the owner's 22 December authorization ([#174#issuecomment-7961773642](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)), with the `PK-0` **merge** held until `T1-SW` publishes. This project never gates the template milestones: **`T1-SW` and `SW-9` are unblocked by `PK`/`P3`**, packs consume the template contract rather than the reverse, and `T1-TM` is not a prerequisite.
 
 **Proposed destination:** [Extensions · Pack integration](../../releases/extensions/briefs/pack-integration.md) (draft). Use the Accountant as a contract example from PK-1 and prove composition at PK-17 with fixtures. **Stage A** closes there under the `RA` review and **Stage B** closes under `R`. The live accounting rollout is a separate decision.
 

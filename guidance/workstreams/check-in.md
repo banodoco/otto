@@ -46,6 +46,22 @@ check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=788
 
 It is a plain field, not an `@` marker: `@line` and `@interrupt` are values the system writes, this one is written by the sender, and an `@word` in a GitHub comment can notify a real user. It goes at the **top of the body**, never in the header, where the parser rejects it as an unknown field. `next` becomes the next slot, capped at the role's cadence, so a role with no cron row still promises its next report; `next=none` is refused while its assignment is still active. Below the line, [what each role adds](#report-by-role) and the existing `DEEP` and `PASSIVE-FLAG` records are unchanged, and the line is the one the relay reads, so the board copy and the `omp-send` copy parse identically. A pulse with nothing changed posts no board message but still sends the line (`idle`) as its own `omp-send`, so "alive with nothing to say" looks different from "dead". This is the only home of the line and its grammar.
 
+### The subagent block
+
+A wake that farmed work out lists **every subagent it launched**, so a sibling that silently ran on the wrong model is visible on the board and not only in a host log. Write one line per subagent directly below the `check-in:` line:
+
+```text
+subagents: 2
+- role=scout check=ok route=N observed=<provider>/<model>
+- role=reviewer check=ok route=N observed=<provider>/<model>
+```
+
+A wake that launched no subagent writes `subagents: 0` and no bullets — an unstated list is never read as "none". The fields are the ones the wake record carries in `otto/adherence.py` (its `Subagent` record, schema `adherence/1`): `role` is the subagent's name, `route` is the model route it was **required** to run on, `observed` is the provider/model read from that subagent's own session file, and `check` is the verdict of comparing the two — one of `ok`, `mismatch` or `unknown`. **Only `ok` passes:** a `mismatch`, or an `unknown` whose session file could not be read, makes the wake record read `RED`, so the same failure that turns the record red is what the board shows. A subagent line that omits `observed`, or names no `route`, is itself a failure rather than a blank field.
+
+### Handoff — the relay launch fix (P4-5a / P4-7a)
+
+This block is the **Otto-repo half** of "make Personal Relay launch a new role with the right model, the right brief and working GitHub access, or refuse to start". The host-side half — the wake prelude syncing `task`/`smol`/`slow`/`designer` from `model-routing.yaml` and refusing to start when a role does not resolve — stays with the Chairman. The two controller cards **consume this schema**: a migrated schedule's wake record (`P4-5a`'s `otto/controller/**`, `P4-7a`'s relay migration) must list its subagents with the same `check` and `observed` fields, and `P4-7a`'s deletion of the overlapping relay reimplementations must not drop the check.
+
 ## Fast Pulse and Deep Dive
 
 Two depths govern every continuing role; their intervals and the four override sources live in one place, [settings](../settings.md#check-in-cadence). Each depth acts in its pass, but only an unchanged Fast Pulse stays silent: every completed scheduled Deep Dive produces one `DEEP` record, including when it finds no recurring pattern or corrective action, since a missing `DEEP` record is itself a finding.
