@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "note": "Copy to ~/.config/otto/controller-schedules.json and point --schedules at it. A schedule with no command is bookkeeping-only: shadow mode records the slot and launches nothing.",
+  "schedules": [
+    {
+      "id": "example-shadow-observer",
+      "name": "Example shadow observer (bookkeeping only)",
+      "kind": "interval",
+      "schedule": "1h",
+      "owner": "fleet-operations",
+      "enabled": false,
+      "action": "notify",
+      "command": null
+    }
+  ]
+}

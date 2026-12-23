@@ -217,6 +217,10 @@ Two triggers start qualification, and **the Release Lead owns both**; the Initia
 
 **CI-Starvation and release-speed escalation (AWS proof offload).** Hosted CI is a shared dependency, not an authority. When hosted CI stalls org-wide — `in_progress == 0` with `queued > 0` for **more than 15 minutes**, the signature of a billing/account/concurrency freeze — or when hosted queue depth threatens a release Freeze/Qualification cut-line, the Release Lead does **both**: (a) immediately **raises a Tier-3 Owner escalation** to check org billing and Actions status, and (b) **offloads Linux and Windows proofs immediately to dedicated AWS EC2 proof hosts** (`t3.2xlarge`, isolated checkout per shard, the exact `.github/workflows` environment and filters) rather than idling on hosted queues. The offloaded proof is the same command on the same pinned head; a hosted queue is never a qualification blocker while a reviewed proof host is available. This is a routing decision inside the release's accepted bar, not a new spend or permission: record the host, shard and exact command with the result.
 
+##### Detached proof jobs: running means observed
+
+A job dispatched to a proof host is `dispatched`, never `running`, until the launcher reads its **start receipt** back from durable storage: the job id, the `repo@SHA`, the exact command or filter, the resolved environment versions, and the **collected** test count compared with the hosted shard. The launcher — a named owner — reads that receipt within **10 minutes** of dispatch; a missing receipt is a **failed launch** diagnosed and relaunched there and then, never discovered at the wall. Prove **one shard end to end** — start receipt, partial output, result upload — before fanning out the rest. Run the test runner as the job's **foreground** process, never a background child that dies with the job, and keep the inner `timeout` shorter than the job's own by enough to upload; **upload partial results on timeout and periodically**. Give every job its **own isolated checkout**, taken after pre-warm finishes. An unfinished shard is `not run`, never passed. The Qualifier — the consumer — checks receipts at its **first wake after dispatch** and sends **one REQUEST** naming the missing job ids.
+
 **Explicit multi-OS proof coverage and AWS Windows proof hosts.** Qualification evidence records **Linux, Windows and macOS separately**; one green OS never stands in for another. Linux and **Windows Server** (real x86_64 Windows — NT/NTFS/PowerShell/Win32, the same OS family as `windows-latest`) are first-class AWS EC2 proof targets: Windows via an owner-deployed Windows LaunchTemplate plus a `WindowsJobDocument` using `aws:runPowerShellScript`, or hosted `windows-latest` runners when available. **macOS** stays on hosted / per-minute Apple-Silicon runners, or on a single 24h `mac2.metal` Dedicated Host strictly for release-qualification emergencies, because Apple's 24h allocation lock makes it unsuitable for routine proof. The Release Lead names the required OS set from the release bar and records each OS result against the exact candidate; a missing OS is a missing claim, never an implicit pass.
 
 **Early cut — assigned to the Initiative Lead.** The Initiative Lead never freezes and never runs a qualification check; its cut role is to **flag** an early cut when **all four** conditions below hold at the same time, then hand the Release Lead the facts. Flagging is not deciding — the Release Lead confirms the facts and the Owner decides (see the [request template](programme-triage.md#early-cut-request)). The four conditions are:
@@ -252,20 +256,24 @@ Board:       <dedicated Qualification issue #N>, bidirectionally linked to the R
              board <owner/repo#M> — the two issues link each other, not to a stray comment.
 
 Authority:
-  - The Qualifier is READ / VERIFY / PROOF only. It may check out the candidate, run the
-    focused commands and post evidence. It has ZERO independent greenlight: it never
+  - The Qualifier is READ / VERIFY / PROOF only. Its workers may check out the candidate and
+    run the focused commands; it judges and posts the evidence. It has ZERO independent greenlight: it never
     merges, freezes, cuts, tags, publishes, moves a consumer pin, or turns on live
     automation. The Release Lead is the only actor who merges, freezes and cuts.
-  - Farming: hand each separable check (checkout, GitHub/workflow access, focused tests,
-    per-artefact digests) to an `N` worker; the Qualifier keeps the judgment and the
-    final verdict. The helper grant is `N`; record any shortfall.
+  - Farming: the Qualifier runs no check itself; it keeps the judgment and the final verdict.
+    On the first turn of each wake, dispatch every independent check in ONE parallel batch,
+    one `N` worker per check. Each assignment names repo@SHA, the exact command or job log,
+    and the output wanted. Each STATUS lists the wake's job id and, per worker, the check
+    and the provider/model OBSERVED in its session record; record any shortfall. A STATUS
+    that omits the job id or any worker's observed model is unproved fan-out in the audit.
+  - A check that may outlast the wake runs once, as a detached job on a host sized for it,
+    and is collected later. Never restart it in successive wakes.
+  - While waiting for Freeze, check each pending pre-freeze fix as it is pushed.
 
 Launch preflight (assert, do not assume — fail loudly, never degrade silently):
-  - Model resolution: confirm the host's `modelRoles` resolves `N`/DeepSeek to the
-    intended deployment, and that `~/.omp/agent/config.yml` is synced (run `sync-omp`
-    after any `modelRoles` edit). Then SPAWN one real `scout`/`task` subagent and prove,
-    from its observed route line, that it actually ran on route `N` / DeepSeek — a
-    silent fallback to Neon is a launch failure, not a pass. Record the observed route.
+  - Model resolution: every subagent role alias (`task`, `smol`, `slow`, `designer`) resolves
+    to route `N` in the host's `~/.omp/agent/config.yml`, and one real spawned subagent's
+    session record shows it ran there. Any other model is a launch failure, not a pass.
   - GitHub broker auth: verify `gh` is authenticated and can read the candidate repo and
     its workflows BEFORE the first live pass; a passed preflight with an unauthenticated
     broker is void.
@@ -282,6 +290,22 @@ Evidence home (one rolling PR, batched at checkpoints):
     `checks.md`. Use one rolling PR for the whole qualification rather than a PR per
     check; append each completed check and push at the agreed checkpoints (never
     per-command, never live-streamed).
+  - Each wake posts only what changed: check | SHA actually tested | previous -> now |
+    exact test IDs | log link. Label a result measured on another commit (for example the
+    candidate's parent) with that commit; never report it as the candidate's.
+  - Commit the failing-ID lists by bucket (regression, no-baseline, preexisting, fixed,
+    missing) beside `checks.md`. Counts alone are not evidence, and every `missing` ID
+    needs a disposition.
+  - Read hosted CI per JOB, not per run: a finished job's log can be compared while its run
+    is still queued. If a needed job stays queued longer than one wake, ask the Lead to rule
+    on running it on the reserved CPU host; do not just defer it again.
+
+Requests to the Lead:
+  - One REQUEST per root cause: SHA, exact test IDs, cause at file:line, and the decision or
+    fix wanted. First look for an open REQUEST with the same test ID or cause, and reply to
+    that one instead of filing another.
+  - Full text lives on one board; the other gets a link. Passing results and restated
+    context are not REQUESTs.
 
 Phases:
   - Phase-0 Pre-Qual — cheap preflight started as soon as the candidate ref exists:
@@ -289,9 +313,17 @@ Phases:
     run. Coalesced wakes (no per-command restart), deliberately low cost. A
     `--workspace home` run is COORDINATION ONLY — it proves the host can reach the
     candidate and the tools, never that an artefact installs or behaves.
+    Measure each long suite's rate once, estimate its whole-run time, and request a host the
+    fleet offers — sharded if needed — on the first wake that shows it will not fit; never
+    restart the same run on the same undersized host.
+    Ends when every check row is measured on the exact candidate, the Lead has dispositioned
+    every regression, no-baseline and missing ID, and the Phase-1 inputs are staged.
   - Phase-1 Immutable Full-Qual — runs only AFTER the Release Lead's Freeze, against the
     frozen SHA, under the reserved GPU/budget reference. ANY SHA change invalidates the
     proof for every artefact it covered; re-run the affected checks, keep the rest.
+    Ends when every row of the qualification bar is PASS on the frozen SHA, or is a
+    limitation accepted by its decision owner. Then post one consolidated readiness result
+    to the Lead.
 
 Budget/host:  <reserved GPU/budget ref>   (never spend outside the reservation)
 Wake path:    <cadence schedule>   and   <event wake channel + cursor>
@@ -315,13 +347,16 @@ Host size:          <e.g. t3.large>  (sized to Phase-0 Pre-Qual; escalated only 
 Workspace mode:     <--workspace home | pinned workspace>   (the launch mode the Qualifier runs in)
 Route / role:       qualifier        (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
 GPU budget ref:     <reserved GPU/budget reference, or "none for Phase-0">
+Proof hosts:        <proof host ids, and the dispatcher identity that can submit a job to
+                     each one — proved with one real trivial job; name it here if it is not
+                     the Qualifier>
 Freeze gate:        Phase-1 Immutable Full-Qual starts only after the Release Lead's Freeze.
 Return:             Operator reports the host identity and the observed first wake; the
                     Qualifier posts CLAIM + first STATUS on <owner/repo#N>. Otto installs
                     no schedule (operator-managed): the Operator installs both wake paths.
 ```
 
-The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode and the GPU budget reference, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
+The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode, the GPU budget reference and the proof hosts with the dispatcher that can reach them, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened; so is a proof pool nobody on the release can submit a job to. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
 
 ## Completion
 

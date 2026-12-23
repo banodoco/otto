@@ -446,6 +446,326 @@ action = "repair-known-red"
 escalation = []
 [obligations.due]
 seconds = 3600
+[[signals]]
+id = "over-cap"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.over-cap-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "orchestrator"
+clear = "dispatch.over-cap-cleared"
+action = "release-or-stop-held-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "idle-slots"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.idle-slots-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "dispatcher"
+clear = "dispatch.idle-slots-cleared"
+action = "admit-ready-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "empty-queue"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.empty-queue-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "orchestrator"
+clear = "dispatch.empty-queue-cleared"
+action = "resolve-check-cards-or-activate-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "no-close"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.no-close-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "lead"
+clear = "dispatch.no-close-cleared"
+action = "dispose-held-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "proof-waiting"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.proof-waiting-predicate"
+subject_key = "dispatch.task-subject"
+owner = "orchestrator"
+clear = "dispatch.proof-waiting-cleared"
+action = "accept-release-or-resume-proof"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "silent-chats"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.silent-chats-predicate"
+subject_key = "dispatch.task-subject"
+owner = "orchestrator"
+clear = "dispatch.silent-chats-cleared"
+action = "diagnose-or-stop-silent-holder"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "readiness-check"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.readiness-check-predicate"
+subject_key = "dispatch.task-subject"
+owner = "orchestrator"
+clear = "dispatch.readiness-check-cleared"
+action = "confirm-condition-or-repair-card"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "orchestrator-next-mover"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.orchestrator-next-mover-predicate"
+subject_key = "dispatch.task-subject"
+owner = "orchestrator"
+clear = "dispatch.orchestrator-next-mover-cleared"
+action = "perform-named-transition-or-release"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "plan-not-active"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.plan-not-active-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "orchestrator"
+clear = "dispatch.plan-not-active-cleared"
+action = "activate-or-remove-queued-project"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "tool-fault"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.tool-fault-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "lead"
+clear = "dispatch.tool-fault-cleared"
+action = "repair-or-dispose-fault"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "unanswered-ask"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.unanswered-ask-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "lead"
+clear = "dispatch.unanswered-ask-cleared"
+action = "answer-or-withdraw-ask"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "projection-stale"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.projection-stale-predicate"
+subject_key = "dispatch.record-subject"
+owner = "records-owner"
+clear = "dispatch.projection-stale-cleared"
+action = "regenerate-projection"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "allocation-unknown"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.allocation-unknown-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "admission-coordinator"
+clear = "dispatch.allocation-unknown-cleared"
+action = "reconcile-allocation"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "capacity-unknown"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.capacity-unknown-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "orchestrator"
+clear = "dispatch.capacity-unknown-cleared"
+action = "observe-capacity"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "known-red-invalid"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.known-red-invalid-predicate"
+subject_key = "dispatch.scope-subject"
+owner = "role:transitions-dispatch/manager"
+clear = "dispatch.known-red-invalid-cleared"
+action = "repair-or-revoke-known-red"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "permission"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.permission-predicate"
+subject_key = "dispatch.task-subject"
+owner = "lead"
+clear = "dispatch.permission-cleared"
+action = "answer-or-withdraw-permission"
+[signals.due]
+seconds = 3600
+[[obligations]]
+id = "over-cap-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "over-cap"
+owner = "orchestrator"
+clear = "dispatch.over-cap-cleared"
+action = "release-or-stop-held-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "idle-slots-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "idle-slots"
+owner = "dispatcher"
+clear = "dispatch.idle-slots-cleared"
+action = "admit-ready-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "empty-queue-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "empty-queue"
+owner = "orchestrator"
+clear = "dispatch.empty-queue-cleared"
+action = "resolve-check-cards-or-activate-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "no-close-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "no-close"
+owner = "lead"
+clear = "dispatch.no-close-cleared"
+action = "dispose-held-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "proof-waiting-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "proof-waiting"
+owner = "orchestrator"
+clear = "dispatch.proof-waiting-cleared"
+action = "accept-release-or-resume-proof"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "silent-chats-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "silent-chats"
+owner = "orchestrator"
+clear = "dispatch.silent-chats-cleared"
+action = "diagnose-or-stop-silent-holder"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "readiness-check-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "readiness-check"
+owner = "orchestrator"
+clear = "dispatch.readiness-check-cleared"
+action = "confirm-condition-or-repair-card"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "orchestrator-next-mover-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "orchestrator-next-mover"
+owner = "orchestrator"
+clear = "dispatch.orchestrator-next-mover-cleared"
+action = "perform-named-transition-or-release"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "plan-not-active-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "plan-not-active"
+owner = "orchestrator"
+clear = "dispatch.plan-not-active-cleared"
+action = "activate-or-remove-queued-project"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "tool-fault-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "tool-fault"
+owner = "lead"
+clear = "dispatch.tool-fault-cleared"
+action = "repair-or-dispose-fault"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "unanswered-ask-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "unanswered-ask"
+owner = "lead"
+clear = "dispatch.unanswered-ask-cleared"
+action = "answer-or-withdraw-ask"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "projection-stale-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "projection-stale"
+owner = "records-owner"
+clear = "dispatch.projection-stale-cleared"
+action = "regenerate-projection"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "allocation-unknown-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "allocation-unknown"
+owner = "admission-coordinator"
+clear = "dispatch.allocation-unknown-cleared"
+action = "reconcile-allocation"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "capacity-unknown-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "capacity-unknown"
+owner = "orchestrator"
+clear = "dispatch.capacity-unknown-cleared"
+action = "observe-capacity"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "known-red-invalid-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "known-red-invalid"
+owner = "role:transitions-dispatch/manager"
+clear = "dispatch.known-red-invalid-cleared"
+action = "repair-or-revoke-known-red"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "permission-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "permission"
+owner = "lead"
+clear = "dispatch.permission-cleared"
+action = "answer-or-withdraw-permission"
+escalation = []
+[obligations.due]
+seconds = 3600
 [[views]]
 id = "pulse"
 source = "transitions/dispatch/manifest.toml"

@@ -619,6 +619,44 @@ source = "stem"
         with self.assertRaises(TypeError):
             result.relation_kinds[0]["by_role"]["primary"]["per_source"] = "any"
 
+    def test_declaration_editor_round_trips_packs_array_tables(self):
+        # PK-2: the structural editor reaches a value inside an array-of-tables
+        # entry and returns every other byte unchanged, so a later `[[packs]]`
+        # pin bump edits the pin and nothing else.
+        from otto.config import parse_declaration, set_declaration_value
+
+        text = (
+            'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n\n'
+            '[otto]\ncommit = "' + "a" * 40 + '"\n\n'
+            '[[packs]]\nname = "delivery"\nref = "wheel"\nversion = "1.0.0"\n\n'
+            '[[packs]]\nname = "desloppify"\nref = "git"\ncommit = "' + "b" * 40 + '"\n')
+        data, source = parse_declaration(text)
+        edited = set_declaration_value(text, source, ("packs", 1, "commit"),
+                                       "c" * 40, current="b" * 40)
+        edited = set_declaration_value(edited, source, ("otto", "commit"),
+                                       "d" * 40, current="a" * 40)
+        reparsed, _ = parse_declaration(edited)
+        self.assertEqual(reparsed["packs"][1]["commit"], "c" * 40)
+        self.assertEqual(reparsed["otto"]["commit"], "d" * 40)
+        self.assertEqual(reparsed["packs"][0], {"name": "delivery", "ref": "wheel",
+                                                "version": "1.0.0"})
+        # Unedited bytes survive exactly: undo the two edits and the document is
+        # byte-identical to the input.
+        self.assertEqual(edited.replace("c" * 40, "b" * 40).replace("d" * 40, "a" * 40),
+                         text)
+        # A replacement that is not a bare TOML literal, or one whose located text
+        # moved, is refused at its own line rather than spliced in.
+        with self.assertRaises(LocatedError) as raised:
+            set_declaration_value(text, source, ("packs", 0, "ref"), "two words")
+        self.assertEqual(str(raised.exception),
+                         "otto.toml:12: upgrade needs a standalone packs.ref string")
+        with self.assertRaises(LocatedError) as raised:
+            set_declaration_value(text, source, ("packs", 1, "commit"), "e" * 40,
+                                  current="f" * 40)
+        self.assertEqual(str(raised.exception),
+                         "otto.toml:18: upgrade needs a standalone packs.commit string")
+        self.assertEqual(data["packs"][1]["commit"], "b" * 40)  # input never mutated
+
     def test_unchanged_specimens_load_only_with_materialized_inputs(self):
         fixtures = Path(__file__).parent / "fixtures"
         for name in ("dev", "marketing"):
