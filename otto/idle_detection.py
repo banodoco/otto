@@ -58,8 +58,10 @@ from .ready import IDLE as READY_IDLE, UNKNOWN as READY_UNKNOWN
 
 __all__ = [
     "MATERIAL_OUTPUT_KINDS", "NON_MATERIAL_OUTPUT_KINDS",
+    "PRODUCT_OUTPUT_KINDS", "RECORDS_OUTPUT_KINDS", "PROGRESS_OUTPUT_KINDS",
     "ActivityState", "ProgressState", "ProgressSample", "WaitingDependency",
     "ActivityAssessment", "assess_session_activity", "material_delta",
+    "records_delta",
     "WakeEvent", "WakeOutcome", "must_wake",
     "ControllerState", "HostAction", "WakeStopReconciler", "ReconcilerError",
     "ActionState", "DesiredState", "HostState", "declare_intent", "reconcile",
@@ -68,18 +70,47 @@ __all__ = [
 
 # --- Progress axis --------------------------------------------------------
 
-# Role-specific material output. A ``STATUS`` comment, an acknowledgement or a
-# heartbeat is *not* on this list and can never count as progress.
+# Real *product* delivery: a Stage-1/Stage-2 merge of non-records work, or a
+# required gate turning green. These are the only counters that prove a session
+# advanced the product the release exists to ship.
+PRODUCT_OUTPUT_KINDS = (
+    "stage-1-merges",
+    "stage-2-merges",
+    "required-gates-green",
+)
+
+# *Records* churn: ``astrid-dev``/docs pull requests, ticked cards and status
+# posts. It keeps the board tidy but ships no product, so counting it as
+# progress is exactly the failure this detector exists to catch -- a busy
+# session that looks productive while the product stands still.
+RECORDS_OUTPUT_KINDS = (
+    "records-pull-requests",
+    "docs-pull-requests",
+    "astrid-dev-pull-requests",
+    "cards-ticked",
+    "status-posts",
+)
+
+# Role-specific material output, product first. A ``STATUS`` comment, an
+# acknowledgement or a heartbeat is *not* on this list and can never count as
+# progress. ``PRODUCT_OUTPUT_KINDS``/``RECORDS_OUTPUT_KINDS`` partition it:
+# only the product half advances :class:`ProgressState`.
 MATERIAL_OUTPUT_KINDS = (
     "commits",
     "pull-request-opens",
     "pull-request-updates",
     "pull-request-merges",
-    "cards-ticked",
     "reviews-completed",
     "lead-decisions-resolved",
     "investigation-receipts",
-)
+) + PRODUCT_OUTPUT_KINDS + RECORDS_OUTPUT_KINDS
+
+#: The material counters that prove product delivery (product + ordinary
+#: engineering output); records chatter is deliberately *not* here.
+PROGRESS_OUTPUT_KINDS = frozenset(PRODUCT_OUTPUT_KINDS) | frozenset({
+    "commits", "pull-request-opens", "pull-request-updates",
+    "pull-request-merges", "reviews-completed", "lead-decisions-resolved",
+    "investigation-receipts"})
 
 # Chatter and liveness are deliberately excluded: counting them would let a
 # session "prove" progress with the very traffic the detector is watching for.
@@ -137,31 +168,57 @@ class ProgressSample:
         return sum(self.counts.values())
 
 
-def material_delta(before: ProgressSample, after: ProgressSample) -> int:
-    """Material output produced between two samples (a counter reset is zero)."""
+def _delta(before: ProgressSample, after: ProgressSample, kinds) -> int:
+    """Counters in ``kinds`` produced between two samples (a reset is zero)."""
     produced = 0
     for kind, value in after.counts.items():
+        if kind not in kinds:
+            continue
         prior = before.counts.get(kind, 0)
         if value > prior:
             produced += value - prior
     return produced
 
 
+def material_delta(before: ProgressSample, after: ProgressSample) -> int:
+    """*Product* output produced between two samples (a counter reset is zero).
+
+    Only :data:`PROGRESS_OUTPUT_KINDS` count: records churn (ticked cards, docs
+    PRs, status posts) is deliberately excluded, so a session cannot "prove"
+    progress by tidying the board. Compare :func:`records_delta` for that axis."""
+    return _delta(before, after, PROGRESS_OUTPUT_KINDS)
+
+
+def records_delta(before: ProgressSample, after: ProgressSample) -> int:
+    """Records/board chatter produced between two samples (a reset is zero)."""
+    return _delta(before, after, RECORDS_OUTPUT_KINDS)
+
+
 def _progress_view(progress: Sequence[ProgressSample]):
-    """Return (state, trailing zero-output intervals) or UNKNOWN on bad telemetry."""
+    """Return (state, zero-product intervals, records-only?) or UNKNOWN.
+
+    ``state`` advances only on :func:`material_delta` (product). The zero-run
+    counts the trailing intervals with no product output -- the signal a
+    ``STALLED_CHATTER`` verdict keys on -- and ``records_only`` is true when
+    those silent intervals *did* carry records churn, which is what
+    distinguishes a genuinely idle session from one busy on the board."""
     samples = sorted(progress, key=lambda sample: sample.at)
     if not samples or any(not sample.telemetry_complete for sample in samples):
-        return ProgressState.UNKNOWN, 0
+        return ProgressState.UNKNOWN, 0, False
     if len({sample.role for sample in samples}) != 1:
-        return ProgressState.UNKNOWN, 0
-    deltas = [material_delta(a, b) for a, b in zip(samples, samples[1:])]
+        return ProgressState.UNKNOWN, 0, False
+    pairs = list(zip(samples, samples[1:]))
+    deltas = [material_delta(a, b) for a, b in pairs]
     zero_run = 0
-    for delta in reversed(deltas):
+    records_in_run = 0
+    for delta, (a, b) in zip(reversed(deltas), reversed(pairs)):
         if delta != 0:
             break
         zero_run += 1
+        records_in_run += records_delta(a, b)
     advancing = bool(deltas) and deltas[-1] > 0
-    return (ProgressState.ADVANCING if advancing else ProgressState.NO_OUTPUT_DELTA), zero_run
+    return ((ProgressState.ADVANCING if advancing else ProgressState.NO_OUTPUT_DELTA),
+            zero_run, records_in_run > 0)
 
 
 # --- Actionability axis ---------------------------------------------------
@@ -226,6 +283,11 @@ class ActivityAssessment:
     zero_output_intervals: int = 0
     missing: tuple[str, ...] = ()
     next_mover: str = ""
+    #: True when the zero-output run carried records/board chatter only: the
+    #: session was busy on the board but shipped no product. The distinction
+    #: between "quiet" and "busy-but-not-shipping" is the whole point of the
+    #: product/records split.
+    records_only_chatter: bool = False
     evidence: Mapping[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -241,6 +303,7 @@ class ActivityAssessment:
             "zero_output_intervals": self.zero_output_intervals,
             "missing": list(self.missing),
             "next_mover": self.next_mover,
+            "records_only_chatter": self.records_only_chatter,
             "evidence": dict(self.evidence),
         }
 
@@ -292,14 +355,15 @@ def assess_session_activity(
     expired_waiting = tuple(dep for dep in dependencies if not dep.valid(now))
     obligations = tuple(str(obligation) for obligation in open_obligations if obligation)
 
-    progress_state, zero_run = _progress_view(progress)
+    progress_state, zero_run, records_only = _progress_view(progress)
 
     def build(state, reason, *, actionability, **extra):
         return ActivityAssessment(
             state=state, reason=reason, liveness=liveness,
             progress=progress_state if progress_state != ProgressState.UNKNOWN
             else ProgressState.UNKNOWN,
-            actionability=actionability, zero_output_intervals=zero_run, **extra)
+            actionability=actionability, zero_output_intervals=zero_run,
+            records_only_chatter=records_only, **extra)
 
     # 1. Missing liveness telemetry is unknown, never a guess.
     if _unknown_health(health):
@@ -347,17 +411,24 @@ def assess_session_activity(
                      actionability=actionability,
                      next_mover="the awaited dependency or the recheck deadline")
 
-    # 7. Scheduled intervals with zero material output are chatter -- a fresh
-    #    heartbeat never masks it, and a terminal task is not chatter.
-    if not _task_terminal(health) and zero_run >= chatter_intervals:
+    # 7. Scheduled intervals with zero *product* output are chatter -- a fresh
+    #    heartbeat never masks it, and a terminal task is not chatter. Records
+    #    churn is not material delivery: a session whose silent intervals moved
+    #    records only (ticked cards, docs PRs, status posts) is stalled chatter
+    #    too, flagged at once rather than waiting out the interval count.
+    if not _task_terminal(health) and (zero_run >= chatter_intervals or records_only):
         escalated = ""
         if expired_waiting:
             escalated = ("; a dependency has expired ("
                          + ", ".join(dep.ref for dep in expired_waiting)
                          + ") and no longer insulates the session")
-        return build(ActivityState.STALLED_CHATTER,
-                     f"{zero_run} completed scheduled interval(s) with zero material "
-                     f"output{escalated}",
+        if records_only:
+            observed = (f"{zero_run} completed scheduled interval(s) produced records "
+                        f"chatter only (no product delivery){escalated}")
+        else:
+            observed = (f"{zero_run} completed scheduled interval(s) with zero material "
+                        f"output{escalated}")
+        return build(ActivityState.STALLED_CHATTER, observed,
                      actionability=actionability, advisory=True,
                      next_mover="the lead or chairman: probe the lane and decide")
 

@@ -384,6 +384,23 @@ def _parser() -> argparse.ArgumentParser:
     comms_resolve.add_argument("--reply-to",
                                help="the posted answer this resolution links")
 
+    comms_inbox = comms_commands.add_parser(
+        "inbox",
+        help="render the Turn-1 inbox for one assignment (read-only projection)",
+        epilog=("Projects the live board read through otto.comms_inbox.project_inbox "
+                "(dropping resolved mail, overlaying the disposable hosts.json cache) "
+                "and renders it overdue-first, then oldest. Read-only: it never moves "
+                "a lifecycle row and never posts."))
+    comms_inbox.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_inbox.add_argument("--issue", type=int, required=True,
+                             help="authorized board root issue")
+    comms_inbox.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_inbox.add_argument("--role", required=True, help="the addressed role")
+    comms_inbox.add_argument("--session", required=True, help="the addressed session")
+    comms_inbox.add_argument("--state-dir", type=Path, required=True,
+                             help="the state dir holding hosts.json")
+    comms_inbox.add_argument("--json", action="store_true")
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -2944,6 +2961,9 @@ def _comms_command(args) -> int:
     if args.comms_command in ("ack", "resolve"):
         return _comms_lifecycle(args, config)
 
+    if args.comms_command == "inbox":
+        return _comms_inbox(args, config)
+
     binding = binding_for_session(config, args.actor_session)
     if binding is None:
         raise ValueError(
@@ -3047,6 +3067,32 @@ def _comms_lifecycle(args, config):
     else:
         print(f"{args.message_id}\t{row.state}"
               + (f"\t{row.note}" if row.note else ""))
+    return 0
+
+
+def _comms_inbox(args, config):
+    """CL-3: render the Turn-1 inbox for one assignment (read-only projection).
+
+    The one live caller of :func:`otto.comms_inbox.inbox_view`, which itself
+    calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
+    the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
+    dropped and the order is overdue-first, then oldest."""
+    from .comms_inbox import inbox_view
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms inbox: session {args.session!r} resolves to no assignment")
+    block = inbox_view(_comms_records(args), BindingStore(args.state_dir),
+                       role=args.role, session=args.session,
+                       generation=binding.generation or 0,
+                       board_url=f"{args.repo}#{args.issue}")
+    if args.json:
+        print(json.dumps({"role": args.role, "session": args.session,
+                          "inbox": block}, sort_keys=True))
+    else:
+        print(block, end="")
     return 0
 
 

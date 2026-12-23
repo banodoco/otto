@@ -58,7 +58,7 @@ from .context import (
     resolve_check_in_policy,
 )
 
-from ..comms_inbox import render_inbox
+from ..comms_inbox import inbox_view, render_inbox
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -1635,6 +1635,15 @@ def render_brief(
     inbox_board_url: str | None = None,
     inbox_readable: bool = True,
     inbox_now=None,
+    # The live projection (CL-3): the recipient-unfiltered board read and the
+    # disposable hosts.json store. When both are given, ``inbox_rows`` is built
+    # here by :func:`otto.comms_inbox.inbox_view` (which calls ``project_inbox``)
+    # rather than passed in, so the projection is never dead code.
+    inbox_messages: Sequence | None = None,
+    inbox_store=None,
+    inbox_role: str | None = None,
+    inbox_session: str | None = None,
+    inbox_generation: int = 0,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1781,8 +1790,18 @@ def render_brief(
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
-    inbox_block = render_inbox(inbox_rows, board_url=inbox_board_url or board or "",
-                               readable=inbox_readable, now=inbox_now)
+    inbox_url = inbox_board_url or board or ""
+    if inbox_messages is not None and inbox_store is not None:
+        # The live path: build the rows from the board read through the one
+        # projection (``inbox_view`` -> ``project_inbox``), so a resolved ask is
+        # dropped and the ordering is the projection's own, not the caller's.
+        inbox_block = inbox_view(
+            inbox_messages, inbox_store, role=inbox_role or role,
+            session=inbox_session or "", generation=inbox_generation,
+            board_url=inbox_url, now=inbox_now)
+    else:
+        inbox_block = render_inbox(inbox_rows, board_url=inbox_url,
+                                   readable=inbox_readable, now=inbox_now)
 
     envelope = _render_layer_envelope(
         role=role, route=resolved_route, worktree=worktree, branch=branch,

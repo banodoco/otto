@@ -1395,6 +1395,45 @@ def _ask_findings(observations, settings, now):
     return findings
 
 
+def session_activity_findings(sessions, *, now=None):
+    """The ``no-output-delta`` findings for measured sessions (OTTO-IDLE-1).
+
+    ``sessions`` is an iterable of ``(subject, health, progress_samples)`` -- a
+    session label, one :class:`otto.hosts.worker_health.WorkerHealth` and the
+    ordered :class:`otto.idle_detection.ProgressSample` stream for one live
+    session.
+    Each is classified by :func:`otto.idle_detection.assess_session_activity`
+    and a session whose product output has stalled (``STALLED_CHATTER``) becomes
+    a ``no-output-delta`` finding, carrying the detector's own reason and the
+    ``records-only`` flag so a reader can tell a busy-on-the-board session from
+    a genuinely idle one.
+
+    This is the one home that runs the detector: :func:`board_health` and the
+    pulse/health renderers call it rather than re-deriving progress, so the
+    three-axis verdict is never dead code."""
+    from .idle_detection import ActivityState, assess_session_activity
+
+    moment = now if isinstance(now, (int, float)) and not isinstance(now, bool) \
+        else (now or datetime.now(timezone.utc))
+    epoch = moment if isinstance(moment, (int, float)) else moment.timestamp()
+    findings = []
+    for subject, health, progress in sessions:
+        assessment = assess_session_activity(health=health, progress=tuple(progress),
+                                             now=epoch)
+        if assessment.state != ActivityState.STALLED_CHATTER:
+            continue
+        kind = "records-only chatter" if assessment.records_only_chatter \
+            else "zero product output"
+        findings.append(Finding(
+            "no-output-delta", str(subject), "session activity",
+            f"{assessment.reason} ({kind}; {assessment.zero_output_intervals} "
+            "silent interval(s))",
+            "material output inside the window", "otto/idle_detection.py",
+            "warning", tuple(), "complete", "lead",
+            "probe the lane and decide (the lead or chairman owns this)"))
+    return findings
+
+
 def _load_findings(observations, settings, now):
     findings = []
     window = timedelta(hours=settings.get("load_window_hours"))
@@ -2293,7 +2332,8 @@ def _logical_conflict_findings(conflicts, settings):
 
 
 def board_health(observations, settings, *, now=None, expected_run=None,
-                 logical_board=None, canonical_dependencies=None, tick_receipts=None):
+                 logical_board=None, canonical_dependencies=None, tick_receipts=None,
+                 activity_samples=()):
     """Roster plus findings for one normalised board observation.
 
     Inadmissible observations (HB-2a classification boundaries, a run other
@@ -2308,7 +2348,11 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     is an optional sequence of out-of-band scheduled-slot receipts
     (``read_ledger_receipts``); each is scoped to ``expected_run`` and reconciled
     through the same tick pipeline, so a relay ledger export informs the quiet
-    signal with no second slot formula."""
+    signal with no second slot formula. ``activity_samples`` is an optional
+    sequence of ``(subject, health, progress_samples)`` triples; each is run
+    through :func:`session_activity_findings` (OTTO-IDLE-1) so a session whose
+    product output has stalled adds a ``no-output-delta`` finding -- the one
+    home that runs the detector, so it is never dead code."""
     # An explicitly supplied invalid identity is not an omitted scope or a
     # valid silent board. Reject it before consuming/filtering observations.
     if expected_run is not None:
@@ -2388,6 +2432,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                                     scope=scope, conflicts=conflicts,
                                     tick_receipts=receipts))
     findings.extend(_ask_findings(observations, settings, now))
+    findings.extend(session_activity_findings(activity_samples, now=now))
     findings.extend(_load_findings(eligible, settings, now))
     findings.extend(_logical_conflict_findings(conflicts, settings))
     findings.extend(_merge_findings(observations, settings))

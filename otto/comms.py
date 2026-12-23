@@ -49,6 +49,16 @@ _MARKER = re.compile(r"^@(line|interrupt)\s*:\s*(.*)$")
 #: The structured body an ``escalation`` line requires: what is blocked, what
 #: was tried and the consequence of waiting.
 ESCALATION_FIELDS = ("blocked", "tried", "consequence")
+
+#: The board message types that **resolve** a ``REQUEST``: each records a
+#: decision or a disposition the asker waited for. This is deliberately a
+#: subset of :data:`otto.boards.INTERRUPT_TYPES` and never includes ``ACK``,
+#: ``NOTE`` or ``STATUS`` -- those may carry a ``reply_to`` but they only
+#: acknowledge receipt or report progress, so they must never mark an ask
+#: answered nor disable :func:`check_silence_escalation`. Uppercase: the board
+#: vocabulary (``otto.boards.DEFAULT_BOARD_TYPES``) is uppercase, so the match
+#: is exact and a lowercase ``status`` is not silently admitted.
+RESOLUTION_MESSAGE_TYPES = ("ANSWER", "DECISION", "RULING", "NACK")
 #: The role a line addresses when it asks the owner for a decision.
 OWNER_ROLE = "owner"
 #: The four fields a line bound to the owner requires.
@@ -238,10 +248,14 @@ def build_ask_index(records) -> dict:
 
     ``records`` is an iterable of ``(message, created_at)`` -- the recipient-
     unfiltered board read (``otto.boards.read_messages``). Each ``message``
-    exposes ``message_id``, ``run``, ``to_role``, ``reply_to`` and a
-    ``@line``/``@interrupt`` witness in its ``body``. ``answered`` is true when
-    some record replies to the id (``reply_to == message_id``), which is what
-    makes a silence escalation refuse on an already-answered ask."""
+    exposes ``message_id``, ``run``, ``to_role``, ``message_type``, ``reply_to``
+    and a ``@line``/``@interrupt`` witness in its ``body``. ``answered`` is true
+    only when some record of a **resolution** type (:data:`RESOLUTION_MESSAGE_TYPES`:
+    ``ANSWER``/``DECISION``/``RULING``/``NACK``) replies to the id
+    (``reply_to == message_id``). A ``reply_to``-carrying ``ACK``/``NOTE``/
+    ``STATUS`` only acknowledges or reports, so it is never the record of a
+    resolution -- which is what makes a silence escalation refuse only on a
+    genuinely-answered ask."""
     parsed: dict = {}
     replies: set = set()
     for message, created_at in records:
@@ -249,7 +263,8 @@ def build_ask_index(records) -> dict:
         if not message_id:
             continue
         reply_to = getattr(message, "reply_to", None)
-        if reply_to and reply_to != "none":
+        if reply_to and reply_to != "none" \
+                and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES:
             replies.add(reply_to)
         line_name, _decision = parse_witness(getattr(message, "body", "") or "")
         parsed.setdefault(message_id, (
