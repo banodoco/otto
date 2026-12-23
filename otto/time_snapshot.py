@@ -169,7 +169,7 @@ def _assess(entry, by_id, today, stale_days):
 
 
 def build_snapshot(workspace, revision, as_of, milestones, *, records=(), goals=None,
-                   stale_days=3, kinds=()):
+                   stale_days=3, kinds=("project",)):
     """Project a complete set from read_milestones. No file writes or time lookups.
 
     ``kinds`` is the owner-kind scope the caller read; ``stale_days`` is the threshold
