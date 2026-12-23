@@ -1395,32 +1395,35 @@ def _ask_findings(observations, settings, now):
     return findings
 
 
-def session_activity_findings(sessions, *, now=None):
+def session_activity_findings(sessions, *, now=None, assess=None):
     """The ``no-output-delta`` findings for measured sessions (OTTO-IDLE-1).
 
     ``sessions`` is an iterable of ``(subject, health, progress_samples)`` -- a
     session label, one :class:`otto.hosts.worker_health.WorkerHealth` and the
     ordered :class:`otto.idle_detection.ProgressSample` stream for one live
     session.
-    Each is classified by :func:`otto.idle_detection.assess_session_activity`
-    and a session whose product output has stalled (``STALLED_CHATTER``) becomes
-    a ``no-output-delta`` finding, carrying the detector's own reason and the
-    ``records-only`` flag so a reader can tell a busy-on-the-board session from
-    a genuinely idle one.
+    ``assess`` is the :func:`otto.idle_detection.assess_session_activity`
+    detector, injected by the caller rather than imported: ``health`` is the
+    ``packs:boards`` stratum and ``idle_detection`` the ``packs:runtime`` one, so
+    a direct import would be a sibling-pack backedge (``tests/test_strata_dag``).
+    Each session is classified by ``assess`` and a session whose product output
+    has stalled (``STALLED_CHATTER``) becomes a ``no-output-delta`` finding,
+    carrying the detector's own reason and the ``records-only`` flag so a reader
+    can tell a busy-on-the-board session from a genuinely idle one.
 
-    This is the one home that runs the detector: :func:`board_health` and the
+    This is the one home that shapes the finding: :func:`board_health` and the
     pulse/health renderers call it rather than re-deriving progress, so the
     three-axis verdict is never dead code."""
-    from .idle_detection import ActivityState, assess_session_activity
+    if assess is None:
+        return []
 
     moment = now if isinstance(now, (int, float)) and not isinstance(now, bool) \
         else (now or datetime.now(timezone.utc))
     epoch = moment if isinstance(moment, (int, float)) else moment.timestamp()
     findings = []
     for subject, health, progress in sessions:
-        assessment = assess_session_activity(health=health, progress=tuple(progress),
-                                             now=epoch)
-        if assessment.state != ActivityState.STALLED_CHATTER:
+        assessment = assess(health=health, progress=tuple(progress), now=epoch)
+        if assessment.state != "stalled-chatter":
             continue
         kind = "records-only chatter" if assessment.records_only_chatter \
             else "zero product output"
@@ -2333,7 +2336,7 @@ def _logical_conflict_findings(conflicts, settings):
 
 def board_health(observations, settings, *, now=None, expected_run=None,
                  logical_board=None, canonical_dependencies=None, tick_receipts=None,
-                 activity_samples=()):
+                 activity_samples=(), activity_assessor=None):
     """Roster plus findings for one normalised board observation.
 
     Inadmissible observations (HB-2a classification boundaries, a run other
@@ -2349,10 +2352,13 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     (``read_ledger_receipts``); each is scoped to ``expected_run`` and reconciled
     through the same tick pipeline, so a relay ledger export informs the quiet
     signal with no second slot formula. ``activity_samples`` is an optional
-    sequence of ``(subject, health, progress_samples)`` triples; each is run
-    through :func:`session_activity_findings` (OTTO-IDLE-1) so a session whose
-    product output has stalled adds a ``no-output-delta`` finding -- the one
-    home that runs the detector, so it is never dead code."""
+    sequence of ``(subject, health, progress_samples)`` triples and
+    ``activity_assessor`` the injected :func:`otto.idle_detection.assess_session_activity`
+    detector (the caller supplies it, so this ``packs:boards`` module never
+    imports the ``packs:runtime`` one); each sample is run through
+    :func:`session_activity_findings` (OTTO-IDLE-1) so a session whose product
+    output has stalled adds a ``no-output-delta`` finding -- the one home that
+    shapes the detector's verdict, so it is never dead code."""
     # An explicitly supplied invalid identity is not an omitted scope or a
     # valid silent board. Reject it before consuming/filtering observations.
     if expected_run is not None:
@@ -2432,7 +2438,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                                     scope=scope, conflicts=conflicts,
                                     tick_receipts=receipts))
     findings.extend(_ask_findings(observations, settings, now))
-    findings.extend(session_activity_findings(activity_samples, now=now))
+    findings.extend(session_activity_findings(activity_samples, now=now,
+                                              assess=activity_assessor))
     findings.extend(_load_findings(eligible, settings, now))
     findings.extend(_logical_conflict_findings(conflicts, settings))
     findings.extend(_merge_findings(observations, settings))

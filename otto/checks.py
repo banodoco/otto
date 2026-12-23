@@ -2403,17 +2403,23 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Reads ``git diff <base>...HEAD`` for the workspace repository and runs
         the pure analyzer in :mod:`otto.shrinkage`. Only a real shrink move
         reports; a normal edit is clean. With no ``--base`` the check is a
-        no-op (the runner skips ``pr`` triggers without a base anyway)."""
+        no-op (the runner skips ``pr`` triggers without a base anyway).
+
+        The diff is read through the engine's own ``templates._git`` seam (the
+        same one :func:`_task_rows` and :func:`_pack_paths` use) rather than
+        ``otto.git``: this module is the ``engine`` stratum and ``otto.git`` the
+        ``adapters`` one, so importing it here would be an upward edge
+        (``tests/test_strata_dag``)."""
         if not context.base:
             return []
-        from .git import git_result
+        from . import templates
         from .shrinkage import analyze_diff
-        result = git_result(context.root, "diff", "--no-color", "--no-ext-diff",
-                            f"{context.base}...HEAD")
-        if result.returncode:
-            return [f"shrinkage: cannot read the diff against {context.base!r}: "
-                    f"{result.stderr.strip() or 'git diff failed'}"]
-        report = analyze_diff(result.stdout)
+        try:
+            diff = templates._git(context.root, "diff", "--no-color", "--no-ext-diff",
+                                  f"{context.base}...HEAD")
+        except ValueError as exc:
+            return [f"shrinkage: cannot read the diff against {context.base!r}: {exc}"]
+        report = analyze_diff(diff)
         return [f"shrinkage: {finding.kind} in {finding.path}: {finding.line} "
                 f"({finding.detail})" for finding in report.findings]
 

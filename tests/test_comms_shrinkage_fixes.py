@@ -149,7 +149,8 @@ class ProductVsRecordsActivityTest(unittest.TestCase):
         samples = [ProgressSample(at=NOW - (2 - i) * HOUR, role="worker",
                                   counts={"cards-ticked": i})
                    for i in range(3)]
-        findings = session_activity_findings([("worker:s-1", health, samples)], now=NOW)
+        findings = session_activity_findings([("worker:s-1", health, samples)], now=NOW,
+                                             assess=assess_session_activity)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].signal, "no-output-delta")
         self.assertIn("records-only chatter", findings[0].observed)
@@ -159,7 +160,8 @@ class ProductVsRecordsActivityTest(unittest.TestCase):
         samples = [ProgressSample(NOW - HOUR, "worker", {"stage-1-merges": 0}),
                    ProgressSample(NOW, "worker", {"stage-1-merges": 1})]
         self.assertEqual(session_activity_findings([("worker:s-1", health, samples)],
-                                                    now=NOW), [])
+                                                    now=NOW,
+                                                    assess=assess_session_activity), [])
 
 
 class InboxOrderingAndWiringTest(unittest.TestCase):
