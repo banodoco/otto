@@ -37,11 +37,11 @@ class TimeSnapshot(unittest.TestCase):
         self.records.append(Record(ref, SourceLocation(path, 1)))
         return document
 
-    def snapshot(self, as_of="2026-03-16", **kwargs):
+    def snapshot(self, as_of="2026-03-16", kinds=("project", "campaign"), **kwargs):
         batch = RecordBatch(tuple(self.records))
-        rows = read_timed_outcomes(self.workspace, batch, ("project", "campaign"))
+        rows = read_timed_outcomes(self.workspace, batch, kinds)
         return build_snapshot("studio", "working-tree", as_of, rows,
-                              records=[r.ref for r in self.records], **kwargs)
+                              records=[r.ref for r in self.records], kinds=kinds, **kwargs)
 
     def test_one_owner_multiple_points_and_cross_kind_gates(self):
         path = self.put("project", "cut",
@@ -118,3 +118,16 @@ class TimeSnapshot(unittest.TestCase):
                 self.put("project", "x", row("x", **cells))
                 with self.assertRaisesRegex(ValueError, "project/x.md:7"):
                     self.snapshot()
+
+    def test_document_records_the_read_parameters(self):
+        self.put("project", "x", row("quiet", State="active", Progress="2026-03-13"))
+        three = self.snapshot(stale_days=3, kinds=("project",))
+        four = self.snapshot(stale_days=4, kinds=("project",))
+        self.assertEqual(three["read_parameters"], {"stale_days": 3, "kinds": ["project"]})
+        self.assertEqual(four["read_parameters"], {"stale_days": 4, "kinds": ["project"]})
+        self.assertIn("stalled", three["items"][0]["alerts"])
+        self.assertNotIn("stalled", four["items"][0]["alerts"])
+        self.assertNotEqual(three, four)
+        both = self.snapshot(kinds=("project", "campaign"))
+        self.assertEqual(both["read_parameters"]["kinds"], ["campaign", "project"])
+        self.assertNotEqual(both["read_parameters"], three["read_parameters"])
