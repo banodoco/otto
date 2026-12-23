@@ -567,18 +567,17 @@ class SubagentRecordTests(unittest.TestCase):
 
     def test_a_wake_lists_each_subagent_with_its_check_and_observed_model(self):
         record = self._record([
-            Subagent(role="scout", route="N",
-                     observed="modal-deepseek/deepseek-v4.1", check="ok"),
+            Subagent(role="scout", route="N", observed="provider-a/model-x", check="ok"),
             {"role": "reviewer", "route": "N",
-             "observed": "modal-deepseek/deepseek-v4.1", "check": "ok"}])
+             "observed": "provider-a/model-x", "check": "ok"}])
         self.assertTrue(record.ok, record.reasons)
         self.assertEqual([s.role for s in record.subagents], ["scout", "reviewer"])
-        self.assertEqual(record.subagents[0].observed, "modal-deepseek/deepseek-v4.1")
+        self.assertEqual(record.subagents[0].observed, "provider-a/model-x")
 
     def test_a_subagent_on_another_route_makes_the_record_red(self):
         record = self._record([
             Subagent(role="scout", route="N",
-                     observed="gcp-native/gemini-4-neon", check="mismatch")])
+                     observed="provider-b/model-y", check="mismatch")])
         self.assertFalse(record.ok)
         self.assertIn("subagent_check_failed:scout:mismatch", record.reasons)
         report = evaluate([record], lanes=["alpha"], windows=["w1"],
@@ -586,7 +585,7 @@ class SubagentRecordTests(unittest.TestCase):
         cell = report["lanes"][0]["windows"][0]
         self.assertEqual(cell["state"], RED)
         self.assertIn("subagent_check_failed", cell["reason"])
-        self.assertEqual(cell["subagents"][0]["observed"], "gcp-native/gemini-4-neon")
+        self.assertEqual(cell["subagents"][0]["observed"], "provider-b/model-y")
 
     def test_an_unreadable_subagent_session_reads_red(self):
         # ``unknown`` is a declared verdict but not a passing one: a session file
@@ -645,7 +644,7 @@ class SubagentRecordTests(unittest.TestCase):
             "prompt_sha256": digest, "prompt_bytes": size,
             "markers": list(brief_runtime.LAYERS),
             "subagents": [{"role": "scout", "route": "N",
-                           "observed": "gcp-native/gemini-4-neon",
+                           "observed": "provider-b/model-y",
                            "check": "mismatch"}]})
         self.assertFalse(tick.ok)
         report = evaluate([tick], lanes=["alpha"], windows=["w1"],
