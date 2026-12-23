@@ -638,6 +638,10 @@ class WorkspaceConfig:
     # The declared comms lines and their assignment bindings (CL-1); empty for
     # a workspace that declares neither, which keeps today's behaviour.
     comms: CommsConfig = field(default_factory=CommsConfig)
+    # The workspace's declared standing-permission ledger (SP-1): the path this
+    # workspace enrols, or ``None`` to resolve the packaged nested-pyramid
+    # defaults. Absence is the unenrolled case and changes nothing.
+    permissions: str | None = None
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
@@ -1792,7 +1796,8 @@ class WorkspaceReader:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "role", "bindings", "contribution"},
+            "runtime", "orchestration", "repos", "role", "bindings", "contribution",
+            "permissions"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1907,8 +1912,29 @@ class WorkspaceReader:
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
-                                 if "dispatch" in data else None)
+                                 if "dispatch" in data else None,
+                                 permissions=self.permissions_declaration(data.get("permissions")))
         return config, authored, adapter_path
+
+    def permissions_declaration(self, raw) -> str | None:
+        """Read the optional top-level ``permissions`` enrolment key (SP-1).
+
+        Absence is the **unenrolled** case: the ledger reader resolves the
+        packaged nested-pyramid defaults and nothing is refused. A declared key
+        binds a safe checkout-relative path (refused by
+        :func:`otto.permissions.permissions_path` if unsafe), whose ledger is
+        then read from the trusted source.
+        """
+
+        if raw is None:
+            return None
+        key = ("permissions",)
+        value = self.string(raw, key)
+        from .permissions import PermissionError, permissions_path
+        try:
+            return permissions_path(value)
+        except PermissionError as exc:
+            self.fail(key, str(exc))
 
     def repos_declaration(self, raw) -> RepositoryRegistry:
         """Read the optional ``repos`` / ``[[repos]]`` declaration into one registry.

@@ -1,6 +1,13 @@
 # Otto declaration schema version; the installed package version is separate.
 version = 1
 
+# The workspace's standing-permission ledger (SP-1): declaring it enrols this
+# workspace, so the ledger reader reads .otto/permissions.toml from the trusted
+# source and refuses a missing or malformed ledger rather than defaulting. A
+# workspace that omits this key is unenrolled and resolves the packaged
+# nested-pyramid defaults in otto/permissions.py.
+permissions = ".otto/permissions.toml"
+
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
