@@ -72,7 +72,7 @@ The dive is also a **behavioral conformance and responsibility-chain meta-audit*
 
 ### The Deep Dive record's one home
 
-The Chairman writes its `DEEP` records to the **same single declared home** as every other role ([the rule](check-in.md#deep-dive-record)): one `type: DEEP` comment on its **portfolio hub's `"Deep Dive log — <workspace>"` issue**, never scattered onto a role board. A `Design gap` forwarded to the Behaviour Improver, or any escalation, is **not** a second record: it is one `type: REQUEST` sent to the recipient's own board **linking the dive comment**, so the record stays at its one address. Each Deep Dive posts **exactly one** `DEEP` comment in the five-field form ([check-in](check-in.md#deep-dive-record)).
+The Chairman writes its `DEEP` records to the **same single declared home** as every other role ([the rule](check-in.md#deep-dive-record)): one `type: DEEP` comment on its **portfolio hub's `"Deep Dive log — <workspace>"` issue**, never scattered onto a role board, posted with `otto comms dive-record` (the address comes from `[boards] deep_dive_log`, and the verb writes nowhere else). A `Design gap` forwarded to the Behaviour Improver, or any escalation, is **not** a second record: it is one `type: REQUEST` sent to the recipient's own board **linking the dive comment**, so the record stays at its one address. Each Deep Dive posts **exactly one** `DEEP` comment in the five-field form ([check-in](check-in.md#deep-dive-record)).
 
 ### Two-pass scout order
 

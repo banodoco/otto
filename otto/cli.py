@@ -384,6 +384,62 @@ def _parser() -> argparse.ArgumentParser:
     comms_resolve.add_argument("--reply-to",
                                help="the posted answer this resolution links")
 
+    comms_check_in = comms_commands.add_parser(
+        "check-in",
+        help="post one role's check-in line; silent only when nothing changed",
+        epilog=("Prints the parseable 'check-in:' line at column one only after a "
+                "confirmed post, a confirmed replay or a deliberate silent decision; "
+                "a failed post prints nothing and closes nothing."))
+    comms_check_in.add_argument("--slot", required=True, help="the obligation this answers")
+    comms_check_in.add_argument("--state", required=True,
+                                help="ok | idle | blocked | failed")
+    comms_check_in.add_argument("--did", type=int, default=0, help="count acted on")
+    comms_check_in.add_argument("--blocked", type=int, default=0, help="count blocked")
+    comms_check_in.add_argument("--ack", default="none",
+                                help="every ask handled (comma-separated ids), or none")
+    comms_check_in.add_argument("--next", dest="next_at",
+                                help="when it will next report (UTC), or none")
+    comms_check_in.add_argument("--role", required=True, help="the sending role")
+    comms_check_in.add_argument("--body-file", type=Path, help="'-' reads stdin; optional")
+    comms_check_in.add_argument("--to", default="self", help="the declared recipient role")
+    comms_check_in.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_check_in.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_check_in.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_check_in.add_argument("--actor", required=True, help="authorized sender role")
+    comms_check_in.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_check_in.add_argument("--json", action="store_true")
+
+    comms_dive_brief = comms_commands.add_parser(
+        "dive-brief",
+        help="render one Deep Dive brief for its pass (Pass 1 is blind)",
+        epilog=("Pass 1 is given only its scope and operational boards and refuses "
+                "the Deep Dive log address outright; Pass 2 overlays history and "
+                "links the log."))
+    comms_dive_brief.add_argument("--pass", dest="pass_no", type=int, required=True,
+                                  choices=(1, 2), help="1 (blind) or 2 (history overlay)")
+    comms_dive_brief.add_argument("--scope", required=True, help="what this dive covers")
+    comms_dive_brief.add_argument("--board", action="append", default=[],
+                                  help="an operational board (owner/repo#N); repeatable")
+    comms_dive_brief.add_argument("--window", required=True, help="the period this dive covers")
+    comms_dive_brief.add_argument("--json", action="store_true")
+
+    comms_dive_record = comms_commands.add_parser(
+        "dive-record",
+        help="post one DEEP record to the workspace Deep Dive log",
+        epilog=("Posts only to the configured [boards] deep_dive_log; there is "
+                "deliberately no --repo/--issue, so a record cannot be scattered "
+                "onto a role board."))
+    comms_dive_record.add_argument("--slot", required=True, help="the obligation this answers")
+    comms_dive_record.add_argument("--role", required=True, help="the sending role")
+    comms_dive_record.add_argument("--body-file", required=True, type=Path,
+                                   help="the five-field DEEP record; '-' reads stdin")
+    comms_dive_record.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_dive_record.add_argument("--actor", required=True, help="authorized sender role")
+    comms_dive_record.add_argument("--actor-session", required=True,
+                                   help="authorized sender session")
+    comms_dive_record.add_argument("--to", default="self", help="the declared recipient role")
+    comms_dive_record.add_argument("--json", action="store_true")
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -2836,6 +2892,24 @@ def _tail_view(result, tail: int):
     return messages, proposed
 
 
+def _check_authored_body(workspace, message, target: str) -> None:
+    """Refuse a malformed authored body **before** any write.
+
+    Two checks, both on human-authored bodies only: a ``DEEP`` record must go to
+    the workspace's one declared Deep Dive log, and an authored ``REQUEST``
+    body's ``FLOW:`` lines must be well-formed. Neither check runs inside
+    ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
+    ``FLOW`` value or reuse a type are never rewritten or refused.
+    """
+    from . import comms as comms_module
+
+    log = workspace.config.deep_dive_log if workspace is not None else None
+    comms_module.require_log_home(message.message_type, target, log)
+    problems = comms_module.lint_authored_request(message.message_type, message.body)
+    if problems:
+        raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
+
+
 def _board_post(args) -> int:
     from . import boards
     from .boards import parse_message, post_message
@@ -2861,6 +2935,7 @@ def _board_post(args) -> int:
     raw = (sys.stdin.read() if args.message_file == Path("-")
            else args.message_file.read_text(encoding="utf-8"))
     message = parse_message(raw, extra_types=extra_types)
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
     # Opus 5.5 invariant 2: `--interrupt` promotes a non-interrupt type so it
     # wakes its recipient, but only with an explicit --reason (and within the
     # caller's rate cap). A refused promotion never posts, so it cannot wake.
@@ -2944,6 +3019,13 @@ def _comms_command(args) -> int:
     if args.comms_command in ("ack", "resolve"):
         return _comms_lifecycle(args, config)
 
+    if args.comms_command == "dive-brief":
+        return _comms_dive_brief(args, workspace)
+    if args.comms_command == "dive-record":
+        return _comms_dive_record(args, workspace, config)
+    if args.comms_command == "check-in":
+        return _comms_check_in(args, workspace, config)
+
     binding = binding_for_session(config, args.actor_session)
     if binding is None:
         raise ValueError(
@@ -2965,8 +3047,29 @@ def _comms_command(args) -> int:
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
         body=plan.body, from_session=args.actor_session, to_session=None)
+    workspace = load_workspace(args.root, validate_registrations=False)
+    extra_types = workspace.config.board_type_extensions
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    # A write whose outcome is unknown (a crash after GitHub accepted, or a
+    # cross-host replay) is reconciled against GitHub's own ``message_id``
+    # marker before any retry: if the id is already on the board with an
+    # identical body, the post is the one that landed and no second comment is
+    # written. A record whose body differs under the same id is a conflict and
+    # is refused rather than silently discarded.
+    reconciliation = comms_module.reconcile_posted(
+        _comms_records(args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms send: {plan.message_id} is already on {args.repo}#{args.issue} "
+                "with a different body; refusing to discard the new message — reissue "
+                "it under a new --message-id or reconcile the existing comment")
+        print(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
+              "reconciled, not resent")
+        return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
-                          actor_session=args.actor_session)
+                          actor_session=args.actor_session, extra_types=extra_types,
+                          reconcile=True)
     effect.needed()
     created = effect.apply()
     result = effect.confirmed_result()
@@ -3050,6 +3153,165 @@ def _comms_lifecycle(args, config):
     return 0
 
 
+def _comms_dive_brief(args, workspace) -> int:
+    """Render one Deep Dive brief for its pass (CL-4).
+
+    Pass 1 is blind: the configured Deep Dive log is **rejected** if it appears
+    among the operational ``--board`` values *before* the renderer is called, so
+    the exclusion is enforced at the caller and not merely withheld from the
+    renderer. Pass 2 links the log."""
+    from .comms import canonical_issue_ref, render_dive_brief
+
+    log = workspace.config.deep_dive_log
+    if args.pass_no == 1:
+        # Compare canonical issue references, not raw spellings: the configured
+        # log's case-variant (``Banodoco/Otto#839``) and its full issue URL
+        # (``https://github.com/banodoco/otto/issues/839``) both name the same
+        # issue and are just as excluded from the blind pass.
+        log_ref = canonical_issue_ref(log)
+        offending = [board for board in args.board
+                     if log_ref and canonical_issue_ref(board) == log_ref]
+        if offending:
+            raise ValueError(
+                f"dive-brief --pass 1: the Deep Dive log {log!r} is a Pass 2 only link "
+                "and may not be listed among the operational boards")
+    text = render_dive_brief(pass_no=args.pass_no, scope=args.scope,
+                             boards=args.board, window=args.window,
+                             log=log if args.pass_no == 2 else None)
+    if args.json:
+        print(json.dumps({"pass": args.pass_no, "brief": text}, sort_keys=True))
+    else:
+        print(text)
+    return 0
+
+
+def _comms_dive_record(args, workspace, config) -> int:
+    """Post one ``DEEP`` record to the workspace Deep Dive log (CL-4).
+
+    The log address comes from config alone -- there is no ``--repo``/``--issue``
+    -- so a record can only be written to its one declared home. The write is
+    reconciled against GitHub's ``message_id`` marker before any retry, so a
+    crash after GitHub accepted the comment never posts a second record."""
+    from .boards import BoardMessage, post_message
+
+    from .comms import plan_dive_record, reconcile_posted
+
+    log = workspace.config.deep_dive_log
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = plan_dive_record(raw, workspace=workspace.config.name or "workspace",
+                            role=args.role, slot=args.slot, log=log)
+    extra_types = workspace.config.board_type_extensions
+    read_args = _RecordProbe(repo=plan.repo, issue=plan.issue, run=args.run,
+                             root=args.root)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=args.to, message_type="DEEP", reply_to=None, body=plan.body,
+        from_session=args.actor_session, to_session=None)
+    # The id is derived, so a retry reuses it; the *content* is compared, so a
+    # changed DEEP record is refused rather than silently discarded under an
+    # existing marker (an identical one replays idempotently).
+    reconciliation = reconcile_posted(
+        _comms_records(read_args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms dive-record: {plan.message_id} is already on "
+                f"{plan.repo}#{plan.issue} with a different body; refusing to discard "
+                "the new record — reconcile the existing record before retrying")
+        print(f"comms dive-record: {plan.message_id} already on "
+              f"{plan.repo}#{plan.issue}; reconciled, not resent")
+        return 0
+    effect = post_message(plan.repo, plan.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session, extra_types=extra_types,
+                          reconcile=True)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms dive-record has no verified provider result; reconcile before retry")
+    if args.json:
+        print(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
+                          "issue": plan.issue, "url": result["url"],
+                          "created": created is not None}, sort_keys=True))
+    else:
+        print(f"POSTED {result['url']} message_id={plan.message_id}")
+    return 0
+
+
+class _RecordProbe:
+    """The minimal argument surface :func:`_comms_records` reads."""
+
+    __slots__ = ("repo", "issue", "run", "root")
+
+    def __init__(self, *, repo, issue, run, root):
+        self.repo, self.issue, self.run, self.root = repo, issue, run, root
+
+
+def _comms_check_in(args, workspace, config) -> int:
+    """Post one role's check-in line (CL-4), printing it only on a settled outcome.
+
+    The line prints at column one **only** after a confirmed post, a confirmed
+    replay, or a deliberate silent decision. A failed post prints nothing and
+    closes nothing, so a reader never mistakes a failed write for a closed slot.
+    """
+    from .boards import BoardMessage, post_message
+
+    from .comms import plan_checkin, reconcile_posted
+
+    fields = {"state": args.state, "slot": args.slot, "did": args.did,
+              "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
+    body = ""
+    if args.body_file is not None:
+        body = (sys.stdin.read() if args.body_file == Path("-")
+                else args.body_file.read_text(encoding="utf-8"))
+    # A failed read must never be read as an empty one: _comms_records raises on
+    # a transport failure, so it is never passed here as an empty tuple.
+    records = _comms_records(args)
+    plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
+                        role=args.role, slot=args.slot, fields=fields, body=body)
+    if not plan.post:
+        # A deliberate silent decision: the line still prints, so silence closes
+        # the slot without a board write.
+        print(plan.line)
+        return 0
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
+        from_session=args.actor_session, to_session=None)
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    # A record already carrying this deterministic id is reconciled by
+    # *content*: an identical body is an idempotent replay (receipt, no post),
+    # a different body is a conflict refused before any write, so a changed
+    # check-in is never silently discarded and its new line is never printed
+    # as if it had posted.
+    reconciliation = reconcile_posted(records, plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms check-in: {plan.message_id} is already on {args.repo}#"
+                f"{args.issue} with a different body; refusing to discard the new "
+                "check-in — post it under a new slot or reconcile the existing record")
+        print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
+              "reconciled, not resent")
+        print(plan.line)
+        return 0
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session,
+                          extra_types=workspace.config.board_type_extensions,
+                          reconcile=True)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms check-in has no verified provider result; reconcile before retry")
+    print(plan.line)
+    if args.json:
+        print(json.dumps({"message_id": plan.message_id, "url": result["url"],
+                          "created": created is not None}, sort_keys=True))
+    return 0
+
+
 def _answer_posted(args, reply_to):
     """Whether ``reply_to`` names a comment actually posted on the board."""
     if not reply_to:
@@ -3082,8 +3344,12 @@ def _comms_records(args):
     clock."""
     from .boards import default_board_reader, read_messages
 
+    root = getattr(args, "root", None)
+    workspace = (load_workspace(root, validate_registrations=False)
+                 if root is not None and (root / "otto.toml").is_file() else None)
+    extra_types = workspace.config.board_type_extensions if workspace else None
     return read_messages(default_board_reader(), repository=args.repo,
-                         root_issue=args.issue, run=args.run)
+                         root_issue=args.issue, run=args.run, extra_types=extra_types)
 
 
 def _comms_posted_at(args, message_id):
@@ -3110,6 +3376,8 @@ def _check_for_ask(config, binding, plan, args):
     (an answered ask refuses), and its declared ``reply_within`` window must have
     elapsed (a send at the deadline is allowed; one instant before it refuses)."""
     from datetime import datetime, timezone
+
+    from . import comms as comms_module
 
     index = comms_module.build_ask_index(_comms_records(args))
     ask = index.get(args.for_ask)

@@ -115,6 +115,30 @@ class _Ref:
         return self.etag
 
 
+class _LateOwnerCommentRef(_Ref):
+    """A ref where a newer owner comment lands *after* the freshness read.
+
+    ``coordinate`` reads the freshness fence, then the seat, then commits -- three
+    separate reads.  This ref appends an owner comment after the first ``after``
+    reads (the seat claim is read one, the freshness read is read two), so the
+    command's ``seen_through`` is stale by the time the commit re-reads: exactly
+    the window a single host cannot see without racing the ref.
+    """
+
+    def __init__(self, text="", *, late_ask, after=2):
+        super().__init__(text)
+        self._late_ask = late_ask
+        self._after = after
+        self._fetches = 0
+
+    def fetch(self):
+        value = super().fetch()
+        self._fetches += 1
+        if self._fetches == self._after:
+            self.text = _with_ask(self.text, comment_id=self._late_ask)
+        return value
+
+
 def empty_document():
     return json.dumps({"version": VERSION, "leases": [], "asks": [], "resolutions": []})
 
@@ -686,6 +710,49 @@ class CoordinatorCommitTests(unittest.TestCase):
         with self.assertRaises(StoreConflict):
             auth.commit_command(bound.identity, "term-a", generation=1,
                                 expected_generation=1)
+
+    def test_an_owner_comment_landing_between_validate_and_commit_holds_the_command(self):
+        bound = binding(11)
+        # Read 1 is the seat claim; read 2 is coordinate()'s freshness read.  The
+        # owner comment (77) lands after it, so only the commit re-read sees it.
+        ref = _LateOwnerCommentRef(empty_document(), late_ask=77, after=2)
+        auth = GitHubBackedAuthority(ref, clock=lambda: 1000.0)
+        claim_coordinator(bound, auth, holder="term-a", operation_id="op")
+        with self.assertRaises(StoreConflict):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                       binding=bound, authority=auth)
+        # Nothing was published: the seat is still generation 1, held by term-a.
+        seat = auth.current(bound.identity, scope=COORDINATOR)
+        self.assertEqual((seat.generation, seat.holder), (1, "term-a"))
+
+    def test_an_uncontended_command_at_the_same_generation_still_commits(self):
+        bound, auth = self._seated()
+        committed = coordinate(CoordinatorCommand(holder="term-a", generation=1,
+                                                  seen_through=9),
+                               binding=bound, authority=auth)
+        self.assertEqual(committed.generation, 2)
+        self.assertEqual(auth.current(bound.identity, scope=COORDINATOR).holder, "term-a")
+
+    def test_a_missing_conditional_commit_capability_is_refused(self):
+        bound, auth = self._seated()
+        before = auth.current(bound.identity, scope=COORDINATOR).generation
+
+        class _UnconditionalAuthority:
+            """A read-only authority: it can read the seat but cannot commit."""
+
+            clock = staticmethod(lambda: 1000.0)
+
+            def owner_last_comment_id(self, repo, issue):
+                return 9
+
+            def current(self, key, *, scope):
+                return auth.current(key, scope=scope)
+
+        with self.assertRaises(QuickChatRefused):
+            coordinate(CoordinatorCommand(holder="term-a", generation=1, seen_through=9),
+                       binding=bound, authority=_UnconditionalAuthority())
+        # The refused command published nothing.
+        self.assertEqual(auth.current(bound.identity, scope=COORDINATOR).generation, before)
 
 
 if __name__ == "__main__":

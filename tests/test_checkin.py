@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import CHECK_IN, CHECK_IN_FIELDS, parse_checkin, render_checkin
+from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, is_unchanged,
+                          lint_flow_lines, parse_checkin, parse_flow, render_checkin,
+                          render_dive_brief, render_flow)
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (
@@ -102,6 +104,85 @@ class ParseTest(unittest.TestCase):
                       ack=(7,), next_at="2026-12-22T19:00Z")
         self.assertEqual(parse_checkin(line)["state"], "ok")  # state is lower-cased
         self.assertEqual(parse_checkin(line)["ack"], [7])
+
+
+_PREV = {"state": "idle", "slot": "s@2026-12-22T18:00Z", "did": 0, "blocked": 0,
+         "ack": [], "next": "2026-12-22T19:00Z"}
+
+
+class UnchangedTest(unittest.TestCase):
+    def test_no_previous_is_changed(self):
+        for previous in (None, {}):
+            with self.subTest(previous=previous):
+                self.assertFalse(is_unchanged(previous, dict(_PREV)))
+
+    def test_identical_quiet_pulse_is_unchanged(self):
+        self.assertTrue(is_unchanged(_PREV, dict(_PREV)))
+
+    def test_a_real_count_is_a_delta(self):
+        self.assertFalse(is_unchanged(_PREV, {**_PREV, "did": 1}))
+
+    def test_a_handled_ask_is_a_delta(self):
+        self.assertFalse(is_unchanged(_PREV, {**_PREV, "ack": [7889332493]}))
+
+    def test_state_and_blocked_must_match(self):
+        self.assertFalse(is_unchanged(_PREV, {**_PREV, "state": "blocked"}))
+        self.assertFalse(is_unchanged(_PREV, {**_PREV, "blocked": 1}))
+
+
+class FlowLineTest(unittest.TestCase):
+    GOOD = ("FLOW: FEED | evidence=runway=9h, 2 idle slots | "
+            "ask=choose an accepted pack | reply-by=2026-12-22T21:00Z")
+
+    def test_render_then_parse_round_trips(self):
+        line = render_flow(decision="DRAIN", evidence="drain=11h", ask="finish the queue first",
+                           reply_by="2026-12-23T06:00Z")
+        self.assertEqual(parse_flow(line)["decision"], "DRAIN")
+        self.assertEqual(parse_flow(line)["reply_by"], "2026-12-23T06:00Z")
+
+    def test_a_malformed_decision_is_refused(self):
+        with self.assertRaises(ValueError):
+            render_flow(decision="HOLD", evidence="e", ask="a", reply_by="2026-12-23T06:00Z")
+
+    def test_vague_or_multiline_lines_do_not_parse(self):
+        # A two-line prompt is not the one-line FLOW the lint requires.
+        self.assertIsNone(parse_flow("FLOW: FEED | evidence=runway=9h |\nask=go | "
+                                     "reply-by=2026-12-22T21:00Z"))
+        self.assertIsNone(parse_flow("FLOW: FEED | evidence= | ask=go | "
+                                     "reply-by=2026-12-22T21:00Z"))
+
+    def test_lint_reports_only_malformed_flow_lines(self):
+        body = "Some prose.\n" + self.GOOD + "\nFLOW: FEED | evidence= | ask=x | reply-by=none\n"
+        problems = lint_flow_lines(body)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 3", problems[0])
+
+    def test_lint_ignores_prose_that_merely_mentions_flow(self):
+        self.assertEqual(lint_flow_lines("The FLOW: value is a dispatch payload field."), [])
+
+
+class DiveBriefTest(unittest.TestCase):
+    def test_pass_1_refuses_the_log_address(self):
+        with self.assertRaises(ValueError):
+            render_dive_brief(pass_no=1, scope="s", boards=["a/b#1"], window="w",
+                              log="banodoco/otto#839")
+
+    def test_pass_1_without_a_log_and_pass_2_with_one(self):
+        brief = render_dive_brief(pass_no=1, scope="lane", boards=["a/b#1"], window="24h")
+        self.assertIn("Pass 1 — blind", brief)
+        self.assertIn("- a/b#1", brief)
+        self.assertNotIn("deep dive log:", brief)
+        overlay = render_dive_brief(pass_no=2, scope="lane", boards=["a/b#1"], window="24h",
+                                    log="banodoco/otto#839")
+        self.assertIn("deep dive log: banodoco/otto#839", overlay)
+
+    def test_pass_2_needs_the_log(self):
+        with self.assertRaises(ValueError):
+            render_dive_brief(pass_no=2, scope="s", boards=[], window="w")
+
+    def test_only_pass_1_or_2(self):
+        with self.assertRaises(ValueError):
+            render_dive_brief(pass_no=3, scope="s", boards=[], window="w")
 
 
 if __name__ == "__main__":
