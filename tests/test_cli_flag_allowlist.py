@@ -83,6 +83,7 @@ ALLOWLIST = {
     'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to'}),
     'comms dive-brief': frozenset({'--board', '--json', '--pass', '--scope', '--window'}),
     'comms dive-record': frozenset({'--actor', '--actor-session', '--body-file', '--json', '--role', '--run', '--slot', '--to'}),
+    'comms inbox': frozenset({'--issue', '--json', '--repo', '--role', '--run', '--session', '--state-dir'}),
     'comms lines': frozenset({'--json', '--role', '--session'}),
     'comms resolve': frozenset({'--issue', '--json', '--note', '--reply-to', '--repo', '--run', '--session', '--state-dir'}),
     'comms send': frozenset({'--actor', '--actor-session', '--body-file', '--for-ask', '--issue', '--json', '--kind', '--message-id', '--reply-to', '--repo', '--run'}),
