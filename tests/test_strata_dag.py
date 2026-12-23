@@ -146,7 +146,7 @@ MODULE_OVERRIDES = {
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
     "core": "ids markdown outcomes",
-    "workspace": "config records repos relationships tables pipelines",
+    "workspace": "config records repos relationships tables pipelines permissions",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates"),
     "adapters": "gh git github_budget shared_reads",
@@ -155,7 +155,7 @@ FLAT_MODULES = {
     "packs:delivery": (
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
-        "landing_scope chunks policies permissions milestones lifecycle snapshot software_lifecycle broker "
+        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
