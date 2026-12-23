@@ -23,8 +23,9 @@ from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
                          RecipientState, validate_body_form, wake_decision)
 from otto.comms import (
     INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton,
-    line_interrupt, parse_field_block, parse_witness, plan_send, render_receipt,
-    render_witness, reply_deadline, validate_escalation)
+    line_interrupt, lint_authored_request, parse_field_block, parse_witness,
+    plan_checkin, plan_dive_record, plan_send, render_checkin, render_receipt,
+    render_witness, reply_deadline, require_log_home, validate_escalation)
 from otto.config import load_workspace
 from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
                                  reroute_chain)
@@ -534,6 +535,98 @@ class SendStoreReplayTests(unittest.TestCase):
         posted = boards.parse_message(self.comments[0]["body"])
         self.assertEqual(parse_witness(posted.body), ("lead", INTERRUPT))
         self.assertTrue(effective_wake(parse_witness(posted.body)[1]))
+
+
+class CheckinPlanTests(unittest.TestCase):
+    """CL-4: the check-in and dive-record plans, and the DEEP home guard."""
+
+    def _checkin_record(self, role, line):
+        return (BoardMessage(run="r", message_id="m-" + role, from_role=role,
+                             to_role=role, message_type="STATUS", reply_to=None, body=line),
+                "2026-12-22T01:00:00Z")
+
+    def test_message_id_is_namespaced_by_workspace_role_and_slot(self):
+        plan = plan_checkin((), workspace="otto-dev", role="lead", slot="s@2026-12-22T18:00Z",
+                            fields={"state": "ok", "slot": "s@2026-12-22T18:00Z", "did": 1},
+                            body="progress")
+        self.assertEqual(plan.message_id, "checkin:otto-dev:lead:s@2026-12-22T18:00Z")
+
+    def test_a_substantive_body_always_posts_even_when_unchanged(self):
+        prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z")
+        records = (self._checkin_record("lead", prev),)
+        fields = {"state": "idle", "slot": "s@2026-12-22T18:00Z", "did": 0, "blocked": 0,
+                  "ack": "none", "next": None}
+        silent = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                              fields=fields, body="")
+        self.assertFalse(silent.post)
+        self.assertIn("unchanged since", silent.reason)
+        spoken = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                              fields=fields, body="A real note that must not be dropped.")
+        self.assertTrue(spoken.post)
+        self.assertIn("A real note", spoken.body)
+
+    def test_a_failed_read_is_never_an_empty_one(self):
+        # An empty tuple means "no prior line" (post); a caller whose read failed
+        # must let that exception propagate rather than pass () here.
+        plan = plan_checkin((), workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
+                            fields={"state": "ok", "slot": "s@2026-12-22T18:00Z", "did": 0},
+                            body="")
+        self.assertTrue(plan.post)
+
+    def test_dive_record_requires_the_configured_log(self):
+        with self.assertRaises(CommsError) as raised:
+            plan_dive_record("window: w", workspace="w", role="chairman", slot="s",
+                             log=None)
+        self.assertIn("[boards] deep_dive_log", str(raised.exception))
+
+    def test_dive_record_fields_must_be_in_order_and_within_ten_lines(self):
+        body = ("window: 2026-12-22\npattern: p\nevidence: e\nchange made: c\nescalation: none")
+        plan = plan_dive_record(body, workspace="otto-dev", role="chairman", slot="d",
+                                log="banodoco/otto#839")
+        self.assertEqual((plan.repo, plan.issue), ("banodoco/otto", 839))
+        self.assertEqual(plan.message_id, "deep:otto-dev:chairman:d")
+        reordered = "pattern: p\nwindow: 2026-12-22\nevidence: e\nchange made: c\nescalation: none"
+        with self.assertRaises(CommsError):
+            plan_dive_record(reordered, workspace="w", role="chairman", slot="d",
+                             log="banodoco/otto#839")
+        eleven = "window: w\n" + "\n".join(f"pattern: {i}" for i in range(10))
+        with self.assertRaises(CommsError):
+            plan_dive_record(eleven, workspace="w", role="chairman", slot="d",
+                             log="banodoco/otto#839")
+
+    def test_require_log_home_refuses_a_deep_record_off_the_log(self):
+        require_log_home("DEEP", "banodoco/otto#839", "banodoco/otto#839")  # home is allowed
+        with self.assertRaises(CommsError):
+            require_log_home("DEEP", "other/repo#1", "banodoco/otto#839")
+        require_log_home("REQUEST", "other/repo#1", "banodoco/otto#839")  # non-DEEP untouched
+
+    def test_flow_lint_runs_only_on_authored_requests(self):
+        bad = "FLOW: FEED | evidence= | ask=x | reply-by=none"
+        self.assertTrue(lint_authored_request("REQUEST", bad))
+        # A typed dispatch payload that merely carries a FLOW value is untouched.
+        self.assertEqual(lint_authored_request("RESERVED", bad), [])
+        self.assertEqual(lint_authored_request("STATUS", bad), [])
+
+    def test_authored_request_is_refused_before_any_write(self):
+        from types import SimpleNamespace
+        from otto.cli import _check_authored_body
+
+        workspace = SimpleNamespace(config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+        def message(kind, body):
+            return BoardMessage(run="r", message_id="m-1", from_role="lead", to_role="lead",
+                                message_type=kind, reply_to=None, body=body)
+        with self.assertRaises(ValueError) as raised:
+            _check_authored_body(workspace, message("REQUEST", "FLOW: FEED | evidence= | ask=x "
+                                                    "| reply-by=none"), "banodoco/otto#1")
+        self.assertIn("malformed FLOW", str(raised.exception))
+        # A typed dispatch payload carrying the same value is untouched.
+        _check_authored_body(workspace, message("RESERVED", "FLOW: FEED | evidence= | ask=x"),
+                             "banodoco/otto#1")
+        # A DEEP record off its configured home is refused; on it, allowed.
+        with self.assertRaises(CommsError):
+            _check_authored_body(workspace, message("DEEP", "window: w"), "other/repo#9")
+        _check_authored_body(workspace, message("DEEP", "window: w"), "banodoco/otto#839")
+
 
 if __name__ == "__main__":
     unittest.main()

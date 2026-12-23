@@ -34,7 +34,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .correspondence import CorrespondenceError, resolve_declared_line
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_flow_lines,
+                      parse_checkin, render_checkin, render_dive_brief as render_dive_brief)
+from .correspondence import CorrespondenceError as CorrespondenceError
+from .correspondence import resolve_declared_line
 
 #: The two persisted interrupt decisions. The sender never sets this directly;
 #: ``line_interrupt`` derives it from the line's declaration and the kind.
@@ -388,3 +391,150 @@ def plan_send(name: str, *, kind: str, body: str, config, role: str,
         destination=resolved.destination, kind=kind, interrupt=interrupt,
         message_id=message_id, body=composed, reply_due_by=deadline,
         line=resolved)
+
+
+#: The board type of a Deep Dive record. It is posted to the workspace's one
+#: declared Deep Dive log and never to a role board.
+DEEP_TYPE = "DEEP"
+#: The board type an authored ``REQUEST`` carries; only this type's body is
+#: linted for ``FLOW:`` lines (a typed dispatch payload that merely mentions
+#: ``FLOW`` is a value, not an authored prompt).
+REQUEST_TYPE = "REQUEST"
+
+
+def require_log_home(kind: str, target: str, log: str | None) -> None:
+    """Refuse a ``DEEP`` record that is not going to the configured Deep Dive log.
+
+    A Deep Dive has exactly one home: the workspace's declared
+    ``[boards] deep_dive_log``. ``comms send`` and ``board post`` both call this
+    before writing, so a ``DEEP`` record cannot be scattered onto a role board
+    and an absent declaration refuses (naming the key) rather than guessing one.
+    A non-``DEEP`` kind is always allowed and never inspected.
+    """
+    if kind != DEEP_TYPE:
+        return
+    if not log:
+        raise CommsError(
+            f"a {DEEP_TYPE} record needs the workspace Deep Dive log; declare "
+            "[boards] deep_dive_log = \"owner/repo#number\"")
+    if target != log:
+        raise CommsError(
+            f"a {DEEP_TYPE} record belongs to the workspace Deep Dive log {log!r}, "
+            f"never {target!r}")
+
+
+def lint_authored_request(kind: str, body: str) -> list[str]:
+    """``FLOW:`` problems in an **authored** ``REQUEST`` body, or an empty list.
+
+    Only the ``REQUEST`` type is linted, and only at the authored-write seams
+    (``comms send`` and ``board post`` of a human-authored ``REQUEST``); typed
+    dispatch payloads and every other kind are returned untouched, so a payload
+    that merely carries a ``FLOW`` value is never rewritten or refused.
+    """
+    return lint_flow_lines(body) if kind == REQUEST_TYPE else []
+
+
+@dataclass(frozen=True)
+class CheckinPlan:
+    """A check-in line and the post it closes, resolved before any network call."""
+
+    post: bool           # False when an unchanged pulse stays silent
+    line: str            # the parseable ``check-in:`` line, always printable
+    body: str
+    message_id: str
+    reason: str | None = None
+
+
+def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
+                 body: str) -> CheckinPlan:
+    """Plan one role's check-in: the line, its deterministic id, and whether it posts.
+
+    The message id is namespaced by **workspace, role and slot**
+    (``checkin:<workspace>:<role>:<slot>``), so one host per slot is not assumed
+    and a retry after a reassignment or a crash reuses the same id rather than
+    posting a second record. The line is **always** returned -- a silent pulse
+    still prints it, so silence can close the slot.
+
+    ``records`` is the recipient-unfiltered board read (``otto.boards.read_messages``);
+    the role's previous ``check-in:`` line is found among the records it authored.
+    A read that **failed** must be raised by the caller, never passed here as an
+    empty tuple: an empty tuple means "no prior line", which posts. A supplied
+    substantive ``body`` is **never** suppressed -- it always posts, whatever the
+    count comparison says; only a bodyless pulse with nothing changed is silent.
+    """
+    line_name = f"checkin:{workspace}:{role}:{slot}"
+    line = render_checkin_line(fields)
+    current = parse_checkin(line) or fields
+    previous = _previous_checkin(records, role)
+    post = bool(str(body or "").strip()) or not is_unchanged(previous, current)
+    reason = None if post else f"unchanged since {previous.get('slot')}"
+    return CheckinPlan(post=post, line=line, body=line if not body else f"{line}\n\n{body}",
+                       message_id=line_name, reason=reason)
+
+
+def render_checkin_line(fields: dict) -> str:
+    """Render the ``check-in:`` line from a parsed field mapping."""
+    ack = fields.get("ack") or "none"
+    return render_checkin(
+        state=fields.get("state", "ok"), slot=fields.get("slot", ""),
+        did=fields.get("did", 0), blocked=fields.get("blocked", 0), ack=ack,
+        next_at=fields.get("next"))
+
+
+def _previous_checkin(records, role: str) -> dict | None:
+    """The role's most recent ``check-in:`` line among the parsed board records."""
+    for message, _created_at in records:
+        if getattr(message, "from_role", None) != role:
+            continue
+        parsed = parse_checkin(getattr(message, "body", "") or "")
+        if parsed:
+            return parsed
+    return None
+
+
+@dataclass(frozen=True)
+class DivePlan:
+    """One Deep Dive record, resolved to its one home before any network call."""
+
+    repo: str
+    issue: int
+    message_id: str
+    body: str
+
+
+def plan_dive_record(body: str, *, workspace: str, role: str, slot: str,
+                     log: str | None) -> DivePlan:
+    """Plan one ``DEEP`` record: its five fields in order, and its one log home.
+
+    ``log`` is the workspace's declared ``[boards] deep_dive_log``; a missing
+    declaration **refuses** and names the key rather than falling back to a role
+    board (``require_log_home`` refuses the same way at the write seam -- naming
+    the configured log is never a substitute for the declaration). The record
+    must carry the five ``DEEP`` fields, in this order, one per line, in at most
+    ten lines. The message id is namespaced by workspace, role and slot
+    (``deep:<workspace>:<role>:<slot>``) and derived, so a retry reuses it.
+    """
+    require_log_home(DEEP_TYPE, log, log)
+    repo, _, number = str(log).partition("#")
+    try:
+        issue = int(number)
+    except ValueError as exc:
+        raise CommsError(
+            f"[boards] deep_dive_log {log!r} must end in 'owner/repo#number'") from exc
+    lines = [line for line in str(body or "").splitlines() if line.strip()]
+    if not lines:
+        raise CommsError(f"a {DEEP_TYPE} record must carry its five fields")
+    if len(lines) > DEEP_MAX_LINES:
+        raise CommsError(
+            f"a {DEEP_TYPE} record runs to at most {DEEP_MAX_LINES} lines, got {len(lines)}")
+    names = [line.partition(":")[0].strip() for line in lines[:len(DEEP_FIELDS)]]
+    if tuple(names) != DEEP_FIELDS:
+        raise CommsError(
+            "a DEEP record's fields must appear in this order: "
+            + ", ".join(DEEP_FIELDS))
+    missing = [name for name, line in zip(DEEP_FIELDS, lines)
+               if not line.partition(":")[2].strip()]
+    if missing:
+        raise CommsError(f"a DEEP record needs nonempty fields: {', '.join(missing)}")
+    return DivePlan(repo=repo, issue=issue,
+                    message_id=f"deep:{workspace}:{role}:{slot}", body=str(body))
