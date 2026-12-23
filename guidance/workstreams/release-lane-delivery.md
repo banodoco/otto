@@ -229,7 +229,8 @@ Authority:
     On the first turn of each wake, dispatch every independent check in ONE parallel batch,
     one `N` worker per check. Each assignment names repo@SHA, the exact command or job log,
     and the output wanted. Each STATUS lists the wake's job id and, per worker, the check
-    and the provider/model OBSERVED in its session record; record any shortfall.
+    and the provider/model OBSERVED in its session record; record any shortfall. A STATUS
+    that omits the job id or any worker's observed model is unproved fan-out in the audit.
   - A check that may outlast the wake runs once, as a detached job on a host sized for it,
     and is collected later. Never restart it in successive wakes.
   - While waiting for Freeze, check each pending pre-freeze fix as it is pushed.
@@ -277,6 +278,9 @@ Phases:
     run. Coalesced wakes (no per-command restart), deliberately low cost. A
     `--workspace home` run is COORDINATION ONLY — it proves the host can reach the
     candidate and the tools, never that an artefact installs or behaves.
+    Measure each long suite's rate once, estimate its whole-run time, and request a host the
+    fleet offers — sharded if needed — on the first wake that shows it will not fit; never
+    restart the same run on the same undersized host.
     Ends when every check row is measured on the exact candidate, the Lead has dispositioned
     every regression, no-baseline and missing ID, and the Phase-1 inputs are staged.
   - Phase-1 Immutable Full-Qual — runs only AFTER the Release Lead's Freeze, against the
@@ -308,13 +312,16 @@ Host size:          <e.g. t3.large>  (sized to Phase-0 Pre-Qual; escalated only 
 Workspace mode:     <--workspace home | pinned workspace>   (the launch mode the Qualifier runs in)
 Route / role:       qualifier        (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
 GPU budget ref:     <reserved GPU/budget reference, or "none for Phase-0">
+Proof hosts:        <proof host ids, and the dispatcher identity that can submit a job to
+                     each one — proved with one real trivial job; name it here if it is not
+                     the Qualifier>
 Freeze gate:        Phase-1 Immutable Full-Qual starts only after the Release Lead's Freeze.
 Return:             Operator reports the host identity and the observed first wake; the
                     Qualifier posts CLAIM + first STATUS on <owner/repo#N>. Otto installs
                     no schedule (operator-managed): the Operator installs both wake paths.
 ```
 
-The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode and the GPU budget reference, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
+The request is a **start of a bounded role under existing authority**, not a new grant: the Lead supplies the candidate, the dedicated issue, the host size, the workspace mode, the GPU budget reference and the proof hosts with the dispatcher that can reach them, and nothing here authorises publication, scope or spend beyond the named reservation. A launch that names a credential, moves a tag, or claims a greenlight is refused, not weakened; so is a proof pool nobody on the release can submit a job to. Until the Operator's reported first wake and the Qualifier's first `STATUS` are observed, the host is *prepared*, never *running*.
 
 ## Completion
 
