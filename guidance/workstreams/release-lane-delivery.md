@@ -209,12 +209,12 @@ For populated adoption, use the accepted foundation preview/apply with the actua
 
 #### Qualification session brief
 
-One compact, reusable brief starts a **Qualifier** for a release. It is a bounded role, not a second release lead and not a new capability band: the Qualifier maps to the existing `S` band, which declares `delegate_to: N`, so it runs the reserved GPU/budget host itself, keeps the judgment and the frozen verdict, and **farms the individual checks out to cheap DeepSeek `N` workers**. Copy the block below into the release's dedicated Qualification issue and fill the angle-bracketed fields; keep it short — the release master and its linked project records hold the detail, this brief only points at them.
+One compact, reusable brief starts a **Qualifier** for a release. It is a bounded role, not a second release lead and not a new capability band: the Qualifier maps to the existing pooled **`lead` route** — Gemini 4 Neon (`gcp/google/gemini-4-neon`) with `delegate_to: N` — so it runs the reserved GPU/budget host itself, keeps the judgment and the frozen verdict, and **farms the individual checks out to cheap DeepSeek `N` workers**. Copy the block below into the release's dedicated Qualification issue and fill the angle-bracketed fields; keep it short — the release master and its linked project records hold the detail, this brief only points at them.
 
 ```text
 Qualification session — <release>
 
-Role:        qualifier            (band S · delegate_to N · gcp/google/gemini-4-neon-family)
+Role:        qualifier            (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
 Candidate:   <repo>@<frozen SHA>  (post-Freeze; any SHA change invalidates the affected proof)
 Release lead:<role token>         (sole merge, freeze and cut authority)
 Board:       <dedicated Qualification issue #N>, bidirectionally linked to the Release Lead
@@ -265,7 +265,7 @@ Dedicated issue:    <owner/repo#N>   (Qualification issue, bidirectionally linke
                                       Release Lead board <owner/repo#M>)
 Host size:          <e.g. t3.large>  (sized to Phase-0 Pre-Qual; escalated only on evidence)
 Workspace mode:     <--workspace home | pinned workspace>   (the launch mode the Qualifier runs in)
-Route / role:       qualifier        (band S · delegate_to N)
+Route / role:       qualifier        (route `lead` · delegate_to N · gcp/google/gemini-4-neon)
 GPU budget ref:     <reserved GPU/budget reference, or "none for Phase-0">
 Freeze gate:        Phase-1 Immutable Full-Qual starts only after the Release Lead's Freeze.
 Return:             Operator reports the host identity and the observed first wake; the
