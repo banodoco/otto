@@ -1,5 +1,10 @@
 # Momentum and stall visibility
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-momentum-and-stall-visibility; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Momentum and stall visibility
 
 **Goal:**
