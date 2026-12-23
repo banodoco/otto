@@ -1,0 +1,788 @@
+"""P3-1: the mechanical Strata-DAG test — technical philosophy §2, over ``otto/``.
+
+Philosophy §2 ("The cohesive one-package strata DAG") fixes **seven strata plus
+one composition root**: the layered core path ``core ← workspace ← engine ←
+application ← cli`` and the side strata ``adapters/``, ``packs/`` and
+``bootstrap.py``.  This module enforces that allowlist **mechanically**, over
+the **current** import graph, and starts green on a frozen debt baseline:
+
+1. **Allowlist (§2 tables).**  ``RULES`` encodes the two §2 tables as
+   ``(may_import, may_not_import)`` per stratum.  Every module-level import
+   edge between two ``otto`` modules must be legal, or sit in
+   ``BASELINE_EDGES``.
+2. **Zero non-trivial SCCs in ``core`` / ``workspace`` / ``engine``.**  Tarjan
+   over the full resolved graph; an SCC that contains a `core`, `workspace` or `engine` member is a
+   violation, frozen in ``BASELINE_CORE_PATH_SCC_MEMBERS``.
+3. **Nothing imports ``cli/``.**  ``BASELINE_CLI_IMPORTS`` freezes the debt.
+4. **No lazy import may hide an upward edge.**  The graph is built with ``ast``
+   (nothing is imported), walking module-level *and* function-body imports; a
+   violating edge that only exists inside a function body is frozen in
+   ``BASELINE_LAZY_EDGES``.  Hiding a baselined module-level edge in a function
+   body moves it from one baseline to the other and fails both.  Dynamic
+   ``importlib.import_module`` / ``__import__`` call sites are allowlisted by
+   ``DYNAMIC_IMPORT_SITES`` and their targets are edges of ``DYNAMIC_EDGES``.
+
+**The baseline only ratchets down.**  A violation that is not baselined fails
+(regression).  A baselined violation that no longer exists *also* fails (stale
+baseline) — delete it from the block at the bottom of this file in the same
+change that fixed it.  ``python3 tests/test_strata_dag.py --print-baseline``
+prints the current violations in the baseline's format.  The P3 join ratchets
+every baseline to zero, except the SCCs listed in ``DEFERRED_SCCS``.
+
+**Tree shape.**  Today the core path is partly flat (``otto/core/``,
+``otto/workspace/`` and 78 top-level ``otto/*.py``), and ``runtime/``,
+``hosts/``, ``skills/``, ``session_logs/`` and ``calibration/`` are legacy
+packages.  ``FLAT_MODULES`` / ``LEGACY_PACKAGES`` map every real module to the
+§2 stratum it is destined for; ``STRATUM_DIRECTORIES`` classifies the §2
+directories themselves, so a module moved into ``otto/engine/`` is classified
+by its path.  An unclassified module fails the test.
+
+**Edge model.**  ``import a.b.c`` / ``from a.b import c`` resolve to the longest
+existing module (a submodule when ``c`` is one).  Importing a submodule also
+executes its ancestor packages' ``__init__``, so those edges are added too, for
+SCC detection only (not for the allowlist).  Edges to the bare ``otto`` root
+(``__version__`` only) and to anything outside ``otto`` are ignored.
+"""
+from __future__ import annotations
+
+import ast
+import sys
+import unittest
+from collections import defaultdict
+from pathlib import Path
+from typing import Iterable, NamedTuple
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "otto"
+
+# --------------------------------------------------------------------------- #
+# §2 as data: the strata and the two tables.
+# --------------------------------------------------------------------------- #
+
+CORE, WORKSPACE, ENGINE, APPLICATION, CLI = "core", "workspace", "engine", "application", "cli"
+ADAPTERS, PACKS, BOOTSTRAP = "adapters", "packs", "bootstrap"
+
+LAYERED_CORE_PATH = (CORE, WORKSPACE, ENGINE, APPLICATION, CLI)
+SIDE_STRATA = (ADAPTERS, PACKS, BOOTSTRAP)
+STRATA = LAYERED_CORE_PATH + SIDE_STRATA
+#: §2: "Zero non-trivial SCCs in ``core``, ``workspace`` and ``engine``."
+SCC_FREE_STRATA = (CORE, WORKSPACE, ENGINE)
+
+
+class Rule(NamedTuple):
+    may_import: frozenset
+    may_not_import: frozenset
+
+
+def _rule(may: str, may_not: str) -> Rule:
+    return Rule(frozenset(may.split()), frozenset(may_not.split()))
+
+
+#: §2's "Stratum | May import | MAY NOT import" table, verbatim.  ``stdlib`` and
+#: "injected ports" are not strata.  "The codecs it implements" (adapters) are
+#: the ``core/`` document codecs.  Imports inside one stratum are free
+#: ("Same-layer rules"), except between two packs (see ``legal``).
+RULES = {
+    CORE: _rule("", "workspace engine adapters application packs cli bootstrap"),
+    WORKSPACE: _rule("core", "engine adapters application packs cli bootstrap"),
+    ENGINE: _rule("core workspace", "adapters application packs cli bootstrap"),
+    APPLICATION: _rule("core workspace engine", "adapters cli packs bootstrap"),
+    CLI: _rule("application bootstrap", "core workspace engine adapters packs"),
+    ADAPTERS: _rule("core", "workspace engine application packs cli bootstrap"),
+    # "the public seams of core/workspace/engine" — which names are *public*
+    # is not mechanically declared yet (P1-4 seams only), so the whole stratum
+    # is allowed; "Core internals" are enforced by P1-1's private-reach ledger.
+    PACKS: _rule("core workspace engine", "application adapters cli bootstrap"),
+    BOOTSTRAP: _rule("core workspace engine adapters application packs", "cli"),
+}
+
+#: "No sibling-pack backedges ... never a sibling pack except through a declared
+#: capability": ``(importing module, imported module)`` pairs that a declared
+#: capability legalises.  Empty — no pack declares a capability yet.
+DECLARED_CAPABILITY_EDGES: frozenset = frozenset()
+
+
+class Place(NamedTuple):
+    stratum: str
+    pack: str = ""  # the pack id, for ``packs`` only
+
+
+# --------------------------------------------------------------------------- #
+# The classification: every real module -> its §2 stratum (data).
+# --------------------------------------------------------------------------- #
+
+#: §2 directories.  ``otto/core/``, ``otto/workspace/``, ``otto/application.py``
+#: and ``otto/cli.py`` already exist; the rest are the destinations.  Longest
+#: matching module name or prefix wins; a pack is ``otto.packs.<id>``.
+STRATUM_DIRECTORIES = {
+    "otto.core": CORE,
+    "otto.workspace": WORKSPACE,
+    "otto.engine": ENGINE,
+    "otto.application": APPLICATION,
+    "otto.cli": CLI,
+    "otto.adapters": ADAPTERS,
+    "otto.bootstrap": BOOTSTRAP,
+}
+PACKS_DIRECTORY = "otto.packs"
+
+#: Packages that are not §2 directories, placed wholesale at their destination
+#: (philosophy §2: ``adapters/`` — "files, github, hosts"; ``packs/`` —
+#: "guidance, boards, delivery, runtime (placement per RS0-1)").  Most are
+#: legacy debt awaiting P5; ``otto.controller`` is P4-5a's host-local leaf,
+#: written already-isolated (stdlib only, reached through the ``otto task
+#: pulse`` subprocess contract, never imported by the core path), so it is
+#: classified here rather than moved under a §2 directory.
+LEGACY_PACKAGES = {
+    "otto.controller": "adapters",
+    "otto.hosts": "adapters",
+    "otto.runtime": "packs:runtime",
+    "otto.session_logs": "packs:runtime",
+    "otto.skills": "packs:guidance",
+    "otto.calibration": "packs:calibration",  # peripheral; P5 owns its disposition
+    "otto.accounting": "packs:runtime",  # cost accounting; schema-only until CA-1a wires it
+}
+
+#: A legacy-package member that belongs elsewhere than its package.
+MODULE_OVERRIDES = {
+    "otto.calibration.cli": "cli",  # the ``otto calibrate`` command surface
+}
+
+#: The top-level ``otto/*.py`` modules, by the stratum each is destined for.
+#: ``packs:<id>`` names the first-party pack (``guidance``, ``boards``,
+#: ``delivery``, ``runtime``; ``marketing`` has no module yet).
+FLAT_MODULES = {
+    "core": "ids markdown outcomes exits",
+    "workspace": "config records repos relationships tables pipelines permissions",
+    "engine": ("checks views transitions declarations builtins effects conformance "
+               "runs impact send templates executor_manifest"),
+    "adapters": "gh git github_budget shared_reads",
+    "packs:guidance": "agent_tests workstreams",
+    "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
+    "packs:delivery": (
+        "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
+        "contribution_intake contribution_setup release_graph release_train consumer_contract "
+        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
+        "time_snapshot "
+        "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
+        "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
+        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
+    "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
+                      "adherence worker_brief usage ready coordination"),
+    # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
+}
+
+
+def _parse_placement(text: str) -> Place:
+    stratum, _, pack = text.partition(":")
+    if stratum not in STRATA or bool(pack) != (stratum == PACKS):
+        raise ValueError(f"bad placement {text!r}")
+    return Place(stratum, pack)
+
+
+_FLAT_PLACEMENT = {f"{PACKAGE}.{name}": _parse_placement(placement)
+                   for placement, names in FLAT_MODULES.items() for name in names.split()}
+
+
+def classify(module: str) -> Place | None:
+    """The §2 placement of ``module`` (dotted name), or ``None`` when unclassified."""
+    if module in MODULE_OVERRIDES:
+        return _parse_placement(MODULE_OVERRIDES[module])
+    if module in _FLAT_PLACEMENT:
+        return _FLAT_PLACEMENT[module]
+    if module == PACKS_DIRECTORY or module.startswith(PACKS_DIRECTORY + "."):
+        parts = module.split(".")
+        return Place(PACKS, parts[2] if len(parts) > 2 else "")
+    for prefix, stratum in STRATUM_DIRECTORIES.items():
+        if module == prefix or module.startswith(prefix + "."):
+            return Place(stratum)
+    for prefix, placement in LEGACY_PACKAGES.items():
+        if module == prefix or module.startswith(prefix + "."):
+            return _parse_placement(placement)
+    return None
+
+
+def legal(src: str, dst: str, src_place: Place, dst_place: Place) -> bool:
+    """Is the import ``src -> dst`` allowed by §2?"""
+    if (src, dst) in DECLARED_CAPABILITY_EDGES:
+        return True
+    if src_place.stratum == dst_place.stratum:
+        # Same-layer imports are free; sibling packs are not.
+        return src_place.stratum != PACKS or src_place.pack == dst_place.pack
+    return dst_place.stratum in RULES[src_place.stratum].may_import
+
+
+# --------------------------------------------------------------------------- #
+# Reading the import graph with ``ast`` (no module is imported).
+# --------------------------------------------------------------------------- #
+
+class Edge(NamedTuple):
+    src: str
+    dst: str
+    line: int
+    lazy: bool      # inside a function body
+    implicit: bool  # an ancestor package's __init__ executed by the import (SCCs only)
+
+
+def discover_modules(root: Path = REPO_ROOT) -> dict[str, Path]:
+    """Dotted name -> source file for every module under ``otto/`` except the bare root."""
+    found = {}
+    for path in sorted((root / PACKAGE).rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        parts = list(path.relative_to(root).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        if len(parts) > 1:
+            found[".".join(parts)] = path
+    return found
+
+
+_TREES: dict = {}
+
+
+def parse(path: Path) -> ast.AST:
+    """Parse ``path`` once per (path, mtime): ``ast.parse`` of ``otto/`` costs seconds."""
+    key = (path, path.stat().st_mtime_ns)
+    if key not in _TREES:
+        _TREES[key] = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return _TREES[key]
+
+
+def _ancestors(module: str) -> Iterable[str]:
+    parts = module.split(".")
+    for end in range(2, len(parts)):
+        yield ".".join(parts[:end])
+
+
+def _longest_module(name: str, modules: dict) -> str | None:
+    parts = name.split(".")
+    while len(parts) > 1:
+        candidate = ".".join(parts)
+        if candidate in modules:
+            return candidate
+        parts.pop()
+    return None
+
+
+def _statically_imported(tree: ast.AST, package: str, modules: dict):
+    """Yield ``(target module, line, lazy)`` for every import in ``tree``."""
+    def visit(node, lazy):
+        for child in ast.iter_child_nodes(node):
+            inner = lazy or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            if isinstance(child, ast.Import):
+                for alias in child.names:
+                    target = _longest_module(alias.name, modules)
+                    if target:
+                        yield target, child.lineno, lazy
+            elif isinstance(child, ast.ImportFrom):
+                if child.level:
+                    base = package.split(".")
+                    base = base[:len(base) - (child.level - 1)]
+                    source = ".".join(base + ([child.module] if child.module else []))
+                else:
+                    source = child.module or ""
+                if source == PACKAGE or source.startswith(PACKAGE + "."):
+                    for alias in child.names:
+                        sub = f"{source}.{alias.name}"
+                        target = sub if sub in modules else (source if source in modules else None)
+                        if target:
+                            yield target, child.lineno, lazy
+            yield from visit(child, inner)
+    yield from visit(tree, False)
+
+
+#: A dynamic import cannot be resolved by ``ast`` from a call alone, so each
+#: call site is allowlisted (module -> number of sites) and its targets are
+#: declared here as lazy edges.  ``otto/release_train.py`` resolves
+#: ``PROVIDER_MODULES`` through ``importlib.import_module`` in ``_installed``.
+DYNAMIC_IMPORT_SITES = {"otto.release_train": 1}
+DYNAMIC_EDGES = (("otto.release_train", "otto.landing_scope"),
+                 ("otto.release_train", "otto.consumer_contract"))
+
+
+def dynamic_import_sites(root: Path = REPO_ROOT, modules: dict | None = None) -> dict[str, int]:
+    """``importlib.import_module(...)`` / ``__import__(...)`` call sites per module."""
+    modules = discover_modules(root) if modules is None else modules
+    sites = {}
+    for name, path in modules.items():
+        count = 0
+        for node in ast.walk(parse(path)):
+            if isinstance(node, ast.Call):
+                func = node.func
+                if (isinstance(func, ast.Attribute) and func.attr == "import_module") or \
+                        (isinstance(func, ast.Name) and func.id in {"__import__", "import_module"}):
+                    count += 1
+        if count:
+            sites[name] = count
+    return sites
+
+
+def collect_edges(root: Path = REPO_ROOT, modules: dict | None = None,
+                  dynamic: Iterable = DYNAMIC_EDGES) -> list[Edge]:
+    modules = discover_modules(root) if modules is None else modules
+    edges = []
+    for name, path in modules.items():
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        tree = parse(path)
+        for target, line, lazy in _statically_imported(tree, package, modules):
+            if target == name:
+                continue
+            edges.append(Edge(name, target, line, lazy, False))
+            edges.extend(Edge(name, ancestor, line, lazy, True)
+                         for ancestor in _ancestors(target) if ancestor in modules and ancestor != name)
+    for src, dst in dynamic:
+        if src in modules and dst in modules:
+            edges.append(Edge(src, dst, 0, True, False))
+    return edges
+
+
+# --------------------------------------------------------------------------- #
+# Strongly-connected components (iterative Tarjan).
+# --------------------------------------------------------------------------- #
+
+def strongly_connected_components(nodes: Iterable[str], adjacency: dict) -> list[frozenset]:
+    """Every SCC of the graph, as frozensets (singletons included)."""
+    index, low, on_stack, stack, result = {}, {}, set(), [], []
+    counter = 0
+    for root in sorted(nodes):
+        if root in index:
+            continue
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(sorted(adjacency.get(root, ()))))]
+        while work:
+            node, successors = work[-1]
+            advanced = False
+            for succ in successors:
+                if succ not in index:
+                    index[succ] = low[succ] = counter
+                    counter += 1
+                    stack.append(succ)
+                    on_stack.add(succ)
+                    work.append((succ, iter(sorted(adjacency.get(succ, ())))))
+                    advanced = True
+                    break
+                if succ in on_stack:
+                    low[node] = min(low[node], index[succ])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == index[node]:
+                component = set()
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.add(member)
+                    if member == node:
+                        break
+                result.append(frozenset(component))
+    return result
+
+
+def non_trivial_sccs(modules: Iterable[str], edges: Iterable[Edge]) -> list[frozenset]:
+    adjacency = defaultdict(set)
+    for edge in edges:
+        if edge.src != edge.dst:
+            adjacency[edge.src].add(edge.dst)
+    return sorted((c for c in strongly_connected_components(modules, adjacency) if len(c) > 1),
+                  key=lambda c: (-len(c), sorted(c)))
+
+
+# --------------------------------------------------------------------------- #
+# The analysis: violations of the allowlist, the cli rule and the SCC rule.
+# --------------------------------------------------------------------------- #
+
+class Analysis(NamedTuple):
+    unclassified: list
+    module_edges: set      # violating (src, dst) with a module-level occurrence
+    lazy_edges: set        # violating (src, dst) that occur only inside function bodies
+    cli_imports: set       # (src, dst): a non-cli module importing a cli module
+    core_path_scc_members: frozenset
+    side_sccs: frozenset   # frozenset of frozensets: non-trivial SCCs outside the core path
+    where: dict            # (src, dst) -> "path:line" of the first occurrence
+
+
+def analyse(root: Path = REPO_ROOT) -> Analysis:
+    modules = discover_modules(root)
+    places = {name: classify(name) for name in modules}
+    unclassified = sorted(name for name, place in places.items() if place is None)
+    edges = collect_edges(root, modules)
+
+    where, kinds = {}, defaultdict(set)
+    for edge in sorted((e for e in edges if not e.implicit), key=lambda e: (e.src, e.dst, e.line)):
+        src_place, dst_place = places[edge.src], places[edge.dst]
+        if src_place is None or dst_place is None:
+            continue
+        pair = (edge.src, edge.dst)
+        kinds[pair].add("lazy" if edge.lazy else "module")
+        where.setdefault(pair, f"{modules[edge.src].relative_to(root)}:{edge.line}")
+
+    module_edges, lazy_edges, cli_imports = set(), set(), set()
+    for pair, seen in kinds.items():
+        src_place, dst_place = places[pair[0]], places[pair[1]]
+        if not legal(pair[0], pair[1], src_place, dst_place):
+            (module_edges if "module" in seen else lazy_edges).add(pair)
+        if dst_place.stratum == CLI and src_place.stratum != CLI:
+            cli_imports.add(pair)
+
+    members, side = set(), set()
+    for scc in non_trivial_sccs([n for n in modules], edges):
+        touches = any(places[m] is not None and places[m].stratum in SCC_FREE_STRATA for m in scc)
+        if touches:
+            members |= scc
+        else:
+            side.add(scc)
+    return Analysis(unclassified, module_edges, lazy_edges, cli_imports,
+                    frozenset(members), frozenset(side), where)
+
+
+# --------------------------------------------------------------------------- #
+# The tests.
+# --------------------------------------------------------------------------- #
+
+def _ratchet_problems(label: str, found: set, baseline: set, describe=str) -> list[str]:
+    """Regressions (found - baseline) and stale baseline entries (baseline - found)."""
+    problems = [f"NEW {label}: {describe(item)}" for item in sorted(found - baseline)]
+    problems += [f"STALE baseline entry — fixed, delete it from the baseline: {label}: {describe(item)}"
+                 for item in sorted(baseline - found)]
+    return problems
+
+
+class StrataDagTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.analysis = analyse()
+
+    def _describe_edge(self, pair):
+        src, dst = pair
+        where = self.analysis.where.get(pair)
+        return (f"{src} ({classify(src).stratum}) -> {dst} ({classify(dst).stratum})"
+                + (f" at {where}" if where else ""))
+
+    # -- the data is sound ------------------------------------------------- #
+
+    def test_rule_table_is_total_and_consistent(self):
+        self.assertEqual(set(RULES), set(STRATA))
+        for stratum, rule in RULES.items():
+            self.assertFalse(rule.may_import & rule.may_not_import, stratum)
+            self.assertEqual(rule.may_import | rule.may_not_import | {stratum}, set(STRATA), stratum)
+        # §2: nothing imports cli/, and the composition root never imports it.
+        self.assertTrue(all(CLI not in rule.may_import for rule in RULES.values()))
+        # §2: core path is strictly downward; adapters/packs are never imported by it.
+        layer = {name: rank for rank, name in enumerate(LAYERED_CORE_PATH)}
+        for stratum in (CORE, WORKSPACE, ENGINE, APPLICATION):
+            for target in RULES[stratum].may_import:
+                self.assertLess(layer[target], layer[stratum], (stratum, target))
+        # §2: only bootstrap crosses strata onto both side strata.
+        self.assertEqual({s for s, r in RULES.items() if {ADAPTERS, PACKS} <= r.may_import}, {BOOTSTRAP})
+
+    def test_every_module_is_classified_and_the_table_has_no_stale_names(self):
+        self.assertEqual(self.analysis.unclassified, [], "classify every new module in FLAT_MODULES / "
+                         "LEGACY_PACKAGES, or place it under a §2 directory")
+        on_disk = set(discover_modules())
+        stale = sorted(name for name in _FLAT_PLACEMENT if name not in on_disk)
+        self.assertEqual(stale, [], "FLAT_MODULES names no module on disk (moved or deleted?)")
+        self.assertEqual(sorted(m for m in MODULE_OVERRIDES if m not in on_disk), [])
+
+    # -- §2 allowlist ------------------------------------------------------ #
+
+    def test_allowlist_has_no_new_violation_and_baseline_only_ratchets_down(self):
+        problems = _ratchet_problems("illegal import", self.analysis.module_edges,
+                                     BASELINE_EDGES, self._describe_edge)
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_lazy_imports_cannot_hide_an_upward_edge(self):
+        problems = _ratchet_problems("illegal function-body import", self.analysis.lazy_edges,
+                                     BASELINE_LAZY_EDGES, self._describe_edge)
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_dynamic_imports_are_allowlisted(self):
+        self.assertEqual(dynamic_import_sites(), DYNAMIC_IMPORT_SITES,
+                         "a dynamic import hides an edge from ast: declare it in DYNAMIC_EDGES")
+        modules = discover_modules()
+        for src, dst in DYNAMIC_EDGES:
+            self.assertIn(src, DYNAMIC_IMPORT_SITES)
+            self.assertIn(dst, modules)
+
+    # -- nothing imports cli/ ---------------------------------------------- #
+
+    def test_nothing_imports_cli(self):
+        problems = _ratchet_problems("import of cli/", self.analysis.cli_imports,
+                                     BASELINE_CLI_IMPORTS, self._describe_edge)
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    # -- SCCs --------------------------------------------------------------- #
+
+    def test_no_non_trivial_scc_in_core_workspace_engine(self):
+        found = set(self.analysis.core_path_scc_members)
+        baseline = set(BASELINE_CORE_PATH_SCC_MEMBERS)
+        problems = _ratchet_problems("module in a non-trivial core/workspace/engine SCC", found, baseline)
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_runtime_and_host_sccs_are_deferred_to_p4_and_cannot_grow(self):
+        found = {tuple(sorted(scc)) for scc in self.analysis.side_sccs}
+        baseline = {tuple(sorted(members)) for members in DEFERRED_SCCS.values()}
+        problems = _ratchet_problems("non-trivial SCC outside the core path", found, baseline,
+                                     lambda scc: f"{len(scc)} nodes {list(scc)}")
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_baseline_entries_are_well_formed(self):
+        modules = discover_modules()
+        for pair in BASELINE_EDGES | BASELINE_LAZY_EDGES | BASELINE_CLI_IMPORTS:
+            self.assertIn(pair[0], modules)
+            self.assertIn(pair[1], modules)
+        self.assertFalse(BASELINE_EDGES & BASELINE_LAZY_EDGES)
+        self.assertLessEqual(BASELINE_CLI_IMPORTS, BASELINE_EDGES | BASELINE_LAZY_EDGES)
+        for member in BASELINE_CORE_PATH_SCC_MEMBERS:
+            self.assertIn(member, modules)
+
+
+class MechanismTests(unittest.TestCase):
+    """The checker catches what it claims to catch, on a synthetic ``otto/``."""
+
+    def _tree(self, files: dict) -> Path:
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="strata-dag-"))
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        files = {"otto/__init__.py": "", **files}
+        for rel, text in files.items():
+            path = tmp / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return tmp
+
+    def test_tarjan_finds_only_real_cycles(self):
+        edges = [Edge("otto.a", "otto.b", 1, False, False), Edge("otto.b", "otto.c", 1, False, False),
+                 Edge("otto.c", "otto.a", 1, False, False), Edge("otto.c", "otto.d", 1, False, False)]
+        self.assertEqual(non_trivial_sccs(["otto.a", "otto.b", "otto.c", "otto.d"], edges),
+                         [frozenset({"otto.a", "otto.b", "otto.c"})])
+
+    def test_an_upward_import_is_illegal_and_a_lazy_one_is_seen(self):
+        root = self._tree({
+            "otto/core/__init__.py": "",
+            "otto/core/ids.py": "def f():\n    from otto.engine import checks\n",
+            "otto/engine/__init__.py": "",
+            "otto/engine/checks.py": "from otto.core import ids\n",
+            "otto/engine/views.py": "from otto.cli import main\n",
+            "otto/cli.py": "from .engine import checks\nmain = 1\n",
+        })
+        result = analyse(root)
+        self.assertEqual(result.unclassified, [])
+        # core -> engine hidden in a function body; engine -> cli; cli -> engine.
+        self.assertEqual(result.lazy_edges, {("otto.core.ids", "otto.engine.checks")})
+        self.assertEqual(result.module_edges, {("otto.engine.views", "otto.cli"),
+                                               ("otto.cli", "otto.engine.checks")})
+        self.assertEqual(result.cli_imports, {("otto.engine.views", "otto.cli")})
+        # core.ids <-> engine.checks is a cycle touching the core path, via the lazy edge.
+        self.assertEqual(result.core_path_scc_members, {"otto.core.ids", "otto.engine.checks"})
+
+    def test_lazy_edge_alone_closes_a_cycle(self):
+        root = self._tree({
+            "otto/workspace/__init__.py": "",
+            "otto/workspace/a.py": "from . import b\n",
+            "otto/workspace/b.py": "def g():\n    from .a import x\n",
+        })
+        self.assertEqual(analyse(root).core_path_scc_members, {"otto.workspace.a", "otto.workspace.b"})
+
+    def test_sibling_packs_need_a_declared_capability(self):
+        root = self._tree({
+            "otto/packs/__init__.py": "",
+            "otto/packs/boards/__init__.py": "",
+            "otto/packs/boards/x.py": "from otto.packs.delivery import y\n",
+            "otto/packs/delivery/__init__.py": "",
+            "otto/packs/delivery/y.py": "import json\n",
+        })
+        self.assertEqual(analyse(root).module_edges,
+                         {("otto.packs.boards.x", "otto.packs.delivery.y")})
+
+    def test_unclassified_module_and_dynamic_import_are_reported(self):
+        root = self._tree({"otto/stray.py": "import importlib\nimportlib.import_module('otto.x')\n"})
+        self.assertEqual(analyse(root).unclassified, ["otto.stray"])
+        self.assertEqual(dynamic_import_sites(root), {"otto.stray": 1})
+
+    def test_rules_follow_philosophy_section_two(self):
+        def ok(src, dst):
+            return legal("s", "d", Place(src, "p" if src == PACKS else ""),
+                         Place(dst, "p" if dst == PACKS else ""))
+        self.assertTrue(ok(CLI, APPLICATION) and ok(CLI, BOOTSTRAP))
+        self.assertFalse(ok(CLI, ENGINE) or ok(APPLICATION, CLI) or ok(BOOTSTRAP, CLI))
+        self.assertFalse(ok(ENGINE, PACKS) or ok(ADAPTERS, WORKSPACE) or ok(CORE, WORKSPACE))
+        self.assertTrue(ok(BOOTSTRAP, ADAPTERS) and ok(PACKS, ENGINE) and ok(ADAPTERS, CORE))
+        self.assertFalse(ok(PACKS, ADAPTERS) or ok(PACKS, APPLICATION))
+
+
+# --------------------------------------------------------------------------- #
+# Frozen debt baseline (generated; edit only by DELETING what a change fixed).
+# Format: ``src -> dst dst ...`` with the ``otto.`` prefix omitted.
+# Regenerate for review: python3 tests/test_strata_dag.py --print-baseline
+# --------------------------------------------------------------------------- #
+
+def _pairs(text: str) -> frozenset:
+    pairs, src = set(), ""
+    for line in text.strip().splitlines():
+        if "->" in line:  # an indented line without ``->`` continues the previous one
+            head, _, line = line.partition("->")
+            src = f"{PACKAGE}.{head.strip()}"
+        pairs.update((src, f"{PACKAGE}.{dst}") for dst in line.split())
+    return frozenset(pairs)
+
+
+def _names(text: str) -> frozenset:
+    return frozenset(f"{PACKAGE}.{name}" for name in text.split())
+
+
+# BEGIN GENERATED BASELINE
+BASELINE_EDGES = _pairs("""
+checks -> lifecycle
+cli -> agent_tests checks config exits pipelines skills.builder skills.installer templates
+    transitions views workstreams
+config -> boards checks lifecycle skills
+contribution -> boards
+contribution_auto_merge -> cli
+contribution_setup -> cli
+coordination -> hosts.issue_handoff
+delivery -> cli
+delivery_guards -> boards
+dispatch_commands -> boards
+dispatch_ports -> boards
+dispatch_state -> boards
+gh -> effects
+hosts.fleet_observer -> wake
+hosts.session_index -> usage
+hosts.worker_helpers -> worker_brief
+hosts.worker_start -> worker_brief
+idle_detection -> boards hosts.worker_health
+impact -> agent_tests
+ready -> boards
+records -> checks lifecycle
+runs -> delivery_guards
+runtime.brief -> comms_inbox
+runtime.launch -> hosts.base
+runtime.lead_digest -> git
+runtime.quick_chat -> boards comms
+runtime.sweep -> boards
+session_logs.archive -> hosts.worker_checkpoint
+session_logs.capture -> hosts.omp_controller
+session_logs.inventory -> hosts hosts.omp_controller
+session_logs.restore -> hosts.session_index hosts.worker_checkpoint
+shared_reads -> boards
+tables -> templates
+templates -> git
+wake -> boards hosts.worker_checkpoint hosts.worker_health shared_reads
+""")
+BASELINE_LAZY_EDGES = _pairs("""
+boards -> hosts
+calibration.card -> agent_tests
+calibration.cli -> calibration.capture calibration.card calibration.controller
+    calibration.corpus calibration.ec2 calibration.judge calibration.ledger calibration.models
+    calibration.providers
+calibration.controller -> runtime.allocation
+calibration.models -> runtime.allocation
+checks -> cli delivery_guards dispatch_review runtime.allocation runtime.routing skills.builder
+cli -> adherence boards broker comms comms_inbox consumer_contract contribution correspondence
+    declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
+    dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
+    hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
+    markdown permissions provisioning release_graph runs runtime.allocation runtime.directory
+    runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
+    runtime.routing runtime.schedules skills.documents usage wake
+config -> correspondence declarations delivery_guards dispatch_config dispatch_ports
+    runtime.schedules templates
+correspondence -> hosts.session_index
+declarations -> cli dispatch_commands dispatch_ports software_lifecycle
+dispatch_admission -> boards
+dispatch_capacity -> boards
+dispatch_ports -> hosts.schedule
+dispatch_types -> health
+effects -> boards dispatch_capacity
+gh -> boards
+hosts.worker_start -> session_logs.inventory
+runtime.admission -> hosts.worker_limits
+skills.documents -> runtime.context
+templates -> cli delivery_navigation skills.documents
+transitions -> cli delivery_guards
+views -> delivery_navigation lifecycle skills.documents workstreams
+wake -> comms
+""")
+BASELINE_CLI_IMPORTS = _pairs("""
+checks -> cli
+contribution_auto_merge -> cli
+contribution_setup -> cli
+declarations -> cli
+delivery -> cli
+templates -> cli
+transitions -> cli
+""")
+BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
+adherence agent_tests boards broker builtins calibration.capture calibration.card
+calibration.cli calibration.controller calibration.corpus calibration.judge calibration.ledger
+calibration.models calibration.providers calibration.sandbox checks cli comms comms_inbox config
+conformance contribution contribution_auto_merge contribution_setup correspondence declarations
+delivery delivery_guards delivery_navigation dispatch_admission dispatch_capacity
+dispatch_commands dispatch_config dispatch_decisions dispatch_events dispatch_holders
+dispatch_known_red dispatch_ports dispatch_queues dispatch_review dispatch_state dispatch_types
+dispatch_views effects gh health host_profile impact lanes managed_models pipelines provisioning
+records relationships runs runtime runtime.allocation runtime.brief runtime.github_authority
+runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor send
+shared_reads skills.builder skills.documents skills.installer software_lifecycle tables
+templates transitions views wake workspace workstreams
+""")
+#: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
+#: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
+#: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
+#: project owns it; P3 "may not move the runtime") — and exists only through
+#: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
+#: P4's stated scope; it is frozen so it is visible and cannot grow.  The
+#: runtime-substrate SCC frozen here at ``18f71ae0`` fused into the core-path
+#: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
+#: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
+DEFERRED_SCCS = {
+    "controller: P4-5a host-local leaf, frozen": _names("""
+        controller controller.fence controller.runner controller.shadow"""),
+    "hosts: deferred to P4": _names("""
+        hosts hosts.base hosts.omp_controller hosts.omp_relay hosts.schedule"""),
+    "session_logs: no owner yet, frozen": _names("""
+        session_logs session_logs.archive session_logs.capture session_logs.restore"""),
+}
+# END GENERATED BASELINE
+
+
+def _render_baseline() -> str:
+    import textwrap
+    result = analyse()
+    sccs = non_trivial_sccs(discover_modules(), collect_edges())
+
+    def pairs_block(pairs):
+        grouped = defaultdict(list)
+        for src, dst in sorted(pairs):
+            grouped[src[len(PACKAGE) + 1:]].append(dst[len(PACKAGE) + 1:])
+        lines = []
+        for src, dsts in grouped.items():
+            lines += textwrap.wrap(f"{src} -> {' '.join(dsts)}", 96, subsequent_indent="    ",
+                                   break_long_words=False)
+        return "\n".join(lines)
+
+    def names_block(names):
+        return "\n".join(textwrap.wrap(" ".join(sorted(n[len(PACKAGE) + 1:] for n in names)), 96,
+                                       break_long_words=False))
+
+    out = [f'BASELINE_EDGES = _pairs("""\n{pairs_block(result.module_edges)}\n""")',
+           f'BASELINE_LAZY_EDGES = _pairs("""\n{pairs_block(result.lazy_edges)}\n""")',
+           f'BASELINE_CLI_IMPORTS = _pairs("""\n{pairs_block(result.cli_imports)}\n""")',
+           f'BASELINE_CORE_PATH_SCC_MEMBERS = _names("""\n{names_block(result.core_path_scc_members)}\n""")']
+    deferred = [f"    {tuple(sorted(s))!r}: ..." for s in sorted(result.side_sccs, key=lambda s: sorted(s))]
+    out.append("# side SCCs found (fill DEFERRED_SCCS by hand):\n# " + "\n# ".join(deferred))
+    out.append(f"# {len(sccs)} non-trivial SCCs in total")
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    if "--print-baseline" in sys.argv:
+        print(_render_baseline())
+    else:
+        unittest.main()

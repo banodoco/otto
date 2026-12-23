@@ -57,7 +57,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Iterable, Mapping, Protocol, Sequence
 
 from . import boards
 from .hosts import worker_checkpoint, worker_health
@@ -958,6 +958,9 @@ class TurnOneBrief:
     #: Held ``STATUS``/``CLAIM`` check-ins, deduplicated by
     #: ``(repo, issue, comment_id)``, surfaced to the recipient on wake.
     held_check_ins: tuple[Mapping[str, Any], ...] = ()
+    #: The Turn-1 inbox block (CL-3), the *same* text the brief's envelope layer
+    #: carries, so what a session is woken with and what it then reads agree.
+    inbox: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -971,6 +974,7 @@ class TurnOneBrief:
             "journal": [dict(entry) for entry in self.journal],
             "directory": [dict(entry) for entry in self.directory],
             "held_check_ins": [dict(entry) for entry in self.held_check_ins],
+            "inbox": self.inbox,
         }
 
     def render(self) -> str:
@@ -1016,6 +1020,9 @@ class TurnOneBrief:
                 lines.append(text.rstrip("\n"))
         else:
             lines.append("(no rendered brief layers)")
+        lines.append("--- turn-1 inbox ---")
+        lines.append(self.inbox.rstrip("\n") if self.inbox
+                     else "(no inbox rendered)")
         lines.append("--- who you can message ---")
         if self.directory:
             for recipient in self.directory:
@@ -1151,6 +1158,7 @@ class WakeSeam:
         layers = dict(rendered.get("layers") or {})
         directory = tuple(rendered.get("directory") or ())
         held_check_ins = tuple(rendered.get("held_check_ins") or ())
+        inbox = str(rendered.get("inbox") or "")
         journal = self._journal(request)
         lease = self.leases.acquire(
             role=request.role, session=request.session, account=request.account,
@@ -1168,7 +1176,7 @@ class WakeSeam:
             generation=lease.generation, wake_id=lease.wake_id, trigger=trigger,
             board_tail=tail, checkpoint=checkpoint, hooks=self.hooks.names(),
             layers=layers, journal=journal,
-            directory=directory, held_check_ins=held_check_ins)
+            directory=directory, held_check_ins=held_check_ins, inbox=inbox)
         return Wake(lease=lease, trigger=trigger, brief=brief, event=event,
                     hooks=self.hooks.declared(), hook_results=hook_results)
 
@@ -1364,13 +1372,16 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: (``board``, ``trusted``, ``wake``, ``wake_owner``). A row carrying anything
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``), plus the
+#: immutable ``repo_id`` a Quick-chat thread keys its identity by. A row carrying
+#: anything
 #: else is refused rather than read, so a second declaration cannot be smuggled
 #: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake", "wake_owner"})
+                          "board", "trusted", "wake", "wake_owner", "reports_to",
+                          "repo_id"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 
@@ -1397,8 +1408,10 @@ class WakeRoute:
     """One running assignment's reachability, exactly as ``derive_routes`` emits it.
 
     A route is the mailbox (``session``), the trust set and the board of one
-    ``binding_id``+``generation``. It carries no instance id, account or
-    credential: a route that named one would tie a role to one machine again.
+    ``binding_id``+``generation``, plus -- for a Quick-chat thread -- the
+    immutable ``repo_id`` its identity is keyed by. It carries no instance id,
+    account or credential: a route that named one would tie a role to one machine
+    again.
     """
 
     role: str
@@ -1410,6 +1423,11 @@ class WakeRoute:
     trusted: tuple[str, ...] = ()
     wake: bool = True
     wake_owner: str = "relay"
+    #: The repository's immutable numeric id, when the route names one. A
+    #: Quick-chat thread resolves by ``(repo_id, issue)``, so ``#12`` in one
+    #: repository can never bind to ``#12`` in another; a role route that names
+    #: none is not a Quick-chat thread.
+    repo_id: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1430,6 +1448,8 @@ class WakeRoute:
                               "declare wake = false")
         if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
             raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
+        if self.repo_id is not None and (type(self.repo_id) is not int or self.repo_id < 1):
+            raise WakeRefused("a route's repo_id must be a positive integer")
         trusted = tuple(_route_text(login, "trusted login")
                         for login in (self.trusted or ()))
         if self.wake and not trusted:
@@ -1456,7 +1476,8 @@ class WakeRoute:
                    generation=route["generation"], session=route["session"],
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
                    wake=route.get("wake", True),
-                   wake_owner=str(route.get("wake_owner") or "relay"))
+                   wake_owner=str(route.get("wake_owner") or "relay"),
+                   repo_id=route.get("repo_id"))
 
     @property
     def repository(self) -> str:
@@ -1479,7 +1500,8 @@ class WakeRoute:
     def to_dict(self) -> dict[str, Any]:
         return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
                 "generation": self.generation, "session": self.session,
-                "board": self.board, "trusted": list(self.trusted), "wake": self.wake}
+                "board": self.board, "trusted": list(self.trusted),
+                "wake": self.wake, "repo_id": self.repo_id}
 
 
 class JobObservation(Protocol):
@@ -1569,10 +1591,26 @@ class LaunchOnWake:
 
     # -- the ``watch_board_file`` adapter contract ------------------------
     def deliver_one(self, comment: Any) -> "boards.DeliveryOutcome":
-        """Admit one actionable message: queue it on the running job, or launch one."""
+        """Admit one actionable message: queue it on the running job, or launch one.
+
+        The one interrupt decision is read from the post's own persisted
+        ``@line``/``@interrupt`` witness (:meth:`interrupt_decision`), never the
+        board type: a post whose line queued its kind -- or one carrying no
+        witness at all -- is delivered without a wake, so two lines to one
+        recipient that disagree on urgency cannot falsely wake.
+        """
         refusal = self._eligibility_refusal()
         if refusal is not None:
             return boards.DeliveryOutcome("refused", reason=refusal)
+        interrupting, reason = self.interrupt_decision(comment)
+        if not interrupting:
+            # A delivered-but-not-woken post is a ``queued`` outcome; boards
+            # requires a nonempty receipt on a delivered state, so the post's
+            # own stable identity is the evidence that it reached the queue.
+            receipt = getattr(comment, "logical_id", None) or getattr(
+                comment, "comment_id", "")
+            return boards.DeliveryOutcome("queued", receipt=str(receipt or ""),
+                                          reason=reason)
         running = self.jobs.running_job(self.route)
         if running == JOB_UNKNOWN:
             return boards.DeliveryOutcome(
@@ -1583,6 +1621,27 @@ class LaunchOnWake:
         if running:
             return boards.DeliveryOutcome("queued", receipt=str(running))
         return self._launch(comment)
+
+    def interrupt_decision(self, comment: Any) -> tuple[bool, str]:
+        """The one interrupt decision for a delivered post, from its own persisted
+        ``@line``/``@interrupt`` witness and never the board type (CL-2).
+
+        ``otto.comms.plan_send`` prepends that witness to the post body, so this
+        reads it back through :func:`otto.comms.parse_witness` and fails closed:
+        a body with no witness, or an absent, unknown or malformed decision,
+        reads as ``queue`` -- delivered, never woken. The recipient's own
+        :func:`otto.boards.wake_decision` may only downgrade this further.
+        """
+        from . import comms as comms_module
+
+        body = getattr(getattr(comment, "message", None), "body", None)
+        if not body:
+            body = getattr(comment, "body", "") or ""
+        line, decision = comms_module.parse_witness(body)
+        if comms_module.effective_wake(decision):
+            return True, f"line {line or '-'} persisted {comms_module.INTERRUPT}"
+        return False, (f"line {line or '-'} persisted {comms_module.QUEUE}: "
+                       "delivered, no wake")
 
     def reconcile(self, entry: Any) -> "boards.DeliveryOutcome":
         """Settle one ambiguous entry by its deterministic job id, never a re-baseline."""
@@ -1719,6 +1778,43 @@ class LaunchOnWake:
         status = "unknown" if delivery.status == launch.UNCERTAIN_AFTER_START else "refused"
         return boards.DeliveryOutcome(
             status, reason=f"the {delivery.backend} backend {delivery.status}: {delivery.detail}")
+
+
+# --- the one wake path: an eligible role chat and a Quick chat ------------
+
+
+def wake_path(route: WakeRoute | Mapping[str, Any], *, workspace: Path | str,
+              renderer: Any, state_dir: Path | str,
+              jobs: JobObservation | None = None, backend: Any = None, routes: Any = None,
+              ttl_seconds: int | None = None, clock=time.time,
+              thread: Any = None, fence: Any = None, bot_logins: Iterable[str] = (),
+              stop: Any = None) -> Any:
+    """HC-4b.5: the single wake path a role chat and a Quick chat both run on.
+
+    A role's board and a Quick-chat thread are the same boarding act -- one
+    trusted message, one bounded on-demand worker and one durable queue -- so
+    both are built here over *one* :class:`LaunchOnWake`, sharing the same
+    injected observer (``jobs``), backend, route projection and state directory.
+    A Quick-chat thread (named by ``thread``) is returned wrapped in its
+    archive/reopen guard (:class:`otto.runtime.quick_chat.QuickChatWake`); a role
+    route is returned as the bare adapter. The choice is data -- a binding or a
+    fence, never a second code path -- so two wake paths cannot drift apart.
+    """
+    adapter = LaunchOnWake(
+        route=route, workspace=workspace, renderer=renderer, jobs=jobs,
+        backend=backend, routes=routes, state_dir=state_dir,
+        ttl_seconds=ttl_seconds, clock=clock)
+    if thread is None and fence is None:
+        return adapter
+    # Imported on use, exactly as ``_launch_module`` reaches ``launch``: a wheel
+    # that never wakes a Quick chat never imports the thread module.
+    from .runtime import quick_chat
+    if thread is None:
+        raise WakeRefused("a Quick-chat wake path needs its thread binding")
+    if fence is None:
+        raise WakeRefused("a Quick-chat wake path needs its archive/reopen fence")
+    return quick_chat.QuickChatWake(thread, adapter=adapter, fence=fence,
+                                    bot_logins=bot_logins, stop=stop, clock=clock)
 
 
 # --- the #502 driver, loaded from the operator's checkout ----------------

@@ -315,7 +315,13 @@ def dedupe_turns(turns, *, default_launch=None):
     effective, tainted, errors = {}, set(), []
     for event_id in order:
         turn = by_event[event_id]
-        key = (turn["launch_id"] or default_launch, turn["turn"])
+        launch = turn["launch_id"]
+        if launch is not None and default_launch is not None and launch != default_launch:
+            errors.append(
+                f"turn {event_id} belongs to launch {launch}, not the enclosing "
+                f"launch {default_launch}; excluded")
+            continue
+        key = (launch or default_launch, turn["turn"])
         if key in tainted:
             continue
         head = effective.get(key)

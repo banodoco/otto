@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from otto import contribution_auto_merge as planning
+from otto.config import ContributionConfig
 from test_contribution import (
     BASE, BASE_TREE, DOC, EDIT, HEAD, HEAD_TREE, FakeRead, changed, fixture, permission, tree_response,
 )
@@ -21,6 +22,14 @@ RECORD = "projects/contribution-automation/plan.md"
 MERGED = "8" * 40
 BOT = {"id": ACTOR.user_id, "login": ACTOR.login, "type": "Bot"}
 FOREIGN = {"enabled_by": {"id": 901, "login": "other[bot]", "type": "Bot"}}
+
+
+def activation(target, auto_merge):
+    """Re-bind a fixture's workspace activation without changing its identity."""
+    workspace = replace(target.workspace,
+                        config=replace(target.workspace.config,
+                                       contribution=ContributionConfig(auto_merge=auto_merge)))
+    return replace(target, workspace=workspace)
 
 
 class DisposableVenue:
@@ -38,7 +47,7 @@ class DisposableVenue:
     lose_readback = False
 
     def __init__(self, path=RECORD, before=DOC, after=EDIT):
-        self.target = fixture(rules={path: ("Editorial",)})
+        self.target = activation(fixture(rules={path: ("Editorial",)}), True)
         self.reader = r = FakeRead(self.target)
         r.responses[r.prefix]["default_branch"] = "main"
         base, head, files = changed(self.target, old_path=path, before=before, after=after)
@@ -342,6 +351,31 @@ class ScopedCallerTests(unittest.TestCase):
                           {RECORD: ("Editorial",)}))
         self.assertIn(MERGED, output)
         self.assertEqual(self.venue.branch["sha"], MERGED)
+
+    def test_workspace_config_binding_gates_the_effect(self):
+        # Declared on: the scoped caller reads `[contribution] auto_merge` and
+        # reaches the protected branch once, settling under venue guarantees.
+        self.assertTrue(self.venue.target.workspace.config.contribution.auto_merge)
+        code, output = self.call(disposable=self.venue)
+        self.assertEqual(code, 0, output)
+        self.assertIn(MERGED, output)
+        self.assertEqual(self.venue.actions,
+                         [("enable", 7), ("protect", 7), ("merge", 7), ("readback", 7)])
+        self.assertEqual(self.venue.branch["sha"], MERGED)
+        # Default off (the table absent, or `false`): the same caller refuses and
+        # never stages a request, preserving RS1-F1's read-only behaviour.
+        for auto_merge in (False,):
+            with self.subTest(auto_merge=auto_merge):
+                venue = DisposableVenue()
+                before = deepcopy(venue.reader.pr)
+                venue.target = activation(venue.target, auto_merge)
+                with patch.object(planning, "_trusted_target", return_value=venue.target):
+                    code, output = self.call(disposable=venue)
+                self.assertEqual(code, 1, output)
+                self.assertNotIn(MERGED, output)
+                self.assertFalse(venue.actions)
+                self.assertIsNone(venue.reader.pr["auto_merge"])
+                self.assertEqual(venue.reader.pr, before)
 
     def test_ambient_input_cannot_activate_a_writer(self):
         self.env["OTTO_AUTO_MERGE"] = "true"

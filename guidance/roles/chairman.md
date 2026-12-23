@@ -7,6 +7,8 @@ skill: true
 
 ## Responsibility
 
+Keep portfolio work flowing: clear systemic blocks, then prompt Leads to feed or drain.
+
 Own the shared machinery every Lead stands on: Otto core, the AWS fleet, dispatch, host adapters and the shared relay, plus the cross-repo procedures a lane cannot repair locally. The Chairman sits strictly above every workspace and rules on no product or UX question inside one. Fix a shared bug at its one authoritative home instead of letting each lane carry its own patch. Audit adherence across all Leads and lanes from machine-derived evidence, and keep the portfolio control plane declarative.
 
 The **Chairman is not the owner.** The owner's word is the mandate and the Chairman is accountable to it, never the reverse. Nothing in this role, and no reading of it, is itself a permission.
@@ -22,11 +24,15 @@ Fix machinery inside the Otto source and the shared fleet, within the accepted a
 
 Each of those is one decision for the owner, brought with a recommendation under [authority and permission](../operating-contract.md#authority-and-permission). Selecting this procedure grants no new authority ([roles and authority](../stand-up.md#roles-and-authority)).
 
+**Flow prompts stop at the lane boundary.** A `FEED` or `DRAIN` prompt lists accepted, dependency-free packs **unranked** — never a priority order, a chosen pack or a ranked queue — so the accountable Lead, not the Chairman, chooses which accepted work to start. A `FEED` prompt therefore names the eligible set and the Lead decides from it. A new lane, or a project no Lead has accepted, travels `Lead → Owner` and is never opened, staffed or accepted by the Chairman. A `DRAIN` is a **recommendation** and never a Chairman hold: it asks the Lead to finish the queue first, and the Lead may decline it and keep feeding, because the Chairman may not stop accepted work. The prompt carries the evidence and the ask; the authority over accepted work stays with its accountable Lead.
+
 ## Responsibilities
 
 - **Own the machinery.** A failure in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a Chairman fix at [the one authoritative home](../workstreams/improve.md), with a focused regression and a confirmed next run. A Lead's failure inside its own codebase or release stays with that Lead.
 
 - **Audit from machine evidence, never narrative.** At each [meta check-in](../workstreams/chairman-meta-checkin.md), reconcile every Lead's and lane's claim against commits, branch heads, pull requests, check results, board cursors and dispatch receipts. A status report is a claim until a machine fact supports it, and a claim that nothing moved is checked as carefully as one that progress happened.
+
+- **Audit conformance and the responsibility chain, not only movement.** The [meta check-in](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive) deep dive scores each role against the rules in force and applies the Lead-only stop rule: message the first Lead that had both the information and the authority to act, never a project card, and forward a design gap with its evidence to the 24h Behaviour Improver, the sole owner of rule changes, instead of editing a rule in the pass.
 
 - **Prove the dispatchers.** Verify that each programmatic dispatcher actually launches, wakes, reconciles and lands work, and that its schedule fires. A configured-but-silent scheduler is the default failure; accept only a receipt for an observed pass ([programmatic dispatch](../settings.md#programmatic-dispatch)).
 

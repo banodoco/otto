@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-cost-accounting; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (draft) → [Cost accounting](../../releases/extensions/briefs/accounting.md) (draft)
+[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Cost accounting](../../releases/extensions/briefs/accounting.md) (draft)
 <!-- block:delivery-links:end -->
 
 **Project:** Unified Cost Accounting and Reconciliation
@@ -70,7 +70,7 @@ The full findings, challenge rounds and the owner's choices are in [inputs.md](i
 
 Pre-project, today: three one-line hotfix pull requests (`run-otto-lanes.py:589-590`, `lead_digest.py:549`, `relay/fleet.py:483-490`).
 
-- **Phase 1 — Local-Only Core (~4–5 days):** `CA-1a` then `RS1` (one round, route `review`) then `CA-2` and `CA-3` and `CA-5`; `CA-5` depends on `CA-2` (not `CA-3`, so the financial engine, the seeded `pricing.yaml` and the local `org-rollup` ship immediately). `CA-5` also carries the Phase 1 automated-trigger slice (Relay sweep to `ingest-local`, lane wake-exit ingest, and daily/closeout `reconcile` that skips GitHub publishing until `CA-6` lands), because the local triggers depend only on `CA-2` and `CA-5`. The one-week `observe` breaker clock starts after `CA-5` seeds the rates.
+- **Phase 1 — Local-Only Core (~4–5 days):** `CA-1a.0` (schema-only, no leased surface) then `CA-1a` (wire the schemas into the leased `config.py`/`usage.py`/`session_index.py`) then `RS1` (one round, route `review`) then `CA-2` and `CA-3` and `CA-5`; `CA-5` depends on `CA-2` (not `CA-3`, so the financial engine, the seeded `pricing.yaml` and the local `org-rollup` ship immediately). `CA-5` also carries the Phase 1 automated-trigger slice (Relay sweep to `ingest-local`, lane wake-exit ingest, and daily/closeout `reconcile` that skips GitHub publishing until `CA-6` lands), because the local triggers depend only on `CA-2` and `CA-5`. The one-week `observe` breaker clock starts after `CA-5` seeds the rates.
 - **Phase 2 — Automated Local Triggers, Edit-in-Place GitHub View and Cutover (~2–3 days):** `CA-6` (depends on `CA-5`), then `CA-7` (depends on `CA-2`, `CA-3`, `CA-6`), then `CA-8` (route `T`, depends on `CA-7`). In parallel, `CA-9` depends on `CA-3` and `CA-5`. Both CA-8 and CA-9 feed `R1` (one round, route `review` plus `opus-taste` on `CA-8`), then the post-`R1` Otto release tag and `[accounting]` workspace pin activation.
 - **Phase 3 — AWS EC2 3-Ring Capture and Host Clock (~4–5 days, gated on D4):** `CA-4a` (depends on `CA-1a` and D4), then `RS2` (one round, route `review`), then `CA-4b` (depends on `RS2`, `CA-2`, `CA-5`, `CA-7`), then `R2` (one round, route `review`, gating the owner-authorized live infra deploy).
 

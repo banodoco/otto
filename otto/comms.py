@@ -1,0 +1,624 @@
+"""CL-2 -- the comms verb's send-side read, honest receipts and the one
+persisted ``@line``/``@interrupt`` witness.
+
+The declared line policy is ``otto.correspondence`` (CL-1): a role's
+``[[role.<abstract>.lines]]`` resolved over ``[bindings.<assignment>]``. This
+module is the *sender's* half of that policy, and it is deliberately small and
+pure -- no store, no network, no timer -- so the send path and the wake path
+read **one** decision and cannot disagree:
+
+* ``line_interrupt`` derives the single ``(line, kind)`` interrupt decision.
+  There is no ``--interrupt`` and no ``--queue`` flag: a sender cannot choose
+  urgency, only the line and the kind can.
+* ``render_witness`` writes that decision into the posted comment's own field
+  block beside the existing ``@body-fields`` marker (``@line: <name>``,
+  ``@interrupt: interrupt|queue``); ``parse_witness`` reads it back and fails
+  **closed** -- absent, unknown or malformed reads as ``queue`` -- so the wake
+  path consumes the persisted field and never the board type, and two lines to
+  one recipient that disagree on urgency cannot falsely wake.
+* ``validate_escalation`` is the escalation friction: an ``escalation`` line
+  needs the structured body (``blocked``, ``tried``, ``consequence``) and a
+  line bound to the owner needs one decision, its options, a recommendation and
+  the default if unanswered, with **every** missing field reported at once.
+* ``reply_deadline`` computes the ``reply due by`` instant from the ask's
+  authoritative posted timestamp and the line's ``reply_within`` window.
+* ``render_receipt`` prints the **observed** outcome -- never a bare ``Sent``
+  and never a wake the post cannot prove.
+
+Part 2 (the board reader that builds the ``--for-ask`` index and the wake-path
+call site) is tracked in the card; this module exports the seams it consumes.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_flow_lines,
+                      parse_checkin, render_checkin, render_dive_brief as render_dive_brief)
+from .correspondence import CorrespondenceError as CorrespondenceError
+from .correspondence import resolve_declared_line
+
+#: The two persisted interrupt decisions. The sender never sets this directly;
+#: ``line_interrupt`` derives it from the line's declaration and the kind.
+INTERRUPT = "interrupt"
+QUEUE = "queue"
+DECISIONS = (INTERRUPT, QUEUE)
+#: The persisted field markers the send path writes and the wake path reads.
+LINE_FIELD = "@line"
+INTERRUPT_FIELD = "@interrupt"
+_MARKER = re.compile(r"^@(line|interrupt)\s*:\s*(.*)$")
+
+#: The structured body an ``escalation`` line requires: what is blocked, what
+#: was tried and the consequence of waiting.
+ESCALATION_FIELDS = ("blocked", "tried", "consequence")
+#: The role a line addresses when it asks the owner for a decision.
+OWNER_ROLE = "owner"
+#: The four fields a line bound to the owner requires.
+OWNER_FIELDS = ("decision", "options", "recommendation", "default")
+
+_DURATION = re.compile(r"^([1-9]\d*)([smhd])$")
+_UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
+
+
+class CommsError(ValueError):
+    """A send is refused before any post, naming the missing or wrong value."""
+
+
+def line_interrupt(line, kind: str) -> str:
+    """The one ``(line, kind)`` interrupt decision: ``interrupt`` or ``queue``.
+
+    ``line`` carries the declared ``interrupt_kinds`` (a ``CommsLine`` or a
+    ``LineResolution``, both expose ``interrupt_kinds``). A kind the line does
+    not list -- including ``REQUEST`` on a line that excludes it, and every
+    ``STATUS`` -- is ``queue``: the promotion gate alone is not that
+    enforcement, and no sender flag can override it.
+    """
+    return INTERRUPT if kind in tuple(getattr(line, "interrupt_kinds", ())) else QUEUE
+
+
+def render_witness(line_name: str, decision: str) -> str:
+    """The two persisted marker lines, exactly as the reader parses them."""
+    if decision not in DECISIONS:
+        raise CommsError(f"interrupt decision {decision!r} is not one of {', '.join(DECISIONS)}")
+    return f"{LINE_FIELD}: {line_name}\n{INTERRUPT_FIELD}: {decision}"
+
+
+def _split_header_block(body: str) -> tuple[list[str], list[str]]:
+    """The leading ``name: value`` block and the remainder, split at the first
+    blank line exactly as :func:`parse_field_block` and the board form reader do."""
+    lines = (body or "").split("\n")
+    for index, line in enumerate(lines):
+        if not line.strip():
+            return lines[:index], lines[index:]
+    return lines, []
+
+
+def strip_sender_markers(body: str) -> str:
+    """Drop sender-supplied ``@line``/``@interrupt`` markers from the leading
+    field block, keeping every other line and all prose after the blank line.
+
+    The send path owns the persisted witness: ``@line``/``@interrupt`` are
+    reserved markers, so a body that carries its own is stripped before the
+    authoritative witness is prepended. A sender therefore cannot set urgency
+    (``@interrupt: interrupt``) or retarget the line, and prose that merely
+    quotes a marker after the blank line is left verbatim and never parsed."""
+    header, rest = _split_header_block(body)
+    kept = [line for line in header if not _MARKER.match(line.strip())]
+    return "\n".join(kept + rest)
+
+
+def parse_witness(text: str) -> tuple[str | None, str]:
+    """Read ``(@line, @interrupt)`` from the **leading header block**, failing closed.
+
+    Only the leading field block (up to the first blank line) is read, and only
+    the **first** well-formed ``@line``/``@interrupt`` marker decides: the send
+    path prepends the authoritative witness, so a later sender-supplied marker
+    (in the header block or after the blank line) can never shadow it. An absent,
+    unknown or malformed decision reads as ``queue`` (the safe default: a post is
+    always delivered, a queued one never wakes); a body with no witness yields
+    ``(None, queue)``."""
+    header, _rest = _split_header_block(text)
+    line_name, decision = None, QUEUE
+    line_seen = interrupt_seen = False
+    for raw in header:
+        match = _MARKER.match(raw.strip())
+        if not match:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        if key == "line":
+            if not line_seen:
+                line_seen = True
+                line_name = value or None
+        elif not interrupt_seen:
+            interrupt_seen = True
+            decision = value if value in DECISIONS else QUEUE
+    return line_name, decision
+
+
+def effective_wake(persisted_decision: str) -> bool:
+    """Whether a delivered post may wake its recipient, from the persisted field
+    alone. The wake path reads this and never the board type, so it fails
+    closed: anything but ``interrupt`` is ``queue``."""
+    return persisted_decision == INTERRUPT
+
+
+def parse_field_block(body: str) -> dict[str, str]:
+    """The leading ``name: value`` block of a posted body, ignoring markers.
+
+    Mirrors ``otto.boards.validate_body_form``: the block ends at the first
+    blank line, an ``@``-prefixed line is a reserved marker (the witness, or the
+    declared ``@body-fields`` form), and only the first occurrence of a name is
+    kept."""
+    fields: dict[str, str] = {}
+    for line in (body or "").splitlines():
+        if not line.strip():
+            break
+        name, sep, value = line.partition(":")
+        name = name.strip()
+        if not sep or name.startswith("@"):
+            continue
+        fields.setdefault(name, value.strip())
+    return fields
+
+
+def validate_escalation(line, *, fields, owner_role: str = OWNER_ROLE) -> list[str]:
+    """Every missing escalation/owner field at once, or an empty list.
+
+    An ``escalation`` line needs the structured body; a line whose resolved
+    recipient is the owner needs one decision, its options, a recommendation and
+    the default if unanswered. ``line`` may be a ``CommsLine`` (whose ``to`` is
+    the declared term) or a ``LineResolution`` (whose ``recipient`` is the
+    resolved role). The checks compose, so an escalation *to* the owner reports
+    all seven missing fields in one refusal rather than one per send."""
+    missing: list[str] = []
+    recipient = getattr(line, "recipient", None) or getattr(line, "to", None)
+    if getattr(line, "tier", None) == "escalation":
+        missing.extend(name for name in ESCALATION_FIELDS if not fields.get(name))
+    if recipient == owner_role:
+        missing.extend(name for name in OWNER_FIELDS if not fields.get(name))
+    return missing
+
+
+def escalation_skeleton(line, *, owner_role: str = OWNER_ROLE) -> str:
+    """A paste-ready body skeleton for a line that needs structured fields."""
+    names = []
+    recipient = getattr(line, "recipient", None) or getattr(line, "to", None)
+    if getattr(line, "tier", None) == "escalation":
+        names.extend(ESCALATION_FIELDS)
+    if recipient == owner_role:
+        names.extend(OWNER_FIELDS)
+    return "\n".join(f"{name}: <value>" for name in names)
+
+
+def _parse_duration(window: str) -> timedelta:
+    match = _DURATION.fullmatch(window or "")
+    if not match:
+        raise CommsError(
+            f"reply_within {window!r} is not a positive duration like '3h' or '30m'")
+    amount, unit = int(match.group(1)), match.group(2)
+    return timedelta(**{_UNITS[unit]: amount})
+
+
+
+def _parse_timestamp(value: str) -> datetime:
+    text = (value or "").strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise CommsError(f"posted timestamp {value!r} is not ISO-8601") from exc
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def reply_deadline(posted_at: str, reply_within: str | None) -> str | None:
+    """``posted_at + reply_within`` as UTC ISO-8601, or ``None`` without a window.
+
+    The window is measured from the ask's **authoritative posted timestamp**,
+    never from a local clock: a deadline computed anywhere re-derives the same
+    instant from the same post."""
+    if not reply_within:
+        return None
+    when = _parse_timestamp(posted_at) + _parse_duration(reply_within)
+    return when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+#: One ask the ``--for-ask`` index is built from: the parsed board message's
+#: routing labels, its ``@line`` witness and the provider's ``created_at``.
+@dataclass(frozen=True)
+class AskRecord:
+    message_id: str
+    line: str | None
+    recipient: str | None
+    run: str | None
+    posted_at: str | None
+    answered: bool
+
+
+def build_ask_index(records) -> dict:
+    """Index parsed board records by ``message_id`` for ``--for-ask``.
+
+    ``records`` is an iterable of ``(message, created_at)`` -- the recipient-
+    unfiltered board read (``otto.boards.read_messages``). Each ``message``
+    exposes ``message_id``, ``run``, ``to_role``, ``reply_to`` and a
+    ``@line``/``@interrupt`` witness in its ``body``. ``answered`` is true when
+    some record replies to the id (``reply_to == message_id``), which is what
+    makes a silence escalation refuse on an already-answered ask."""
+    parsed: dict = {}
+    replies: set = set()
+    for message, created_at in records:
+        message_id = getattr(message, "message_id", None)
+        if not message_id:
+            continue
+        reply_to = getattr(message, "reply_to", None)
+        if reply_to and reply_to != "none":
+            replies.add(reply_to)
+        line_name, _decision = parse_witness(getattr(message, "body", "") or "")
+        parsed.setdefault(message_id, (
+            line_name, getattr(message, "to_role", None),
+            getattr(message, "run", None), created_at))
+    return {message_id: AskRecord(message_id, line, recipient, run, posted_at,
+                                  message_id in replies)
+            for message_id, (line, recipient, run, posted_at) in parsed.items()}
+
+
+@dataclass(frozen=True)
+class Readback:
+    """One posted message re-read by its stable id: its persisted line witness.
+
+    ``found`` is false when no message on the board carries the id; ``line`` is
+    the ``@line`` name (``None`` when the witness is absent) and ``interrupt``
+    is the persisted ``@interrupt`` decision, failing closed to ``queue``."""
+
+    message_id: str
+    found: bool
+    line: str | None = None
+    interrupt: str = QUEUE
+
+
+def readback(records, message_id: str) -> Readback:
+    """Re-read one posted message by its stable ``message_id`` and never resend.
+
+    ``records`` is the same recipient-unfiltered board read
+    (:func:`otto.boards.read_messages`) the ask index uses. The sender's
+    reconciliation reads the persisted post back through this id -- its ``@line``
+    name and its ``@interrupt`` decision -- and never a resend and never the
+    recipient-only ``resolve`` (a lifecycle mutation, CL-3)."""
+    for message, _created_at in records:
+        if getattr(message, "message_id", None) != message_id:
+            continue
+        line, decision = parse_witness(getattr(message, "body", "") or "")
+        return Readback(message_id=message_id, found=True, line=line,
+                        interrupt=decision)
+    return Readback(message_id=message_id, found=False)
+
+
+def canonical_issue_ref(value: str) -> str | None:
+    """The canonical ``owner/repo#N`` form of an issue reference, lowercased.
+
+    GitHub issue references reach a command in more than one spelling that names
+    the *same* issue: ``Banodoco/Otto#839`` differs from the configured
+    ``banodoco/otto#839`` only in case, and a full URL
+    (``https://github.com/banodoco/otto/issues/839``) names it too. A caller
+    that compares a reference against a configured address must compare these
+    canonical forms, or a differently-spelled reference slips past the
+    comparison (CL-4 Pass 1 exclusion). Returns ``None`` for anything that is
+    not a recognisable issue reference, so an operational board name that is not
+    an issue reference is never mistaken for one.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    url = re.fullmatch(
+        r"https?://github\.com/([^/\s]+)/([^/\s]+)/issues/(\d+)/?(?:[#?].*)?",
+        text, re.IGNORECASE)
+    if url:
+        owner, repo, number = url.groups()
+        return f"{owner}/{repo}#{number}".lower()
+    short = re.fullmatch(r"([^/\s#]+)/([^/\s#]+)#(\d+)", text)
+    if short:
+        owner, repo, number = short.groups()
+        return f"{owner}/{repo}#{number}".lower()
+    return None
+
+
+def normalize_reconcile_text(text: str) -> str:
+    """The comparison form of a message body: line endings unified, trailing
+    whitespace and blank lines beside the content dropped.
+
+    Reconciliation must compare *content*, not byte layout: GitHub round-trips
+    ``\\r\\n`` and a re-render may differ only in trailing blank lines, neither
+    of which is a changed body. Interior blank lines and indentation are kept,
+    so two genuinely different bodies never normalize to the same string.
+    """
+    lines = [line.rstrip() for line in str(text or "").replace("\r\n", "\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def reconcile_posted(records, message_id: str, intended_body: str) -> "ReconcileResult":
+    """Reconcile an intended post against the record that already carries its id.
+
+    The deterministic ``message_id`` is namespaced by scope, so a retry after a
+    crash or a reassignment reuses the same id -- but the **content** may differ:
+    a check-in whose counts moved, or a dive record whose five fields changed,
+    reuses the id while the body is a genuinely new record. This reads the
+    comment already on the board back and compares its normalized body against
+    the body the caller was about to post:
+
+    * ``found`` is false when no record carries the id -- the caller posts;
+    * ``found`` with ``same`` true is an **idempotent replay** -- the caller
+      returns its receipt and posts nothing;
+    * ``found`` with ``same`` false is a **conflict** -- the caller must refuse
+      (non-zero exit), never silently discard the new body and never print an
+      unposted line.
+
+    ``records`` is the same recipient-unfiltered board read the ask index uses;
+    a failed read must be raised by the caller, never passed here as an empty
+    tuple."""
+    for message, _created_at in records:
+        if getattr(message, "message_id", None) != message_id:
+            continue
+        posted = normalize_reconcile_text(getattr(message, "body", "") or "")
+        return ReconcileResult(message_id=message_id, found=True,
+                               same=posted == normalize_reconcile_text(intended_body))
+    return ReconcileResult(message_id=message_id, found=False, same=False)
+
+
+@dataclass(frozen=True)
+class ReconcileResult:
+    """One posted record reconciled against an intended body (§CL-4)."""
+
+    message_id: str
+    found: bool
+    same: bool
+
+
+def check_silence_escalation(ask, *, now, line: str, recipient: str, run: str,
+                             reply_within: str | None) -> None:
+    """Refuse a ``--for-ask`` escalation that is unrelated, answered or early.
+
+    The named ask must sit on this escalation's own **line, recipient and run**
+    (a different one is unrelated); it must not already be answered; and its
+    declared ``reply_within`` window, measured from the ask's authoritative
+    posted timestamp, must have elapsed at ``now``. A send **at** the deadline
+    (``== reply_within``) is allowed; one instant before it (``< reply_within``)
+    is refused, so silence is never treated as escalation early."""
+    if ask.run != run or ask.recipient != recipient or ask.line != line:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r} names an unrelated ask "
+            f"(line {ask.line!r}, recipient {ask.recipient!r}, run {ask.run!r}); "
+            f"this escalation is line {line!r}, recipient {recipient!r}, run {run!r}")
+    if ask.answered:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r} is already answered; the ask is settled")
+    if not reply_within:
+        raise CommsError(
+            f"--for-ask {ask.message_id!r}: the ask's line declares no "
+            "reply_within window, so silence is not a deadline")
+    deadline = _parse_timestamp(ask.posted_at) + _parse_duration(reply_within)
+    moment = _parse_timestamp(now) if isinstance(now, str) else now
+    if moment < deadline:
+        due = deadline.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        raise CommsError(
+            f"--for-ask {ask.message_id!r}: the reply window has not elapsed "
+            f"(due {due}); silence is not yet escalation")
+
+
+def render_receipt(status: str, *, message_id: str | None = None,
+                   url: str | None = None, reason: str | None = None,
+                   role: str | None = None, reply_due_by: str | None = None) -> str:
+    """One honesty-checked receipt line for a send.
+
+    ``POSTED <url>`` proves a post and nothing more (a confirmed post is not a
+    request); ``QUEUED: <reason>`` is a paused recipient *or* an already live
+    holder; ``REROUTED -> <role>`` is a confirmed forwarding post; ``REFUSED``
+    and ``UNKNOWN`` keep their reason. The ``message_id`` is always printed so a
+    sender reads back by that stable id and never resends."""
+    if status == "POSTED":
+        head = f"POSTED {url}"
+    elif status == "REROUTED":
+        head = f"REROUTED -> {role}"
+    else:
+        head = f"{status}: {reason}"
+    parts = [head]
+    if message_id:
+        parts.append(f"message_id={message_id}")
+    if reply_due_by:
+        parts.append(f"reply due by {reply_due_by}")
+    return " ".join(parts)
+
+
+@dataclass(frozen=True)
+class SendPlan:
+    """Everything the post needs, resolved and validated before any network call."""
+
+    line_name: str
+    recipient: str
+    destination: str
+    kind: str
+    interrupt: str
+    message_id: str
+    body: str
+    reply_due_by: str | None
+    line: object
+
+
+def plan_send(name: str, *, kind: str, body: str, config, role: str,
+              message_id: str, binding=None, scope=None, candidates=(),
+              posted_at: str | None = None, owner_role: str = OWNER_ROLE) -> SendPlan:
+    """Resolve one declared line and validate the send, or refuse before posting.
+
+    Raises ``CorrespondenceError`` for an unresolved/ambiguous line (CL-1) and
+    ``CommsError`` for a missing structured field; both happen **before** any
+    post, so a refused send is a silent, side-effect-free act."""
+    resolved = resolve_declared_line(
+        name, config=config, role=role, binding=binding, scope=scope,
+        candidates=candidates)
+    fields = parse_field_block(body)
+    missing = validate_escalation(resolved, fields=fields, owner_role=owner_role)
+    if missing:
+        skeleton = escalation_skeleton(resolved, owner_role=owner_role)
+        raise CommsError(
+            f"line {name!r} needs fields: {', '.join(missing)}\n"
+            f"Required form:\n{skeleton}")
+    interrupt = line_interrupt(resolved, kind)
+    witness = render_witness(resolved.name, interrupt)
+    composed = witness + "\n" + strip_sender_markers(body)
+    deadline = reply_deadline(posted_at, resolved.reply_within) if posted_at else None
+    return SendPlan(
+        line_name=resolved.name, recipient=resolved.recipient,
+        destination=resolved.destination, kind=kind, interrupt=interrupt,
+        message_id=message_id, body=composed, reply_due_by=deadline,
+        line=resolved)
+
+
+#: The board type of a Deep Dive record. It is posted to the workspace's one
+#: declared Deep Dive log and never to a role board.
+DEEP_TYPE = "DEEP"
+#: The board type an authored ``REQUEST`` carries; only this type's body is
+#: linted for ``FLOW:`` lines (a typed dispatch payload that merely mentions
+#: ``FLOW`` is a value, not an authored prompt).
+REQUEST_TYPE = "REQUEST"
+
+
+def require_log_home(kind: str, target: str, log: str | None) -> None:
+    """Refuse a ``DEEP`` record that is not going to the configured Deep Dive log.
+
+    A Deep Dive has exactly one home: the workspace's declared
+    ``[boards] deep_dive_log``. ``comms send`` and ``board post`` both call this
+    before writing, so a ``DEEP`` record cannot be scattered onto a role board
+    and an absent declaration refuses (naming the key) rather than guessing one.
+    A non-``DEEP`` kind is always allowed and never inspected.
+    """
+    if kind != DEEP_TYPE:
+        return
+    if not log:
+        raise CommsError(
+            f"a {DEEP_TYPE} record needs the workspace Deep Dive log; declare "
+            "[boards] deep_dive_log = \"owner/repo#number\"")
+    if target != log:
+        raise CommsError(
+            f"a {DEEP_TYPE} record belongs to the workspace Deep Dive log {log!r}, "
+            f"never {target!r}")
+
+
+def lint_authored_request(kind: str, body: str) -> list[str]:
+    """``FLOW:`` problems in an **authored** ``REQUEST`` body, or an empty list.
+
+    Only the ``REQUEST`` type is linted, and only at the authored-write seams
+    (``comms send`` and ``board post`` of a human-authored ``REQUEST``); typed
+    dispatch payloads and every other kind are returned untouched, so a payload
+    that merely carries a ``FLOW`` value is never rewritten or refused.
+    """
+    return lint_flow_lines(body) if kind == REQUEST_TYPE else []
+
+
+@dataclass(frozen=True)
+class CheckinPlan:
+    """A check-in line and the post it closes, resolved before any network call."""
+
+    post: bool           # False when an unchanged pulse stays silent
+    line: str            # the parseable ``check-in:`` line, always printable
+    body: str
+    message_id: str
+    reason: str | None = None
+
+
+def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
+                 body: str) -> CheckinPlan:
+    """Plan one role's check-in: the line, its deterministic id, and whether it posts.
+
+    The message id is namespaced by **workspace, role and slot**
+    (``checkin:<workspace>:<role>:<slot>``), so one host per slot is not assumed
+    and a retry after a reassignment or a crash reuses the same id rather than
+    posting a second record. The line is **always** returned -- a silent pulse
+    still prints it, so silence can close the slot.
+
+    ``records`` is the recipient-unfiltered board read (``otto.boards.read_messages``);
+    the role's previous ``check-in:`` line is found among the records it authored.
+    A read that **failed** must be raised by the caller, never passed here as an
+    empty tuple: an empty tuple means "no prior line", which posts. A supplied
+    substantive ``body`` is **never** suppressed -- it always posts, whatever the
+    count comparison says; only a bodyless pulse with nothing changed is silent.
+    """
+    line_name = f"checkin:{workspace}:{role}:{slot}"
+    line = render_checkin_line(fields)
+    current = parse_checkin(line) or fields
+    previous = _previous_checkin(records, role)
+    post = bool(str(body or "").strip()) or not is_unchanged(previous, current)
+    reason = None if post else f"unchanged since {previous.get('slot')}"
+    return CheckinPlan(post=post, line=line, body=line if not body else f"{line}\n\n{body}",
+                       message_id=line_name, reason=reason)
+
+
+def render_checkin_line(fields: dict) -> str:
+    """Render the ``check-in:`` line from a parsed field mapping."""
+    ack = fields.get("ack") or "none"
+    return render_checkin(
+        state=fields.get("state", "ok"), slot=fields.get("slot", ""),
+        did=fields.get("did", 0), blocked=fields.get("blocked", 0), ack=ack,
+        next_at=fields.get("next"))
+
+
+def _previous_checkin(records, role: str) -> dict | None:
+    """The role's most recent ``check-in:`` line among the parsed board records."""
+    for message, _created_at in records:
+        if getattr(message, "from_role", None) != role:
+            continue
+        parsed = parse_checkin(getattr(message, "body", "") or "")
+        if parsed:
+            return parsed
+    return None
+
+
+@dataclass(frozen=True)
+class DivePlan:
+    """One Deep Dive record, resolved to its one home before any network call."""
+
+    repo: str
+    issue: int
+    message_id: str
+    body: str
+
+
+def plan_dive_record(body: str, *, workspace: str, role: str, slot: str,
+                     log: str | None) -> DivePlan:
+    """Plan one ``DEEP`` record: its five fields in order, and its one log home.
+
+    ``log`` is the workspace's declared ``[boards] deep_dive_log``; a missing
+    declaration **refuses** and names the key rather than falling back to a role
+    board (``require_log_home`` refuses the same way at the write seam -- naming
+    the configured log is never a substitute for the declaration). The record
+    must carry the five ``DEEP`` fields, in this order, one per line, in at most
+    ten lines. The message id is namespaced by workspace, role and slot
+    (``deep:<workspace>:<role>:<slot>``) and derived, so a retry reuses it.
+    """
+    require_log_home(DEEP_TYPE, log, log)
+    repo, _, number = str(log).partition("#")
+    try:
+        issue = int(number)
+    except ValueError as exc:
+        raise CommsError(
+            f"[boards] deep_dive_log {log!r} must end in 'owner/repo#number'") from exc
+    lines = [line for line in str(body or "").splitlines() if line.strip()]
+    if not lines:
+        raise CommsError(f"a {DEEP_TYPE} record must carry its five fields")
+    if len(lines) > DEEP_MAX_LINES:
+        raise CommsError(
+            f"a {DEEP_TYPE} record runs to at most {DEEP_MAX_LINES} lines, got {len(lines)}")
+    names = [line.partition(":")[0].strip() for line in lines[:len(DEEP_FIELDS)]]
+    if tuple(names) != DEEP_FIELDS:
+        raise CommsError(
+            "a DEEP record's fields must appear in this order: "
+            + ", ".join(DEEP_FIELDS))
+    missing = [name for name, line in zip(DEEP_FIELDS, lines)
+               if not line.partition(":")[2].strip()]
+    if missing:
+        raise CommsError(f"a DEEP record needs nonempty fields: {', '.join(missing)}")
+    return DivePlan(repo=repo, issue=issue,
+                    message_id=f"deep:{workspace}:{role}:{slot}", body=str(body))

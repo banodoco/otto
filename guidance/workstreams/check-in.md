@@ -1,7 +1,7 @@
 ---
 description: Reconcile active assignments and report progress at the agreed cadence or milestone.
 parent: otto:workstreams/coordination
-applies_to: leader, orchestrator, manager, worker
+applies_to: chairman, leader, orchestrator, manager, worker
 ---
 
 # Check in
@@ -28,7 +28,39 @@ The addressed STATUS or milestone names what changed, next action, blockers and 
 
 ## Report by role
 
-Leads, orchestrators and managers post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
+Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
+
+## The check-in line
+
+Every role writes **one** machine-readable line at the top of the message body; the outer envelope (`run`, `message_id`, `from`, `to`, `type`, `reply_to`) is unchanged:
+
+```text
+check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=7889332493,7889332501 | next=2026-12-22T19:10Z
+```
+
+- **state** — `ok` (progress), `idle` (healthy, nothing changed), `blocked` or `failed`.
+- **slot** — the obligation it answers; a worker names its `job:<id>`.
+- **did** / **blocked** — counts, and zero is a valid answer.
+- **ack** — every ask it handled, comma-separated, or `none`.
+- **next** — when it will next report, or `none` when finished.
+
+It is a plain field, not an `@` marker: `@line` and `@interrupt` are values the system writes, this one is written by the sender, and an `@word` in a GitHub comment can notify a real user. It goes at the **top of the body**, never in the header, where the parser rejects it as an unknown field. `next` becomes the next slot, capped at the role's cadence, so a role with no cron row still promises its next report; `next=none` is refused while its assignment is still active. Below the line, [what each role adds](#report-by-role) and the existing `DEEP` and `PASSIVE-FLAG` records are unchanged, and the line is the one the relay reads, so the board copy and the `omp-send` copy parse identically. A pulse with nothing changed posts no board message but still sends the line (`idle`) as its own `omp-send`, so "alive with nothing to say" looks different from "dead". This is the only home of the line and its grammar.
+
+### The subagent block
+
+A wake that farmed work out lists **every subagent it launched**, so a sibling that silently ran on the wrong model is visible on the board and not only in a host log. Write one line per subagent directly below the `check-in:` line:
+
+```text
+subagents: 2
+- role=scout check=ok route=N observed=<provider>/<model>
+- role=reviewer check=ok route=N observed=<provider>/<model>
+```
+
+A wake that launched no subagent writes `subagents: 0` and no bullets — an unstated list is never read as "none". The fields are the ones the wake record carries in `otto/adherence.py` (its `Subagent` record, schema `adherence/1`): `role` is the subagent's name, `route` is the model route it was **required** to run on, `observed` is the provider/model read from that subagent's own session file, and `check` is the verdict of comparing the two — one of `ok`, `mismatch` or `unknown`. **Only `ok` passes:** a `mismatch`, or an `unknown` whose session file could not be read, makes the wake record read `RED`, so the same failure that turns the record red is what the board shows. A subagent line that omits `observed`, or names no `route`, is itself a failure rather than a blank field.
+
+### Handoff — the relay launch fix (P4-5a / P4-7a)
+
+This block is the **Otto-repo half** of "make Personal Relay launch a new role with the right model, the right brief and working GitHub access, or refuse to start". The host-side half — the wake prelude syncing `task`/`smol`/`slow`/`designer` from `model-routing.yaml` and refusing to start when a role does not resolve — stays with the Chairman. The two controller cards **consume this schema**: a migrated schedule's wake record (`P4-5a`'s `otto/controller/**`, `P4-7a`'s relay migration) must list its subagents with the same `check` and `observed` fields, and `P4-7a`'s deletion of the overlapping relay reimplementations must not drop the check.
 
 ## Fast Pulse and Deep Dive
 
@@ -40,9 +72,10 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 
 ### Deep Dive — the fresh-eyes pattern
 
-- **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope, the boards and the prior `DEEP` records. The audited role prepares no dossier and no curated summary for it; a curated summary would pass that role's blind spots straight through.
+- **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope and its operational boards, rendered by `otto comms dive-brief --pass 1`. The brief **carries no prior `DEEP` records and no curated summary**: the audited role prepares no dossier, and a summary would pass that role's blind spots straight through. The workspace **Deep Dive log** is named in the brief as a **"Pass 2 only"** link — never opened in Pass 1, and `--pass 1` refuses the log address outright — and Pass 1 skips any older dive comments still sitting on its operational boards.
+- **Two passes, raw facts before history.** The dive reads in two ordered passes so the record it is auditing cannot anchor it: **Pass 1 collects the blind raw facts from the scope and operational boards alone and writes them down**, and **only in Pass 2 does the session open the workspace Deep Dive log — the prior `DEEP` records — and the decision lines**. A dive that opens the Deep Dive log first is not independent — it reports the previous view back as if it had measured it — so the provisional facts are saved before any history is opened, and the [Chairman meta check-in](chairman-meta-checkin.md#two-pass-scout-order) carries the eleven questions in that order.
 - **It investigates for itself.** The route `T` session decides what to look at, selects and directs its own cheap, read-only route `N` (`default_route`) `scout` helpers to map the lay of the land, follows anomalies on its own, and makes its own calls. It never grades the audited role inline from that role's own session.
-- **Verify and record.** It verifies **one random claim** against the raw Git/GitHub record before accepting the rest, writes one `DEEP` record in the fixed format below, and escalates only the one decision that is not its own.
+- **Verify and record.** After Pass 1's provisional facts are saved and Pass 2 has overlaid the history, it verifies **one random claim** against the raw Git/GitHub record before accepting the rest, posts one `DEEP` record to [its declared home](#deep-dive-record) in the fixed format below, and escalates only the one decision that is not its own.
 
 ### Fast Pulse and Deep Dive by role
 
@@ -69,10 +102,16 @@ Each level reads only the `DEEP` records of the level below it, never a verbal r
 
 ## Deep Dive record
 
-One record per Deep Dive, at most ten lines, five fields in this order:
+Every Deep Dive posts **exactly one `type: DEEP` comment** to the workspace's open **`"Deep Dive log — <workspace>"` issue** — its single declared home, written once in `[boards] deep_dive_log = "owner/repo#N"` — and **never to a role board**. The log is the one place the records accumulate, so a dive is read by its next reader at one address instead of being scattered across the boards the dive audited. Post it with `otto comms dive-record`: the verb reads the address from config and refuses to write anywhere else (there is no `--repo`/`--issue`), so a record cannot be scattered onto a role board.
+
+Write the five fields as `field: value` lines, in this order, one record per Deep Dive, at most ten lines:
 
 ```text
-window | pattern | evidence | change made | escalation
+window: <period>
+pattern: <what recurred>
+evidence: <raw machine reference>
+change made: <smallest durable correction>
+escalation: <owner and decision, or none>
 ```
 
 - **window** — the period this dive covers.
@@ -80,6 +119,8 @@ window | pattern | evidence | change made | escalation
 - **evidence** — the raw machine reference (commit, pull request, check run) you verified.
 - **change made** — the smallest durable correction at its one authoritative home.
 - **escalation** — the single decision routed upward, with its owner, or `none`.
+
+An **escalation is not part of the log entry's routing**: send it separately to the recipient's own board as a `type: REQUEST` that **links the dive comment**, so the record stays at its one home and the ask still reaches the role that must answer it. The "Deep Dive log — `<workspace>`" issue is a per-workspace convention, not a role board; the [Chairman](chairman-meta-checkin.md#fast-pulse-and-deep-dive) posts to its portfolio hub's Deep Dive log.
 
 ## Anti-amplification guardrail
 

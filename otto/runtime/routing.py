@@ -43,8 +43,10 @@ file raises, and no value is silently substituted.
 
 The same module mirrors an OMP agents directory into a ``config.yml``:
 ``python3 -m otto.runtime.routing sync-omp`` maps every ``@route`` an agent
-pins, plus ``task`` from ``defaults_by_role.worker``, into the ``modelRoles``
-block and leaves every other key untouched. Because those values become YAML
+pins, plus ``task`` and OMP's built-in subagent role aliases (``smol``,
+``slow``, ``designer`` — see :data:`OMP_ROLE_ALIASES`), from
+``defaults_by_role.worker`` into the ``modelRoles`` block, overridable per role
+by an ``omp_roles`` table, and leaves every other key untouched. Because those values become YAML
 lines, a route name or value carrying a control character is refused on load, a
 pinned rubric band the document omits is refused rather than skipped, a value
 that would not read back as itself is written as a quoted scalar instead, a
@@ -65,6 +67,8 @@ import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+from otto import exits
 
 __all__ = [
     "DEFAULT_FILENAME",
@@ -97,6 +101,10 @@ DEFAULT_FILENAME = "model-routing.yaml"
 #: The environment variable that names an explicit routing file.
 ENV_VAR = "OTTO_MODEL_ROUTING"
 
+#: The OMP subagent role aliases ``sync_omp_config`` manages (see the note on
+#: :data:`TOP_LEVEL_KEYS`). Documented here so a consumer can name them.
+OMP_ROLE_ALIASES: tuple[str, ...] = ("smol", "slow", "designer")
+
 #: The optional fields a route entry may carry; ``model`` is required.
 ROUTE_FIELDS = ("model", "effort", "transport", "delegate_to", "read_only",
                 "independent", "use_for")
@@ -109,7 +117,17 @@ REQUIRED_RUBRIC_ROUTES: tuple[str, ...] = ("N", "X", "S", "T")
 TRANSPORTS = ("native", "cli")
 
 #: The keys a routing document may carry at the top level.
-TOP_LEVEL_KEYS = ("name", "default_route", "defaults_by_role", "aliases", "routes")
+TOP_LEVEL_KEYS = ("name", "default_route", "defaults_by_role", "aliases", "omp_roles",
+                  "routes")
+
+#: OMP's built-in subagent role aliases. ``sync_omp_config`` mirrors each of
+#: these into the OMP ``config.yml`` ``modelRoles`` from ``defaults_by_role``,
+#: because an OMP subagent named for one of them (``scout``, ``librarian``,
+#: ``sonic``, ``reviewer``) is served by its role alias and falls back to OMP's
+#: own heavy default when that alias is unset. Pinning them at the cheap worker
+#: route keeps a subagent off the expensive default. A routing document may
+#: re-point any of them with an ``omp_roles`` table, and a route of the same
+#: name still wins outright.
 
 #: Keys that are structure rather than routes; a route may not reuse one.
 _RESERVED_ROUTE_NAMES = frozenset(TOP_LEVEL_KEYS) | {"routing_sha256", "managed_profile"}
@@ -398,6 +416,10 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         alias = _plain(str(alias), where="alias name")
         aliases[alias] = _text(value, where=f"aliases.{alias}")
 
+    omp_roles = {}
+    for role, value in _mapping(data.get("omp_roles"), where="omp_roles").items():
+        omp_roles[str(role)] = _text(value, where=f"omp_roles.{role}")
+
     raw_routes = _mapping(data.get("routes"), where="routes")
     if not raw_routes:
         raise ValueError("routing configuration defines no routes")
@@ -423,6 +445,8 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
     _known(default_route, where="default_route")
     for role, route in defaults_by_role.items():
         _known(route, where=f"defaults_by_role.{role}")
+    for role, route in omp_roles.items():
+        _known(route, where=f"omp_roles.{role}")
     for route, entry in routes.items():
         if entry["delegate_to"] is not None:
             _known(entry["delegate_to"], where=f"routes.{route}.delegate_to")
@@ -433,6 +457,7 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         "default_route": default_route,
         "defaults_by_role": defaults_by_role,
         "aliases": aliases,
+        "omp_roles": omp_roles,
         "routes": routes,
     }
 
@@ -960,11 +985,23 @@ def sync_omp_config(*, routing=None, path=None, workspace=None, env=None, config
                     agents_dir=None, check: bool = False) -> dict:
     """Mirror the ``@route`` references in an OMP agents directory into its config.
 
-    Exactly the ``modelRoles`` keys an agent pins as ``@route`` are managed,
-    plus ``task`` from ``defaults_by_role.worker`` when the routing document
-    names a worker default. Every other ``modelRoles`` key — ``default``,
-    ``smol``, ``slow``, ``vision``, ``designer`` — is left untouched, as is
-    every other section of the file.
+    Three kinds of ``modelRoles`` key are managed, all pointing at the routing
+    document:
+
+    * every ``modelRoles`` key an agent pins as ``@route`` (``S``, ``T``, ...);
+    * ``task`` from ``defaults_by_role.worker``; and
+    * OMP's built-in subagent role aliases (:data:`OMP_ROLE_ALIASES`: ``smol``,
+      ``slow``, ``designer``, plus any ``@<role>`` an agent pins that names one
+      of them), also from ``defaults_by_role.worker``.
+
+    The last group matters because an OMP subagent named for one of those roles
+    (``scout``, ``librarian``, ``sonic``, ``reviewer``) is served by its role
+    alias: with the alias unset it silently falls back to OMP's own heavy
+    default. A routing document re-points any alias with an ``omp_roles`` table
+    (``omp_roles: {smol: N}``), and a route of the same name (a route literally
+    called ``smol``) still wins outright. Every other ``modelRoles`` key —
+    ``default``, ``vision`` — is left untouched, as is every other section of
+    the file.
 
     A pinned name that is not a route is left alone only when it is one of
     OMP's own roles. A pinned rubric band (:data:`REQUIRED_RUBRIC_ROUTES`) the
@@ -994,6 +1031,22 @@ def sync_omp_config(*, routing=None, path=None, workspace=None, env=None, config
     worker = table["defaults_by_role"].get("worker")
     if worker:
         managed["task"] = _role_value(table["routes"][worker])
+        # OMP's built-in subagent role aliases fall back to OMP's own heavy
+        # default unless the config pins them, so mirror them from the worker
+        # route too, overridable per role by an ``omp_roles`` table and beaten
+        # outright by a route of the same name.
+        overrides = table.get("omp_roles") or {}
+        aliases = set(OMP_ROLE_ALIASES) | {name for name in references
+                                           if name in OMP_ROLE_ALIASES}
+        for alias in sorted(aliases - set(managed)):
+            if alias in table["routes"]:
+                # A route literally called ``smol`` (or ``slow``/``designer``)
+                # is the document's own binding for that name and wins outright.
+                managed[alias] = _role_value(table["routes"][alias])
+                continue
+            # The ``omp_roles`` table overrides one alias; otherwise the alias
+            # mirrors the worker route.
+            managed[alias] = _role_value(table["routes"][overrides.get(alias, worker)])
     text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
     updated, current = _apply_model_roles(text, managed)
     drift = []
@@ -1100,4 +1153,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through main()
-    raise SystemExit(main())
+    exits.run(main)

@@ -636,3 +636,313 @@ def render_pulse(view):
             lines.append(f"FINDING {finding.code}: {finding.detail} "
                          f"owner={finding.owner} action={finding.action}")
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Executive rollup: the Lead's twelve-line headline
+#
+# One unit: the **lane**. A lane is counted exactly once, in one state, by the
+# precedence needs-decision → moving → held → stalled — so a burst of activity
+# can never hide a decision that is waiting on someone. ``moving`` is real
+# progress (a card ticked, a merge, a commit or a dispatched tick inside the
+# window); ``stalled`` is open cards with none of those. A finished lane is
+# omitted rather than reported as a zero, and a lane whose window could not be
+# read is counted ``unknown`` instead of being reported as idle.
+#
+# Every non-moving row names its next mover — an orchestrator or the lead, never
+# the owner: the owner is reached only *through* the lead's escalation, which is
+# what ``lead: decide or escalate`` says. Overflow folds green lanes first into
+# ``+N more``, so the headline is never longer than ``EXECUTIVE_MAX_LINES``.
+#
+# These functions stay pure: the caller does the git and GitHub reads and hands
+# in plain rows.
+# --------------------------------------------------------------------------- #
+EXECUTIVE_MAX_LINES = 12
+LANE_NAME_WIDTH = 12
+LANE_BODY_WIDTH = 20
+#: Render order, and the mark that leads each state's row.
+LANE_STATES: tuple[tuple[str, str], ...] = (
+    ("stalled", "🔴"), ("needs-decision", "🟡"), ("held", "⚪"), ("moving", "🟢"),
+)
+LANE_ICON = dict(LANE_STATES)
+#: The one accountable mover per non-moving state, used whenever the caller
+#: names none (or names the owner): the owner acts only through the lead.
+LANE_DEFAULT_MOVER = {
+    "stalled": "lead: restart or release",
+    "needs-decision": "lead: decide or escalate",
+    "held": "lead: confirm hold",
+}
+#: Name fragments that mark a next mover as the owner rather than a mover.
+_OWNER_MOVER_MARKERS = ("peter", "@owner", "owner:", "otto-owner")
+
+
+@dataclass(frozen=True)
+class LaneEvidence:
+    """One lane's window evidence, as the caller read it.
+
+    ``done``/``merges``/``commits``/``ticks`` are counts inside the window;
+    ``decision``/``hold`` are the one phrase that names the pending call;
+    ``finished``/``unknown`` are the caller's own verdicts and always win.
+    """
+    name: str
+    done: int = 0
+    open_cards: int = 0
+    merges: int = 0
+    commits: int = 0
+    ticks: int = 0
+    decision: str = ""
+    hold: str = ""
+    next_mover: str = ""
+    finished: bool = False
+    unknown: bool = False
+
+    @classmethod
+    def of(cls, row):
+        """Accept a mapping for callers that assemble evidence from JSON."""
+        return row if isinstance(row, cls) else cls(**row)
+
+
+def lane_state(evidence):
+    """The one state a lane is counted in, by this module's precedence."""
+    if evidence.finished:
+        return "finished"
+    if evidence.unknown:
+        return "unknown"
+    if evidence.decision:
+        return "needs-decision"
+    if evidence.done or evidence.merges or evidence.commits or evidence.ticks:
+        return "moving"
+    if evidence.hold:
+        return "held"
+    if evidence.open_cards:
+        return "stalled"
+    return "finished"
+
+
+def next_mover(state, mover):
+    """A row's accountable mover: an orchestrator or the lead, never the owner.
+
+    Only the states that are waiting on someone have a mover; a moving lane's
+    row names none, and an owner — named or implied — is always re-routed to the
+    lead, which is the only party that can escalate an owner-only decision.
+    """
+    if state not in LANE_DEFAULT_MOVER:
+        return ""
+    text = str(mover or "").strip()
+    if not text or any(marker in text.lower() for marker in _OWNER_MOVER_MARKERS):
+        return LANE_DEFAULT_MOVER[state]
+    return text
+
+
+@dataclass(frozen=True)
+class ExecutiveRow:
+    """One lane's headline row, already classified and already routed."""
+    name: str
+    state: str
+    done: int = 0
+    open_cards: int = 0
+    merges: int = 0
+    commits: int = 0
+    ticks: int = 0
+    detail: str = ""
+    next_mover: str = ""
+
+
+@dataclass(frozen=True)
+class ExecutiveView:
+    """The Lead's headline: lane counts, what moved, and what is silent."""
+    workspace: str
+    hours: float
+    as_of: datetime
+    rows: tuple
+    counts: Mapping
+    cards: Mapping | None = None
+    repos: Mapping | None = None
+    silent: tuple = ()
+    unread: tuple = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "rows", tuple(self.rows))
+        object.__setattr__(self, "counts", frozen(self.counts))
+        object.__setattr__(self, "silent", tuple(self.silent))
+        object.__setattr__(self, "unread", tuple(self.unread))
+        for name in ("cards", "repos"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, frozen(value))
+
+
+def executive_view(*, workspace, hours, now, lanes, cards=None, repos=None,
+                   silent=(), unread=()):
+    """The pure projection behind ``render_executive``.
+
+    ``lanes`` is the caller's evidence (``LaneEvidence`` or its mapping form),
+    ``cards`` a ``card_delta`` result, ``repos`` a merge/commit/active summary,
+    ``silent`` the ``silent_repos`` rows and ``unread`` the repos that could not
+    be read at all. Nothing here reads a file, a repository or the network.
+    """
+    counts = {"stalled": 0, "needs-decision": 0, "held": 0, "moving": 0, "unknown": 0}
+    rows = []
+    for raw in lanes:
+        evidence = LaneEvidence.of(raw)
+        state = lane_state(evidence)
+        if state == "finished":
+            continue
+        counts[state] = counts.get(state, 0) + 1
+        if state == "unknown":
+            continue
+        detail = evidence.decision if state == "needs-decision" else evidence.hold
+        rows.append(ExecutiveRow(
+            evidence.name, state, evidence.done, evidence.open_cards,
+            evidence.merges, evidence.commits, evidence.ticks, detail,
+            next_mover(state, evidence.next_mover)))
+    # Within a state the busiest lane comes first, so an overflowing headline
+    # folds the quietest greens rather than an arbitrary alphabetical tail.
+    rank = {name: index for index, (name, _) in enumerate(LANE_STATES)}
+
+    def order(row):
+        if row.state == "moving":
+            return (rank[row.state], -(row.done + row.merges + row.commits + row.ticks), row.name)
+        if row.state == "stalled":
+            return (rank[row.state], -row.open_cards, row.name)
+        return (rank[row.state], 0, row.name)
+
+    rows.sort(key=order)
+    return ExecutiveView(str(workspace), float(hours), utc(now), tuple(rows),
+                         counts, cards, repos, tuple(silent),
+                         tuple(str(row.get("repo") if isinstance(row, Mapping) else row)
+                               for row in unread))
+
+
+def _counts_line(view):
+    line = " · ".join(f"{LANE_ICON[name]} {view.counts.get(name, 0)} {name}"
+                      for name, _ in LANE_STATES)
+    if view.counts.get("unknown"):
+        line += f" · ? {view.counts['unknown']} unknown"
+    # The ratio is by design: the reader acts on the split, not the total.
+    return f"{line}  (lanes)"
+
+
+def _percent(done, total):
+    if not total:
+        return "n/a"
+    return f"{100.0 * float(done) / float(total):.1f}%"
+
+
+def _cards_line(cards):
+    if not cards:
+        return "Cards   n/a"
+    if not cards.get("available"):
+        return f"Cards   n/a  ({cards.get('note') or 'no baseline in window history'})"
+    before, after = cards.get("total_before"), cards.get("total_after")
+    done_before, done_after = cards.get("done_before"), cards.get("done_after")
+    # Done and scope are shown apart on purpose: a card added while ten others
+    # were ticked is growth, not a regression.
+    return (f"Cards   {_percent(done_before, before)} → {_percent(done_after, after)}  "
+            f"({done_before} → {done_after} of {after} · "
+            f"+{cards.get('delta_done', 0)} done · +{cards.get('new', 0)} new)")
+
+
+def _repos_line(repos):
+    if not repos:
+        return "Repos   n/a"
+    return (f"Repos   {repos.get('merges', 0)} merges · {repos.get('commits', 0)} commits · "
+            f"{repos.get('active', 0)} of {repos.get('total', 0)} repos active")
+
+
+def _silent_line(view):
+    silent, unread = list(view.silent), list(view.unread)
+    if not silent and not unread:
+        return None
+    names = " · ".join(
+        f"{row.get('repo') if isinstance(row, Mapping) else row} = 0" for row in silent
+    ) or "none"
+    line = f"🔴 SILENT  {names}  (merges + commits)"
+    if unread:
+        line += f"  · ? {len(unread)} unread"
+    return line
+
+
+def _row_line(row):
+    body = f"+{row.done} · "
+    if row.state == "moving":
+        if row.merges:
+            return f"{LANE_ICON[row.state]} {row.name:<{LANE_NAME_WIDTH}} {body}{row.merges} merges"
+        if row.commits:
+            return f"{LANE_ICON[row.state]} {row.name:<{LANE_NAME_WIDTH}} {body}{row.commits} commits"
+        return f"{LANE_ICON[row.state]} {row.name:<{LANE_NAME_WIDTH}} {body}{row.ticks} ticks"
+    if row.state == "stalled":
+        body += f"{row.open_cards} open cards"
+    else:
+        body += row.detail or row.state
+    return f"{LANE_ICON[row.state]} {row.name:<{LANE_NAME_WIDTH}} {body:<{LANE_BODY_WIDTH}} → {row.next_mover}"
+
+
+def _fit_rows(rows, budget):
+    """``(shown, folded)`` for ``budget`` lines: greens fold before anything else."""
+    if len(rows) <= budget:
+        return list(rows), 0
+    keep = [row for row in rows if row.state != "moving"]
+    greens = [row for row in rows if row.state == "moving"]
+    room = max(budget - 1, 1)  # the "+N more" line the fold spends
+    if len(keep) >= room:
+        shown = keep[:room]
+    else:
+        shown = keep + greens[:room - len(keep)]
+    return shown, len(rows) - len(shown)
+
+
+def _hours_label(hours):
+    return f"{float(hours):g}h"
+
+
+def render_executive(view):
+    """The Lead's headline, capped at ``EXECUTIVE_MAX_LINES`` lines."""
+    lines = [
+        f"PULSE · {view.workspace} · last {_hours_label(view.hours)} · "
+        f"as of {view.as_of.strftime('%H:%M')}Z",
+        _counts_line(view),
+        _cards_line(view.cards),
+        _repos_line(view.repos),
+    ]
+    silent = _silent_line(view)
+    if silent:
+        lines.append(silent)
+    shown, folded = _fit_rows(view.rows, max(EXECUTIVE_MAX_LINES - len(lines), 1))
+    lines.extend(_row_line(row) for row in shown)
+    if folded:
+        lines.append(f"+{folded} more")
+    return "\n".join(lines) + "\n"
+
+
+def executive_lanes(snapshot, window):
+    """One ``LaneEvidence`` per lane scope, from the dispatch record alone.
+
+    The record answers what moved inside the window (card ticks and dispatched
+    starts/proofs/releases) and how many cards are still open; anything only git
+    or GitHub can see is the caller's to add. A lane whose tasks the record does
+    not cover is reported ``unknown``, never as idle.
+    """
+    graph = snapshot.scope
+    lanes = []
+    for lane in sorted(graph.lane_projects):
+        tasks = graph.tasks_for(lane)
+        states = {task: snapshot.tasks[task] for task in tasks if task in snapshot.tasks}
+        events = _events_for(snapshot, tasks)
+        counts = count_events(events, window)
+        open_cards = sum(1 for state in states.values() if state.lifecycle != "done")
+        waiting = any(state.phase == "proof" for state in states.values())
+        decisions = [signal for signal in snapshot.scope_signals
+                     if signal.resolution is None and signal.scope in graph.descendants(lane)]
+        decision = decisions[0] if decisions else None
+        lanes.append(LaneEvidence(
+            name=lane.split(":", 1)[1],
+            done=counts.accepts,
+            open_cards=open_cards,
+            ticks=counts.starts + counts.proofs + counts.releases,
+            decision=str(decision.signal_kind).replace("-", " ") if decision else "",
+            hold="proof waiting" if waiting and not counts.accepts else "",
+            next_mover=(f"{decision.owner_role}: answer or escalate" if decision else ""),
+            unknown=not tasks and not events,
+        ))
+    return tuple(lanes)

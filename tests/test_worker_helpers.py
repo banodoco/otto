@@ -16,6 +16,9 @@ scenario                     expected outcome
 ===========================  ==================================================
 N default                    a request with no route uses the binding route
 justified X                  a different route needs a recorded reason
+approved escalation          only a route the grant approves is reachable
+distinct helper identity     a new launch cannot reuse a live capacity slot
+parent exclusions            a helper brief keeps the parent's exclusions
 permitted delegation         a binding with no ``delegate_to`` cannot delegate
 same-call siblings           one call spawns several linked helpers
 restricted writes            paths outside the parent grant are refused
@@ -36,6 +39,7 @@ import hashlib
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -103,6 +107,7 @@ class Rig(unittest.TestCase):
         kwargs.setdefault("session", "session-root")
         kwargs.setdefault("route", "X")
         kwargs.setdefault("helper_route", _HELPER)
+        kwargs.setdefault("approved_routes", ("X",))
         kwargs.setdefault("scope", ("otto/hosts/", "tests/"))
         kwargs.setdefault("expires_at", 10_000.0)
         return ParentGrant(**kwargs)
@@ -134,6 +139,46 @@ class RouteResolution(Rig):
         self.assertEqual(launch.route, "X")
         self.assertEqual(launch.reason, "reproduce a crash race")
 
+    def test_a_route_the_grant_does_not_approve_is_refused(self):
+        # ``S`` is a real route, and the request even carries a reason, but this
+        # grant approves only ``X`` for escalation: a reason is not a permission.
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("design", route="S", reason="hard problem")],
+                              tool_call="call-1")
+        self.assertIn("helper-route-not-approved", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0)
+        self.assertEqual(launcher.store.children("op-root"), ())
+
+    def test_each_approved_escalation_route_is_reachable(self):
+        launcher = self.launcher(grant=self.grant(approved_routes=("S",)))
+        (launch,) = launcher.delegate(
+            [request("design", route="S", reason="the plan needs judgement")],
+            tool_call="call-1")
+        self.assertEqual(launch.route, "S")
+        self.assertEqual(launch.reason, "the plan needs judgement")
+
+    def test_the_helper_route_needs_no_separate_approval(self):
+        # The declared helper route is approved by declaration alone, even when
+        # the grant approves no other route at all.
+        grant = self.grant(approved_routes=())
+        self.assertTrue(grant.approves(_HELPER))
+        self.assertFalse(grant.approves("X"))
+        (launch,) = self.launcher(grant=grant).delegate(
+            [request("survey")], tool_call="call-1")
+        self.assertEqual(launch.route, _HELPER)
+
+    def test_an_unapproved_route_is_refused_before_a_sibling_is_charged(self):
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"),
+                               request("design", route="S", reason="hard problem")],
+                              tool_call="call-1")
+        self.assertIn("helper-route-not-approved", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0,
+                         "a refused call leaves no slot charged")
+        self.assertEqual(launcher.store.children("op-root"), ())
+
     def test_a_parent_without_delegate_to_may_not_delegate(self):
         launcher = self.launcher(grant=self.grant(helper_route=None))
         with self.assertRaises(HelperError) as caught:
@@ -152,6 +197,20 @@ class RouteResolution(Rig):
                                          expires_at=500.0)
         self.assertEqual((grant.route, grant.helper_route), ("X", "N"))
         self.assertTrue(grant.is_root)
+
+    def test_a_binding_may_name_the_routes_the_grant_approves(self):
+        grant = ParentGrant.from_binding(
+            {"role": "X", "delegate_to": "N", "approved_routes": ["X", "S"]},
+            parent_id="op-1", root_id="op-1", session="s-1", scope=("otto/",),
+            expires_at=500.0)
+        self.assertEqual(grant.approved_routes, ("X", "S"))
+        self.assertTrue(grant.approves("S"))
+        # An explicit argument wins over the binding's own list.
+        explicit = ParentGrant.from_binding(
+            {"role": "X", "delegate_to": "N", "approved_routes": ["S"]},
+            parent_id="op-1", root_id="op-1", session="s-1", scope=("otto/",),
+            expires_at=500.0, approved_routes=["X"])
+        self.assertEqual(explicit.approved_routes, ("X",))
 
 
 class SiblingLaunches(Rig):
@@ -187,6 +246,19 @@ class SiblingLaunches(Rig):
             store.record(changed)
         self.assertIn("conflicting helper launch", str(caught.exception))
 
+    def test_an_identical_replay_returns_the_recorded_launch(self):
+        store = HelperStore(self.root / "launches")
+        launch = HelperLaunch(
+            launch_id="fixed", parent_id="op-root", root_id="op-root", session="s",
+            tool_call_id="call-1", slot=0, name="survey", route="N", requested_route="",
+            reason="", brief_sha256="0" * 64, allowed_paths=("otto/hosts/",),
+            capacity_key="k", generation=1)
+        self.assertEqual(store.record(launch), launch)
+        # A lost reply re-sends the identical intent.  It must be idempotent even
+        # though JSON decodes ``allowed_paths`` back as a list, not a tuple.
+        self.assertEqual(store.record(launch), launch)
+        self.assertEqual(store.read("fixed"), launch)
+
 
 class BoundedGrant(Rig):
     def test_a_helper_may_not_write_outside_its_scope(self):
@@ -204,6 +276,20 @@ class BoundedGrant(Rig):
             tool_call="call-1")
         self.assertEqual(launch.allowed_paths, ("otto/hosts/",))
         self.assertEqual(len(launch.brief_sha256), 64)
+
+    def test_a_helper_brief_keeps_the_parent_exclusions(self):
+        # A helper may narrow its parent's exclusions, never drop them: the
+        # rendered brief carries the union of the parent's and the request's.
+        launcher = self.launcher(brief={**_BRIEF, "excluded_paths": ("otto/boards.py",)})
+        rendered = launcher._render(
+            request("survey", excluded_paths=("otto/hosts/base.py", "otto/boards.py")))
+        self.assertIn("otto/boards.py", rendered.text)
+        self.assertIn("otto/hosts/base.py", rendered.text)
+        # A union, not a concatenation: the shared exclusion is rendered once.
+        self.assertEqual(rendered.text.count("otto/boards.py"), 1)
+        (launch,) = launcher.delegate(
+            [request("survey", excluded_paths=("otto/hosts/base.py",))], tool_call="call-1")
+        self.assertEqual(launch.brief_sha256, rendered.sha256)
 
     def test_a_helper_may_not_delegate_further(self):
         nested = self.grant(parent_id="op-helper-1", root_id="op-root")
@@ -240,6 +326,28 @@ class CapacityCharge(Rig):
         self.assertFalse(launcher.release(launch, now=111.0))
         self.assertEqual(launcher.limits.occupancy(), 0)
 
+    def test_a_replayed_call_keeps_one_slot(self):
+        launcher = self.launcher(limits=self.limits(slots=2))
+        first = launcher.delegate([request("survey")], tool_call="call-1")
+        # The lost-reply retry of the same call is idempotent: one launch, one
+        # slot, and no false release of the live helper's slot.
+        second = launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual([l.launch_id for l in second], [l.launch_id for l in first])
+        self.assertEqual(launcher.limits.occupancy(), 1)
+
+    def test_a_reused_slot_is_not_released_by_a_later_refusal(self):
+        launcher = self.launcher(limits=self.limits(slots=1))
+        launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        # This call replays the live launch (reused, so nothing newly charged)
+        # and adds one the full pool cannot take.  The refusal releases only what
+        # the call charged -- nothing -- so the live helper keeps its slot.
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"), request("extra")], tool_call="call-1")
+        self.assertIn("capacity-full", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 1,
+                         "a replayed admission must not free the live helper's slot")
+
     def test_one_winner_for_a_final_slot(self):
         launcher = self.launcher(limits=self.limits(slots=1))
         barrier = threading.Barrier(50)
@@ -274,6 +382,62 @@ class CapacityCharge(Rig):
         self.assertEqual(launcher.limits.occupancy(), 0, "a refused call releases its charge")
         self.assertEqual(launcher.store.children("op-root"), ())
 
+    def test_same_named_siblings_in_one_call_are_refused(self):
+        # Two siblings named alike at one generation would share the capacity key
+        # ``{root}/{name}/{generation}`` -- one live slot for two launches.  The
+        # call is refused before anything is charged.
+        launcher = self.launcher()
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey"), request("survey")], tool_call="call-1")
+        self.assertIn("duplicate-helper-identity", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 0)
+        self.assertEqual(launcher.store.children("op-root"), ())
+
+    def test_same_named_siblings_at_distinct_generations_get_their_own_slots(self):
+        launcher = self.launcher(limits=self.limits(slots=2))
+        launches = launcher.delegate(
+            [request("survey"), request("survey", generation=2)], tool_call="call-1")
+        self.assertEqual([l.capacity_key for l in launches],
+                         ["op-root/survey/1", "op-root/survey/2"])
+        self.assertEqual(launcher.limits.occupancy(), 2)
+
+    def test_a_distinct_launch_cannot_reuse_a_live_capacity_key(self):
+        launcher = self.launcher()
+        (first,) = launcher.delegate([request("survey")], tool_call="call-1")
+        self.assertEqual(first.capacity_key, "op-root/survey/1")
+        # A later call -- and so a distinct launch id -- that lands on the same
+        # live key is refused: it would otherwise run as a second helper on the
+        # first helper's slot.  Only this attempt's own replay may reuse a key.
+        with self.assertRaises(HelperError) as caught:
+            launcher.delegate([request("survey")], tool_call="call-2")
+        self.assertIn("capacity-key-reused", str(caught.exception))
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        self.assertEqual([l.launch_id for l in launcher.store.children("op-root")],
+                         [first.launch_id])
+
+
+class _RacingHelperStore(HelperStore):
+    """A store whose first ``record`` pauses, widening the publication race.
+
+    The pause lands between a call's capacity charge and its intent write -- the
+    exact window in which a second call on the same task call can observe a
+    held-but-unrecorded key.
+    """
+
+    def __init__(self, root, *, pause=0.4):
+        super().__init__(root)
+        self._pause = pause
+        self._first = True
+        self._guard = threading.Lock()
+
+    def record(self, launch):
+        with self._guard:
+            first = self._first
+            self._first = False
+        if first:
+            time.sleep(self._pause)
+        return super().record(launch)
+
 
 class AtomicCall(Rig):
     def test_a_store_conflict_charges_no_slot(self):
@@ -298,6 +462,39 @@ class AtomicCall(Rig):
                          "a refused call must leave no slot charged")
         self.assertEqual(launcher.store.children("op-root"), (colliding,),
                          "the conflicting record is the only intent stored")
+
+    def test_overlapping_calls_on_one_task_call_serialize_publication(self):
+        # The store-conflict check, the charge and the record are one critical
+        # section per store.  Without it two overlapping calls on one task call
+        # interleave: the first has charged the identity but not yet recorded
+        # it, so the second sees the key held but the launch unrecorded and
+        # refuses with ``capacity-key-reused`` -- a spurious refusal of a
+        # legitimate sibling.  Serialized, both replay onto one intent.
+        store = _RacingHelperStore(self.root / "launches")
+        launcher = HelperLauncher(
+            store=store, limits=self.limits(slots=2), grant=self.grant(),
+            host=HelperHost("i-test", True), brief=dict(_BRIEF), clock=lambda: 100.0)
+        outcomes, guard = [], threading.Lock()
+
+        def run():
+            try:
+                (launch,) = launcher.delegate([request("survey")], tool_call="call-1")
+                value = launch.launch_id
+            except HelperError as error:
+                value = error
+            with guard:
+                outcomes.append(value)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        refusals = [o for o in outcomes if isinstance(o, HelperError)]
+        self.assertEqual(refusals, [], f"a concurrent call spuriously refused: {refusals}")
+        self.assertEqual(len(set(outcomes)), 1, "one task call, one helper identity")
+        self.assertEqual(launcher.limits.occupancy(), 1)
+        self.assertEqual(len(launcher.store.children("op-root")), 1)
 
 
 class StoreBoundary(Rig):

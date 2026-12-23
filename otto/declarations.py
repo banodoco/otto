@@ -20,7 +20,7 @@ from typing import Callable, Mapping
 
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
-from .records import _live_lines, load_records
+from .records import live_lines, load_records
 from .templates import _tables, _task_cell
 from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
 
@@ -38,6 +38,10 @@ BUILTIN_RESULTS = {
     "board-comment": ("url", "operation_id"),
 }
 _MISSING = object()
+
+#: A field named ``"*"`` in a :class:`Shape` is the open wildcard: every other
+#: key of that table takes the wildcard's spec instead of being refused.
+GRAMMAR_WILDCARD = "*"
 
 
 def _loc(source: DeclarationSourceMap, key) -> SourceLocation:
@@ -57,19 +61,24 @@ class F:
 
     ``kind`` is the TOML shape the field must take: ``"value"`` (unconstrained),
     ``"str"``, ``"int"``, ``"bool"`` or ``"array"``. ``nonempty`` and ``line``
-    tighten a string (or every string in an array); an unknown ``kind`` is
-    refused at construction. A field is data — the one walker in :func:`check`
-    is its only reader — so a grammar edit is a declaration edit and never a
-    second code path.
+    tighten a string (or every string in an array); ``items`` (only on an
+    ``"array"``) is the spec for every element, so an array of tables is data
+    too. An unknown ``kind``, or ``items`` off an array, is refused at
+    construction. A field is data — the one walker in :func:`check` is its only
+    reader — so a grammar edit is a declaration edit and never a second code
+    path.
     """
 
     kind: str = "value"
     nonempty: bool = True
     line: bool = False
+    items: object = None
 
     def __post_init__(self):
         if self.kind not in _VALID_KINDS:
             raise ValueError(f"unknown field kind {self.kind!r}")
+        if self.items is not None and self.kind != "array":
+            raise ValueError("items is only valid for an array field")
 
 
 @dataclass(frozen=True)
@@ -98,7 +107,7 @@ def _label(key) -> str:
     return str(key[-1]) if key else "declaration"
 
 
-def check(data, grammar, *, key=(), source=None, errors=None):
+def check(data, grammar, *, key=(), source=None, errors=None, label=None):
     """The one structural ``otto.toml`` walker.
 
     Walks ``data`` against ``grammar`` — a :class:`Shape` for a table or an
@@ -108,40 +117,87 @@ def check(data, grammar, *, key=(), source=None, errors=None):
     ``check`` is strictly structural: the ordered semantic passes run once over
     its result, never here, so the ``(declaration_or_None, located_errors)``
     order, wording and source keys are preserved.
+
+    ``label`` is the workspace reader's key-to-name function. Given it, every
+    refusal is qualified by the named table or field and an array is refused at
+    the element that breaks it — the wording ``otto.toml`` readers have always
+    reported. Without it the walker speaks the bare declaration wording.
     """
     errs = [] if errors is None else errors
     if isinstance(grammar, Shape):
+        name_of = label or _label
         if not isinstance(data, dict):
-            errs.append(_err(source, key, f"{_label(key)} must be a table"))
+            errs.append(_err(source, key, f"{name_of(key)} must be a table"))
             return {}, errs
-        names = tuple(name for name, _ in grammar.fields)
-        for name in data:
-            if name not in names:
-                errs.append(_err(source, key + (name,), f"unknown key {name!r}"))
+        specs = dict(grammar.fields)
+        wildcard = specs.get(GRAMMAR_WILDCARD)
+        for name, value in data.items():
+            spec = specs.get(name, wildcard)
+            if spec is None:
+                where = f" in {name_of(key)}" if label else ""
+                errs.append(_err(source, key + (name,), f"unknown key {name!r}{where}"))
+                continue
+            check(value, spec, key=key + (name,), source=source, errors=errs,
+                  label=label)
         for name in grammar.required:
             if name not in data:
-                errs.append(_err(source, key, f"missing required key {name!r}"))
+                where = f" in {name_of(key)}" if label else ""
+                errs.append(_err(source, key, f"missing required key {name!r}{where}"))
         return data, errs
+    prefix = f"{label(key)} " if label else ""
     if grammar.kind == "str":
+        if label and not isinstance(data, str):
+            errs.append(_err(source, key, f"{prefix}must be a string"))
+            return "", errs
         if not isinstance(data, str) or (grammar.nonempty and not data.strip()):
-            errs.append(_err(source, key, "must be a nonempty string"))
+            errs.append(_err(source, key, f"{prefix}must be a nonempty string"))
             return "", errs
         if grammar.line and any(c in data for c in "\r\n"):
-            errs.append(_err(source, key, "must be one line"))
+            errs.append(_err(source, key, f"{prefix}must be one line"))
         return data, errs
     if grammar.kind == "int":
         if not isinstance(data, int) or isinstance(data, bool):
-            errs.append(_err(source, key, "must be an integer"))
+            errs.append(_err(source, key, f"{prefix}must be an integer"))
             return 0, errs
         return data, errs
     if grammar.kind == "bool":
         if not isinstance(data, bool):
-            errs.append(_err(source, key, "must be a boolean"))
+            errs.append(_err(source, key, f"{prefix}must be a boolean"))
             return False, errs
         return data, errs
     if grammar.kind == "array":
-        if not isinstance(data, list) or (grammar.nonempty and not all(
-                isinstance(item, str) and item.strip() for item in data)):
+        tables = isinstance(grammar.items, Shape)
+        if not isinstance(data, list):
+            noun = "tables" if tables else "strings"
+            errs.append(_err(source, key,
+                             f"{prefix}must be an array of {noun}" if label
+                             else "must be an array"))
+            return (), errs
+        if grammar.items is not None:
+            out = []
+            for index, item in enumerate(data):
+                if label and tables and not isinstance(item, dict):
+                    errs.append(_err(source, key + (index,),
+                                     f"{prefix}must be an array of tables"))
+                    out.append({})
+                    continue
+                value, _ = check(item, grammar.items, key=key + (index,),
+                                 source=source, errors=errs, label=label)
+                out.append(value)
+            return tuple(out), errs
+        if label:
+            for index, item in enumerate(data):
+                if not isinstance(item, str):
+                    errs.append(_err(source, key + (index,),
+                                     f"{prefix}must be an array of strings"))
+                    return (), errs
+                if grammar.nonempty and not item.strip():
+                    errs.append(_err(source, key + (index,),
+                                     f"{prefix}must be a nonempty string"))
+                    return (), errs
+            return tuple(data), errs
+        if grammar.nonempty and not all(
+                isinstance(item, str) and item.strip() for item in data):
             errs.append(_err(source, key, "must be an array of nonempty strings"))
             return (), errs
         return tuple(data), errs
@@ -158,6 +214,125 @@ DECLARATION = Shape(
           for name in sorted(TOP_KEYS)),
     ("version", "name", "description", "arguments"))
 _BINDING_ANY = Shape(("name", "kind"))
+
+# --- The workspace ``otto.toml`` structural grammar (P1-7a Part 2a) ---------
+# Data only. :func:`check` is its one reader; :func:`grammar_tables_markdown`
+# renders it into ``docs/contract.md`` between the two delimiters below, so a
+# grammar edit is a declaration edit and never a second code path. It is
+# strictly structural: the ordered semantic passes and ``config.WorkspaceReader``
+# are untouched by this grammar until Part 2b routes them through it.
+
+_W_PIN = Shape((("commit", _STRING), ("tag", _STRING)))
+_W_WORKSPACE = Shape((("name", _STRING), ("skill_namespace", _STRING)),
+                     required=("name",))
+_W_ID_POLICY = Shape((("policy", _STRING), ("source", _STRING), ("pattern", _STRING)),
+                     required=("policy", "source"))
+_W_IDS = Shape(((GRAMMAR_WILDCARD, _W_ID_POLICY),))
+_W_RECORD_KIND = Shape((("name", _STRING), ("root", _STRING), ("files", _STRING_ARRAY),
+                        ("reader", _STRING), ("pack", F("bool")), ("fields", F("value")),
+                        ("unset", F("bool"))),
+                       required=("name", "root", "files", "reader"))
+_W_COMPACT_KIND = Shape((("name", _STRING), ("files", _STRING_ARRAY), ("folder", _STRING),
+                         ("pack", _STRING), ("fields", F("value")),
+                         ("identity", F("value"))))
+_W_KINDS = Shape(((GRAMMAR_WILDCARD, _W_COMPACT_KIND),))
+_W_RELATION_KIND = Shape((("name", _STRING), ("sources", _STRING_ARRAY),
+                          ("targets", _STRING_ARRAY), ("roles", _STRING_ARRAY),
+                          ("per_source", _STRING), ("per_target", _STRING)),
+                         required=("name", "sources", "targets"))
+_W_ADAPTERS = Shape((("module", _STRING), ("tables", _STRING), ("config", F("value"))))
+_W_TRANSITIONS = Shape((("directory", _STRING), ("rules", _STRING),
+                        ("register", _STRING_ARRAY)))
+_W_CHECKS = Shape((("register", _STRING),))
+_W_VIEWS = Shape((("register", _STRING), ("marker_prefix", _STRING), ("hint", _STRING)))
+_W_SKILLS = Shape(((GRAMMAR_WILDCARD, F("value")),))
+_W_LINK_ANCHORS = Shape((("target_pattern", _STRING),))
+_W_TYPES_TABLE = Shape(((GRAMMAR_WILDCARD, _STRING),))
+_W_GUIDANCE = Shape((("replacements", Shape(((GRAMMAR_WILDCARD, _STRING),))),
+                     ("overlays", F("value"))))
+_W_DELIVERY = Shape((("planning_origins", _STRING_ARRAY), ("planning_ref", _STRING)))
+_W_DISPATCH = Shape((("manifest", _STRING),))
+
+WORKSPACE = Shape(
+    (("version", F("int")),
+     ("otto", _W_PIN),
+     ("workspace", _W_WORKSPACE),
+     ("paths", F("value")),
+     ("ids", _W_IDS),
+     ("record_kinds", F("array", items=_W_RECORD_KIND)),
+     ("kinds", _W_KINDS),
+     ("relation_kinds", F("array", items=_W_RELATION_KIND)),
+     ("adapters", _W_ADAPTERS),
+     ("checks", _W_CHECKS),
+     ("views", _W_VIEWS),
+     ("transitions", _W_TRANSITIONS),
+     ("skills", _W_SKILLS),
+     ("link_anchors", _W_LINK_ANCHORS),
+     ("issues", Shape((("types", _W_TYPES_TABLE),))),
+     ("boards", Shape((("types", _W_TYPES_TABLE),))),
+     ("check_policies", F("value")),
+     ("guidance", _W_GUIDANCE),
+     ("delivery", _W_DELIVERY),
+     ("dispatch", _W_DISPATCH),
+     ("organisation", F("value")),
+     ("runtime", F("value")),
+     ("orchestration", F("value")),
+     ("repos", F("value")),
+     ("role", F("value")),
+     ("bindings", F("value")),
+     ("contribution", F("value"))),
+    required=("version", "workspace"))
+
+#: The delimiters that fence the generated grammar tables in ``docs/contract.md``.
+GRAMMAR_BLOCK_BEGIN = "<!-- block:otto-toml-grammar:start -->"
+GRAMMAR_BLOCK_END = "<!-- block:otto-toml-grammar:end -->"
+
+_KIND_WORDS = {"value": "any", "str": "string", "int": "integer",
+               "bool": "boolean", "array": "array of strings"}
+
+
+def _spec_kind(spec) -> str:
+    if isinstance(spec, Shape):
+        return "table"
+    if spec.items is not None:
+        return "array of tables"
+    return _KIND_WORDS[spec.kind]
+
+
+def _iter_shapes(shape, label, out):
+    """Flatten a grammar tree to ``(label, shape)`` pairs in declaration order."""
+    out.append((label, shape))
+    for name, spec in shape.fields:
+        child = spec.items if isinstance(spec, F) and spec.items is not None else spec
+        if isinstance(child, Shape):
+            _iter_shapes(child, name if label is None else f"{label}.{name}", out)
+
+
+def grammar_tables_markdown() -> str:
+    """Deterministically render the workspace grammar as delimited markdown.
+
+    One table per :class:`Shape` reachable from :data:`WORKSPACE`, in
+    declaration order. Two calls are byte-identical, so ``otto docs grammar
+    --check`` proves the committed block in ``docs/contract.md`` is regenerated.
+    """
+    sections = []
+    _iter_shapes(WORKSPACE, None, sections)
+    lines = [GRAMMAR_BLOCK_BEGIN,
+             "<!-- Generated from otto.declarations.WORKSPACE by "
+             "`otto docs grammar --write`; edit the grammar, not this block. -->",
+             ""]
+    for label, shape in sections:
+        lines.append("**`otto.toml`**" if label is None else f"**`{label}`**")
+        lines.append("")
+        lines.append("| Key | Kind | Required |")
+        lines.append("| --- | --- | --- |")
+        for name, spec in shape.fields:
+            shown = "`*` (any key)" if name == GRAMMAR_WILDCARD else f"`{name}`"
+            required = "yes" if name in shape.required else "no"
+            lines.append(f"| {shown} | {_spec_kind(spec)} | {required} |")
+        lines.append("")
+    lines.append(GRAMMAR_BLOCK_END)
+    return "\n".join(lines) + "\n"
 
 
 @dataclass(frozen=True)
@@ -1393,7 +1568,7 @@ def _section_span(lines, section):
 
 def _find_tables(text: str, header, section=None):
     lines = text.splitlines()
-    live = _live_lines(text)
+    live = live_lines(text)
     span = _section_span(live, section)
     if span is None:
         return None

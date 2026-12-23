@@ -8,7 +8,7 @@ import subprocess
 import re
 import json
 
-from . import __version__, agent_tests, checks, transitions, views
+from . import __version__, agent_tests, checks, exits, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -17,6 +17,19 @@ from .skills.installer import install_packages
 from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
                         allocation_example, create_project, organisation_selection,
                         workspace_files)
+
+
+def _add_mutation_flags(parser) -> None:
+    """The flags every audited ``permissions`` mutation shares (SP-3)."""
+    parser.add_argument("--by", required=True,
+                        help="the effective role making the change (worker|orchestrator|lead|chairman|owner)")
+    parser.add_argument("--approval-file", type=Path,
+                        help="an independently authenticated owner approval record (JSON; S1)")
+    parser.add_argument("--store", type=Path,
+                        help="the single-use approval store (default .otto/approvals.jsonl)")
+    parser.add_argument("--write", action="store_true",
+                        help="write the new ledger (default: print the proposal only)")
+    parser.add_argument("--json", action="store_true")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -177,6 +190,17 @@ def _parser() -> argparse.ArgumentParser:
                                  help="contract declaration JSON")
     contract_verify.add_argument("--json", action="store_true",
                                  help="print the verdict as JSON")
+    docs = commands.add_parser(
+        "docs", help="print, regenerate or verify the generated documentation")
+    docs_commands = docs.add_subparsers(dest="docs_command", required=True)
+    docs_grammar = docs_commands.add_parser(
+        "grammar", help="the generated otto.toml grammar tables in docs/contract.md")
+    docs_grammar.add_argument("--check", action="store_true",
+                              help="refuse when docs/contract.md is not regenerated")
+    docs_grammar.add_argument("--write", action="store_true",
+                              help="rewrite the delimited grammar block in place")
+    docs_grammar.add_argument("--path", type=Path, default=Path("docs/contract.md"),
+                              help="the contract document to print, check or write")
     broker = commands.add_parser(
         "broker", help="verify a server-side custody decision offline, or export its schema")
     broker_commands = broker.add_subparsers(dest="broker_command", required=True)
@@ -313,10 +337,190 @@ def _parser() -> argparse.ArgumentParser:
     from .correspondence import add_arguments as add_outstanding_arguments
     add_outstanding_arguments(board_outstanding)
 
+    comms = commands.add_parser(
+        "comms", help="send and read the declared comms lines (CL-2)")
+    comms_commands = comms.add_subparsers(dest="comms_command", required=True)
+
+    comms_lines = comms_commands.add_parser(
+        "lines", help="the sender's own declared lines, with their 'when' rules (read-only)")
+    comms_lines.add_argument("--role", help="the sender's abstract role")
+    comms_lines.add_argument("--session", help="the sender's session; resolves its one assignment")
+    comms_lines.add_argument("--json", action="store_true")
+
+    comms_show = comms_commands.add_parser(
+        "show",
+        help="re-read one posted message by its stable id (never a resend or a resolve)",
+        epilog=("Reads the board and prints one message's persisted @line/@interrupt "
+                "witness. It never resends and never mutates the recipient's lifecycle; "
+                "a lifecycle change is CL-3's `otto comms resolve`."))
+    comms_show.add_argument("message_id", metavar="ID", help="the stable message id to re-read")
+    comms_show.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_show.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_show.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_show.add_argument("--json", action="store_true")
+
+    comms_send = comms_commands.add_parser(
+        "send", help="send one declared line; resolve, validate and print the observed receipt",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
+                "The (line, kind) decision sets interruptibility; there is deliberately no "
+                "--interrupt and no --queue."))
+    comms_send.add_argument("line_name", metavar="LINE", help="the declared line name to address")
+    comms_send.add_argument("--kind", required=True, help="the board message type")
+    comms_send.add_argument("--body-file", required=True, type=Path, help="'-' reads stdin")
+    comms_send.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_send.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_send.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_send.add_argument("--actor", required=True, help="authorized sender role")
+    comms_send.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_send.add_argument("--message-id", required=True, help="the stable message id")
+    comms_send.add_argument("--reply-to", help="the id this carries an answer to")
+    comms_send.add_argument("--for-ask", help="the id of the ask this escalation is silent on")
+    comms_send.add_argument("--json", action="store_true")
+
+    comms_ack = comms_commands.add_parser(
+        "ack",
+        help="acknowledge one message you were addressed (unread -> acknowledged)",
+        epilog=("Moves one message's lifecycle row in the locked hosts.json, keyed by "
+                "the message_id and the binding generation, authenticated by the "
+                "addressed role and session. The board stays the truth; the local row "
+                "is a disposable projection."))
+    _comms_lifecycle_args(comms_ack)
+
+    comms_resolve = comms_commands.add_parser(
+        "resolve",
+        help="resolve one message you were addressed (acknowledged -> resolved)",
+        epilog=("A local-only close of an unanswered REQUEST is refused: link the "
+                "posted answer with --reply-to."))
+    _comms_lifecycle_args(comms_resolve)
+    comms_resolve.add_argument("--note", required=True,
+                               help="the resolution note (retained on the row)")
+    comms_resolve.add_argument("--reply-to",
+                               help="the posted answer this resolution links")
+
+    comms_check_in = comms_commands.add_parser(
+        "check-in",
+        help="post one role's check-in line; silent only when nothing changed",
+        epilog=("Prints the parseable 'check-in:' line at column one only after a "
+                "confirmed post, a confirmed replay or a deliberate silent decision; "
+                "a failed post prints nothing and closes nothing."))
+    comms_check_in.add_argument("--slot", required=True, help="the obligation this answers")
+    comms_check_in.add_argument("--state", required=True,
+                                help="ok | idle | blocked | failed")
+    comms_check_in.add_argument("--did", type=int, default=0, help="count acted on")
+    comms_check_in.add_argument("--blocked", type=int, default=0, help="count blocked")
+    comms_check_in.add_argument("--ack", default="none",
+                                help="every ask handled (comma-separated ids), or none")
+    comms_check_in.add_argument("--next", dest="next_at",
+                                help="when it will next report (UTC), or none")
+    comms_check_in.add_argument("--role", required=True, help="the sending role")
+    comms_check_in.add_argument("--body-file", type=Path, help="'-' reads stdin; optional")
+    comms_check_in.add_argument("--to", default="self", help="the declared recipient role")
+    comms_check_in.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_check_in.add_argument("--issue", type=int, required=True, help="authorized board root issue")
+    comms_check_in.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_check_in.add_argument("--actor", required=True, help="authorized sender role")
+    comms_check_in.add_argument("--actor-session", required=True, help="authorized sender session")
+    comms_check_in.add_argument("--json", action="store_true")
+
+    comms_dive_brief = comms_commands.add_parser(
+        "dive-brief",
+        help="render one Deep Dive brief for its pass (Pass 1 is blind)",
+        epilog=("Pass 1 is given only its scope and operational boards and refuses "
+                "the Deep Dive log address outright; Pass 2 overlays history and "
+                "links the log."))
+    comms_dive_brief.add_argument("--pass", dest="pass_no", type=int, required=True,
+                                  choices=(1, 2), help="1 (blind) or 2 (history overlay)")
+    comms_dive_brief.add_argument("--scope", required=True, help="what this dive covers")
+    comms_dive_brief.add_argument("--board", action="append", default=[],
+                                  help="an operational board (owner/repo#N); repeatable")
+    comms_dive_brief.add_argument("--window", required=True, help="the period this dive covers")
+    comms_dive_brief.add_argument("--json", action="store_true")
+
+    comms_dive_record = comms_commands.add_parser(
+        "dive-record",
+        help="post one DEEP record to the workspace Deep Dive log",
+        epilog=("Posts only to the configured [boards] deep_dive_log; there is "
+                "deliberately no --repo/--issue, so a record cannot be scattered "
+                "onto a role board."))
+    comms_dive_record.add_argument("--slot", required=True, help="the obligation this answers")
+    comms_dive_record.add_argument("--role", required=True, help="the sending role")
+    comms_dive_record.add_argument("--body-file", required=True, type=Path,
+                                   help="the five-field DEEP record; '-' reads stdin")
+    comms_dive_record.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_dive_record.add_argument("--actor", required=True, help="authorized sender role")
+    comms_dive_record.add_argument("--actor-session", required=True,
+                                   help="authorized sender session")
+    comms_dive_record.add_argument("--to", default="self", help="the declared recipient role")
+    comms_dive_record.add_argument("--json", action="store_true")
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
+
+    permissions = commands.add_parser(
+        "permissions", help="read and resolve the standing-permission ledger (SP-1)")
+    permissions_commands = permissions.add_subparsers(dest="permissions_command",
+                                                      required=True)
+    permissions_show = permissions_commands.add_parser(
+        "show", help="print the workspace's governing rules and their origins")
+    permissions_show.add_argument("--json", action="store_true")
+    permissions_check = permissions_commands.add_parser(
+        "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
+    permissions_check.add_argument("--actor", required=True)
+    permissions_check.add_argument("--action", required=True)
+    permissions_check.add_argument("--amount", type=int,
+                                   help="the act's magnitude, compared with a rule's ceiling")
+    permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
+                                   help="check the declared ledger against the live fences (SP-3)")
+    permissions_check.add_argument("--platform-allowlist", type=Path,
+                                   help="a live platform-fence record (JSON); absent refuses")
+    permissions_check.add_argument("--broker-allowlist", type=Path,
+                                   help="a live broker allow-list record (JSON); absent refuses")
+    permissions_check.add_argument("--json", action="store_true")
+    permissions_grant = permissions_commands.add_parser(
+        "grant", help="write one audited rule to the ledger, compared with your authority (SP-3)")
+    permissions_grant.add_argument("--rule", required=True, help="the new rule's stable id")
+    permissions_grant.add_argument("--actor", required=True, help="the role the rule is for")
+    permissions_grant.add_argument("--action", required=True, help="the action glob the rule covers")
+    permissions_grant.add_argument("--decision", default="go",
+                                   help="go | ask_lead | ask_chairman | owner_only | deny")
+    permissions_grant.add_argument("--notify", default="silent",
+                                   help="silent | daily_flag | interrupt")
+    permissions_grant.add_argument("--expires", help="an ISO-8601 UTC instant the grant lapses at")
+    permissions_grant.add_argument("--ceiling", type=int, help="the numeric ceiling the rule binds")
+    permissions_grant.add_argument("--supersedes", help="the rule id a temporary grant amends")
+    permissions_grant.add_argument("--revision", type=int, help="the grant's monotonic revision")
+    _add_mutation_flags(permissions_grant)
+    permissions_revoke = permissions_commands.add_parser(
+        "revoke", help="remove one audited rule, compared with your authority (SP-3)")
+    permissions_revoke.add_argument("--rule", required=True, help="the rule id to revoke")
+    _add_mutation_flags(permissions_revoke)
+    permissions_tighten = permissions_commands.add_parser(
+        "tighten", help="narrow one declared rule, compared with your authority (SP-3)")
+    permissions_tighten.add_argument("--rule", required=True, help="the rule id to tighten")
+    permissions_tighten.add_argument("--decision", help="the stricter decision (never wider)")
+    permissions_tighten.add_argument("--notify", help="the more visible notify (never lower)")
+    _add_mutation_flags(permissions_tighten)
+    permissions_flag = permissions_commands.add_parser(
+        "flag", help="write one PASSIVE-FLAG for a go + daily_flag act (SP-2)")
+    permissions_flag.add_argument("--actor", required=True)
+    permissions_flag.add_argument("--action", required=True)
+    permissions_flag.add_argument("--undo", required=True, help="the revert that undoes the act")
+    permissions_flag.add_argument("--ref", required=True, help="the URL where the act is visible")
+    permissions_flag.add_argument("--id", dest="flag_id",
+                                  help="the stable id (defaults to a content hash of the act)")
+    permissions_flag.add_argument("--amount", type=int,
+                                  help="the act's magnitude, compared with a rule's ceiling")
+    permissions_flag.add_argument("--store", type=Path,
+                                  help="the write-ahead flag store (default .otto/flags.jsonl)")
+    permissions_flag.add_argument("--json", action="store_true")
+    permissions_digest = permissions_commands.add_parser(
+        "digest", help="roll the day's flags into one Owner Digest entry (SP-2)")
+    permissions_digest.add_argument("--day", help="the UTC day (YYYY-MM-DD; defaults to today)")
+    permissions_digest.add_argument("--store", type=Path,
+                                    help="the write-ahead digest store (default .otto/digests.jsonl)")
+    permissions_digest.add_argument("--json", action="store_true")
 
     host = commands.add_parser(
         "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
@@ -692,6 +896,12 @@ def _parser() -> argparse.ArgumentParser:
                            help="the cadence a running lane inherits when it declares none "
                                 "(default: this workspace's [orchestration] check_in)")
     schedules.add_argument("--json", action="store_true")
+    # CL-4a: `otto schedules export --format relay --out <path>` — the one
+    # generated relay/wake projection, written from the declared bindings.
+    schedules.add_argument("--format", choices=("relay",), default=None,
+                           help="export format (only 'relay'); used with the 'export' verb")
+    schedules.add_argument("--out", type=Path, default=None, metavar="PATH",
+                           help="write the projection here (default: stdout)")
 
     adherence = commands.add_parser(
         "adherence",
@@ -732,13 +942,235 @@ def _parser() -> argparse.ArgumentParser:
         for child in children:
             command = subcommands.add_parser(child)
             if group == "skills" and child == "install":
-                command.add_argument("--destination", type=Path, action="append")
+                command.add_argument("--out", dest="destination", type=Path,
+                                     action="append", metavar="DIR",
+                                     help="install skills into this directory (repeatable)")
+                command.add_argument("--destination", dest="destination", type=Path,
+                                     action="append", help=argparse.SUPPRESS)
                 command.add_argument("--dry-run", action="store_true")
             if group == "pipeline" and child == "show":
                 command.add_argument("pipeline")
                 command.add_argument("record")
 
+    _chat_parser(commands)
+
     return parser
+
+
+def _chat_parser(commands) -> None:
+    """Register ``otto chat``: the terminal's thin access to one Otto thread.
+
+    Five verbs over the one thread contract -- never a second messaging
+    subsystem. ``start`` and ``attach`` take the worker and coordinator seats;
+    ``next`` is the cursor-based blocking read a terminal LLM polls one event at
+    a time; ``take-over`` atomically fences the coordinator seat; ``directory``
+    exports the generated Contact Directory the Hub app renders.
+    """
+    import os
+
+    chat = commands.add_parser(
+        "chat", help="terminal access to one Otto thread (thread, coordinator seat, directory)")
+    subcommands = chat.add_subparsers(dest="chat_command", required=True)
+
+    def _thread_args(parser, *, routes_default=True):
+        parser.add_argument("--repo-id", type=int, required=True,
+                            help="the repository's immutable numeric id")
+        parser.add_argument("--issue", type=int, required=True, help="the thread's issue number")
+        if routes_default:
+            parser.add_argument("--routes", type=Path,
+                                default=os.environ.get("OTTO_CHAT_ROUTES"),
+                                help="a route projection JSON file (env OTTO_CHAT_ROUTES)")
+
+    def _coordination_arg(parser):
+        parser.add_argument("--coordination", type=Path,
+                            default=os.environ.get("OTTO_CHAT_COORDINATION"),
+                            help="the coordination document (env OTTO_CHAT_COORDINATION)")
+
+    start = subcommands.add_parser("start", help="resolve the thread and take its worker seat")
+    _thread_args(start)
+    _coordination_arg(start)
+    start.add_argument("--holder", required=True, help="the worker taking the seat")
+    start.add_argument("--operation-id", help="the operation id (default: the holder)")
+    start.add_argument("--json", action="store_true")
+
+    attach = subcommands.add_parser("attach", help="take this terminal's coordinator seat")
+    _thread_args(attach)
+    _coordination_arg(attach)
+    attach.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    attach.add_argument("--operation-id", help="the operation id (default: the holder)")
+    attach.add_argument("--expected-generation", type=int,
+                        help="the seat generation you read (default: the current one)")
+    attach.add_argument("--json", action="store_true")
+
+    nxt = subcommands.add_parser(
+        "next", help="read the next event after a cursor, optionally blocking")
+    _thread_args(nxt)
+    nxt.add_argument("--comments", type=Path,
+                     default=os.environ.get("OTTO_CHAT_COMMENTS"),
+                     help="a comments JSON file, oldest first (env OTTO_CHAT_COMMENTS)")
+    nxt.add_argument("--owner-id", type=int,
+                     default=int(os.environ["OTTO_OWNER_ID"]) if os.environ.get("OTTO_OWNER_ID")
+                     else None,
+                     help="the verified owner's numeric id (env OTTO_OWNER_ID)")
+    nxt.add_argument("--cursor", type=int, default=0, help="the last comment id already handled")
+    nxt.add_argument("--wait", action="store_true", help="block until an actionable event arrives")
+    nxt.add_argument("--timeout", type=float, default=0.0, help="how long --wait blocks, seconds")
+    nxt.add_argument("--json", action="store_true")
+
+    take = subcommands.add_parser("take-over", help="atomically fence the coordinator seat")
+    _thread_args(take)
+    _coordination_arg(take)
+    take.add_argument("--holder", required=True, help="the coordinator taking the seat")
+    take.add_argument("--operation-id", help="the operation id (default: the holder)")
+    take.add_argument("--expected-generation", type=int, required=True,
+                      help="the seat generation you read; the takeover fences it")
+    take.add_argument("--json", action="store_true")
+
+    directory = subcommands.add_parser(
+        "directory", help="export the generated Contact Directory JSON contract")
+    directory.add_argument("--assignments", type=Path,
+                           help="accepted assignments JSON: [{role, holder, kind, parent, ...}]")
+    directory.add_argument("--liveness", type=Path,
+                           help="the relay's redacted liveness snapshot JSON")
+    directory.add_argument("--out", type=Path, help="write the directory JSON here")
+    directory.add_argument("--json", action="store_true")
+
+
+def _read_json_file(path, *, what):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"the {what} at {path} could not be read: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the {what} at {path} is not JSON: {exc}") from exc
+
+
+def _chat_binding(args):
+    """Resolve ``--routes``/``--repo-id``/``--issue`` into one thread binding."""
+    from .runtime.quick_chat import resolve_binding
+
+    if args.routes is None:
+        raise ValueError("otto chat needs --routes (or OTTO_CHAT_ROUTES)")
+    projection = _read_json_file(args.routes, what="route projection")
+    return resolve_binding(projection, repo_id=args.repo_id, issue=args.issue)
+
+
+def _chat_authority(args):
+    """The coordination authority the terminal writes through."""
+    from .runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
+
+    if args.coordination is None:
+        raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION)")
+    return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
+
+
+def _chat_command(args) -> int:
+    """Dispatch one ``otto chat`` verb over the one thread contract."""
+    from .runtime import directory as directory_mod
+
+    try:
+        if args.chat_command == "directory":
+            workspace = load_workspace(args.root, validate_registrations=False)
+            bindings = list(workspace.config.comms.bindings.values())
+            assignments = (_read_json_file(args.assignments, what="assignments")
+                           if args.assignments else [])
+            liveness = (directory_mod.parse_liveness_snapshot(
+                _read_json_file(args.liveness, what="liveness snapshot"))
+                if args.liveness else None)
+            document = directory_mod.build_directory(
+                bindings=bindings, assignments=assignments, liveness=liveness)
+            directory_mod.parse_directory(document)
+            payload = directory_mod.directory_json(document)
+            if args.out is not None:
+                args.out.write_text(payload, encoding="utf-8")
+            if args.json:
+                sys.stdout.write(payload)
+            else:
+                sys.stdout.write(directory_mod.render_directory(document))
+            return 0
+
+        if args.chat_command == "next":
+            from .runtime import quick_chat
+            from .runtime.quick_chat import read_next
+
+            if args.owner_id is None:
+                raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
+            binding = _chat_binding(args)
+            comments = (_read_json_file(args.comments, what="comments")
+                        if args.comments else [])
+
+            class _FileReader:
+                """A comments file read *for one thread only*.
+
+                The file is a projection of one thread's comments, but it is the
+                reader that must honour ``repository``/``issue``: a row naming a
+                different repository or issue is dropped here rather than folded
+                into this thread's transcript, so two threads can never bleed
+                into one another.  Rows that name no thread at all are dropped as
+                well -- a comment whose thread cannot be read is never assumed to
+                belong to this one.
+                """
+
+                def comments_after(self, *, repository, issue, after_id):
+                    scoped = quick_chat.scope_comments(
+                        comments, repository=repository, issue=issue)
+                    return [row for row in scoped
+                            if int(row.get("comment_id") or 0) > after_id]
+
+            event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
+                              cursor=args.cursor, wait=args.wait, timeout=args.timeout)
+            if event is None:
+                if args.json:
+                    print(json.dumps({"event": None}))
+                return 1
+            print(json.dumps({"event": event.to_dict()}, sort_keys=True)
+                  if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
+            return 0
+
+        from .runtime.github_authority import COORDINATOR
+        from .runtime.quick_chat import (claim_coordinator, render_coordinator_prompt,
+                                         render_worker_prompt, take_over)
+
+        binding = _chat_binding(args)
+        authority = _chat_authority(args)
+        operation_id = args.operation_id or args.holder
+        if args.chat_command == "start":
+            generation = authority.generation(binding.thread.name)
+            lease = authority.claim(binding.thread.name, args.holder, operation_id,
+                                    expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "worker",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_worker_prompt(thread=binding.thread, run=binding.route.run,
+                                                      board=binding.route.board)}
+        elif args.chat_command == "attach":
+            generation = (args.expected_generation if args.expected_generation is not None
+                          else authority.generation(binding.thread.name, scope=COORDINATOR))
+            lease = claim_coordinator(binding, authority, holder=args.holder,
+                                      operation_id=operation_id,
+                                      expected_generation=generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        else:  # take-over
+            lease = take_over(binding, authority, holder=args.holder, operation_id=operation_id,
+                              expected_generation=args.expected_generation)
+            payload = {"thread": binding.identity, "repo_id": binding.thread.repo_id,
+                       "issue": binding.thread.issue, "seat": "coordinator",
+                       "holder": lease.holder, "generation": lease.generation,
+                       "predecessor": lease.predecessor,
+                       "prompt": render_coordinator_prompt(thread=binding.thread)}
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            print(f"{payload['seat']} seat {payload['thread']}: {payload['holder']} "
+                  f"generation {payload['generation']}")
+            print(payload["prompt"])
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"otto chat: {exc}", file=sys.stderr)
+        return 1
 
 
 def _routing_args(parser, *, routing: bool = True, target: bool = False,
@@ -755,9 +1187,25 @@ def _routing_args(parser, *, routing: bool = True, target: bool = False,
     if project:
         parser.add_argument("--project", default=None, metavar="SLUG",
                             help="narrow the override or selection to one project")
-    parser.add_argument("--state", type=Path, default=None,
-                        help="allocation state file (default: ~/.local/state/otto-routing/state.json)")
+    state = parser.add_mutually_exclusive_group()
+    state.add_argument("--state-dir", type=Path, default=None, metavar="DIR",
+                       help="allocation state directory (resolves <DIR>/state.json; "
+                            "default: ~/.local/state/otto-routing)")
+    state.add_argument("--state", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true")
+
+
+def _routing_state_path(args):
+    """The allocation state file ``otto routing`` reads and writes.
+
+    The canonical flag is ``--state-dir``; it resolves the file ``<dir>/state.json``.
+    The hidden compat spelling ``--state`` still names the file directly, so every
+    pinned invocation replays unchanged. The two are mutually exclusive (see
+    ``_routing_args``), so a caller cannot pass a directory and a file at once.
+    """
+    if args.state_dir is not None:
+        return args.state_dir / "state.json"
+    return args.state
 
 
 def _routing_scope(args):
@@ -785,7 +1233,7 @@ def _task_views_parser(parser):
     subcommands = task.add_subparsers(dest="task_command", required=True)
     for name, help_text in (("ready", "card-check readiness rows with a fix per failing row"),
                             ("flow", "held by state, capacity and accepted durations"),
-                            ("pulse", "window counts, held states, timelines and flags")):
+                            ("pulse", "the Lead's headline: lane states, cards and silent repos")):
         sub = subcommands.add_parser(name, help=help_text)
         sub.add_argument("scope", nargs="?",
                          help="canonical scope (workspace:, release:, lane: or project:)")
@@ -793,6 +1241,11 @@ def _task_views_parser(parser):
                          help="pulse/flow window length (default 10800)")
         sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
         sub.add_argument("--json", action="store_true", help="print structured JSON")
+    pulse = subcommands.choices["pulse"]
+    pulse.add_argument("--hours", type=float, default=None,
+                       help="window length in hours; overrides --window-seconds")
+    pulse.add_argument("--full", action="store_true",
+                       help="print the full event dump instead of the headline")
     return task
 
 
@@ -1058,8 +1511,19 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 "installed_vcs_commit": None, "distribution_record_sha256": None,
                 "artifact_sha256": None, "qualification": "candidate"}
     if pin is not None:
-        _verify_release_pin(pin.get("commit"), pin.get("tag"))
-        evidence["verified_tag_commit"] = pin["commit"]
+        commit, tag = pin.get("commit"), pin.get("tag")
+        if tag is None:
+            # A commit-only declaration is an explicitly unqualified local pin —
+            # an observed installed commit, never a release. A release or CI
+            # claim still demands the tagged form, enforced by ``candidate``
+            # here and by the caller's CI pin check.
+            if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+                raise ValueError("setup requires an exact 40-hex Otto commit")
+            if not candidate:
+                raise ValueError("verified release install requires a tagged Otto pin")
+        else:
+            _verify_release_pin(commit, tag)
+            evidence["verified_tag_commit"] = commit
     try:
         dist = distribution("banodoco-otto")
         if (Path(dist.locate_file("otto/__init__.py")).resolve() == module
@@ -1074,7 +1538,7 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 evidence["installed_vcs_commit"] = vcs.get("commit_id")
     except PackageNotFoundError:
         pass
-    if pin and evidence["installed_vcs_commit"] == pin["commit"]:
+    if pin and evidence["verified_tag_commit"] and evidence["installed_vcs_commit"] == pin["commit"]:
         evidence["qualification"] = "tag-and-installed-vcs-match"
     elif not candidate:
         raise ValueError("verified release install required; current package is an unqualified candidate")
@@ -1416,32 +1880,33 @@ def _inherited_document(key: str) -> bool:
 
 
 def _heading_digests(text: str) -> list:
-    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    """Ordered level-2 sections as (anchor, title, SHA-256 of the section body).
+
+    The anchor, not the title, is the identity: a document with two ``## X``
+    sections reports ``x`` and ``x-1`` rather than one collapsed entry.
+    """
     import hashlib
     from . import markdown
 
-    digests = []
-    for level, title, _ in markdown.markdown_heading_anchors(text):
-        if level != 2:
-            continue
-        body = markdown.section_by_heading(text, title) or ""
-        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
-    return digests
+    return [(anchor, title, hashlib.sha256(body.encode("utf-8")).hexdigest())
+            for title, anchor, body in markdown.section_spans(text)]
 
 
 def _heading_changes(before: str, after: str) -> list:
     """Changed, added or removed sections, each with its own authenticated digest."""
-    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    old = {anchor: (title, digest) for anchor, title, digest in _heading_digests(before)}
+    new = {anchor: (title, digest) for anchor, title, digest in _heading_digests(after)}
     changes = []
-    for title in [t for t, _ in _heading_digests(before)] + [
-            t for t, _ in _heading_digests(after) if t not in old]:
-        previous, current = old.get(title), new.get(title)
+    for anchor in [a for a, _, _ in _heading_digests(before)] + [
+            a for a, _, _ in _heading_digests(after) if a not in old]:
+        previous, current = old.get(anchor), new.get(anchor)
         if previous == current:
             continue
-        changes.append({"heading": title,
-                        "status": "changed" if title in old and title in new
-                        else ("added" if title in new else "removed"),
-                        "before_sha256": previous, "after_sha256": current})
+        changes.append({"heading": (current or previous)[0], "anchor": anchor,
+                        "status": "changed" if anchor in old and anchor in new
+                        else ("added" if anchor in new else "removed"),
+                        "before_sha256": previous[1] if previous else None,
+                        "after_sha256": current[1] if current else None})
     return changes
 
 
@@ -1699,8 +2164,9 @@ def _setup_command(args) -> int:
         raise ValueError("protected setup context input")
     config = tomllib.loads(declaration.read_text(encoding="utf-8"))
     pin = config.get("otto")
-    if pin is not None and (not isinstance(pin, dict) or set(pin) != {"commit", "tag"}):
-        raise ValueError("setup release pin requires exactly commit and tag")
+    if pin is not None and (not isinstance(pin, dict)
+                            or not {"commit"} <= set(pin) <= {"commit", "tag"}):
+        raise ValueError("setup release pin requires an Otto commit and an optional release tag")
     package = _setup_package(pin, candidate=args.candidate)
     context = json.loads(args.context.read_text(encoding="utf-8")) if args.context else {}
     if not isinstance(context, dict):
@@ -1898,6 +2364,15 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check(
             "declared-transitions", "always", "Declared transitions are well-formed",
             lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
+    # CL-4a: while both a binding and its otto-schedule fence exist they must
+    # agree; the check is silent unless the workspace declares both.
+    if (workspace.config.comms.bindings
+            and not any(entry.id == "comms-schedule-drift" for entry in entries)):
+        from .runtime.schedules import check_comms_schedule_drift
+        entries += (checks.Check(
+            "comms-schedule-drift", "always",
+            "A declared binding agrees with its otto-schedule fence",
+            lambda context, _workspace=workspace: check_comms_schedule_drift(_workspace)),)
     return entries
 
 
@@ -1938,10 +2413,17 @@ def _transitions_inspect(args) -> int:
 
 
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
-    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view."""
+    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view.
+
+    ``pulse`` prints the Lead's twelve-line headline; ``--full`` keeps the event
+    dump and ``--hours`` sets the window in the units the check-in is scheduled
+    in. The headline's git reads are the workspace repository's: the dispatch
+    record supplies the lanes, git supplies the cards and the silence.
+    """
     from .dispatch_types import canonical_scope, utc
     from .dispatch_views import (Window, flow_view, pulse_view, readiness_view,
-                                  render_flow, render_pulse, render_readiness, view_to_dict)
+                                  render_executive, render_flow, render_pulse,
+                                  render_readiness, view_to_dict)
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
         print("task views require a dispatch-opted workspace ([dispatch] in otto.toml)",
@@ -1951,6 +2433,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     arguments = {"at": args.at} if args.task_command == "pulse" and args.at else {}
     inv_value = Invocation(f"task-{args.task_command}", workspace.root, arguments, workspace=workspace)
     next_mover_opportunities = None
+    window_seconds = int(args.hours * 3600) if getattr(args, "hours", None) else args.window_seconds
     try:
         if snapshot_provider is not None:
             snapshot, health = snapshot_provider(workspace), None
@@ -1967,7 +2450,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
             health = health_provider(workspace)
         scope = canonical_scope(args.scope or snapshot.scope.workspace)
         end = utc(args.at) if args.at else snapshot.identity.observed_at
-        window = Window.ending_at(end, args.window_seconds)
+        window = Window.ending_at(end, window_seconds)
         if snapshot_provider is None and args.task_command == "pulse":
             from .dispatch_config import load_manifest
             from .dispatch_ports import read_command_schedule
@@ -1978,6 +2461,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         print(f"task view unavailable: {exc}", file=sys.stderr)
         return 1
     health_value = health
+    executive = None
     if args.task_command == "ready":
         result = readiness_view(snapshot, scope)
         text = render_readiness(result)
@@ -1988,11 +2472,40 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         result = pulse_view(snapshot, window, health=health_value, invocation=inv_value,
                             next_mover_opportunities=next_mover_opportunities)
         text = render_pulse(result)
+        executive = _executive_headline(workspace, snapshot, window, window_seconds, end)
+        if not args.full:
+            text = render_executive(executive)
     if args.json:
-        print(json.dumps(view_to_dict(result), ensure_ascii=False, indent=2, sort_keys=True))
+        payload = view_to_dict(result)
+        if executive is not None:
+            payload["executive"] = view_to_dict(executive)
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
         print(text, end="")
     return 0
+
+
+def _executive_headline(workspace, snapshot, window, window_seconds, end):
+    """One window's headline: the record gives the lanes, git the cards and silence."""
+    from .dispatch_views import executive_lanes, executive_view
+    from .runtime.lead_digest import card_delta, repo_window, silent_repos
+
+    hours = window_seconds / 3600.0
+    root = workspace.root
+    silent, unread, repos = (), (), None
+    reads = repo_window(root, hours, now=end)
+    if reads["read"]:
+        rows = silent_repos((), {reads["repo"]: {"count": reads["count"],
+                                                "merges": reads["merges"]}})
+        silent = tuple(row for row in rows if row["state"] == "silent")
+        unread = tuple(row["repo"] for row in rows if row["state"] == "unknown")
+        repos = {"merges": reads["merges"], "commits": reads["count"],
+                 "active": int(bool(reads["count"] or reads["merges"])), "total": 1}
+    return executive_view(
+        workspace=str(snapshot.scope.workspace).split(":", 1)[-1],
+        hours=hours, now=end, lanes=executive_lanes(snapshot, window),
+        cards=card_delta(root, "HEAD", hours, now=end), repos=repos,
+        silent=silent, unread=unread)
 
 
 def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
@@ -2349,6 +2862,44 @@ def _contract(args) -> int:
     return 0 if verdict["compatible"] else 1
 
 
+def _docs_command(args) -> int:
+    """`otto docs`: print, regenerate or verify the generated grammar tables.
+
+    ``grammar`` prints the delimited block for the ``otto.toml`` workspace
+    grammar; ``--write`` rewrites it in the contract document and ``--check``
+    exits ``0`` only when the committed block is already current, so the
+    generated document is never hand-edited.
+    """
+    from .declarations import (GRAMMAR_BLOCK_BEGIN, GRAMMAR_BLOCK_END,
+                               grammar_tables_markdown)
+    block = grammar_tables_markdown()
+    if not args.check and not args.write:
+        print(block, end="")
+        return 0
+    try:
+        text = args.path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"otto docs grammar: cannot read {args.path}: {exc}", file=sys.stderr)
+        return 2
+    start = text.find(GRAMMAR_BLOCK_BEGIN)
+    end = text.find(GRAMMAR_BLOCK_END)
+    if start == -1 or end == -1 or end < start:
+        print(f"otto docs grammar: no grammar block in {args.path}", file=sys.stderr)
+        return 2
+    if args.write:
+        updated = (text[:start] + block + "\n"
+                   + text[end + len(GRAMMAR_BLOCK_END):].lstrip("\n"))
+        args.path.write_text(updated, encoding="utf-8")
+        print(f"otto docs grammar: wrote {args.path}")
+        return 0
+    if text[start:end + len(GRAMMAR_BLOCK_END)] + "\n" == block:
+        print("otto docs grammar: generated tables are current")
+        return 0
+    print(f"otto docs grammar: {args.path} is not regenerated; run "
+          "'otto docs grammar --write'", file=sys.stderr)
+    return 1
+
+
 def _broker_command(args) -> int:
     """`otto broker`: verify a server-side custody decision offline (C12-2).
 
@@ -2439,6 +2990,24 @@ def _tail_view(result, tail: int):
     return messages, proposed
 
 
+def _check_authored_body(workspace, message, target: str) -> None:
+    """Refuse a malformed authored body **before** any write.
+
+    Two checks, both on human-authored bodies only: a ``DEEP`` record must go to
+    the workspace's one declared Deep Dive log, and an authored ``REQUEST``
+    body's ``FLOW:`` lines must be well-formed. Neither check runs inside
+    ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
+    ``FLOW`` value or reuse a type are never rewritten or refused.
+    """
+    from . import comms as comms_module
+
+    log = workspace.config.deep_dive_log if workspace is not None else None
+    comms_module.require_log_home(message.message_type, target, log)
+    problems = comms_module.lint_authored_request(message.message_type, message.body)
+    if problems:
+        raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
+
+
 def _board_post(args) -> int:
     from . import boards
     from .boards import parse_message, post_message
@@ -2464,6 +3033,7 @@ def _board_post(args) -> int:
     raw = (sys.stdin.read() if args.message_file == Path("-")
            else args.message_file.read_text(encoding="utf-8"))
     message = parse_message(raw, extra_types=extra_types)
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
     # Opus 5.5 invariant 2: `--interrupt` promotes a non-interrupt type so it
     # wakes its recipient, but only with an explicit --reason (and within the
     # caller's rate cap). A refused promotion never posts, so it cannot wake.
@@ -2503,6 +3073,637 @@ def _board_ensure(args) -> int:
     else:
         print(("created: " if result["created"] else "bound: ") + result["url"])
     return 0
+
+
+def _permissions_command(args) -> int:
+    """SP-1: read the workspace's ledger and resolve one ``(actor, action)`` pair.
+
+    The ledger is read from the workspace's trusted source: an **unenrolled**
+    workspace (whose declaration carries no ``permissions`` key) resolves the
+    packaged nested-pyramid defaults, while an **enrolled** workspace whose
+    declared ledger is missing, malformed or unreadable is refused.
+    """
+    from . import permissions as permissions_module
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    declaration = ({"permissions": workspace.config.permissions}
+                   if workspace.config.permissions else None)
+    ledger, commit = permissions_module.load_workspace_permissions(
+        workspace.root, declaration=declaration)
+
+    if args.permissions_command == "show":
+        if args.json:
+            print(json.dumps(
+                {"commit": commit, "default": ledger.default,
+                 "rules": [permissions_module._rule_json(rule) for rule in ledger.rules]},
+                sort_keys=True))
+        else:
+            print(f"default\t{ledger.default}\tcommit={commit or '-'}")
+            for rule in ledger.rules:
+                print(f"{rule.id}\t{rule.actor}\t{rule.action}\t"
+                      f"{rule.decision}\t{rule.notify}\tline={rule.line}")
+        return 0
+
+    if args.permissions_command == "flag":
+        return _permissions_flag(workspace, ledger, args)
+    if args.permissions_command == "digest":
+        return _permissions_digest(workspace, args)
+    if args.permissions_command in ("grant", "revoke", "tighten"):
+        return _permissions_write(workspace, args)
+    if getattr(args, "verify_fences", False):
+        return _permissions_verify_fences(workspace, ledger, args)
+
+    decision = ledger.resolve(args.actor, args.action, amount=args.amount)
+    if args.json:
+        print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
+    else:
+        print(decision.render())
+    return 0 if decision.outcome != "NO-GO" else 1
+
+
+def _permissions_write(workspace, args) -> int:
+    """SP-3: one audited mutation, compared with the actor's authority at the base.
+
+    The comparison is against the ledger read from the workspace's **trusted
+    source** (the protected branch), never the working tree, so a session that
+    writes its own checkout mints no authority; ``--write`` lands the reviewed
+    change as an ordinary file edit for the normal review path. Refusals change
+    nothing and exit 2.
+    """
+    from . import permissions as permissions_module
+
+    declared = ({"permissions": workspace.config.permissions}
+                if workspace.config.permissions else None)
+    path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
+    try:
+        source_text, commit = permissions_module.read_source_permissions(
+            workspace.root, path=path)
+    except permissions_module.PermissionError:
+        # An unenrolled workspace with no committed ledger yet: the proposal is
+        # authored from the packaged defaults, still with no committed source to widen.
+        source_text, commit = permissions_module.render_ledger(
+            permissions_module.packaged_permissions()), ""
+    try:
+        expires = (permissions_module._timestamp(args.expires, "expires")
+                   if getattr(args, "expires", None) else None)
+        request = permissions_module.MutationRequest(
+            kind=args.permissions_command, rule_id=args.rule,
+            actor=getattr(args, "actor", None) or permissions_module.ANY,
+            action=getattr(args, "action", None) or "*",
+            decision=args.decision,
+            notify=args.notify or permissions_module.SILENT,
+            expires=expires, ceiling=getattr(args, "ceiling", None),
+            supersedes=getattr(args, "supersedes", None),
+            revision=getattr(args, "revision", None), policy_revision=commit)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    approval = None
+    if args.approval_file:
+        try:
+            approval = permissions_module.Approval.from_dict(
+                json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError, permissions_module.PermissionError) as exc:
+            print(f"cannot read the approval record at {args.approval_file}: {exc}",
+                  file=sys.stderr)
+            return 2
+    store = permissions_module.ApprovalStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
+    try:
+        new_text, status = permissions_module.apply_mutation_text(
+            source_text, request, by=args.by, approval=approval, approval_store=store)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    written = bool(args.write and status == "applied")
+    if written:
+        target = Path(workspace.root) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(new_text, encoding="utf-8")
+    if args.json:
+        print(json.dumps({"status": status, "path": path, "commit": commit,
+                          "written": written, "by": args.by}, sort_keys=True))
+    else:
+        print(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
+              + (" -> " + path if written else " (dry run; pass --write to land it)"))
+        if status == "applied" and not written:
+            print(new_text, end="")
+    return 0
+
+
+def _read_fence(path, name):
+    """Read one live fence record; a missing record is unavailable, not empty."""
+    from . import permissions as permissions_module
+
+    if not path:
+        return permissions_module.LiveFence(name=name, available=False)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return permissions_module.LiveFence(name=name, available=False)
+    return permissions_module.LiveFence(
+        name=str(data.get("name", name)),
+        covered=frozenset(data.get("covered", ())),
+        actions=frozenset(data.get("actions", ())),
+        available=bool(data.get("available", True)))
+
+
+def _permissions_verify_fences(workspace, ledger, args) -> int:
+    """SP-3: compare the declared ledger against the live fences (``--verify-fences``).
+
+    An over-claim is refused (exit 1); a workspace that tightens below the
+    packaged defaults passes with its under-claims reported; a source that is
+    unavailable, or a rule outside every source's declared coverage, is refused
+    rather than guessed at.
+    """
+    from . import permissions as permissions_module
+
+    platform = _read_fence(args.platform_allowlist, "platform")
+    broker = _read_fence(args.broker_allowlist, "broker")
+    findings = permissions_module.verify_fences(ledger, platform=platform, broker=broker)
+    blocked = any(finding.kind != "under_claim" for finding in findings)
+    if args.json:
+        print(json.dumps({"ok": not blocked,
+                          "findings": [{"kind": f.kind, "rule": f.rule, "action": f.action,
+                                        "detail": f.detail} for f in findings]},
+                         sort_keys=True))
+    elif findings:
+        for finding in findings:
+            print(finding.render())
+    else:
+        print("fences ok: the declared ledger claims nothing the live sources block")
+    return 1 if blocked else 0
+
+
+def _permissions_flag(workspace, ledger, args) -> int:
+    """SP-2: write exactly one ``PASSIVE-FLAG`` for a ``go + daily_flag`` act.
+
+    A ``go + silent`` act writes none, an escalation is the comms side's and a
+    ``NO-GO`` act is refused - each with its own reason. The record is written
+    **before** it is posted and deduplicated by its stable ``id`` on retry.
+    """
+    from . import permissions as permissions_module
+
+    flag = permissions_module.flag_for_act(
+        ledger, actor=args.actor, action=args.action, undo=args.undo,
+        ref=args.ref, amount=args.amount, id=args.flag_id)
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    status, recorded = store.record(flag)
+    if status == "duplicate":
+        print(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
+        return 0
+    if status == "new":
+        # The write-ahead record is durable before the post; a post that fails
+        # leaves the record unposted, so a retry recovers it rather than losing it.
+        store.mark_posted(recorded.id)
+    if args.json:
+        print(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
+    else:
+        print(recorded.line())
+        if status == "recovered":
+            print(f"(recovered: flag {recorded.id} was written but never posted)")
+    return 0
+
+
+def _permissions_digest(workspace, args) -> int:
+    """SP-2: roll the day's flags into **one** Owner Digest entry, deduplicated."""
+    from datetime import datetime, timezone
+
+    from . import permissions as permissions_module
+
+    day = args.day or datetime.now(timezone.utc).date().isoformat()
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    flags = permissions_module.flags_for_day(store.entries(), day=day)
+    text = permissions_module.render_digest(flags, day=day)
+    digest = permissions_module.digest_id(day, flags)
+    digests = permissions_module.DigestStore(
+        Path(workspace.root) / permissions_module.DEFAULT_DIGEST_STORE)
+    fresh = digests.record_digest(digest, day=day) if flags else False
+    if args.json:
+        print(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
+                          "posted": fresh}, sort_keys=True))
+    else:
+        print(text, end="")
+        if flags and not fresh:
+            print(f"(duplicate: digest {digest} for {day} was already rolled up)")
+    return 0
+
+
+def _comms_command(args) -> int:
+    """CL-2: the sender's declared lines, and one validated send with its receipt."""
+    from dataclasses import asdict
+
+    from . import comms as comms_module
+    from .boards import BoardMessage, post_message
+    from .correspondence import binding_for_session
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    config = workspace.config.comms
+    if args.comms_command == "lines":
+        binding = binding_for_session(config, args.session) if args.session else None
+        if binding is None and not args.role:
+            raise ValueError("comms lines needs --role, or --session to resolve it")
+        role = binding.role if binding is not None else args.role
+        lines = tuple(config.lines.get(role) or ())
+        if args.json:
+            print(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
+                             sort_keys=True))
+        elif not lines:
+            print(f"{role}: declares no lines")
+        else:
+            for line in lines:
+                print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
+        return 0
+
+    if args.comms_command == "show":
+        record = comms_module.readback(_comms_records(args), args.message_id)
+        if args.json:
+            print(json.dumps({"message_id": record.message_id, "found": record.found,
+                              "line": record.line, "interrupt": record.interrupt},
+                             sort_keys=True))
+        elif record.found:
+            print(f"{record.message_id}\tline={record.line or '-'}\t"
+                  f"interrupt={record.interrupt}")
+        else:
+            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+        return 0 if record.found else 1
+
+    if args.comms_command in ("ack", "resolve"):
+        return _comms_lifecycle(args, config)
+
+    if args.comms_command == "dive-brief":
+        return _comms_dive_brief(args, workspace)
+    if args.comms_command == "dive-record":
+        return _comms_dive_record(args, workspace, config)
+    if args.comms_command == "check-in":
+        return _comms_check_in(args, workspace, config)
+
+    binding = binding_for_session(config, args.actor_session)
+    if binding is None:
+        raise ValueError(
+            f"comms send: session {args.actor_session!r} resolves to no assignment")
+    if binding.role != args.actor:
+        raise ValueError(
+            f"comms send: --actor {args.actor!r} does not match the session's role "
+            f"{binding.role!r}")
+    if args.for_ask and args.reply_to:
+        raise ValueError("comms send: --for-ask and --reply-to are mutually exclusive")
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = comms_module.plan_send(
+        args.line_name, kind=args.kind, body=raw, config=config, role=binding.role,
+        binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
+    if args.for_ask:
+        _check_for_ask(config, binding, plan, args)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
+        body=plan.body, from_session=args.actor_session, to_session=None)
+    workspace = load_workspace(args.root, validate_registrations=False)
+    extra_types = workspace.config.board_type_extensions
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    # A write whose outcome is unknown (a crash after GitHub accepted, or a
+    # cross-host replay) is reconciled against GitHub's own ``message_id``
+    # marker before any retry: if the id is already on the board with an
+    # identical body, the post is the one that landed and no second comment is
+    # written. A record whose body differs under the same id is a conflict and
+    # is refused rather than silently discarded.
+    reconciliation = comms_module.reconcile_posted(
+        _comms_records(args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms send: {plan.message_id} is already on {args.repo}#{args.issue} "
+                "with a different body; refusing to discard the new message — reissue "
+                "it under a new --message-id or reconcile the existing comment")
+        print(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
+              "reconciled, not resent")
+        return 0
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session, extra_types=extra_types,
+                          reconcile=True)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms send has no verified provider result; reconcile before retry")
+    posted_at = _comms_posted_at(args, plan.message_id)
+    receipt = comms_module.render_receipt(
+        "POSTED", url=result["url"], message_id=plan.message_id,
+        reply_due_by=comms_module.reply_deadline(
+            posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
+    if args.json:
+        print(json.dumps({"receipt": receipt, "line": plan.line_name,
+                          "interrupt": plan.interrupt, "created": created is not None,
+                          "url": result["url"]}, sort_keys=True))
+    else:
+        print(receipt)
+    return 0
+
+
+def _comms_lifecycle_args(parser):
+    """The shared arguments for ``comms ack``/``comms resolve`` (CL-3)."""
+    parser.add_argument("message_id", metavar="ID", help="the stable message id")
+    parser.add_argument("--repo", required=True, help="authorized owner/name")
+    parser.add_argument("--issue", type=int, required=True,
+                        help="authorized board root issue")
+    parser.add_argument("--run", required=True, help="authorized run in the envelope")
+    parser.add_argument("--session", required=True,
+                        help="the addressed session; authenticates the move")
+    parser.add_argument("--state-dir", type=Path, required=True,
+                        help="the state dir holding hosts.json")
+    parser.add_argument("--json", action="store_true")
+
+
+def _comms_lifecycle(args, config):
+    """CL-3: move one addressed message's lifecycle row in the locked store.
+
+    The board is the truth: the message is read by its stable id and the caller
+    is authenticated against its own addressee (role and session).  The local
+    ``hosts.json`` row is a disposable projection keyed by the message id and the
+    binding generation."""
+    from .comms_inbox import acknowledge, resolve
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms {args.comms_command}: session {args.session!r} "
+                         "resolves to no assignment")
+    found = None
+    for message, _created in _comms_records(args):
+        if message.message_id == args.message_id:
+            found = message
+            break
+    if found is None:
+        raise ValueError(f"comms {args.comms_command}: no message "
+                         f"{args.message_id!r} on {args.repo}#{args.issue}")
+    if found.to_role not in (binding.role, "all"):
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"{found.to_role!r}, not {binding.role!r}")
+    if found.to_session is not None and found.to_session != args.session:
+        raise ValueError(
+            f"comms {args.comms_command}: {args.message_id!r} is addressed to "
+            f"session {found.to_session!r}, not {args.session!r}")
+    generation = binding.generation or 0
+    store = BindingStore(args.state_dir)
+    if args.comms_command == "resolve":
+        reply_to = getattr(args, "reply_to", None)
+        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        row = resolve(store, message_id=args.message_id, generation=generation,
+                      role=binding.role, session=args.session, note=args.note,
+                      reply_to=reply_to, answered_request=answered)
+    else:
+        row = acknowledge(store, message_id=args.message_id, generation=generation,
+                          role=binding.role, session=args.session)
+    if args.json:
+        print(json.dumps(row.to_dict(), sort_keys=True))
+    else:
+        print(f"{args.message_id}\t{row.state}"
+              + (f"\t{row.note}" if row.note else ""))
+    return 0
+
+
+def _comms_dive_brief(args, workspace) -> int:
+    """Render one Deep Dive brief for its pass (CL-4).
+
+    Pass 1 is blind: the configured Deep Dive log is **rejected** if it appears
+    among the operational ``--board`` values *before* the renderer is called, so
+    the exclusion is enforced at the caller and not merely withheld from the
+    renderer. Pass 2 links the log."""
+    from .comms import canonical_issue_ref, render_dive_brief
+
+    log = workspace.config.deep_dive_log
+    if args.pass_no == 1:
+        # Compare canonical issue references, not raw spellings: the configured
+        # log's case-variant (``Banodoco/Otto#839``) and its full issue URL
+        # (``https://github.com/banodoco/otto/issues/839``) both name the same
+        # issue and are just as excluded from the blind pass.
+        log_ref = canonical_issue_ref(log)
+        offending = [board for board in args.board
+                     if log_ref and canonical_issue_ref(board) == log_ref]
+        if offending:
+            raise ValueError(
+                f"dive-brief --pass 1: the Deep Dive log {log!r} is a Pass 2 only link "
+                "and may not be listed among the operational boards")
+    text = render_dive_brief(pass_no=args.pass_no, scope=args.scope,
+                             boards=args.board, window=args.window,
+                             log=log if args.pass_no == 2 else None)
+    if args.json:
+        print(json.dumps({"pass": args.pass_no, "brief": text}, sort_keys=True))
+    else:
+        print(text)
+    return 0
+
+
+def _comms_dive_record(args, workspace, config) -> int:
+    """Post one ``DEEP`` record to the workspace Deep Dive log (CL-4).
+
+    The log address comes from config alone -- there is no ``--repo``/``--issue``
+    -- so a record can only be written to its one declared home. The write is
+    reconciled against GitHub's ``message_id`` marker before any retry, so a
+    crash after GitHub accepted the comment never posts a second record."""
+    from .boards import BoardMessage, post_message
+
+    from .comms import plan_dive_record, reconcile_posted
+
+    log = workspace.config.deep_dive_log
+    raw = (sys.stdin.read() if args.body_file == Path("-")
+           else args.body_file.read_text(encoding="utf-8"))
+    plan = plan_dive_record(raw, workspace=workspace.config.name or "workspace",
+                            role=args.role, slot=args.slot, log=log)
+    extra_types = workspace.config.board_type_extensions
+    read_args = _RecordProbe(repo=plan.repo, issue=plan.issue, run=args.run,
+                             root=args.root)
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=args.to, message_type="DEEP", reply_to=None, body=plan.body,
+        from_session=args.actor_session, to_session=None)
+    # The id is derived, so a retry reuses it; the *content* is compared, so a
+    # changed DEEP record is refused rather than silently discarded under an
+    # existing marker (an identical one replays idempotently).
+    reconciliation = reconcile_posted(
+        _comms_records(read_args), plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms dive-record: {plan.message_id} is already on "
+                f"{plan.repo}#{plan.issue} with a different body; refusing to discard "
+                "the new record — reconcile the existing record before retrying")
+        print(f"comms dive-record: {plan.message_id} already on "
+              f"{plan.repo}#{plan.issue}; reconciled, not resent")
+        return 0
+    effect = post_message(plan.repo, plan.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session, extra_types=extra_types,
+                          reconcile=True)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms dive-record has no verified provider result; reconcile before retry")
+    if args.json:
+        print(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
+                          "issue": plan.issue, "url": result["url"],
+                          "created": created is not None}, sort_keys=True))
+    else:
+        print(f"POSTED {result['url']} message_id={plan.message_id}")
+    return 0
+
+
+class _RecordProbe:
+    """The minimal argument surface :func:`_comms_records` reads."""
+
+    __slots__ = ("repo", "issue", "run", "root")
+
+    def __init__(self, *, repo, issue, run, root):
+        self.repo, self.issue, self.run, self.root = repo, issue, run, root
+
+
+def _comms_check_in(args, workspace, config) -> int:
+    """Post one role's check-in line (CL-4), printing it only on a settled outcome.
+
+    The line prints at column one **only** after a confirmed post, a confirmed
+    replay, or a deliberate silent decision. A failed post prints nothing and
+    closes nothing, so a reader never mistakes a failed write for a closed slot.
+    """
+    from .boards import BoardMessage, post_message
+
+    from .comms import plan_checkin, reconcile_posted
+
+    fields = {"state": args.state, "slot": args.slot, "did": args.did,
+              "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
+    body = ""
+    if args.body_file is not None:
+        body = (sys.stdin.read() if args.body_file == Path("-")
+                else args.body_file.read_text(encoding="utf-8"))
+    # A failed read must never be read as an empty one: _comms_records raises on
+    # a transport failure, so it is never passed here as an empty tuple.
+    records = _comms_records(args)
+    plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
+                        role=args.role, slot=args.slot, fields=fields, body=body)
+    if not plan.post:
+        # A deliberate silent decision: the line still prints, so silence closes
+        # the slot without a board write.
+        print(plan.line)
+        return 0
+    message = BoardMessage(
+        run=args.run, message_id=plan.message_id, from_role=args.actor,
+        to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
+        from_session=args.actor_session, to_session=None)
+    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    # A record already carrying this deterministic id is reconciled by
+    # *content*: an identical body is an idempotent replay (receipt, no post),
+    # a different body is a conflict refused before any write, so a changed
+    # check-in is never silently discarded and its new line is never printed
+    # as if it had posted.
+    reconciliation = reconcile_posted(records, plan.message_id, plan.body)
+    if reconciliation.found:
+        if not reconciliation.same:
+            raise ValueError(
+                f"comms check-in: {plan.message_id} is already on {args.repo}#"
+                f"{args.issue} with a different body; refusing to discard the new "
+                "check-in — post it under a new slot or reconcile the existing record")
+        print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
+              "reconciled, not resent")
+        print(plan.line)
+        return 0
+    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                          actor_session=args.actor_session,
+                          extra_types=workspace.config.board_type_extensions,
+                          reconcile=True)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("comms check-in has no verified provider result; reconcile before retry")
+    print(plan.line)
+    if args.json:
+        print(json.dumps({"message_id": plan.message_id, "url": result["url"],
+                          "created": created is not None}, sort_keys=True))
+    return 0
+
+
+def _answer_posted(args, reply_to):
+    """Whether ``reply_to`` names a comment actually posted on the board."""
+    if not reply_to:
+        return False
+    return any(message.message_id == reply_to for message, _ in _comms_records(args))
+
+
+def _comms_scope(config, binding):
+    """The relative roles/boards a declared ``to`` resolves through (CL-2 Part 1).
+
+    An absolute name maps to itself and ``self`` to the binding's own role.
+    Relationship terms (``parent``, ``peer:<name>``) are supplied by the
+    relationship readers in Part 2, so a scope that names none refuses rather
+    than guessing a recipient."""
+    roles = {name: name for name in config.lines}
+    roles["self"] = binding.role
+    boards = {}
+    for entry in config.bindings.values():
+        if entry.board:
+            boards.setdefault(entry.role, entry.board)
+    return {"roles": roles, "boards": boards}
+
+
+def _comms_records(args):
+    """Every parsed message on the board, with its native ``created_at`` (CL-2).
+
+    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    transport the board write uses, so ``--for-ask`` and the ``reply due by``
+    receipt both read the board's own authoritative timestamps, never a local
+    clock."""
+    from .boards import default_board_reader, read_messages
+
+    root = getattr(args, "root", None)
+    workspace = (load_workspace(root, validate_registrations=False)
+                 if root is not None and (root / "otto.toml").is_file() else None)
+    extra_types = workspace.config.board_type_extensions if workspace else None
+    return read_messages(default_board_reader(), repository=args.repo,
+                         root_issue=args.issue, run=args.run, extra_types=extra_types)
+
+
+def _comms_posted_at(args, message_id):
+    """The just-posted comment's provider ``created_at``, read back by its id."""
+    for message, created_at in _comms_records(args):
+        if message.message_id == message_id:
+            return created_at
+    return None
+
+
+def _ask_reply_within(config, role, line_name):
+    """The ask's line ``reply_within`` window, or ``None`` when undeclared."""
+    for line in config.lines.get(role) or ():
+        if line.name == line_name:
+            return getattr(line, "reply_within", None)
+    return None
+
+
+def _check_for_ask(config, binding, plan, args):
+    """Validate a ``--for-ask`` silence escalation against the board's ask index.
+
+    The named ask must exist on the board (a missing id refuses), sit on this
+    escalation's own line/recipient/run (an unrelated ask refuses), be unanswered
+    (an answered ask refuses), and its declared ``reply_within`` window must have
+    elapsed (a send at the deadline is allowed; one instant before it refuses)."""
+    from datetime import datetime, timezone
+
+    from . import comms as comms_module
+
+    index = comms_module.build_ask_index(_comms_records(args))
+    ask = index.get(args.for_ask)
+    if ask is None:
+        raise ValueError(
+            f"comms send: --for-ask {args.for_ask!r} is not on board "
+            f"{args.repo}#{args.issue}")
+    comms_module.check_silence_escalation(
+        ask, now=datetime.now(timezone.utc), line=plan.line_name,
+        recipient=plan.recipient, run=args.run,
+        reply_within=_ask_reply_within(config, binding.role, ask.line))
+
 
 
 def _board_command(args) -> int:
@@ -2879,6 +4080,12 @@ def _schedules_command(args) -> int:
     installs nothing, wakes nothing, calls no model and executes no workspace
     adapter code: the declaration is resolved without discovery.
     """
+    if args.briefs[:1] == ["export"]:
+        return _schedules_export_command(args)
+    if args.format is not None or args.out is not None:
+        print("otto schedules: --format/--out are only valid with 'otto schedules "
+              "export'", file=sys.stderr)
+        return 2
     import glob
 
     from .config import DEFAULT_CHECK_IN, _DURATION
@@ -2936,6 +4143,45 @@ def _schedules_command(args) -> int:
         print(json.dumps(table, indent=2, sort_keys=True))
     else:
         _render_derived_schedules(table, default_check_in)
+    return 0
+
+
+def _schedules_export_command(args) -> int:
+    """`otto schedules export --format relay`: the one generated projection (CL-4a).
+
+    Writes the relay/wake projection from the workspace's declared
+    ``[bindings.<assignment>]`` through the single writer
+    :func:`otto.runtime.schedules.export_relay_projection` — never by calling
+    ``_schedules_command`` read-only and never through a second producer. The
+    result is validated against the pinned schema before it is written, so an
+    export the pinned consumer could not read is refused here rather than
+    discovered downstream.
+    """
+    from .config import load_workspace
+    from .runtime.schedules import export_relay_projection, read_relay_projection
+
+    if args.format != "relay":
+        print("otto schedules export: --format relay is required", file=sys.stderr)
+        return 2
+    try:
+        workspace = load_workspace(args.root, validate_registrations=False)
+    except (OSError, ValueError) as exc:
+        print(f"otto schedules export: the workspace declaration is invalid: {exc}",
+              file=sys.stderr)
+        return 3
+    try:
+        projection = read_relay_projection(
+            export_relay_projection(workspace, bindings=workspace.config.comms.bindings))
+    except (ValueError, TypeError) as exc:
+        print(f"otto schedules export: {exc}", file=sys.stderr)
+        return 3
+    payload = json.dumps(projection, indent=2, sort_keys=True) + "\n"
+    if args.out is not None:
+        args.out.write_text(payload, encoding="utf-8")
+        print(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
+              f"{len(projection['slots'])} slot(s) to {args.out}")
+    else:
+        sys.stdout.write(payload)
     return 0
 
 
@@ -3035,24 +4281,24 @@ def _routing_command(args) -> int:
 
         return emit(allocation_runtime.status_report(
             routing_path=args.routing, allocation_path=args.allocation,
-            workspace=args.workspace, state_path=args.state, target=args.target,
+            workspace=args.workspace, state_path=_routing_state_path(args), target=args.target,
             project=args.project,
             supported_executors=launch_runtime.supported_local_executors()))
     if command == "override":
         return emit(allocation_runtime.set_override(
             args.route, args.target, duration=args.duration, until=args.until,
             reason=args.reason, scope=_routing_scope(args), project=args.project,
-            state_path=args.state))
+            state_path=_routing_state_path(args)))
     if command == "prefer":
         return emit(allocation_runtime.set_window(
             args.window, _routing_bindings(args.bindings), until=args.until,
-            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
+            reason=args.reason, scope=_routing_scope(args), state_path=_routing_state_path(args)))
     if command == "pause":
         return emit(allocation_runtime.pause_billing(
             args.billing, duration=args.duration, until=args.until,
-            reason=args.reason, state_path=args.state))
+            reason=args.reason, state_path=_routing_state_path(args)))
     if command == "resume":
-        resumed = allocation_runtime.resume_billing(args.billing, state_path=args.state)
+        resumed = allocation_runtime.resume_billing(args.billing, state_path=_routing_state_path(args))
         return emit({"action": "resume", "billing": args.billing, "resumed": resumed})
     if command == "clear":
         kind, project = args.kind, args.project
@@ -3062,7 +4308,7 @@ def _routing_command(args) -> int:
                 print("error: clear project-override needs --project <slug>", file=sys.stderr)
                 return 2
         cleared = allocation_runtime.clear_state(kind, args.key, scope=_routing_scope(args),
-                                                 project=project, state_path=args.state)
+                                                 project=project, state_path=_routing_state_path(args))
         return emit({"action": "clear", "kind": args.kind, "key": args.key,
                      "project": project, "cleared": cleared}, 0 if cleared else 1)
     if command == "record-outcome":
@@ -3073,17 +4319,42 @@ def _routing_command(args) -> int:
         return emit(allocation_runtime.record_outcome(
             {"billing": args.billing, "requested_model": args.requested or ""},
             quota_exhausted=args.quota_exhausted, observed_model=args.observed,
-            state_path=args.state, reason=args.reason, **extra))
+            state_path=_routing_state_path(args), reason=args.reason, **extra))
     raise ValueError(f"unknown routing command: {command}")
+
+
+def _launch_permission_resolver(root, role):
+    """SP-2: the comms resolver a launch's Turn-1 permission block joins through.
+
+    The ledger (``otto.permissions``) stores no addressee, so the block resolves
+    its escalation through the comms side's own resolver. It is supplied here as
+    a callable because both the ledger and the launcher sit below the comms
+    stratum, so the join stays one-directional. ``None`` for a directory that
+    declares no workspace at all.
+    """
+    from .config import load_workspace
+    from .correspondence import resolve_declared_line
+
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    config = load_workspace(root, validate_registrations=False).config.comms
+    return lambda name: resolve_declared_line(name, config=config, role=role)
 
 
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
 
+    workspace_root = args.workspace if args.workspace is not None else args.root
+    try:
+        resolver = _launch_permission_resolver(workspace_root, args.role)
+    except (OSError, ValueError) as exc:
+        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
         workspace=args.workspace if args.workspace is not None else args.root,
+        permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
         release=args.release, lane=args.lane, projects=args.project,
@@ -3143,9 +4414,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"otto {__version__}")
         return 0
     if args.command is None:
-        parser.error("a command is required")
+        exits.refuse("a command is required", parser=parser)
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
-        parser.error("--base and one of --event or --body-file must be supplied together")
+        exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
@@ -3196,6 +4467,8 @@ def main(argv: list[str] | None = None) -> int:
             return _graph(args)
         if args.command == "contract":
             return _contract(args)
+        if args.command == "docs":
+            return _docs_command(args)
         if args.command == "broker":
             return _broker_command(args)
         if args.command == "transitions":
@@ -3216,6 +4489,10 @@ def main(argv: list[str] | None = None) -> int:
                 from .correspondence import run_outstanding_command
                 return run_outstanding_command(args)
             return _board_command(args)
+        if args.command == "comms":
+            return _comms_command(args)
+        if args.command == "permissions":
+            return _permissions_command(args)
         if args.command == "launch":
             return _launch_command(args)
         if args.command == "claim":
@@ -3252,6 +4529,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)
+        if args.command == "chat":
+            return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
@@ -3260,4 +4539,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)

@@ -43,12 +43,14 @@ Design decisions:
   re-applied; the unpushed hunks are assembled in sequence order into
   ``unpushed_patch``.
 * **Assignments are isolated.**  Manifests live under their ``attempt_id`` and
-  a read is scoped to one assignment.  Conflicting identity across the
-  versions of one attempt is an error, and a manifest whose ``attempt_id``
-  does not match its location is never restored.
+  a read is scoped to one assignment.  An ``attempt_id`` is validated as a
+  single safe path component, so it can never escape the store root.
+  Conflicting identity across the versions of one attempt is an error, and a
+  manifest whose ``attempt_id`` does not match its location is never restored.
 * **Shared surfaces are whitelist-only and redacted.**  ``metrics`` records
-  counts and digests, never payload text.  ``export`` and ``issue_link`` carry
-  identity, counts and the redacted next step and evidence; payload objects are
+  counts and digests, never payload text, and its identity fields pass through
+  the redactor.  ``export`` and ``issue_link`` carry identity, counts and the
+  redacted next step, evidence, receipts and read errors; payload objects are
   never copied into them.  Free text the worker does not control is passed
   through :class:`Redactor`, which masks registered secrets and provider token
   shapes.  A private credential therefore never reaches an operational metric,
@@ -116,6 +118,25 @@ def _text_list(value, name):
     return [item.strip() for item in value]
 
 
+def _attempt_component(value, name="attempt_id"):
+    """Return ``value`` as a single safe path component, or raise.
+
+    ``attempt_id`` names a manifest directory (``manifests/<id>/``) and an
+    export file (``exports/<id>.json``) under the store root, so it must be
+    exactly one component: no separator, no ``..`` anywhere, no control
+    character and not absolute.  An unconstrained id would let those paths
+    re-root outside the store and read or overwrite another assignment's files.
+    """
+    text = _text(value, name)
+    if (text in (".", "..") or ".." in text
+            or os.sep in text or (os.altsep and os.altsep in text)
+            or os.path.isabs(text) or os.path.basename(text) != text):
+        raise CheckpointError(
+            f"{name} must be a single path component with no separator or "
+            f"'..', not {text!r}")
+    return text
+
+
 def _atomic_write(path, data):
     """Write ``data`` so a reader sees either the old file or the new one."""
     path = Path(path)
@@ -159,6 +180,25 @@ class Redactor:
     def redact_list(self, values):
         return [self.redact(value) for value in values]
 
+    def redact_bytes(self, data: bytes) -> bytes:
+        """Mask secrets inside raw bytes before they are uploaded.
+
+        Free text is redacted through :meth:`redact`; a byte blob (a diff, a log
+        tail) must be redacted too, rather than relying on the surrounding
+        metadata alone, so a registered secret can never leave in the payload.
+        Non-UTF-8 bytes are handled without loss: the replacement is applied on
+        the decoded text with ``surrogateescape`` and re-encoded the same way.
+        """
+        if not isinstance(data, (bytes, bytearray)):
+            raise TypeError("redact_bytes needs bytes")
+        text = bytes(data).decode("utf-8", "surrogateescape")
+        for secret in self.secrets:
+            if secret:
+                text = text.replace(secret, REDACTED)
+        for pattern in _TOKEN_PATTERNS:
+            text = pattern.sub(REDACTED, text)
+        return text.encode("utf-8", "surrogateescape")
+
 
 DEFAULT_REDACTOR = Redactor()
 
@@ -179,7 +219,7 @@ class Assignment:
     holder_binding: str | None = None
 
     def __post_init__(self):
-        _text(self.attempt_id, "attempt_id")
+        _attempt_component(self.attempt_id, "attempt_id")
         _text(self.run, "run")
         _text(self.task, "task")
         if (self.repo is None) != (self.issue is None):
@@ -245,12 +285,15 @@ class Checkpoint:
     """A committed archive reference, as rebuilt from its manifest."""
 
     attempt_id: str
+    task: str
+    workspace: str | None
     sequence: int
     manifest_version: int
     status: str
     uploaded_at: str | None
     repo: str | None
     issue: int | None
+    run: str | None
     base_revision: str
     next_step: str
     ranges: tuple[RangeRef, ...]
@@ -271,7 +314,9 @@ class Checkpoint:
             "issue": self.issue,
             "base_revision": self.base_revision,
             "next_step": self.next_step,
-            "ranges": [item.to_dict() for item in self.ranges],
+            "task": self.task,
+            "workspace": self.workspace,
+            "run": self.run,
             "evidence": list(self.evidence),
             "receipts": list(self.receipts),
             "gaps": list(self.gaps),
@@ -291,6 +336,11 @@ class RestoreResult:
     found: bool
     complete: bool
     attempt_id: str | None
+    task: str | None
+    workspace: str | None
+    repo: str | None
+    issue: int | None
+    run: str | None
     sequence: int | None
     base_revision: str | None
     next_step: str | None
@@ -307,6 +357,11 @@ class RestoreResult:
             "found": self.found,
             "complete": self.complete,
             "attempt_id": self.attempt_id,
+            "task": self.task,
+            "workspace": self.workspace,
+            "repo": self.repo,
+            "issue": self.issue,
+            "run": self.run,
             "sequence": self.sequence,
             "base_revision": self.base_revision,
             "next_step": self.next_step,
@@ -326,7 +381,8 @@ class RestoreResult:
 
 def _missing_result(attempt_id, reason):
     return RestoreResult(
-        found=False, complete=False, attempt_id=attempt_id, sequence=None,
+        found=False, complete=False, attempt_id=attempt_id, task=None,
+        workspace=None, repo=None, issue=None, run=None, sequence=None,
         base_revision=None, next_step=None, ranges=(), unpushed_patch=b"",
         pushed=(), evidence=(), receipts=(), gaps=(), reason=reason)
 
@@ -496,6 +552,7 @@ class CheckpointStore:
         return manifest
 
     def _reference_path(self, attempt_id, sequence):
+        _attempt_component(attempt_id, "attempt_id")
         return self.manifests / attempt_id / f"{MANIFEST_VERSION}-{sequence}.json"
 
     # -- reads -----------------------------------------------------------
@@ -507,6 +564,7 @@ class CheckpointStore:
         return tuple(checkpoints)
 
     def _load_checkpoints(self, attempt_id):
+        _attempt_component(attempt_id, "attempt_id")
         directory = self.manifests / attempt_id
         checkpoints, errors = [], []
         if not directory.is_dir():
@@ -565,6 +623,9 @@ class CheckpointStore:
         complete = (status == "complete" and not gaps and bool(ranges))
         return Checkpoint(
             attempt_id=str(manifest.get("attempt_id") or manifest.get("launch_id")),
+            task=str(manifest.get("task") or ""),
+            workspace=manifest.get("workspace"),
+            run=manifest.get("run"),
             sequence=int(manifest["sequence"]),
             manifest_version=int(manifest.get("manifest_version", MANIFEST_VERSION)),
             status=status,
@@ -616,6 +677,8 @@ class CheckpointStore:
                 pushed.append(ref.sequence)
         return RestoreResult(
             found=True, complete=True, attempt_id=attempt_id,
+            task=chosen.task, workspace=chosen.workspace, repo=chosen.repo,
+            issue=chosen.issue, run=chosen.run,
             sequence=chosen.sequence, base_revision=chosen.base_revision,
             next_step=chosen.next_step, ranges=tuple(ranges),
             unpushed_patch=b"".join(patch), pushed=tuple(pushed),
@@ -627,9 +690,10 @@ class CheckpointStore:
         checkpoint = manifest["checkpoint"]
         record = {
             "schema": SCHEMA,
-            "attempt_id": manifest.get("attempt_id") or manifest.get("launch_id"),
-            "run": manifest.get("run"),
-            "task": manifest.get("task"),
+            "attempt_id": self.redactor.redact(
+                manifest.get("attempt_id") or manifest.get("launch_id")),
+            "run": self.redactor.redact(manifest.get("run")),
+            "task": self.redactor.redact(manifest.get("task")),
             "sequence": manifest["sequence"],
             "status": manifest.get("status"),
             "uploaded_at": manifest.get("uploaded_at"),
@@ -682,6 +746,7 @@ class CheckpointStore:
         }
 
     def _scoped(self, attempt_id):
+        _attempt_component(attempt_id, "attempt_id")
         checkpoints, errors = self._load_checkpoints(attempt_id)
         if errors:
             return None, errors
@@ -695,17 +760,18 @@ class CheckpointStore:
         The summary names counts and the redacted next step only; payload
         objects are never read into it.
         """
+        _attempt_component(attempt_id, "attempt_id")
         chosen, _errors = self._scoped(attempt_id)
         if chosen is None:
             return None
+        repo = self.redactor.redact(chosen.repo) if chosen.repo else None
         summary = self.redactor.redact(chosen.next_step)
-        link = f"https://github.com/{chosen.repo}/issues/{chosen.issue}" \
-            if chosen.repo else None
+        link = f"https://github.com/{repo}/issues/{chosen.issue}" if repo else None
         return {
-            "repo": chosen.repo,
+            "repo": repo,
             "issue": chosen.issue,
-            "url": (f"{link}#otto-checkpoint-{attempt_id}-{chosen.sequence}"
-                    if link else None),
+            "url": (f"{link}#otto-checkpoint-{self.redactor.redact(attempt_id)}-"
+                    f"{chosen.sequence}" if link else None),
             "sequence": chosen.sequence,
             "complete": chosen.complete,
             "ranges": len(chosen.ranges),
@@ -716,21 +782,22 @@ class CheckpointStore:
 
     def export(self, attempt_id):
         """Write and return the redacted shared export for one assignment."""
+        _attempt_component(attempt_id, "attempt_id")
         chosen, errors = self._scoped(attempt_id)
         payload = {
             "schema": SCHEMA,
-            "attempt_id": attempt_id,
+            "attempt_id": self.redactor.redact(attempt_id),
             "found": chosen is not None,
             "complete": bool(chosen and chosen.complete),
-            "errors": list(errors),
+            "errors": self.redactor.redact_list(errors),
         }
         if chosen is not None:
             payload.update({
                 "sequence": chosen.sequence,
-                "base_revision": chosen.base_revision,
+                "base_revision": self.redactor.redact(chosen.base_revision),
                 "next_step": self.redactor.redact(chosen.next_step),
                 "evidence": self.redactor.redact_list(chosen.evidence),
-                "receipts": list(chosen.receipts),
+                "receipts": self.redactor.redact_list(list(chosen.receipts)),
                 "ranges": [
                     {"sequence": ref.sequence, "kind": ref.kind,
                      "sha256": ref.sha256, "length": ref.length,

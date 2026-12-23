@@ -9,7 +9,7 @@ import os
 
 from .records import _read_source, load_records
 from .relationships import RelationshipIndex, RelationshipSchema
-from .views import View, _blank_fences, _block_regions, _now_label
+from .views import View, _blank_fences, block_regions, _now_label
 
 
 MAP = "delivery-map"
@@ -28,7 +28,7 @@ def marked(text, path, name):
     live = _blank_fences(text)
     if f"<!-- block:{name}:" not in live and f"<!-- Generated view: {name}-" not in live:
         return False
-    if ("block", name) not in _block_regions(text, path):
+    if ("block", name) not in block_regions(text, path):
         raise ValueError(f"{path}: restore the {name} block markers")
     return True
 
@@ -41,7 +41,7 @@ def enabled(root):
 
 
 def _replace(text, target, name, body):
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     if ("block", name) not in regions:
         raise ValueError(f"{target}: restore the {name} block markers")
     start, left, right, end = regions["block", name]

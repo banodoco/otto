@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections in the [split order and coupled-invariant pipelining](#r1-corrections), respecting active per-card file leases across lanes. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
+**State:** Every card through the `R1` corrections is landed on `main`; both `R` rounds read 100% closed. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7972308637), Milestone `T1` is split into **`T1-SW`** (Otto dev's live `SW-8` switch and the released pin) and **`T1-TM`** (the Marketing live switch), and `TM-8` plus `SW-9`/`SW-10`/`SW-11` execute against `main` ahead of those tags — the tags record the published pins and live switches, not preconditions of the rehearsals. `TM-8` and `SW-10` are landed on `main`; what remains is owner-gated: `SW-9` (in astrid-dev's own release) and `SW-11` (the owner names the next workspace), plus the `T1-SW`/`T1-TM` tags, consumer pins and live switches. No consumer switch, new package or publication is authorized by this launch.
 
 **Go:** the owner's 11 December 2026 instruction to set up the lane with one dispatcher and one orchestrator, with the [current author routes](../references/astrid-execution.md#templates-local-dispatcher). The [13 December ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7662586765) advances isolated preparation. Keep the agreed review limits and owner decisions.
 
@@ -29,7 +29,7 @@ This brief is the orchestrator's master document: current state only. The releas
 
 A workspace can start empty or select a pinned template from the catalogue. The software development template gives a team working defaults drawn from Otto dev and astrid-dev. The team keeps its own records, policies and product bindings. It can change exposed settings and preview upgrades that preserve compatible overrides. Distinguish guidance from settings that drive commands or schedules. Trace those values to the code that uses them.
 
-Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9) and the fresh-workspace rehearsal (SW-10) can run independently without waiting on Marketing (`T1-TM`). SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
+Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized switch. The downstream astrid-dev adoption (SW-9), the fresh-workspace rehearsal (SW-10) and the owner's next workspace (SW-11) execute against `main` ahead of the `T1-SW` tag (owner, 23 December 2026) and can run independently without waiting on Marketing (`T1-TM`); the tag records the published pin and live switch, not a precondition of the rehearsals. SW-9 supplies the handoff for HB-9. SW-11 follows SW-10 when the owner names the next development workspace.
 
 ## Projects and order
 
@@ -53,9 +53,9 @@ Both project `R` rounds closed with blocking findings. Under the [22 December 20
 | Milestone | Order | Cards | Batching / what it fixes |
 | --- | --- | --- | --- |
 | `T1-SW` | 1–3 | `TM R1.5`, `TM R1.3` + `SW R1.1`, `TM R1.6`–`TM R1.7`, `SW R1.2` | Landed on `main`. |
-| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Authorized to pipeline concurrently (observing active cross-lane file leases): authorized holder transfer (`R1.3`), auto-merge + workspace activation (`R1.5+R1.6`), and legacy `projects@1` upgrade diff/refusal tail (`TM R1.4`). |
-| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Packaged qualification bar (`SW R1.4`, unblocked post-`CL-1`), Otto publication identity (`SW R1.7`), `SW-7` bootstrap retirement/caller switch (`SW R1.8`), and explicit wrong-kind selection refusal (`TM R1.8`), plus shared-core regression evidence. Closing `T1-SW` unlocks `SW-9` (`astrid-dev` adoption); the owner still publishes. |
-| `T1-TM` | 6 | `TM R1.1`, `TM R1.2` (solo), `TM R1.9` (non-blocking, deferred off critical path), `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, Marketing boundary rehearsal, commit-only creation, and fresh Marketing rehearsal. |
+| `T1-SW` | 4 | `SW R1.3` (solo), `SW R1.5 + R1.6` (paired), `TM R1.4` tail (paired — both Lead HOLD items from `#133/7869478624`) | Landed on `main`. |
+| `T1-SW` | 5 | `SW R1.4`, `SW R1.7`, `SW R1.8`, `TM R1.8` (each solo) | Landed on `main`. `SW-9` (`astrid-dev` adoption), `SW-10` (clean-room rehearsal) and `SW-11` (owner's next workspace) now execute against `main` ahead of the `T1-SW` tag (owner, 23 December 2026); the owner still publishes the tag and authorizes the live switch. |
+| `T1-TM` | 6 | `TM R1.1`, `TM R1.2`, `TM R1.9` (all solo) — landed on `main`; `TM-8` | Independent Marketing track (no longer gates `astrid-dev`): Marketing selection, boundary rehearsal and commit-only creation (`TM R1.9`, [#800](https://github.com/banodoco/otto/pull/800) `4be5da92`) landed on `main`; the fresh Marketing rehearsal (`TM-8`) executes against `main` ahead of the `T1-TM` tag (owner, 23 December 2026). `SW R1` + `TM R1` read 100% closed on `main`. |
 
 ## Queue
 

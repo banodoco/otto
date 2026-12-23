@@ -71,6 +71,8 @@ PUBLISHED = {"version": VERSION, "commit": CUT, "tag": "v" + VERSION,
 CARRY = ("| task:client/T-2 | release:winter | release:17 | decision-7 | proof-8 | "
          "Finish import | branch@abc123 | 1 of 1 | accepted-9 |")
 BAR = "| source | export | lead | pass |\n| installed | journey | receiver | pass |"
+PASSING_BAR = ("| source | candidate-build | lead | pass |\n"
+               "| source | installed-package | receiver | pass |")
 TASKS = ("| T-1 Export | N | — | client | export | [x] [MERGED](https://example.org/1) |\n"
          "| T-2 Import | S | T-1 | client | import | [ ] |")
 
@@ -276,8 +278,17 @@ class ReleaseTests(unittest.TestCase):
                          "release-finalize", "release-publication"} <= names)
         entries = checks.workspace_registry(self.workspace)
         policy = next(c for c in entries if c.id == "delivery-qualification-policy")
+        # The generated release authors `Milestone`; the packaged preflight reads
+        # the unchanged record directly and refuses the missing mandatory claims.
+        self.assertIn("| Milestone | Claim | Receiver | Requirement |", self.draft)
+        self.assertIn("missing required candidate-build", str(policy.run(checks.Context(self.root))))
+        # The `Gate` spelling the packaged header names is read the same way.
         self.release.write_text(self.draft.replace("Milestone | Claim", "Gate | Claim"))
         self.assertIn("missing required candidate-build", str(policy.run(checks.Context(self.root))))
+        # A complete bar under either spelling passes, so the shared mapping
+        # never refuses a well-formed qualification table.
+        self.release.write_text(self.draft.replace(BAR, PASSING_BAR))
+        self.assertEqual(policy.run(checks.Context(self.root)), [])
         self.release.write_text(self.draft)
         (self.root / "pipelines/delivery.toml").unlink()
         self.assertIn("packaged delivery guards", str(self.invoke()))

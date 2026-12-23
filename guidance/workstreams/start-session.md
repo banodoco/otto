@@ -75,6 +75,20 @@ Post one STATUS on your own board under the [message format](boards.md#message-f
 
 A launched role is not running until its first wake proves it. Bind both wake paths and the role's address book as part of host/machine setup — not hand-edited per session — then require one live two-way exchange before the role joins routine cadence. The launcher owns this checklist; the receiver's proof, never the launch text, closes it. A replacement repeats it, not just a fresh launch.
 
+For a **release Qualification** session, use the compact [Qualification session brief](release-lane-delivery.md#qualification-session-brief) and the [Lead → Operator launch contract](release-lane-delivery.md#lead--operator-launch-contract) rather than re-deriving a brief: the role is `qualifier`, mapping to the existing pooled `lead` route (Gemini 4 Neon, `delegate_to: N`), read/verify/proof only, and the Release Lead issues one launch request to the Operator naming the candidate, dedicated issue, host size, workspace mode and GPU-budget reference. A `--workspace home` Phase-0 run is coordination only.
+
+### Launch preflight assertions (fail loudly, never degrade silently)
+
+Before the launcher reports the host running, it must **assert** — not assume — each of these, and record the exact command and exit on the `Run start` line. A preflight that cannot run an assertion fails; it must never pass by omission.
+
+Any failed assertion prints one line, `PREFLIGHT FAIL <assertion> expected=<x> observed=<y>`, and exits non-zero; the first wake does not start.
+
+1. **Verified subagent model resolution.** Check every role alias that subagents use: `task`, `smol`, `slow` and `designer`. `python3 -m otto.runtime.routing sync-omp --check` must exit 0. Then **spawn one real `scout`/`task` subagent and read the provider and model from its own session record**; the worker's or launcher's word is not proof. Any route other than the intended `N` / DeepSeek deployment is a **launch failure**: stop, fix the resolution, and re-run the spawn. Record the observed route, not the intended one. This is host state, so sync and check it in the host bootstrap or wake prelude, where a new or replaced host cannot miss it. A hand edit on one host does not close the assertion.
+2. **Verified `gh` broker auth before the first live pass.** Confirm `gh` is authenticated as the intended identity and can read the candidate repository and its workflows (`gh auth status`, a real `gh api`/`gh issue view`) **before** the first live pass. An unauthenticated or overlay-broken broker voids the preflight; fix auth ordering before any qualification work.
+3. **Ordering that must hold.** Install and authenticate the `gh` broker, sync `modelRoles`, run this preflight, then start the first `claim`/work turn. An earlier bootstrap step that aborts fails the launch; it never leaves a running host without `gh`.
+4. **The role that was asked for.** The launcher accepts the role being launched and renders that role's own brief. If it only accepts a different role, the launch fails: fix the launcher rather than borrow the other role. When the role's contract is to farm work out, keep the launcher's dispatch-evidence check on.
+5. **Proof-host dispatch is proved, not assumed.** For every proof host the role depends on, prove **who can actually submit a job to it** — run one real trivial job from the identity that will run the real ones, and record its job id. A host that is up with no reachable dispatcher is a `PREFLIGHT FAIL proof-host-dispatch expected=<submitter> observed=<none>`. If the launching identity cannot dispatch (the fleet key lives on one operator host), the launch **names the dispatcher** in the brief and stages the pre-warm and shard commands **before the Freeze**, so the pool is never up with nobody on the release able to start a job on it.
+
 1. **Transport and wake wiring.** Install **both** wake paths as host/machine setup: the **scheduled cadence** (the role's recurring tick) and the **event-wake channel** — the trusted authors, the interrupt types it may wake on, and its own **distinct cursor**, so two roles never share one wake position. Record each path and its first observed wake on the `Run start` line; a role with only one path is prepared, not running. See [check-ins and liveness](boards.md#check-ins-and-liveness).
 
 2. **Reachability directory.** The new role's board header or brief names its whole address book before its first turn: every role **above** it (Owner, Chairman/machinery, Lead) and every role or board **below** it, written as role tokens, never raw session ids. It is the mailbox binding from [boards](boards.md#establish-the-mailbox), so a role that cannot name a valid addressee on turn 1 is not launched.
@@ -87,6 +101,10 @@ A launched role is not running until its first wake proves it. Bind both wake pa
    - **(d) reply** — it answers the launcher with one **`type: ANSWER`** carrying `reply_to:` the ping's message id, completing a verified two-way exchange.
 
    Until the launcher holds that `ANSWER` the session is prepared/unconfirmed, never running.
+
+### Detached work is running only once its receipt is read
+
+A host that is up is not work running, and neither is a job merely submitted. Any host or role launch that submits **detached work** applies the same rule as the [detached proof jobs](release-lane-delivery.md#detached-proof-jobs-running-means-observed): the job is `dispatched` until its **start receipt** is read back from durable storage, the launcher — a named owner — owns a **10-minute** receipt deadline and relaunches a missing one then, and one unit is proved end to end before fan-out.
 
 ## Planning-only binding example
 

@@ -21,7 +21,7 @@ from .checks import Check, LINK
 from .config import load_workspace, read_declaration
 from .ids import RecordRef
 from .markdown import named_field_matches
-from .records import load_records, _live_lines
+from .records import load_records, live_lines
 from .relationships import RelationshipIndex, RelationshipSchema
 from .templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
 from .transitions import Decision, Gate, Guard, Transition
@@ -384,7 +384,7 @@ def _has_token(value, token):
 def _run_start(workspace, project, args):
     path = Path(project.source.path).with_name("inputs.md")
     # Use the same live-line masking as the generic record reader.
-    live = "\n".join(_live_lines(_read(workspace, path)))
+    live = "\n".join(live_lines(_read(workspace, path)))
     fields = named_field_matches(live, ("Run start",))
     if len(fields) != 1:
         return [f"{path}: expected one actual Run start field"]
@@ -663,7 +663,16 @@ def _completion(workspace, args):
 
 # Generic qualification checks exact identities and the selected release's own
 # authored claim table. Publication/version-source/carry policy remains local.
+#
+# The packaged preflight spells the bar's first column ``Gate``; the generated
+# release record (``templates/delivery/release.md``) authors ``Milestone``. Both
+# name the same bar, so one shared mapping reads either spelling and every
+# consumer — the packaged preflight and the Final path — accepts the unchanged
+# generated record instead of a hand edit. A record carrying both spellings is
+# ambiguous and refused.
 QUALIFICATION_HEADER = ("Gate", "Claim", "Receiver", "Requirement")
+MILESTONES = ("Milestone", *QUALIFICATION_HEADER[1:])
+QUALIFICATION_HEADERS = (QUALIFICATION_HEADER, MILESTONES)
 IDENTITY = ("release", "gate", "source", "candidate", "tree",
             "version", "artifact", "installed")
 QUALIFICATION_ARGS = IDENTITY + ("evidence_file",)
@@ -690,15 +699,20 @@ def _receipt(value):
         return False
 
 
-def _claim_table(text, header, *, required=True):
-    tables = [rows for columns, _, rows in _tables(text) if columns == header]
-    if not tables and not required:
+def _claim_table(text, headers, *, required=True):
+    tables = [rows for columns, _, rows in _tables(text) if columns in headers]
+    if len(tables) > 1:
+        raise ValueError("expected one release qualification claim table")
+    table = tables[0] if tables else None
+    # An optional reader runs over every release, including one whose bar is not
+    # filled yet; a missing or still-empty table is an error only when required.
+    if not table and not required:
         return {}
-    if len(tables) != 1:
+    if table is None:
         raise ValueError("expected one release qualification claim table")
     claims = {}
-    for line, cells in tables[0]:
-        if len(cells) != len(header):
+    for line, cells in table:
+        if len(cells) != len(headers[0]):
             raise ValueError(f"qualification table line {line}: malformed claim")
         gate, claim, receiver, requirement = cells
         if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", gate)
@@ -716,7 +730,7 @@ def _claim_table(text, header, *, required=True):
 
 
 def _qualification_policy(text, *, required=True):
-    claims = _claim_table(text, QUALIFICATION_HEADER, required=required)
+    claims = _claim_table(text, QUALIFICATION_HEADERS, required=required)
     for gate, rows in claims.items():
         if any(rows.get(claim, ("", ""))[1] != "pass"
                for claim in ("candidate-build", "installed-package")):
@@ -1226,7 +1240,6 @@ def software_close_state(session, lifecycle, bindings, read_receipt, read_result
 
 # Software release selection. The operational delivery status and the record's
 # Draft/Final lifecycle are separate, as are finality and actual publication.
-MILESTONES = ("Milestone", *QUALIFICATION_HEADER[1:])
 CARRY = ("Item", "From", "To", "Decision", "Evidence", "Remaining",
          "Continuation", "Reviews used", "Received")
 
@@ -1234,7 +1247,7 @@ CARRY = ("Item", "From", "To", "Decision", "Evidence", "Remaining",
 def _final_paths(workspace, base):
     """Enumerate the base's release sources even after deletion or a glob change."""
     from .checks import GrandfatherBoundary
-    from .config import _Validator
+    from .config import WorkspaceReader
     from .records import _header_fields, _title
     from .core.documents import matches as _matches
     from .templates import _base_commit
@@ -1243,7 +1256,7 @@ def _final_paths(workspace, base):
     commit = _base_commit(root, base)
     # Read only data from history. Never import the base workspace's adapter.
     raw = tomllib.loads(_git(root, "cat-file", "blob", f"{commit}:./otto.toml").decode())
-    validator = _Validator(root, raw, workspace.source_map)
+    validator = WorkspaceReader(root, raw, workspace.source_map)
     data = validator.compact_kinds(raw)
     kinds = validator.records(data.get("record_kinds", []))
     kind = next((k for k in kinds if k.name == "release"), None)
@@ -1267,7 +1280,7 @@ def _final_paths(workspace, base):
         if mode not in (b"100644", b"100755"):
             raise ValueError(f"{path}: expected a regular base release")
         content = _git(root, "cat-file", "blob", oid.decode())
-        live = _live_lines(content.decode())
+        live = live_lines(content.decode())
         _, title = _title(live, 0, str(path))
         fields = {}
         _header_fields(live, title, str(path), fields, {})
@@ -1382,7 +1395,7 @@ def _verify_release(workspace, records, index, record, final, sends, observe):
             raise ValueError(f"{ref}: supply {field}")
     if fields.get("Release") != ref.id:
         raise ValueError(f"{ref}: reconcile the declared release identity")
-    policy = _claim_table(final, MILESTONES)
+    policy = _claim_table(final, QUALIFICATION_HEADERS)
     state = observe(ref)
     if not isinstance(state, StateRead) or state.findings:
         raise ValueError(f"{ref}: reconcile release evidence and authority")

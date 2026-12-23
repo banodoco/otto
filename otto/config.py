@@ -8,10 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
-from contextlib import contextmanager
-from contextvars import ContextVar
 import errno
-import hashlib
 from fnmatch import fnmatchcase
 import importlib.util
 import keyword
@@ -35,6 +32,7 @@ from .skills import (
     _validate_generated_header,
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
+from .core.inputs import capture_workspace_inputs
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -508,6 +506,18 @@ class OrchestrationConfig:
     check_in: str = DEFAULT_CHECK_IN
 
 
+@dataclass(frozen=True)
+class ContributionConfig:
+    """Whether this workspace activates the SW-6 planning auto-merge effect.
+
+    Default off: a workspace opts in with an explicit ``[contribution]
+    auto_merge = true`` table and the scoped caller reads the resolved value
+    rather than hardcoding activation. Absence keeps today's refusal (RS1-F1).
+    """
+
+    auto_merge: bool = False
+
+
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
 #: message *kind*, never a tier, so this vocabulary stays exactly three wide.
 COMMS_TIERS = ("standard", "peer", "escalation")
@@ -523,7 +533,9 @@ COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
 #: generated relay/wake projection reads.
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
-                                "trusted", "wake", "governs"})
+                                "trusted", "wake", "governs",
+                                "scope", "resource_policy", "check_in",
+                                "reports_to", "repo_id"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -558,6 +570,20 @@ class CommsBinding:
     trusted: tuple[str, ...] = ()
     wake: bool | None = None
     governs: tuple[str, ...] = ()
+    # CL-4a: the three schedule fields the relay projection carries that the
+    # route facts do not — so one binding is the whole HB-3 row, not a subset.
+    scope: str | None = None
+    resource_policy: str | None = None
+    check_in: str | None = None
+    # §7 Phase 3: the parent this assignment reports to — the relay's escalation
+    # chain. Optional; carried straight onto the generated route row, so a relay
+    # schedule that names ``reports_to`` is generated from the binding, never
+    # typed twice.
+    reports_to: str | None = None
+    #: The repository's immutable numeric id (HC-4b.6): a Quick-chat route
+    #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
+    #: bind to ``#12`` in another.
+    repo_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -598,6 +624,11 @@ class WorkspaceConfig:
     # closed mode. None inventory means open syntactic mode (no live fetch).
     issue_repository: str | None = None
     issue_inventory: tuple[str, ...] | None = None
+    # The workspace's Deep Dive log (CL-4): the one open issue every role posts
+    # its ``type: DEEP`` record to, written ``owner/repo#N``. ``None`` means the
+    # workspace declares none, and a ``DEEP`` record is then refused rather than
+    # guessed onto a role board.
+    deep_dive_log: str | None = None
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
@@ -606,9 +637,16 @@ class WorkspaceConfig:
     # the work actually runs.
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The workspace-configured activation of the SW-6 planning auto-merge
+    # effect (SW R1.6); default off, so absence preserves today's refusal.
+    contribution: ContributionConfig = field(default_factory=ContributionConfig)
     # The declared comms lines and their assignment bindings (CL-1); empty for
     # a workspace that declares neither, which keeps today's behaviour.
     comms: CommsConfig = field(default_factory=CommsConfig)
+    # The workspace's declared standing-permission ledger (SP-1): the path this
+    # workspace enrols, or ``None`` to resolve the packaged nested-pyramid
+    # defaults. Absence is the unenrolled case and changes nothing.
+    permissions: str | None = None
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
@@ -713,6 +751,10 @@ class Workspace:
     @property
     def orchestration(self) -> OrchestrationConfig:
         return self.config.orchestration
+
+    @property
+    def contribution(self) -> ContributionConfig:
+        return self.config.contribution
 
     @property
     def issue_repository(self) -> str | None:
@@ -968,7 +1010,7 @@ def compose_organisation_declarations(data: dict, bundle) -> dict:
     return composed
 
 
-class _Validator:
+class WorkspaceReader:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
         self._origins: dict[KeyPath, KeyPath] = {}
@@ -985,49 +1027,36 @@ class _Validator:
                 break
         return ".".join(str(part) for part in key if not isinstance(part, int)) or "otto.toml"
 
-    def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
-        label = self.label(key)
-        if not isinstance(value, dict):
-            self.fail(key, f"{label} must be a table")
-        if allowed is not None:
-            for name in value:
-                if name not in allowed:
-                    self.fail(key + (name,), f"unknown key {name!r} in {label}")
-        for name in required:
-            if name not in value:
-                self.fail(key, f"missing required key {name!r} in {label}")
+    def walk(self, value, grammar, key: KeyPath):
+        """Run the one structural walker; raise the first refusal it reports."""
+        from .declarations import check
+        value, errors = check(value, grammar, key=key, source=self.source,
+                              label=self.label)
+        if errors:
+            raise errors[0]
         return value
 
+    def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
+        from .declarations import F, GRAMMAR_WILDCARD, Shape
+        fields = tuple(allowed) if allowed is not None else ((GRAMMAR_WILDCARD, F("value")),)
+        return self.walk(value, Shape(fields, tuple(required)), key)
+
     def tables(self, value, key: KeyPath) -> list[dict]:
-        if not isinstance(value, list):
-            self.fail(key, f"{self.label(key)} must be an array of tables")
-        for index, entry in enumerate(value):
-            if not isinstance(entry, dict):
-                self.fail(key + (index,), f"{self.label(key)} must be an array of tables")
+        from .declarations import F, GRAMMAR_WILDCARD, Shape
+        self.walk(value, F("array", items=Shape(((GRAMMAR_WILDCARD, F("value")),))), key)
         return value
 
     def string(self, value, key: KeyPath, *, nonempty: bool = True) -> str:
-        label = self.label(key)
-        if not isinstance(value, str):
-            self.fail(key, f"{label} must be a string")
-        if nonempty and not value.strip():
-            self.fail(key, f"{label} must be a nonempty string")
-        return value
+        from .declarations import F
+        return self.walk(value, F("str", nonempty=nonempty), key)
 
     def strings(self, value, key: KeyPath, *, nonempty: bool = True) -> tuple[str, ...]:
-        if not isinstance(value, list):
-            self.fail(key, f"{self.label(key)} must be an array of strings")
-        for index, item in enumerate(value):
-            if not isinstance(item, str):
-                self.fail(key + (index,), f"{self.label(key)} must be an array of strings")
-            if nonempty and not item.strip():
-                self.fail(key + (index,), f"{self.label(key)} must be a nonempty string")
-        return tuple(value)
+        from .declarations import F
+        return self.walk(value, F("array", nonempty=nonempty), key)
 
     def boolean(self, value, key: KeyPath) -> bool:
-        if not isinstance(value, bool):
-            self.fail(key, f"{self.label(key)} must be a boolean")
-        return value
+        from .declarations import F
+        return self.walk(value, F("bool"), key)
 
     def path(self, value, key: KeyPath, *, output=False, allow_dot=True) -> Path:
         value = self.string(value, key)
@@ -1772,7 +1801,8 @@ class _Validator:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "role", "bindings"},
+            "runtime", "orchestration", "repos", "role", "bindings", "contribution",
+            "permissions"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1874,19 +1904,44 @@ class _Validator:
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types,
                                                              ("repository", "inventory")),
-                                 board_types=self.vocabulary("boards", board_types),
+                                 board_types=self.vocabulary("boards", board_types,
+                                                             ("deep_dive_log",)),
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
                                  issue_inventory=issue_inventory,
+                                 deep_dive_log=self.deep_dive_log(),
                                  runtime=self.runtime_declaration(data.get("runtime", {})),
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
+                                 contribution=self.contribution_declaration(
+                                     data.get("contribution", {})),
                                  repositories=self.repos_declaration(data.get("repos")),
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
-                                 if "dispatch" in data else None)
+                                 if "dispatch" in data else None,
+                                 permissions=self.permissions_declaration(data.get("permissions")))
         return config, authored, adapter_path
+
+    def permissions_declaration(self, raw) -> str | None:
+        """Read the optional top-level ``permissions`` enrolment key (SP-1).
+
+        Absence is the **unenrolled** case: the ledger reader resolves the
+        packaged nested-pyramid defaults and nothing is refused. A declared key
+        binds a safe checkout-relative path (refused by
+        :func:`otto.permissions.permissions_path` if unsafe), whose ledger is
+        then read from the trusted source.
+        """
+
+        if raw is None:
+            return None
+        key = ("permissions",)
+        value = self.string(raw, key)
+        from .permissions import PermissionError, permissions_path
+        try:
+            return permissions_path(value)
+        except PermissionError as exc:
+            self.fail(key, str(exc))
 
     def repos_declaration(self, raw) -> RepositoryRegistry:
         """Read the optional ``repos`` / ``[[repos]]`` declaration into one registry.
@@ -1984,6 +2039,21 @@ class _Validator:
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
 
+    def contribution_declaration(self, raw) -> ContributionConfig:
+        """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.
+
+        Default off: only an explicit ``auto_merge = true`` activates the
+        scoped caller's effect, so absence and ``false`` are the same refusal
+        and an undeclared workspace keeps RS1-F1's read-only behaviour.
+        """
+
+        key = ("contribution",)
+        table = self.table(raw, key, {"auto_merge"})
+        auto_merge = False
+        if "auto_merge" in table:
+            auto_merge = self.boolean(table["auto_merge"], key + ("auto_merge",))
+        return ContributionConfig(auto_merge=auto_merge)
+
     def comms_declaration(self, raw_role, raw_bindings) -> CommsConfig:
         """Read the declared line policy and its assignment bindings (CL-1).
 
@@ -2000,7 +2070,8 @@ class _Validator:
         table keeps today's behaviour exactly.
         """
 
-        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .boards import INTERRUPT_TYPES
+        from .correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)
@@ -2110,7 +2181,19 @@ class _Validator:
                 wake=self.boolean(body["wake"], location + ("wake",))
                 if "wake" in body else None,
                 governs=self.strings(body["governs"], location + ("governs",))
-                if "governs" in body else ())
+                if "governs" in body else (),
+                scope=self.string(body["scope"], location + ("scope",))
+                if "scope" in body else None,
+                resource_policy=self.string(body["resource_policy"],
+                                            location + ("resource_policy",))
+                if "resource_policy" in body else None,
+                check_in=self._comms_check_in(body.get("check_in"),
+                                              location + ("check_in",)),
+                reports_to=self.string(body["reports_to"],
+                                       location + ("reports_to",))
+                if "reports_to" in body else None,
+                repo_id=self._comms_repo_id(body.get("repo_id"),
+                                            location + ("repo_id",)))
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
@@ -2124,6 +2207,14 @@ class _Validator:
             return None
         if type(raw) is not int or raw < 1:
             self.fail(key, f"{self.label(key)} must be an integer >= 1")
+        return raw
+
+    def _comms_repo_id(self, raw, key):
+        """A binding's immutable repository id, or ``None`` when it names none."""
+        if raw is None:
+            return None
+        if type(raw) is not int or raw < 1:
+            self.fail(key, f"{self.label(key)} must be a positive repository id")
         return raw
 
     def _comms_wake_owner(self, raw, key, owners):
@@ -2148,6 +2239,14 @@ class _Validator:
             minutes.append(item)
         return tuple(minutes)
 
+    def _comms_check_in(self, raw, key):
+        if raw is None:
+            return None
+        value = self.string(raw, key)
+        if not _DURATION.fullmatch(value):
+            self.fail(key, f"{self.label(key)} must be a duration such as '3h' or '30m'")
+        return value
+
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
         table = self.table(raw, key, {"manifest"}, ("manifest",))
@@ -2171,6 +2270,24 @@ class _Validator:
         except ValueError as exc:
             self.fail(key + ("manifest",), str(exc))
         return DispatchRegistration(authored)
+
+    def deep_dive_log(self) -> str | None:
+        """Read the workspace's Deep Dive log address (CL-4), or ``None``.
+
+        ``[boards] deep_dive_log`` names the one open issue every role posts its
+        ``type: DEEP`` record to, written ``owner/repo#N``. It is validated at
+        its authored location with the same ``owner/repo`` grammar the issue
+        endpoint uses, so a malformed address is refused where it is written and
+        never silently accepted as a role board."""
+        key = ("boards",)
+        raw = self.data.get("boards", {})
+        if "deep_dive_log" not in raw:
+            return None
+        value = self.string(raw["deep_dive_log"], key + ("deep_dive_log",), nonempty=False)
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#\d+", value):
+            self.fail(key + ("deep_dive_log",),
+                      f"boards.deep_dive_log {value!r} must look like 'owner/repo#number'")
+        return value
 
     def issue_endpoint(self):
         """Read the external issue endpoint declaration (DS-2).
@@ -2301,193 +2418,6 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
     yield from walk(directory, 0, {contained(directory)})
 
 
-# Observe ordinary file reads during opted-in adapter initialization,
-# view registration and bounded layout certification. The audit hook is
-# inert outside those contexts. Nested observers keep the real-root
-# witness active during registration against a private candidate root.
-_input_read_capture = ContextVar("otto_input_read_capture", default=())
-_input_audit_installed = False
-_relative_open_origin = ContextVar("otto_relative_open_origin", default=None)
-_native_os_open = os.open
-
-
-class _InputReadProvenanceError(ValueError):
-    """The actual origin of an observed input cannot be certified."""
-
-
-def _directory_open_origin(dir_fd):
-    """Resolve the directory represented by a live descriptor, or refuse.
-
-    The open audit event does not include dir_fd. Never substitute cwd for
-    that descriptor. On systems without a usable descriptor path witness,
-    fail closed instead of certifying a guessed dependency.
-    """
-    try:
-        if dir_fd is None:
-            return Path.cwd()
-        info = os.fstat(dir_fd)
-        if not stat.S_ISDIR(info.st_mode):
-            raise ValueError("not a directory descriptor")
-        candidates = []
-        if sys.platform == "darwin":
-            # Darwin's /dev/fd entries are not pathname symlinks. Use the
-            # kernel's descriptor-path query with its MAXPATHLEN (1024)
-            # buffer; never treat an empty, relative or truncated result
-            # as a pathname witness.
-            try:
-                import fcntl
-                raw = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, b"\0" * 1024)
-                name, terminator, _ = raw.partition(b"\0")
-                if terminator and name:
-                    path = Path(os.fsdecode(name))
-                    if path.is_absolute():
-                        candidates.append(path)
-            except (ImportError, AttributeError, OSError, TypeError, ValueError):
-                pass
-        candidates.extend(Path(fd_root) / str(dir_fd)
-                          for fd_root in ("/proc/self/fd", "/dev/fd"))
-        for candidate in candidates:
-            try:
-                directory = candidate.resolve(strict=True)
-                named = directory.stat()
-            except (OSError, RuntimeError, ValueError):
-                continue
-            # All pathname mechanisms, including F_GETPATH, must still
-            # prove that the name identifies the actual directory opened.
-            if (stat.S_ISDIR(named.st_mode)
-                    and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino)):
-                return directory
-    except (OSError, RuntimeError, ValueError) as exc:
-        raise _InputReadProvenanceError(
-            f"cannot establish directory-relative input read provenance: {exc}") from exc
-    raise _InputReadProvenanceError(
-        "cannot establish directory-relative input read provenance for directory descriptor")
-
-
-def _witnessed_os_open(path, flags, mode=0o777, *, dir_fd=None):
-    """Supply the origin omitted by Python's ordinary os.open audit event.
-
-    Preserve the actual open operation and its dir_fd; only carry its
-    proven relative base to the existing observer. An alias imported
-    during capture remains inert when there is no active observer.
-    """
-    origin = None
-    if (_input_read_capture.get()
-            and flags & os.O_ACCMODE != os.O_WRONLY
-            and isinstance(path, (str, bytes, os.PathLike))):
-        name = os.fsdecode(path)
-        if not Path(name).is_absolute():
-            origin = (name, _directory_open_origin(dir_fd))
-    token = _relative_open_origin.set(origin)
-    try:
-        return _native_os_open(path, flags, mode, dir_fd=dir_fd)
-    finally:
-        _relative_open_origin.reset(token)
-
-
-def _workspace_input_digest(path):
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            return None
-        with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except OSError:
-        return None
-
-
-@dataclass
-class _InputReadCapture:
-    root: Path
-    reads: dict = field(default_factory=dict)
-    observed: bool = False
-
-
-def _observe_input_read(event, args):
-    captures = _input_read_capture.get()
-    if not captures:
-        return
-    if event == "otto.input_read_witness":
-        for capture in captures:
-            capture.observed = True
-        return
-    if event != "open":
-        return
-    path, mode, flags = args
-    if (not isinstance(path, (str, bytes, os.PathLike))
-            or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
-        return
-    name = os.fsdecode(path)
-    candidate = Path(name)
-    if mode is None and not candidate.is_absolute():
-        # A low-level relative open without the companion origin may be
-        # through a pre-existing alias. The audit event alone cannot tell
-        # whether cwd or a directory descriptor was used.
-        origin = _relative_open_origin.get()
-        if origin is None or origin[0] != name:
-            raise _InputReadProvenanceError(
-                f"{name}: cannot establish directory-relative input read provenance")
-        candidate = origin[1] / candidate
-    # Reading the digest must not recursively record its own open.
-    token = _input_read_capture.set(())
-    try:
-        try:
-            resolved = candidate.resolve()
-        except (OSError, RuntimeError, ValueError) as exc:
-            raise _InputReadProvenanceError(
-                f"{name}: cannot establish input read provenance: {exc}") from exc
-        matches = [(capture, resolved.relative_to(capture.root).as_posix())
-                   for capture in captures if resolved.is_relative_to(capture.root)]
-        if matches:
-            digest = _workspace_input_digest(resolved)
-            for capture, relative in matches:
-                capture.reads.setdefault(relative, set()).add(digest)
-    finally:
-        _input_read_capture.reset(token)
-
-
-@contextmanager
-def _capture_workspace_inputs(root):
-    """Retain the actual byte versions read within this workspace.
-
-    This is a conservative input witness for trusted Python file readers,
-    not a sandbox or an analysis of arbitrary Python. An observed input
-    changed since its read cannot be certified by reusing the loaded module.
-    """
-    global _input_audit_installed
-    if not _input_audit_installed:
-        sys.addaudithook(_observe_input_read)
-        _input_audit_installed = True
-    capture = _InputReadCapture(root.resolve())
-    token = _input_read_capture.set((*_input_read_capture.get(), capture))
-    previous_open = os.open
-    # Only the ordinary os.open seam needs extra provenance. Nested
-    # capture restores the outer wrapper; undeclared/ordinary operations
-    # outside capture retain the native API and audit behavior.
-    os.open = _witnessed_os_open
-    try:
-        sys.audit("otto.input_read_witness")
-        if not capture.observed:
-            raise ValueError("cannot establish workspace input read witness")
-        yield capture.reads
-    finally:
-        os.open = previous_open
-        _input_read_capture.reset(token)
-
-
-@contextmanager
-def _suspend_workspace_input_capture():
-    """Exclude independently certified provider-owned source/digest reads.
-
-    A factory's own file reads remain observed; the one identity/evaluation
-    batch and grandfather byte verification have their own provenance.
-    """
-    token = _input_read_capture.set(())
-    try:
-        yield
-    finally:
-        _input_read_capture.reset(token)
-
-
 _PACKAGED_RULES_PREFIX = "packaged:"
 
 
@@ -2543,7 +2473,7 @@ def _load_adapter(root: Path, path: Path, declared: str,
         if captured_inputs is None:
             exec(code, module.__dict__)
         else:
-            with _capture_workspace_inputs(root) as reads:
+            with capture_workspace_inputs(root) as reads:
                 exec(code, module.__dict__)
             captured_inputs.update((path, frozenset(versions))
                                    for path, versions in reads.items())
@@ -2553,7 +2483,7 @@ def _load_adapter(root: Path, path: Path, declared: str,
     return module
 
 
-def _read_validator(root: Path | str) -> _Validator:
+def _read_validator(root: Path | str) -> WorkspaceReader:
     root = Path(root)
     try:
         if not root.is_dir():
@@ -2573,7 +2503,7 @@ def _read_validator(root: Path | str) -> _Validator:
     preliminary = DeclarationSourceMap("otto.toml", MappingProxyType({(): 1}))
     _inside(root, path, source=preliminary, key=(), label="otto.toml")
     data, source = read_declaration(path, display_path="otto.toml")
-    return _Validator(root, data, source)
+    return WorkspaceReader(root, data, source)
 
 
 def load_skill_config(root: Path | str) -> SkillConfig:
@@ -2588,6 +2518,31 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     return config.skills
 
 
+def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath,
+                          value: str, *, current: str | None = None) -> str:
+    """Rewrite exactly one standalone string value, addressed by its key path.
+
+    The editor is structural: the line comes from the declaration's own source
+    map, so the same call reaches a dotted table key (``("organisation",
+    "version")``) and a value inside an array-of-tables entry (``("packs", 0,
+    "ref")``), and every other byte of the document is returned unchanged. The
+    call is refused at its own line, never spliced in, when the located line is
+    not a standalone single- or double-quoted string, when its literal does not
+    equal ``current``, or when ``value`` is not a bare TOML literal token.
+    """
+    lines = text.splitlines(keepends=True)
+    index = source.line(path) - 1
+    key = path[-1]
+    match = re.fullmatch(rf"([ \t]*{re.escape(str(key))}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
+                         r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
+    if (not match or (current is not None and match[3] != current)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", value)):
+        label = ".".join(str(part) for part in path if not isinstance(part, int))
+        raise source.error(path, f"upgrade needs a standalone {label} string")
+    lines[index] = match[1] + match[2] + value + match[2] + match[4]
+    return "".join(lines)
+
+
 def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | None):
     """Validate both resolutions without importing workspace code or rewriting TOML.
 
@@ -2595,18 +2550,15 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
     also proves that the edited document means exactly the requested delta.
     """
     data, source = parse_declaration(text)
-    before, _, _ = _Validator(root, data, source).declaration(bundle=current)
-    lines = text.splitlines(keepends=True)
+    before, _, _ = WorkspaceReader(root, data, source).declaration(bundle=current)
+    edited = text
 
     def update(section, key, value):
+        nonlocal edited
         if data[section][key] == value:
             return
-        index = source.line((section, key)) - 1
-        match = re.fullmatch(rf"([ \t]*{key}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
-                             r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
-        if not match or match[3] != data[section][key] or not re.fullmatch(r"[a-zA-Z0-9._-]+", value):
-            raise source.error((section, key), f"upgrade needs a standalone {section}.{key} string")
-        lines[index] = match[1] + match[2] + value + match[2] + match[4]
+        edited = set_declaration_value(edited, source, (section, key), value,
+                                       current=data[section][key])
         data[section][key] = value
 
     if proposed:
@@ -2620,11 +2572,10 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
         update("otto", "commit", pin.commit)
         if pin.tag:
             update("otto", "tag", pin.tag)
-    edited = "".join(lines)
     parsed, locations = parse_declaration(edited)
     if parsed != data:
         raise ValueError("upgrade would change unrelated declarations")
-    after, _, _ = _Validator(root, parsed, locations).declaration(bundle=proposed)
+    after, _, _ = WorkspaceReader(root, parsed, locations).declaration(bundle=proposed)
     for key, setting in before.settings.items():
         if setting.overridden and (setting.unit, setting.consumer) != (
                 after.settings[key].unit, after.settings[key].consumer):

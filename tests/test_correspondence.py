@@ -813,6 +813,22 @@ class PhaseBDirectoryTests(unittest.TestCase):
         self.assertEqual(reroute_chain("manager", lead_of={"manager": "manager"}),
                          ("manager", "chairman", "BLOCKED"))
 
+    def test_reroute_chain_follows_parents_transitively(self):
+        """A climb follows the parent links up to the Initiative Lead, not one hop."""
+        self.assertEqual(
+            reroute_chain("orchestrator", lead_of={
+                "orchestrator": "release-18-lead",
+                "release-18-lead": "astrid-initiative-lead"}),
+            ("orchestrator", "release-18-lead", "astrid-initiative-lead",
+             "chairman", "BLOCKED"))
+        # A cycle among the parents still terminates, never loops.
+        self.assertEqual(reroute_chain("a", lead_of={"a": "b", "b": "a"}),
+                         ("a", "b", "chairman", "BLOCKED"))
+        # A parent that names the Chairman ends the climb there, then BLOCKED.
+        self.assertEqual(
+            reroute_chain("x", lead_of={"x": "otto-lead", "otto-lead": "chairman"}),
+            ("x", "otto-lead", "chairman", "BLOCKED"))
+
     def test_role_directory_joins_routes_scope_and_delivery(self):
         directory = role_directory(
             self.ROUTES, scope=self.SCOPE,

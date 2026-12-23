@@ -112,10 +112,10 @@ DEFAULT_WAKE_OWNER = "relay"
 
 #: The complete ``otto-schedule`` key set — the required fields plus the optional ones
 #: (``state``, ``check_in``, ``schedule`` for the slot; ``host`` for the static
-#: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner`` for the route).
-#: Any other key is a schema error, never a forward-compatible extra.
+#: same-host refusal; ``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``
+#: for the route). Any other key is a schema error, never a forward-compatible extra.
 OPTIONAL_FIELDS = ("state", "check_in", "schedule", "host", "board", "trusted",
-                   "wake", "wake_owner")
+                   "wake", "wake_owner", "reports_to", "repo_id")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -257,6 +257,11 @@ def _row(source: str, data: dict, default_check_in: str) -> dict:
     }
     if host is not None:
         row["host"] = host
+    repo_id = data.get("repo_id")
+    if repo_id is not None:
+        if type(repo_id) is not int or repo_id < 1:
+            raise ValueError("repo_id must be a positive integer")
+        row["repo_id"] = repo_id
     return row
 
 
@@ -412,6 +417,20 @@ def _wake_owner(value: object) -> str:
     return value
 
 
+def _reports_to(value: object) -> str | None:
+    """A route's parent role, or ``None`` when the binding declares none (§7 Phase 3).
+
+    A role name the relay escalates along — never a board link (that is ``board``)
+    and never a machine. An undeclared parent adds no key, so the export carries
+    no ``reports_to: null``; a declared one must be one nonempty exact string.
+    """
+    if value is _MISSING or value is None:
+        return None
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("reports_to must be one nonempty exact role name")
+    return value
+
+
 def _route(source: str, data: dict, default_check_in: str) -> dict:
     """One assignment route from one parsed declaration, or raise (never guess)."""
     route = _row(source, data, default_check_in)
@@ -420,6 +439,9 @@ def _route(source: str, data: dict, default_check_in: str) -> dict:
     route["trusted"] = _trusted(data.get("trusted", []))
     route["wake"] = _wake(data.get("wake", _MISSING))
     route["wake_owner"] = _wake_owner(data.get("wake_owner", _MISSING))
+    reports_to = _reports_to(data.get("reports_to", _MISSING))
+    if reports_to is not None:
+        route["reports_to"] = reports_to
     if route["wake_owner"] == "manual":
         # A manual owner is never an automatic wake: the route stays addressable,
         # but nothing here may derive a wake for it (no relay fallback).
@@ -490,3 +512,229 @@ def derive_routes_from_paths(paths: Sequence[Path | str], *, default_check_in: s
         return empty_routes()
     return derive_routes([(source, text) for source, text in briefs],
                          default_check_in=default_check_in)
+
+
+# --------------------------------------------------------------------------- #
+# CL-4a: one generated relay/wake projection from the declared bindings.
+#
+# The brief ``otto-schedule`` fences stay authoritative until CL-4b flips them,
+# so this file gains exactly one *writer* — :func:`export_relay_projection` —
+# and no second producer: it renders each declared ``[bindings.<assignment>]``
+# back into the same single ``otto-schedule`` schema and calls the same
+# :func:`derive_routes`/:func:`derive_slots` the fences already use, so the
+# export and the fences can never disagree on shape. ``_schedules_command`` is
+# read-only and is never called here.
+# --------------------------------------------------------------------------- #
+
+#: The one ``otto schedules export --format`` name this writer produces.
+EXPORT_FORMATS = ("relay",)
+
+#: The relay projection's pinned top-level shape: one object of ``routes`` and
+#: ``slots``. A name outside this set is refused rather than read.
+RELAY_PROJECTION_FIELDS = frozenset({"version", "routes", "slots"})
+
+#: The relay projection's pinned version.
+RELAY_PROJECTION_VERSION = 1
+
+#: Every field one exported route row may carry — exactly what ``derive_routes``
+#: emits, so the pinned consumer (``otto.wake.WakeRoute.from_route``) reads the
+#: export unchanged, plus the immutable ``repo_id`` a Quick-chat route keys its
+#: identity by.
+RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
+                                "session", "timezone", "recurrence", "due_minutes",
+                                "check_in", "scope", "resource_policy",
+                                "board", "trusted", "wake", "wake_owner",
+                                "reports_to", "repo_id"})
+
+#: The schedule facts every projected binding must declare. A binding missing one
+#: renders an empty scalar, which the derivation refuses — so a malformed
+#: binding fails the whole projection closed rather than dropping a row.
+_BINDING_REQUIRED = ("role", "run", "binding_id", "generation", "session",
+                     "timezone", "due_minutes", "scope", "resource_policy")
+
+#: The optional schedule facts, rendered only when the binding declares them.
+_BINDING_OPTIONAL = ("check_in", "board", "trusted", "wake", "wake_owner", "reports_to",
+                     "repo_id")
+
+
+def _toml_scalar(value: object) -> str:
+    """One TOML scalar/array literal for a value the bindings already validated."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_scalar(item) for item in value) + "]"
+    raise TypeError(f"cannot render {value!r} as a TOML value")
+
+
+def binding_declaration(binding: object) -> str:
+    """Render one ``CommsBinding`` back into the single ``otto-schedule`` schema.
+
+    The export and the brief fences therefore read exactly one declaration shape;
+    a required field the binding omits renders as the empty scalar, which the
+    derivation refuses, so a malformed binding fails closed instead of producing a
+    row from a guess.
+    """
+    lines: list[str] = []
+    for name in _BINDING_REQUIRED:
+        value = getattr(binding, name, None)
+        lines.append(f"{name} = {_toml_scalar('' if value is None else value)}")
+    for name in _BINDING_OPTIONAL:
+        value = getattr(binding, name, None)
+        if value is None:
+            continue
+        lines.append(f"{name} = {_toml_scalar(list(value) if name == 'trusted' else value)}")
+    return "\n".join(lines)
+
+
+def _binding_brief(binding: object) -> str:
+    """One binding as a brief whose canonical state is exactly ``running``."""
+    return f"**State:** {RUNNING}\n\n```{BLOCK_INFO}\n{binding_declaration(binding)}\n```\n"
+
+
+def _workspace_check_in(workspace: object) -> str:
+    """The workspace's declared ``[orchestration] check_in``, or the default."""
+    from ..config import DEFAULT_CHECK_IN
+
+    orchestration = getattr(getattr(workspace, "config", None), "orchestration", None)
+    declared = getattr(orchestration, "check_in", None)
+    return declared or DEFAULT_CHECK_IN
+
+
+def _bindings_projection(bindings, default_check_in: str) -> dict:
+    """The projection ``derive_routes``/``derive_slots`` yield for declared bindings."""
+    pairs = [(f"bindings/{assignment}", _binding_brief(binding))
+             for assignment, binding in sorted(bindings.items())]
+    routes = derive_routes(pairs, default_check_in=default_check_in)
+    slots = derive_slots(pairs, default_check_in=default_check_in)
+    return {"version": RELAY_PROJECTION_VERSION,
+            "routes": routes["routes"], "slots": slots["slots"]}
+
+
+def export_relay_projection(workspace: object, *, bindings) -> dict:
+    """The one writer: the relay/wake projection derived from the declared bindings.
+
+    ``bindings`` is the workspace's ``[bindings.<assignment>]`` mapping (one
+    ``CommsBinding`` per assignment); ``workspace`` supplies the declared
+    ``[orchestration] check_in`` default. Both the ``routes`` and the ``slots``
+    come from the *same* :func:`derive_routes`/:func:`derive_slots` the brief
+    fences already use, so there is one producer and one writer — never a
+    read-only call to ``_schedules_command``. An **absent** binding generates
+    nothing (the projection carries no row for an assignment it does not
+    declare); a **malformed** one fails the whole projection closed, because both
+    derivations return their empty shape rather than a guessed row.
+    """
+    return _bindings_projection(bindings, _workspace_check_in(workspace))
+
+
+def read_relay_projection(data: object) -> dict:
+    """Read a relay projection against its pinned schema, or refuse (fail closed).
+
+    The schema is exactly ``{version, routes, slots}``; every route row is
+    ``derive_routes``' own field set, so the pinned consumer
+    (``otto.wake.WakeRoute.from_route``) reads an export it did not have to trust.
+    """
+    if not isinstance(data, dict) or set(data) != RELAY_PROJECTION_FIELDS:
+        raise ValueError("a relay projection is exactly {version, routes, slots}")
+    if data["version"] != RELAY_PROJECTION_VERSION:
+        raise ValueError(f"unsupported relay projection version {data['version']!r}")
+    for key in ("routes", "slots"):
+        if not isinstance(data[key], list):
+            raise ValueError(f"a relay projection's {key} must be a list")
+    for route in data["routes"]:
+        if not isinstance(route, dict) or not set(route) <= RELAY_ROUTE_FIELDS:
+            raise ValueError("a relay route carries a field outside the pinned schema")
+    return data
+
+
+def _fence_projection(briefs, default_check_in: str) -> dict:
+    """The projection the ``(source, text)`` fence briefs derive."""
+    routes = derive_routes(briefs, default_check_in=default_check_in)
+    slots = derive_slots(briefs, default_check_in=default_check_in)
+    return {"version": RELAY_PROJECTION_VERSION,
+            "routes": routes["routes"], "slots": slots["slots"]}
+
+
+def _identity(row: dict) -> tuple:
+    """The one key a fence row and a binding row share: binding id and generation."""
+    return (row.get("binding_id"), row.get("generation"))
+
+
+def _without_source(row: dict) -> dict:
+    """A row with ``source`` removed — the fence and the binding name it differently."""
+    return {name: value for name, value in row.items() if name != "source"}
+
+
+def projection_drift(fence_briefs, bindings, *, default_check_in: str) -> list[str]:
+    """Identities the fence and the binding project *differently* (CL-4a's refusal).
+
+    ``otto check`` refuses drift while both sources exist: a ``(binding_id,
+    generation)`` present in **both** the fence projection and the binding
+    projection must read back equal, ``source`` aside. An identity present in only
+    one source is the transition itself — not drift — so a half-migrated workspace
+    is never red for the rows it has not moved yet. The comparison covers both the
+    route and the slot tables. A malformed input empties its own side (the
+    derivations fail closed), so it reports every identity it still shares as
+    drift rather than a guessed row.
+    """
+    fence = _fence_projection(fence_briefs, default_check_in)
+    bound = _bindings_projection(bindings, default_check_in)
+    findings: list[str] = []
+    for table in ("routes", "slots"):
+        left = {_identity(row): row for row in fence[table]}
+        right = {_identity(row): row for row in bound[table]}
+        for ident in sorted(set(left) & set(right), key=lambda key: (str(key[0]), key[1])):
+            if _without_source(left[ident]) != _without_source(right[ident]):
+                findings.append(
+                    f"{table} row {ident[0]} gen {ident[1]} drifts between the "
+                    "otto-schedule fence and its binding")
+    return findings
+
+
+def workspace_fence_briefs(workspace: object) -> list[tuple[str, str]]:
+    """The ``(source, text)`` briefs of the workspace's own ``otto-schedule`` fences.
+
+    A workspace's lane briefs are its declared record files; this reads every
+    declared record file that carries an ``otto-schedule`` block, so the drift
+    check compares the very fences ``otto schedules`` derives from and nothing
+    else. A workspace that declares no such file simply has no fences.
+    """
+    root = Path(workspace.root)
+    patterns: list[str] = []
+    for kind in workspace.config.record_kinds:
+        patterns.extend(kind.files)
+    pairs: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+    for pattern in sorted(set(patterns)):
+        for path in sorted(root.glob(pattern)):
+            if not path.is_file() or path in seen:
+                continue
+            seen.add(path)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if any(_OPEN.match(line) for line in text.splitlines()):
+                pairs.append((str(path.relative_to(root)), text))
+    return pairs
+
+
+def check_comms_schedule_drift(workspace: object) -> list[str]:
+    """``otto check``: refuse a fence/binding disagreement while both exist (CL-4a).
+
+    A workspace that declares no bindings has nothing to drift from, and one that
+    has no fences is mid-transition, so both are silent here — only a workspace
+    that declares *both* is compared.
+    """
+    bindings = workspace.config.comms.bindings
+    if not bindings:
+        return []
+    briefs = workspace_fence_briefs(workspace)
+    if not briefs:
+        return []
+    return projection_drift(briefs, bindings,
+                            default_check_in=_workspace_check_in(workspace))

@@ -1616,19 +1616,19 @@ def explicit_checks(workspace):
         import fcntl
         import sys
         from unittest.mock import patch
-        from otto.config import (_capture_workspace_inputs, _directory_open_origin,
-                                 _InputReadProvenanceError)
+        from otto.core.inputs import (capture_workspace_inputs, _directory_open_origin,
+                                      InputReadProvenanceError)
         root = self.root
         (root / "summary.md").write_text("old\n", encoding="utf-8")
         saved_open = os.open
         directory = saved_open(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             self.assertEqual(_directory_open_origin(directory), root.resolve())
-            with self.assertRaises(_InputReadProvenanceError):
+            with self.assertRaises(InputReadProvenanceError):
                 _directory_open_origin(-1)
             regular = saved_open(root / "summary.md", os.O_RDONLY)
             try:
-                with self.assertRaises(_InputReadProvenanceError):
+                with self.assertRaises(InputReadProvenanceError):
                     _directory_open_origin(regular)
             finally:
                 os.close(regular)
@@ -1661,16 +1661,16 @@ def explicit_checks(workspace):
                                  b"\0" * 1024, b"x" * 1024):
                     with self.subTest(unproved=unproved[:32]):
                         getpath.return_value = unproved
-                        with self.assertRaises(_InputReadProvenanceError):
+                        with self.assertRaises(InputReadProvenanceError):
                             _directory_open_origin(directory)
                 getpath.side_effect = OSError("descriptor path unavailable")
-                with self.assertRaises(_InputReadProvenanceError):
+                with self.assertRaises(InputReadProvenanceError):
                     _directory_open_origin(directory)
 
-            with _capture_workspace_inputs(root):
+            with capture_workspace_inputs(root):
                 # The pre-existing alias omits the companion origin. Its
                 # audit event must not silently guess the process cwd.
-                with self.assertRaisesRegex(_InputReadProvenanceError,
+                with self.assertRaisesRegex(InputReadProvenanceError,
                                             "cannot establish directory-relative input read provenance"):
                     saved_open("summary.md", os.O_RDONLY, dir_fd=directory)
             self.assertIs(os.open, saved_open)
@@ -2327,9 +2327,9 @@ def _link(title, source, target):
     return f"[{_cell(title)}]({PurePosixPath(rel).as_posix()})"
 def _names(ids): return ", ".join(ids) if ids else "—"
 def _replace_block(root, target, name, body):
-    from otto.views import _block_regions
+    from otto.views import block_regions
     text = (root / target).read_text(encoding="utf-8")
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     _, start, end, _ = regions[("block", name)]
     return text[:start] + "\n" + body.rstrip("\n") + "\n" + text[end:]
 def _table(header, rows, empty):
@@ -3248,16 +3248,24 @@ print(json.dumps({
                     new = self.invoke(self.candidate, new_repo, new_root, *args)
                     self.assertEqual(old[0], 0, old)
                     if args == ("list",):
-                        # Two checks joined the fixed generic order after the
-                        # pinned base: the workspace routing-table check and the
-                        # workspace allocation-sidecar check (docs/contract.md).
-                        # A plain workspace produces no finding from either, so
-                        # the candidate inventory is the base's own list with
-                        # those two lines appended and nothing else moved.
+                        # Four checks joined the fixed generic order after the
+                        # pinned base: the workspace routing-table and
+                        # allocation-sidecar checks (docs/contract.md), the P1-7
+                        # executable-prose detector and the P1-7 agent-test
+                        # coverage ratchet. A plain workspace produces no finding
+                        # from any of them, so the candidate inventory is the
+                        # base's own list with those four lines appended and
+                        # nothing else moved.
                         added = ("model-routing always Check the workspace "
                                  "routing table\n"
                                  "allocation-valid always Check the workspace "
-                                 "allocation sidecar\n")
+                                 "allocation sidecar\n"
+                                 "permissions-ledger always Check the workspace "
+                                 "standing-permission ledger (SP-1)\n"
+                                 "executable-prose always Check prose commands "
+                                 "resolve against the live parser\n"
+                                 "agent-test-coverage-floor always Check agent-test "
+                                 "coverage has not regressed below its floor\n")
                         self.assertEqual(new, (old[0], old[1] + added, old[2]))
                     else:
                         self.assertEqual(new, old)

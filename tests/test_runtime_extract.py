@@ -68,6 +68,7 @@ from otto.runtime.lead_digest import (
     SUMMARY_KEYS,
     DigestInputs,
     build_lead_digest,
+    card_delta,
     classify_open_pr_queue,
     fetch_pull_requests,
     format_lead_digest_markdown,
@@ -418,7 +419,7 @@ class CanonicalToolsTests(unittest.TestCase):
 
     def test_board_reads_use_the_canonical_form_never_a_raw_api_call(self):
         contract = self._render("worker")["layers"]["contract"]
-        self.assertIn("`otto board read --repo <owner/repo> --issue <N> --tail <K>`",
+        self.assertIn("`otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>`",
                       contract)
         self.assertIn("`relay-cli board read <owner/repo#N> --tail <K>`", contract)
         self.assertIn("never a raw `gh api …?per_page=10` read", contract)
@@ -461,14 +462,14 @@ class CanonicalToolsTests(unittest.TestCase):
         self.assertIn("### Canonical tools and fail-fast behaviour", contract)
         self.assertIn("<!-- applies_to: chairman, leader, orchestrator, manager, worker -->",
                       contract)
-        for needle in ("otto board read --repo <owner/repo> --issue <N> --tail <K>",
+        for needle in ("otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>",
                        "relay-cli board read <owner/repo#N> --tail <K>",
                        "gh api …?per_page=10",
                        "activity: active|waiting|idle", "every** `STATUS`",
                        "`idle` when no actionable work remains",
                        "drain and stop cleanly",
                        "verifiable dependency and its expiry",
-                       "otto claim --appointment <id>", "otto ready",
+                       "otto claim --appointment <id>", "otto task ready",
                        "otto schedule {add,list,doctor}", "systemd --user",
                        "Persistent=false", "stopped EC2 host",
                        "relay-cli schedule add",
@@ -648,6 +649,78 @@ class LeadDigestTests(unittest.TestCase):
         markdown = format_lead_digest_markdown(report)
         self.assertIn("**no ledger**", markdown)
 
+    def test_an_unknown_lane_cost_is_never_a_silent_zero(self):
+        # A lane whose record states no cost, or an unparseable one, must read
+        # ``unknown`` — never ``$0.00``. Coercing it to 0.0 under-counts the
+        # loop's spend guard, and a non-numeric total once raised out of the
+        # whole digest.
+        record = {
+            "supervisorPid": 7, "updatedAt": "2026-01-01T11:55:00Z", "model": "m",
+            "lanes": {
+                "alpha": {"lane": "alpha", "exitCode": 0, "turns": 2,
+                          "cost": {"total": 1.25}},
+                "beta": {"lane": "beta", "exitCode": 0, "turns": 1, "cost": {}},
+                "gamma": {"lane": "gamma", "exitCode": 0, "turns": 1,
+                          "cost": {"total": "n/a"}},
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        by_lane = {row["lane"]: row for row in health["lanes"]}
+        self.assertEqual(by_lane["alpha"]["cost_usd"], 1.25)
+        self.assertTrue(by_lane["alpha"]["cost_known"])
+        self.assertIsNone(by_lane["beta"]["cost_usd"])     # missing => unknown
+        self.assertIsNone(by_lane["gamma"]["cost_usd"])    # unparseable => unknown
+        self.assertFalse(by_lane["beta"]["cost_known"])
+        self.assertFalse(by_lane["gamma"]["cost_known"])
+        # An incomplete sum is unknown, never the smaller "known" number.
+        self.assertIsNone(health["totals"]["cost_usd"])
+        self.assertFalse(health["totals"]["cost_known"])
+        markdown = format_lead_digest_markdown(build_lead_digest(
+            replace(_inputs(), dispatcher=health), hours=3.0, now=NOW,
+            owner_handle="peteromalley", header_parser=parse_board_header))
+        self.assertIn("unknown", markdown)
+
+    def test_known_lane_costs_still_sum_exactly(self):
+        record = {"lanes": {
+            "alpha": {"lane": "alpha", "exitCode": 0, "turns": 1,
+                      "cost": {"total": 0.75}},
+            "beta": {"lane": "beta", "exitCode": 0, "turns": 1,
+                     "cost": {"total": 0.5}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        self.assertEqual(health["totals"]["cost_usd"], 1.25)
+        self.assertTrue(health["totals"]["cost_known"])
+        summary = build_lead_digest(replace(_inputs(), dispatcher=health), hours=3.0,
+                                    now=NOW, owner_handle="peteromalley",
+                                    header_parser=parse_board_header)["summary"]
+        self.assertEqual(summary["dispatcher_cost_usd"], 1.25)
+        self.assertTrue(summary["dispatcher_cost_known"])
+
+    def test_unknown_lane_cost_surfaces_in_the_summary_contract(self):
+        record = {"lanes": {
+            "alpha": {"lane": "alpha", "exitCode": 0, "turns": 1,
+                      "cost": {"total": 0.5}},
+            "beta": {"lane": "beta", "exitCode": 0, "turns": 1,
+                     "cost": {"total": None}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lane-status.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            health = read_dispatcher_health(path)
+        report = build_lead_digest(replace(_inputs(), dispatcher=health), hours=3.0,
+                                   now=NOW, owner_handle="peteromalley",
+                                   header_parser=parse_board_header)
+        summary = report["summary"]
+        self.assertIsNone(summary["dispatcher_cost_usd"])
+        self.assertFalse(summary["dispatcher_cost_known"])
+        self.assertIn("unknown", format_lead_digest_markdown(report))
+
     def test_lane_zoom_narrows_boards_tasks_posts_and_prs(self):
         report = self._digest(lane="alpha")
         self.assertEqual(report["scope"]["lane"], "alpha")
@@ -712,6 +785,67 @@ class LeadDigestTests(unittest.TestCase):
         self.assertIsNone(parse_board_header("just prose"))
         self.assertIsNone(parse_board_header("from: a\nto: b\n\nmissing type"))
 
+
+class CardDeltaTests(unittest.TestCase):
+    """``card_delta`` reads the window's cards from the workspace root.
+
+    An Otto workspace root is normally ``dev/`` beside the package, not the git
+    repository root. ``git ls-tree`` lists paths relative to the directory it
+    runs in, while ``<revision>:<path>`` is always repository-root relative, so
+    listing without ``--full-tree`` made every read fail and reported the whole
+    delta ``n/a`` — the loop's task-completion read silently blind.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        _init_repo(self.repo)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _commit_tasks(self, *, done: bool, date: str, message: str) -> str:
+        path = self.repo / "workspace" / "projects" / "p-alpha" / "tasks.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        status = "[x]" if done else "[ ]"
+        path.write_text(TASKS_HEADER + f"| C1 | N | — | work | proof | {status} |\n",
+                        encoding="utf-8")
+        env = dict(os.environ, GIT_AUTHOR_NAME="otto-tests",
+                   GIT_AUTHOR_EMAIL="tests@example.invalid",
+                   GIT_COMMITTER_NAME="otto-tests",
+                   GIT_COMMITTER_EMAIL="tests@example.invalid",
+                   GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date,
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        for argv in (["git", "-C", str(self.repo), "add", "-A"],
+                     ["git", "-C", str(self.repo), "commit", "-m", message]):
+            subprocess.run(argv, capture_output=True, text=True, env=env)
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, env=env).stdout.strip()
+
+    def _two_commits(self) -> None:
+        self._commit_tasks(done=False, date="2026-06-01T08:00:00+00:00",
+                           message="open card")
+        self._commit_tasks(done=True, date="2026-06-01T11:50:00+00:00",
+                           message="done card")
+
+    MOMENT = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+
+    def test_reads_the_window_from_a_workspace_subdirectory(self):
+        self._two_commits()
+        delta = card_delta(self.repo / "workspace", ref="HEAD", hours=1.0,
+                           now=self.MOMENT)
+        self.assertTrue(delta["available"], delta)
+        self.assertEqual(delta["done_before"], 0)
+        self.assertEqual(delta["done_after"], 1)
+        self.assertEqual(delta["delta_done"], 1)
+        self.assertEqual(delta["total_after"], 1)
+
+    def test_reads_the_window_from_the_repository_root(self):
+        self._two_commits()
+        delta = card_delta(self.repo, ref="HEAD", hours=1.0, now=self.MOMENT)
+        self.assertTrue(delta["available"], delta)
+        self.assertEqual(delta["done_after"], 1)
 
 
 def _open_pr(number: int, *, base: str = "main", draft: bool = False,

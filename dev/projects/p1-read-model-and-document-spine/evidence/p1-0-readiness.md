@@ -1,6 +1,8 @@
 # P1-0 readiness audit — `integrations/issue-channel/` retirement
 
-**Card:** P1-0 (Lead-level, runs at `Go`). **Type:** read-only readiness audit; **no** file under `integrations/issue-channel/` is touched, and the tree is **not** deleted until `banodoco/otto-issue-channel` exists and holds the extracted bytes (Lead DECISION `#175/7928266965`, point 3).
+**Status: WAIVED — superseded (owner `@peteromallet`, 22 December 2026).** The sibling-repo extraction this audit prepared is **canceled**: `banodoco/otto-issue-channel` is **not** created, and `integrations/issue-channel/` **stays in-repo** in `banodoco/otto` for Wave 0. Extraction/retirement is revisited only if `#636` later replaces it. Owner decision [`#174/7937068383`](https://github.com/banodoco/otto/issues/174#issuecomment-7937068383); Lead ACK delegating this record update to `#175` [`#174/7937338506`](https://github.com/banodoco/otto/issues/174#issuecomment-7937338506). `P1-0` is removed as a prerequisite for `P1-4+` and every downstream P1 card, and nothing under `integrations/issue-channel/` is touched or deleted. The audit below is retained as the historical readiness evidence at its base.
+
+**Card:** P1-0 (Lead-level). **Type:** read-only readiness audit, run 21 December 2026 before the waiver; **no** file under `integrations/issue-channel/` was touched (`banodoco/otto-issue-channel` was never created), per the earlier Lead DECISION `#175/7928266965`, point 3.
 **Base:** `banodoco/otto` @ `a38ae500a9e26aa2857e3b637d9939f02975e5cd` (2026-12-21).
 
 ## Claim audited
@@ -25,10 +27,12 @@ Remaining `issue-channel` mentions in the repo are inventory metadata (`guidance
 
 Reproduce: `git ls-tree -r --name-only HEAD -- integrations/issue-channel | sort` and sha256 over `git show HEAD:<path>` per row.
 
-## 3. Drafted one-line notice (to the `astrid-dev/env/dev/omp-issue.sh` owner)
+## 3. Drafted one-line notice (to the `astrid-dev/env/dev/omp-issue.sh` owner) — not sent
 
 > `integrations/issue-channel/` is being retired out of `banodoco/otto` into the sibling repo `banodoco/otto-issue-channel`; when that repo lands, re-point the `astrid-dev/env/dev/omp-issue.sh` hook at the new location — no action is required until then.
 
+_(Not sent. The owner canceled the extraction on 22 December 2026 — see **Status** above — so this notice was never issued and the hook needs no change.)_
+
 ## 4. Verdict
 
-The P1-0 preconditions hold at `a38ae500a9e26aa2857e3b637d9939f02975e5cd`: **0 Otto callers, 0 Relay callers**; the single reference is a test fixture string label. `P1-0` is **ready** for the Lead to execute the extraction the moment `banodoco/otto-issue-channel` exists. This card makes no code change and deletes nothing.
+The P1-0 preconditions held at `a38ae500a9e26aa2857e3b637d9939f02975e5cd`: **0 Otto callers, 0 Relay callers**; the single reference is a test fixture string label. `P1-0` was **ready** for the Lead to execute the extraction the moment `banodoco/otto-issue-channel` existed — but the owner canceled the extraction on 22 December 2026 (see **Status** above), so this readiness finding is now moot. This card made no code change and deleted nothing.

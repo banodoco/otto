@@ -160,7 +160,7 @@ board = "banodoco/otto#176"
         self.refuse(GOOD.replace('"DECISION", "REQUEST"', '"DECISION", "GOSSIP"'),
                     'interrupt_kinds',
                     "unknown interrupt kind 'GOSSIP'; expected one of "
-                    "DECISION, REQUEST, TOOL-FAULT, BLOCKED")
+                    "DECISION, REQUEST, RULING, ANSWER, BLOCKED, TOOL-FAULT, NACK")
 
     def test_an_empty_interrupt_kinds_is_refused(self):
         self.refuse(GOOD.replace('["DECISION", "REQUEST"]', '[]'),

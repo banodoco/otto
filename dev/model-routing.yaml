@@ -26,6 +26,12 @@ defaults_by_role:
   orchestrator: N
   reviewer: review
   lead: lead
+  # The qualification role runs on the pooled `lead` route — Gemini 4 Neon
+  # (`gcp/google/gemini-4-neon`) with `delegate_to: N` — a role mapping onto an
+  # existing route, never a fifth capability band. A Qualifier farms individual
+  # checks (checkout, workflow access, focused tests) down to the cheap DeepSeek
+  # `N` workers while keeping the judgment and the frozen verdict.
+  qualifier: lead
 
 aliases:
   deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
@@ -96,4 +102,5 @@ routes:
     model: neon
     effort: default
     transport: native
+    delegate_to: N
     use_for: Pooled lead wakes and cross-lane oversight

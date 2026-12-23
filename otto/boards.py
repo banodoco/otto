@@ -29,6 +29,9 @@ DEFAULT_BOARD_TYPES = MappingProxyType({
     "DECISION": "Record a ruling by the responsible authority.",
     "DONE": "Report completion with evidence.",
     "BLOCKED": "Name an impediment, the needed decision, and independent work.",
+    # One Deep Dive record, posted only to the workspace Deep Dive log.
+    "DEEP": ("One Deep Dive record, posted only to the workspace Deep Dive log.\n"
+             "@body-fields: window, pattern, evidence, change made, escalation"),
 })
 
 _ISSUE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -106,7 +109,10 @@ def validate_body_form(message: "BoardMessage", *,
 
     Required fields must be nonempty and occur exactly once. Optional named
     fields are allowed. Notes, quotes and code after the blank line cannot
-    satisfy the form. Values are opaque; policy belongs to the workspace.
+    satisfy the form. A line starting with ``@`` is a reserved marker -- the
+    declared ``@body-fields`` form, or CL-2's persisted ``@line``/``@interrupt``
+    witness -- and is neither a field nor an error. Values are opaque; policy
+    belongs to the workspace.
     """
     form = body_form_registry(extra_types).get(message.message_type)
     if form is None:
@@ -115,6 +121,8 @@ def validate_body_form(message: "BoardMessage", *,
     for number, line in enumerate(message.body.splitlines(), 1):
         if not line.strip():
             break
+        if line.lstrip().startswith("@"):
+            continue
         name, sep, value = line.partition(":")
         if not sep or not _FIELD_NAME.fullmatch(name):
             errors.append(f"line {number} (expected field: value)")
@@ -249,6 +257,13 @@ def fault_key(host: str, error_signature: str) -> str:
 
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
+#
+# ``generation`` and ``seen_through`` are optional envelope headers the Hub's
+# ``renderEnvelope`` writes: the coordination generation the envelope was
+# composed at and the watermark it had read through. They are routing labels a
+# reader may use and never proof or authority, so Otto parses and re-emits an
+# envelope it did not compose rather than refusing the fields (HC-4a-R v2
+# wire-format blocker 1).
 _HEADER = (
     ("run", "run"),
     ("message_id", "message_id"),
@@ -261,10 +276,16 @@ _HEADER = (
     ("activity", "activity"),
     ("fault_key", FAULT_KEY_FIELD),
     ("expect", EXPECT_FIELD),
+    ("generation", "generation"),
+    ("seen_through", "seen_through"),
 )
 _OPTIONAL = frozenset({"from_session", "to_session", "activity",
-                       FAULT_KEY_FIELD, EXPECT_FIELD})
+                       FAULT_KEY_FIELD, EXPECT_FIELD,
+                       "generation", "seen_through"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
+#: ``generation`` is the coordination generation the Hub composed an envelope
+#: at: a nonnegative integer, on the same rule as ``otto/coordination.py``.
+_GENERATION_DIGITS = re.compile(r"[0-9]+")
 
 
 class BoardFormatError(ValueError):
@@ -285,6 +306,8 @@ class BoardMessage:
     activity: str | None = None
     fault_key: str | None = None
     expect: str | None = None
+    generation: str | None = None
+    seen_through: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -325,6 +348,10 @@ def _validate_header(header, extra_types):
     if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
         raise BoardFormatError(
             f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
+    generation = header.get("generation")
+    if generation is not None and not _GENERATION_DIGITS.fullmatch(generation):
+        raise BoardFormatError(
+            "invalid board header field 'generation': expected a nonnegative integer")
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -464,8 +491,14 @@ _NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
 UNKNOWN = "UNKNOWN"
 #: The states in which a recipient is live and may be woken.
 LIVE_STATES = frozenset({"running", "active"})
-#: Types that already wake their recipient by design, so `--interrupt` is a no-op.
-INTERRUPT_TYPES = frozenset({"DECISION", "REQUEST", "TOOL-FAULT", "BLOCKED", "NACK"})
+#: Types that already wake their recipient by design, so `--interrupt` is a
+#: no-op. This is the **sole** authoritative home of the interrupt vocabulary
+#: (reliability architecture §6.1/§7 Phase 3): ``correspondence`` and
+#: ``comms_inbox`` import it rather than re-declaring a drifting subset, and it
+#: is exported verbatim to the relay. A tuple, in this declared order, so the
+#: exported vocabulary is deterministic (a frozenset's iteration order is not).
+INTERRUPT_TYPES = ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED",
+                   "TOOL-FAULT", "NACK")
 #: The default promotion window and cap: at most this many `--interrupt` promotions
 #: per recipient per window, so a promoted post can never become an off-cron loop.
 INTERRUPT_WINDOW_SECONDS = 3600.0
@@ -1311,6 +1344,32 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                      {"segments": len(segments), "comments_seen": seen,
                       "pages": sum(pages_by_segment.values())},
                      reader.stats)
+
+
+def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
+                  run: str, logical_board: str | None = None,
+                  extra_types: Mapping[str, str] | None = None) -> tuple:
+    """Every parsed board message in chain order, with its native ``created_at``.
+
+    A read-only, recipient-unfiltered view over the same transport
+    :func:`read_board` uses. The ``comms`` verb needs this for two things the
+    recipient-filtered classification cannot give it: the ask index that
+    ``--for-ask`` validates against, and the just-posted comment's authoritative
+    ``created_at`` for its ``reply due by`` receipt. A comment that does not
+    parse as a message (headerless or malformed) is skipped rather than failing
+    the read -- it is not an ask."""
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
+    records = []
+    for segment, _issue in segments:
+        for (comment_id, body, _author, _url, created, _updated), _page in _iter_segment_comments(
+                reader, repository, segment, expected_count=_issue["comments"]):
+            try:
+                message = parse_message(body, extra_types=extra_types)
+            except BoardFormatError:
+                continue
+            records.append((message, created))
+    return tuple(records)
 
 
 def capture_watermark(reader: ConditionalBoardReader, *, repository: str,

@@ -18,11 +18,15 @@ What it guarantees
   fans out.
 * **The default route is the helper route.** A request with no route uses the
   route the parent binding names in ``delegate_to`` (``N``).  Naming a different
-  route (``X``/``S``) is allowed only with a recorded reason.
+  route (``X``/``S``) is allowed only when the grant approves that route *and*
+  the request records a reason, so a reason can never widen a grant.
 * **Capacity is charged, and only the grant's slots.** The shared
   :class:`otto.hosts.worker_limits.ProviderLimits` pool is consulted before the
   start, so concurrent helpers cannot exceed the parent grant's last slot and a
-  lapse in the parent grant refuses every helper.
+  lapse in the parent grant refuses every helper.  One capacity key
+  (``{root}/{name}/{generation}``) names one live launch: two siblings that
+  would share it, or a distinct launch that would land on a key another helper
+  already holds, are refused before anything is charged.
 * **Evidence only.** A helper returns a scoped candidate and nothing else: the
   module has no submit, merge, verdict or recursive-grant path.  The parent
   stays the sole submitter.
@@ -33,12 +37,15 @@ and spends nothing.  The live provider readback and the real controller
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import stat
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -116,8 +123,11 @@ class ParentGrant:
     """The bounded grant one parent worker delegates helpers under.
 
     ``helper_route`` is the route the parent binding names in ``delegate_to`` —
-    the default every helper uses.  ``scope`` is the exact set of repository
-    paths the parent grant covers; a helper's allowed paths must stay inside it.
+    the default every helper uses.  ``approved_routes`` is the exact set of
+    *other* routes the grant permits an escalated helper to name; a route
+    outside it is refused however good the reason.  ``scope`` is the exact set
+    of repository paths the parent grant covers; a helper's allowed paths must
+    stay inside it.
     """
 
     parent_id: str
@@ -127,6 +137,7 @@ class ParentGrant:
     helper_route: str | None
     scope: tuple[str, ...]
     expires_at: float
+    approved_routes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _require(_nonempty(self.parent_id), "invalid-grant", "parent_id is required")
@@ -138,6 +149,10 @@ class ParentGrant:
                      "helper_route is empty; use None to refuse delegation")
         object.__setattr__(self, "expires_at", _moment(self.expires_at, "expires_at"))
         object.__setattr__(self, "scope", tuple(self.scope))
+        object.__setattr__(self, "approved_routes", tuple(self.approved_routes))
+        for route in self.approved_routes:
+            _require(_nonempty(route), "invalid-grant",
+                     "approved_routes entries must be non-empty route names")
 
     @property
     def is_root(self) -> bool:
@@ -150,14 +165,32 @@ class ParentGrant:
 
         return _moment(now, "now") >= self.expires_at
 
+    def approves(self, route: str) -> bool:
+        """True when the grant lets a helper run on ``route``.
+
+        The declared helper route is always approved; every other route must be
+        named in ``approved_routes``, so an escalation can never reach a route
+        the grant never granted.
+        """
+
+        return route == self.helper_route or route in self.approved_routes
+
     @classmethod
     def from_binding(cls, binding: Mapping, *, parent_id: str, root_id: str,
-                     session: str, scope: Sequence[str], expires_at: float) -> "ParentGrant":
-        """Resolve one parent binding (``role`` + ``delegate_to``) into a grant."""
+                     session: str, scope: Sequence[str], expires_at: float,
+                     approved_routes: Sequence[str] = ()) -> "ParentGrant":
+        """Resolve one parent binding (``role`` + ``delegate_to``) into a grant.
+
+        ``approved_routes`` names the routes the grant permits a helper to
+        escalate to; when the caller supplies none, the binding's own
+        ``approved_routes`` (as the dispatcher resolved the permit) is used.
+        """
 
         return cls(parent_id=parent_id, root_id=root_id, session=session,
                    route=binding.get("role") or "", helper_route=helper_route(binding),
-                   scope=tuple(scope), expires_at=expires_at)
+                   scope=tuple(scope), expires_at=expires_at,
+                   approved_routes=tuple(approved_routes
+                                         or binding.get("approved_routes") or ()))
 
 
 @dataclass(frozen=True)
@@ -251,6 +284,36 @@ def launch_id_for(parent_id: str, tool_call_id: str, slot: int) -> str:
 # Durable store: one immutable helper intent per slot, linked to its parent.
 # --------------------------------------------------------------------------- #
 
+#: The enduring lock file that serializes this store's publish and rollback.
+#: One critical section spans the store-conflict check, the capacity charge and
+#: the intent write, so two overlapping calls on one task call can never
+#: interleave and roll back a sibling the other call already returned. The lock
+#: is a fixed sibling of the intents, never an intent file itself.
+_HELPER_LOCK = ".delegate.lock"
+
+
+@contextmanager
+def _lock(path: Path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    The lock file is opened ``O_NOFOLLOW`` and verified a single-link regular
+    file, so an aliased or non-regular file is refused rather than locked; the
+    intent files are created atomically and are never locked themselves.
+    """
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise HelperError("helper-store-lock-unusable: aliased or non-regular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _write_once(path: Path, payload: dict) -> bool:
     """Create ``path`` exclusively with ``payload``; ``False`` if it existed.
 
@@ -291,6 +354,10 @@ class HelperStore:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
 
+    def lock_path(self) -> Path:
+        """The enduring lock file this store's publish and rollback serialize on."""
+        return self.root / _HELPER_LOCK
+
     def _path(self, launch_id: str) -> Path:
         _require(_nonempty(launch_id)
                  and _SAFE_LAUNCH_ID.fullmatch(launch_id) is not None
@@ -312,7 +379,7 @@ class HelperStore:
 
         path = self._path(launch.launch_id)
         if not _write_once(path, launch.to_dict()):
-            if _read_json(path) != launch.to_dict():
+            if HelperLaunch.from_dict(_read_json(path)) != launch:
                 raise HelperError("conflicting helper launch")
         return launch
 
@@ -383,6 +450,10 @@ class HelperLauncher:
             return default
         if request.route == default:
             return default
+        _require(self._grant.approves(request.route), "helper-route-not-approved",
+                 f"route {request.route!r} is not among the routes the grant for "
+                 f"{self._grant.parent_id!r} approves "
+                 f"({', '.join(self._grant.approved_routes) or 'none'})")
         _require(_nonempty(request.reason), "helper-route-justification-required",
                  f"route {request.route!r} is not the helper route {default!r}; "
                  "record a reason")
@@ -395,12 +466,17 @@ class HelperLauncher:
                  f"helper paths outside the parent grant: {', '.join(outside)}")
 
     def _render(self, request: HelperRequest) -> WorkerBrief:
+        # The parent's own exclusions are never dropped: the helper's brief
+        # carries the union, so a scoped child can only ever be narrower than
+        # the grant it was delegated under.
+        excluded = tuple(dict.fromkeys(
+            (*self._brief.get("excluded_paths", ()), *request.excluded_paths)))
         return render_brief(
             **{**self._brief,
                "outcome": request.outcome,
                "proof": request.proof or self._brief.get("proof", ()),
                "allowed_paths": request.allowed_paths,
-               "excluded_paths": request.excluded_paths,
+               "excluded_paths": excluded,
                "helper_policy": HELPER_POLICY})
 
     def _capacity(self, request: HelperRequest) -> LimitRequest:
@@ -428,12 +504,16 @@ class HelperLauncher:
         (``parent-expired``), when the granter is itself a helper
         (``recursive-grant-refused``), when the parent binding names no helper
         route (``delegation-not-permitted``), when the host does not evidence
-        helper starts (``host-capability-missing``), when a non-default route
-        carries no reason (``helper-route-justification-required``), when a
-        helper's paths leave the parent grant (``scope-exceeds-grant``) or when
-        the pool has no free slot (``capacity-full``) or when a helper identity is
-        already recorded with different content (``conflicting-launch``).  A call
-        is atomic: if any helper cannot be charged or recorded, the slots already
+        helper starts (``host-capability-missing``), when a non-default route is
+        not among the routes the grant approves (``helper-route-not-approved``)
+        or carries no reason (``helper-route-justification-required``), when two
+        helpers in one call share one capacity identity
+        (``duplicate-helper-identity``), when a helper's paths leave the parent
+        grant (``scope-exceeds-grant``), when the pool has no free slot
+        (``capacity-full``), when a helper identity is already recorded with
+        different content (``conflicting-launch``) or when a distinct launch id
+        lands on a live capacity key (``capacity-key-reused``).  A call is
+        atomic: if any helper cannot be charged or recorded, the slots already
         charged in this call are released, so no slot outlives the refusal.
         """
 
@@ -451,9 +531,18 @@ class HelperLauncher:
         _require(bool(requests), "invalid-helper", "a task call has no helpers")
 
         planned = []
+        identities = set()
         for slot, request in enumerate(requests):
             route = self._resolve_route(request)
             self._check_scope(request)
+            # One capacity key is `{root}/{name}/{generation}`: two siblings that
+            # share it would silently share one slot, so the call is refused
+            # before anything is charged.
+            identity = (request.name, request.generation)
+            _require(identity not in identities, "duplicate-helper-identity",
+                     f"two helpers in one call share the capacity identity "
+                     f"{self._capacity(request).key!r}; give each a distinct name")
+            identities.add(identity)
             planned.append((slot, request, route, self._render(request)))
 
         launches = []
@@ -468,33 +557,49 @@ class HelperLauncher:
                 capacity_key=self._capacity(request).key,
                 generation=request.generation))
 
-        # Refuse a store conflict before any slot is charged: an already-recorded
-        # launch that differs in content is a different attempt reusing one
-        # identity, and charging it first would leak a slot this call never
-        # completes.
-        for launch in launches:
-            recorded = self._store.read(launch.launch_id)
-            _require(recorded is None or recorded == launch, "conflicting-launch",
-                     f"helper launch {launch.launch_id!r} is already recorded "
-                     "with different content")
-
-        charged = []
-        try:
+        # One critical section per store: the store-conflict check, the charge
+        # and the record must be atomic, or two overlapping calls on one task
+        # call can publish half of a sibling set and roll back a launch the
+        # other call already returned. The lock is a fixed sibling file in the
+        # store root, so every writer of this directory serializes here.
+        with _lock(self._store.lock_path()):
+            # Refuse a store conflict before any slot is charged: an
+            # already-recorded launch that differs in content is a different
+            # attempt reusing one identity, and charging it first would leak a
+            # slot this call never completes.
             for launch in launches:
-                self._limits.admit(self._capacity_of(launch), now=now)
-                charged.append(launch)
-        except LimitError as error:
-            self._rollback(charged, now=now)
-            raise HelperError(str(error)) from error
+                recorded = self._store.read(launch.launch_id)
+                _require(recorded is None or recorded == launch, "conflicting-launch",
+                         f"helper launch {launch.launch_id!r} is already recorded "
+                         "with different content")
 
-        try:
-            for launch in launches:
-                self._store.record(launch)
-        except Exception as error:
-            # The store names the start; a failed write releases every slot this
-            # call charged, so a refusal leaves no orphan behind.
-            self._rollback(charged, now=now)
-            raise HelperError(str(error)) from error
+            charged = []
+            try:
+                for launch in launches:
+                    admission = self._limits.admit(self._capacity_of(launch), now=now)
+                    if not admission.reused:
+                        charged.append(launch)
+                        continue
+                    # A reused admission is this attempt's own lost-reply replay
+                    # and nothing else. A distinct launch id that lands on a live
+                    # capacity key would share another helper's slot, so it is
+                    # refused and every slot this call charged is released.
+                    _require(self._store.read(launch.launch_id) is not None,
+                             "capacity-key-reused",
+                             f"capacity key {admission.key!r} is already held by another "
+                             f"helper; {launch.launch_id!r} cannot share it")
+            except (LimitError, HelperError) as error:
+                self._rollback(charged, now=now)
+                raise HelperError(str(error)) from error
+
+            try:
+                for launch in launches:
+                    self._store.record(launch)
+            except Exception as error:
+                # The store names the start; a failed write releases every slot
+                # this call charged, so a refusal leaves no orphan behind.
+                self._rollback(charged, now=now)
+                raise HelperError(str(error)) from error
         return tuple(launches)
 
     # ----- release -------------------------------------------------------

@@ -1,0 +1,18 @@
+# Non-dev art organisation with a DELIBERATELY MISSING binding (P1-6 red case):
+# the `piece` record kind is declared with no `[ids.piece]` policy, so the read
+# model must refuse it through the one channel rather than silently invent one.
+version = 1
+
+[workspace]
+name = "art-house-unbound"
+skill_namespace = "art-house-unbound-"
+
+[paths]
+agent = "agent"
+pieces = "pieces"
+
+[[record_kinds]]
+name = "piece"
+root = "pieces"
+files = ["*.md"]
+reader = "headers"

@@ -1,0 +1,50 @@
+{
+  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured 11 of 28 workstreams covered by the committed cases. `tested_workstreams` is that covered set; `allowed_untested` is the workstream set permitted to stay uncovered. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
+  "workstreams_dir": "guidance/workstreams",
+  "cases_dir": "dev/agent-tests/cases",
+  "floor": {
+    "measured": "Surface B(b)",
+    "tested": 11,
+    "total": 28,
+    "ratio": 0.3929
+  },
+  "tested_workstreams": [
+    "boards.md",
+    "check-in.md",
+    "declare-a-command.md",
+    "green.md",
+    "hand-over.md",
+    "merge.md",
+    "queue-sweep.md",
+    "release-lane-delivery.md",
+    "review.md",
+    "start-session.md",
+    "workspace-setup.md"
+  ],
+  "allowed_untested": [
+    "amend-plan.md",
+    "architecture-audit-and-refactor-lane.md",
+    "battle-test.md",
+    "building-on-otto.md",
+    "calibration-capture.md",
+    "calibration-review.md",
+    "calibration-run.md",
+    "chairman-meta-checkin.md",
+    "codebase-inventory.md",
+    "coordination.md",
+    "farm-worker-tasks.md",
+    "find-workstream.md",
+    "improve.md",
+    "iterate.md",
+    "milestones.md",
+    "owner-unavailable.md",
+    "packet-dispatch.md",
+    "plan.md",
+    "programme-triage.md",
+    "release-qualification.md",
+    "sense-check.md",
+    "switching-models.md",
+    "sync-guidance.md",
+    "technical-philosophy.md"
+  ]
+}

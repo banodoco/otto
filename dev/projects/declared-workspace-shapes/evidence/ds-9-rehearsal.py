@@ -22,7 +22,7 @@ What this does, end to end, from a clean state:
    `views generate`, `check` (exits recorded), then extracts the
    17-item manifest (README pieces block, README default-Now block,
    whole views/calendar.md, 4 series blocks, 8 channel blocks,
-   2 campaign blocks; block bytes via otto.views._block_regions).
+   2 campaign blocks; block bytes via otto.views.block_regions).
 5. CANDIDATE side: second disposable copy. Deletes the old provider
    scripts/workspace.py, adds scripts/candidate_adapter.py exporting
    declared_tables(workspace) / grandfather_boundary(workspace) plus
@@ -68,9 +68,9 @@ def add(label, path, block):
     if block is None:
         data = p.read_bytes()
     else:
-        from otto.views import _block_regions
+        from otto.views import block_regions
         text = p.read_text(encoding="utf-8")
-        _, s, e, _ = _block_regions(text, path)[("block", block)]
+        _, s, e, _ = block_regions(text, path)[("block", block)]
         data = text[s:e].encode("utf-8")
     items.append({"item": label, "path": path, "block": block,
                   "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
@@ -240,9 +240,9 @@ def _names(ids):
 
 
 def _replace_block(root, target, name, body):
-    from otto.views import _block_regions
+    from otto.views import block_regions
     text = (root / target).read_text(encoding="utf-8")
-    regions = _block_regions(text, target)
+    regions = block_regions(text, target)
     if ("block", name) not in regions:
         raise ValueError(f"{target} must contain one <!-- block:{name}:start --> and one "
                          f"<!-- block:{name}:end --> line; restore them")

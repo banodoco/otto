@@ -42,140 +42,24 @@ Check that separate deliverables and their decisions remain distinguishable.
 
 ## Disposable adoption
 
-The following TOML blocks are the candidate inputs for the source rehearsal.
-The headings give their destinations on the disposable copy. The first
-block replaces only the kinds and relations. Retain the workspace identity,
-Otto pin, local header reader, checks and view registrations. The remaining
-blocks describe both pipelines and the two local piece formats at Astrid
-Marketing revision `d81275ff9def01aa452aaada0af783d49b2ea294`.
+The rehearsal is additive. It exports Astrid Marketing at revision
+`908f579920be7ebb7713527dcb038bd50b2e0c15` to a disposable copy, adds the two
+piece manifests below and nothing else, and restores the copy afterwards. That
+copy already declares its own record kinds, relations, adapters, local checks,
+view registrations and pipelines; the rehearsal retains every one of them
+byte-for-byte, so the two added manifests are the whole diff. It then runs the
+copy's own repointed front-door tests (`otto check` and `otto views generate`).
 
-Keep the local authoring files and production procedure. The two formats
-are variants of one kind in one workspace. Their headings apply to new
-selections. Do not retrofit existing pieces or transfer a named series,
-brand, campaign, channel or approval policy to a different workspace.
-
-### `otto.toml`
-
-```toml
-[kinds.piece]
-name = "piece"
-files = ["projects/*/README.md"]
-id = { source = "parent" }
-
-[kinds.project]
-name = "project"
-folder = "projects"
-
-[kinds.series]
-name = "series"
-files = ["series/*/README.md"]
-id = { source = "parent" }
-
-[kinds.channel]
-name = "channel"
-files = ["channels/[a-z]*.md"]
-
-[kinds.campaign]
-name = "campaign"
-files = ["campaigns/[a-z]*.md"]
-
-[[relation_kinds]]
-name = "in-series"
-sources = ["piece"]
-targets = ["series"]
-roles = ["member"]
-per_source = "at-most-one"
-per_target = "any"
-
-[[relation_kinds]]
-name = "on-channel"
-sources = ["piece"]
-targets = ["channel"]
-roles = ["planned"]
-per_source = "any"
-per_target = "any"
-
-[[relation_kinds]]
-name = "in-campaign"
-sources = ["piece", "project"]
-targets = ["campaign"]
-roles = ["included"]
-per_source = "at-most-one"
-per_target = "any"
-
-[[relation_kinds]]
-name = "defaults-to"
-sources = ["series"]
-targets = ["channel"]
-roles = ["default"]
-per_source = "any"
-per_target = "any"
-```
-
-### `pipelines/production.toml`
-
-```toml
-version = 1
-id = "production"
-
-[[stages]]
-id = "series"
-kinds = ["series"]
-optional = true
-
-[[stages]]
-id = "piece"
-kinds = ["piece"]
-statuses = ["queued", "active", "blocked", "paused", "done", "cancelled"]
-
-[[stages]]
-id = "channel"
-kinds = ["channel"]
-optional = true
-
-[[links]]
-relation = "in-series"
-from = "piece"
-to = "series"
-per_source = "at-most-one"
-per_target = "any"
-
-[[links]]
-relation = "on-channel"
-from = "piece"
-to = "channel"
-per_source = "any"
-per_target = "any"
-```
-
-### `pipelines/campaigns.toml`
-
-```toml
-version = 1
-id = "campaigns"
-
-[[stages]]
-id = "campaign"
-kinds = ["campaign"]
-optional = true
-statuses = ["proposed", "active", "done", "cancelled"]
-
-[[stages]]
-id = "work"
-kinds = ["piece", "project"]
-
-[[links]]
-relation = "in-campaign"
-from = "work"
-to = "campaign"
-per_source = "at-most-one"
-per_target = "any"
-```
+Keep the local authoring files and production procedure. The two formats are
+variants of one kind in one workspace (`piece`): an ordinary editorial piece and
+a Made with Astrid package, whose series selects the extra Deliverable column.
+Do not retrofit existing pieces or transfer a named series, brand, campaign,
+channel or approval policy to a different workspace.
 
 ## Local piece bindings
 
 For a single output, record the channel, planned date, status, approver and
-public link in Posts. Keep draft approval empty. The local adapter checks
+public link in Posts. Keep draft approval empty. The copy's local adapter checks
 each row and the required fields and folder layout.
 
 ### `templates/piece/template.toml`
@@ -186,7 +70,7 @@ name = "piece"
 kind = "piece"
 workstream = "agent/roles/producer/run-production.md#procedure"
 commands = []
-checks = ["marketing-posts", "marketing-fields", "marketing-project-folders"]
+checks = ["marketing-exact-approval", "marketing-project-folders"]
 
 [[documents]]
 path = "README.md"
@@ -204,20 +88,20 @@ source = "direction.md"
 headings = ["Production", "Ideas", "Visual direction", "References", "Feedback rounds", "Open decisions", "Approvals"]
 ```
 
-For Creative Journey, keep the finished work and its making-of together.
-The local series selects the extra Deliverable column. Use `creative-work`,
-`making-of` or `combined` for the intended post. Separate rows retain
-independent dates and approvals even on the same channel.
+For a Made with Astrid package, keep the finished work and its making-of
+together. The package series selects the extra Deliverable column. Use
+`creative-work`, `making-of` or `combined` for the intended post. Separate rows
+retain independent dates and approvals even on the same channel.
 
-### `templates/creative-journey/template.toml`
+### `templates/made-with-astrid/template.toml`
 
 ```toml
 version = 1
-name = "creative-journey"
+name = "made-with-astrid"
 kind = "piece"
 workstream = "agent/roles/producer/run-production.md#procedure"
 commands = []
-checks = ["marketing-posts", "marketing-fields", "marketing-project-folders"]
+checks = ["marketing-exact-approval", "marketing-project-folders"]
 
 [[documents]]
 path = "README.md"
@@ -238,11 +122,13 @@ headings = ["Production", "Creative intent and references", "Deliverables", "Fee
 ## Verification and restoration
 
 From the Otto source root, set `TM7_MARKETING_REPO` to a trusted local
-Marketing repository containing the pinned commit. Run
+Marketing repository containing the pinned commit. Run:
 `python3 -B -m unittest discover -s tests -p test_tm7_marketing.py -v`.
-The rehearsal exports that commit to a temporary directory and runs its
-adapter. Without the repository the test reports a skip. The standalone
-manifest check alone cannot establish parity.
+The rehearsal exports that commit to a temporary directory, adds the two piece
+manifests above, runs the copy's repointed `tests/test_made_with_astrid_posts.py`
+front-door tests, and removes only those two added files. Without the repository
+the test reports a skip. The standalone manifest check alone cannot establish
+parity.
 
 On the disposable copy compare the effective declarations, located records
 and links, check results and rendered views against the untouched revision.
@@ -250,9 +136,9 @@ The pinned tree omits generated skills. Compare the exact missing-package
 diagnostic before building skills. The only expected skill change is a
 generated **Used by** section on the local production procedure, with one
 link to each piece manifest. A missing approval must still fail.
-Restore the original configuration and pipelines and remove only the two
-manifests added by the rehearsal. Reopen the workspace and verify the
-original files and results again.
+Restore the original configuration and pipelines (retained unchanged) and
+remove only the two manifests added by the rehearsal. Reopen the workspace and
+verify the original files and results again.
 
 This candidate leaves catalogue selection and installed proof pending.
 Confirm the adopted DS-9 shapes and repeat installed proof after D1.

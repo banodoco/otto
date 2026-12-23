@@ -6,10 +6,15 @@ locating it hands back, and then pin the declaration grammar built on it through
 ``_parse_declaration``: the ``(declaration_or_None, located_errors)`` order,
 wording and source keys that downstream reviewers and tests already rely on.
 """
+import tempfile
 import unittest
+from pathlib import Path
 
+from otto import cli
 from otto.config import parse_declaration
-from otto.declarations import DECLARATION, F, Shape, check, _parse_declaration
+from otto.declarations import (DECLARATION, F, GRAMMAR_BLOCK_BEGIN, GRAMMAR_BLOCK_END,
+                               GRAMMAR_WILDCARD, WORKSPACE, Shape, check,
+                               grammar_tables_markdown, _parse_declaration)
 
 
 def _source(text, display="otto.toml"):
@@ -173,6 +178,78 @@ class DeclarationGrammarTests(unittest.TestCase):
         self.assertIsNone(decl)
         self.assertIn("min_length must be an integer between 1 and 1024",
                       [e.message for e in errors])
+
+
+class WorkspaceGrammarTests(unittest.TestCase):
+    def test_wildcard_accepts_any_key_of_a_table(self):
+        shape = Shape((("name", F("str")),
+                       (GRAMMAR_WILDCARD, Shape((("policy", F("str")),)))),
+                      ("name",))
+        value, errors = check({"name": "x", "gap": {"policy": "stem"}}, shape,
+                              source=_source('name = "x"\n'))
+        self.assertEqual(errors, [])
+        self.assertEqual(value["gap"], {"policy": "stem"})
+
+    def test_wildcard_still_refuses_a_bad_nested_value(self):
+        shape = Shape(((GRAMMAR_WILDCARD, Shape((("policy", F("str")),), ("policy",))),))
+        _, errors = check({"gap": {}}, shape, key=("ids",), source=_source("x = 1\n"))
+        self.assertEqual([e.message for e in errors],
+                         ["missing required key 'policy'"])
+
+    def test_closed_table_refuses_an_unknown_nested_key(self):
+        shape = Shape((("workspace", Shape((("name", F("str")),), ("name",))),))
+        _, errors = check({"workspace": {"name": "x", "bogus": 1}}, shape,
+                          source=_source("x = 1\n"))
+        self.assertEqual([e.message for e in errors], ["unknown key 'bogus'"])
+
+    def test_array_items_validates_each_element(self):
+        shape = Shape((("record_kinds",
+                        F("array", items=Shape((("name", F("str")),), ("name",)))),))
+        _, errors = check({"record_kinds": [{"name": "a"}, {}]}, shape,
+                          source=_source("x = 1\n"))
+        self.assertEqual([e.message for e in errors], ["missing required key 'name'"])
+
+    def test_items_are_only_allowed_on_arrays(self):
+        with self.assertRaises(ValueError):
+            F("str", items=Shape(()))
+
+    def test_top_level_requires_version_and_workspace(self):
+        _, errors = check({}, WORKSPACE, source=_source("x = 1\n"))
+        self.assertEqual([e.message for e in errors],
+                         ["missing required key 'version'",
+                          "missing required key 'workspace'"])
+
+
+class GeneratedGrammarTests(unittest.TestCase):
+    _CONTRACT = Path(__file__).resolve().parent.parent / "docs" / "contract.md"
+
+    def test_generator_is_deterministic(self):
+        self.assertEqual(grammar_tables_markdown(), grammar_tables_markdown())
+
+    def test_block_is_delimited(self):
+        block = grammar_tables_markdown()
+        self.assertTrue(block.startswith(GRAMMAR_BLOCK_BEGIN))
+        self.assertTrue(block.rstrip("\n").endswith(GRAMMAR_BLOCK_END))
+
+    def test_committed_contract_block_is_current(self):
+        text = self._CONTRACT.read_text(encoding="utf-8")
+        start = text.find(GRAMMAR_BLOCK_BEGIN)
+        end = text.find(GRAMMAR_BLOCK_END)
+        self.assertNotEqual(start, -1)
+        self.assertNotEqual(end, -1)
+        committed = text[start:end + len(GRAMMAR_BLOCK_END)] + "\n"
+        self.assertEqual(committed, grammar_tables_markdown())
+
+    def test_check_refuses_a_drifted_block(self):
+        text = self._CONTRACT.read_text(encoding="utf-8")
+        drifted = text.replace("| `version` | integer | yes |",
+                               "| `version` | string | no |", 1)
+        self.assertNotEqual(drifted, text)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "contract.md"
+            path.write_text(drifted, encoding="utf-8")
+            rc = cli.main(["docs", "grammar", "--check", "--path", str(path)])
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

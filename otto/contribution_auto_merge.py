@@ -16,7 +16,7 @@ from typing import Callable
 from urllib.parse import quote
 from uuid import uuid4
 
-from . import cli
+from . import cli, exits
 from .config import Workspace, _read_validator
 from .contribution import (
     EvidenceError, PullIdentity, Target, _branch, _identity, _inspect, _number,
@@ -439,8 +439,12 @@ def workflow_main(env=None, *, request=None, disposable=None):
             checks = json.loads(env["OTTO_REQUIRED_CHECKS"])
             if not isinstance(checks, list):
                 raise EvidenceError("expected an explicit list of required checks")
+            # SW R1.6: activation is workspace-declared ([contribution]
+            # auto_merge), never a dispatch input or an ambient flag; an
+            # undeclared workspace resolves to the default-off refusal.
             receipt = auto_merge(target, number, expected_head=expected_head, actor=actor,
-                                 required_checks=tuple(checks), venue=disposable, enabled=True)
+                                 required_checks=tuple(checks), venue=disposable,
+                                 enabled=target.workspace.config.contribution.auto_merge)
             print(receipt.render())
             return int(not receipt.ok)
         report = inspect_pull(target, number, request=request, actor=actor)
@@ -459,4 +463,4 @@ def workflow_main(env=None, *, request=None, disposable=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(workflow_main())
+    exits.run(workflow_main)

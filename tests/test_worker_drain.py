@@ -261,11 +261,12 @@ class RaceTests(BaseCase):
     """New activity, queued delivery, child startup and cancellation."""
 
     def intent(self, reason=Reason.TASK_FINISHED, checkpoint_ref="cp-1",
-               loss_reason=""):
+               loss_reason="", authority="", deadline=0.0):
         return self.coordinator.request(
             identity=self.identity(), reason=reason,
-            requested_by="fleet-orchestrator", checkpoint_ref=checkpoint_ref,
-            loss_reason=loss_reason)
+            requested_by="fleet-orchestrator", authority=authority,
+            checkpoint_ref=checkpoint_ref, loss_reason=loss_reason,
+            deadline=deadline)
 
     def test_new_activity_refuses_an_ordinary_drain_with_no_stop(self):
         record = row()
@@ -285,7 +286,8 @@ class RaceTests(BaseCase):
         record = row()
         driver = ScriptedDriver(record)
         intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
-                             loss_reason="absolute deadline; no checkpoint confirmed")
+                             loss_reason="absolute deadline; no checkpoint confirmed",
+                             authority="launch-terms:cancel-1", deadline=5.0)
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1,
                                        observation=view(record), new_activity=True,
@@ -332,7 +334,8 @@ class RaceTests(BaseCase):
     def test_a_cancellation_proceeds_past_a_queued_delivery_and_a_live_child(self):
         driver = ScriptedDriver(row())
         intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
-                             loss_reason="absolute deadline; no checkpoint confirmed")
+                             loss_reason="absolute deadline; no checkpoint confirmed",
+                             authority="launch-terms:cancel-1", deadline=5.0)
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1,
                                        pending_effects=["e1"], children=["child-1"],
@@ -343,6 +346,45 @@ class RaceTests(BaseCase):
         self.assertEqual(receipt.children, ("child-1",))
         self.assertTrue(receipt.loss_reason)
         self.assertIn("stop", driver.names())
+
+    def test_a_cancellation_without_launch_authority_is_refused(self):
+        driver = ScriptedDriver(row())
+        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
+                             loss_reason="no checkpoint confirmed", deadline=5.0)
+
+        receipt = self.coordinator.run(intent, driver, controller_epoch=1,
+                                       observation=view(row()), new_activity=True,
+                                       now=10.0)
+
+        self.assertEqual(receipt.outcome, Outcome.REFUSED)
+        self.assertEqual(receipt.code, Code.NO_AUTHORITY)
+        self.assertNotIn("stop", driver.names())
+
+    def test_a_cancellation_without_a_deadline_term_is_refused(self):
+        driver = ScriptedDriver(row())
+        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
+                             loss_reason="no checkpoint confirmed",
+                             authority="launch-terms:cancel-1")
+
+        receipt = self.coordinator.run(intent, driver, controller_epoch=1, now=10.0)
+
+        self.assertEqual(receipt.outcome, Outcome.REFUSED)
+        self.assertEqual(receipt.code, Code.NO_AUTHORITY)
+        self.assertNotIn("stop", driver.names())
+
+    def test_a_cancellation_before_its_deadline_is_refused(self):
+        driver = ScriptedDriver(row())
+        intent = self.intent(reason=Reason.CANCELLATION, checkpoint_ref="",
+                             loss_reason="no checkpoint confirmed",
+                             authority="launch-terms:cancel-1", deadline=1000.0)
+
+        receipt = self.coordinator.run(intent, driver, controller_epoch=1,
+                                       pending_effects=["e1"], children=["child-1"],
+                                       now=10.0)
+
+        self.assertEqual(receipt.outcome, Outcome.REFUSED)
+        self.assertEqual(receipt.code, Code.DEADLINE_NOT_REACHED)
+        self.assertNotIn("stop", driver.names())
 
 
 class CheckpointTests(BaseCase):
@@ -377,7 +419,8 @@ class CheckpointTests(BaseCase):
         driver = ScriptedDriver(row(), drain_raises=DriverError("checkpoint store offline"))
         intent = self.coordinator.request(
             identity=self.identity(), reason=Reason.CANCELLATION,
-            requested_by="fleet-orchestrator", checkpoint_ref="cp-1")
+            requested_by="fleet-orchestrator", checkpoint_ref="cp-1",
+            authority="launch-terms:cancel-1", deadline=5.0)
 
         receipt = self.coordinator.run(intent, driver, controller_epoch=1, now=10.0)
 
@@ -417,6 +460,18 @@ class StopOutcomeTests(BaseCase):
 
         self.assertEqual(receipt.outcome, Outcome.UNRESOLVED)
         self.assertEqual(receipt.resource_id, row()["resource_id"])
+
+    def test_a_repeated_run_never_transmits_a_second_stop(self):
+        driver = ScriptedDriver(row(), stop_state=State.STOPPING)
+        intent = self.intent()
+
+        first = self.coordinator.run(intent, driver, controller_epoch=1, now=10.0)
+        second = self.coordinator.run(intent, driver, controller_epoch=1, now=20.0)
+
+        self.assertEqual(first.outcome, Outcome.UNRESOLVED)
+        self.assertEqual(second.outcome, Outcome.UNRESOLVED)
+        self.assertEqual(driver.names().count("stop"), 1)
+        self.assertTrue(self.store.stop_sent(intent.identity.key()))
 
     def test_a_stop_the_provider_has_not_settled_is_unresolved(self):
         driver = ScriptedDriver(row(), stop_state=State.STOPPING)

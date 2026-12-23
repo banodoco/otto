@@ -73,6 +73,25 @@ LIFECYCLE_NAME = "lifecycle.jsonl"
 PACK_SCHEMA = 1
 REQUIRED_CATEGORIES = ("root", "child", "failed_child", "nested_child", "attachments")
 
+# LB-2 gap reasons. An edge carrying a gap is never a clean capture, so a pack
+# that reconciles one may not claim to be complete.
+GAP_MISSING_CHILD = "missing-child"
+GAP_PARTIAL_TAIL = "partial-tail"
+GAP_COMPACTED = "compacted"
+GAP_UNREADABLE = "unreadable"
+GAP_FOREIGN_FILE = "foreign-file"
+GAP_MIXED_PARENT = "mixed-parent"
+GAP_ROTATED = "rotated"
+GAP_MODEL_UNKNOWN = "model-unknown"
+
+GAP_REASONS = (GAP_MISSING_CHILD, GAP_PARTIAL_TAIL, GAP_COMPACTED, GAP_UNREADABLE,
+               GAP_FOREIGN_FILE, GAP_MIXED_PARENT, GAP_ROTATED, GAP_MODEL_UNKNOWN)
+
+# Gaps that leave the tree whole: ``model-unknown`` keeps only the model evidence
+# absent, and ``foreign-file`` is a deliberate refusal of unrelated data.
+NON_BLOCKING_GAPS = (GAP_MODEL_UNKNOWN, GAP_FOREIGN_FILE)
+CAPTURE_NAME = "capture.jsonl"
+
 
 class SessionLogError(ValueError):
     """A malformed fixture, unknown host or refused pack."""
@@ -340,6 +359,7 @@ class PackManifest:
     missing: tuple
     root: str | None = None
     unsettled: tuple = ()   # sessions the reused reader refused; bytes still packed
+    excluded: tuple = ()    # symlinks / foreign files deliberately not packed
 
 
 def _member(name, source):
@@ -349,6 +369,94 @@ def _member(name, source):
 
 def _missing(references):
     return tuple(sorted(str(Path(r)) for r in references if not Path(r).exists()))
+
+
+def _under_any(path, bases):
+    return any(_under(path, base) for base in bases)
+
+
+def _lifecycle_launches(sessions_dir):
+    """Every ``type: launch`` row in the lifecycle journal, in order."""
+    path = sessions_dir / LIFECYCLE_NAME
+    if not path.exists():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise SessionLogError(f"unreadable lifecycle journal: {exc}") from exc
+    launches = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as exc:
+            raise SessionLogError(f"unreadable lifecycle row: {exc}") from exc
+        if isinstance(row, dict) and row.get("type") == "launch":
+            launches.append(row)
+    return launches
+
+
+def declared_members(home):
+    """Every member the lifecycle journal declares, relative to ``sessions/``.
+
+    A ``type: launch`` row is durable *intent*: the child ``file`` and any
+    ``attachments`` it names must travel with the backup, so a declaration whose
+    file is absent is a missing child rather than a silent omission.
+    """
+    sessions = Path(home) / "sessions"
+    names = set()
+    for row in _lifecycle_launches(sessions):
+        attachments = row.get("attachments") or ()
+        if not isinstance(attachments, (list, tuple)):
+            attachments = (attachments,)
+        for value in (row.get("file"), *attachments):
+            if isinstance(value, str) and value.strip():
+                names.add(value)
+    return tuple(sorted(names))
+
+
+def missing_children(home):
+    """Declared members the home does not hold, relative to ``sessions/``."""
+    sessions = Path(home) / "sessions"
+    return tuple(name for name in declared_members(home)
+                 if not (sessions / name).exists())
+
+
+def capture_gaps(home):
+    """Members whose LB-2 capture edge records a blocking gap.
+
+    Consumes ``sessions/capture.jsonl`` (LB-2's durable capture) when the home
+    holds one; the last row for one record id wins, exactly as capture replays
+    it. ``model-unknown`` leaves the tree whole and ``foreign-file`` is a
+    deliberate refusal of unrelated data, so neither blocks completeness; every
+    other gap means the member is not whole and the pack may not claim complete.
+    """
+    path = Path(home) / "sessions" / CAPTURE_NAME
+    if not path.exists():
+        return ()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise SessionLogError(f"unreadable capture journal: {exc}") from exc
+    latest = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as exc:
+            raise SessionLogError(f"unreadable capture journal row: {exc}") from exc
+        if isinstance(row, dict) and isinstance(row.get("record_id"), str):
+            latest[row["record_id"]] = row
+    gapped = set()
+    for row in latest.values():
+        gap = row.get("gap")
+        name = row.get("file")
+        if isinstance(gap, str) and gap not in NON_BLOCKING_GAPS \
+                and isinstance(name, str) and name.strip():
+            gapped.add(name)
+    return tuple(sorted(gapped))
 
 
 def _require_stopped(path, writer_stopped):
@@ -382,6 +490,7 @@ def _write_pack(destination, manifest, sources):
         "root": manifest.root,
         "missing": list(manifest.missing),
         "unsettled": list(manifest.unsettled),
+        "excluded": list(manifest.excluded),
         "members": [{"name": m.name, "sha256": m.sha256, "size": m.size}
                     for m in manifest.members],
     }
@@ -408,7 +517,8 @@ def native_pack(session_path, *, version, writer_stopped, references=(), destina
     return manifest if destination is None else _write_pack(destination, manifest, {path.name: path})
 
 
-def fallback_pack(home, *, version=OMP_17_4_0, destination=None, references=()):
+def fallback_pack(home, *, version=OMP_17_4_0, destination=None, references=(),
+                  enrolled_roots=()):
     """Pack a whole home without the host CLI -- the 17.4.0 path.
 
     The host has no pack command on 17.4.0, so the collector walks the home
@@ -417,22 +527,48 @@ def fallback_pack(home, *, version=OMP_17_4_0, destination=None, references=()):
     ``unsettled`` but its exact bytes still travel, because a failed child is
     evidence too. The lifecycle journal and every result or attachment file
     travel with the pack, so a restored home reconciles to the same tree.
+
+    Two kinds of member are refused rather than smuggled in, and named in
+    ``excluded``: a symlink (copying it would capture an unrelated target's
+    bytes) and, when ``enrolled_roots`` is given, a session whose ``cwd`` lies
+    outside every enrolled root (an unrelated home or workspace).
+
+    ``complete`` reconciles more than the passed ``references``: the lifecycle
+    journal's declared children and attachments that the home lacks, and every
+    blocking gap LB-2's capture recorded, each make the pack incomplete. A pack
+    that holds a missing child is never reported whole.
     """
     pack_method(version)  # reject an unknown host outright
     sessions = Path(home) / "sessions"
-    sources, unsettled = {}, []
-    for path in sorted(p for p in sessions.rglob("*") if p.is_file()):
+    enrolled = tuple(Path(p).resolve() for p in enrolled_roots)
+    sources, unsettled, excluded = {}, [], []
+    for path in sorted(p for p in sessions.rglob("*")):
+        name = path.relative_to(sessions).as_posix()
+        if path.is_symlink():
+            excluded.append(name)
+            continue
+        if not path.is_file():
+            continue
         if path.suffix == ".jsonl" and path.name != LIFECYCLE_NAME:
             try:
-                read_session(path, path.stem)
+                header, _entries = read_session(path, path.stem)
             except controller.ControllerError:
                 unsettled.append(path.name)
-        sources[path.relative_to(sessions).as_posix()] = path
-    missing = _missing(references)
+            else:
+                cwd = header.get("cwd")
+                if enrolled and cwd and not _under_any(cwd, enrolled):
+                    excluded.append(name)
+                    continue
+        sources[name] = path
+    missing = set(_missing(references))
+    missing |= set(missing_children(home))
+    missing |= set(capture_gaps(home))
+    missing = tuple(sorted(missing))
     members = tuple(_member(name, source) for name, source in sources.items())
     manifest = PackManifest(version=version, method="fallback", complete=not missing,
                             members=members, missing=missing, root=None,
-                            unsettled=tuple(sorted(unsettled)))
+                            unsettled=tuple(sorted(unsettled)),
+                            excluded=tuple(sorted(excluded)))
     return manifest if destination is None else _write_pack(destination, manifest, sources)
 
 
@@ -450,7 +586,8 @@ def read_manifest(pack_dir):
         return PackManifest(version=raw["ompVersion"], method=raw["method"],
                             complete=bool(raw["complete"]), members=members,
                             missing=tuple(raw["missing"]), root=raw.get("root"),
-                            unsettled=tuple(raw.get("unsettled", ())))
+                            unsettled=tuple(raw.get("unsettled", ())),
+                            excluded=tuple(raw.get("excluded", ())))
     except (KeyError, TypeError, ValueError) as exc:
         raise PackCorrupt(f"malformed pack manifest: {exc}") from exc
 

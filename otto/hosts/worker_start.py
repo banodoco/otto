@@ -16,12 +16,19 @@ What it guarantees
   (:func:`otto.worker_brief.render_brief`) supplies the exact text and its
   SHA-256; the digest is stored in the intent, so the brief a worker runs is the
   one the record authorizes.
-* **A replacement advances the generation (RS1 Finding 1, fail-closed).** A fresh
-  start has no predecessor; a replacement whose generation does not advance past
-  its predecessor is refused before any intent is recorded.
-* **A duplicate launch or a lost start reply yields one native id.** The native
-  session id is claimed once per attempt; replaying the reply returns that id and
-  a *different* id cannot accept the attempt.
+* **A replacement advances the generation, and the reservation has one holder
+  (RS1 Finding 1, fail-closed).** A fresh start has no predecessor; a replacement
+  whose generation does not advance past its predecessor is refused before any
+  intent is recorded. The directory records the reservation's *custody* — the
+  newest attempt recorded for it — so a superseded generation is refused when it
+  is recorded and again when its late reply is reconciled.
+* **A duplicate launch or a lost start reply yields one immutable receipt.** The
+  native session id and the observed start facts are claimed once per attempt; a
+  replay returns the facts already recorded and a *different* id, or a reply that
+  disagrees about them, cannot accept the attempt.
+* **The session that answers must be the claimed one.** Activation reconciles the
+  reply and then proves the first request in the very session the store claimed,
+  refusing a session that is not the claimed native id.
 * **The exact brief must appear in the first loopback model request.** Before the
   worker is treated as running, the first user turn recorded in the native
   session — the request the model first receives — is read with the single
@@ -36,10 +43,13 @@ the join this contract consumes, not something it invents.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Mapping
@@ -49,6 +59,7 @@ from .base import Binding
 from ..worker_brief import WorkerBrief, render_brief
 
 __all__ = [
+    "activate_worker",
     "LaunchError",
     "LaunchIntent",
     "LaunchStore",
@@ -60,6 +71,25 @@ __all__ = [
 
 #: A full Git object name: the base a worker patch must apply to.
 _SHA = re.compile(r"\A[0-9a-f]{40}\Z")
+
+#: The identity spelling of one attempt: a non-empty, path-safe token. The store
+#: names one file per attempt, so an unconstrained id could escape ``root``
+#: (``..``) or land outside it (a separator).
+_SAFE_ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+
+#: The token that names an attempt's native-record file (``<id>.native.json``).
+#: An attempt id ending in it would name the *same* file as another attempt's
+#: native record — ``a.native``'s intent file ``a.native.json`` is the native
+#: record of ``a`` — and how the intent file is excluded from ``_recorded`` is
+#: exactly by that name, so the spelling is reserved rather than silently
+#: aliasing two attempts onto one file.
+_NATIVE_SUFFIX = ".native"
+
+#: The enduring lock file that serializes every custody read and write in one
+#: coordinator directory. It is a fixed sibling of the intents -- never an intent
+#: file itself, which ``_write_once`` creates atomically -- so two hosts cannot
+#: both observe a free reservation and both record an attempt for it.
+_CUSTODY_LOCK = ".custody.lock"
 
 
 class LaunchError(ValueError):
@@ -173,11 +203,48 @@ def plan_launch(identity: Mapping, *, brief: Mapping) -> tuple[LaunchIntent, Wor
 # Durable store: one immutable intent per attempt, one native id per attempt.
 # --------------------------------------------------------------------------- #
 
+@contextmanager
+def _lock(path: Path):
+    """Hold an exclusive advisory lock on an enduring sibling lock file.
+
+    Custody lookup and the exclusive creation it authorizes are one critical
+    section: without the lock two hosts can both read a free reservation and
+    both record an attempt for it. The lock file is opened ``O_NOFOLLOW`` and
+    verified a single-link regular file, so an aliased or non-regular file is
+    refused rather than locked; the data files are never locked, only the one
+    enduring lock beside them.
+    """
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise LaunchError("coordinator-lock-unusable: aliased or non-regular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path: Path) -> None:
+    """Make a newly created directory entry durable, not just the file's bytes."""
+
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _write_once(path: Path, payload: dict) -> bool:
     """Create ``path`` exclusively with ``payload``; ``False`` if it existed.
 
     The bytes are fsynced before the caller proceeds, so a launch intent can
-    never be lost to a crash after the effect it authorizes.
+    never be lost to a crash after the effect it authorizes.  The containing
+    directory is synced too: the new *name* is part of the record, not only the
+    bytes behind it.
     """
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     try:
@@ -189,6 +256,7 @@ def _write_once(path: Path, payload: dict) -> bool:
         os.fsync(fd)
     finally:
         os.close(fd)
+    _fsync_dir(path.parent)
     return True
 
 
@@ -205,53 +273,134 @@ class LaunchStore:
     Hosts A and B preparing the same reservation read and write the *same*
     file, so even a unique reservation cannot admit two writers: the second
     host's differing intent is refused as a conflict.
+
+    The directory is also the reservation's *custody*: the newest attempt
+    recorded for one reservation is its current holder, so a superseded
+    generation is refused when it is recorded and again when its late reply is
+    reconciled — in production, not only in a fixture.  An attempt's native id
+    and observed start facts are recorded once, so a replay returns the same
+    receipt instead of rewriting it.
     """
 
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
 
+    def _path(self, attempt_id: str, suffix: str) -> Path:
+        # One file per attempt: an unconstrained id could escape ``root``
+        # (``..``) or land outside it (a separator), and an id ending in the
+        # native suffix would alias its intent file onto another attempt's
+        # native record.
+        if not (isinstance(attempt_id, str)
+                and _SAFE_ATTEMPT_ID.fullmatch(attempt_id) is not None
+                and ".." not in attempt_id
+                and not attempt_id.endswith(_NATIVE_SUFFIX)):
+            raise LaunchError(
+                f"attempt id {attempt_id!r} must be a path-safe token that does "
+                f"not end in the reserved {_NATIVE_SUFFIX!r}")
+        path = self.root / f"{attempt_id}{suffix}"
+        if os.path.realpath(path.parent) != os.path.realpath(self.root):
+            raise LaunchError(f"attempt id {attempt_id!r} escapes the coordinator root")
+        return path
+
     def _intent_path(self, attempt_id: str) -> Path:
-        return self.root / f"{attempt_id}.json"
+        return self._path(attempt_id, ".json")
 
     def _native_path(self, attempt_id: str) -> Path:
-        return self.root / f"{attempt_id}.native.json"
+        return self._path(attempt_id, f"{_NATIVE_SUFFIX}.json")
+
+    def _custody_lock(self) -> Path:
+        """The enduring lock file every custody read and write serializes on."""
+        return self.root / _CUSTODY_LOCK
+
+    def _recorded(self) -> tuple[LaunchIntent, ...]:
+        """Every intent recorded in this coordinator directory."""
+        intents = []
+        native_name = f"{_NATIVE_SUFFIX}.json"
+        for path in sorted(self.root.glob("*.json")):
+            if path.name.endswith(native_name):
+                continue
+            raw = _read_json(path)
+            if raw is not None:
+                intents.append(LaunchIntent.from_dict(raw))
+        return tuple(intents)
+
+    def current_custody(self, workspace: str, issue: str, task: str) -> LaunchIntent | None:
+        """The reservation's custody: its recorded attempt of highest generation."""
+        same = [i for i in self._recorded()
+                if (i.workspace, i.issue, i.task) == (workspace, issue, task)]
+        return max(same, key=lambda i: i.generation, default=None)
+
+    def _require_current_custody(self, intent: LaunchIntent) -> None:
+        """Refuse an attempt that a newer attempt of its reservation replaced."""
+        holder = self.current_custody(intent.workspace, intent.issue, intent.task)
+        if holder is None:
+            raise LaunchError("this attempt is not recorded in the coordinator directory")
+        if holder.generation > intent.generation:
+            raise LaunchError(
+                f"reservation custody is at attempt {holder.attempt_id!r} generation "
+                f"{holder.generation}; attempt {intent.attempt_id!r} generation "
+                f"{intent.generation} is superseded")
 
     def record(self, intent: LaunchIntent) -> LaunchIntent:
-        """Persist the intent, idempotently.
+        """Persist the intent, idempotently, under the reservation's custody.
 
         An identical re-request (a duplicate launch) returns the recorded intent
         unchanged; any field that differs is refused, so two requests cannot
-        describe one attempt two ways.
+        describe one attempt two ways. Two attempts can never hold one generation
+        of a reservation, and a superseded generation can never be recorded after
+        its successor — the directory is the durable record, so this holds
+        outside any test fixture.
         """
-        path = self._intent_path(intent.attempt_id)
-        if not _write_once(path, intent.to_dict()):
-            if _read_json(path) != intent.to_dict():
-                raise LaunchError("conflicting launch request")
+        with _lock(self._custody_lock()):
+            holder = self.current_custody(intent.workspace, intent.issue, intent.task)
+            if holder is not None:
+                if intent.generation < holder.generation:
+                    raise LaunchError(
+                        f"reservation custody is at attempt {holder.attempt_id!r} "
+                        f"generation {holder.generation}; attempt {intent.attempt_id!r} "
+                        f"generation {intent.generation} is superseded")
+                if (intent.generation == holder.generation
+                        and intent.attempt_id != holder.attempt_id):
+                    raise LaunchError(
+                        f"attempt {holder.attempt_id!r} already holds generation "
+                        f"{holder.generation} of this reservation")
+            path = self._intent_path(intent.attempt_id)
+            if not _write_once(path, intent.to_dict()):
+                if _read_json(path) != intent.to_dict():
+                    raise LaunchError("conflicting launch request")
         return intent
 
     def read(self, attempt_id: str) -> LaunchIntent | None:
         raw = _read_json(self._intent_path(attempt_id))
         return LaunchIntent.from_dict(raw) if raw is not None else None
 
-    def claim_native(self, intent: LaunchIntent, native_id: str) -> str:
-        """Bind the native session id to the attempt exactly once.
+    def claim_native(self, intent: LaunchIntent, native_id: str, *, started_at: str = "",
+                     resource_id: str = "") -> str:
+        """Bind the native id and the observed start facts to the attempt once.
 
-        A duplicate launch or a replayed lost start reply returns the id already
-        recorded. A *different* id — a mismatched worker — cannot accept the
-        attempt, so no second native session can claim it.
+        A duplicate launch or a replayed lost start reply returns the facts
+        already recorded. A *different* id — a mismatched worker — cannot accept
+        the attempt, and a replay that disagrees about ``started_at`` or
+        ``resource_id`` is refused rather than allowed to rewrite the receipt.
+        An attempt whose reservation custody has moved on cannot claim at all.
         """
         if not _nonempty(native_id):
             raise LaunchError("native_id must be a non-empty string")
         recorded = self.read(intent.attempt_id)
         if recorded is None or recorded != intent:
             raise LaunchError("launch intent mismatch")
-        path = self._native_path(intent.attempt_id)
-        row = {"native_id": native_id, "operation_id": intent.operation_id}
-        if not _write_once(path, row):
-            held = _read_json(path)
-            if held != row:
-                raise LaunchError("a mismatched native id cannot accept this attempt")
+        with _lock(self._custody_lock()):
+            self._require_current_custody(intent)
+            path = self._native_path(intent.attempt_id)
+            row = {"native_id": native_id, "operation_id": intent.operation_id,
+                   "started_at": started_at, "resource_id": resource_id}
+            if not _write_once(path, row):
+                held = _read_json(path) or {}
+                if held.get("native_id") != native_id:
+                    raise LaunchError("a mismatched native id cannot accept this attempt")
+                if held != row:
+                    raise LaunchError("a conflicting start reply cannot accept this attempt")
         return native_id
 
     def native_id(self, attempt_id: str) -> str | None:
@@ -262,16 +411,22 @@ class LaunchStore:
                      started_at: str = "", resource_id: str = "") -> dict:
         """Reconcile a start reply against the recorded intent.
 
-        The reply is accepted only when the recorded intent is exactly this one
-        and the native id is the one already claimed (or is being claimed now).
-        Returns the receipt: the recorded intent plus the observed native facts.
+        The reply is accepted only when the recorded intent is exactly this one,
+        the attempt still holds its reservation's custody, and the native facts
+        are the ones already recorded (or are being recorded now). Returns the
+        *recorded* receipt, so a replay returns the facts it returned the first
+        time instead of rewriting them.
         """
         recorded = self.read(intent.attempt_id)
         if recorded is None or recorded != intent:
             raise LaunchError("launch intent mismatch")
-        self.claim_native(intent, native_id)
+        self.claim_native(intent, native_id, started_at=started_at, resource_id=resource_id)
+        held = _read_json(self._native_path(intent.attempt_id))
+        if held is None:
+            raise LaunchError("the recorded start reply is missing")
         receipt = dict(intent.to_dict())
-        receipt.update(native_id=native_id, started_at=started_at, resource_id=resource_id)
+        receipt.update(native_id=held["native_id"], started_at=held.get("started_at", ""),
+                       resource_id=held.get("resource_id", ""))
         return receipt
 
 
@@ -297,20 +452,35 @@ def first_request_text(session_path: Path, session_id: str) -> str:
         message = row.get("message") or {}
         if message.get("role") != "user":
             continue
+        # The *first* user turn is the worker's first request. If its content is
+        # not readable text, refuse: skipping to a later turn would let a session
+        # whose first request was not the brief satisfy verification on a later
+        # one, so it must fail closed rather than fall through.
         text = omp_controller._message_text(message)
-        if text is not None:
-            return text
+        if text is None:
+            raise LaunchError("native session's first user request is unreadable")
+        return text
     raise LaunchError("native session has no first user request")
 
 
 def verify_first_request(intent: LaunchIntent, session_path: Path, session_id: str, *,
+                         store: LaunchStore | None = None,
                          expected_text: str | None = None) -> str:
     """Prove the exact authorized brief is the worker's first request.
 
-    Blocks (``LaunchError``) when the first request is missing, differs from the
-    brief the intent bound, or its digest does not equal ``intent.brief_sha256``.
-    Returns the verified digest.
+    Blocks (``LaunchError``) when ``store`` is supplied and this session is not
+    the native id the store claimed for the attempt, when the first request is
+    missing, when it differs from the brief the intent bound, or when its digest
+    does not equal ``intent.brief_sha256``. Returns the verified digest.
     """
+    if store is not None:
+        claimed = store.native_id(intent.attempt_id)
+        if claimed is None:
+            raise LaunchError("no native session is claimed for this attempt")
+        if session_id != claimed:
+            raise LaunchError(
+                f"session {session_id!r} is not the claimed native id {claimed!r} "
+                "of this attempt")
     actual = first_request_text(session_path, session_id)
     if not actual.strip():
         raise LaunchError("first model request carries no brief")
@@ -320,3 +490,24 @@ def verify_first_request(intent: LaunchIntent, session_path: Path, session_id: s
     if digest != intent.brief_sha256:
         raise LaunchError("first model request does not carry the exact brief")
     return digest
+
+
+def activate_worker(store: LaunchStore, intent: LaunchIntent, *, native_id: str,
+                    session_path: Path, session_id: str, started_at: str = "",
+                    resource_id: str = "") -> dict:
+    """Activate one admitted worker: reconcile the reply, prove its first request.
+
+    This is the production activation path: it is what turns a confirmed
+    admission into a running worker. It refuses (``LaunchError``) before the
+    worker is treated as running when the recorded intent is not this attempt,
+    when the reservation's custody has moved on to a successor, when the reply
+    disagrees with the recorded facts, or when the first model request recorded
+    in the claimed native session is not the exact authorized brief.
+
+    Returns the immutable receipt plus the verified brief digest. Starting the
+    process stays with the live controller ``start`` this contract consumes.
+    """
+    receipt = store.accept_reply(intent, native_id=native_id, started_at=started_at,
+                                resource_id=resource_id)
+    digest = verify_first_request(intent, session_path, session_id, store=store)
+    return {**receipt, "brief_digest": digest}
