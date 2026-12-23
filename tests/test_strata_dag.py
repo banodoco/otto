@@ -134,6 +134,7 @@ LEGACY_PACKAGES = {
     "otto.session_logs": "packs:runtime",
     "otto.skills": "packs:guidance",
     "otto.calibration": "packs:calibration",  # peripheral; P5 owns its disposition
+    "otto.accounting": "packs:runtime",  # cost accounting; schema-only until CA-1a wires it
 }
 
 #: A legacy-package member that belongs elsewhere than its package.
