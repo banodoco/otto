@@ -44,10 +44,14 @@ These are the exact places a CLI name lives today; `CE-3` removes them **after**
 | Seam | Change |
 | --- | --- |
 | `otto/hosts/__init__.py` | Replace the `if adapter_id` chain with the existing, unused `_ADAPTERS` registry. The OMP relay and controller remain **session hosts**, not CLI executors. |
+| `otto/boards.py:2031,2162–2185` (**D2**) | Generalize the delivery-adapter selection through registered **compatible host capabilities**, retaining every journal-identity, payload, target and receipt check. |
+| `deploy/aws/driver/ec2_fleet_transport.py:142,449–458` (**D2**) | Replace the session-family **inference from model** with **frozen executor identity + compatible session-format evidence**, verified at worker admission. Never equate model, executor and compute provider. |
 | `otto/runtime/launch.py` | `HostBackend` stays transport. `classify_executor_output` reads the pack's exit and output rules rather than a hard-coded CLI table. |
 | `otto/runtime/allocation.py` | Replace `DEFAULT_EXECUTOR = "omp"` with a workspace default. The probe resolves pack id to binary, and the pack digest joins the frozen decision under `ENVELOPE_VERSION = 2`, with v1 envelopes remaining readable. |
 | `otto/ec2_fleet_transport.py` | Send executor id and digest, not CLI-specific commands; the worker **re-verifies** the digest before start. |
 | `otto/image.py` | Generate `COMPONENTS` from enabled packs' pinned `[install]` entries so the fleet image is composed from the same manifest the runner reads. |
+
+**Delivery (D1) — the smallest useful `[delivery]`, frozen in `CE-1`.** An optional `[delivery].resume_argv`, a closed `{session}` placeholder valid only there, the existing `supports_resume` capability and the session output pointer; consistency required between capability, resume recipe and observed session identity; **absent = cold-only**; never resume a live session or cross principal, workspace, executor, generation or an incompatible session format. **Not in v1:** `[delivery].live`, `[delivery.hook]`, vendor event names, `supports_live_delivery`, `otto inbox drain` — they conflate CLI execution with host lifecycle; the host adapter owns turn-boundary injection and live steering (`otto/hosts/base.py:171–200`), and the four tiers are preserved as behaviour, not four manifest protocols.
 
 ## All five Astra rulings, baked in
 
