@@ -154,7 +154,7 @@ FLAT_MODULES = {
     "core": "ids markdown outcomes exits",
     "workspace": "config records repos relationships tables pipelines permissions",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates executor_manifest"),
+               "runs impact send templates executor_manifest pack_manifest"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
@@ -168,7 +168,13 @@ FLAT_MODULES = {
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
     "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
-    # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
+    # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
+    # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
+    # may only import ``application``/``bootstrap``, and ``application`` is the
+    # public use case over the engine — the same seam ``otto packs check`` will
+    # keep when P3-2 converts ``otto/cli.py`` into ``otto/cli/``.
+    "application": "pack_cli",
+    # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 
 
