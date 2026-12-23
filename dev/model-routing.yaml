@@ -26,6 +26,12 @@ defaults_by_role:
   orchestrator: N
   reviewer: review
   lead: lead
+  # The qualification role runs the existing `S` band — a role mapping, not a
+  # fifth capability band. `S` already declares `delegate_to: N`, so a
+  # Qualifier farms individual checks (checkout, workflow access, focused
+  # tests) down to the cheap DeepSeek `N` workers while keeping the judgment
+  # and the frozen verdict at `S`.
+  qualifier: S
 
 aliases:
   deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216

@@ -51,6 +51,10 @@ defaults_by_role:
   orchestrator: N
   reviewer: review
   lead: lead
+  # Qualification is a role onto the existing `S` band, never a new band: the
+  # role maps to `S`, whose `delegate_to: N` fans the individual checks out to
+  # the cheap DeepSeek `N` workers.
+  qualifier: S
 
 aliases:
   deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216

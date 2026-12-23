@@ -536,9 +536,11 @@ class ShippedDocumentsTests(unittest.TestCase):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
             with self.subTest(path=path):
                 table = load_routing(path=path)
+                # `qualifier` is a role onto the existing `S` band, not a fifth
+                # capability band: it declares no route of its own.
                 self.assertEqual(table["defaults_by_role"],
                                  {"worker": "N", "orchestrator": "N", "reviewer": "review",
-                                  "lead": "lead"})
+                                  "lead": "lead", "qualifier": "S"})
                 self.assertEqual(table["default_route"], "N")
                 self.assertEqual(set(table["aliases"]), self.CANONICAL_ALIASES)
                 self.assertEqual(set(table["routes"]), self.CANONICAL_ROUTES)
