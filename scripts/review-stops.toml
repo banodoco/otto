@@ -79,12 +79,23 @@
 "otto-controller" = { stops = [] }
 "verifiable-envelopes-and-otto-dev-adoption" = { stops = [] }
 
+# otto-controller is **superseding into p4-headless-runtime-and-relay-boundary**
+# (its CT-1..CT-7 cards re-home onto P4; CT-D1..CT-D5 become P4-D1..P4-D5). The
+# directory is kept until P4's RS4 returns ACCEPT, so the exempt row above stays
+# until a later manifest edit removes both the row and the directory together.
+
 # --- architecture-consolidation lane (5 queued project packs) --------------
 # Queued and unallocated (not launched). Each pack proposes one RS<n>
 # plan-judgment stop plus one R landing stop, but the owner has not allocated
 # rounds, so they are declared exempt here until the owner records the agreed
 # stops -- the same pattern as structured-sense-checks and #621. This is a
 # policy amendment and lands ahead of the records PR that adds dev/projects.
+#
+# p4-headless-runtime-and-relay-boundary additionally absorbs the retired
+# otto-controller pack (CT-1..CT-7 -> P4 cards; CT-D1..CT-D5 -> P4-D1..P4-D5),
+# which is why it now carries the controller's packaging card P4-6b and the
+# P4-7 sunset bar. Its RS4 stays the single plan-judgment stop; the absorbed
+# pack's proposed RS1/RS2 fold into it.
 "p1-read-model-and-document-spine" = { stops = [] }
 "p2-decision-and-commit-boundary" = { stops = [] }
 "p3-strata-cli-and-pack-composition" = { stops = [] }

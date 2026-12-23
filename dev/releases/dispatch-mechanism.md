@@ -95,7 +95,7 @@ Both lanes use [Amend an existing plan](../../guidance/workstreams/amend-plan.md
 
 **Wake declaration.** One canonical `otto-schedule` block declares the Lead's wake
 once, in Git (C9-1/WR-5). Its `wake_owner = "relay"` names `personal-relay` as the
-single waker while it owns wakes, so `otto-controller` can never double-wake the
+single waker while it owns wakes, so the controller (packaged by [P4-6b](../projects/p4-headless-runtime-and-relay-boundary/tasks.md)) can never double-wake the
 Lead during a later cutover. Liveness is this brief's canonical `**State:**`
 leading token; the block activates only while that token is exactly `running`.
 

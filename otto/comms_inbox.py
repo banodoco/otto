@@ -15,8 +15,9 @@ caller that is neither the addressed role nor the addressed session is refused
 rather than allowed to close mail that is not theirs.
 
 This module writes no second inbox: the transport's durable
-``(repo, issue, comment_id)`` record stays with the controller (``CT-3``); the
-one store touched here is ``BindingStore``'s own ``hosts.json``.
+``(repo, issue, comment_id)`` record stays with the controller (the absorbed
+``CT-3``, homed on the headless-runtime pack ``P4``); the one store touched here
+is ``BindingStore``'s own ``hosts.json``.
 """
 from __future__ import annotations
 
