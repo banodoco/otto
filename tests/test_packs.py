@@ -94,6 +94,10 @@ class ParseTests(PackCase):
         self.assertEqual(manifest.requires_rules, ("guarded-intake",))
         self.assertEqual([binding.id for binding in manifest.bindings], ["cost-drivers"])
 
+    def test_pack_without_bindings_parses(self):
+        text = VALID.split("[[bindings]]")[0]
+        self.assertEqual(load_pack(self.pack(text)).bindings, ())
+
     def test_universal_pack_parses(self):
         manifest = load_pack(self.pack(VALID.replace('["software"]', '"*"')))
         self.assertTrue(manifest.universal)
