@@ -31,6 +31,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Milestones and unified calendar](milestones-calendar/plan.md) (cancelled) | No lane declared |
 | [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+| [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Organisational communication](organisational-communication/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
@@ -59,7 +60,7 @@ The directory uses the project status and every declared release and lane, inclu
 
 ### Dispatch mechanism
 
-Use the shared state reader for transitions and dispatch. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. Shapes and communication can progress independently once each has its prerequisites. The communication reader supplies evidence for the proposed actor agenda.
+Use the shared state reader for transitions and dispatch. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. Shapes and communication can progress independently once each has its prerequisites. The communication reader supplies evidence for the proposed actor agenda. [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) stays **queued, not launched**: one read-only `otto task pulse` read shows several windows together with an honest, domain-neutral stall reason per row, and a template-supplied adapter gives a non-software workspace the same view until the owner's `MV-D1`–`MV-D4` rulings and a separate start.
 
 ### Consumer adoption
 
