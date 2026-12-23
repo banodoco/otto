@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P3 `R` landing SHA on main; `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins
+**Waiting on:** `P4-1` (evidence-only SCC & ownership inventory, `path:line` backedges, zero production code) starts **now, in parallel with `P3-2..P3-5`**, with a **refresh at the `P3 R` landing SHA**; `P4-2` onward is **strictly gated on the `P3 R` landing SHA** on main. `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins — and its versioned-protocol boundary (no wholesale absorption) is **preserved** (Astra Q5/Q6, per chairman `#7974137431`).
 
 ## Outcome and scope
 

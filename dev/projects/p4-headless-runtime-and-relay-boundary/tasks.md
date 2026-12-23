@@ -8,6 +8,8 @@
 
 **Test inventory:** the framework's runtime and host tests; the bare-workspace headless harness added by P4-2; the `astrid-dev` dispatch parity fixture; the isolated single-executor restart/reversal harness and the `tests/test_cli_schedule.py` merge tests added by P4-5 (all pre-`RS4`, run on throwaway proof branches only).
 
+**Authorization (Astra Q5/Q6 — owner-sequenced start).** `P4-1` (evidence-only SCC & ownership inventory, `path:line` backedges, zero production code) is **authorized to start immediately, in parallel with `P3-2..P3-5`**, subject to a **refresh at the `P3 R` landing SHA**; `P4-2` onward stays **strictly gated on `P3 R`**, and `RS0-1` (versioned protocol boundary, no wholesale absorption) is **preserved**.
+
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
 | P4-1 Freeze the runtime/host cycle baseline (both SCCs, cut sets) | N | — | `dev/projects/p4-headless-runtime-and-relay-boundary/evidence/` only | Ledger resolves every backedge to a `path:line` from Dossier B §B1 | [ ] |
