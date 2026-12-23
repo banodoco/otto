@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from otto.runtime.github_authority import (  # noqa: E402
+    COORDINATOR,
     VERSION,
     GitHubBackedAuthority,
     lease_key,
@@ -197,6 +198,46 @@ class HostMoveTests(unittest.TestCase):
         authority.resolve("banodoco/otto", 590, 7, now=1000.0)
         authority.resolve("banodoco/otto", 590, 7, now=2000.0)
         self.assertEqual(len(authority.snapshot().resolutions), 1)
+
+
+class CommitCommandTests(unittest.TestCase):
+    """``commit_command`` re-checks the owner-freshness fence in its own snapshot.
+
+    The seat check alone cannot see an owner comment that lands at the *same*
+    generation, so the freshness fence is compared against the ref the commit
+    re-reads rather than trusted from the caller.
+    """
+
+    def _seated(self, authority):
+        return authority.claim(lease_key(1, 11), "term-a", "op", scope=COORDINATOR,
+                               expected_generation=0)
+
+    def test_a_command_that_missed_a_newer_owner_comment_is_refused(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        self._seated(authority)
+        authority.record_ask("banodoco/otto", 11, 88, now=1001.0)
+        with self.assertRaises(StoreConflict):
+            authority.commit_command(lease_key(1, 11), "term-a", generation=1,
+                                     expected_generation=1, seen_through=9,
+                                     repo="banodoco/otto", issue=11)
+        # The refusal published nothing: the seat is still generation 1.
+        self.assertEqual(authority.generation(lease_key(1, 11), scope=COORDINATOR), 1)
+
+    def test_a_command_that_saw_the_newest_owner_comment_commits(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        self._seated(authority)
+        authority.record_ask("banodoco/otto", 11, 88, now=1001.0)
+        committed = authority.commit_command(lease_key(1, 11), "term-a", generation=1,
+                                             expected_generation=1, seen_through=88,
+                                             repo="banodoco/otto", issue=11, now=1002.0)
+        self.assertEqual(committed.generation, 2)
+
+    def test_a_freshness_checked_commit_without_its_thread_is_refused(self):
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        self._seated(authority)
+        with self.assertRaises(StoreConflict):
+            authority.commit_command(lease_key(1, 11), "term-a", generation=1,
+                                     expected_generation=1, seen_through=9)
 
 
 class RefusalTests(unittest.TestCase):
