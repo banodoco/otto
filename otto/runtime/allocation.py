@@ -70,6 +70,7 @@ from otto.runtime.routing import (
     provider_of,
     resolve_route,
     resolve_routing,
+    select_route_name,
 )
 
 __all__ = [
@@ -642,9 +643,10 @@ def _normalize_state(data, *, where: str = "state") -> dict:
 
     Every field is checked here rather than at read time, so a hand-edited
     file that carries a bad timestamp, an unknown key or a window with no
-    routes is reported instead of half-honoured. ``project_overrides`` defaults
-    to ``{}``, so a state file written before project-scoped pins existed reads
-    back unchanged.
+    routes is reported instead of half-honoured. A legacy ``scopes.*.
+    project_overrides`` block is refused outright: project/lane/owner pins now
+    live in the routing file's centralized ``overrides:`` table, and silently
+    ignoring a state pin would drop an owner's override.
     """
     if not isinstance(data, Mapping):
         raise AllocationStateError(f"{where}: state must be a JSON object")
@@ -659,20 +661,19 @@ def _normalize_state(data, *, where: str = "state") -> dict:
         spot = f"{where}.scopes.{key}"
         scope = _state_fields(scope, where=spot,
                               allowed=("overrides", "windows", "project_overrides"))
+        legacy = _state_mapping(scope.get("project_overrides", {}),
+                                where=f"{spot}.project_overrides")
+        if legacy:
+            raise AllocationStateError(
+                f"{spot}.project_overrides carries {len(legacy)} legacy project pin(s); "
+                "project, lane and owner pins now live in the routing file's "
+                "centralized `overrides:` table — move each entry to "
+                "model-routing.yaml and delete this block")
         overrides = {
             str(route): _override_entry(entry, where=f"{spot}.overrides.{route}")
             for route, entry in _state_mapping(scope.get("overrides", {}),
                                                where=f"{spot}.overrides").items()
         }
-        project_overrides = {}
-        for project, entries in _state_mapping(
-                scope.get("project_overrides", {}),
-                where=f"{spot}.project_overrides").items():
-            here = f"{spot}.project_overrides.{project}"
-            project_overrides[str(project)] = {
-                str(route): _override_entry(entry, where=f"{here}.{route}")
-                for route, entry in _state_mapping(entries, where=here).items()
-            }
         windows = {}
         for name, entry in _state_mapping(scope.get("windows", {}),
                                           where=f"{spot}.windows").items():
@@ -690,8 +691,7 @@ def _normalize_state(data, *, where: str = "state") -> dict:
                                       allow_empty=True),
                 "set_at": _state_time(entry.get("set_at"), where=f"{here}.set_at"),
             }
-        scopes[str(key)] = {"overrides": overrides, "windows": windows,
-                            "project_overrides": project_overrides}
+        scopes[str(key)] = {"overrides": overrides, "windows": windows}
 
     cooldowns = {}
     for billing, entry in _state_mapping(data.get("cooldowns", {}),
@@ -811,19 +811,18 @@ def _scope_of(state: dict, scope) -> dict:
     key = _scope_name(scope)
     found = state["scopes"].get(key)
     if found is None:
-        found = {"overrides": {}, "windows": {}, "project_overrides": {}}
+        found = {"overrides": {}, "windows": {}}
         state["scopes"][key] = found
     return found
 
 
 def set_override(route, target, *, duration=None, until=None, reason="", scope=None,
-                 project=None, state_path=None, env=None, now=None) -> dict:
+                 state_path=None, env=None, now=None) -> dict:
     """Pin ``route`` to ``target`` (a rail name, alias or model id).
 
     Without ``duration`` or ``until`` the override is permanent until cleared.
-    ``project`` narrows the pin to one project: it is stored apart from the
-    workspace-wide override and consulted only for a selection made with that
-    same ``project``, where it outranks the workspace pin.
+    The pin is workspace-scoped only: a project, lane or owner pin belongs in
+    the routing file's centralized ``overrides:`` table, not here.
     """
     moment = utcnow() if now is None else _utc(now)
     name = _text(str(route), where="route")
@@ -834,14 +833,9 @@ def set_override(route, target, *, duration=None, until=None, reason="", scope=N
         "source": "owner",
         "set_at": format_time(moment),
     }
-    project_name = None if project is None else _text(str(project), where="project")
 
     def mutate(state: dict) -> dict:
-        bucket = _scope_of(state, scope)
-        if project_name is None:
-            bucket["overrides"][name] = entry
-        else:
-            bucket["project_overrides"].setdefault(project_name, {})[name] = entry
+        _scope_of(state, scope)["overrides"][name] = entry
         return dict(entry)
 
     return _update(state_path=state_path, env=env, mutate=mutate)
@@ -903,34 +897,17 @@ def resume_billing(billing, *, state_path=None, env=None) -> bool:
     return _update(state_path=state_path, env=env, mutate=mutate)
 
 
-def clear_state(kind: str, key: str, *, scope=None, project=None, state_path=None,
-                env=None) -> bool:
-    """Remove one override, window or cooldown; ``True`` when it was there.
-
-    ``project`` clears one project's pin (``kind="override"``) rather than the
-    workspace-wide one, so the two can be released independently.
-    """
+def clear_state(kind: str, key: str, *, scope=None, state_path=None, env=None) -> bool:
+    """Remove one workspace override, window or cooldown; ``True`` when it was there."""
     if kind not in STATE_KINDS:
         raise AllocationError(
             f"unknown state kind {kind!r}; expected {', '.join(STATE_KINDS)}")
     name = _text(str(key), where="key")
-    project_name = None if project is None else _text(str(project), where="project")
-    if project_name is not None and kind != "override":
-        raise AllocationError(
-            f"a project narrows an override, not a {kind}; pass project= only with "
-            "kind='override'")
 
     def mutate(state: dict) -> bool:
         if kind == "cooldown":
             return state["cooldowns"].pop(name, None) is not None
         bucket = _scope_of(state, scope)
-        if project_name is not None:
-            entries = bucket["project_overrides"].get(project_name)
-            if entries is None or entries.pop(name, None) is None:
-                return False
-            if not entries:
-                del bucket["project_overrides"][project_name]
-            return True
         return bucket["overrides" if kind == "override" else "windows"].pop(name, None) is not None
 
     return _update(state_path=state_path, env=env, mutate=mutate)
@@ -1059,9 +1036,32 @@ def _skip(target: Mapping, reason: str, *, rail: str | None = None) -> dict:
             "executor": target["executor"], "reason": reason}
 
 
+def _freeze_overrides(logical_name: Mapping, canonical_name: Mapping) -> list[dict]:
+    """The matched centralized-override name(s), selector and expiry to freeze.
+
+    The shared resolver is consulted once for the ``canonical`` binding a
+    decision renders and once for the ``logical`` route allocation selects rails
+    for; both may match, so their entries are merged by name. Only the name,
+    selector, value and ``expires_at`` are frozen: a permit is checked against
+    these, never re-selected from the table.
+    """
+    frozen: dict[str, dict] = {}
+    for result in (logical_name, canonical_name):
+        for entry in result.get("overrides") or ():
+            frozen[entry["name"]] = {
+                "name": entry["name"],
+                "selector": entry["selector"],
+                "value": entry["value"],
+                "route": entry["route"],
+                "expires_at": entry["expires_at"],
+            }
+    return [frozen[name] for name in sorted(frozen)]
+
+
 def _envelope(canonical: Mapping, target: Mapping, *, route: str, source: str, chosen: str,
               routing: Mapping, allocation, capabilities: TargetCapabilities,
-              skipped: list[dict], reason: str = "", expires_at: str | None = None) -> dict:
+              skipped: list[dict], reason: str = "", expires_at: str | None = None,
+              overrides: list[dict] | None = None) -> dict:
     """The decision a caller sees: the route's own policy plus the chosen reach.
 
     ``binding`` carries exactly the ten keys :func:`otto.runtime.routing.resolve_route`
@@ -1088,6 +1088,7 @@ def _envelope(canonical: Mapping, target: Mapping, *, route: str, source: str, c
             "target": capabilities.target,
             "skipped": [dict(item) for item in skipped],
             "reason": reason,
+            "overrides": [dict(item) for item in (overrides or ())],
             "expires_at": expires_at,
             "routing_sha256": routing.get("sha256"),
             "allocation_sha256": allocation.get("sha256") if allocation else None,
@@ -1115,26 +1116,45 @@ def decision_digest(binding, selection) -> str:
 def select_route(route=None, *, role=None, model=None, routing=None, routing_path=None,
                  allocation=None, allocation_path=None, workspace=None, env=None,
                  state_path=None, capabilities=None, supported_executors=None,
-                 target="local", project=None, now=None) -> dict:
+                 target="local", project=None, projects=(), lane=None, owner=None,
+                 now=None) -> dict:
     """Choose the rail a route should run on, and say why.
 
-    The ladder is: an explicit ``model=`` pin, an active **project** override
-    (when ``project`` is supplied), an active workspace override, an active
-    credit window, the configured ``preferences`` rails in order, and finally
-    the canonical binding ``model-routing.yaml`` declares. The first three are
-    hard — an unusable pin or override raises rather than quietly substituting —
-    while a window or preference is skipped, with its reason recorded, and the
-    next candidate is tried. ``supported_executors``, when supplied, is the
-    executors this host can actually deliver to; a rail naming anything else is
-    treated as unavailable. Policy the routing file declares (``role``,
-    ``delegate_to``, ``read_only``, ``independent``, ``use_for``) always
-    survives onto the returned binding.
+    The ladder is: an explicit ``model=`` pin, an active workspace override, an
+    active credit window, the configured ``preferences`` rails in order, and
+    finally the canonical binding ``model-routing.yaml`` declares. The first two
+    are hard — an unusable pin or override raises rather than quietly
+    substituting — while a window or preference is skipped, with its reason
+    recorded, and the next candidate is tried. ``supported_executors``, when
+    supplied, is the executors this host can actually deliver to; a rail naming
+    anything else is treated as unavailable. Policy the routing file declares
+    (``role``, ``delegate_to``, ``read_only``, ``independent``, ``use_for``)
+    always survives onto the returned binding.
+
+    The centralized ``overrides:`` table is consulted through the shared
+    :func:`otto.runtime.routing.select_route_name` resolver, once for the
+    ``canonical`` binding and once for the ``logical`` route allocation selects
+    rails for — preserving allocation's own separate rail-selection semantics
+    while both honour the same pin table. ``projects``, ``lane`` and ``owner``
+    are the selectors a caller may supply; ``project`` is a single-project
+    shorthand for ``projects``. An explicit ``model=`` pin bypasses the selector
+    ladder entirely.
     """
     table = resolve_routing(routing=routing, path=routing_path, workspace=workspace, env=env)
     role = "worker" if role is None else role
-    canonical = resolve_route(route, role=role, routing=table, path=routing_path,
-                              workspace=workspace, env=env)
-    logical = str(route or table["defaults_by_role"].get(role) or table["default_route"])
+    if project is not None:
+        projects = tuple(projects) + (str(project),)
+    selector = {"projects": tuple(projects), "lane": lane, "owner": owner}
+    canonical_name = select_route_name(table, route=route, role=role, model=model,
+                                       now=now, **selector)
+    # ``canonical`` is the *route's* own binding (its role, flags and intent); an
+    # explicit ``model`` pin is applied on top by ``decide``/``_resolve_target``
+    # as the chosen target, so a pinned model never erases the route's policy.
+    canonical_route = canonical_name["route"] if canonical_name["route"] is not None else route
+    canonical = resolve_route(canonical_route or table["default_route"], role=role,
+                              routing=table, path=routing_path, workspace=workspace, env=env)
+    logical_name = select_route_name(table, role=role, now=now, **selector)
+    logical = str(route or logical_name["route"] or table["default_route"])
 
     allocation_table = _allocation_table(allocation, path=allocation_path, routing=table,
                                          routing_path=routing_path, workspace=workspace,
@@ -1142,18 +1162,18 @@ def select_route(route=None, *, role=None, model=None, routing=None, routing_pat
     moment = utcnow() if now is None else _utc(now)
     state = load_state(state_path=state_path, env=env)
     scope = scope_key(table)
-    scoped = state["scopes"].get(scope) or {"overrides": {}, "windows": {},
-                                            "project_overrides": {}}
+    scoped = state["scopes"].get(scope) or {"overrides": {}, "windows": {}}
     cooldowns = state["cooldowns"]
     caps = capabilities if capabilities is not None else detect_capabilities(
         target, executors_to_probe=_probe_executors(allocation_table),
         supported_executors=supported_executors)
+    override_freeze = _freeze_overrides(logical_name, canonical_name)
 
     def decide(pinned, *, source, chosen, reason="", expires_at=None, skipped=()):
         return _envelope(canonical, pinned, route=logical, source=source, chosen=chosen,
                          routing=table, allocation=allocation_table,
                          capabilities=caps, skipped=list(skipped), reason=reason,
-                         expires_at=expires_at)
+                         expires_at=expires_at, overrides=override_freeze)
 
     # 1. An explicit one-shot pin: hard, and never silently substituted.
     if model is not None and str(model).strip():
@@ -1165,23 +1185,7 @@ def select_route(route=None, *, role=None, model=None, routing=None, routing_pat
                 f"explicit model {str(model).strip()!r} is unusable: {blocked}")
         return decide(pinned, source="explicit", chosen=pinned["name"])
 
-    # 2. An active project override — hard, and only for that same project.
-    project_name = None if project is None else _text(str(project), where="project")
-    project_entry = None if project_name is None else _active(
-        scoped["project_overrides"].get(project_name, {}).get(logical),
-        field="expires_at", now=moment)
-    if project_entry is not None:
-        pinned = _resolve_target(str(project_entry["target"]), routing=table,
-                                 allocation=allocation_table, strict=False)
-        blocked = _unusable(pinned, capabilities=caps, cooldowns=cooldowns, now=moment)
-        if blocked:
-            raise AllocationUnavailableError(
-                f"project override for {logical!r} in {project_name!r} names "
-                f"{project_entry['target']!r}, which is unusable: {blocked}")
-        return decide(pinned, source="project_override", chosen=str(project_entry["target"]),
-                      reason=project_entry["reason"], expires_at=project_entry["expires_at"])
-
-    # 3. An active workspace override: also hard.
+    # 2. An active workspace override: hard, and never silently substituted.
     override = _active(scoped["overrides"].get(logical), field="expires_at", now=moment)
     if override is not None:
         pinned = _resolve_target(str(override["target"]), routing=table,
@@ -1459,15 +1463,21 @@ def collect_outcome(job_id, decision, *, classification, state_path=None, env=No
 # --------------------------------------------------------------------------- #
 def status_report(*, routing=None, routing_path=None, allocation=None, allocation_path=None,
                   workspace=None, env=None, state_path=None, capabilities=None,
-                  supported_executors=None, target="local", project=None, now=None) -> dict:
+                  supported_executors=None, target="local", project=None, projects=(),
+                  lane=None, owner=None, now=None) -> dict:
     """Every route's current decision, plus the state that shaped it.
 
     A route whose canonical binding is unusable is reported as
-    ``{"error": ...}`` rather than aborting the report. ``project`` selects each
-    route as that project would, and ``supported_executors`` filters the local
-    capability probe exactly as :func:`select_route` does.
+    ``{"error": ...}`` rather than aborting the report. ``projects``, ``lane``
+    and ``owner`` select each route through the centralized ``overrides:`` table
+    exactly as :func:`select_route` does, and ``supported_executors`` filters
+    the local capability probe exactly as :func:`select_route` does.
     """
+    from otto.runtime.routing import active_overrides
+
     table = resolve_routing(routing=routing, path=routing_path, workspace=workspace, env=env)
+    if project is not None:
+        projects = tuple(projects) + (str(project),)
     allocation_table = _allocation_table(allocation, path=allocation_path, routing=table,
                                          routing_path=routing_path, workspace=workspace,
                                          env=env)
@@ -1477,8 +1487,8 @@ def status_report(*, routing=None, routing_path=None, allocation=None, allocatio
         target, executors_to_probe=_probe_executors(allocation_table),
         supported_executors=supported_executors)
     scope = scope_key(table)
-    scoped = state["scopes"].get(scope) or {"overrides": {}, "windows": {},
-                                            "project_overrides": {}}
+    scoped = state["scopes"].get(scope) or {"overrides": {}, "windows": {}}
+    overrides = active_overrides(table, now=moment)
 
     routes = {}
     for name in table["routes"]:
@@ -1486,13 +1496,15 @@ def status_report(*, routing=None, routing_path=None, allocation=None, allocatio
             routes[name] = select_route(name, routing=table, allocation=allocation_table,
                                         state_path=state_path, env=env,
                                         capabilities=caps, target=caps.target, now=moment,
-                                        project=project)
+                                        projects=projects, lane=lane, owner=owner)
         except AllocationError as exc:
             routes[name] = {"error": str(exc)}
     return {
         "target": caps.target,
         "scope": scope,
-        "project": project,
+        "projects": list(projects),
+        "lane": lane,
+        "owner": owner,
         "capabilities": {"executors": sorted(caps.executors),
                          "transports": sorted(caps.supported_transports)},
         "routing_sha256": table.get("sha256"),
@@ -1500,10 +1512,8 @@ def status_report(*, routing=None, routing_path=None, allocation=None, allocatio
         "routes": routes,
         "overrides": {route: dict(entry) for route, entry in scoped["overrides"].items()
                       if not _expired(entry, field="expires_at", now=moment)},
-        "project_overrides": {
-            project_name: {route: dict(entry) for route, entry in entries.items()
-                           if not _expired(entry, field="expires_at", now=moment)}
-            for project_name, entries in scoped["project_overrides"].items()},
+        "active_overrides": overrides["active"],
+        "expired_overrides": overrides["expired"],
         "windows": {name: dict(entry) for name, entry in scoped["windows"].items()
                     if not _expired(entry, field="until", now=moment)},
         "cooldowns": {name: dict(entry) for name, entry in state["cooldowns"].items()
@@ -1551,6 +1561,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state", help="path to the local state file")
     parser.add_argument("--target", default="local",
                         help="target whose capabilities to probe (default: local)")
+    parser.add_argument("--project", action="append", default=[], metavar="ID",
+                        help="a project the centralized overrides table is selected for")
+    parser.add_argument("--lane", default=None, help="a lane the overrides table is selected for")
+    parser.add_argument("--owner", default=None, help="an owner the overrides table is selected for")
     parser.add_argument("--json", action="store_true", help="print JSON, not a table")
     return parser
 
@@ -1559,7 +1573,8 @@ def main(argv: list[str] | None = None) -> int:
     """Print the allocation status, or one route's decision."""
     args = build_parser().parse_args(argv)
     common = {"routing_path": args.routing, "allocation_path": args.allocation,
-              "state_path": args.state, "target": args.target}
+              "state_path": args.state, "target": args.target,
+              "projects": tuple(args.project), "lane": args.lane, "owner": args.owner}
     if args.command == "select":
         if not args.route:
             print("error: select needs a route name", file=sys.stderr)

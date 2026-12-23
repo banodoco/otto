@@ -170,6 +170,13 @@ class RoutingCliCase(unittest.TestCase):
         return ("--routing", str(DEV_ROUTING), "--allocation", str(DEV_ALLOCATION),
                 "--state", str(self.state))
 
+    def overrides_routing(self, block):
+        """``dev/model-routing.yaml`` plus a trailing ``overrides:`` block."""
+        target = self.root / "model-routing.yaml"
+        target.write_text(DEV_ROUTING.read_text(encoding="utf-8") + block,
+                          encoding="utf-8")
+        return target
+
     def status(self, *extra):
         code, out, err = _invoke("routing", "status", *self.routing_args(), *extra)
         self.assertEqual(code, 0, err)
@@ -219,8 +226,8 @@ class RoutingStatusTests(RoutingCliCase):
     def test_a_route_with_no_canonical_reach_is_reported_not_raised(self):
         report = self.status("--target", "local", "--json")
         self.assertEqual(sorted(report["routes"]),
-                         ["N", "S", "T", "X", "advisor", "lead", "plan_judgment",
-                          "review", "triage"])
+                         ["N", "S", "T", "X", "advisor", "lane_sonnet", "lead",
+                          "plan_judgment", "review", "triage"])
         self.assertTrue(all("selection" in decision for decision in report["routes"].values()))
 
 
@@ -351,45 +358,56 @@ class RoutingStateTests(RoutingCliCase):
         self.assertEqual(exhausted["reason"], "quota_exhausted")
         self.assertIn("aws", self.status("--target", "ec2", "--json")["cooldowns"])
 
-    def test_a_project_override_beats_the_workspace_override_without_leaking(self):
-        self.pin("S", "sonnet")
-        self.pin("S", "codex-astra", "--project", "alpha")
+    def test_a_table_override_applies_to_one_project_without_leaking(self):
+        routing = self.overrides_routing("""
+overrides:
+  alpha-review:
+    route: review
+    project: alpha
+    reason: alpha runs its reviews on the CLI rail
+""")
 
-        alpha = self.status("--target", "local", "--project", "alpha", "--json")
-        self.assertEqual(alpha["routes"]["S"]["selection"]["source"], "project_override")
-        self.assertEqual(alpha["routes"]["S"]["selection"]["chosen"], "codex-astra")
-        self.assertEqual(alpha["routes"]["S"]["binding"]["model"], CODEX_MODEL)
-        self.assertIn("alpha", alpha["project_overrides"])
+        alpha = self.status("--routing", str(routing), "--target", "ec2",
+                            "--project", "alpha", "--json")
+        self.assertEqual(alpha["routes"]["review"]["selection"]["source"], "canonical")
+        self.assertEqual([entry["name"] for entry in
+                          alpha["routes"]["review"]["selection"]["overrides"]],
+                         ["alpha-review"])
+        # The table's active overrides are reported once, whatever the selector.
+        self.assertEqual([entry["name"] for entry in alpha["active_overrides"]],
+                         ["alpha-review"])
 
-        beta = self.status("--target", "local", "--project", "beta", "--json")
-        self.assertEqual(beta["routes"]["S"]["selection"]["source"], "owner_override")
-        self.assertEqual(beta["routes"]["S"]["binding"]["model"],
-                         "aws/us.anthropic.claude-sonnet-5-5")
+        # Another project matches nothing: only the selection is
+        # selector-filtered, not the report.
+        beta = self.status("--routing", str(routing), "--target", "ec2",
+                           "--project", "beta", "--json")
+        self.assertEqual(beta["routes"]["review"]["selection"]["overrides"], [])
+        self.assertEqual(beta["routes"]["review"]["selection"]["source"], "canonical")
 
-        default = self.status("--target", "local", "--json")
-        self.assertEqual(default["routes"]["S"]["selection"]["source"], "owner_override")
-        self.assertNotIn("beta", default["project_overrides"])
+        # A lane selector is surfaced the same way, independently of project.
+        lane = self.status("--routing", str(routing), "--target", "ec2",
+                           "--lane", "audit", "--json")
+        self.assertEqual(lane["lane"], "audit")
+        self.assertEqual(lane["routes"]["review"]["selection"]["overrides"], [])
 
-        code, out, err = _invoke("routing", "clear", "project-override", "S",
-                                 "--project", "alpha", "--routing", str(DEV_ROUTING),
-                                 "--state", str(self.state), "--json")
-        self.assertEqual(code, 0, err)
-        self.assertTrue(json.loads(out)["cleared"])
-        after = self.status("--target", "local", "--project", "alpha", "--json")
-        self.assertEqual(after["routes"]["S"]["selection"]["source"], "owner_override")
-        self.assertNotIn("alpha", after["project_overrides"])
-
-    def test_a_project_override_at_a_paused_rail_is_reported_as_an_error(self):
-        self.pin("S", "codex-astra", "--project", "alpha")
-        code, _, err = _invoke("routing", "pause", "codex-subscription", "--for", "6h",
+    def test_a_table_override_at_a_paused_rail_is_reported_as_an_error(self):
+        routing = self.overrides_routing("""
+overrides:
+  alpha-review:
+    route: N
+    project: alpha
+""")
+        # Pause the billing rail the canonical ``N`` binding uses, so ``N``'s
+        # canonical reach is unavailable for any selector.
+        code, _, err = _invoke("routing", "pause", "modal-deepseek-nf", "--for", "6h",
                                "--state", str(self.state), "--json")
         self.assertEqual(code, 0, err)
 
-        report = self.status("--target", "local", "--project", "alpha", "--json")
-
-        self.assertIn("project override for 'S' in 'alpha' names 'codex-astra'",
-                      report["routes"]["S"]["error"])
-        self.assertIn("is paused until", report["routes"]["S"]["error"])
+        report = self.status("--routing", str(routing), "--target", "ec2",
+                             "--project", "alpha", "--json")
+        self.assertIn("no allocation is available for route 'N'",
+                      report["routes"]["N"]["error"])
+        self.assertIn("is paused until", report["routes"]["N"]["error"])
 
     def pin(self, route, target, *extra):
         code, out, err = _invoke("routing", "override", route, target, "--for", "2h",
@@ -446,6 +464,21 @@ class LaunchAllocationCase(unittest.TestCase):
                       dry_run=True, stream=io.StringIO())
         kwargs.update(overrides)
         return launch_role(**kwargs)
+
+    def overrides_routing(self, block):
+        """Point ``OTTO_MODEL_ROUTING`` at ``dev`` plus an ``overrides:`` block.
+
+        ``OTTO_MODEL_ROUTING`` outranks the workspace file, so this is how a
+        launch is made to read a workspace-owned ``overrides`` table.
+        """
+        target = self.workspace / "model-routing.yaml"
+        target.write_text(DEV_ROUTING.read_text(encoding="utf-8") + block,
+                          encoding="utf-8")
+        patcher = unittest.mock.patch.dict(
+            os.environ, {"OTTO_MODEL_ROUTING": str(target)}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return target
 
 
 class LaunchAllocationTests(LaunchAllocationCase):
@@ -1145,36 +1178,62 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.status, launch_mod.UNCERTAIN_AFTER_START)
         self.assertEqual([item["backend"] for item in fallbacks], ["aws-ec2"])
 
-    def test_a_project_override_freezes_its_own_decision_for_that_project_only(self):
-        allocation_runtime.set_override("S", "codex-astra", project="alpha",
-                                       scope=str(DEV_ROUTING), state_path=self.state)
+    def test_a_table_override_freezes_its_own_decision_for_that_project_only(self):
+        self.overrides_routing("""
+overrides:
+  alpha-opus:
+    route: T
+    project: alpha
+    reason: alpha taste-checks on the Opus route
+""")
 
-        alpha = self.launch(route="S", backend="local", project="alpha")
+        alpha = self.launch(route="T", backend="local", projects=["alpha"])
 
         self.assertTrue(alpha["ok"], alpha["reasons"])
-        self.assertEqual(alpha["allocation"]["source"], "project_override")
-        self.assertEqual(alpha["allocation"]["chosen"], "codex-astra")
-        self.assertEqual(alpha["model"], CODEX_MODEL)
+        self.assertEqual([entry["name"] for entry in alpha["allocation"]["overrides"]],
+                         ["alpha-opus"])
         self.assertEqual(alpha["appointment"]["allocation"], alpha["allocation"])
-        self.assertIn(f"**Model:** `{CODEX_MODEL}`", alpha["launch_text"])
+        # The frozen permit carries the override, so the digest binds it.
+        self.assertIn("decision_sha256", alpha["appointment"]["allocation_permit"])
 
-        beta = self.launch(route="S", backend="local", project="beta")
-        self.assertEqual(beta["allocation"]["source"], "configured_preference")
+        beta = self.launch(route="T", backend="local", projects=["beta"])
+        self.assertEqual(beta["allocation"]["overrides"], [])
 
-    def test_a_project_override_at_a_paused_rail_refuses_the_launch(self):
-        allocation_runtime.set_override("S", "codex-astra", project="alpha",
-                                       scope=str(DEV_ROUTING), state_path=self.state)
-        allocation_runtime.pause_billing("codex-subscription", duration="6h",
-                                        state_path=self.state)
+    def test_a_lane_override_is_admitted_for_that_lane_only(self):
+        self.overrides_routing("""
+overrides:
+  audit-opus:
+    route: T
+    lane: audit
+""")
 
-        payload = self.launch(route="S", backend="local", project="alpha")
+        lane = self.launch(route="T", backend="local", lane="audit")
 
-        self.assertFalse(payload["ok"])
-        self.assertTrue(payload["refused"])
-        self.assertEqual(payload["reasons"], [
-            "project override for 'S' in 'alpha' names 'codex-astra', which is "
-            "unusable: billing 'codex-subscription' is paused until "
-            + _until(self.state, "codex-subscription")])
+        self.assertTrue(lane["ok"], lane["reasons"])
+        self.assertEqual([entry["name"] for entry in lane["allocation"]["overrides"]],
+                         ["audit-opus"])
+        self.assertEqual([entry["selector"] for entry in lane["allocation"]["overrides"]],
+                         ["lane"])
+
+        other = self.launch(route="T", backend="local", lane="design")
+        self.assertEqual(other["allocation"]["overrides"], [])
+
+    def test_an_owner_override_is_admitted_for_that_owner_only(self):
+        self.overrides_routing("""
+overrides:
+  owner-opus:
+    route: T
+    owner: peter
+""")
+
+        owner = self.launch(route="T", backend="local", owner="peter")
+
+        self.assertTrue(owner["ok"], owner["reasons"])
+        self.assertEqual([entry["name"] for entry in owner["allocation"]["overrides"]],
+                         ["owner-opus"])
+
+        other = self.launch(route="T", backend="local", owner="someone")
+        self.assertEqual(other["allocation"]["overrides"], [])
 
     def test_with_no_routing_document_the_launch_behaviour_is_unchanged(self):
         with unittest.mock.patch.dict(os.environ,

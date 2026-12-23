@@ -40,3 +40,12 @@ routes:
   video_qa:
     model: primary
     use_for: A custom task type declared purely in YAML
+
+# A centralized project pin: ``video-pack`` routes ``video_qa`` through the
+# sidecar's CLI rail, while every other project keeps the canonical binding.
+# The pin is data, so no code changes and no durable local state is written.
+overrides:
+  video-pack-cli:
+    route: video_qa
+    project: video-pack
+    reason: Video-pack runs its checks through the CLI rail

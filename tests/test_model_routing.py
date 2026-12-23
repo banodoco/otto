@@ -15,22 +15,26 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 from otto.runtime import routing as routing_mod
 from otto.runtime.routing import (
     ENV_VAR,
     REQUIRED_RUBRIC_ROUTES,
+    active_overrides,
     find_routing_file,
     format_routing_table,
     load_routing,
     missing_required_routes,
     normalize_routing,
+    override_status_lines,
     parse_routing_yaml,
     referenced_routes,
     resolve_model,
     resolve_route,
     routing_instructions,
+    select_route_name,
     sync_omp_config,
 )
 
@@ -225,6 +229,160 @@ class NormalizationTests(unittest.TestCase):
                                    "routes": {"fast": {"model": "a/b"}}})
         self.assertIsNone(plain["sha256"])
         self.assertEqual(plain["name"], None)
+
+
+OVERLAID = """\
+default_route: N
+defaults_by_role:
+  worker: N
+  reviewer: review
+
+aliases:
+  spare: vendor-b/team.spare
+
+routes:
+  N:
+    model: local/fast-model
+  X:
+    model: local/thick-model
+  S:
+    model: local/steer-model
+  T:
+    model: local/taste-model
+  review:
+    model: local/judge-model
+    read_only: true
+
+overrides:
+  alpha-x:
+    route: X
+    project: alpha
+    reason: alpha runs the thick route
+    expires_at: 2027-01-01T00:00:00Z
+  audit-s:
+    route: S
+    lane: audit
+  peter-t:
+    route: T
+    owner: peter
+"""
+
+NOW = datetime(2026, 12, 19, 12, 0, 0, tzinfo=timezone.utc)
+
+
+class OverridesTests(unittest.TestCase):
+    """The centralized ``overrides:`` table: schema and selection ladder."""
+
+    def setUp(self):
+        self.table = load_routing(data=OVERLAID)
+
+    def resolve(self, **kwargs):
+        options = {"role": "worker", "now": NOW}
+        options.update(kwargs)
+        return select_route_name(self.table, **options)
+
+    def test_a_valid_entry_is_normalized_with_one_selector(self):
+        self.assertEqual(set(self.table["overrides"]),
+                         {"alpha-x", "audit-s", "peter-t"})
+        entry = self.table["overrides"]["alpha-x"]
+        self.assertEqual(entry["route"], "X")
+        self.assertEqual(entry["selector"], "project")
+        self.assertEqual(entry["value"], "alpha")
+        self.assertEqual(entry["expires_at"], "2027-01-01T00:00:00Z")
+
+    def test_an_entry_must_name_a_route_and_exactly_one_selector(self):
+        base = "default_route: N\nroutes:\n  N:\n    model: a/b\n"
+        for block, why in (
+                ("    route: missing\n    project: p\n", "unknown route"),
+                ("    project: p\n", "no route"),
+                ("    route: N\n", "no selector"),
+                ("    route: N\n    project: p\n    lane: l\n", "two selectors")):
+            with self.subTest(why=why), self.assertRaises(ValueError):
+                load_routing(data=base + "overrides:\n  bad:\n" + block)
+
+    def test_a_bad_expiry_is_refused(self):
+        base = "default_route: N\nroutes:\n  N:\n    model: a/b\n"
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data=base + "overrides:\n  bad:\n    route: N\n    project: p\n"
+                                  "    expires_at: whenever\n")
+        self.assertIn("UTC ISO-8601", str(caught.exception))
+
+    def test_two_entries_may_not_share_a_selector_value(self):
+        base = "default_route: N\nroutes:\n  N:\n    model: a/b\n"
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data=base + "overrides:\n"
+                                  "  one:\n    route: N\n    project: p\n"
+                                  "  two:\n    route: N\n    project: p\n")
+        self.assertIn("both select", str(caught.exception))
+
+    def test_precedence_is_model_then_route_then_project_then_lane_owner_then_role(self):
+        self.assertEqual(self.resolve(model="vendor/z/raw")["source"], "explicit_model")
+        self.assertEqual(self.resolve(route="S")["source"], "explicit_route")
+        self.assertEqual(self.resolve(projects=["alpha"])["route"], "X")
+        self.assertEqual(self.resolve(lane="audit")["route"], "S")
+        self.assertEqual(self.resolve(owner="peter")["route"], "T")
+        self.assertEqual(self.resolve(role="reviewer")["route"], "review")
+        self.assertEqual(self.resolve()["route"], "N")
+
+    def test_an_explicit_model_or_route_bypasses_conflicting_selectors(self):
+        # A project pin (X) and a lane pin (S) disagree, but an explicit route
+        # or model is the caller's word and never has to reconcile them.
+        self.assertEqual(self.resolve(route="N", projects=["alpha"], lane="audit")["route"],
+                         "N")
+        bypass = self.resolve(model="vendor/z/raw", projects=["alpha"], lane="audit")
+        self.assertIsNone(bypass["route"])
+        self.assertEqual(bypass["source"], "explicit_model")
+
+    def test_multi_project_accepts_identical_routes_and_refuses_conflicts(self):
+        # alpha -> X and gamma -> X agree, so a selection for both is accepted
+        # and both entries are frozen.
+        agree = load_routing(data=OVERLAID + """\
+  gamma-x:
+    route: X
+    project: gamma
+""")
+        ok = select_route_name(agree, projects=["alpha", "gamma"], now=NOW)
+        self.assertEqual(ok["route"], "X")
+        self.assertEqual({entry["name"] for entry in ok["overrides"]},
+                         {"alpha-x", "gamma-x"})
+        # alpha -> X and beta -> S disagree: refused, never picked by key order.
+        disagree = load_routing(data=OVERLAID + """\
+  beta-s:
+    route: S
+    project: beta
+""")
+        with self.assertRaises(ValueError) as caught:
+            select_route_name(disagree, projects=["alpha", "beta"], now=NOW)
+        self.assertIn("conflicting overrides", str(caught.exception))
+
+    def test_a_mixed_pinned_unpinned_project_set_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.resolve(projects=["alpha", "unpinned"])
+        self.assertIn("mixed pinned/unpinned projects", str(caught.exception))
+        # A single project is never "mixed", and an explicit route bypasses it.
+        self.assertEqual(self.resolve(projects=["unpinned"])["source"], "defaults_by_role")
+        self.assertEqual(self.resolve(route="N", projects=["alpha", "unpinned"])["route"],
+                         "N")
+
+    def test_lane_and_owner_must_agree_when_both_are_given(self):
+        ok = self.resolve(lane="audit", owner="nobody")
+        self.assertEqual(ok["route"], "S")
+        with self.assertRaises(ValueError) as caught:
+            self.resolve(lane="audit", owner="peter")
+        self.assertIn("conflicting overrides", str(caught.exception))
+
+    def test_expired_entries_are_ignored_for_selection_but_surfaced_in_status(self):
+        later = datetime(2028, 1, 1, tzinfo=timezone.utc)
+        expired = self.resolve(projects=["alpha"], now=later)
+        self.assertEqual(expired["source"], "defaults_by_role")
+        self.assertEqual(expired["overrides"], ())
+        status = active_overrides(self.table, now=later)
+        self.assertEqual([entry["name"] for entry in status["expired"]], ["alpha-x"])
+        self.assertEqual([entry["name"] for entry in status["active"]],
+                         ["audit-s", "peter-t"])
+        lines = "\n".join(override_status_lines(self.table, now=later))
+        self.assertIn("alpha-x [expired]", lines)
+        self.assertIn("audit-s [active]", lines)
 
 
 class PrecedenceTests(unittest.TestCase):
@@ -504,12 +662,12 @@ class ShippedDocumentsTests(unittest.TestCase):
 
     #: Every route the two shipped documents declare, and nothing else.
     CANONICAL_ROUTES = {"N", "X", "S", "T", "review", "plan_judgment", "advisor",
-                        "triage", "lead"}
+                        "triage", "lead", "lane_sonnet"}
 
     #: Every alias the two shipped documents declare.
-    CANONICAL_ALIASES = {"deepseek", "deepseek-flash", "sonnet", "astra", "opus", "neon",
-                         "modal", "modal-nf", "modal-flash", "bedrock", "gcp", "codex",
-                         "codex-bedrock"}
+    CANONICAL_ALIASES = {"deepseek", "deepseek-flash", "sonnet", "sonnet-5-6", "astra",
+                         "opus", "neon", "modal", "modal-nf", "modal-flash", "bedrock",
+                         "gcp", "codex", "codex-bedrock"}
 
     def test_the_workspace_and_example_files_share_one_schema(self):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):

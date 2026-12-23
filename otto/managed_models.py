@@ -32,9 +32,10 @@ __all__ = ["RESERVED_KEYS", "ALLOCATION_PERMIT_KEY", "PERMIT_VERSION", "BINDING_
            "load_profile", "resolve_start_mode", "assignment", "instructions",
            "permit_fragment", "frozen_permit", "verify_permit", "main"]
 
-#: Profile keys that are structure rather than routes.
+#: Profile keys that are structure rather than routes. ``overrides`` is reserved
+#: so no route may be named for the centralized pin table.
 RESERVED_KEYS = ("name", "path", "sha256", "default_route", "defaults_by_role",
-                 "aliases", "routes")
+                 "aliases", "routes", "overrides")
 
 
 #: The permit key that carries the frozen **allocation-aware** sidecar digest
@@ -57,7 +58,7 @@ BINDING_FIELDS = ("role", "model", "provider", "model_id", "effort", "transport"
 #: The frozen ``selection`` fields every allocation-aware permit must carry
 #: (MA-C §2). A permit missing one is malformed, not legacy.
 SELECTION_FIELDS = ("version", "route", "source", "chosen", "executor", "billing",
-                    "target", "routing_sha256", "allocation_sha256")
+                    "target", "routing_sha256", "allocation_sha256", "overrides")
 
 #: The keys an allocation-aware permit adds beyond the legacy selector's two.
 #: A permit carrying a ``version`` key must carry all of them (MA-C Rule P3).
@@ -384,6 +385,37 @@ def _late_drift_reason(selection, *, cooldowns, windows, now) -> str | None:
     return None
 
 
+def _override_expiry_reason(selection, *, now) -> str | None:
+    """Why a frozen centralized override has expired, or ``None``.
+
+    A permit whose frozen ``selection`` names a matched override with an
+    ``expires_at`` at or before ``now`` must not be redeemed: the pin has
+    lapsed, so the redemption needs a fresh admission rather than a silent
+    reroute to the canonical binding. The earliest expiry across the frozen
+    entries is the one that bites, so a claim is refused the moment *any*
+    matched override has lapsed.
+    """
+    entries = selection.get("overrides") if isinstance(selection, Mapping) else None
+    if not entries:
+        return None
+    earliest = None
+    name = None
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        expires_at = entry.get("expires_at")
+        if not expires_at:
+            continue
+        moment = allocation_runtime.parse_time(expires_at)
+        if earliest is None or moment < earliest:
+            earliest, name = moment, entry.get("name")
+    if earliest is None or now < earliest:
+        return None
+    return (f"the centralized override {name!r} this permit was frozen under "
+            f"expired at {allocation_runtime.format_time(earliest)}; redeem a fresh "
+            "admission rather than rerouting")
+
+
 def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None,
                   cooldowns=None, windows=None, now=None):
     """Verify one managed permit against the workspace it is presented to.
@@ -409,7 +441,9 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
     allocation-aware permit additionally refuses a drifted sidecar, a shape
     that disagrees with itself, a ``decision_sha256`` that does not match its
     own carried ``binding``/``selection`` (Rule P4), a target other than the one
-    frozen at admission, and late cooldown/window drift.
+    frozen at admission, late cooldown/window drift, and a frozen centralized
+    override that has passed its ``expires_at`` (a lapsed pin needs a fresh
+    admission, never a silent reroute).
 
     Returns the frozen ``selection`` for an allocation-aware permit, else
     ``None``. Raises :class:`PermitError` — never falls back to canonical.
@@ -500,6 +534,9 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
         selection, cooldowns=cooldowns, windows=windows, now=moment)
     if drift is not None:
         raise PermitError(drift)
+    expired = _override_expiry_reason(selection, now=moment)
+    if expired is not None:
+        raise PermitError(expired)
     return dict(selection)
 
 

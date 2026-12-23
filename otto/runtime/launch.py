@@ -1706,15 +1706,19 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
                          root: Path, target: str,
                          allocation_path: Path | str | None,
                          state_path: Path | str | None,
-                         project: str | None = None,
+                         projects: Sequence[str] = (), lane: str | None = None,
+                         owner: str | None = None,
                          supported_executors: Sequence[str] | None = None) -> dict | None:
     """Freeze one allocation decision before the brief is rendered, or ``None``.
 
     A routing document is never invented here: with none discoverable and no
     explicit ``allocation_path``, the launch keeps its historical behaviour and
     :func:`otto.runtime.brief.render_brief` alone resolves the route.
-    ``supported_executors`` is the set this host can actually deliver to, so a
-    rail naming an executor with no adapter is never frozen into a decision.
+    ``projects``, ``lane`` and ``owner`` name the centralized ``overrides:``
+    selectors this launch is made for, so a project/lane/owner pin in
+    ``model-routing.yaml`` is honoured. ``supported_executors`` is the set this
+    host can actually deliver to, so a rail naming an executor with no adapter
+    is never frozen into a decision.
     """
     from . import allocation as allocation_runtime
 
@@ -1725,7 +1729,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         route, role=role, model=model, routing=table,
         routing_path=(table or {}).get("path"), workspace=root,
         allocation_path=allocation_path, state_path=state_path, target=target,
-        project=project, supported_executors=supported_executors)
+        projects=tuple(projects), lane=lane, owner=owner,
+        supported_executors=supported_executors)
 
 
 def _frozen_allocation_refusal(appointment: Appointment, backend: str,
@@ -1825,7 +1830,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 allocation_path: Path | str | None = None,
                 state_path: Path | str | None = None, release: str | None = None,
                 lane: str | None = None, projects: Sequence[str] = (),
-                project: str | None = None,
+                project: str | None = None, owner: str | None = None,
                 project_modes: Sequence[str] = (), lane_mode: str = "manual",
                 dispatcher_command: str | None = None, assignment: str | None = None,
                 cadence: str | None = None, claimant: str | None = None,
@@ -1861,11 +1866,14 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     from . import allocation as allocation_runtime
 
     primary_backend = resolve_backend_name(backend or profile.default_backend)
+    resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
+    frozen_projects = tuple(projects) + ((str(project),) if project is not None else ())
     try:
         decision = _allocation_decision(
             role=role, route=route, model=model, root=root,
             target=_allocation_target(primary_backend),
-            allocation_path=allocation_path, state_path=state_path, project=project,
+            allocation_path=allocation_path, state_path=state_path,
+            projects=frozen_projects, lane=resolved_lane, owner=owner,
             supported_executors=supported_local_executors())
     except allocation_runtime.AllocationError as exc:
         return _refused_launch(role, target, [str(exc)])
@@ -1883,7 +1891,6 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
             return _refused_launch(role, target,
                                    [f"cannot freeze the admission permit: {exc}"])
 
-    resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
     modes = _parse_mode_pairs(project_modes, flag="--project-mode")
     context = build_context(
         role=role, workspace_name=name, release=resolved_release, lane=resolved_lane,

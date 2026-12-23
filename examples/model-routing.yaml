@@ -60,6 +60,7 @@ aliases:
   deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
   deepseek-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
   sonnet: aws/us.anthropic.claude-sonnet-5-5
+  sonnet-5-6: aws/us.anthropic.claude-sonnet-5-6
   astra: aws/us.openai.gpt-6.3-astra
   opus: aws/us.anthropic.claude-opus-5-6
   neon: gcp/google/gemini-4-neon
@@ -127,3 +128,9 @@ routes:
     transport: native
     delegate_to: N
     use_for: Pooled lead wakes and cross-lane oversight
+  lane_sonnet:
+    model: sonnet-5-6
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: A lane pinned to Claude Sonnet 5.6, farming implementation to the cheap N workers

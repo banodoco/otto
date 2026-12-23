@@ -66,6 +66,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
 __all__ = [
@@ -76,7 +77,10 @@ __all__ = [
     "missing_required_routes",
     "TRANSPORTS",
     "TOP_LEVEL_KEYS",
+    "OVERRIDE_FIELDS",
+    "OVERRIDE_SELECTORS",
     "parse_routing_yaml",
+    "parse_utc",
     "normalize_routing",
     "find_routing_file",
     "load_routing",
@@ -84,6 +88,9 @@ __all__ = [
     "resolve_routing",
     "resolve_route",
     "resolve_model",
+    "select_route_name",
+    "active_overrides",
+    "override_status_lines",
     "provider_of",
     "model_id_of",
     "route_summary_lines",
@@ -114,9 +121,18 @@ REQUIRED_RUBRIC_ROUTES: tuple[str, ...] = ("N", "X", "S", "T")
 #: The transports a route may declare.
 TRANSPORTS = ("native", "cli")
 
-#: The keys a routing document may carry at the top level.
+#: The keys a routing document may carry at the top level. ``overrides`` is the
+#: centralized, workspace-owned pin table: a named entry that re-points one
+#: route for one ``project``, ``lane`` or ``owner`` selector, optionally until
+#: an ``expires_at`` instant.
 TOP_LEVEL_KEYS = ("name", "default_route", "defaults_by_role", "aliases", "omp_roles",
-                  "routes")
+                  "routes", "overrides")
+
+#: The optional fields one ``overrides.<name>`` entry may carry.
+OVERRIDE_FIELDS = ("route", "project", "lane", "owner", "reason", "expires_at")
+
+#: The three selector fields; exactly one is required per override entry.
+OVERRIDE_SELECTORS = ("project", "lane", "owner")
 
 #: OMP's built-in subagent role aliases. ``sync_omp_config`` mirrors each of
 #: these into the OMP ``config.yml`` ``modelRoles`` from ``defaults_by_role``,
@@ -138,8 +154,12 @@ _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]*$")
 #: newline would otherwise add a line of its own to that file.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
-#: The deepest nesting this subset accepts (``routes.<name>.<field>``).
+#: The deepest nesting the plain routing shape needs (``routes.<name>.<field>``).
 _MAX_DEPTH = 2
+
+#: The deepest nesting a full routing document needs: ``overrides.<name>.<field>``
+#: is one level deeper than a route entry.
+_ROUTING_DEPTH = 3
 
 _MISSING = object()
 
@@ -237,15 +257,16 @@ def _scalar(text: str, line: int) -> object:
     return value
 
 
-def parse_routing_yaml(text: str) -> dict:
+def parse_routing_yaml(text: str, *, max_depth: int = _MAX_DEPTH) -> dict:
     """Parse the routing YAML subset into nested plain dicts.
 
     Supported: full-line ``#`` comments (including a leading header block),
     blank lines, ``key: value`` mappings of scalars, quoted or bare scalars,
-    ``true``/``false`` booleans, and up to two levels of nesting
-    (``routes.<name>.<field>``). Rejected with :class:`ValueError`: tabs,
-    duplicate keys, inconsistent indentation, nesting beyond two levels,
-    inline flow collections and any line that is not a ``key: value`` pair.
+    ``true``/``false`` booleans, and up to ``max_depth`` levels of nesting
+    (the routing document's own shape is ``routes.<name>.<field>``, two
+    levels). Rejected with :class:`ValueError`: tabs, duplicate keys,
+    inconsistent indentation, nesting beyond ``max_depth``, inline flow
+    collections and any line that is not a ``key: value`` pair.
     """
     if not isinstance(text, str):
         raise ValueError("routing configuration must be YAML text")
@@ -281,8 +302,8 @@ def parse_routing_yaml(text: str) -> dict:
         if key in parent:
             raise ValueError(f"duplicate key {key!r} at line {line}")
         if text == "":
-            if len(frames) > _MAX_DEPTH:
-                raise ValueError(f"nesting deeper than {_MAX_DEPTH} levels at line {line}")
+            if len(frames) > max_depth:
+                raise ValueError(f"nesting deeper than {max_depth} levels at line {line}")
             child: dict = {}
             parent[key] = child
             frames.append([indent, child, None])
@@ -328,6 +349,83 @@ def _text(value, *, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must be a non-empty string")
     return _plain(value, where=where).strip()
+
+
+def parse_utc(text, *, where: str = "expires_at") -> datetime:
+    """Parse a UTC ISO-8601 instant, as the allocation state already writes them.
+
+    Accepts ``YYYY-MM-DDTHH:MM:SSZ`` (the canonical form) and a ``+00:00``
+    offset; a naive timestamp is read as UTC. Every other shape is refused, so a
+    malformed ``expires_at`` in an override entry fails the load closed rather
+    than being ignored.
+    """
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(f"{where} must be a UTC ISO-8601 timestamp")
+    body = text.strip()
+    if body.endswith("Z"):
+        body = body[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(body)
+    except ValueError as exc:
+        raise ValueError(
+            f"{where} must be a UTC ISO-8601 timestamp like 2026-12-19T12:00:00Z: "
+            f"{text!r}") from exc
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
+def _override_entry(name: str, entry, *, aliases: Mapping, routes: Mapping) -> dict:
+    """Validate and normalize one ``overrides.<name>`` entry.
+
+    ``route`` is required and must name a route in the same document, and
+    exactly one selector (``project``, ``lane`` or ``owner``) must be present.
+    ``reason`` and ``expires_at`` are optional; ``expires_at`` must be UTC
+    ISO-8601. Duplicate selectors across entries are refused here (not silently
+    shadowed), so a hand-edited file cannot smuggle an ambiguous pin.
+    """
+    where = f"overrides.{name}"
+    _plain(name, where=f"override name {name!r}")
+    if not isinstance(entry, Mapping):
+        raise ValueError(f"{where} must be a mapping of fields")
+    unknown = sorted(set(entry) - set(OVERRIDE_FIELDS))
+    if unknown:
+        raise ValueError(
+            f"{where}: unknown field(s) {', '.join(unknown)}; "
+            f"expected {', '.join(OVERRIDE_FIELDS)}")
+    route = _text(entry.get("route"), where=f"{where}.route")
+    if route in aliases:
+        route = _text(aliases[route], where=f"aliases.{route}")
+    if route not in routes:
+        raise ValueError(
+            f"{where}.route names unknown route {route!r}; "
+            f"available routes: {', '.join(sorted(routes))}")
+    present = [field for field in OVERRIDE_SELECTORS if entry.get(field) is not None]
+    if len(present) != 1:
+        raise ValueError(
+            f"{where} must carry exactly one selector of "
+            f"{', '.join(OVERRIDE_SELECTORS)}; found "
+            f"{', '.join(present) if present else 'none'}")
+    selector = present[0]
+    value = _text(entry.get(selector), where=f"{where}.{selector}")
+    reason = entry.get("reason", "")
+    if not isinstance(reason, str):
+        raise ValueError(f"{where}.reason must be a string")
+    expires_at = entry.get("expires_at")
+    if expires_at is not None:
+        expires_at = format_utc(parse_utc(expires_at, where=f"{where}.expires_at"))
+    return {
+        "name": name,
+        "route": route,
+        "selector": selector,
+        "value": value,
+        "reason": reason.strip(),
+        "expires_at": expires_at,
+    }
+
+
+def format_utc(moment: datetime) -> str:
+    """One instant in the canonical ``YYYY-MM-DDTHH:MM:SSZ`` UTC form."""
+    return moment.astimezone(timezone.utc).replace(microsecond=0).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
 
 
 def _route_entry(route: str, entry, *, aliases: Mapping) -> dict:
@@ -380,15 +478,17 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
     """Validate a parsed routing document and normalize every entry.
 
     Returns ``{name, path, sha256, default_route, defaults_by_role, aliases,
-    routes}``. Every route entry carries ``{role, model, provider, model_id,
-    effort, transport, delegate_to, read_only, independent, use_for}``, with any
-    alias already expanded. An already-normalized document passes through
-    unchanged.
+    omp_roles, routes, overrides}``. Every route entry carries ``{role, model,
+    provider, model_id, effort, transport, delegate_to, read_only, independent,
+    use_for}``, with any alias already expanded. An already-normalized document
+    passes through unchanged.
 
     Everything the document references is checked here rather than later:
     ``default_route`` is required and must name a route, as must every
     ``defaults_by_role`` value and every ``delegate_to``, and no name may be
-    both a route and an alias.
+    both a route and an alias. Each ``overrides`` entry names an existing route
+    through exactly one selector, and no two active entries may share a
+    ``(selector, value)`` pair.
     """
     if not isinstance(data, Mapping):
         raise ValueError("routing configuration must be a mapping")
@@ -448,6 +548,20 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
     for route, entry in routes.items():
         if entry["delegate_to"] is not None:
             _known(entry["delegate_to"], where=f"routes.{route}.delegate_to")
+
+    overrides = {}
+    seen: dict[tuple[str, str], str] = {}
+    for raw_name, entry in _mapping(data.get("overrides"), where="overrides").items():
+        name_key = str(raw_name)
+        normalized = _override_entry(name_key, entry, aliases=aliases, routes=routes)
+        key = (normalized["selector"], normalized["value"])
+        if key in seen:
+            raise ValueError(
+                f"overrides.{name_key} and overrides.{seen[key]} both select "
+                f"{normalized['selector']} {normalized['value']!r}; keep one entry "
+                "per selector value")
+        seen[key] = name_key
+        overrides[name_key] = normalized
     return {
         "name": name,
         "path": str(path) if path is not None else None,
@@ -457,6 +571,7 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         "aliases": aliases,
         "omp_roles": omp_roles,
         "routes": routes,
+        "overrides": overrides,
     }
 
 
@@ -540,8 +655,9 @@ def load_routing(*, path=None, workspace=None, env=None, data=None) -> dict:
         if isinstance(data, Mapping):
             return normalize_routing(data)
         if isinstance(data, str):
-            return normalize_routing(parse_routing_yaml(data),
-                                     sha256=hashlib.sha256(data.encode("utf-8")).hexdigest())
+            return normalize_routing(
+                parse_routing_yaml(data, max_depth=_ROUTING_DEPTH),
+                sha256=hashlib.sha256(data.encode("utf-8")).hexdigest())
         raise ValueError("routing data must be a mapping or YAML text")
     found = find_routing_file(path=path, workspace=workspace, env=env)
     if found is None:
@@ -549,8 +665,9 @@ def load_routing(*, path=None, workspace=None, env=None, data=None) -> dict:
             f"no {DEFAULT_FILENAME} found: pass path=, set {ENV_VAR}, "
             "or keep one in the workspace or the agent directory")
     raw = found.read_bytes()
-    return normalize_routing(parse_routing_yaml(raw.decode("utf-8")), path=found,
-                             sha256=hashlib.sha256(raw).hexdigest())
+    return normalize_routing(
+        parse_routing_yaml(raw.decode("utf-8"), max_depth=_ROUTING_DEPTH), path=found,
+        sha256=hashlib.sha256(raw).hexdigest())
 
 
 def optional_routing(*, routing=None, path=None, workspace=None, env=None) -> dict | None:
@@ -643,6 +760,145 @@ def resolve_model(route=None, *, role: str = "worker", model=None, routing=None,
 
 
 # --------------------------------------------------------------------------- #
+# Centralized overrides (the ``overrides:`` table)
+# --------------------------------------------------------------------------- #
+def _utc_of(now) -> datetime:
+    """``now`` as an aware UTC instant; ``None`` means the current moment."""
+    if now is None:
+        return datetime.now(timezone.utc)
+    if isinstance(now, str):
+        return parse_utc(now, where="now")
+    return now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+
+
+def _expired_override(entry: Mapping, *, now: datetime) -> bool:
+    """True when ``entry`` carries an ``expires_at`` that ``now`` has reached."""
+    expires_at = entry.get("expires_at")
+    if not expires_at:
+        return False
+    return now >= parse_utc(expires_at,
+                            where=f"overrides.{entry.get('name')}.expires_at")
+
+
+def _agree(entries, *, where: str) -> str:
+    """The single route ``entries`` agree on, or a refusal naming the conflict."""
+    routes = {entry["route"] for entry in entries}
+    if len(routes) > 1:
+        names = ", ".join(sorted(entry["name"] for entry in entries))
+        raise ValueError(
+            f"conflicting overrides for {where}: {names} resolve to different "
+            f"routes ({', '.join(sorted(routes))}); an explicit --route or "
+            "--model is required to choose one")
+    return next(iter(routes))
+
+
+def _select_overrides(table: Mapping, *, projects, lane, owner, now) -> dict:
+    """The active overrides ``projects``/``lane``/``owner`` select, fail-closed.
+
+    Returns ``{"matched": [entry, ...], "route": name | None}``. A ``project``
+    set is checked first, then ``lane`` and ``owner``. Several matches must
+    resolve to the same route or the selection is refused; a mixed
+    pinned/unpinned multi-project set is refused too, so no route is ever
+    half-overridden by accident. ``lane`` and ``owner`` must agree when both
+    are given.
+    """
+    overrides = table.get("overrides") or {}
+    if not overrides:
+        return {"matched": [], "route": None}
+    active = [entry for entry in overrides.values()
+              if not _expired_override(entry, now=now)]
+
+    def matches(selector: str, value: str) -> list[dict]:
+        return [entry for entry in active
+                if entry["selector"] == selector and entry["value"] == value]
+
+    project_ids = [str(item) for item in projects if str(item)]
+    if project_ids:
+        pinned = [entry for value in project_ids for entry in matches("project", value)]
+        unpinned = [value for value in project_ids if not matches("project", value)]
+        if pinned and unpinned and len(project_ids) > 1:
+            raise ValueError(
+                "mixed pinned/unpinned projects: overrides name "
+                f"{', '.join(sorted({entry['value'] for entry in pinned}))} but not "
+                f"{', '.join(sorted(unpinned))}; an explicit --route or --model is "
+                "required to choose one")
+        if pinned:
+            return {"matched": pinned, "route": _agree(pinned, where="projects")}
+
+    combined = matches("lane", str(lane)) if lane else []
+    combined += matches("owner", str(owner)) if owner else []
+    if combined:
+        where = f"lane {str(lane)!r}" if lane else f"owner {str(owner)!r}"
+        return {"matched": combined, "route": _agree(combined, where=where)}
+    return {"matched": [], "route": None}
+
+
+def select_route_name(table, *, route=None, role: str = "worker", model=None,
+                      projects=(), lane=None, owner=None, now=None) -> dict:
+    """Resolve one route name for the centralized ``overrides`` table.
+
+    Precedence: an explicit ``model`` pin, then an explicit ``route``, then a
+    ``project`` override, a ``lane``/``owner`` override, ``defaults_by_role``
+    and finally ``default_route``. An explicit ``model``/``route`` bypasses the
+    selector ladder entirely: it is the caller's word against the table, and it
+    never has to agree with a selector.
+
+    ``projects`` is the set of project ids this selection is made for; ``lane``
+    and ``owner`` name the dispatch scope. ``now`` is the instant an
+    ``expires_at`` is evaluated against (default: the current moment), so an
+    expired entry is ignored for selection — never silently re-selected.
+
+    Returns ``{route, source, override, overrides}`` where ``override`` is the
+    matched entry (``None`` otherwise) and ``overrides`` every matched entry, so
+    a caller can freeze the name(s), selector and ``expires_at`` it acted on.
+    ``route`` is ``None`` for an explicit ``model`` pin, which names no route.
+    """
+    moment = _utc_of(now)
+    if model is not None and str(model).strip():
+        return {"route": None, "source": "explicit_model", "override": None,
+                "overrides": ()}
+    if route is not None and str(route).strip():
+        return {"route": str(route).strip(), "source": "explicit_route",
+                "override": None, "overrides": ()}
+    selected = _select_overrides(table, projects=projects, lane=lane, owner=owner,
+                                 now=moment)
+    if selected["route"] is not None:
+        first = selected["matched"][0]
+        return {"route": selected["route"], "source": first["selector"],
+                "override": first, "overrides": tuple(selected["matched"])}
+    role_route = table.get("defaults_by_role", {}).get(role)
+    if role_route:
+        return {"route": role_route, "source": "defaults_by_role", "override": None,
+                "overrides": ()}
+    return {"route": table.get("default_route"), "source": "default_route",
+            "override": None, "overrides": ()}
+
+
+def active_overrides(table, *, now=None) -> dict:
+    """Every override in ``table`` split into ``active`` and ``expired`` lists."""
+    moment = _utc_of(now)
+    active, expired = [], []
+    for entry in (table.get("overrides") or {}).values():
+        (expired if _expired_override(entry, now=moment) else active).append(dict(entry))
+    return {"active": active, "expired": expired}
+
+
+def override_status_lines(table, *, now=None) -> list[str]:
+    """One line per override, marking each active or expired."""
+    moment = _utc_of(now)
+    entries = sorted((table.get("overrides") or {}).values(),
+                     key=lambda entry: entry["name"])
+    lines = []
+    for entry in entries:
+        state = "expired" if _expired_override(entry, now=moment) else "active"
+        expiry = f", expires {entry['expires_at']}" if entry.get("expires_at") else ""
+        reason = f" — {entry['reason']}" if entry.get("reason") else ""
+        lines.append(f"  - {entry['name']} [{state}] {entry['selector']} "
+                     f"{entry['value']!r} → {entry['route']}{expiry}{reason}")
+    return lines
+
+
+# --------------------------------------------------------------------------- #
 # Rendering
 # --------------------------------------------------------------------------- #
 def _flags(entry: Mapping) -> list[str]:
@@ -693,6 +949,8 @@ def format_routing_table(routing, *, title: str = "Route bindings") -> str:
         aliases = ", ".join(f"`{alias}` → `{model}`"
                             for alias, model in sorted(table["aliases"].items()))
         lines += [f"Aliases — {aliases}"]
+    if table.get("overrides"):
+        lines += ["", "Overrides —"] + override_status_lines(table)
     return "\n".join(lines)
 
 

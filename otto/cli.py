@@ -628,6 +628,8 @@ def _parser() -> argparse.ArgumentParser:
     launch.add_argument("--lane", default=None, help="override the lane scope")
     launch.add_argument("--project", action="append", default=[], metavar="ID",
                         help="repeatable: a project in the lane scope")
+    launch.add_argument("--owner", default=None, metavar="ID",
+                        help="the owner the centralized overrides table is selected for")
     launch.add_argument("--project-mode", action="append", default=[], metavar="ID=MODE",
                         help="repeatable: a project's dispatch_mode (manual|programmatic)")
     launch.add_argument("--lane-mode", choices=("manual", "programmatic"), default="manual",
@@ -690,7 +692,7 @@ def _parser() -> argparse.ArgumentParser:
         "status", help="report the frozen selection for every route")
     routing_status.add_argument("--allocation", type=Path, default=None,
                                 help="explicit model-allocation.yaml sidecar")
-    _routing_args(routing_status, target=True, project=True)
+    _routing_args(routing_status, target=True, selectors=True)
 
     routing_override = routing_commands.add_parser(
         "override", help="pin one route to one rail, alias or model until it expires")
@@ -701,7 +703,7 @@ def _parser() -> argparse.ArgumentParser:
     routing_override.add_argument("--until", default=None, metavar="ISO",
                                   help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
     routing_override.add_argument("--reason", default="", help="why this pin exists")
-    _routing_args(routing_override, project=True)
+    _routing_args(routing_override)
 
     routing_prefer = routing_commands.add_parser(
         "prefer", help="open a bounded window preferring one target per route")
@@ -729,10 +731,9 @@ def _parser() -> argparse.ArgumentParser:
 
     routing_clear = routing_commands.add_parser(
         "clear", help="drop one override, window or cooldown")
-    routing_clear.add_argument("kind", choices=("override", "window", "cooldown",
-                                                "project-override"))
+    routing_clear.add_argument("kind", choices=("override", "window", "cooldown"))
     routing_clear.add_argument("key", help="the route, window or billing name")
-    _routing_args(routing_clear, project=True)
+    _routing_args(routing_clear)
 
     routing_record = routing_commands.add_parser(
         "record-outcome", help="record one run's observed outcome for a billing rail")
@@ -1093,8 +1094,14 @@ def _chat_command(args) -> int:
 
 
 def _routing_args(parser, *, routing: bool = True, target: bool = False,
-                  project: bool = False) -> None:
-    """The flags one ``otto routing`` subcommand accepts, in one place."""
+                  selectors: bool = False) -> None:
+    """The flags one ``otto routing`` subcommand accepts, in one place.
+
+    ``selectors`` adds the centralized ``overrides:`` selectors a read-only
+    selection may name (``--project``, ``--lane``, ``--owner``). A *write* takes
+    no selector: a project/lane/owner pin is data in ``model-routing.yaml``, not
+    durable local state.
+    """
     if routing:
         parser.add_argument("--workspace", type=Path, default=None,
                             help="workspace root holding model-routing.yaml")
@@ -1103,9 +1110,13 @@ def _routing_args(parser, *, routing: bool = True, target: bool = False,
     if target:
         parser.add_argument("--target", choices=("local", "ec2"), default="local",
                             help="the host the selection is made for")
-    if project:
-        parser.add_argument("--project", default=None, metavar="SLUG",
-                            help="narrow the override or selection to one project")
+    if selectors:
+        parser.add_argument("--project", action="append", default=[], metavar="ID",
+                            help="repeatable: select the overrides table for this project")
+        parser.add_argument("--lane", default=None, metavar="ID",
+                            help="select the overrides table for this lane")
+        parser.add_argument("--owner", default=None, metavar="ID",
+                            help="select the overrides table for this owner")
     parser.add_argument("--state", type=Path, default=None,
                         help="allocation state file (default: ~/.local/state/otto-routing/state.json)")
     parser.add_argument("--json", action="store_true")
@@ -3968,13 +3979,12 @@ def _routing_command(args) -> int:
         return emit(allocation_runtime.status_report(
             routing_path=args.routing, allocation_path=args.allocation,
             workspace=args.workspace, state_path=args.state, target=args.target,
-            project=args.project,
+            projects=tuple(args.project), lane=args.lane, owner=args.owner,
             supported_executors=launch_runtime.supported_local_executors()))
     if command == "override":
         return emit(allocation_runtime.set_override(
             args.route, args.target, duration=args.duration, until=args.until,
-            reason=args.reason, scope=_routing_scope(args), project=args.project,
-            state_path=args.state))
+            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
     if command == "prefer":
         return emit(allocation_runtime.set_window(
             args.window, _routing_bindings(args.bindings), until=args.until,
@@ -3987,16 +3997,11 @@ def _routing_command(args) -> int:
         resumed = allocation_runtime.resume_billing(args.billing, state_path=args.state)
         return emit({"action": "resume", "billing": args.billing, "resumed": resumed})
     if command == "clear":
-        kind, project = args.kind, args.project
-        if kind == "project-override":
-            kind = "override"
-            if not project:
-                print("error: clear project-override needs --project <slug>", file=sys.stderr)
-                return 2
-        cleared = allocation_runtime.clear_state(kind, args.key, scope=_routing_scope(args),
-                                                 project=project, state_path=args.state)
+        cleared = allocation_runtime.clear_state(args.kind, args.key,
+                                                 scope=_routing_scope(args),
+                                                 state_path=args.state)
         return emit({"action": "clear", "kind": args.kind, "key": args.key,
-                     "project": project, "cleared": cleared}, 0 if cleared else 1)
+                     "cleared": cleared}, 0 if cleared else 1)
     if command == "record-outcome":
         extra = {}
         if args.duration:
@@ -4018,7 +4023,7 @@ def _launch_command(args) -> int:
         workspace=args.workspace if args.workspace is not None else args.root,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
-        release=args.release, lane=args.lane, projects=args.project,
+        release=args.release, lane=args.lane, projects=args.project, owner=args.owner,
         project_modes=args.project_mode, lane_mode=args.lane_mode,
         dispatcher_command=args.dispatcher_command, assignment=args.assignment,
         cadence=args.cadence, claimant=args.claimant,

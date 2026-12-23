@@ -24,6 +24,31 @@ One authoritative routing file carries the new binding, every consumer — dispa
 
 Bindings are data, never code: the same file feeds every consumer, and a binding edit changes no Python module. Never hardcode a model id in a script, a brief, a rendered table or a host regex — name the route, or read the file, so there is one place to switch.
 
+## Centralized overrides (`overrides:`)
+
+A route that must move for **one project, lane or owner** — without touching the route everyone else uses — is a centralized override in the routing file, not a durable local pin:
+
+```yaml
+overrides:
+  plugin-pack-astra:
+    route: S                     # required: an existing route name
+    project: plugin-pack         # exactly one of project | lane | owner
+    reason: Plugin review window # optional
+    expires_at: 2027-06-01T00:00:00Z  # optional; expired entries are ignored for
+                                      # selection but still shown by `routing status`
+  design-opus:
+    route: T
+    lane: design
+```
+
+Every entry names an existing `route` and **exactly one** selector (`project`, `lane` or `owner`); two entries may not share a selector value, and a malformed or conflicting entry fails the load closed. The resolver precedence is:
+
+**`--model`** > **`--route`** > **`project` override** > **`lane`/`owner` override** > **`defaults_by_role`** > **`default_route`**.
+
+An explicit `--model`/`--route` bypasses the selector ladder entirely. Selecting for several projects accepts only identical resolved routes (a mixed pinned/unpinned project set, or conflicting routes, is refused). A `lane` and `owner` that disagree are refused unless they resolve to the same route. The matched override name(s), selector and `expires_at` are frozen into the admission permit (and its `decision_digest`), so a permit redeemed after its override's `expires_at` is refused with a required fresh admission — never silently rerouted. `otto routing status --project ID --lane ID --owner ID` prints the frozen selection plus the active and expired overrides; `otto routing clear` now only releases workspace overrides, windows and cooldowns, because a project/lane/owner pin is edited in this file.
+
+**Rollout order.** Land and deploy the *readers* first (Core schema + resolver + CLI, then Astrid/EC2), confirm a Claude Sonnet 5.6 smoke on EC2, and only **then** add a real `overrides:` block to a workspace's `model-routing.yaml`. Until the readers are deployed a workspace writes no `overrides:` table, and the new `sonnet-5-6` alias and `lane_sonnet` route are safe to declare ahead of that.
+
 ## Procedure
 
 1. **Prove the destination before flipping anything.** Authenticate and canary the target transport first: seed the transport (for the Codex rail, the operator's `omp-codex-seed`), resolve the binding with `python3 -B -m otto.managed_models --root WORKSPACE --route <route>` (or `--role <name>`), and run one read-only canary tick on the destination that echoes `Started <model>`. A canary that fails leaves the route on its current binding; do not flip a route whose destination has not started the intended model.

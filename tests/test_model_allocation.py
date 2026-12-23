@@ -422,8 +422,7 @@ class StateTests(AllocationTestCase):
         self.assertEqual(list(on_disk), ["cooldowns", "scopes", "version"])
         self.assertEqual(on_disk["scopes"]["workspace-a"]["overrides"]["review"], entry)
         self.assertEqual(load_state(state_path=self.state)["scopes"]["workspace-a"],
-                         {"overrides": {"review": entry}, "windows": {},
-                          "project_overrides": {}})
+                         {"overrides": {"review": entry}, "windows": {}})
         self.assertEqual([p.name for p in self.root.iterdir() if p.suffix == ".tmp"], [])
         self.assertTrue((self.root / "state.json.lock").exists())
 
@@ -472,8 +471,7 @@ class StateTests(AllocationTestCase):
         self.assertTrue(clear_state("cooldown", "plan-one", state_path=self.state))
         self.assertEqual(load_state(state_path=self.state),
                          {"version": 1,
-                          "scopes": {"a": {"overrides": {}, "windows": {},
-                                           "project_overrides": {}}},
+                          "scopes": {"a": {"overrides": {}, "windows": {}}},
                           "cooldowns": {}})
         with self.assertRaises(AllocationError) as caught:
             clear_state("sale", "review", state_path=self.state)
@@ -486,6 +484,20 @@ class StateTests(AllocationTestCase):
         self.assertNotIn("workspace-b", state["scopes"])
         self.assertFalse(clear_state("override", "review", scope="workspace-b",
                                      state_path=self.state))
+
+    def test_a_legacy_project_overrides_block_is_refused_with_a_migration_error(self):
+        legacy = {"version": 1, "cooldowns": {},
+                  "scopes": {"default": {"overrides": {}, "windows": {},
+                                         "project_overrides": {"alpha": {"S": {
+                                             "target": "cli-rail", "expires_at": None,
+                                             "reason": "", "source": "owner",
+                                             "set_at": format_time(NOW)}}}}}}
+        self.state.write_text(json.dumps(legacy), encoding="utf-8")
+
+        with self.assertRaises(AllocationStateError) as caught:
+            load_state(state_path=self.state)
+        self.assertIn("centralized `overrides:` table", str(caught.exception))
+        self.assertIn("project_overrides", str(caught.exception))
 
     def test_malformed_json_is_reported_never_replaced_by_empty_state(self):
         self.state.write_text("{not json", encoding="utf-8")
@@ -1146,13 +1158,19 @@ class ConformanceFixtureTests(unittest.TestCase):
         self.assertEqual(decision["binding"]["model"], "vendor-a/team.primary-model")
         self.assertEqual([item["rail"] for item in selection["skipped"]], ["video-cli"])
 
-    def test_a_project_override_outranks_the_workspace_preference(self):
-        set_override("video_qa", "video-cli", project="video-pack", scope=str(self.routing),
-                     state_path=self.state, now=NOW)
-        decision = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local",
-                               project="video-pack")
-        self.assertEqual(decision["selection"]["source"], "project_override")
-        self.assertEqual(decision["binding"]["model"], "vendor-c/team.tuned-model")
+    def test_a_project_override_in_the_table_leaves_other_projects_alone(self):
+        # The override re-points the *route*; the rail ladder is unchanged, so on
+        # a CLI host the sidecar rail still wins and the override is recorded.
+        pinned = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local",
+                             projects=["video-pack"])
+        self.assertEqual([entry["name"] for entry in pinned["selection"]["overrides"]],
+                         ["video-pack-cli"])
+        self.assertEqual([entry["route"] for entry in pinned["selection"]["overrides"]],
+                         ["video_qa"])
+
+        other = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local",
+                            projects=["another-pack"])
+        self.assertEqual(other["selection"]["overrides"], [])
 
     def test_an_owner_override_pins_the_custom_route(self):
         set_override("video_qa", "video-cli", scope=str(self.routing),
@@ -1829,6 +1847,80 @@ class PermitTests(AllocationTestCase):
                         managed_profile="fixture", binding=decision["binding"],
                         selection=dict(decision["selection"], **override))
                 self.assertIn(needle, str(caught.exception))
+
+    # -- a frozen centralized override that has lapsed needs fresh admission -- #
+
+    def test_a_frozen_override_past_its_expiry_refuses_the_permit(self):
+        decision, permit = self.aware()
+        # Splice a lapsed override into the frozen selection, re-freezing so the
+        # decision digest still matches the permit it is carried by.
+        lapsed = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        selection = dict(permit["selection"],
+                         overrides=[{"name": "lapsed", "selector": "project",
+                                     "value": "alpha", "route": "review",
+                                     "expires_at": format_time(lapsed)}])
+        rerolled = managed_mod.frozen_permit(
+            routing_sha256=selection["routing_sha256"], managed_profile="fixture",
+            binding=permit["binding"], selection=selection)
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(rerolled, target="local", now=NOW)
+        self.assertIn("expired at", str(caught.exception))
+        self.assertIn("fresh", str(caught.exception))
+
+    def test_a_frozen_override_before_its_expiry_still_verifies(self):
+        _, permit = self.aware()
+        soon = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        selection = dict(permit["selection"],
+                         overrides=[{"name": "live", "selector": "project",
+                                     "value": "alpha", "route": "review",
+                                     "expires_at": format_time(soon)}])
+        rerolled = managed_mod.frozen_permit(
+            routing_sha256=selection["routing_sha256"], managed_profile="fixture",
+            binding=permit["binding"], selection=selection)
+
+        self.assertEqual(self.verify(rerolled, target="local", now=NOW)["overrides"][0]["name"],
+                         "live")
+
+    def test_a_lapsed_override_refuses_the_unredeemed_claim_but_not_a_replay(self):
+        """An unredeemed claim after ``expires_at`` needs fresh admission; a
+        redeemed claim is idempotent and unaffected."""
+        from otto.runtime.launch import AppointmentStore, claim_role
+
+        decision = self.select_file()
+        past = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        selection = dict(decision["selection"],
+                         overrides=[{"name": "lapsed", "selector": "project",
+                                     "value": "alpha", "route": "review",
+                                     "expires_at": format_time(past)}])
+        permit = managed_mod.frozen_permit(
+            routing_sha256=selection["routing_sha256"], managed_profile="fixture",
+            binding=decision["binding"], selection=selection)
+        state_dir = self.root / "launch-state"
+        appointment = self.frozen(permit)
+        AppointmentStore(state_dir).put(appointment)
+
+        refused = claim_role(appointment_id=appointment.appointment_id,
+                             claimant="worker-1", state_dir=state_dir, now=NOW)
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["reason"], "allocation_drift")
+        self.assertIn("expired at", refused["detail"])
+
+        # A permit admitted with a live override redeems, and a replay by the
+        # same claimant returns the same receipt even after that override lapses.
+        live = dict(decision["selection"], overrides=[])
+        good = managed_mod.frozen_permit(
+            routing_sha256=live["routing_sha256"], managed_profile="fixture",
+            binding=decision["binding"], selection=live)
+        appointment2 = self.frozen(good, appointment_id="appt-2")
+        AppointmentStore(state_dir).put(appointment2)
+        first = claim_role(appointment_id="appt-2", claimant="worker-1",
+                           state_dir=state_dir, now=NOW)
+        self.assertTrue(first["ok"], first)
+        replay = claim_role(appointment_id="appt-2", claimant="worker-1",
+                            state_dir=state_dir, now=datetime(2031, 1, 1, tzinfo=timezone.utc))
+        self.assertTrue(replay["ok"], replay)
+        self.assertTrue(replay["idempotent"])
 
 
 if __name__ == "__main__":
