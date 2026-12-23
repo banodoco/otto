@@ -68,6 +68,26 @@ A term belongs in the glossary; use judgment.
 
 **Owner decisions:** the `inputs.md` section of what the owner must decide.
 
+## Packs and the workspace stack
+
+**pack:** an installable, versioned, selectable layer of reusable Otto assets — records, workstreams, checks, tools, obligations and bindings — declared by a `pack.toml` manifest, carried as vendored bytes under `.otto/packs/<name>/` and pinned and selected from the workspace's `otto.toml`. A pack is identified as `pack:<name>` and active only where the workspace selects it.
+
+**project pack:** the three-file folder — `plan.md`, `inputs.md` and `tasks.md` — that describes one project. Always written in full; never abbreviated to `pack`. Its folder shape is enforced by the `pack-shape` check id, a legacy name for the check rather than a name for the folder.
+
+**product pack:** Astrid's runtime creative plugin. A separate concept, not an Otto pack.
+
+**origin:** where a pack's bytes come from — `wheel` (pinned by Otto's own release version; `software` and `marketing` ship as the included base packs), `git` (pinned by its own commit and vendored) or `local` (the workspace's own pack, which no upgrade overwrites). Every origin is verified by `sha256`, and none invents a second first-party pin.
+
+**selection:** the `[[packs]]` table in `otto.toml` naming which vendored packs the workspace activates. Available is not active: vendoring activates nothing until selection names it, with no wildcards and no implicit dependency activation.
+
+**pack targeting:** what a pack declares in `pack.toml` about where it may be hosted and what it needs — `applies_to` for eligibility (`"*"`, or a list of template names), `requires.capabilities` for the host-template capabilities it needs, and `requires.packs` for its versioned pack dependencies, resolved and refused by name when missing or incompatible, and **never auto-activated**.
+
+**workspace stack:** the three composed strata — the **base pack** (exactly one, named by `[organisation] template`), the **stacked packs** (pinned and never edited in place) and the **workspace** (its selections, bindings, overrides and local pack, which no upgrade overwrites).
+
+**binding:** a `[[bindings]]` entry in `pack.toml` — a question id, LLM instructions, an answer schema and a proof obligation — whose answer the workspace owns in `bindings/<pack>/` and no pack upgrade overwrites.
+
+**`.otto/`:** one workspace namespace with a tracked-versus-gitignored split — `branch-policy.toml` and `trust.toml` (tracked, authored), `packs/<name>/` (tracked vendored bytes and the local pack), `overrides/<pack>.toml` (tracked, version-stamped), `provenance/<pack>/<semantic>.toml` (tracked, authored: the lossless per-pass shards replay needs) and `state/snapshots/` (gitignored runtime cache).
+
 ## Runs and evidence
 
 **task route:** `N`, `X`, `S` or `T` (taste), the capability band a task runs on.

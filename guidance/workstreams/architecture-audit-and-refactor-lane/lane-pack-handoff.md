@@ -225,13 +225,13 @@ Each refactor is one project pack. The three files are distinct: `plan.md` owns 
 
 ## otto check invariants
 
-Every pack must pass `otto check` before implementation starts. The generic checks that bear on this lane are:
+Every project pack must pass `otto check` before implementation starts. The generic checks that bear on this lane are:
 
 | Check | Invariant |
 | --- | --- |
 | `markdown-links` | every relative Markdown link resolves inside the checkout |
 | `link-anchors` | every linked heading exists in its target |
-| `pack-shape` | the pack and its template files are well formed |
+| `pack-shape` | the project pack and its template files are well formed |
 | `relationship-validity` | every declared relationship names a real target |
 | `model-routing` | `model-routing.yaml` names a route for each of `N`, `X`, `S`, `T` |
 | `skill-packages-current` | generated skill packages match their source (`otto skills build`) |
