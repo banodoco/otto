@@ -29,9 +29,11 @@ signal logic exactly.
 Only explicit scheduled-tick evidence (a dedicated TICK receipt or an
 explicit tick start in the body or fixture metadata) serves a declared slot;
 ordinary STATUS/board activity, controller heartbeat and target activity do
-not. A member whose scheduler coverage is declared unknown or unsupported
-is reported with unknown coverage, never as conclusively quiet. Supported
-capability still needs an explicit applicable slot lateness bound. Native
+is reported with unknown coverage, never as conclusively quiet. The applicable
+slot lateness bound, in precedence order, is the member's own
+``slot_lateness_minutes``, then an explicitly configured global one, then (glaring
+blockages B) **2× the member's declared cadence**, so a scheduled member is
+judged rather than left unknown -- there is no second quiet-slot formula. Native
 comments count toward load; each admitted logical (run, message ID) contributes
 at most one event to obligation, review and tick semantics, keyed by the
 reader's exact native payload digest. Opaque slot IDs are bound only by
@@ -106,7 +108,7 @@ def _validate_run_scope(run):
 DEFAULT_SETTINGS = {
     "quiet_missed_slots": 2,
     "quiet_window_hours": 48,
-    "slot_lateness_minutes": None,  # no unevidenced scheduler latency bound
+    "slot_lateness_minutes": None,  # None = derive 2× each member's declared cadence
     "unanswered_ask_after_hours": 24,
     "ask_types": ["REQUEST"],
     "answer_types": ["DECISION", "DONE"],
@@ -1032,11 +1034,42 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
     return sorted(ticks, key=lambda pair: _order_key(pair[0]))
 
 
+def _declared_cadence_minutes(member):
+    """The member's declared cadence in minutes, from its due-minute slots, or None.
+
+    ``slots`` are minute-of-day values, so the cadence is the smallest positive
+    gap between consecutive declared slots, wrapping midnight (a member posting
+    every half hour is 30; a member declaring one daily slot is 1440). A member
+    that declares no slot has no declared cadence.
+    """
+    slots = member.get("slots") or []
+    if not slots:
+        return None
+    ordered = sorted(set(slots))
+    if len(ordered) == 1:
+        return 1440
+    gaps = [b - a for a, b in zip(ordered, ordered[1:])]
+    gaps.append(1440 - (ordered[-1] - ordered[0]))
+    return min(gaps)
+
+
 def _lateness_bound(member, settings):
-    """An explicit member bound overrides an explicitly configured global one."""
+    """The applicable scheduler latency bound for one member.
+
+    Precedence: an explicit member ``slot_lateness_minutes`` > an explicitly
+    configured global one > **2× the member's declared cadence** (glaring
+    blockages B). The last is the patience rule the ledger uses: a member whose
+    cadence is declared is overdue at 2× that cadence, so health reports a
+    verdict instead of ``unknown`` -- no second quiet-slot formula. A member
+    that declares no cadence still has no evidenced bound (``None``).
+    """
     if member["slot_lateness_minutes"] is not None:
         return member["slot_lateness_minutes"]
-    return settings.get("slot_lateness_minutes")
+    declared = settings.get("slot_lateness_minutes")
+    if declared is not None:
+        return declared
+    cadence = _declared_cadence_minutes(member)
+    return None if cadence is None else 2 * cadence
 
 
 def _slot_occurrences(member, settings, now):
@@ -2260,7 +2293,7 @@ def _logical_conflict_findings(conflicts, settings):
 
 
 def board_health(observations, settings, *, now=None, expected_run=None,
-                 logical_board=None, canonical_dependencies=None):
+                 logical_board=None, canonical_dependencies=None, tick_receipts=None):
     """Roster plus findings for one normalised board observation.
 
     Inadmissible observations (HB-2a classification boundaries, a run other
@@ -2271,7 +2304,11 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     ``dependencies_from_canonical``/``canonical_dependencies``. Without an
     explicit run, only a unique run among admitted, as-of observations may
     establish the scope. Refuse mixed or absent run identity before reducing
-    any scheduled execution, obligations, load or roster state."""
+    any scheduled execution, obligations, load or roster state. ``tick_receipts``
+    is an optional sequence of out-of-band scheduled-slot receipts
+    (``read_ledger_receipts``); each is scoped to ``expected_run`` and reconciled
+    through the same tick pipeline, so a relay ledger export informs the quiet
+    signal with no second slot formula."""
     # An explicitly supplied invalid identity is not an omitted scope or a
     # valid silent board. Reject it before consuming/filtering observations.
     if expected_run is not None:
@@ -2315,8 +2352,17 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     scope = settings_run_scope(eligible, expected_run=expected_run,
                                logical_board=logical_board)
     findings = []
-    tick_receipts = _reconciled_ticks(observations, settings, now, conflicts)
-    for item, tick in tick_receipts:
+    receipts = _reconciled_ticks(observations, settings, now, conflicts)
+    # Out-of-band receipts (``read_ledger_receipts``) are scoped to the run under
+    # evaluation, then reconciled through the *same* pipeline as board ticks, so
+    # the quiet signal keeps exactly one slot formula (never a second one).
+    ledger = [extra for extra in tick_receipts or ()
+              if not (expected_run and extra.message is not None
+                      and extra.message.run and extra.message.run != expected_run)]
+    if ledger:
+        receipts.extend(_reconciled_ticks(ledger, settings, now))
+        receipts.sort(key=lambda pair: _order_key(pair[0]))
+    for item, tick in receipts:
         if (tick.state in _HISTORICAL_TICK_STATES
                 or tick.state in ("unresolved-slot", "unresolved-binding",
                                   "unresolved-schedule-scope")):
@@ -2340,7 +2386,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                 "message_id": item.message.message_id, "run": item.message.run})
     findings.extend(_quiet_findings(members, observations, settings, now,
                                     scope=scope, conflicts=conflicts,
-                                    tick_receipts=tick_receipts))
+                                    tick_receipts=receipts))
     findings.extend(_ask_findings(observations, settings, now))
     findings.extend(_load_findings(eligible, settings, now))
     findings.extend(_logical_conflict_findings(conflicts, settings))
@@ -2365,7 +2411,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                                    expected_run=expected_run,
                                    logical_board=logical_board,
                                    activity_observations=activity,
-                                   tick_receipts=tick_receipts),
+                                   tick_receipts=receipts),
             "findings": [finding.to_dict() for finding in findings]}
 
 
@@ -2470,6 +2516,88 @@ def load_fixture(path, *, extra_types=None):
     return _with_segment_order(observations)
 
 
+#: The relay's ``slot:`` obligation prefix (``slot:<owner>@<scheduled-Z>``); a
+#: ``close`` on one is a served scheduled slot (reliability architecture §3.2).
+LEDGER_SLOT_PREFIX = "slot:"
+
+
+def _ledger_field(row, data, name):
+    """The first of ``data``/``row`` that declares ``name`` (never a guess)."""
+    if name in data:
+        return data[name]
+    return row.get(name)
+
+
+def _ledger_receipt(index, row):
+    """One served ``slot:`` ledger row as a ``TICK`` observation (or raise)."""
+    data = row.get("data")
+    data = data if isinstance(data, dict) else {}
+    role = _ledger_field(row, data, "role")
+    if not isinstance(role, str) or not role.strip():
+        raise HealthError(f"ledger line {index}: a slot receipt needs data.role")
+    session = _ledger_field(row, data, "session")
+    if session is not None and (not isinstance(session, str) or not session.strip()):
+        raise HealthError(f"ledger line {index}: session must be a nonempty string")
+    run = _ledger_field(row, data, "run")
+    if run is None:
+        run = ""
+    elif not isinstance(run, str):
+        raise HealthError(f"ledger line {index}: run must be a string")
+    ob = str(row.get("ob") or "")
+    scheduled = _parse_time(_ledger_field(row, data, "scheduled_for"))
+    if scheduled is None and "@" in ob:
+        scheduled = _parse_time(ob.split("@", 1)[1])
+    started = _parse_time(row.get("ts"))
+    reference = str(row.get("ref") or "")
+    message = BoardMessage(
+        run=run, message_id=f"ledger:{row.get('id') or index}", from_role=role,
+        to_role=role, message_type="TICK", reply_to=None, body="",
+        from_session=session, to_session=session)
+    # ``observed_at`` is the close time, so a receipt can never read as its own
+    # future: the close must not precede the occurrence it serves.
+    return ObservedMessage(
+        message=message, comment_id=int(row.get("comment_id") or index),
+        segment_issue=int(row.get("segment_issue") or 0),
+        observed_at=started or scheduled, url=reference or None, body="",
+        tick_started_at=started, scheduled_for=scheduled, slot_id=ob,
+        binding_id=_ledger_field(row, data, "binding_id"),
+        binding_generation=_ledger_field(row, data, "generation"),
+        schedule_version=_ledger_field(row, data, "schedule_version"),
+        payload_digest=_payload_digest(json.dumps(row, sort_keys=True)))
+
+
+def read_ledger_receipts(path):
+    """Scheduled-slot receipts from one relay ledger export (JSONL), as observations.
+
+    The relay writes one JSON object per line (its ``event`` row: ``ts``, ``ob``,
+    ``kind``, ``owner``, ``actor``, ``why``, ``ref``, ``data``). Only a ``close``
+    on a ``slot:`` obligation is a *served* slot -- a missed one leaves no row, and
+    health's own quiet computation is what makes it visible, so there is no second
+    quiet-slot formula here. Each served row becomes a ``TICK`` observation whose
+    ``role``/``session``/``run`` (in ``data``) and tick metadata bind it to the
+    declared member, so it flows through ``_reconciled_ticks`` into the existing
+    ``tick_receipts`` input. A row that cannot be bound (no ``role``) is refused
+    rather than silently dropped.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    observations = []
+    for index, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as exc:
+            raise HealthError(f"ledger line {index} is not JSON: {exc}") from exc
+        if not isinstance(row, dict):
+            raise HealthError(f"ledger line {index} is not an object")
+        if (row.get("kind") != "close"
+                or not str(row.get("ob") or "").startswith(LEDGER_SLOT_PREFIX)):
+            continue
+        observations.append(_ledger_receipt(index, row))
+    return _with_segment_order(observations)
+
+
 def render_report(report):
     lines = [f"board health ({report['scope']}): {len(report['findings'])} finding(s); "
              f"coverage: {report['coverage']}; observed at {report['observed_at']}"]
@@ -2538,6 +2666,9 @@ def add_arguments(parser):
     parser.add_argument("--settings", type=Path,
                         help="JSON health settings overriding the in-module defaults")
     parser.add_argument("--now", help="ISO 8601 evaluation time (default: now, UTC)")
+    parser.add_argument("--tick-receipts", type=Path,
+                        help="relay ledger export (JSONL) whose served slot: "
+                             "obligations are read as scheduled-slot receipts")
     parser.add_argument("--json", action="store_true")
 
 
@@ -2563,10 +2694,13 @@ def run_health_command(args):
     # Moved dependencies come from current canonical records when the root
     # is a loadable workspace; otherwise the signal stays unevaluable.
     dependencies = canonical_dependencies(args.root)
+    receipts = (read_ledger_receipts(args.tick_receipts)
+                if getattr(args, "tick_receipts", None) is not None else None)
     report = board_health(observations, settings, now=args.now,
                           expected_run=expected_run,
                           logical_board=getattr(args, "board", None),
-                          canonical_dependencies=dependencies)
+                          canonical_dependencies=dependencies,
+                          tick_receipts=receipts)
     if cache_stats is not None:
         report["cache"] = cache_stats
     if args.json:

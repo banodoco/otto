@@ -534,7 +534,8 @@ COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
                                 "trusted", "wake", "governs",
-                                "scope", "resource_policy", "check_in", "repo_id"})
+                                "scope", "resource_policy", "check_in",
+                                "reports_to", "repo_id"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -574,6 +575,11 @@ class CommsBinding:
     scope: str | None = None
     resource_policy: str | None = None
     check_in: str | None = None
+    # §7 Phase 3: the parent this assignment reports to — the relay's escalation
+    # chain. Optional; carried straight onto the generated route row, so a relay
+    # schedule that names ``reports_to`` is generated from the binding, never
+    # typed twice.
+    reports_to: str | None = None
     #: The repository's immutable numeric id (HC-4b.6): a Quick-chat route
     #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
     #: bind to ``#12`` in another.
@@ -2044,7 +2050,8 @@ class _Validator:
         table keeps today's behaviour exactly.
         """
 
-        from .correspondence import INTERRUPT_TYPES, LINE_PURPOSES
+        from .boards import INTERRUPT_TYPES
+        from .correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)
@@ -2162,6 +2169,9 @@ class _Validator:
                 if "resource_policy" in body else None,
                 check_in=self._comms_check_in(body.get("check_in"),
                                               location + ("check_in",)),
+                reports_to=self.string(body["reports_to"],
+                                       location + ("reports_to",))
+                if "reports_to" in body else None,
                 repo_id=self._comms_repo_id(body.get("repo_id"),
                                             location + ("repo_id",)))
         bound = {binding.role for binding in bindings.values()}

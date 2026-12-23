@@ -30,6 +30,22 @@ The addressed STATUS or milestone names what changed, next action, blockers and 
 
 Leads, orchestrators and managers post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
 
+## The check-in line
+
+Every role writes **one** machine-readable line at the top of the message body; the outer envelope (`run`, `message_id`, `from`, `to`, `type`, `reply_to`) is unchanged:
+
+```text
+check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=7889332493,7889332501 | next=2026-12-22T19:10Z
+```
+
+- **state** — `ok` (progress), `idle` (healthy, nothing changed), `blocked` or `failed`.
+- **slot** — the obligation it answers; a worker names its `job:<id>`.
+- **did** / **blocked** — counts, and zero is a valid answer.
+- **ack** — every ask it handled, comma-separated, or `none`.
+- **next** — when it will next report, or `none` when finished.
+
+It is a plain field, not an `@` marker: `@line` and `@interrupt` are values the system writes, this one is written by the sender, and an `@word` in a GitHub comment can notify a real user. It goes at the **top of the body**, never in the header, where the parser rejects it as an unknown field. `next` becomes the next slot, capped at the role's cadence, so a role with no cron row still promises its next report; `next=none` is refused while its assignment is still active. Below the line, [what each role adds](#report-by-role) and the existing `DEEP` and `PASSIVE-FLAG` records are unchanged, and the line is the one the relay reads, so the board copy and the `omp-send` copy parse identically. A pulse with nothing changed posts no board message but still sends the line (`idle`) as its own `omp-send`, so "alive with nothing to say" looks different from "dead". This is the only home of the line and its grammar.
+
 ## Fast Pulse and Deep Dive
 
 Two depths govern every continuing role; their intervals and the four override sources live in one place, [settings](../settings.md#check-in-cadence). Each depth acts in its pass, but only an unchanged Fast Pulse stays silent: every completed scheduled Deep Dive produces one `DEEP` record, including when it finds no recurring pattern or corrective action, since a missing `DEEP` record is itself a finding.
