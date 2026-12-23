@@ -149,6 +149,7 @@ FLAT_MODULES = {
     "workspace": "config records repos relationships tables pipelines",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates"),
+    "application": "permissions",
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox correspondence health provisioning",
@@ -162,7 +163,7 @@ FLAT_MODULES = {
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
     "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination checkin"),
-    # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
+    # ``cli`` is classified by ``STRATUM_DIRECTORIES`` (``otto.cli``).
 }
 
 
