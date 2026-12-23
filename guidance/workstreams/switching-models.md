@@ -39,6 +39,18 @@ Bindings are data, never code: the same file feeds every consumer, and a binding
 
 4. **Roll back by one line.** Revert the single `routes.<name>.model` line, or clear the window or override with `otto routing clear` or `otto routing resume`, and re-run step 3. When the move is a soft preference in `model-allocation.yaml`, the canonical binding is the automatic spillover: an exhausted or paused rail is skipped with its reason and the next one is tried, so the route keeps working with no edit at all ([allocation](../settings.md#route-model-families)).
 
+## Switching a live session
+
+Steps 2–4 move a *binding*; a session already running under the old one has to be moved with it. `otto routing switch` does both in one command: it compacts the session on its **previous** model, then pins the route through the same override writer as `otto routing override` (one durable state format, never a second):
+
+    otto routing switch --route <route> --to <model|alias|route> --session <jsonl> \
+        [--reason "why"] [--expires 2026-12-31T00:00:00Z]
+
+- **Compact before the pin.** A resumed session replays its transcript through the target model. Across providers that can be rejected outright, because assistant turns carry provider-bound thinking-block signatures the new provider cannot read. The switch therefore runs `omp --mode rpc --model <previous> --resume <session>`, sends `{"type": "compact"}`, and only then writes the pin — so the target starts on one provider-neutral summary. `--no-compact` skips the pass when the session is short or already renamed for the target.
+- **A missing or unchanged session compacts nothing.** With no `--session`, or one already on the target model, the command just pins. A session with no recorded model is left alone rather than guessed at.
+- **`--dry-run` decides nothing.** It reports the resolved target, whether the switch is cross-provider and whether it would compact, and writes no state.
+- **Pair it with step 1.** `otto routing switch` cannot canary a transport for you: prove the destination first, then switch. The pin is released the same way as any override — `otto routing clear override <route>`.
+
 ## Completion
 
 One routing file names the new binding; `sync-omp --check`, `otto check` and one live canary agree; and the switch reverts by one line, or happens automatically for a soft rail. The record names the route, the target, the reason and the file revision, and touches no other route.
