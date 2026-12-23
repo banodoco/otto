@@ -170,7 +170,7 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
 #: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
 CANONICAL_TOOLS: tuple[str, ...] = (
     "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
-    "--tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
+    "--run <run> --to <role> --tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
     "never a raw `gh api …?per_page=10` read.",
     "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
     "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
@@ -228,7 +228,7 @@ FALLBACK_ROLES: dict[str, str] = {
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
 #: names no operator tool: a workspace overrides these with its own.
 DEFAULT_COMMANDS: dict[str, str] = {
-    "board_read": "otto board read {ref} --tail 15",
+    "board_read": "otto board read {ref} --run <run> --to <role> --tail 15",
     "board_post": (
         "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
         "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
