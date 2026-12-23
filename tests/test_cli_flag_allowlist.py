@@ -121,6 +121,8 @@ ALLOWLIST = {
     'launch': frozenset({'--assignment', '--backend', '--board', '--cadence', '--claimant', '--dispatcher-command', '--dry-run', '--fallback', '--focus', '--host', '--json', '--lane', '--lane-mode', '--lead-board', '--model', '--owner-hold', '--profile', '--project', '--project-mode', '--reference-doc', '--release', '--repo', '--role', '--role-guidance', '--route', '--run-id', '--size', '--state-dir', '--target', '--test-cmd', '--ttl-seconds', '--workspace', '--workspace-name'}),
     'list': frozenset({}),
     'new': frozenset({'--apply', '--ci', '--name', '--pin-commit', '--pin-tag', '--preview', '--repo-root', '--root', '--template', '--title', '--without-vision'}),
+    'packs': frozenset({}),
+    'packs check': frozenset({'--json'}),
     'permissions': frozenset({}),
     'permissions check': frozenset({'--action', '--actor', '--amount', '--broker-allowlist', '--json', '--platform-allowlist', '--verify-fences'}),
     'permissions digest': frozenset({'--day', '--json', '--store'}),
