@@ -1,0 +1,96 @@
+# Seeded `pricing.yaml` template (cost-accounting, CA-1a.0).
+#
+# Copy this to `~/.otto/pricing.yaml` and edit it there. Otto reads it through
+# `otto.accounting.schema`; nothing here is loaded until you copy it into place,
+# so this file changes no behaviour on its own.
+#
+# One append-only file. Its hash *is* its version: two documents with the same
+# hash are the same policy, and `check_no_past_edits` refuses any edit to an
+# entry whose `effective_from` is already in the past. A rate change is a *new*
+# entry, never an edit to an old one.
+#
+# Coverage is the fix for the `$0` blind spot (O5 #1): every model reachable
+# from a workspace's `model-routing.yaml` must be named here, and a rate that is
+# not yet confirmed is written as `unpriced: <reason>` — first-class, visible,
+# and never silently `0`. Replace an `unpriced` entry with a `rates` entry, on a
+# new `effective_from`, once the rate is confirmed from the provider invoice.
+#
+# Three cost bases, disjoint by construction so no amount is counted twice:
+#
+#   per_token          input / output / cache_read / cache_write / reasoning.
+#                      `reasoning` is a recorded split of `output`; output is
+#                      priced once, and reasoning is not added again.
+#   capacity_endpoint  a shared endpoint's GPU-hours, allocated across projects
+#                      by token share within each billing window, with the idle
+#                      warm capacity reported explicitly as `idle_capacity_usd`.
+#   host_interval      an EC2 host-hour, charged once per boot, plus the EBS
+#                      volume price that survives a stop.
+#
+# The subset below is deliberately small: block mappings, block sequences and
+# single-line scalars, spaces only. No flow collections, anchors or multi-line
+# scalars.
+#
+# Worked entries (comments only — the document itself seeds the routes this
+# workspace's `dev/model-routing.yaml` reaches, each explicitly unpriced):
+#
+#   aws/us.anthropic.claude-sonnet-5-5:
+#     - effective_from: "2026-12-01T00:00:00Z"
+#       basis: per_token
+#       rates:
+#         input: 3.00
+#         output: 15.00
+#         cache_read: 0.30
+#         cache_write: 3.75
+#
+#   modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216:
+#     - effective_from: "2026-12-01T00:00:00Z"
+#       basis: capacity_endpoint
+#       rates:
+#         gpu_hour_usd: 3.50
+#         idle_capacity_usd: 0.40
+#
+#   i-0dca88d476ef46dfc:
+#     - effective_from: "2026-12-01T00:00:00Z"
+#       basis: host_interval
+#       rates:
+#         hour_usd: 0.0416
+#         ebs_gb_month_usd: 0.08
+
+schema: 1
+
+models:
+  modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "no confirmed capacity-endpoint rate; set from the Modal invoice"
+  modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "no confirmed capacity-endpoint rate; set from the Modal invoice"
+  aws/us.anthropic.claude-sonnet-5-5:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "Bedrock rate unconfirmed; set from the AWS invoice"
+  aws/us.anthropic.claude-opus-5-6:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "Bedrock rate unconfirmed; set from the AWS invoice"
+  aws/us.openai.gpt-6.3-astra:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "Bedrock rate unconfirmed; set from the AWS invoice"
+  aws-mantle/deepseek.v3.2:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "Mantle rate unconfirmed; set from the AWS invoice"
+  gcp/google/gemini-4-neon:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "GCP rate unconfirmed; set from the GCP billing export"
+  gcp/gemini-3.5-flash-lite:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "GCP rate unconfirmed; set from the GCP billing export"
+  codex-modal:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "subscription executor; no metered rate"
+  codex-bedrock:
+    - effective_from: "1970-01-01T00:00:00Z"
+      unpriced: "subscription executor; no metered rate"
+
+# Credit pools allocate deterministically across projects *before* any
+# filtering, in one pass, so the project amounts always sum to the pool. A
+# balance of `unknown` is first-class and never `0`.
+credit_pools: []
