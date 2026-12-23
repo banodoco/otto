@@ -5,6 +5,8 @@
 [Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (active)
 <!-- block:delivery-links:end -->
 
+**Formal contract:** [contract.md](contract.md) — the `pack.toml` v1 schema, `[[packs]]` selection, the three decisions (install, select, execute), the `.otto/` tracked-versus-gitignored split, version-stamped overrides, the tracked provenance shards, the provider and adapt protocols, Facts v1 and intent spans, the declared ordered extension point, and the thin `Inventory` protocol with its fixture contract, fixed at `PK-1` and gated by `RS1`. This plan cites that contract; it does not restate it.
+
 **Project:** Interoperable packs and Semantic PRs
 
 **Goal:** Any Otto workspace can pin, select and share interoperable packs from any Git source, run their declared tools and checks deterministically and offline, and carry perspective-driven Semantic PRs that rebase themselves as the workspace, its templates and its sibling packs change.
