@@ -41,7 +41,13 @@ from .fence import (
     ReservationRefused,
 )
 from .shadow import Decision, ShadowLedger, diff_shadow_decisions
-from .runner import ControllerRunner, ScheduleSpec, load_schedules
+from .runner import (
+    ControllerRunner,
+    ScheduleSpec,
+    check_wake_role_consistency,
+    load_schedules,
+    wake_role_conflicts,
+)
 
 __all__ = [
     "DEFAULT_BLOB",
@@ -66,6 +72,8 @@ __all__ = [
     "ControllerRunner",
     "ScheduleSpec",
     "load_schedules",
+    "wake_role_conflicts",
+    "check_wake_role_consistency",
     "Decision",
     "ShadowLedger",
     "diff_shadow_decisions",
