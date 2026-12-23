@@ -229,6 +229,23 @@ Authority:
     per-artefact digests) to an `N` worker; the Qualifier keeps the judgment and the
     final verdict. The helper grant is `N`; record any shortfall.
 
+Launch preflight (assert, do not assume — fail loudly, never degrade silently):
+  - Model resolution: confirm the host's `modelRoles` resolves `N`/DeepSeek to the
+    intended deployment, and that `~/.omp/agent/config.yml` is synced (run `sync-omp`
+    after any `modelRoles` edit). Then SPAWN one real `scout`/`task` subagent and prove,
+    from its observed route line, that it actually ran on route `N` / DeepSeek — a
+    silent fallback to Neon is a launch failure, not a pass. Record the observed route.
+  - GitHub broker auth: verify `gh` is authenticated and can read the candidate repo and
+    its workflows BEFORE the first live pass; a passed preflight with an unauthenticated
+    broker is void.
+  - Record each assertion's exact command and exit on the Qualification issue.
+
+Feedback loop (durable, not ad-hoc):
+  - Every 3h, fold live qualification friction back into the CANONICAL sources:
+    this `qualifier` role and brief, and the new-role/host launch process
+    ([Start a session](start-session.md)). A friction that is not yet encoded there is
+    not fixed — file the concrete PR/backlog item, never just a nudge comment.
+
 Evidence home (one rolling PR, batched at checkpoints):
   - ONE SHA-keyed evidence PR per candidate, keyed by the candidate SHA and carrying
     `checks.md`. Use one rolling PR for the whole qualification rather than a PR per
