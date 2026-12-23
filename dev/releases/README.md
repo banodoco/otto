@@ -25,7 +25,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | --- | --- |
 | [Consolidate Otto around one neutral core](architecture-consolidation.md) (active) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
-| [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
+| [Extend an organisation with packs](extensions.md) (active) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
 | [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) |

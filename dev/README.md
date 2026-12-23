@@ -16,6 +16,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Comms lines and CLI](projects/comms-lines-and-cli/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
+- [Interoperable packs and Semantic PRs](projects/interoperable-packs/plan.md)
 - [Live improvement loop](projects/live-improvement-loop/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
 - [Organisational communication](projects/organisational-communication/plan.md)
