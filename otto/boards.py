@@ -29,6 +29,9 @@ DEFAULT_BOARD_TYPES = MappingProxyType({
     "DECISION": "Record a ruling by the responsible authority.",
     "DONE": "Report completion with evidence.",
     "BLOCKED": "Name an impediment, the needed decision, and independent work.",
+    # One Deep Dive record, posted only to the workspace Deep Dive log.
+    "DEEP": ("One Deep Dive record, posted only to the workspace Deep Dive log.\n"
+             "@body-fields: window, pattern, evidence, change made, escalation"),
 })
 
 _ISSUE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
