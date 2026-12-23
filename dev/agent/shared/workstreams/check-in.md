@@ -29,7 +29,7 @@ The previous cursor, task table, live attempts, [host schedule](../../../hosts/R
 
 ## Deep Dive records
 
-A Deep Dive posts **one `type: DEEP` comment** to the **workspace Deep Dive log** — for Otto development, `banodoco/otto#839` — and **never** to a role board ([the rule](otto:workstreams/check-in#deep-dive-record)). The dive is **two-pass, blind Pass 1**: the brief carries only its scope and operational boards, the Deep Dive log is a **"Pass 2 only"** link, and Pass 1 skips any older dive comments still sitting on those boards. An escalation goes separately to the recipient's board as a `type: REQUEST` linking the dive comment.
+A Deep Dive posts **one `type: DEEP` comment** to the **workspace Deep Dive log** — its address written once in `[boards] deep_dive_log = "owner/repo#N"` and posted with `otto comms dive-record` — and **never** to a role board ([the rule](otto:workstreams/check-in#deep-dive-record)). The dive is **two-pass, blind Pass 1** (`otto comms dive-brief --pass 1`): the brief carries only its scope and operational boards, refuses the Deep Dive log address, and Pass 1 skips any older dive comments still sitting on those boards; the log is a **"Pass 2 only"** link (`--pass 2`). An escalation goes separately to the recipient's board as a `type: REQUEST` linking the dive comment.
 
 ## Bias-to-action check-in
 
