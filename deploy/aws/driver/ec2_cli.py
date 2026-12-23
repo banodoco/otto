@@ -27,6 +27,19 @@ in (``home`` or ``astrid``), never a routing search path: for
 workspace-specific routing pass ``--routing-file`` or set
 ``OTTO_MODEL_ROUTING``. Each command prints one JSON object to stdout and
 returns ``0`` on success or ``2`` on a launcher refusal.
+
+Two Astra §1/§2 behaviours live here rather than in the transport:
+
+* ``run --detach`` waits **at most** ``--detach-wait`` seconds (default 10) for
+  an ``ACCEPTED`` / ``STARTED`` / ``WAITING_FOR_SETUP`` receipt. A
+  ``SETUP_FAILED`` receipt exits non-zero and names the stage; a window that
+  elapses with no proof either way returns the ``job_id`` with
+  ``"receipt": "UNCONFIRMED"`` and **never** implies submission failed and
+  **never** resubmits. ``--detach-wait 0`` skips the check.
+* ``ready --workspace <home|astrid>`` reports transport readiness **unchanged**
+  and adds a workspace verdict of ``READY`` / ``NOT_READY`` / ``UNKNOWN``. A
+  legacy host supplies no workspace evidence and reports ``UNKNOWN``, so no
+  Lambda or CloudFormation redeploy is required.
 """
 
 from __future__ import annotations
@@ -48,6 +61,8 @@ from .ec2_fleet_transport import (
     DEFAULT_RETRY_ATTEMPTS,
     DEFAULT_RETRY_BASE_DELAY,
     INSTANCE_TYPES,
+    READINESS_STATES,
+    READINESS_WORKSPACES,
     SESSION_PROVIDERS,
     TOOL_MODES,
     WORKSPACES,
@@ -57,8 +72,10 @@ from .ec2_fleet_transport import (
     RetryPolicy,
     ValidationError,
     codex_models,
+    compute_inner_job_timeout,
     detect_aws_bin,
     session_provider,
+    workspace_readiness,
 )
 from .job_store import JobRecord, JobStore, default_jobs_path
 
@@ -74,6 +91,30 @@ TERMINAL_STATES = frozenset(
 #: the fleet to report a terminal status, so a poll never abandons a job whose
 #: own budget is still open.
 DRAIN_MARGIN_SECONDS = 300.0
+
+#: The default receipt window, in seconds, for ``run --detach`` (Astra §1): the
+#: launcher waits **at most this long** for a receipt the fleet accepted the
+#: job. ``--detach-wait 0`` skips the check and returns immediately.
+DETACH_WAIT_SECONDS = 10.0
+
+#: The worker's own words for "I have the job": a receipt that submission was
+#: accepted. Any of these proves the job exists on the worker side.
+RECEIPT_ACCEPTED_STATES = frozenset({"ACCEPTED", "STARTED", "WAITING_FOR_SETUP"})
+
+#: The worker's word for "setup failed": a hard, non-zero, terminal receipt. The
+#: driver surfaces the exact stage and never auto-resubmits.
+RECEIPT_FAILED_STATE = "SETUP_FAILED"
+
+#: The receipt verdict when the window elapses with no proof either way. It is
+#: **not** a failure of submission: the job id is returned and the caller may
+#: poll. It must never be read as "submission failed" and never triggers a resubmit.
+RECEIPT_UNCONFIRMED = "UNCONFIRMED"
+
+#: Response fields that may carry a job's receipt/status, in preference order.
+RECEIPT_FIELDS = ("receipt", "setup_stage", "status", "state", "job_status")
+
+#: Response fields that may name a failure stage.
+RECEIPT_STAGE_FIELDS = ("stage", "setup_stage")
 
 
 def poll_deadline_seconds(minutes: int, timeout: float | None) -> float:
@@ -169,6 +210,9 @@ def build_parser() -> argparse.ArgumentParser:
     ready = commands.add_parser("ready", parents=[config],
                                 help="Report whether one host can take a job.")
     ready.add_argument("--instance-id", required=True)
+    ready.add_argument("--workspace", default=None, choices=list(READINESS_WORKSPACES),
+                       help="also report workspace readiness (READY/NOT_READY/UNKNOWN) "
+                            "for this workspace; a legacy host answers UNKNOWN")
 
     extend = commands.add_parser("extend", parents=[config],
                                  help="Extend one host's lease by up to 8 hours.")
@@ -209,10 +253,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--owner", default=None,
                      help="optional owner label to claim the host's lease")
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
+    run.add_argument("--detach-wait", type=float, default=DETACH_WAIT_SECONDS,
+                     help="seconds to wait for an ACCEPTED receipt after submit "
+                          f"(default {DETACH_WAIT_SECONDS:g}; 0 skips the check)")
     run.add_argument("--command-id", default=None, help="poll with this command id")
     run.add_argument("--interval", type=float, default=15.0, help="poll interval seconds")
     run.add_argument("--timeout", type=float, default=None,
                      help="poll deadline seconds (default: --minutes + 300s drain)")
+    run.add_argument("--inner-timeout", type=float, default=None,
+                     help="explicit worker-side deadline seconds; the inner deadline "
+                          "derived from --minutes is used when unset")
 
     messages = commands.add_parser("messages", parents=[config], help="Read a job's messages.")
     messages.add_argument("--job-id", required=True)
@@ -354,12 +404,81 @@ def _record_job(store: JobStore | None, job: Mapping[str, Any], *, model: str,
         print(f"warning: could not record job {job_id} locally: {exc}", file=sys.stderr)
 
 
+def _receipt_state(result: Mapping[str, Any]) -> str | None:
+    """The receipt/status word a fleet reply carries, normalised to upper case.
+
+    The worker's own state machine names ``ACCEPTED``, ``WAITING_FOR_SETUP``,
+    ``STARTED`` and ``SETUP_FAILED``; the fleet may pass any of them through
+    under ``receipt``, ``status``, ``state`` or ``job_status``, so each of those
+    fields is read in turn and the first word that names a state wins.
+    """
+
+    for field_name in RECEIPT_FIELDS:
+        value = result.get(field_name)
+        if isinstance(value, str) and value.strip():
+            word = value.strip().upper()
+            if word in RECEIPT_ACCEPTED_STATES or word == RECEIPT_FAILED_STATE:
+                return word
+    return None
+
+
+def _receipt_stage(result: Mapping[str, Any]) -> str | None:
+    """The setup stage named by a ``SETUP_FAILED`` reply, when the worker names one."""
+
+    for field_name in RECEIPT_STAGE_FIELDS:
+        value = result.get(field_name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _await_receipt(args: argparse.Namespace, fleet: Ec2FleetTransport,
+                   job: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Wait at most ``--detach-wait`` seconds for an ACCEPTED receipt (Astra §1).
+
+    Submission already happened, so this never reports submission failed and
+    never resubmits: it only classifies the receipt. On ``SETUP_FAILED`` the
+    caller is told the exact stage and the command exits non-zero; on the window
+    elapsing with no proof either way the reply carries
+    ``"receipt": "UNCONFIRMED"`` and the job id, so the caller may poll.
+    """
+
+    wait = args.detach_wait
+    if wait is None or wait <= 0:
+        return {**job, "receipt": RECEIPT_UNCONFIRMED}
+    job_id = job.get("job_id")
+    command_id = job.get("command_id")
+    if not job_id or command_id is None:
+        return {**job, "receipt": RECEIPT_UNCONFIRMED}
+    deadline = time.monotonic() + float(wait)
+    result: Mapping[str, Any] = job
+    while True:
+        state = _receipt_state(result)
+        if state == RECEIPT_FAILED_STATE:
+            stage = _receipt_stage(result)
+            detail = f"SETUP_FAILED at stage {stage}" if stage else "SETUP_FAILED"
+            raise ValidationError(
+                f"job {job_id} reported {detail}; not resubmitting",
+                job_id=str(job_id), stage=stage, receipt=RECEIPT_FAILED_STATE)
+        if state in RECEIPT_ACCEPTED_STATES:
+            return {**result, "receipt": state}
+        if time.monotonic() >= deadline:
+            return {**result, "receipt": RECEIPT_UNCONFIRMED,
+                    "detail": f"no receipt within {wait:g}s; job {job_id} may still be starting"}
+        time.sleep(min(args.interval, max(0.1, deadline - time.monotonic())))
+        result = fleet.poll_result(str(job_id), args.instance_id, str(command_id))
+
+
 def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
          store: JobStore | None = None) -> Mapping[str, Any]:
     model = _resolve_model(args)
     provider = session_provider(model, codex=codex_models())
     if args.resume_job is not None:
         _guard_resume(args, provider, store)
+    if getattr(args, "inner_timeout", None) is not None:
+        # An explicit inner deadline is validated against the outer lease, so a
+        # job never asks to run past the lease that funds it.
+        compute_inner_job_timeout(args.minutes, args.inner_timeout)
     job = fleet.submit_job(
         instance_id=args.instance_id,
         prompt=_read_run_prompt(args),
@@ -373,7 +492,7 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
     )
     _record_job(store, job, model=model, provider=provider, args=args)
     if args.detach:
-        return job
+        return _await_receipt(args, fleet, job)
     job_id = job.get("job_id")
     command_id = args.command_id or job.get("command_id")
     if not job_id or command_id is None:
@@ -450,7 +569,13 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
     if command == "status":
         return fleet.status(args.instance_id)
     if command == "ready":
-        return fleet.ready(args.instance_id)
+        transport = fleet.ready(args.instance_id)
+        if getattr(args, "workspace", None) is None:
+            return transport
+        # Transport readiness is unchanged; the workspace probe is reported
+        # beside it, so a legacy host answers UNKNOWN without a redeploy.
+        return {**transport, "workspace_readiness": workspace_readiness(
+            args.instance_id, args.workspace, transport)}
     if command == "messages":
         return fleet.messages(args.job_id)
     if command == "outputs":
