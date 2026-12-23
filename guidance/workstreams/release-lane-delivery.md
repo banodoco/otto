@@ -201,6 +201,29 @@ Push and preserve in-flight work, or explicitly inventory local/unpushed work an
 
 Use [Release qualification and closure](release-qualification.md#procedure). The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one. The lead also dispositions every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) as `landed`, `carried` or `declined` before the release closes.
 
+#### Release qualification triggers and ownership
+
+Two triggers start qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence).
+
+- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.
+- **Automatic Freeze and full qualification** — once **all three** hold, within **one Fast Pulse**:
+  1. every plan and fix row is `merged` on `release/<N>/main` or explicitly `carried` (no row still open);
+  2. **zero** new failures against the served release on the exact head;
+  3. `unresolved(release) == []` — every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) has reached one terminal state (`landed`, `carried` or `declined`).
+
+  At that point the Release Lead freezes the exact integrated candidate and runs the full qualification in the same pass. No separate authorisation is needed: the trigger *is* the authorisation within the release's accepted bar.
+
+**Cut-date backstop.** When the automatic trigger has not fired by the declared cut date, the Release Lead reserves `cut date − (full run + one fix + re-run)` to prove or fail the release. Any plan or fix row still unfinished at that reserve line is escalated to the **Owner** as an unfinished item — carried or cut by the Owner's decision, never silently absorbed.
+
+**Early cut — assigned to the Initiative Lead.** The Initiative Lead never freezes and never runs a qualification check; its cut role is to **flag** an early cut when **all four** conditions below hold at the same time, then hand the Release Lead the facts. Flagging is not deciding — the Release Lead confirms the facts and the Owner decides (see the [request template](programme-triage.md#early-cut-request)). The four conditions are:
+
+1. **>= 80%** of included plans are `merged` on `release/<N>/main`, with **at least one complete headline promise** landed;
+2. **<= 3** plans remain, each forecast to take **more than one full qualification cycle**, or with **zero landings across two Deep Dives / 24h**;
+3. **no landed plan depends on the remaining tail**, and **no never-slips item sits in the tail**;
+4. **`Release N-1` is already published** or will be published before `N` qualifies.
+
+If the tail is **entangled** with landed work — a shared surface, pin or contract — the Initiative Lead must **not** propose a cut; it asks the Release Lead for a **separation plan** instead, so the tail can be decoupled before any cut is considered.
+
 Freeze or identify the exact integrated candidate as the local bar requires. Separate project acceptance, package/release publication, installed artifact identity and actual consumer adoption. A version string, tag, reviewed PR or merged project does not establish qualification. Verify the immutable source-to-artifact mapping and actual authorized publication decision; do not move tags or consumer pins, turn on live automation, or spend without authority. Required missing/stale proof blocks qualification; explicitly record accepted limitations at the proper decision level. Use the selected workspace's accepted qualification/publication/carry procedure and guard when available; the lead remains the accountable receiver for missing claims. If the required guard or integrated proof does not exist, stop at that boundary rather than inventing a passing check or publication command. This page only hands off those decisions and evidence.
 
 When work is carried, the lead and receiving owner record moved scope, existing canonical project/task and continuing lane refs, exact continuation head, decisions, holds, evidence, consumed reviews, actual receiver or explicitly unassigned state. Preserve the sending release's historical result; do not duplicate the lane or overwrite progress. Reconcile retained writers and changed local custody before continuing.
