@@ -151,7 +151,7 @@ FLAT_MODULES = {
                "runs impact send templates"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
-    "packs:boards": "boards comms comms_inbox correspondence health provisioning",
+    "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
     "packs:delivery": (
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
@@ -161,7 +161,7 @@ FLAT_MODULES = {
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
     "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
-                      "adherence worker_brief usage ready coordination checkin"),
+                      "adherence worker_brief usage ready coordination"),
     # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
 }
 
