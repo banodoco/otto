@@ -26,13 +26,24 @@ The lane grants and accepted briefs, repository and branch heads, pull-request a
 
 3. **Check the portfolio's standing PR queue.** Read the open-PR queue across the configured repositories — the `READY` set, anything in `NEEDS-DECISION` past 48 hours, non-trunk bases, and the open-PR WIP cap. When PRs accumulate systematically, fix the shared PR-spawning or CI machinery at [its one home](improve.md) instead of sweeping the queue by hand; route a stalled active-release PR to its owning Lead as one next action, leaving that Lead the merge or close.
 
-4. **Audit the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)).
+4. **Decide flow (`FEED` / `DRAIN`).** Straight after the queue read, decide whether each lane is fed or drained, from the [starting thresholds](../settings.md#feeds-and-drains) and the facts the pass just gathered. One open `FLOW` request per Lead at a time, and its reply-by is a time, never `none`. A flow check is exempt from the *"productive only when a pattern has recurred"* clause below: it fires on the state the pass measures, not on a recurrence.
 
-5. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
+    Send it as a structured `REQUEST`, never a silent `NOTE` — a message the Lead is not asked to answer is not a prompt:
 
-6. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
+    ```text
+    type: REQUEST
+    FLOW: FEED|DRAIN | evidence=<runway, slots, drain time, refs> | ask=<choose accepted work, or finish queue first> | reply-by=<time>
+    ```
 
-7. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action. **Challenge every open `Owner-HOLD` this pass:** re-test its stated reason against the raw record, and if that dependency does not actually block the held project, surface the hold to the Owner for release — a stale hold that quietly parks unrelated work is itself a finding, not a reason to wait.
+    `evidence` carries the measured runway, the idle approved slots, the drain time and the raw references behind them. `ask` is one of two things and never a ranking: **feed** asks the Lead to choose which accepted, dependency-free pack to start, and **drain** asks it to finish the queue before accepting more. A `FEED` lists the eligible packs **unranked** so the Lead makes the choice ([flow prompts stop at the lane boundary](../roles/chairman.md#authority)); a `DRAIN` is a recommendation the Lead may decline, never a hold. Two limits keep prompts from becoming a reporting tax: **one open `FLOW` request per Lead**, and a **24h cooldown** before re-prompting the same Lead **unless the lane's state flips** (a `FEED` lane that turns `DRAIN`, or the reverse) — a re-prompt inside the cooldown with no state change is itself a finding. Each prompt counts toward the **three-action cap** below like any other action. **Repair a broken dispatcher before feeding its lane:** a `FEED` sent to a lane whose dispatcher is not proven to launch, wake and land work only piles up accepted work behind a silent scheduler, so the machinery fix comes first and the feed waits behind it ([prove the dispatchers](../roles/chairman.md#responsibilities)).
+
+5. **Audit the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)).
+
+6. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
+
+7. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
+
+8. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action. **Challenge every open `Owner-HOLD` this pass:** re-test its stated reason against the raw record, and if that dependency does not actually block the held project, surface the hold to the Owner for release — a stale hold that quietly parks unrelated work is itself a finding, not a reason to wait.
 
 ## Fast Pulse and Deep Dive
 
@@ -48,7 +59,7 @@ The Chairman keeps the same [two depths](../settings.md#check-in-cadence) as eve
 
 - **Systemic failures** — one machinery fault recurring across two or more Leads or lanes, not a single-lane bug.
 - **False claims** — sample one claim on an independent model family and check it against raw Git/GitHub evidence.
-- **Fresh eyes** — the [fresh-eyes pattern](check-in.md#fast-pulse-and-deep-dive): each dive is its own scheduled top-level route `T` session, given only its brief, directing its own cheap read-only route `N` (`default_route`) scouts and judging for itself. The scouts partition by population — `Leads → Orchestrators`, `Orchestrators → Projects`, dispatcher and wait forensics, and one **contract-blind** scout that traces stalled or slow items backward from the raw events — and the route `T` session then verifies two claims itself and runs up to two targeted follow-up scouts.
+- **Fresh eyes** — the [fresh-eyes pattern](check-in.md#fast-pulse-and-deep-dive): each dive is its own scheduled top-level route `T` session, given only its brief, directing its own cheap read-only route `N` (`default_route`) scouts and judging for itself. The scouts partition by population — `Leads → Orchestrators`, `Orchestrators → Projects`, dispatcher and wait forensics, and one **contract-blind** scout that traces stalled or slow items backward from the raw events — and the route `T` session then verifies two claims itself and runs up to two targeted follow-up scouts. The eleven scout questions below are **split across those same four scouts**, and the scouts answer them in **two ordered passes**, never one ([two-pass order](#two-pass-scout-order)).
 - **Rules to promote or delete** — each rule either becomes a check in code or leaves the page.
 
 The dive is also a **behavioral conformance and responsibility-chain meta-audit**, scoring behaviour and not only state, under one set of rules:
@@ -58,6 +69,41 @@ The dive is also a **behavioral conformance and responsibility-chain meta-audit*
 - **Stop at the first edge that could act.** Blame the first edge that had both the information and the authority to act and did not — `Release/Initiative Lead → Orchestrator`, `Orchestrator → Project/Worker`, `Chairman → Shared Machinery` — then route a product or lane finding to that Lead alone, never to a project card.
 - **Close the loop or repair the mechanism.** Record the root cause and one observable outcome for the next pass; a second consecutive miss on the same item triggers a wake or a machinery repair, never another passive comment.
 - **Split the write authority.** This pass unblocks, routes and repairs broken machinery, capped at **three actions, including carry-overs**, and never edits a role or workstream rule. A `Design gap` candidate, or a rule the dive would promote to a check or delete, is forwarded with its evidence to the [24h Behaviour Improver](../settings.md#check-in-cadence), the sole owner of rule changes.
+
+### Two-pass scout order
+
+The scouts ask the eleven questions below as **falsifiable** questions — each one names the fact, the window and the raw source that would settle it, so an answer is `TRUE`, `FALSE` or `UNREADABLE` and never a summary. They answer them in two ordered passes, and the order is the point: **Pass 1 is blind**. A scout that has already read the last `DEEP` record, or a prior ruling on the same lane, will report that prior view back instead of what it just measured, so **no scout opens a past ruling or a prior `DEEP` record during Pass 1**. The provisional facts are written down **before** history is read; the route `T` session enforces this order and a scout that has already consulted history reports that it did.
+
+**Pass 1 — blind raw facts (questions 1–9).** Facts only, from Git, GitHub, boards, dispatcher receipts and host telemetry; no past rulings, no prior `DEEP` records, no decision lines. The pass ends by **saving the provisional lane state** — one row per lane — which Pass 2 then tests:
+
+1. **Unanswered Lead asks and their age.** For each Lead, the `REQUEST`/`BLOCKED` messages addressed to it with no `ANSWER`, and the age of the oldest.
+2. **Per-lane runway and the earliest-emptying task.** For each lane, the unblocked accepted work and the 24h start rate as [runway](../settings.md#feeds-and-drains), and the task that empties it first.
+3. **Accepted packs with zero unmet dependencies.** Accepted, dependency-free packs with no unmet dependency, no other holder and no shared-writer conflict.
+4. **The blocker holding the most downstream tasks, and who can clear it.** The one blocker with the largest downstream task count, and the exact role with the authority to release it.
+5. **Approved slots idle while READY tasks exist, and the last dispatcher receipt.** Idle approved slots against the `READY` tasks that could fill them, plus the timestamp and result of the last dispatch receipt.
+6. **6h and 24h PRs: becoming `READY` versus merged.** In each window, how many pull requests turned `READY` and how many merged.
+7. **The longest `READY` PR wait, by stage.** The stage a `READY` pull request waits in longest — check/CI, acceptance, broker or rebase — and the wait in time.
+8. **Failure signatures hitting two or more lanes.** The same failure signature appearing in **two or more** lanes, named as one signature.
+9. **The longest event gaps on the three slowest items, and what ended each.** For the three slowest items, the longest gap between events and the event that ended it.
+
+**Pass 2 — history overlay (questions 10–11).** Only now does a scout open a decision line or a prior `DEEP` record, and only to test the provisional state it saved:
+
+10. **Which decision-line triggers are now true, false or unreadable.** For every decision line, whether its `unblock_when`, `review_by` and `because` trigger holds **now**, read against the raw record rather than the ruling's own wording.
+11. **Did the last `FLOW` request lead to a merge?** For each Lead, whether the last `FEED`/`DRAIN` request was answered and whether it produced the merge it asked for.
+
+### Memory without anchoring
+
+The overlay turns each decision line into a checkable disposition, so a ruling written months ago is re-tested rather than obeyed. Read a line's finding from Pass 2 and apply exactly one row:
+
+| Finding on the decision line | Disposition |
+| --- | --- |
+| `unblock_when` is **`False` before `review_by`** | **Respect it.** The line is doing its job: leave the delay in place and do not re-open it early. |
+| `unblock_when` is **now `True`** | **Ask the ruling's authority to release it** — the authority that wrote the line, never the scout — so the release is a recorded ruling rather than a silent expiry. |
+| **`review_by` has passed** | **Recheck, and renew only on new evidence.** A passed `review_by` is not itself a release; renew once with the evidence that moved, and a **second renewal goes to the authority** as a keep-or-release decision. |
+| **`because` is disproved** | **Reopen even if the trigger is `False`.** A line whose stated reason no longer holds is stale whatever its condition says, and the authority re-rules it. |
+| **`Unreadable`** | **Keep it and assign a testable rewrite.** An unreadable trigger is a defect in the line: keep the line live and replace the vague trigger with one naming a PR, check, count or date. |
+
+A **cleared trigger never silently lifts an `owner_only` hold**: where the line is `owner_only`, the Chairman reports the cleared trigger to the Owner and the hold stands until the Owner lifts it ([owner holds](../settings.md#owner-holds)).
 
 ## Intake
 

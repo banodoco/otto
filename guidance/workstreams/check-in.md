@@ -1,7 +1,7 @@
 ---
 description: Reconcile active assignments and report progress at the agreed cadence or milestone.
 parent: otto:workstreams/coordination
-applies_to: leader, orchestrator, manager, worker
+applies_to: chairman, leader, orchestrator, manager, worker
 ---
 
 # Check in
@@ -28,7 +28,7 @@ The addressed STATUS or milestone names what changed, next action, blockers and 
 
 ## Report by role
 
-Leads, orchestrators and managers post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
+Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
 
 ## The check-in line
 
@@ -57,8 +57,9 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 ### Deep Dive — the fresh-eyes pattern
 
 - **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope, the boards and the prior `DEEP` records. The audited role prepares no dossier and no curated summary for it; a curated summary would pass that role's blind spots straight through.
+- **Two passes, raw facts before history.** The dive reads in two ordered passes so the record it is auditing cannot anchor it: **Pass 1 collects the blind raw facts and writes them down**, and **only in Pass 2 does the session open the prior `DEEP` records and the decision lines**. A dive that reads the prior `DEEP` records first is not independent — it reports the previous view back as if it had measured it — so the provisional facts are saved before any history is opened, and the [Chairman meta check-in](chairman-meta-checkin.md#two-pass-scout-order) carries the eleven questions in that order.
 - **It investigates for itself.** The route `T` session decides what to look at, selects and directs its own cheap, read-only route `N` (`default_route`) `scout` helpers to map the lay of the land, follows anomalies on its own, and makes its own calls. It never grades the audited role inline from that role's own session.
-- **Verify and record.** It verifies **one random claim** against the raw Git/GitHub record before accepting the rest, writes one `DEEP` record in the fixed format below, and escalates only the one decision that is not its own.
+- **Verify and record.** After Pass 1's provisional facts are saved and Pass 2 has overlaid the history, it verifies **one random claim** against the raw Git/GitHub record before accepting the rest, writes one `DEEP` record in the fixed format below, and escalates only the one decision that is not its own.
 
 ### Fast Pulse and Deep Dive by role
 

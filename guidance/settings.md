@@ -7,7 +7,7 @@ description: Read stable defaults and the actual run choices that may override t
 These are Otto defaults, not a run's binding record. An accepted run can choose a supported alternative within its authority; a workspace value overrides the matching anchor, never a law. An unavailable tool or model is not made available by a setting.
 
 ## Check-in cadence
-<!-- applies_to: leader, orchestrator, manager -->
+<!-- applies_to: chairman, leader, orchestrator, manager -->
 Two depths govern every continuing role: a **Fast Pulse** on an actual wake event and a scheduled **Deep Dive**. Intervals are settings that may narrow or widen; the laws they serve may not ([override precedence](#override-precedence)). A worker reports milestones instead ([check-in](workstreams/check-in.md#report-by-role)).
 
 | Role | Fast Pulse | Deep Dive |
@@ -17,7 +17,37 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 | Initiative Lead | `board_wake` event + 6h fallback | 12h |
 | Chairman | native wake + 1h, exception-only | 24h |
 
-A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that pass, and stays silent when nothing changed. A **Deep Dive** is a fresh, independent look at the level below, defined in [check-in](workstreams/check-in.md#report-by-role): it runs as its own scheduled top-level route `T` session — never a soft clause inside a pulse — given only its brief (scope, boards, prior `DEEP` records), and that session directs its own cheap, read-only route `N` (`default_route`) scouts, so no role grades its own homework inline. The Chairman's Deep Dive is the merged behaviour-improver pass.
+A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that pass, and stays silent when nothing changed. A **Deep Dive** is a fresh, independent look at the level below, defined in [check-in](workstreams/check-in.md#report-by-role): it runs as its own scheduled top-level route `T` session — never a soft clause inside a pulse — given only its brief (scope, boards, prior `DEEP` records), and that session directs its own cheap, read-only route `N` (`default_route`) scouts, so no role grades its own homework inline.
+
+**The 6h and 24h Chairman Deep Dive, and the separate Behaviour Improver.** These are **two different obligations with two different owners**, and neither is the other's interval, so the table above is read as written:
+
+| Obligation | Interval | Owner | What it does |
+| --- | --- | --- | --- |
+| Chairman Deep Dive | as in the table above | the Chairman | the adherence and machinery pass over the portfolio, run as the Chairman's own route `T` session |
+| Behaviour Improver | 24h | its own role | grading role behaviour and holding the **sole** write authority over role and workstream rules |
+
+The Chairman's Deep Dive **never edits a rule**: a `Design gap` candidate, or a rule the dive would promote to a check or delete, is *forwarded* to the Behaviour Improver with its evidence ([split the write authority](workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)), which is what keeps the two from colliding. A pass that instead merged them — the dive quietly amending the rule it is auditing — is the failure this split exists to prevent, and 24h is the Behaviour Improver's own cadence, never a second name for the Chairman's.
+
+## Feeds and drains
+<!-- applies_to: chairman -->
+How the Chairman decides whether a lane needs work (`FEED`) or needs to finish what it holds (`DRAIN`), prompt the accountable Lead, and record the decision ([meta check-in](workstreams/chairman-meta-checkin.md#procedure), [flow prompts stop at the lane boundary](roles/chairman.md#authority)). These are **starting thresholds**: a workspace may tighten or loosen them, and a measured state near a boundary is reported with its numbers rather than rounded to a verdict. Every threshold is read from the measurements and raw references the pass already collected, never from a lane's own summary.
+
+| Decision | Fires when | Trigger |
+| --- | --- | --- |
+| `FEED` | **ALL** true | runway `<12h`; an approved slot has been idle for 2 pulses; an accepted, dependency-free pack exists; drain time `<4h`; no overdue Lead ask |
+| `DRAIN` | **ANY** true | drain time `>8h`; the oldest `READY` PR is `>6h`; `READY` arrivals exceed merges for 2 windows; trunk is red or a freeze is active; `2+` overdue Lead asks |
+| `UNKNOWN` | — | a measurement is missing or unreadable: **don't prompt**, report the gap and fix the read |
+
+- **`DRAIN` wins.** When both columns fire, the lane is drained: a lane with more finished work than it can land does not need another pack on top, and feeding it only lengthens the queue that is already the problem.
+- **`UNKNOWN` is not a verdict.** An unmeasured runway or drain time is never read as healthy or as empty; the pass names which measurement is missing and treats it as a machinery gap, not as permission to prompt.
+- **No overdue Lead ask.** A lane with an unanswered ask older than its reply-by is not fed: the answer, not another pack, is what unblocks it.
+
+**Definitions.** Both measures are rates over the observed window, computed from the raw record, and quiet work is never counted as progress:
+
+- **Runway** = `unblocked accepted work / 24h start rate` — in hours, how long the lane's unblocked accepted work lasts at the rate it actually starts work. A lane with no observed starts in the window has no start rate, so its runway is `UNKNOWN` rather than infinite.
+- **Drain time** = `READY PRs / observed merges per hour` — in hours, how long the lane's finished pull requests take to land at the merge rate actually observed. A window with no merges has no observed merge rate, so its drain time is `UNKNOWN` rather than zero.
+
+A count of accepted work is not a runway and a count of open pull requests is not a drain time; both are read against the rate, so a lane can hold plenty of work and still be empty on runway, or hold no work and still be unable to land what it has.
 
 ### Override precedence
 

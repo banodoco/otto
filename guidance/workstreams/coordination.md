@@ -61,3 +61,21 @@ reporting.
 ## Record decisions
 
 Keep the current ruling in its canonical plan or brief; a board message points to the ruling and exact evidence, rather than becoming a second progress record. Read a changed ruling at its source. If the owner is unavailable, the [decisions ledger procedure](owner-unavailable.md) records provisional choices without authorizing blocked work. Use [hand over](hand-over.md) to transfer custody.
+
+### The one-line decision
+
+A ruling that has to be re-derived is a ruling that will be re-litigated, so every ruling that delays, reviews or reopens work is also written as **one checkable line**, placed **beside the ruling in its canonical plan or brief** — the same document that holds the ruling, never a second ledger and never a board message that outlives the ruling:
+
+```text
+decision=<id> | ruling=<delay X> | by=<authority> | because=<fact + ref> | unblock_when=<checkable condition> | review_by=<UTC> | supersedes=<id|none>
+```
+
+- **`decision`** — a stable id, unique in its plan or brief, so a later line can supersede it by name.
+- **`ruling`** — the decision itself in one phrase: what is delayed, held or allowed.
+- **`by`** — the authority that made it, named by role.
+- **`because`** — the fact behind it **with a reference** (a PR, a commit, a check run, a count). A reason with no reference is an opinion and does not survive the next pass.
+- **`unblock_when`** — the condition that releases the line, and it must be **checkable**: it names a pull request, a check, a count or a date.
+- **`review_by`** — the UTC time the line is re-examined, whether or not `unblock_when` has fired.
+- **`supersedes`** — the id of the line it replaces, or `none`.
+
+**A vague trigger is invalid.** "Not ready", "wait for stability" or "when it makes sense" are not conditions: nothing can test them, so nobody can ever show the line is spent, and they are refused rather than recorded — the trigger must name a pull request, a check, a count or a date, or the line stays unwritten. **A superseded line leaves the active view** and remains in Git history, so the current ruling is the one live line and no reader has to choose between two: re-read the line at its source and treat the newest stating a given condition as the live one ([exact identity](../operating-contract.md#exact-identity)).
