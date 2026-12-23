@@ -108,11 +108,12 @@
 # (`banodoco/otto#174#issuecomment-7961773642`). Placed and allocated, not
 # queued: the owner opened the `extensions` release and launched PK Stage A,
 # starting PK-0/PK-1/RS1 immediately. This pack was declared exempt as "queued
-# and unallocated"; its recorded stops are RS1, RA, RT1 and R (counters = false,
-# the uncounted single/two-stop form). This entry is the policy amendment that
+# and unallocated"; its declared stops are RS1, RA and R (counters = false, the
+# uncounted single/two-stop form; RT1 is a retained uncounted taste round and is
+# not declared here). This entry is the policy amendment that
 # lands ahead of (or with) the pack's records PR, so the guard's trusted-base
 # read no longer sees an unallocated pack.
-"interoperable-packs" = { stops = ["RS1", "RA", "R"], routes = ["S", "review", "review"], counters = false }
+"interoperable-packs" = { stops = ["RS1", "RA", "R"], routes = ["review", "review", "review"], counters = false }
 
 # Otto Hub Chat — owner request, 22 December 2026. Registration only.
 # As in #717 / #718 the trusted-base check needs the records to exist before
