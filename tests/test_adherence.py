@@ -31,6 +31,7 @@ from otto.adherence import (
     GREEN,
     RED,
     UNKNOWN,
+    Subagent,
     Tick,
     append_tick,
     build_tick,
@@ -550,6 +551,131 @@ class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
                           artifact_at=12345)
         self.assertFalse(tick.ok)
         self.assertIn("artifact_at_invalid", tick.reasons)
+
+
+class SubagentRecordTests(unittest.TestCase):
+    """Every wake record lists its subagents' check and observed provider/model.
+
+    The companion to the relay's host machinery: a wake that farmed work out
+    names each subagent and the provider/model read from its session file, so a
+    subagent silently running on another route makes the record ``RED``.
+    """
+
+    def _record(self, subagents, *, outcome="ran"):
+        return build_tick("alpha", "w1", outcome, at="2026-01-01T12:00:00Z",
+                          brief=_brief("p"), subagents=subagents)
+
+    def test_a_wake_lists_each_subagent_with_its_check_and_observed_model(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="provider-a/model-x", check="ok"),
+            {"role": "reviewer", "route": "N",
+             "observed": "provider-a/model-x", "check": "ok"}])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual([s.role for s in record.subagents], ["scout", "reviewer"])
+        self.assertEqual(record.subagents[0].observed, "provider-a/model-x")
+
+    def test_a_subagent_on_another_route_makes_the_record_red(self):
+        record = self._record([
+            Subagent(role="scout", route="N",
+                     observed="provider-b/model-y", check="mismatch")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_failed:scout:mismatch", record.reasons)
+        report = evaluate([record], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        cell = report["lanes"][0]["windows"][0]
+        self.assertEqual(cell["state"], RED)
+        self.assertIn("subagent_check_failed", cell["reason"])
+        self.assertEqual(cell["subagents"][0]["observed"], "provider-b/model-y")
+
+    def test_an_unreadable_subagent_session_reads_red(self):
+        # ``unknown`` is a declared verdict but not a passing one: a session file
+        # the reader could not open never proves the subagent ran on its route.
+        record = self._record([
+            Subagent(role="scout", route="N", observed="unknown", check="unknown")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_failed:scout:unknown", record.reasons)
+
+    def test_a_subagent_missing_its_observed_model_fails(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="", check="ok")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_observed_missing:scout", record.reasons)
+
+    def test_a_subagent_with_no_route_named_fails(self):
+        record = self._record([
+            Subagent(role="scout", route="", observed="m", check="ok")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_route_missing:scout", record.reasons)
+
+    def test_a_blank_verdict_fails_rather_than_defaulting_to_a_pass(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="m", check="")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_unknown:scout:", record.reasons)
+
+    def test_a_malformed_subagent_entry_is_not_silently_dropped(self):
+        record = self._record([42])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_role_missing:0", record.reasons)
+
+    def test_a_locked_tick_with_no_subagents_stays_green(self):
+        record = self._record([], outcome="locked")
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.subagents, ())
+
+    def test_the_record_round_trips_through_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = self._record([
+                Subagent(role="scout", route="N", observed="m", check="ok")])
+            append_tick(root, record)
+            ticks, error = read_ticks(root)
+            self.assertIsNone(error)
+            self.assertEqual(ticks[0].as_dict(), record.as_dict())
+            self.assertEqual(ticks[0].subagents[0].role, "scout")
+
+    def test_read_back_keeps_a_non_ok_subagent_red(self):
+        # The C10 P1-4 defect class: a record edited to say ``ok: true`` must not
+        # hide a subagent that ran on another route.
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            "lane": "alpha", "window": "w1", "outcome": "ran",
+            "at": "2026-01-01T12:00:00Z", "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS),
+            "subagents": [{"role": "scout", "route": "N",
+                           "observed": "provider-b/model-y",
+                           "check": "mismatch"}]})
+        self.assertFalse(tick.ok)
+        report = evaluate([tick], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+
+    def test_a_record_whose_subagent_list_cannot_be_read_is_not_green(self):
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            "lane": "alpha", "window": "w1", "outcome": "ran",
+            "at": "2026-01-01T12:00:00Z", "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS), "subagents": {"role": "scout"}})
+        self.assertFalse(tick.ok)
+        self.assertIn("subagents_invalid", tick.reasons)
+
+    def test_the_supervisor_carries_subagents_into_the_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supervisor = Supervisor(
+                {"lanes": [{"name": "alpha"}], "adherence": {"windowSeconds": WINDOW}},
+                launch=lambda config: LaneRun(
+                    brief=_brief("p"),
+                    subagents=[Subagent(role="scout", route="N", observed="m",
+                                        check="mismatch")]),
+                control_dir=root / "control", session_root=root / "sessions", pid=1)
+            supervisor.run_once(now=NOW)
+            ticks, error = read_ticks(root / "control")
+            self.assertIsNone(error)
+            self.assertEqual([t.subagents[0].check for t in ticks], ["mismatch"])
+            self.assertFalse(ticks[0].ok)
 
 
 
