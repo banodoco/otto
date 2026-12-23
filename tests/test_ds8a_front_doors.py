@@ -3248,15 +3248,18 @@ print(json.dumps({
                     new = self.invoke(self.candidate, new_repo, new_root, *args)
                     self.assertEqual(old[0], 0, old)
                     if args == ("list",):
-                        # Four checks joined the fixed generic order after the
+                        # Five checks joined the fixed generic order after the
                         # pinned base: the workspace routing-table and
                         # allocation-sidecar checks (docs/contract.md), the P1-7
-                        # executable-prose detector and the P1-7 agent-test
-                        # coverage ratchet. A plain workspace produces no finding
-                        # from any of them, so the candidate inventory is the
-                        # base's own list with those four lines appended and
-                        # nothing else moved.
-                        added = ("model-routing always Check the workspace "
+                        # executable-prose detector, the P1-7 agent-test
+                        # coverage ratchet, and the PR-only shrinkage guard
+                        # (placed before model-routing). A plain workspace
+                        # produces no finding from any of them, so the candidate
+                        # inventory is the base's own list with those five lines
+                        # appended and nothing else moved.
+                        added = ("shrinkage pr Check the diff deletes no test, "
+                                 "adds no skip and weakens no criterion\n"
+                                 "model-routing always Check the workspace "
                                  "routing table\n"
                                  "allocation-valid always Check the workspace "
                                  "allocation sidecar\n"
