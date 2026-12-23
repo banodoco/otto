@@ -1,7 +1,7 @@
 ---
 description: Reconcile active assignments and report progress at the agreed cadence or milestone.
 parent: otto:workstreams/coordination
-applies_to: leader, orchestrator, manager, worker
+applies_to: chairman, leader, orchestrator, manager, worker
 ---
 
 # Check in
@@ -28,7 +28,7 @@ The addressed STATUS or milestone names what changed, next action, blockers and 
 
 ## Report by role
 
-Leads, orchestrators and managers post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness).
+Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
 
 ## The check-in line
 
@@ -56,9 +56,10 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 
 ### Deep Dive — the fresh-eyes pattern
 
-- **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope, the boards and the prior `DEEP` records. The audited role prepares no dossier and no curated summary for it; a curated summary would pass that role's blind spots straight through.
+- **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope and its operational boards. The brief **carries no prior `DEEP` records and no curated summary**: the audited role prepares no dossier, and a summary would pass that role's blind spots straight through. The workspace **Deep Dive log** is named in the brief as a **"Pass 2 only"** link — never opened in Pass 1 — and Pass 1 skips any older dive comments still sitting on its operational boards.
+- **Two passes, raw facts before history.** The dive reads in two ordered passes so the record it is auditing cannot anchor it: **Pass 1 collects the blind raw facts from the scope and operational boards alone and writes them down**, and **only in Pass 2 does the session open the workspace Deep Dive log — the prior `DEEP` records — and the decision lines**. A dive that opens the Deep Dive log first is not independent — it reports the previous view back as if it had measured it — so the provisional facts are saved before any history is opened, and the [Chairman meta check-in](chairman-meta-checkin.md#two-pass-scout-order) carries the eleven questions in that order.
 - **It investigates for itself.** The route `T` session decides what to look at, selects and directs its own cheap, read-only route `N` (`default_route`) `scout` helpers to map the lay of the land, follows anomalies on its own, and makes its own calls. It never grades the audited role inline from that role's own session.
-- **Verify and record.** It verifies **one random claim** against the raw Git/GitHub record before accepting the rest, writes one `DEEP` record in the fixed format below, and escalates only the one decision that is not its own.
+- **Verify and record.** After Pass 1's provisional facts are saved and Pass 2 has overlaid the history, it verifies **one random claim** against the raw Git/GitHub record before accepting the rest, posts one `DEEP` record to [its declared home](#deep-dive-record) in the fixed format below, and escalates only the one decision that is not its own.
 
 ### Fast Pulse and Deep Dive by role
 
@@ -85,10 +86,16 @@ Each level reads only the `DEEP` records of the level below it, never a verbal r
 
 ## Deep Dive record
 
-One record per Deep Dive, at most ten lines, five fields in this order:
+Every Deep Dive posts **exactly one `type: DEEP` comment** to the workspace's open **`"Deep Dive log — <workspace>"` issue** — its single declared home — and **never to a role board**. The log is the one place the records accumulate, so a dive is read by its next reader at one address instead of being scattered across the boards the dive audited.
+
+Write the five fields as `field: value` lines, in this order, one record per Deep Dive, at most ten lines:
 
 ```text
-window | pattern | evidence | change made | escalation
+window: <period>
+pattern: <what recurred>
+evidence: <raw machine reference>
+change made: <smallest durable correction>
+escalation: <owner and decision, or none>
 ```
 
 - **window** — the period this dive covers.
@@ -96,6 +103,8 @@ window | pattern | evidence | change made | escalation
 - **evidence** — the raw machine reference (commit, pull request, check run) you verified.
 - **change made** — the smallest durable correction at its one authoritative home.
 - **escalation** — the single decision routed upward, with its owner, or `none`.
+
+An **escalation is not part of the log entry's routing**: send it separately to the recipient's own board as a `type: REQUEST` that **links the dive comment**, so the record stays at its one home and the ask still reaches the role that must answer it. The "Deep Dive log — `<workspace>`" issue is a per-workspace convention, not a role board; the [Chairman](chairman-meta-checkin.md#fast-pulse-and-deep-dive) posts to its portfolio hub's Deep Dive log.
 
 ## Anti-amplification guardrail
 

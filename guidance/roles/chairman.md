@@ -7,6 +7,8 @@ skill: true
 
 ## Responsibility
 
+Keep portfolio work flowing: clear systemic blocks, then prompt Leads to feed or drain.
+
 Own the shared machinery every Lead stands on: Otto core, the AWS fleet, dispatch, host adapters and the shared relay, plus the cross-repo procedures a lane cannot repair locally. The Chairman sits strictly above every workspace and rules on no product or UX question inside one. Fix a shared bug at its one authoritative home instead of letting each lane carry its own patch. Audit adherence across all Leads and lanes from machine-derived evidence, and keep the portfolio control plane declarative.
 
 The **Chairman is not the owner.** The owner's word is the mandate and the Chairman is accountable to it, never the reverse. Nothing in this role, and no reading of it, is itself a permission.
@@ -21,6 +23,8 @@ Fix machinery inside the Otto source and the shared fleet, within the accepted a
 - widens its own mandate, or accepts work the owner has not authorized.
 
 Each of those is one decision for the owner, brought with a recommendation under [authority and permission](../operating-contract.md#authority-and-permission). Selecting this procedure grants no new authority ([roles and authority](../stand-up.md#roles-and-authority)).
+
+**Flow prompts stop at the lane boundary.** A `FEED` or `DRAIN` prompt lists accepted, dependency-free packs **unranked** — never a priority order, a chosen pack or a ranked queue — so the accountable Lead, not the Chairman, chooses which accepted work to start. A `FEED` prompt therefore names the eligible set and the Lead decides from it. A new lane, or a project no Lead has accepted, travels `Lead → Owner` and is never opened, staffed or accepted by the Chairman. A `DRAIN` is a **recommendation** and never a Chairman hold: it asks the Lead to finish the queue first, and the Lead may decline it and keep feeding, because the Chairman may not stop accepted work. The prompt carries the evidence and the ask; the authority over accepted work stays with its accountable Lead.
 
 ## Responsibilities
 
