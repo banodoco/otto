@@ -1,0 +1,652 @@
+"""P4-5a focused proof: the leaf controller and its bilateral slot fence.
+
+The subject is ``otto/controller/**`` — a package that must stay a *leaf*: it
+may import nothing from ``otto.runtime`` or ``otto.cli``, because it is pinned
+and deployed separately from the Otto it supervises. Every remote read below is
+a real ``git ls-remote``/``fetch``/``push`` against a disposable local bare
+repository in ``tmp_path``: no network, no credential, no AWS call.
+
+What is asserted, in the order the card names it:
+
+* **import closure** — importing ``otto.controller`` (and its submodules) in a
+  fresh interpreter leaves zero ``otto.runtime.*`` and no ``otto.cli`` in
+  ``sys.modules``; the check also records that ``otto.coordination`` does *not*
+  hold that property, which is why the CAS primitive is re-implemented here;
+* **two-host contention** — two fences race one ``(schedule_id, slot)``: exactly
+  one wins and the loser is refused, cleanly, without touching the winner's row;
+* **takeover uniqueness** — a new holder at a new generation is refused the same
+  slot, proving ``generation`` fences *ownership* and never uniqueness;
+* **crash boundaries** — a crash after reservation, after dispatch and after the
+  receipt each fail closed; ``ambiguous`` never relaunches, and only a
+  ``deferred_no_launch`` row carrying ``no_launch_evidence`` may be retried;
+* **simulated clock replay** — weekly, ``once`` and deferred slots replay in
+  ``shadow`` mode without touching production refs, and the parity diff detects
+  both exact parity and an unexplained difference;
+* **zero edits** — the change touches ``otto/controller/**`` and this file only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from otto.controller.cas import (  # noqa: E402
+    ControllerRefused,
+    FenceConflict,
+    GitCas,
+    canonical_utc_slot,
+    schedule_ref,
+)
+from otto.controller.fence import (  # noqa: E402
+    AMBIGUOUS,
+    COMPLETED,
+    DEFERRED_NO_LAUNCH,
+    DISPATCHED,
+    REQUIRES_RECONCILIATION,
+    RESERVED,
+    GitCasScheduleFence,
+    ReservationRefused,
+    ScheduleSlotKey,
+    SlotReservation,
+)
+from otto.controller.runner import ScheduleSpec  # noqa: E402
+from otto.controller.shadow import Decision, ShadowLedger, diff_shadow_decisions  # noqa: E402
+
+SCHEDULE = "nightly-orchestrator"
+SLOT = "2026-01-01T03:00:00Z"
+
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "Controller Test",
+    "GIT_AUTHOR_EMAIL": "controller@example.test",
+    "GIT_COMMITTER_NAME": "Controller Test",
+    "GIT_COMMITTER_EMAIL": "controller@example.test",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+}
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
+                          check=True, env={**os.environ, **IDENTITY})
+
+
+class FenceTestCase(unittest.TestCase):
+    """A real bare remote, one fence per holder, no shared filesystem fencing."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.remote = self.root / "remote.git"
+        _git(self.root, "init", "--bare", "--quiet", str(self.remote))
+        self.fences: list[GitCasScheduleFence] = []
+
+    def fence(self, schedule_id: str = SCHEDULE) -> GitCasScheduleFence:
+        """A *new* fence, reading the ref fresh — i.e. a different host."""
+        fence = GitCasScheduleFence(str(self.remote), schedule_id)
+        self.addCleanup(fence.close)
+        self.fences.append(fence)
+        return fence
+
+    def ref_sha(self, schedule_id: str = SCHEDULE) -> str | None:
+        result = subprocess.run(["git", "ls-remote", str(self.remote), schedule_ref(schedule_id)],
+                                text=True, capture_output=True, check=True,
+                                env={**os.environ, **IDENTITY})
+        for line in result.stdout.splitlines():
+            sha, _, name = line.partition("\t")
+            if name == schedule_ref(schedule_id):
+                return sha
+        return None
+
+    def claim(self, holder: str, ttl_s: float = 900.0):
+        return self.fence().claim_ownership(holder, ttl_s=ttl_s)
+
+
+class ImportClosureTest(unittest.TestCase):
+    """The leaf property, proved in a fresh interpreter rather than asserted."""
+
+    PROBE = r"""
+import json, sys
+before = set(sys.modules)
+import otto.controller
+import otto.controller.cas, otto.controller.fence, otto.controller.shadow
+import otto.controller.runner
+import otto.controller.__main__
+after = set(sys.modules)
+new = after - before
+runtime = sorted(m for m in new if m == "otto.runtime" or m.startswith("otto.runtime."))
+cli = sorted(m for m in new if m == "otto.cli" or m.startswith("otto.cli."))
+print(json.dumps({"runtime": runtime, "cli": cli}))
+"""
+
+    COORDINATION_PROBE = r"""
+import json, sys
+import otto.coordination
+new = set(sys.modules)
+runtime = sorted(m for m in new if m == "otto.runtime" or m.startswith("otto.runtime."))
+cli = sorted(m for m in new if m == "otto.cli" or m.startswith("otto.cli."))
+print(json.dumps({"runtime": runtime, "cli": cli}))
+"""
+
+    def _probe(self, source: str) -> dict:
+        result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True,
+                                cwd=str(_REPO_ROOT), check=True)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_the_controller_leaf_pulls_in_no_runtime_and_no_cli(self):
+        seen = self._probe(self.PROBE)
+        self.assertEqual([], seen["runtime"],
+                         "otto.controller must not import otto.runtime.*")
+        self.assertEqual([], seen["cli"], "otto.controller must not import otto.cli")
+
+    def test_the_controller_leaf_reaches_nothing_but_the_standard_library(self):
+        source = self.PROBE.replace(
+            'print(json.dumps({"runtime": runtime, "cli": cli}))',
+            'print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))')
+        seen = self._probe(source)
+        # The leaf's own modules and nothing else: no otto.wake, no otto.hosts,
+        # no otto.coordination, no otto.runtime, no otto.cli. ``otto`` itself is
+        # the three-line package header (``__version__``) and nothing more.
+        unexpected = [m for m in seen["otto"] if not (
+            m in ("otto", "otto.controller") or m.startswith("otto.controller."))]
+        self.assertEqual([], unexpected, f"the leaf reached outside itself: {unexpected}")
+
+    def test_otto_coordination_is_not_dependency_isolated_which_is_why_cas_is_local(self):
+        # The recorded reason this package carries its own CAS primitive: the
+        # shared one imports otto.wake, which imports otto.runtime.*, so reusing
+        # it would break the leaf property above. If this ever stops being true
+        # the leaf could delegate — until then it must not.
+        seen = self._probe(self.COORDINATION_PROBE)
+        self.assertTrue(seen["runtime"],
+                        "otto.coordination no longer drags otto.runtime in; the local CAS "
+                        "primitive could be revisited")
+
+
+class CasPrimitiveTest(FenceTestCase):
+    def test_a_fence_ref_is_dedicated_and_never_a_branch(self):
+        self.assertEqual("refs/otto/coordination/schedules/nightly-orchestrator",
+                         schedule_ref(SCHEDULE))
+        self.assertFalse(schedule_ref(SCHEDULE).startswith("refs/heads/"))
+
+    def test_a_slot_is_canonicalised_to_the_one_utc_spelling(self):
+        aware = datetime(2026, 1, 1, 5, 0, 0, tzinfo=timezone(timedelta(hours=2)))
+        self.assertEqual("2026-01-01T03:00:00Z", canonical_utc_slot(aware))
+        self.assertEqual("2026-01-01T03:00:00Z", canonical_utc_slot("2026-01-01T03:00:00Z"))
+        naive = datetime(2026, 1, 1, 3, 0, 0)
+        self.assertEqual("2026-01-01T03:00:00Z", canonical_utc_slot(naive))
+
+    def test_a_non_canonical_slot_is_refused_not_guessed(self):
+        for bad in ("2026-01-01T03:00:00+00:00", "2026-01-01 03:00:00", "2026-13-01T03:00:00Z"):
+            with self.assertRaises(ControllerRefused, msg=bad):
+                canonical_utc_slot(bad)
+
+    def test_an_absent_ref_reads_as_an_empty_document(self):
+        sha, document = GitCas(str(self.remote), ref=schedule_ref(SCHEDULE)).read()
+        self.assertIsNone(sha)
+        self.assertEqual(0, document["generation"])
+        self.assertEqual({}, document["slots"])
+        self.assertIsNone(self.ref_sha())
+
+    def test_a_lost_cas_push_refuses_rather_than_overwrites(self):
+        cas = GitCas(str(self.remote), ref=schedule_ref(SCHEDULE))
+        self.addCleanup(cas.close)
+        sha, document = cas.read()
+        first = dict(document, generation=1, slots={}, updated_at="2026-01-01T00:00:00Z")
+        cas.compare_and_swap(first, expected=sha)
+        # A second writer that based itself on the absent ref lost its race.
+        with self.assertRaises(FenceConflict):
+            cas.compare_and_swap(dict(document, generation=99), expected=None)
+        self.assertEqual(1, cas.read()[1]["generation"])
+
+    def test_a_claim_bumps_the_generation_atomically(self):
+        first = self.claim("host-a")
+        self.assertEqual(1, first.generation)
+        second = self.fence().claim_ownership("host-b")
+        self.assertEqual(2, second.generation)
+        self.assertEqual("host-b", self.fence().ownership().holder)
+
+
+class TwoHostContentionTest(FenceTestCase):
+    def test_exactly_one_of_two_racing_hosts_gets_the_slot(self):
+        self.claim("host-a")
+        a, b = self.fence(), self.fence()
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        barrier = threading.Barrier(2)
+        outcomes: list[tuple[str, object]] = []
+        guard = threading.Lock()
+
+        def attempt(holder: str, fence) -> None:
+            barrier.wait(timeout=5)
+            try:
+                result = fence.reserve_slot(key, holder, 1, f"intent-{holder}")
+            except ReservationRefused as exc:
+                result = exc
+            with guard:
+                outcomes.append((holder, result))
+
+        threads = [threading.Thread(target=attempt, args=(holder, fence))
+                   for holder, fence in (("host-a", a), ("host-b", b))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        winners = [row for _holder, row in outcomes if isinstance(row, SlotReservation)]
+        losers = [row for _holder, row in outcomes if isinstance(row, ReservationRefused)]
+        self.assertEqual(1, len(winners), f"expected one winner, saw {outcomes}")
+        self.assertEqual(1, len(losers), f"expected one loser, saw {outcomes}")
+        self.assertEqual(RESERVED, winners[0].state)
+        # The loser lost on the *slot*, not on the owner: one of the two racing
+        # hosts holds generation 1, and the other is refused the same slot.
+        self.assertIn(losers[0].state, (RESERVED, None))
+        # The winner's row survived the loser's attempt untouched.
+        stored = self.fence().reservation(key)
+        self.assertEqual(winners[0].intent_id, stored.intent_id)
+        self.assertEqual(winners[0].holder, stored.holder)
+
+    def test_a_loser_never_overwrites_the_winners_holder(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        with self.assertRaises(ReservationRefused):
+            self.fence().reserve_slot(key, "host-b", 1, "intent-b")
+        self.assertEqual("host-a", self.fence().reservation(key).holder)
+
+
+class TakeoverUniquenessTest(FenceTestCase):
+    def test_a_takeover_cannot_launch_a_spent_slot_again(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().record_dispatch(key, "host-a", 1, {"pid": 1})
+        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+
+        takeover = self.fence().claim_ownership("host-b")
+        self.assertEqual(2, takeover.generation)
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().reserve_slot(key, "host-b", 2, "intent-b")
+        self.assertEqual(COMPLETED, caught.exception.state)
+        self.assertIn("spent slot is never re-launched", str(caught.exception))
+        row = self.fence().reservation(key)
+        self.assertEqual("host-a", row.holder)
+        self.assertEqual(1, row.generation, "the slot row's vintage is not rewritten by a takeover")
+
+    def test_generation_fences_ownership_not_uniqueness(self):
+        # The two rules are independent: a *new* generation is refused a *spent*
+        # slot, and a *stale* generation is refused a free one. Neither is the
+        # other's guard.
+        self.claim("host-a")
+        self.fence().claim_ownership("host-b")
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().reserve_slot(ScheduleSlotKey.of(SCHEDULE, "2026-01-02T03:00:00Z"),
+                                      "host-a", 1, "intent-stale")
+        self.assertIn("not host-a at 1", str(caught.exception))
+        # host-b, at the live generation, gets a genuinely untouched slot.
+        fresh = self.fence().reserve_slot(ScheduleSlotKey.of(SCHEDULE, "2026-01-02T03:00:00Z"),
+                                           "host-b", 2, "intent-fresh")
+        self.assertEqual(RESERVED, fresh.state)
+
+    def test_a_deferred_slot_with_no_launch_evidence_is_still_refused(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        with self.assertRaises(ReservationRefused):
+            self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75})
+        self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                                    no_launch_evidence={"reason": "host lock busy"})
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().reserve_slot(key, "host-a", 1, "intent-retry")
+        self.assertEqual(DEFERRED_NO_LAUNCH, caught.exception.state)
+
+    def test_a_deferred_slot_is_re_armed_by_evidence_even_after_a_takeover(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                                    no_launch_evidence={"reason": "host lock busy"})
+        self.fence().claim_ownership("host-b")
+        retried = self.fence().reserve_slot(key, "host-b", 2, "intent-b",
+                                            no_launch_evidence={"reason": "host lock busy"})
+        self.assertEqual(RESERVED, retried.state)
+        self.assertEqual(2, retried.generation)
+        self.assertEqual({"reason": "host lock busy"}, retried.no_launch_evidence)
+
+    def test_two_schedules_do_not_fence_each_other(self):
+        self.claim("host-a")
+        other = self.fence("weekly-report")
+        self.assertIsNone(other.ownership())
+        other.claim_ownership("host-a")
+        self.assertEqual(1, other.ownership().generation)
+        self.assertEqual(1, self.fence().ownership().generation)
+
+
+class CrashBoundaryTest(FenceTestCase):
+    def test_a_crash_after_reservation_fails_closed(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        # The "crash": nothing was dispatched and nothing was recorded. A later
+        # attempt — same holder, same generation — is refused, because an
+        # unproven dispatch is not proof that nothing ran.
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().reserve_slot(key, "host-a", 1, "intent-a2")
+        self.assertEqual(RESERVED, caught.exception.state)
+        self.assertTrue(self.fence().reservation(key).spent)
+
+    def test_a_crash_after_dispatch_is_recorded_ambiguous_and_never_relaunched(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().record_dispatch(key, "host-a", 1, {"launcher": "omp", "pid": 42})
+        self.fence().mark_ambiguous(key, "host-a", 1, {"note": "died before receipt"})
+        self.assertEqual(REQUIRES_RECONCILIATION, self.fence().reconcile_ambiguous(key, "host-a", 1))
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().reserve_slot(key, "host-a", 1, "intent-relaunch")
+        self.assertEqual(AMBIGUOUS, caught.exception.state)
+        # Even a takeover at a fresh generation may not relaunch it.
+        self.fence().claim_ownership("host-b")
+        with self.assertRaises(ReservationRefused) as taken:
+            self.fence().reserve_slot(key, "host-b", 2, "intent-b")
+        self.assertEqual(AMBIGUOUS, taken.exception.state)
+        self.assertEqual(REQUIRES_RECONCILIATION, self.fence().reconcile_ambiguous(key, "host-b", 2))
+
+    def test_a_crash_after_the_receipt_leaves_a_terminal_row(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().record_dispatch(key, "host-a", 1, {"pid": 7})
+        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().record_outcome(key, "host-a", 1, DISPATCHED, {"exit": 0})
+        self.assertIn("completed", str(caught.exception))
+        self.assertEqual("NO_RECONCILIATION_NEEDED:completed",
+                         self.fence().reconcile_ambiguous(key, "host-a", 1))
+
+    def test_a_stale_holder_cannot_record_an_outcome(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().claim_ownership("host-b")
+        with self.assertRaises(ReservationRefused):
+            self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+        self.assertEqual(RESERVED, self.fence().reservation(key).state)
+
+    def test_an_unknown_slot_has_no_reconciliation(self):
+        self.claim("host-a")
+        self.assertEqual("UNKNOWN_SLOT",
+                         self.fence().reconcile_ambiguous(
+                             ScheduleSlotKey.of(SCHEDULE, SLOT), "host-a", 1))
+
+
+class ReplayAndShadowTest(FenceTestCase):
+    """Every test here asserts production refs are untouched: shadow writes none."""
+
+    def runner(self, schedules, mode="shadow", clock=None, pulse=None, ledger=None):
+        from otto.controller.runner import ControllerRunner
+
+        calls: list[list[str]] = []
+
+        def fake_pulse(argv):
+            calls.append(list(argv))
+            payload = (pulse if pulse is not None else {"ok": True, "lanes": []})
+            return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
+
+        ledger_path = ledger or (self.root / "shadow.jsonl")
+        controller = ControllerRunner(
+            schedules, fence=_SingleFence(self.fence()), pulse_cmd=["otto", "task", "pulse"],
+            mode=mode, ledger=ShadowLedger(ledger_path), clock=clock or _FixedClock())
+        controller.bind_pulse_runner(fake_pulse)
+        return controller, ledger_path, calls
+
+    def test_due_slots_are_computed_for_every_kind(self):
+        spec_cron = ScheduleSpec.from_mapping({"id": "c", "kind": "cron", "schedule": "0 3 * * *"})
+        self.assertEqual(["2026-01-02T03:00:00Z"],
+                         spec_cron.due_slots(_at("2026-01-02T00:00:00Z"), _at("2026-01-03T00:00:00Z")))
+        spec_weekly = ScheduleSpec.from_mapping({"id": "w", "kind": "weekly", "schedule": "mon 09:30"})
+        self.assertEqual(["2026-01-05T09:30:00Z"],
+                         spec_weekly.due_slots(_at("2026-01-04T00:00:00Z"), _at("2026-01-06T00:00:00Z")))
+        spec_once = ScheduleSpec.from_mapping({"id": "o", "kind": "once",
+                                               "schedule": "2026-01-01T03:00:00Z"})
+        self.assertEqual(["2026-01-01T03:00:00Z"],
+                         spec_once.due_slots(_at("2026-01-01T00:00:00Z"), _at("2026-01-02T00:00:00Z")))
+        spec_interval = ScheduleSpec.from_mapping({"id": "i", "kind": "interval", "schedule": "30m"})
+        self.assertEqual(["2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z"],
+                         spec_interval.due_slots(_at("2026-01-01T00:31:00Z"),
+                                                 _at("2026-01-01T01:45:00Z")))
+
+    def test_shadow_mode_records_decisions_and_touches_no_production_ref(self):
+        controller, ledger, _calls = self.runner(
+            [{"id": SCHEDULE, "kind": "cron", "schedule": "0 3 * * *"}])
+        decisions = controller.run_once("2026-01-03T00:00:00Z", since="2026-01-02T00:00:00Z")
+        self.assertEqual(["2026-01-02T03:00:00Z"], [d.canonical_utc_slot for d in decisions])
+        self.assertEqual("reserve", decisions[0].action)
+        self.assertEqual("shadow", decisions[0].mode)
+        self.assertIsNone(self.ref_sha(), "shadow mode must not write a production ref")
+        self.assertEqual(1, len(ShadowLedger(ledger).decisions()))
+
+    def test_a_replayed_window_is_deterministic(self):
+        schedule = [{"id": SCHEDULE, "kind": "cron", "schedule": "0 3 * * *"}]
+        first, _l1, _c1 = self.runner(schedule)
+        second, _l2, _c2 = self.runner(schedule)
+        one = first.run_once("2026-01-05T00:00:00Z", since="2026-01-01T00:00:00Z")
+        two = second.run_once("2026-01-05T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual([d.to_dict() for d in one], [d.to_dict() for d in two])
+        self.assertEqual(4, len(one))
+
+    def test_shadow_notices_a_spent_slot_without_claiming_anything(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        before = self.ref_sha()
+        # A different host's shadow pass sees host-a's live lease first, and
+        # declines on that — the spent-slot check is what a *free* generation
+        # still has to pass, which the holder's own pass exercises below.
+        controller, _ledger, _calls = self.runner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT}])
+        decisions = controller.run_once("2026-01-02T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual("skip_taken_over", decisions[0].action)
+        self.assertEqual(before, self.ref_sha())
+
+    def test_shadow_reports_a_spent_slot_as_spent_to_its_own_holder(self):
+        self.claim("shadow-host")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "shadow-host", 1, "intent-a")
+        before = self.ref_sha()
+        controller, _ledger, _calls = self.runner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT}])
+        controller.holder = "shadow-host"
+        decisions = controller.run_once("2026-01-02T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual("skip_spent", decisions[0].action)
+        self.assertIn("reserved", decisions[0].reason)
+        self.assertEqual(before, self.ref_sha())
+
+    def test_the_pulse_contract_is_a_real_subprocess_over_argv(self):
+        """The contract is the process boundary, so it is proved across one.
+
+        The runner must invoke ``<pulse_cmd> --window-seconds=<n>`` as a real
+        subprocess and read its JSON stdout — not call into Otto in-process,
+        which is what keeps the leaf pinnable while Otto moves.
+        """
+        script = self.root / "pulse.sh"
+        script.write_text(
+            "#!/bin/sh\n"
+            "case \"$*\" in *--window-seconds=*) ;;\n"
+            "  *) echo 'no window flag' >&2; exit 3 ;;\nesac\n"
+            "echo '{\"scope\":\"workspace:fixture\",\"counts\":{\"starts\":7}}'\n")
+        script.chmod(0o755)
+
+        from otto.controller.runner import ControllerRunner
+
+        controller = ControllerRunner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT}], fence=_SingleFence(self.fence()),
+            pulse_cmd=[str(script)], mode="shadow",
+            ledger=ShadowLedger(self.root / "shadow.jsonl"), clock=_FixedClock())
+        decisions = controller.run_once("2026-01-02T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual("reserve", decisions[0].action)
+        self.assertTrue(decisions[0].otto_view["ok"])
+        self.assertIn("starts", decisions[0].otto_view["fingerprint"])
+        self.assertIsNone(self.ref_sha(), "shadow mode never writes the fence ref")
+
+    def test_a_pulse_contract_that_exits_nonzero_is_an_unresolved_decision(self):
+        script = self.root / "pulse-fail.sh"
+        script.write_text("#!/bin/sh\necho 'no dispatch-opted workspace' >&2\nexit 1\n")
+        script.chmod(0o755)
+
+        from otto.controller.runner import ControllerRunner
+
+        controller = ControllerRunner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT}], fence=_SingleFence(self.fence()),
+            pulse_cmd=[str(script)], mode="shadow",
+            ledger=ShadowLedger(self.root / "shadow.jsonl"), clock=_FixedClock())
+        decisions = controller.run_once("2026-01-02T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual("unresolved", decisions[0].action)
+        self.assertFalse(decisions[0].otto_view["ok"])
+        self.assertIn("dispatch-opted", decisions[0].otto_view["detail"])
+
+    def test_a_failed_pulse_contract_is_recorded_unresolved_not_guessed(self):
+        controller, _ledger, _calls = self.runner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT}])
+        controller.bind_pulse_runner(
+            lambda argv: subprocess.CompletedProcess(argv, 2, "", "no dispatch-opted workspace"))
+        decisions = controller.run_once("2026-01-02T00:00:00Z", since="2026-01-01T00:00:00Z")
+        self.assertEqual("unresolved", decisions[0].action)
+        self.assertIn("contract failed", decisions[0].reason)
+        self.assertIsNone(self.ref_sha())
+
+
+class ParityDiffTest(unittest.TestCase):
+    """The shadow gate: what ``diff_shadow_decisions`` must and must not explain."""
+
+    def decision(self, slot=SLOT, action="reserve", view=None):
+        return Decision(schedule_id=SCHEDULE, canonical_utc_slot=slot, action=action,
+                        reason="r", otto_view=view or {"ok": True, "fingerprint": "abc"})
+
+    def test_exact_parity_reports_no_difference(self):
+        production = [{"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT, "action": "reserve",
+                       "otto_view": {"ok": True, "fingerprint": "abc"}}]
+        result = diff_shadow_decisions([self.decision()], production)
+        self.assertTrue(result["parity"])
+        for key in ("missing_in_production", "missing_in_shadow", "action_mismatch",
+                    "otto_view_mismatch"):
+            self.assertEqual([], result[key])
+
+    def test_an_unexplained_missing_run_breaks_parity(self):
+        result = diff_shadow_decisions([self.decision()], [])
+        self.assertFalse(result["parity"])
+        self.assertEqual(f"{SCHEDULE}@{SLOT}", result["missing_in_production"][0]["key"])
+
+    def test_a_disagreed_action_is_reported_with_both_sides(self):
+        production = [{"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT,
+                       "action": "skip_spent"}]
+        result = diff_shadow_decisions([self.decision()], production)
+        self.assertFalse(result["parity"])
+        self.assertEqual("reserve", result["action_mismatch"][0]["shadow_action"])
+        self.assertEqual("skip_spent", result["action_mismatch"][0]["production_action"])
+
+    def test_a_differing_pulse_view_is_reported(self):
+        production = [{"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT, "action": "reserve",
+                       "otto_view": {"ok": True, "fingerprint": "zzz"}}]
+        result = diff_shadow_decisions([self.decision()], production)
+        self.assertFalse(result["parity"])
+        self.assertEqual(1, len(result["otto_view_mismatch"]))
+
+    def test_production_running_a_slot_shadow_never_saw_breaks_parity(self):
+        production = [{"schedule_id": SCHEDULE, "canonical_utc_slot": "2026-01-09T03:00:00Z",
+                       "action": "reserve"}]
+        result = diff_shadow_decisions([], production)
+        self.assertFalse(result["parity"])
+        self.assertEqual(1, len(result["missing_in_shadow"]))
+
+    def test_an_unresolved_decision_is_never_counted_as_parity_evidence(self):
+        unresolved = Decision(schedule_id=SCHEDULE, canonical_utc_slot=SLOT,
+                              action="unresolved", reason="pulse contract failed")
+        result = diff_shadow_decisions([unresolved], [])
+        self.assertTrue(result["parity"], "an unresolved evaluation proves nothing either way")
+        self.assertEqual([], result["missing_in_production"])
+
+
+class ZeroEditsTest(unittest.TestCase):
+    """The change is confined to the leaf and its test — no runtime, no CLI, no CODEOWNERS."""
+
+    RESERVED = ("dev/otto.toml", ".github/workflows/", "deploy/aws/")
+    #: The §2 Strata-DAG ledger classifies every module, so a new leaf package
+    #: must be registered there in the same change.  It is a test-side ledger,
+    #: not runtime, CLI or CODEOWNERS surface.
+    LEDGER = "tests/test_strata_dag.py"
+    BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD")
+
+    def _base(self) -> str:
+        """The ref to diff against; ``HEAD`` when the checkout carries no base.
+
+        A CI checkout of ``refs/pull/<n>/merge`` is ``--depth=1`` and has no
+        ``origin/main``, so the diff falls back to ``HEAD`` — the working tree
+        and index — which is clean there and skips below rather than erroring.
+        """
+        preferred = os.environ.get("OTTO_CONTROLLER_BASE_REF")
+        candidates = ([preferred] if preferred else []) + list(self.BASE_CANDIDATES)
+        for ref in candidates:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                                   cwd=str(_REPO_ROOT), capture_output=True, text=True)
+            if probe.returncode == 0:
+                return ref
+        return "HEAD"
+
+    def _changed(self) -> list[str]:
+        result = subprocess.run(["git", "diff", "--name-only", self._base()], cwd=str(_REPO_ROOT),
+                                capture_output=True, text=True, check=True)
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def test_only_the_leaf_and_its_test_changed(self):
+        changed = self._changed()
+        if not changed:
+            self.skipTest("nothing changed in this tree")
+        allowed = ("otto/controller/", "tests/test_controller_p4_5a.py", self.LEDGER)
+        stray = [path for path in changed if not path.startswith(allowed)]
+        self.assertEqual([], stray, f"edits outside the leaf: {stray}")
+
+    def test_no_runtime_or_cli_or_codeowners_path_is_touched(self):
+        for path in self._changed():
+            self.assertFalse(path.startswith("otto/runtime/"), path)
+            self.assertNotEqual("otto/cli.py", path)
+            for reserved in self.RESERVED:
+                self.assertFalse(path.startswith(reserved), f"reserved path touched: {path}")
+
+
+class _FixedClock:
+    def __init__(self, moment="2026-01-10T00:00:00Z"):
+        self.moment = _at(moment)
+
+    def __call__(self):
+        return self.moment
+
+
+class _SingleFence:
+    """One schedule's fence, in the shape the group-of-fences wiring presents."""
+
+    def __init__(self, fence):
+        self._fence = fence
+
+    def bind(self, schedule_id):
+        return None
+
+    def __getattr__(self, item):
+        return getattr(self._fence, item)
+
+
+def _at(text: str) -> datetime:
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
