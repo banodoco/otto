@@ -38,6 +38,8 @@ NOW = datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc)
 BEFORE_WINDOW = "2026-12-22T08:00:00+00:00"
 INSIDE_WINDOW = "2026-12-22T15:00:00+00:00"
 
+AFTER_END = "2026-12-22T20:00:00+00:00"
+
 
 # --------------------------------------------------------------------------- #
 # A dated git repository: history is the input, so the fixture builds history
@@ -99,6 +101,24 @@ class CardDeltaTests(CardDeltaCase):
         self.assertEqual(delta["baseline"], self.before)
         self.assertEqual((delta["done_before"], delta["total_before"]), (1, 2))
         self.assertEqual((delta["done_after"], delta["total_after"]), (2, 3))
+
+    def test_a_completion_after_the_named_end_stays_out_of_the_window(self):
+        # The window ends at NOW. A later commit closes more cards; resolving the
+        # end ref at NOW keeps them out of the delta. Reading HEAD instead is the
+        # `--at` bug: a pulse asked for the past would count the future.
+        commit_cards(self.root, BEFORE_WINDOW,
+                     [("A", "[x] done"), ("B", "[ ] open")])
+        commit_cards(self.root, INSIDE_WINDOW,
+                     [("A", "[x] done"), ("B", "[ ] open"), ("C", "[ ] open")])
+        commit_cards(self.root, AFTER_END,
+                     [("A", "[x] done"), ("B", "[x] done"), ("C", "[ ] open")])
+        delta = card_delta(self.root, "HEAD", 6.0, now=NOW)
+        self.assertTrue(delta["available"])
+        self.assertEqual((delta["done_before"], delta["total_before"]), (1, 2))
+        self.assertEqual((delta["done_after"], delta["total_after"]), (1, 3))
+        self.assertEqual(delta["delta_done"], 0,
+                         "a completion after the window end is not inside the window")
+        self.assertEqual(delta["new"], 1)
 
     def test_added_cards_change_the_total_without_reducing_done(self):
         self.before = commit_cards(self.root, BEFORE_WINDOW,
