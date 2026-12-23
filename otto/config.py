@@ -1001,7 +1001,7 @@ def compose_organisation_declarations(data: dict, bundle) -> dict:
     return composed
 
 
-class _Validator:
+class WorkspaceReader:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
         self._origins: dict[KeyPath, KeyPath] = {}
@@ -1018,49 +1018,36 @@ class _Validator:
                 break
         return ".".join(str(part) for part in key if not isinstance(part, int)) or "otto.toml"
 
-    def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
-        label = self.label(key)
-        if not isinstance(value, dict):
-            self.fail(key, f"{label} must be a table")
-        if allowed is not None:
-            for name in value:
-                if name not in allowed:
-                    self.fail(key + (name,), f"unknown key {name!r} in {label}")
-        for name in required:
-            if name not in value:
-                self.fail(key, f"missing required key {name!r} in {label}")
+    def walk(self, value, grammar, key: KeyPath):
+        """Run the one structural walker; raise the first refusal it reports."""
+        from .declarations import check
+        value, errors = check(value, grammar, key=key, source=self.source,
+                              label=self.label)
+        if errors:
+            raise errors[0]
         return value
 
+    def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
+        from .declarations import F, GRAMMAR_WILDCARD, Shape
+        fields = tuple(allowed) if allowed is not None else ((GRAMMAR_WILDCARD, F("value")),)
+        return self.walk(value, Shape(fields, tuple(required)), key)
+
     def tables(self, value, key: KeyPath) -> list[dict]:
-        if not isinstance(value, list):
-            self.fail(key, f"{self.label(key)} must be an array of tables")
-        for index, entry in enumerate(value):
-            if not isinstance(entry, dict):
-                self.fail(key + (index,), f"{self.label(key)} must be an array of tables")
+        from .declarations import F, GRAMMAR_WILDCARD, Shape
+        self.walk(value, F("array", items=Shape(((GRAMMAR_WILDCARD, F("value")),))), key)
         return value
 
     def string(self, value, key: KeyPath, *, nonempty: bool = True) -> str:
-        label = self.label(key)
-        if not isinstance(value, str):
-            self.fail(key, f"{label} must be a string")
-        if nonempty and not value.strip():
-            self.fail(key, f"{label} must be a nonempty string")
-        return value
+        from .declarations import F
+        return self.walk(value, F("str", nonempty=nonempty), key)
 
     def strings(self, value, key: KeyPath, *, nonempty: bool = True) -> tuple[str, ...]:
-        if not isinstance(value, list):
-            self.fail(key, f"{self.label(key)} must be an array of strings")
-        for index, item in enumerate(value):
-            if not isinstance(item, str):
-                self.fail(key + (index,), f"{self.label(key)} must be an array of strings")
-            if nonempty and not item.strip():
-                self.fail(key + (index,), f"{self.label(key)} must be a nonempty string")
-        return tuple(value)
+        from .declarations import F
+        return self.walk(value, F("array", nonempty=nonempty), key)
 
     def boolean(self, value, key: KeyPath) -> bool:
-        if not isinstance(value, bool):
-            self.fail(key, f"{self.label(key)} must be a boolean")
-        return value
+        from .declarations import F
+        return self.walk(value, F("bool"), key)
 
     def path(self, value, key: KeyPath, *, output=False, allow_dot=True) -> Path:
         value = self.string(value, key)
@@ -2445,7 +2432,7 @@ def _load_adapter(root: Path, path: Path, declared: str,
     return module
 
 
-def _read_validator(root: Path | str) -> _Validator:
+def _read_validator(root: Path | str) -> WorkspaceReader:
     root = Path(root)
     try:
         if not root.is_dir():
@@ -2465,7 +2452,7 @@ def _read_validator(root: Path | str) -> _Validator:
     preliminary = DeclarationSourceMap("otto.toml", MappingProxyType({(): 1}))
     _inside(root, path, source=preliminary, key=(), label="otto.toml")
     data, source = read_declaration(path, display_path="otto.toml")
-    return _Validator(root, data, source)
+    return WorkspaceReader(root, data, source)
 
 
 def load_skill_config(root: Path | str) -> SkillConfig:
@@ -2487,7 +2474,7 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
     also proves that the edited document means exactly the requested delta.
     """
     data, source = parse_declaration(text)
-    before, _, _ = _Validator(root, data, source).declaration(bundle=current)
+    before, _, _ = WorkspaceReader(root, data, source).declaration(bundle=current)
     lines = text.splitlines(keepends=True)
 
     def update(section, key, value):
@@ -2516,7 +2503,7 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
     parsed, locations = parse_declaration(edited)
     if parsed != data:
         raise ValueError("upgrade would change unrelated declarations")
-    after, _, _ = _Validator(root, parsed, locations).declaration(bundle=proposed)
+    after, _, _ = WorkspaceReader(root, parsed, locations).declaration(bundle=proposed)
     for key, setting in before.settings.items():
         if setting.overridden and (setting.unit, setting.consumer) != (
                 after.settings[key].unit, after.settings[key].consumer):
