@@ -65,6 +65,17 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - **Task dispatch and flow's review rows:** TD-1b -> RS1 gates TD-7. Integrated R follows TD-2b, TD-3, TD-4 and TD-6b and gates TD-5a. Each review has at most one round.
 - For [changes to active plans](../../dispatch-mechanism.md#changes-to-active-plans), compare the landed revision with the execution branch and report the effect on eligibility to the Lead. Before issuing or amending a GO, [check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) against the actual base and reserved symbols. On recovery or after long proof, [catch up](../../../../guidance/workstreams/check-in.md#act-on-current-instructions) and use the [dispatch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
 
+## Assigned cross-release work — `P4-5a`…`P4-7` (owner assignment, 23 December 2026)
+
+This lane is assigned, **effective immediately**, the architecture-consolidation **Track X** relay/controller sunset: **`P4-5a`, `P4-6b`, `RS4` gate, `P4-6`** and **`P4-7`** of [P4 — headless runtime and relay boundary](../../../projects/p4-headless-runtime-and-relay-boundary/tasks.md). Owner authorized starting it now ("Let's get it done ASAP") because the `personal-relay` overlap is an outstanding architectural stain.
+
+- **Why this lane.** `P4-5a` is a **dependency-isolated leaf**: it edits **only `otto/controller/**` and `tests/controller/**`** — zero lines of `otto/runtime/**` or `otto/cli.py` — and reaches pinned Otto solely through the versioned **`otto task pulse`** subprocess contract. It therefore needs none of P4's runtime cards (those stay with architecture-consolidation as Track Y) and only its own DST/dispatch competence.
+- **The one thing that must not be got wrong.** The per-schedule fence is a Git CAS over **`refs/otto/coordination`** where **uniqueness is `(schedule_id, canonical_UTC_slot)`** and **`generation` fences ownership only, never uniqueness** — so a takeover can never launch the same slot twice. Reservation is atomic and precedes dispatch; an ambiguous crash outcome fails closed pending reconciliation and is **never** auto-relaunched. No SQLite/flock cross-host fencing and **no S3 lock**.
+- **Gate.** `RS4` is a **one-round** `ACCEPT` over the credentialless **24-hour shadow (zero unexplained diffs)** plus every mandatory proof; **a material fix resets it**. No live authority transfers before it. `P4-6` is the **live staged transfer** only (read-only schedule → batches → `board_wake` last, the relay dropping each schedule before Otto claims it), followed by the **24-hour soak**.
+- **Project card home.** The DAG, scope, proofs and progress for these cards live in the P4 pack's [tasks.md](../../../projects/p4-headless-runtime-and-relay-boundary/tasks.md) — this brief assigns them, it does not copy them. The P4 pack stays owned by architecture-consolidation; only the Track X cards are executed here.
+- **Board.** Run them on this lane's board [#175](https://github.com/banodoco/otto/issues/175). `P4-1` (frozen pins) and Track Y (`P4-2`, `P4-3`, `P4-4`, `P4-5b`) stay with architecture-consolidation.
+- **Fleet support.** Deployment and the **two-host contention proof** are supported by `#422` (`fleet-operations`): see its [brief](../../managed-workers/briefs/fleet-operations.md).
+
 ## Cut line and coordination
 
 - **Never slips:** DT-2 (typed refusals and the state reader), TD-2a/TD-2b and TD-3.
