@@ -419,7 +419,7 @@ class CanonicalToolsTests(unittest.TestCase):
 
     def test_board_reads_use_the_canonical_form_never_a_raw_api_call(self):
         contract = self._render("worker")["layers"]["contract"]
-        self.assertIn("`otto board read --repo <owner/repo> --issue <N> --tail <K>`",
+        self.assertIn("`otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>`",
                       contract)
         self.assertIn("`relay-cli board read <owner/repo#N> --tail <K>`", contract)
         self.assertIn("never a raw `gh api …?per_page=10` read", contract)
@@ -462,7 +462,7 @@ class CanonicalToolsTests(unittest.TestCase):
         self.assertIn("### Canonical tools and fail-fast behaviour", contract)
         self.assertIn("<!-- applies_to: chairman, leader, orchestrator, manager, worker -->",
                       contract)
-        for needle in ("otto board read --repo <owner/repo> --issue <N> --tail <K>",
+        for needle in ("otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>",
                        "relay-cli board read <owner/repo#N> --tail <K>",
                        "gh api …?per_page=10",
                        "activity: active|waiting|idle", "every** `STATUS`",

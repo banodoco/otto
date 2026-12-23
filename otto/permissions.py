@@ -66,7 +66,7 @@ Invoke it without the ``otto`` command surface::
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 import argparse
@@ -78,6 +78,7 @@ import subprocess
 import sys
 import tomllib
 
+from . import exits
 from .core.documents import matches as _matches
 
 
@@ -951,6 +952,894 @@ def who_decides_what(ledger) -> str:
     return "\n".join(rows)
 
 
+# --------------------------------------------------------------------------- #
+# SP-2 -- the Turn-1 permission block, the comms join and the ``PASSIVE-FLAG``.
+#
+# SP-1 decides *whether* an act needs escalation and stores **no** addressee; the
+# comms pack decides *to whom* it goes. This section renders that decision as a
+# four-line ``GO / ACT+FLAG / ESCALATE / NO-GO`` block beside the comms lines and
+# joins the addressee through the comms resolver - reporting an unresolved
+# recipient as **missing** rather than guessing one, so a miss can never
+# authorize an act. It adds no second resolver, no second flag store and no
+# second digest.
+# --------------------------------------------------------------------------- #
+
+#: The write-ahead stores. A record is written **before** its post, so an
+#: interrupted write is recovered on retry rather than lost.
+DEFAULT_FLAG_STORE = ".otto/flags.jsonl"
+DEFAULT_DIGEST_STORE = ".otto/digests.jsonl"
+
+#: The board kind an escalation line is sent as (CL-2 ``--kind``).
+ESCALATION_KIND = "REQUEST"
+#: The comms line purposes that reach upward, most specific first.
+ESCALATION_PURPOSES = ("ask", "exception", "approve")
+#: How much of a content hash names a flag.
+FLAG_ID_LENGTH = 12
+
+
+@dataclass(frozen=True)
+class Escalation:
+    """One escalation's **resolved** addressee, or a recorded miss.
+
+    ``resolved`` is False when the role declares no escalating line or the comms
+    resolver refuses it; ``reason`` then names why. A miss renders as missing and
+    never as a guessed addressee, so it cannot authorize an act.
+    """
+    line: str = ""
+    recipient: str = ""
+    destination: str = ""
+    kind: str = ESCALATION_KIND
+    resolved: bool = False
+    reason: str = ""
+
+    def command(self, *, actor: str) -> str:
+        """The exact, copyable ``otto comms send`` command for this escalation."""
+        return (f"otto comms send {self.line or '<line>'} --kind {self.kind} "
+                "--body-file <path> --repo <owner/name> --issue <n> --run <run> "
+                f"--actor {actor} --actor-session <session> --message-id <id>")
+
+    def describe(self, *, actor: str) -> str:
+        if not self.resolved:
+            return (f"unresolved (`{self.line or 'no escalating line'}`): "
+                    f"{self.reason or 'no binding'} — a missing recipient never "
+                    "authorizes the act")
+        where = f" (board `{self.destination}`)" if self.destination else ""
+        return f"`{self.recipient}`{where}; run: `{self.command(actor=actor)}`"
+
+    def to_dict(self):
+        return {"line": self.line, "recipient": self.recipient,
+                "destination": self.destination, "kind": self.kind,
+                "resolved": self.resolved, "reason": self.reason}
+
+
+def _outcomes_for(ledger, actor, *, amount=None, at=None):
+    """Bucket the closed action vocabulary by the outcome it resolves to."""
+    counts: dict[str, int] = {}
+    rules: dict[str, list[str]] = {}
+    for action in ACTIONS:
+        decision = ledger.resolve(actor, action, amount=amount, at=at)
+        counts[decision.outcome] = counts.get(decision.outcome, 0) + 1
+        named = rules.setdefault(decision.outcome, [])
+        if decision.rule not in named:
+            named.append(decision.rule)
+    return counts, rules
+
+
+def _named_rules(rules, outcome):
+    named = [rule for rule in rules.get(outcome, []) if rule != "(default)"]
+    return ", ".join(f"`{rule}`" for rule in named) or "_(none)_"
+
+
+def permission_block(ledger, *, actor, commit=None, escalation=None,
+                     amount=None, at=None) -> str:
+    """Render the 4-line Turn-1 ``GO / ACT+FLAG / ESCALATE / NO-GO`` block.
+
+    Outcome word first on every line. The ``GO`` line is a **compact summary**
+    that points the reader at ``otto permissions show`` rather than restating the
+    ledger; the ``ESCALATE`` line carries the **resolved** addressee and the
+    exact ``otto comms send`` command. Pure and offline: identical inputs give
+    identical output, and the caller supplies the ledger it trusted.
+    """
+    counts, rules = _outcomes_for(ledger, actor, amount=amount, at=at)
+    total = len(ACTIONS)
+    pointer = f" (ledger commit `{commit}`)" if commit else ""
+    if counts.get("ESCALATE"):
+        addressee = escalation or Escalation(
+            reason="no comms resolver supplied")
+        escalate = (f"- **ESCALATE** — {_named_rules(rules, 'ESCALATE')}: send upward to "
+                    + addressee.describe(actor=actor) + ".")
+    else:
+        escalate = ("- **ESCALATE** — _(none declared)_: nothing this role does "
+                    "reaches upward.")
+    return "\n".join([
+        f"- **GO** — {counts.get('GO', 0)}/{total} declared actions may be taken "
+        f"unasked{pointer}; run `otto permissions show` for the rules.",
+        f"- **ACT+FLAG** — allowed while writing one `PASSIVE-FLAG`: "
+        f"{_named_rules(rules, 'ACT+FLAG')}.",
+        escalate,
+        f"- **NO-GO** — never: {_named_rules(rules, 'NO-GO')}.",
+    ]) + "\n"
+
+
+def escalation_for(ledger, *, actor, config=None, resolve=None, amount=None, at=None):
+    """Resolve this role's escalation through the **comms** side, or record a miss.
+
+    The ledger decides that an escalation exists; the comms side decides to whom
+    it goes. ``config`` is the workspace's comms declaration, read duck-typed so
+    this module imports nothing from the comms stratum; ``resolve`` is the comms
+    side's own resolver - ``otto.correspondence.resolve_declared_line``, bound by
+    the caller to the same config, role and binding - called with the line name
+    this join selects. A role with no ``ask_*`` act returns ``None``; a role whose
+    escalating line is undeclared, unbound or ambiguous returns an unresolved
+    :class:`Escalation` naming why - never a guessed addressee.
+    """
+    counts, _ = _outcomes_for(ledger, actor, amount=amount, at=at)
+    if not counts.get("ESCALATE"):
+        return None
+    declared = tuple(getattr(config, "lines", {}).get(actor) or ())
+    chosen = None
+    for purpose in ESCALATION_PURPOSES:
+        for line in declared:
+            if getattr(line, "purpose", None) == purpose:
+                chosen = line
+                break
+        if chosen is not None:
+            break
+    if chosen is None:
+        named = ", ".join(sorted(getattr(line, "name", "?") for line in declared)) or "none"
+        return Escalation(reason=f"role `{actor}` declares no escalating line "
+                                 f"(declared: {named})")
+    if resolve is None:
+        return Escalation(line=chosen.name,
+                          reason="no comms resolver is bound to this session")
+    try:
+        resolved = resolve(chosen.name)
+    except ValueError as exc:
+        return Escalation(line=chosen.name, reason=str(exc))
+    return Escalation(line=resolved.name, recipient=resolved.recipient,
+                      destination=resolved.destination, resolved=True)
+
+
+def permission_block_for(root, *, actor, declaration=None, config=None, resolve=None,
+                         ref=None) -> str | None:
+    """The Turn-1 block for a workspace, or ``None`` when it declares no ledger.
+
+    An **unenrolled** workspace (no top-level ``permissions`` key) returns
+    ``None`` so the live envelope renders exactly as it did before SP-2; an
+    enrolled workspace whose declared ledger is missing, malformed or unreadable
+    is **refused** (``PermissionError``), never defaulted. ``config`` is the
+    workspace's comms declaration and ``resolve`` the comms resolver the
+    escalation joins through (see :func:`escalation_for`).
+    """
+    ledger, commit = load_workspace_permissions(root, declaration=declaration, ref=ref)
+    if declaration is None:
+        declaration = _read_declaration(Path(root))
+    if declaration_source(declaration) is None:
+        return None
+    escalation = escalation_for(ledger, actor=actor, config=config, resolve=resolve)
+    return permission_block(ledger, actor=actor, commit=commit, escalation=escalation)
+
+
+def flag_id(*, rule, actor, action, undo, ref) -> str:
+    """The **stable** id of one flagged act: a content hash of the act it names."""
+    canonical = "\x1f".join(("rule", rule, "actor", actor, "action", action,
+                             "undo", undo, "ref", ref))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:FLAG_ID_LENGTH]
+
+
+@dataclass(frozen=True)
+class Flag:
+    """One ``PASSIVE-FLAG`` line: ``id | rule | actor | action | undo | ref``."""
+    id: str
+    rule: str
+    actor: str
+    action: str
+    undo: str
+    ref: str
+    posted: bool = False
+    created: str = ""
+
+    def line(self) -> str:
+        return (f"id={self.id} | rule={self.rule} | actor={self.actor} | "
+                f"action={self.action} | undo={self.undo} | ref={self.ref}")
+
+    def to_dict(self):
+        return {"id": self.id, "rule": self.rule, "actor": self.actor,
+                "action": self.action, "undo": self.undo, "ref": self.ref,
+                "posted": self.posted, "created": self.created}
+
+    def with_posted(self, posted=True):
+        return Flag(self.id, self.rule, self.actor, self.action, self.undo,
+                    self.ref, posted, self.created)
+
+
+def flag_for_act(ledger, *, actor, action, undo, ref, amount=None, at=None,
+                 id=None) -> Flag:
+    """Build the flag one act earns, refusing any act that is not ``ACT+FLAG``.
+
+    Only a ``go + daily_flag`` act flags: a ``go + silent`` act writes **no**
+    flag, an escalation is the comms side's business and a ``NO-GO`` act is
+    refused - each with its own reason, never a silent no-op.
+    """
+    decision = ledger.resolve(actor, action, amount=amount, at=at)
+    if decision.outcome != "ACT+FLAG":
+        raise PermissionError(
+            f"{actor} {action} resolves to {decision.outcome}, not ACT+FLAG "
+            f"(rule {decision.rule}): only a `go + daily_flag` act writes a "
+            "PASSIVE-FLAG")
+    resolved_id = id or flag_id(rule=decision.rule, actor=actor, action=action,
+                                undo=undo, ref=ref)
+    return Flag(id=resolved_id, rule=decision.rule, actor=actor, action=action,
+                undo=undo, ref=ref, posted=False,
+                created=datetime.now(timezone.utc).replace(microsecond=0).isoformat())
+
+
+class FlagStore:
+    """An append-only, write-ahead JSONL store: one record per stable flag id.
+
+    A record is written **before** it is posted, so an interrupted post is
+    recovered on retry (``posted`` stays False and the same id is re-posted
+    rather than written twice) and a repeat of a posted id is a duplicate.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def entries(self):
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        except (OSError, UnicodeError) as exc:
+            raise PermissionError(f"cannot read the flag store at {self.path}: {exc}") from exc
+        flags = []
+        for number, raw in enumerate(text.splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                flags.append(Flag(**json.loads(raw)))
+            except (ValueError, TypeError) as exc:
+                raise PermissionError(
+                    f"the flag store at {self.path}:{number} is malformed: {exc}") from exc
+        return tuple(flags)
+
+    def get(self, flag_id_value):
+        for flag in self.entries():
+            if flag.id == flag_id_value:
+                return flag
+        return None
+
+    def record(self, flag):
+        """Record ``flag`` once: ``("new"|"duplicate"|"recovered", Flag)``."""
+        existing = self.get(flag.id)
+        if existing is not None:
+            return ("duplicate" if existing.posted else "recovered", existing)
+        self._append(flag)
+        return ("new", flag)
+
+    def mark_posted(self, flag_id_value):
+        """Mark one recorded flag posted, rewriting the store atomically."""
+        flags = list(self.entries())
+        found = None
+        for index, flag in enumerate(flags):
+            if flag.id == flag_id_value:
+                found = flags[index] = flag.with_posted(True)
+        if found is None:
+            raise PermissionError(f"no recorded flag {flag_id_value!r} to mark posted")
+        self._rewrite(flags)
+        return found
+
+    def _append(self, flag):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(flag.to_dict(), sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _rewrite(self, flags):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        with open(temporary, "w", encoding="utf-8") as handle:
+            for flag in flags:
+                handle.write(json.dumps(flag.to_dict(), sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, self.path)
+
+
+def digest_id(day, flags) -> str:
+    """The **stable** id of one day's roll-up: a content hash of the day's acts."""
+    canonical = "\x1f".join((str(day),) + tuple(sorted(flag.id for flag in flags)))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:FLAG_ID_LENGTH]
+
+
+def render_digest(flags, *, day) -> str:
+    """Render one Owner Digest entry rolling up a day's flags - never one each."""
+    flags = tuple(flags)
+    noun = "act" if len(flags) == 1 else "acts"
+    lines = [f"**Owner Digest — {day}** ({len(flags)} flagged {noun}; "
+             f"digest `{digest_id(day, flags)}`)", ""]
+    for flag in flags:
+        lines.append(f"- {flag.line()} — `revert #{flag.id}` undoes it")
+    return "\n".join(lines) + "\n"
+
+
+def flags_for_day(flags, *, day) -> tuple:
+    """The day's flags, deduplicated by stable id (a retry is not a second act)."""
+    day = str(day)
+    seen = set()
+    ordered = []
+    for flag in flags:
+        if not flag.created.startswith(day) or flag.id in seen:
+            continue
+        seen.add(flag.id)
+        ordered.append(flag)
+    return tuple(ordered)
+
+
+class DigestStore:
+    """The once-a-day roll-up store: one record per digest id, deduplicated."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def digests(self):
+        """Every digest id already rolled up, in the order it was recorded."""
+        return tuple(entry.get("id") for entry in self._entries_raw())
+
+    def record_digest(self, digest, *, day):
+        existing = set(self.digests())
+        if digest in existing:
+            return False
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"id": digest, "day": str(day)}, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return True
+
+    def _entries_raw(self):
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        except (OSError, UnicodeError) as exc:
+            raise PermissionError(
+                f"cannot read the digest store at {self.path}: {exc}") from exc
+        records = []
+        for number, raw in enumerate(text.splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                records.append(json.loads(raw))
+            except ValueError as exc:
+                raise PermissionError(
+                    f"the digest store at {self.path}:{number} is malformed: {exc}") from exc
+        return tuple(records)
+
+
+# --------------------------------------------------------------------------- #
+# SP-3 -- audited ``grant``, ``revoke`` and ``tighten``, and ``--verify-fences``.
+#
+# No write path mints authority from a command line (``otto/dispatch_commands``).
+# Every mutation is compared with the acting role's **effective authority at the
+# trusted base**: a mutation may never write a rule for a role above its own,
+# never widen beyond the authority it already holds, and never touch the
+# ``owner_only`` surface or move a trusted ref unless the caller is the
+# independently verified human owner (S1). The ledger is still read from the
+# protected branch, so writing the working tree changes nothing until a reviewed
+# change lands.
+# --------------------------------------------------------------------------- #
+
+#: The three audited mutations.
+MUTATIONS = ("grant", "revoke", "tighten")
+
+#: The write-ahead store of spent single-use approvals (the S1 replay guard).
+DEFAULT_APPROVAL_STORE = ".otto/approvals.jsonl"
+
+#: Every declared action the four gates fence, so a grant can be refused for
+#: proposing anything wider than ``owner_only`` over a gate.
+_GATE_ACTIONS = frozenset(
+    action for action in ACTIONS
+    if any(_matches(PurePosixPath(action), glob) for glob in GATE_GLOBS))
+
+
+@dataclass(frozen=True)
+class Approval:
+    """One independently authenticated human approval, bound and single-use (S1).
+
+    A shared GitHub login **alone** never authenticates an ``owner_only`` write.
+    ``custody`` is the login the broker's own ``verify`` named as the human owner;
+    ``owner`` is the login this record claims, and the two must agree. ``token``
+    is the single-use replay guard; ``action``, ``scope``, ``revision`` and
+    ``expires`` bind the approval to exactly the mutation it authorizes.
+    """
+    owner: str
+    token: str
+    action: str
+    scope: str
+    revision: str
+    expires: datetime
+    custody: str = ""
+
+    def live(self, at):
+        return at < self.expires
+
+    def to_dict(self):
+        return {"owner": self.owner, "token": self.token, "action": self.action,
+                "scope": self.scope, "revision": self.revision,
+                "expires": self.expires.isoformat(), "custody": self.custody}
+
+    @classmethod
+    def from_dict(cls, data):
+        """Read one approval record, refusing anything unbound or malformed."""
+        if not isinstance(data, dict):
+            raise PermissionError("the approval record must be a table")
+        try:
+            return cls(owner=str(data["owner"]), token=str(data["token"]),
+                       action=str(data["action"]), scope=str(data["scope"]),
+                       revision=str(data["revision"]),
+                       expires=_timestamp(data["expires"], "approval.expires"),
+                       custody=str(data.get("custody", "")))
+        except KeyError as exc:
+            raise PermissionError(f"the approval record is missing {exc.args[0]!r}") from exc
+
+
+class ApprovalStore:
+    """The single-use replay guard: one line per **spent** approval token."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def spent(self):
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return frozenset()
+        except (OSError, UnicodeError) as exc:
+            raise PermissionError(f"cannot read the approval store at {self.path}: {exc}") from exc
+        tokens = []
+        for number, raw in enumerate(text.splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                tokens.append(json.loads(raw)["token"])
+            except (ValueError, KeyError, TypeError) as exc:
+                raise PermissionError(
+                    f"the approval store at {self.path}:{number} is malformed: {exc}") from exc
+        return frozenset(tokens)
+
+    def spend(self, token):
+        """Consume ``token`` once: ``True`` when newly spent, ``False`` when replayed."""
+        if token in self.spent():
+            return False
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"token": token}, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return True
+
+
+@dataclass(frozen=True)
+class MutationRequest:
+    """One requested ledger change, before it is compared with authority."""
+    kind: str
+    rule_id: str
+    actor: str = ANY
+    action: str = "*"
+    decision: str = GO
+    notify: str = SILENT
+    expires: datetime | None = None
+    ceiling: int | None = None
+    supersedes: str | None = None
+    revision: int | None = None
+    #: The policy revision (the trusted ledger commit) the change is authored on.
+    policy_revision: str = ""
+    #: When set, the mutation would move the workspace's trusted ref to this value.
+    trusted_ref: str | None = None
+
+
+def _matched_actions(pattern):
+    """Every declared action a rule's glob matches, in declaration order."""
+    return tuple(action for action in ACTIONS if _matches(PurePosixPath(action), pattern))
+
+
+def _rule_from_request(ledger, request, *, label=None):
+    """Build and validate the rule a ``grant`` (or ``tighten``) proposes.
+
+    Validated by the same ``_rule`` the reader uses, so a mutation cannot mint a
+    rule the parse would have refused. A ``supersedes`` grant is bound here to
+    the base rule's **canonical content hash** and carries its monotonic revision.
+    """
+    entry = {"id": request.rule_id, "actor": request.actor, "action": request.action,
+             "decision": request.decision, "notify": request.notify}
+    if request.expires is not None:
+        entry["expires"] = request.expires.isoformat()
+    if request.ceiling is not None:
+        entry["ceiling"] = request.ceiling
+    if request.supersedes is not None:
+        base = ledger._by_id().get(request.supersedes)
+        if base is None:
+            raise PermissionError(
+                f"rule {request.rule_id!r} supersedes unknown rule {request.supersedes!r}")
+        if base.decision in (DENY, OWNER_ONLY):
+            raise PermissionError(
+                f"rule {request.rule_id!r} supersedes {request.supersedes!r}, "
+                f"which is {base.decision} and may never be superseded")
+        entry["supersedes"] = request.supersedes
+        entry["supersedes_hash"] = rule_content_hash(base)
+        entry["revision"] = request.revision
+    return _rule(entry, label or f"{request.kind} {request.rule_id}", {})
+
+
+def _raises_ceiling(ledger, request):
+    """Whether this mutation raises a declared ``ceiling`` (owner-only, S1)."""
+    if request.kind == "grant":
+        if request.ceiling is None:
+            return False
+        base = ledger._by_id().get(request.supersedes or "")
+        return base is None or base.ceiling is None or request.ceiling > base.ceiling
+    if request.kind == "tighten":
+        base = ledger._by_id().get(request.rule_id)
+        if base is None or request.ceiling is None:
+            return False
+        return base.ceiling is None or request.ceiling > base.ceiling
+    return False
+
+
+def _touches_owner_only(ledger, request):
+    """Whether this mutation writes, revokes or loosens anything ``owner_only``."""
+    if request.kind == "grant":
+        if request.decision == OWNER_ONLY:
+            return True
+        return any(action in _GATE_ACTIONS for action in _matched_actions(request.action))
+    if request.kind == "revoke":
+        target = ledger._by_id().get(request.rule_id)
+        return target is not None and target.decision == OWNER_ONLY
+    if request.kind == "tighten":
+        base = ledger._by_id().get(request.rule_id)
+        return base is not None and base.decision == OWNER_ONLY
+    return False
+
+
+def _check_owner_write(ledger, request, approval, *, at, approval_store):
+    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+    if approval is None:
+        raise PermissionError(
+            "refused (owner): an owner_only write needs an independently authenticated "
+            "human approval; a bare shared GitHub login never authenticates one")
+    if not approval.custody:
+        raise PermissionError(
+            "refused (owner): broker custody is not verified; a shared GitHub login "
+            "alone never authenticates an owner_only write (S1)")
+    if approval.custody != approval.owner:
+        raise PermissionError(
+            f"refused (owner): broker custody names {approval.custody!r}, but the "
+            f"approval claims {approval.owner!r}")
+    if not approval.live(at):
+        raise PermissionError(
+            f"refused (owner): the approval expired at {approval.expires.isoformat()}")
+    if approval.action != request.action:
+        raise PermissionError(
+            f"refused (owner): the approval is bound to action {approval.action!r}, "
+            f"not {request.action!r}")
+    if approval.scope != request.rule_id:
+        raise PermissionError(
+            f"refused (owner): the approval is bound to scope {approval.scope!r}, "
+            f"not {request.rule_id!r}")
+    if approval.revision != request.policy_revision:
+        raise PermissionError(
+            f"refused (owner): the approval is bound to policy revision "
+            f"{approval.revision!r}, not {request.policy_revision!r}")
+    if approval_store is not None and approval.token in approval_store.spent():
+        raise PermissionError(
+            f"refused (owner): the approval token {approval.token!r} has already been "
+            "spent (single-use replay guard)")
+
+
+def _check_chairman_write(ledger, request, *, at):
+    """The Chairman's machinery write: temporary, expiring, bounded, lower role."""
+    if request.kind == "revoke":
+        target = ledger._by_id().get(request.rule_id)
+        if target is None:
+            raise PermissionError(
+                f"refused (chairman): no rule {request.rule_id!r} to revoke")
+        if target.decision in (DENY, OWNER_ONLY):
+            raise PermissionError(
+                f"refused (chairman): may not revoke the restrictive rule "
+                f"{request.rule_id!r} ({target.decision})")
+        raise PermissionError(
+            "refused (chairman): the Chairman may not revoke a rule")
+    if request.kind == "tighten":
+        raise PermissionError("refused (chairman): the Chairman may not tighten a rule")
+    if request.actor == ANY or RANK.get(request.actor, len(ROLES)) >= RANK["chairman"]:
+        raise PermissionError(
+            f"refused (chairman): may not grant to itself ({request.actor!r}); a "
+            "Chairman grant must be to a strictly lower role")
+    if request.supersedes is None:
+        raise PermissionError(
+            "refused (chairman): a Chairman grant must supersede exactly one named rule")
+    if request.expires is None:
+        raise PermissionError(
+            "refused (chairman): a Chairman grant must be temporary and expire")
+    base = ledger._by_id().get(request.supersedes)
+    if base is None:
+        raise PermissionError(
+            f"refused (chairman): supersedes unknown rule {request.supersedes!r}")
+    if base.decision in (DENY, OWNER_ONLY):
+        raise PermissionError(
+            f"refused (chairman): may not supersede {request.supersedes!r} ({base.decision})")
+    if base.actor != request.actor:
+        raise PermissionError(
+            f"refused (chairman): the grant's actor {request.actor!r} is not the base "
+            f"rule's {base.actor!r}")
+    if base.ceiling is None:
+        raise PermissionError(
+            f"refused (chairman): {request.supersedes!r} declares no ceiling; a Chairman "
+            "grant must be bounded strictly inside an existing ceiling")
+    if request.ceiling is None or request.ceiling > base.ceiling:
+        raise PermissionError(
+            f"refused (chairman): a Chairman grant must stay strictly inside the existing "
+            f"ceiling {base.ceiling}")
+    if request.revision is None:
+        raise PermissionError(
+            "refused (chairman): a Chairman grant must carry a monotonic revision")
+
+
+def _check_bounded_write(ledger, request, *, by, at):
+    """A worker/orchestrator/lead write: never above its own rank, never wider."""
+    if request.kind == "revoke":
+        target = ledger._by_id().get(request.rule_id)
+        if target is None:
+            raise PermissionError(f"refused ({by}): no rule {request.rule_id!r} to revoke")
+        if target.actor != ANY and RANK[target.actor] > RANK[by]:
+            raise PermissionError(
+                f"refused ({by}): may not revoke a rule written for the higher role "
+                f"{target.actor!r}")
+        return
+    proposed = _rule_from_request(ledger, request)
+    if proposed.actor != ANY and RANK[proposed.actor] > RANK[by]:
+        raise PermissionError(
+            f"refused ({by}): may not write a rule for the higher role {proposed.actor!r}")
+    for action in _matched_actions(proposed.action):
+        own = ledger.resolve(by, action, amount=request.ceiling, at=at)
+        if PRECEDENCE[proposed.decision] < PRECEDENCE[own.decision]:
+            raise PermissionError(
+                f"refused ({by}): {proposed.decision!r} is wider than {by}'s own "
+                f"effective authority ({own.decision!r}, rule {own.rule}) for {action!r}")
+
+
+def _normalize(ledger, request):
+    """Fill a ``tighten``/``revoke`` request's actor, action and bounds from its rule."""
+    if request.kind not in ("tighten", "revoke"):
+        return request
+    base = ledger._by_id().get(request.rule_id)
+    if base is None:
+        return request
+    return replace(
+        request, actor=base.actor, action=base.action,
+        decision=request.decision or base.decision,
+        notify=request.notify or base.notify,
+        ceiling=request.ceiling if request.ceiling is not None else base.ceiling)
+
+
+def _check_authority(ledger, request, *, by, approval, at, approval_store):
+    """Compare one mutation with the acting role's authority at the trusted base."""
+    if request.kind not in MUTATIONS:
+        raise PermissionError(
+            f"unknown mutation {request.kind!r}: expected one of {MUTATIONS}")
+    _known_actor(by)
+    request = _normalize(ledger, request)
+
+    # Moving a trusted ref is owner-only, whatever the mutation is.
+    if request.trusted_ref is not None and by != "owner":
+        raise PermissionError(
+            f"refused ({by}): only the owner may move the trusted ref "
+            f"{DEFAULT_PERMISSIONS_REF!r} (to {request.trusted_ref!r})")
+
+    if _raises_ceiling(ledger, request) and by != "owner":
+        raise PermissionError(
+            f"refused ({by}): only the owner may raise a declared ceiling")
+    if _touches_owner_only(ledger, request) and by != "owner":
+        raise PermissionError(
+            f"refused ({by}): only the owner may write, revoke or loosen an owner_only rule")
+
+    if by == "owner":
+        _check_owner_write(ledger, request, approval, at=at, approval_store=approval_store)
+        return
+    if by == "chairman":
+        _check_chairman_write(ledger, request, at=at)
+        return
+    _check_bounded_write(ledger, request, by=by, at=at)
+
+
+def _same_rule(left, right):
+    """Whether two rules are the same audited change (so a re-run is idempotent)."""
+    return (rule_content_hash(left) == rule_content_hash(right)
+            and left.supersedes == right.supersedes
+            and left.supersedes_hash == right.supersedes_hash
+            and left.revision == right.revision)
+
+
+def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
+    """Apply one audited mutation: ``(new_ledger, status)``.
+
+    ``status`` is ``"applied"`` or ``"idempotent"`` (a re-run of one ``grant`` for
+    one ``rule`` is idempotent rather than additive). Every refusal raises
+    :class:`PermissionError` and changes nothing.
+    """
+    at = at or datetime.now(timezone.utc)
+    _check_authority(ledger, request, by=by, approval=approval, at=at,
+                     approval_store=approval_store)
+    if by == "owner" and approval is not None and approval_store is not None:
+        if not approval_store.spend(approval.token):
+            raise PermissionError(
+                f"refused (owner): the approval token {approval.token!r} has already "
+                "been spent (single-use replay guard)")
+
+    if request.kind == "grant":
+        proposed = _rule_from_request(ledger, request)
+        existing = ledger._by_id().get(proposed.id)
+        if existing is not None:
+            if _same_rule(existing, proposed):
+                return ledger, "idempotent"
+            raise PermissionError(
+                f"refused: rule {proposed.id!r} already exists with different content; "
+                "a grant is idempotent, not additive")
+        return PermissionLedger(ledger.default, ledger.rules + (proposed,)), "applied"
+
+    if request.kind == "revoke":
+        kept = tuple(rule for rule in ledger.rules if rule.id != request.rule_id)
+        if len(kept) == len(ledger.rules):
+            raise PermissionError(f"refused: no rule {request.rule_id!r} to revoke")
+        return PermissionLedger(ledger.default, kept), "applied"
+
+    base = ledger._by_id().get(request.rule_id)
+    if base is None:
+        raise PermissionError(f"refused: no rule {request.rule_id!r} to tighten")
+    if base.supersedes is not None:
+        raise PermissionError(
+            f"refused: {request.rule_id!r} is a temporary grant; tighten its base rule")
+    decision = request.decision or base.decision
+    notify = request.notify or base.notify
+    if PRECEDENCE[decision] < PRECEDENCE[base.decision]:
+        raise PermissionError(
+            f"refused: a tighten may not widen {base.id!r} from {base.decision!r} "
+            f"to {decision!r}")
+    if NOTIFY_RANK[notify] < NOTIFY_RANK[base.notify]:
+        raise PermissionError(
+            f"refused: a tighten may not lower the visibility of {base.id!r}")
+    entry = {"id": base.id, "actor": base.actor, "action": base.action,
+             "decision": decision, "notify": notify}
+    if base.expires is not None:
+        entry["expires"] = base.expires.isoformat()
+    if base.ceiling is not None:
+        entry["ceiling"] = base.ceiling
+    tightened = _rule(entry, f"tighten {base.id}", {})
+    tightened = PermissionRule(
+        tightened.id, tightened.actor, tightened.action, tightened.decision,
+        tightened.notify, expires=tightened.expires, ceiling=tightened.ceiling,
+        line=base.line)
+    replaced = tuple(tightened if rule.id == base.id else rule for rule in ledger.rules)
+    return PermissionLedger(ledger.default, replaced), "applied"
+
+
+def render_ledger(ledger, *, note=None):
+    """Render a ledger back to TOML, round-tripping through :func:`parse_source`."""
+    lines = []
+    if note:
+        lines.extend(f"# {line}" for line in note.splitlines())
+    lines.append(f"schema = {SCHEMA}")
+    lines.append(f'default = "{ledger.default}"')
+    for rule in ledger.rules:
+        lines.append("")
+        lines.append("[[rules]]")
+        lines.append(f'id = "{rule.id}"')
+        lines.append(f'actor = "{rule.actor}"')
+        lines.append(f'action = "{rule.action}"')
+        lines.append(f'decision = "{rule.decision}"')
+        lines.append(f'notify = "{rule.notify}"')
+        if rule.expires is not None:
+            lines.append(f'expires = "{rule.expires.isoformat()}"')
+        if rule.ceiling is not None:
+            lines.append(f"ceiling = {rule.ceiling}")
+        if rule.supersedes is not None:
+            lines.append(f'supersedes = "{rule.supersedes}"')
+            lines.append(f'supersedes_hash = "{rule.supersedes_hash}"')
+            lines.append(f"revision = {rule.revision}")
+    return "\n".join(lines) + "\n"
+
+
+def apply_mutation_text(text, request, *, by, approval=None, approval_store=None,
+                        at=None, note=None):
+    """Read ``text``, apply one mutation, and return ``(new_text, status)``."""
+    ledger = parse_source(text)
+    new_ledger, status = mutate(ledger, request, by=by, approval=approval,
+                                approval_store=approval_store, at=at)
+    return render_ledger(new_ledger, note=note), status
+
+
+@dataclass(frozen=True)
+class LiveFence:
+    """One live source a ledger is checked against: platform fences or broker lists.
+
+    ``covered`` is the set of declared actions this source is accountable for;
+    ``actions`` is the subset it actually permits. A source that is unavailable,
+    or a rule outside every source's declared coverage, is refused rather than
+    guessed at.
+    """
+    name: str
+    covered: frozenset = frozenset()
+    actions: frozenset = frozenset()
+    available: bool = True
+
+
+@dataclass(frozen=True)
+class FenceFinding:
+    """One drift finding: an over-claim (refused), an under-claim or a miss."""
+    kind: str
+    rule: str
+    action: str
+    detail: str
+
+    def render(self):
+        return f"{self.kind}\t{self.rule}\t{self.action}\t{self.detail}"
+
+
+def verify_fences(ledger, *, platform, broker):
+    """Compare the declared ledger against the live fences (``--verify-fences``).
+
+    An **over-claim** - a ``go`` rule over an action the live source actually
+    blocks - is reported and refused. A workspace that legitimately **tightens**
+    narrower than the packaged defaults is reported as an under-claim and passes.
+    A source that is unavailable, or a rule outside every source's declared
+    coverage, is refused rather than guessed at, so offline fixture validation
+    stays separate from an authenticated live check.
+    """
+    findings = []
+    sources = (platform, broker)
+    for source in sources:
+        if not source.available:
+            findings.append(FenceFinding(
+                "unavailable", "(source)", "*",
+                f"{source.name} is unavailable: refusing rather than guessing"))
+    if findings:
+        return tuple(findings)
+
+    packaged = packaged_permissions()
+    for rule in ledger.rules:
+        if rule.supersedes is not None:
+            continue
+        matched = _matched_actions(rule.action)
+        uncovered = [action for action in matched
+                     if not any(action in source.covered for source in sources)]
+        if uncovered:
+            findings.append(FenceFinding(
+                "unavailable", rule.id, uncovered[0],
+                f"rule {rule.id!r} names {uncovered[0]!r}, outside every live "
+                "source's declared coverage: refusing rather than guessing"))
+            continue
+        if rule.decision == GO:
+            for action in matched:
+                blocking = [source for source in sources
+                            if action in source.covered and action not in source.actions]
+                if blocking:
+                    findings.append(FenceFinding(
+                        "over_claim", rule.id, action,
+                        f"rule {rule.id!r} grants {action!r}, which {blocking[0].name} "
+                        "actually blocks"))
+        for action in matched:
+            default = packaged.resolve(rule.actor if rule.actor != ANY else "worker", action)
+            if (default.decision == GO and rule.decision != GO
+                    and rule.decision != OWNER_ONLY):
+                findings.append(FenceFinding(
+                    "under_claim", rule.id, action,
+                    f"rule {rule.id!r} tightens {action!r} below the packaged default "
+                    f"({rule.decision})"))
+    return tuple(findings)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Read, show and resolve the standing-permission ledger.")
@@ -1018,4 +1907,4 @@ def _decision_json(decision):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)

@@ -8,7 +8,7 @@ import subprocess
 import re
 import json
 
-from . import __version__, agent_tests, checks, transitions, views
+from . import __version__, agent_tests, checks, exits, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -17,6 +17,19 @@ from .skills.installer import install_packages
 from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
                         allocation_example, create_project, organisation_selection,
                         workspace_files)
+
+
+def _add_mutation_flags(parser) -> None:
+    """The flags every audited ``permissions`` mutation shares (SP-3)."""
+    parser.add_argument("--by", required=True,
+                        help="the effective role making the change (worker|orchestrator|lead|chairman|owner)")
+    parser.add_argument("--approval-file", type=Path,
+                        help="an independently authenticated owner approval record (JSON; S1)")
+    parser.add_argument("--store", type=Path,
+                        help="the single-use approval store (default .otto/approvals.jsonl)")
+    parser.add_argument("--write", action="store_true",
+                        help="write the new ledger (default: print the proposal only)")
+    parser.add_argument("--json", action="store_true")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -462,7 +475,56 @@ def _parser() -> argparse.ArgumentParser:
     permissions_check.add_argument("--action", required=True)
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
+    permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
+                                   help="check the declared ledger against the live fences (SP-3)")
+    permissions_check.add_argument("--platform-allowlist", type=Path,
+                                   help="a live platform-fence record (JSON); absent refuses")
+    permissions_check.add_argument("--broker-allowlist", type=Path,
+                                   help="a live broker allow-list record (JSON); absent refuses")
     permissions_check.add_argument("--json", action="store_true")
+    permissions_grant = permissions_commands.add_parser(
+        "grant", help="write one audited rule to the ledger, compared with your authority (SP-3)")
+    permissions_grant.add_argument("--rule", required=True, help="the new rule's stable id")
+    permissions_grant.add_argument("--actor", required=True, help="the role the rule is for")
+    permissions_grant.add_argument("--action", required=True, help="the action glob the rule covers")
+    permissions_grant.add_argument("--decision", default="go",
+                                   help="go | ask_lead | ask_chairman | owner_only | deny")
+    permissions_grant.add_argument("--notify", default="silent",
+                                   help="silent | daily_flag | interrupt")
+    permissions_grant.add_argument("--expires", help="an ISO-8601 UTC instant the grant lapses at")
+    permissions_grant.add_argument("--ceiling", type=int, help="the numeric ceiling the rule binds")
+    permissions_grant.add_argument("--supersedes", help="the rule id a temporary grant amends")
+    permissions_grant.add_argument("--revision", type=int, help="the grant's monotonic revision")
+    _add_mutation_flags(permissions_grant)
+    permissions_revoke = permissions_commands.add_parser(
+        "revoke", help="remove one audited rule, compared with your authority (SP-3)")
+    permissions_revoke.add_argument("--rule", required=True, help="the rule id to revoke")
+    _add_mutation_flags(permissions_revoke)
+    permissions_tighten = permissions_commands.add_parser(
+        "tighten", help="narrow one declared rule, compared with your authority (SP-3)")
+    permissions_tighten.add_argument("--rule", required=True, help="the rule id to tighten")
+    permissions_tighten.add_argument("--decision", help="the stricter decision (never wider)")
+    permissions_tighten.add_argument("--notify", help="the more visible notify (never lower)")
+    _add_mutation_flags(permissions_tighten)
+    permissions_flag = permissions_commands.add_parser(
+        "flag", help="write one PASSIVE-FLAG for a go + daily_flag act (SP-2)")
+    permissions_flag.add_argument("--actor", required=True)
+    permissions_flag.add_argument("--action", required=True)
+    permissions_flag.add_argument("--undo", required=True, help="the revert that undoes the act")
+    permissions_flag.add_argument("--ref", required=True, help="the URL where the act is visible")
+    permissions_flag.add_argument("--id", dest="flag_id",
+                                  help="the stable id (defaults to a content hash of the act)")
+    permissions_flag.add_argument("--amount", type=int,
+                                  help="the act's magnitude, compared with a rule's ceiling")
+    permissions_flag.add_argument("--store", type=Path,
+                                  help="the write-ahead flag store (default .otto/flags.jsonl)")
+    permissions_flag.add_argument("--json", action="store_true")
+    permissions_digest = permissions_commands.add_parser(
+        "digest", help="roll the day's flags into one Owner Digest entry (SP-2)")
+    permissions_digest.add_argument("--day", help="the UTC day (YYYY-MM-DD; defaults to today)")
+    permissions_digest.add_argument("--store", type=Path,
+                                    help="the write-ahead digest store (default .otto/digests.jsonl)")
+    permissions_digest.add_argument("--json", action="store_true")
 
     host = commands.add_parser(
         "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
@@ -1822,32 +1884,33 @@ def _inherited_document(key: str) -> bool:
 
 
 def _heading_digests(text: str) -> list:
-    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    """Ordered level-2 sections as (anchor, title, SHA-256 of the section body).
+
+    The anchor, not the title, is the identity: a document with two ``## X``
+    sections reports ``x`` and ``x-1`` rather than one collapsed entry.
+    """
     import hashlib
     from . import markdown
 
-    digests = []
-    for level, title, _ in markdown.markdown_heading_anchors(text):
-        if level != 2:
-            continue
-        body = markdown.section_by_heading(text, title) or ""
-        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
-    return digests
+    return [(anchor, title, hashlib.sha256(body.encode("utf-8")).hexdigest())
+            for title, anchor, body in markdown.section_spans(text)]
 
 
 def _heading_changes(before: str, after: str) -> list:
     """Changed, added or removed sections, each with its own authenticated digest."""
-    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    old = {anchor: (title, digest) for anchor, title, digest in _heading_digests(before)}
+    new = {anchor: (title, digest) for anchor, title, digest in _heading_digests(after)}
     changes = []
-    for title in [t for t, _ in _heading_digests(before)] + [
-            t for t, _ in _heading_digests(after) if t not in old]:
-        previous, current = old.get(title), new.get(title)
+    for anchor in [a for a, _, _ in _heading_digests(before)] + [
+            a for a, _, _ in _heading_digests(after) if a not in old]:
+        previous, current = old.get(anchor), new.get(anchor)
         if previous == current:
             continue
-        changes.append({"heading": title,
-                        "status": "changed" if title in old and title in new
-                        else ("added" if title in new else "removed"),
-                        "before_sha256": previous, "after_sha256": current})
+        changes.append({"heading": (current or previous)[0], "anchor": anchor,
+                        "status": "changed" if anchor in old and anchor in new
+                        else ("added" if anchor in new else "removed"),
+                        "before_sha256": previous[1] if previous else None,
+                        "after_sha256": current[1] if current else None})
     return changes
 
 
@@ -3045,12 +3108,191 @@ def _permissions_command(args) -> int:
                       f"{rule.decision}\t{rule.notify}\tline={rule.line}")
         return 0
 
+    if args.permissions_command == "flag":
+        return _permissions_flag(workspace, ledger, args)
+    if args.permissions_command == "digest":
+        return _permissions_digest(workspace, args)
+    if args.permissions_command in ("grant", "revoke", "tighten"):
+        return _permissions_write(workspace, args)
+    if getattr(args, "verify_fences", False):
+        return _permissions_verify_fences(workspace, ledger, args)
+
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
         print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
     else:
         print(decision.render())
     return 0 if decision.outcome != "NO-GO" else 1
+
+
+def _permissions_write(workspace, args) -> int:
+    """SP-3: one audited mutation, compared with the actor's authority at the base.
+
+    The comparison is against the ledger read from the workspace's **trusted
+    source** (the protected branch), never the working tree, so a session that
+    writes its own checkout mints no authority; ``--write`` lands the reviewed
+    change as an ordinary file edit for the normal review path. Refusals change
+    nothing and exit 2.
+    """
+    from . import permissions as permissions_module
+
+    declared = ({"permissions": workspace.config.permissions}
+                if workspace.config.permissions else None)
+    path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
+    try:
+        source_text, commit = permissions_module.read_source_permissions(
+            workspace.root, path=path)
+    except permissions_module.PermissionError:
+        # An unenrolled workspace with no committed ledger yet: the proposal is
+        # authored from the packaged defaults, still with no committed source to widen.
+        source_text, commit = permissions_module.render_ledger(
+            permissions_module.packaged_permissions()), ""
+    try:
+        expires = (permissions_module._timestamp(args.expires, "expires")
+                   if getattr(args, "expires", None) else None)
+        request = permissions_module.MutationRequest(
+            kind=args.permissions_command, rule_id=args.rule,
+            actor=getattr(args, "actor", None) or permissions_module.ANY,
+            action=getattr(args, "action", None) or "*",
+            decision=args.decision,
+            notify=args.notify or permissions_module.SILENT,
+            expires=expires, ceiling=getattr(args, "ceiling", None),
+            supersedes=getattr(args, "supersedes", None),
+            revision=getattr(args, "revision", None), policy_revision=commit)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    approval = None
+    if args.approval_file:
+        try:
+            approval = permissions_module.Approval.from_dict(
+                json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError, permissions_module.PermissionError) as exc:
+            print(f"cannot read the approval record at {args.approval_file}: {exc}",
+                  file=sys.stderr)
+            return 2
+    store = permissions_module.ApprovalStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
+    try:
+        new_text, status = permissions_module.apply_mutation_text(
+            source_text, request, by=args.by, approval=approval, approval_store=store)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    written = bool(args.write and status == "applied")
+    if written:
+        target = Path(workspace.root) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(new_text, encoding="utf-8")
+    if args.json:
+        print(json.dumps({"status": status, "path": path, "commit": commit,
+                          "written": written, "by": args.by}, sort_keys=True))
+    else:
+        print(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
+              + (" -> " + path if written else " (dry run; pass --write to land it)"))
+        if status == "applied" and not written:
+            print(new_text, end="")
+    return 0
+
+
+def _read_fence(path, name):
+    """Read one live fence record; a missing record is unavailable, not empty."""
+    from . import permissions as permissions_module
+
+    if not path:
+        return permissions_module.LiveFence(name=name, available=False)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return permissions_module.LiveFence(name=name, available=False)
+    return permissions_module.LiveFence(
+        name=str(data.get("name", name)),
+        covered=frozenset(data.get("covered", ())),
+        actions=frozenset(data.get("actions", ())),
+        available=bool(data.get("available", True)))
+
+
+def _permissions_verify_fences(workspace, ledger, args) -> int:
+    """SP-3: compare the declared ledger against the live fences (``--verify-fences``).
+
+    An over-claim is refused (exit 1); a workspace that tightens below the
+    packaged defaults passes with its under-claims reported; a source that is
+    unavailable, or a rule outside every source's declared coverage, is refused
+    rather than guessed at.
+    """
+    from . import permissions as permissions_module
+
+    platform = _read_fence(args.platform_allowlist, "platform")
+    broker = _read_fence(args.broker_allowlist, "broker")
+    findings = permissions_module.verify_fences(ledger, platform=platform, broker=broker)
+    blocked = any(finding.kind != "under_claim" for finding in findings)
+    if args.json:
+        print(json.dumps({"ok": not blocked,
+                          "findings": [{"kind": f.kind, "rule": f.rule, "action": f.action,
+                                        "detail": f.detail} for f in findings]},
+                         sort_keys=True))
+    elif findings:
+        for finding in findings:
+            print(finding.render())
+    else:
+        print("fences ok: the declared ledger claims nothing the live sources block")
+    return 1 if blocked else 0
+
+
+def _permissions_flag(workspace, ledger, args) -> int:
+    """SP-2: write exactly one ``PASSIVE-FLAG`` for a ``go + daily_flag`` act.
+
+    A ``go + silent`` act writes none, an escalation is the comms side's and a
+    ``NO-GO`` act is refused - each with its own reason. The record is written
+    **before** it is posted and deduplicated by its stable ``id`` on retry.
+    """
+    from . import permissions as permissions_module
+
+    flag = permissions_module.flag_for_act(
+        ledger, actor=args.actor, action=args.action, undo=args.undo,
+        ref=args.ref, amount=args.amount, id=args.flag_id)
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    status, recorded = store.record(flag)
+    if status == "duplicate":
+        print(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
+        return 0
+    if status == "new":
+        # The write-ahead record is durable before the post; a post that fails
+        # leaves the record unposted, so a retry recovers it rather than losing it.
+        store.mark_posted(recorded.id)
+    if args.json:
+        print(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
+    else:
+        print(recorded.line())
+        if status == "recovered":
+            print(f"(recovered: flag {recorded.id} was written but never posted)")
+    return 0
+
+
+def _permissions_digest(workspace, args) -> int:
+    """SP-2: roll the day's flags into **one** Owner Digest entry, deduplicated."""
+    from datetime import datetime, timezone
+
+    from . import permissions as permissions_module
+
+    day = args.day or datetime.now(timezone.utc).date().isoformat()
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    flags = permissions_module.flags_for_day(store.entries(), day=day)
+    text = permissions_module.render_digest(flags, day=day)
+    digest = permissions_module.digest_id(day, flags)
+    digests = permissions_module.DigestStore(
+        Path(workspace.root) / permissions_module.DEFAULT_DIGEST_STORE)
+    fresh = digests.record_digest(digest, day=day) if flags else False
+    if args.json:
+        print(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
+                          "posted": fresh}, sort_keys=True))
+    else:
+        print(text, end="")
+        if flags and not fresh:
+            print(f"(duplicate: digest {digest} for {day} was already rolled up)")
+    return 0
 
 
 def _comms_command(args) -> int:
@@ -4085,13 +4327,38 @@ def _routing_command(args) -> int:
     raise ValueError(f"unknown routing command: {command}")
 
 
+def _launch_permission_resolver(root, role):
+    """SP-2: the comms resolver a launch's Turn-1 permission block joins through.
+
+    The ledger (``otto.permissions``) stores no addressee, so the block resolves
+    its escalation through the comms side's own resolver. It is supplied here as
+    a callable because both the ledger and the launcher sit below the comms
+    stratum, so the join stays one-directional. ``None`` for a directory that
+    declares no workspace at all.
+    """
+    from .config import load_workspace
+    from .correspondence import resolve_declared_line
+
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    config = load_workspace(root, validate_registrations=False).config.comms
+    return lambda name: resolve_declared_line(name, config=config, role=role)
+
+
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
 
+    workspace_root = args.workspace if args.workspace is not None else args.root
+    try:
+        resolver = _launch_permission_resolver(workspace_root, args.role)
+    except (OSError, ValueError) as exc:
+        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
         workspace=args.workspace if args.workspace is not None else args.root,
+        permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
         release=args.release, lane=args.lane, projects=args.project,
@@ -4151,9 +4418,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"otto {__version__}")
         return 0
     if args.command is None:
-        parser.error("a command is required")
+        exits.refuse("a command is required", parser=parser)
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
-        parser.error("--base and one of --event or --body-file must be supplied together")
+        exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
@@ -4279,4 +4546,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)
