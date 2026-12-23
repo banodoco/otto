@@ -55,7 +55,7 @@ The Chairman keeps the same [two depths](../settings.md#check-in-cadence) as eve
 - **The standing queue** — open pull requests, their `READY`/`NEEDS-DECISION` state and the open-PR WIP cap.
 - **The Owner funnel** — what is genuinely waiting on a decision that is the Owner's.
 
-**Deep Dive** — the scheduled pass, due on the Chairman cadence and on its own scheduled pointer, never a soft clause inside a pulse, and productive only when a pattern has recurred:
+**Deep Dive** — the scheduled pass, **due on one packaged default interval — the Chairman's Deep Dive cadence of `24h`** ([settings](../settings.md#check-in-cadence), where a workspace narrows it in `otto.toml`, e.g. `6h`) — on its own scheduled pointer, never a soft clause inside a pulse, and productive only when a pattern has recurred. The `24h` here is the **Chairman's own** interval, distinct from the Behaviour Improver's `24h`; the two are different obligations with different owners and never a second name for each other ([the packager's read](../settings.md#check-in-cadence)):
 
 - **Systemic failures** — one machinery fault recurring across two or more Leads or lanes, not a single-lane bug.
 - **False claims** — sample one claim on an independent model family and check it against raw Git/GitHub evidence.
@@ -68,7 +68,11 @@ The dive is also a **behavioral conformance and responsibility-chain meta-audit*
 - **One bucket per finding.** Every finding is exactly one of **`Adherence`** (the behaviour diverged from a contract that was clear), **`Design gap`** (following the written contract still produced theatre, starvation or a bottleneck), or **`Conflict / Unknown`** (contradictory briefs or rules, or a source that cannot be read).
 - **Stop at the first edge that could act.** Blame the first edge that had both the information and the authority to act and did not — `Release/Initiative Lead → Orchestrator`, `Orchestrator → Project/Worker`, `Chairman → Shared Machinery` — then route a product or lane finding to that Lead alone, never to a project card.
 - **Close the loop or repair the mechanism.** Record the root cause and one observable outcome for the next pass; a second consecutive miss on the same item triggers a wake or a machinery repair, never another passive comment.
-- **Split the write authority.** This pass unblocks, routes and repairs broken machinery, capped at **three actions, including carry-overs**, and never edits a role or workstream rule. A `Design gap` candidate, or a rule the dive would promote to a check or delete, is forwarded with its evidence to the [24h Behaviour Improver](../settings.md#check-in-cadence), the sole owner of rule changes.
+- **Split the write authority.** This pass unblocks, routes and repairs broken machinery, capped at **three actions, including carry-overs**, and never edits a role or workstream rule. A `Design gap` candidate, or a rule the dive would promote to a check or delete, is forwarded with its evidence to the [24h Behaviour Improver](../settings.md#check-in-cadence) — **its own `24h` cadence, not the Chairman's** — the sole owner of rule changes.
+
+### The Deep Dive record's one home
+
+The Chairman writes its `DEEP` records to the **same single declared home** as every other role ([the rule](check-in.md#deep-dive-record)): one `type: DEEP` comment on its **portfolio hub's `"Deep Dive log — <workspace>"` issue**, never scattered onto a role board. A `Design gap` forwarded to the Behaviour Improver, or any escalation, is **not** a second record: it is one `type: REQUEST` sent to the recipient's own board **linking the dive comment**, so the record stays at its one address. Each Deep Dive posts **exactly one** `DEEP` comment in the five-field form ([check-in](check-in.md#deep-dive-record)).
 
 ### Two-pass scout order
 
@@ -104,6 +108,8 @@ The overlay turns each decision line into a checkable disposition, so a ruling w
 | **`Unreadable`** | **Keep it and assign a testable rewrite.** An unreadable trigger is a defect in the line: keep the line live and replace the vague trigger with one naming a PR, check, count or date. |
 
 A **cleared trigger never silently lifts an `owner_only` hold**: where the line is `owner_only`, the Chairman reports the cleared trigger to the Owner and the hold stands until the Owner lifts it ([owner holds](../settings.md#owner-holds)).
+
+**A routine `review_by` recheck is logged in the `DEEP` comment, never as a Git edit.** Applying a row above — respecting the line, rechecking a passed `review_by`, keeping an unreadable one live — is recorded **inside the dive's single `DEEP` comment** at its one home ([the rule](check-in.md#deep-dive-record)); the Git `decision=` line is edited **only when the ruling or one of its dates actually changes** (a release, a renewed `review_by`, a superseding line). Re-touching the line on every recheck churns pull requests for no state change: a recheck that leaves the ruling and its dates intact is a `DEEP` finding, not a commit ([the one-line decision](coordination.md#the-one-line-decision)).
 
 ## Intake
 
