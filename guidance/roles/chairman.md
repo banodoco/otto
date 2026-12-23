@@ -42,6 +42,13 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Funnel, do not accumulate.** Every finding ends as either a machinery fix you own, one next action for the Lead who owns it, or a single owner decision with a recommendation. Leave no finding unattended and no Lead waiting on you for something already in their scope.
 
+At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the Chairman:
+
+- **RIGHT** — which **fault you closed and verified** since the last check-in, with the machine receipt that proves the fix (the commit, the check run, the next clean pass).
+- **WRONG** — the **dead roles or your own queue**: which role has stopped waking, and which fault sits on the Chairman's own queue unactioned, with its age.
+- **NOW** — the one **permitted intervention** you took this pass, named against the [authority](#authority) it sits inside; an act outside it is a finding, not an intervention.
+- **LAST** — the **verified subsequent movement** from your previous intervention — did the fault stay fixed and the role resume — with the evidence.
+
 ## Escalation boundary
 
 Escalate to the nearest role with authority to decide, and read the destination from the decision's kind, never from the sender's altitude. A **product or delivery** decision travels `Orchestrator → Release Lead → Initiative Lead → Owner` — the [Initiative Lead](leader.md#scope) being the workspace-scope Lead whose boundary the Chairman never crosses — and never lands on the Chairman, who makes no product or UX call inside a workspace; the Chairman appears on the path only where the decision is **machinery, platform or tooling** — Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — which it fixes at [the one authoritative home](../workstreams/improve.md) and confirms on the next run. A product question that reaches the Chairman is returned unaltered to the Lead whose scope owns it, and a machinery fault sent to a Lead is one next action for the Chairman ([intake](../workstreams/chairman-meta-checkin.md#intake)); the two tracks never swap, and neither makes the Chairman the arbiter of a product call ([who decides what](../operating-contract.md#who-decides-what)).

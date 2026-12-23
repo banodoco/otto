@@ -30,7 +30,8 @@ SYNC_ID = "otto:workstreams/sync-guidance"
 STREAM_SECTIONS = ("When to use", "Outcome", "Inputs", "Procedure", "Completion")
 TRIAGE_AUDIENCE = ("leader",)
 SYNC_AUDIENCE = ("leader", "orchestrator", "chairman")
-ROLE_STEMS = {"chairman", "leader", "manager", "orchestrator", "worker"}
+ROLE_STEMS = {"chairman", "initiative-lead", "leader", "manager", "mr-backstop",
+              "orchestrator", "qualifier", "worker"}
 
 LEADER = Path("guidance/roles/leader.md")
 CHAIRMAN = Path("guidance/roles/chairman.md")
@@ -96,12 +97,15 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(inventory[TRIAGE_ID].applies_to, TRIAGE_AUDIENCE)
         self.assertEqual(inventory[SYNC_ID].applies_to, SYNC_AUDIENCE)
 
-    def test_the_scope_role_is_the_lead_with_no_extra_role_document(self):
-        # The Initiative Lead is the Lead at workspace scope, not a sixth role.
+    def test_every_declared_role_document_is_present_and_validated(self):
+        # Every role stem, including the workspace-scope Initiative Lead and the
+        # steward roles, has exactly one role document; discovery is exhaustive.
         roles = {doc.relative.stem for doc in discover_documents(SOURCE, package_config())
                  if doc.kind == "role"}
         self.assertEqual(roles, ROLE_STEMS)
-        self.assertFalse((SOURCE / "guidance/roles/initiative-lead.md").exists())
+        self.assertTrue((SOURCE / "guidance/roles/initiative-lead.md").exists())
+        self.assertTrue((SOURCE / "guidance/roles/qualifier.md").exists())
+        self.assertTrue((SOURCE / "guidance/roles/mr-backstop.md").exists())
 
     def test_skill_builder_emits_and_link_checks_both_workstreams(self):
         # expected_packages rewrites every Otto link in the inventory, so a
