@@ -17,7 +17,7 @@ The verifier reads the lane's own artifacts — the release master, the lane bri
 
 | Check | Invariant |
 | --- | --- |
-| Dependency reachability | every task id another task depends on exists in the same pack, so the dependency graph is a real DAG and not a dangling reference |
+| Dependency reachability | every task id another task depends on exists in the same project pack, so the dependency graph is a real DAG and not a dangling reference |
 | Stop gating | a counted stop strictly precedes the card it gates, so a load-bearing card cannot run before its review has passed |
 | Counted stops present | every stop named in the manifest's `stops` appears as a `tasks.md` row and carries its `rounds used` counter |
 | Manifest validity | the review-stops patch parses as TOML with exactly one `[projects]` table, so the guard never has to resolve an ambiguous manifest |

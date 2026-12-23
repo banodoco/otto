@@ -34,13 +34,13 @@ How the Chairman decides whether a lane needs work (`FEED`) or needs to finish w
 
 | Decision | Fires when | Trigger |
 | --- | --- | --- |
-| `FEED` | **ALL** true | runway `<12h`; an approved slot has been idle for 2 pulses; an accepted, dependency-free pack exists; drain time `<4h`; no overdue Lead ask |
+| `FEED` | **ALL** true | runway `<12h`; an approved slot has been idle for 2 pulses; an accepted, dependency-free project pack exists; drain time `<4h`; no overdue Lead ask |
 | `DRAIN` | **ANY** true | drain time `>8h`; the oldest `READY` PR is `>6h`; `READY` arrivals exceed merges for 2 windows; trunk is red or a freeze is active; `2+` overdue Lead asks |
 | `UNKNOWN` | — | a measurement is missing or unreadable: **don't prompt**, report the gap and fix the read |
 
-- **`DRAIN` wins.** When both columns fire, the lane is drained: a lane with more finished work than it can land does not need another pack on top, and feeding it only lengthens the queue that is already the problem.
+- **`DRAIN` wins.** When both columns fire, the lane is drained: a lane with more finished work than it can land does not need another project pack on top, and feeding it only lengthens the queue that is already the problem.
 - **`UNKNOWN` is not a verdict.** An unmeasured runway or drain time is never read as healthy or as empty; the pass names which measurement is missing and treats it as a machinery gap, not as permission to prompt.
-- **No overdue Lead ask.** A lane with an unanswered ask older than its reply-by is not fed: the answer, not another pack, is what unblocks it.
+- **No overdue Lead ask.** A lane with an unanswered ask older than its reply-by is not fed: the answer, not another project pack, is what unblocks it.
 
 **Definitions.** Both measures are rates over the observed window, computed from the raw record, and quiet work is never counted as progress:
 

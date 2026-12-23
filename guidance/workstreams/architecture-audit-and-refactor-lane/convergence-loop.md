@@ -55,7 +55,7 @@ Add one entry per refactor lane to the workspace `scripts/review-stops.toml`, po
 "otto-refactor-lane" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = true }
 ```
 
-One entry per project pack, so a five-pack lane lists five rows, each pairing its own `RS<n>` with the shared `R` (`p1 = ["RS1", "R"]` … `p5 = ["RS5", "R"]`). The example above is a single-pack lane for brevity. `stops = []` is the explicit exemption for a lane whose work is not governed by review rounds; an exempt lane is listed on purpose so leaving coverage is a visible manifest edit, never a silent skip. A lane that records a consumed stop as its canonical linked review entry alone sets `counters = false`. A policy amendment to this manifest needs its own owner-approved pull request ahead of any records pull request that depends on it, so a candidate can never widen its own coverage.
+One entry per project pack, so a five-project-pack lane lists five rows, each pairing its own `RS<n>` with the shared `R` (`p1 = ["RS1", "R"]` … `p5 = ["RS5", "R"]`). The example above is a single-project-pack lane for brevity. `stops = []` is the explicit exemption for a lane whose work is not governed by review rounds; an exempt lane is listed on purpose so leaving coverage is a visible manifest edit, never a silent skip. A lane that records a consumed stop as its canonical linked review entry alone sets `counters = false`. A policy amendment to this manifest needs its own owner-approved pull request ahead of any records pull request that depends on it, so a candidate can never widen its own coverage.
 
 ## The programmatic gate
 

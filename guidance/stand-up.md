@@ -53,7 +53,7 @@ Fill the real files:
 - `inputs.md`: source identities, supporting evidence, actual decisions, open choices and their next action. Record each open owner decision as a top-level unchecked item under Owner decisions; retain the decision and date when checked. Include the issue link if one exists.
 - `tasks.md`: at least the first bounded task, with a unique ID, outcome, route, dependencies, scope, focused proof and open progress box. Name an independently useful first action. For non-code work, proof can mean inspecting the actual artefact against agreed criteria; it need not be a test suite. A task may be research or design before implementation if that is the smallest useful result.
 
-Keep project-specific drafts, evidence and other non-pack files in the project folder beside `plan.md`, `inputs.md` and `tasks.md`; link them from the relevant project record.
+Keep project-specific drafts, evidence and other supporting files in the project folder beside `plan.md`, `inputs.md` and `tasks.md`; link them from the relevant project record.
 
 Keep the accepted project and task small. Additional tasks are added when their need is known; do not add placeholders merely to populate the table.
 
