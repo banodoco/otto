@@ -910,11 +910,13 @@ def coordinate(command: CoordinatorCommand, *, binding: QuickChatBinding,
     still-live generation.  A newer owner comment makes the command stale; a
     takeover fences its holder out.
 
-    The command is then **committed conditionally**: the seat is re-checked and
-    advanced in one compare-and-swap at the generation the command was composed
-    at, so a takeover or a concurrent command between validate and publish is
-    excluded rather than silently accepted.  Every refusal is loud, so a
-    coordinator never quietly answers out of turn.
+    The command is then **committed conditionally**: the seat and the owner
+    freshness fence are re-checked and the seat advanced in one compare-and-swap
+    at the generation the command was composed at, so a takeover, a concurrent
+    command, or an owner comment that lands between validate and publish is
+    excluded rather than silently accepted.  An authority that cannot commit
+    conditionally is refused, never committed unconditionally.  Every refusal is
+    loud, so a coordinator never quietly answers out of turn.
     """
     if _owner_only(command):
         raise QuickChatRefused(
@@ -949,13 +951,23 @@ def coordinate(command: CoordinatorCommand, *, binding: QuickChatBinding,
             f"{command.generation} is fenced; the seat is {held}")
     # Conditional, generation-checked commit: a takeover or a concurrent command
     # that lands between the validate above and this publish is excluded, not
-    # silently accepted.  The seat never moves holder on a mere command.
+    # silently accepted.  The freshness fence is re-checked inside the same
+    # snapshot as the seat, so an owner comment that lands after the validate
+    # above -- at the same generation, which the seat check alone cannot see --
+    # holds the command rather than letting a stale one commit.  The seat never
+    # moves holder on a mere command.
     commit = getattr(authority, "commit_command", None)
-    if commit is not None:
-        return commit(binding.thread.name, command.holder,
-                      generation=command.generation,
-                      expected_generation=command.generation, now=now)
-    return lease
+    if commit is None:
+        # Fail closed: without conditional publication a command could be applied
+        # on a seat or freshness fence that moved under it, so it is refused.
+        raise QuickChatRefused(
+            "the authority offers no conditional commit; a coordinator command is "
+            "refused rather than applied unconditionally")
+    return commit(binding.thread.name, command.holder,
+                  generation=command.generation,
+                  expected_generation=command.generation,
+                  seen_through=command.seen_through,
+                  repo=binding.repository, issue=binding.thread.issue, now=now)
 
 
 # --- the shipped worker and coordinator prompts ---------------------------

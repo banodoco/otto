@@ -168,8 +168,15 @@ def _assess(entry, by_id, today, stale_days):
     return "covered" if status == "ready" and state != "waiting" else "uncovered"
 
 
-def build_snapshot(workspace, revision, as_of, milestones, *, records=(), goals=None, stale_days=3):
-    """Project a complete set from read_milestones. No file writes or time lookups."""
+def build_snapshot(workspace, revision, as_of, milestones, *, records=(), goals=None,
+                   stale_days=3, kinds=("project",)):
+    """Project a complete set from read_milestones. No file writes or time lookups.
+
+    ``kinds`` is the owner-kind scope the caller read; ``stale_days`` is the threshold
+    behind "stalled". Both are echoed in ``read_parameters`` so a consumer can state the
+    rule that triggered an alert and tell a kind left out of the read from one read and
+    found empty, rather than inferring either.
+    """
     if not all(isinstance(s, str) and s.strip() for s in (workspace, revision)):
         raise ValueError("workspace and revision are required")
     if type(stale_days) is not int or stale_days < 1:
@@ -184,6 +191,7 @@ def build_snapshot(workspace, revision, as_of, milestones, *, records=(), goals=
         row["coverage"] = _assess(row, by_id, today, stale_days)
     represented = {a.identity.owner for a in assessments}
     return dict(schema="otto.time.v1", workspace=workspace, revision=revision, as_of=as_of,
+                read_parameters={"stale_days": stale_days, "kinds": sorted(set(kinds))},
                 items=items, undated_records=sorted(str(r) for r in set(records) - represented))
 
 
@@ -207,7 +215,7 @@ def main():
         records = [r.ref for r in batch.records if r.ref.kind in kinds
                    and r.status not in ("done", "cancelled")]
         snapshot = build_snapshot(args.workspace, args.revision, args.as_of, milestones,
-                                  records=records, stale_days=args.stale_days)
+                                  records=records, stale_days=args.stale_days, kinds=tuple(kinds))
         print(json.dumps(snapshot, ensure_ascii=False, sort_keys=True))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))

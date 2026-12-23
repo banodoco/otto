@@ -436,7 +436,9 @@ class GitHubBackedAuthority:
                     if a["repo"] == repo and int(a["issue"]) == issue), default=0)
 
     def commit_command(self, key: str, holder: str, *, generation: int,
-                       expected_generation: int, now: float | None = None) -> FencedLease:
+                       expected_generation: int, seen_through: int | None = None,
+                       repo: str | None = None, issue: int | None = None,
+                       now: float | None = None) -> FencedLease:
         """Conditionally commit a coordinator command at the fence it was composed at.
 
         The seat must still be at ``expected_generation`` **and** held by
@@ -447,6 +449,12 @@ class GitHubBackedAuthority:
         on the ref's ETag, so two concurrent commands admit exactly one winner and
         a fence that moved between validate and publish is refused rather than
         silently accepted.
+
+        When ``seen_through`` is given -- with the ``repo``/``issue`` thread it
+        belongs to -- the owner-freshness fence is re-read from the *same*
+        snapshot as the seat, so an owner comment that landed after the caller's
+        validate, at the same generation where the seat check alone cannot see it,
+        holds the command rather than letting a stale one commit.
         """
         slot = scoped_lease_key(key, COORDINATOR)
         moment = self._now(now)
@@ -469,6 +477,18 @@ class GitHubBackedAuthority:
             raise StoreConflict(
                 f"the command names generation {generation} but the seat is at "
                 f"{expected_generation}; the command is stale")
+        if seen_through is not None:
+            if repo is None or issue is None:
+                raise StoreConflict(
+                    "a freshness-checked commit names the thread (repo, issue) it "
+                    "fences; refusing rather than committing unchecked")
+            owner_last = max(
+                (int(a["comment_id"]) for a in read.asks
+                 if a["repo"] == repo and int(a["issue"]) == issue), default=0)
+            if seen_through < owner_last:
+                raise StoreConflict(
+                    f"the command saw owner comment {seen_through} but the owner has "
+                    f"posted {owner_last} since; the stale command never commits")
         fields: dict[str, Any] = {
             "key": slot, "holder": holder, "operation_id": current.operation_id,
             "generation": current.generation + 1, "acquired_at": moment,

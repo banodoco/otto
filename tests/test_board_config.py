@@ -94,7 +94,7 @@ class BoardConfigTests(unittest.TestCase):
             'REPORT = "Report.\\n@body-fields: subject, result"\n'
             'ACK = "Acknowledge."\n').config
         forms = body_form_registry(config.board_type_extensions)
-        self.assertEqual(set(forms), {"REPORT"})
+        self.assertEqual(set(forms) - set(body_form_registry()), {"REPORT"})
         self.assertEqual(forms["REPORT"].required_fields, ("subject", "result"))
         self.assertEqual(forms["REPORT"].render(), "subject: <value>\nresult: <value>")
         self.assertEqual(config.board_types["ACK"], "Acknowledge.")
@@ -105,7 +105,8 @@ class BoardConfigTests(unittest.TestCase):
                          {"subject": "demo", "result": "ok"})
         with self.assertRaises(TypeError):
             forms["OTHER"] = forms["REPORT"]
-        self.assertEqual(body_form_registry(self.load().config.board_type_extensions), {})
+        self.assertEqual(body_form_registry(self.load().config.board_type_extensions),
+                         body_form_registry())
 
     def test_hb2c_invalid_required_fields_have_authored_locations(self):
         for fields in ("", "subject, subject", "Subject", "subject,"):
@@ -117,7 +118,11 @@ class BoardConfigTests(unittest.TestCase):
     def test_hb2c_dev_declares_only_selected_message_forms(self):
         root = Path(__file__).resolve().parents[1] / "dev"
         forms = body_form_registry(load_workspace(root).config.board_type_extensions)
-        self.assertEqual(set(forms), {"GO", "RESERVE", "READY-PROOF", "MERGED", "RELEASE"})
+        # The packaged defaults (DEEP) supply forms; ``dev`` adds only these.
+        self.assertEqual(set(forms) - {"DEEP"},
+                         {"GO", "RESERVE", "READY-PROOF", "MERGED", "RELEASE"})
+        self.assertEqual(body_form_registry()["DEEP"].required_fields,
+                         ("window", "pattern", "evidence", "change made", "escalation"))
         self.assertEqual(forms["GO"].required_fields, ("task", "repository", "base"))
         self.assertEqual(forms["RESERVE"].required_fields, ("task", "holder", "base"))
         self.assertEqual(forms["READY-PROOF"].required_fields,
@@ -187,6 +192,23 @@ files = ["vision.md"]
         with self.assertRaises(LocatedError) as raised:
             load_workspace(self.root)
         self.assertEqual(str(raised.exception), f"otto.toml:{line}: {message}")
+
+    def test_deep_dive_log_is_absent_by_default(self):
+        self.assertIsNone(self.load().config.deep_dive_log)
+
+    def test_deep_dive_log_loads_a_qualified_address(self):
+        config = self.load('\n[boards]\ndeep_dive_log = "banodoco/otto#839"').config
+        self.assertEqual(config.deep_dive_log, "banodoco/otto#839")
+
+    def test_deep_dive_log_is_refused_at_its_authored_location(self):
+        for value in ("otto", "banodoco/otto", "banodoco/otto#x", "#839"):
+            with self.subTest(value=value):
+                self.refuse(f'[boards]\ndeep_dive_log = "{value}"', "deep_dive_log =",
+                            f"boards.deep_dive_log {value!r} must look like 'owner/repo#number'")
+
+    def test_unknown_boards_key_is_still_refused(self):
+        self.refuse("[boards]\ndeep_dive_logs = \"a/b#1\"", "deep_dive_logs =",
+                    "unknown key 'deep_dive_logs' in boards")
 
 
 if __name__ == "__main__":
