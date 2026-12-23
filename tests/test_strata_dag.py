@@ -155,7 +155,7 @@ FLAT_MODULES = {
     "packs:delivery": (
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
-        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
+        "landing_scope chunks policies permissions milestones lifecycle snapshot software_lifecycle broker "
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
