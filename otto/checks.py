@@ -584,7 +584,7 @@ def skill_config(workspace):
     return workspace.skill_config
 
 
-def _skill_findings(workspace, *, allow_missing_output=False):
+def _skill_findings(workspace, *, allow_missing_output=False, composed=None):
     from .skills.builder import check_packages
     config = skill_config(workspace)
     if allow_missing_output:
@@ -594,11 +594,11 @@ def _skill_findings(workspace, *, allow_missing_output=False):
         from .skills.builder import _output_root, expected_packages
         try:
             if not _output_root(workspace.root, config).exists():
-                expected_packages(workspace.root, config)
+                expected_packages(workspace.root, config, composed=composed)
                 return []
         except (OSError, UnicodeError, ValueError) as exc:
             return [str(exc)]
-    errors = check_packages(workspace.root, config)
+    errors = check_packages(workspace.root, config, composed=composed)
     # The engine identifies the package and the affected file in these two
     # drift diagnostics. Attach that real path, never an invented line.
     located = []
@@ -2603,6 +2603,7 @@ def _result_documents(root: Path, pack: str, check_id: str) -> dict[str, str]:
 
 
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                       composed=None,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
     """Assemble the fixed checks and local registrations around one workspace.
@@ -2702,7 +2703,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         current = records()
         if current is None:
             return list(record_errors) if include_prerequisite_errors else []
-        return check_pack_shape(workspace, current, base=context.base)
+        return check_pack_shape(workspace, current, base=context.base, composed=composed)
 
     def relations(context):
         graph()
@@ -2713,7 +2714,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         if current is None:
             return record_errors + graph_errors if include_prerequisite_errors else []
         return check_pipeline_conformance(
-            workspace, schema=schema, batch=batch, index=current)
+            workspace, schema=schema, batch=batch, index=current, composed=composed)
 
     def markdown_links(context):
         errors = []
@@ -2740,7 +2741,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     view_error = None
     declared_views, preflight = (), []
     try:
-        declared_views, preflight = views.load_views(workspace)
+        declared_views, preflight = views.load_views(workspace, composed=composed)
     except ValueError as exc:
         if listing:
             raise
@@ -2868,7 +2869,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
               PIPELINE_CONFORMANCE.description, conformance),
         Check("skill-packages-current", "always", "Check generated skill packages",
-              lambda context: _skill_findings(workspace,
+              lambda context: _skill_findings(
+                  workspace, composed=composed,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
         Check("shrinkage", "pr",
@@ -2902,7 +2904,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
                                        if entry.id not in local_ids)
-    common = delivery_guards.register_checks(workspace)
+    common = delivery_guards.register_checks(workspace, composed=composed)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
@@ -2911,7 +2913,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
-        transitions.workspace_registry(workspace, _check_ids={entry.id for entry in entries})
+        transitions.workspace_registry(workspace, composed=composed,
+                                       _check_ids={entry.id for entry in entries})
     return entries
 
 

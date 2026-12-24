@@ -1379,7 +1379,7 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace, *,
+def _packaged_software_rules(workspace: Workspace, composed=None, *,
                              dispatch: RuleRegistry | None = None) -> RuleRegistry:
     """The packaged software rules factory: `software.lifecycle` needs no adapter.
 
@@ -1413,7 +1413,8 @@ def _packaged_software_rules(workspace: Workspace, *,
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(
-        software_lifecycle_reader(workspace, snapshot.func if snapshot else None),
+        software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
+                                  composed=composed),
         source="packaged:software")
     return RuleRegistry(readers, dict(dispatch.predicates),
                         dict(dispatch.effects), dict(dispatch.decisions))
@@ -1423,7 +1424,7 @@ PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
                                    "software": _packaged_software_rules})
 
 
-def packaged_rule_fallback(workspace: Workspace) -> RuleRegistry:
+def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegistry:
     """Packaged rules filling the names a workspace's own ``[transitions] rules`` omits.
 
     Offered only for a declaration resolved from packaged code, and always
@@ -1434,10 +1435,10 @@ def packaged_rule_fallback(workspace: Workspace) -> RuleRegistry:
     over the snapshot it resolved.
     """
     try:
-        dispatch: RuleRegistry | None = load_rule_registry(workspace)
+        dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
     except Exception:
         dispatch = None
-    return _packaged_software_rules(workspace, dispatch=dispatch)
+    return _packaged_software_rules(workspace, composed, dispatch=dispatch)
 
 
 def _merge_registries(primary: RuleRegistry, fallback: RuleRegistry | None) -> RuleRegistry:
@@ -1472,13 +1473,14 @@ def rule_factory(workspace: Workspace) -> Callable:
     return factory
 
 
-def load_rule_registry(workspace: Workspace) -> RuleRegistry:
+def load_rule_registry(workspace: Workspace, *, composed=None) -> RuleRegistry:
     reg = workspace.config.transitions
     if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
     factory = rule_factory(workspace)
     try:
-        result = factory(workspace)
+        result = (factory(workspace, composed=composed)
+                  if factory is _packaged_software_rules else factory(workspace))
     except Exception as exc:
         raise workspace.source_map.error(
             ("transitions", "rules"), f"cannot load transition rules: {exc}") from exc
@@ -2028,9 +2030,11 @@ def _finding_text(finding):
 
 
 def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
-                    dry_run=False, fallback_rules: RuleRegistry | None = None) -> Receipt:
+                    dry_run=False, composed=None,
+                    fallback_rules: RuleRegistry | None = None) -> Receipt:
     """Run one declared command through the fixed contract order.
 
+    ``composed`` is the invoking command's one pack composition (PK-5b).
     ``fallback_rules`` is the packaged registry offered beneath the workspace's
     own for a declaration resolved from packaged code; see
     :func:`validate_declarations`.
@@ -2043,7 +2047,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own = [e for e in reg_errors]
     if own:
         return Receipt(decl.name, is_dry, errors=tuple(str(e) for e in own))
-    registry = _merge_registries(load_rule_registry(workspace), fallback_rules)
+    registry = _merge_registries(load_rule_registry(workspace, composed=composed),
+                                 fallback_rules)
     try:
         batch = load_records(workspace)
         records = batch.records
@@ -2181,7 +2186,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 return CheckContext(workspace.root, _map.get("base"),
                                     Path(event) if isinstance(event, str) else event,
                                     Path(body) if isinstance(body, str) else body)
-            guard_obj = Guard.from_check(guard["check"], context=_factory)
+            guard_obj = Guard.from_check(guard["check"], context=_factory,
+                                         composed=composed)
             try:
                 messages = guard_obj.run(workspace, argparse.Namespace())
             except Exception as exc:

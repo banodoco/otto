@@ -315,11 +315,54 @@ def load_pipeline_inventory(paths: Iterable[Path], schema: RelationshipSchema, *
     return MappingProxyType(dict(sorted(result.items())))
 
 
-def load_pipelines(workspace: Workspace, *,
-                   schema: RelationshipSchema | None = None) -> Mapping[str, Pipeline]:
-    """Discover only the configured shallow inventory, not record sources."""
+def _pack_pipelines(pack, schema: RelationshipSchema, activated) -> Mapping[str, Pipeline]:
+    """Read one selected pack's ``pipelines/`` directory, if it ships one.
+
+    ``load_pack`` already refused any symlink in the pack tree, so a pack's
+    directory is a plain contained directory here. ``activated`` is what the
+    composer activated for this pack, so a pipeline the pack never declared — or
+    one ``[[packs]].select`` left out — stays inert (contract §3, decision 2).
+    """
+    directory = pack.root / "pipelines"
+    if not directory.is_dir():
+        return MappingProxyType({})
+    names = {contribution.id for contribution in activated}
+    sources = {contribution.source for contribution in activated}
+    location = SourceLocation(f"{pack.root.name}/pipelines", 1)
+    _inside(pack.root, directory, source=DeclarationSourceMap(location.path, {(): 1}),
+            key=(), label=location.path)
+    paths = [path for path in directory.iterdir()
+             if path.suffix == ".toml"
+             and (path.stem in names or path.relative_to(pack.root).as_posix() in sources)]
+    return load_pipeline_inventory(paths, schema, root=pack.root)
+
+
+def _merge_pipeline(result: dict[str, Pipeline], pipeline: Pipeline) -> None:
+    """Add one composed pipeline, refusing a duplicate id across layers."""
+    if pipeline.id in result:
+        raise pipeline.source_map.error(("id",), f"duplicate pipeline id {pipeline.id!r}")
+    result[pipeline.id] = pipeline
+
+
+def load_pipelines(workspace: Workspace, *, schema: RelationshipSchema | None = None,
+                   composed=None) -> Mapping[str, Pipeline]:
+    """Discover the composed shallow pipeline inventory, not record sources.
+
+    Each selected pack contributes its own ``pipelines/`` directory
+    (``composed``); the workspace's configured ``paths.pipelines`` directory is
+    read last, so with no ``[[packs]]`` selected the result is exactly today's
+    single configured directory. Every layer is read before any write, so a
+    duplicate pipeline id across layers is refused by name.
+    """
+    if composed is not None:
+        composed.require_composable()
     if schema is None:
         schema = RelationshipSchema.from_workspace(workspace)
+    result: dict[str, Pipeline] = {}
+    for pack in (composed.packs if composed is not None else ()):
+        for pipeline in _pack_pipelines(
+                pack, schema, composed.contributions(pack.id, "pipelines")).values():
+            _merge_pipeline(result, pipeline)
     directory = workspace.paths["pipelines"]
     key = ("paths", "pipelines")
     _inside(workspace.root, directory, source=workspace.source_map,
@@ -327,7 +370,7 @@ def load_pipelines(workspace: Workspace, *,
     try:
         mode = directory.stat().st_mode
     except FileNotFoundError:
-        return MappingProxyType({})
+        return MappingProxyType(dict(sorted(result.items())))
     except OSError as exc:
         raise _read_error(workspace.source_map.location(key), exc,
                           display=directory.relative_to(workspace.root).as_posix()) from exc
@@ -338,7 +381,9 @@ def load_pipelines(workspace: Workspace, *,
     except OSError as exc:
         location = SourceLocation(directory.relative_to(workspace.root).as_posix(), 1)
         raise _read_error(location, exc) from exc
-    return load_pipeline_inventory(paths, schema, root=workspace.root)
+    for pipeline in load_pipeline_inventory(paths, schema, root=workspace.root).values():
+        _merge_pipeline(result, pipeline)
+    return MappingProxyType(dict(sorted(result.items())))
 
 
 def _extensions(pipeline: Pipeline, index: RelationshipIndex, start: int,
@@ -429,18 +474,18 @@ def _render(pipeline: Pipeline, path: PipelinePath) -> str:
     return " -> ".join(slots)
 
 
-def list_pipelines(workspace: Workspace) -> str:
+def list_pipelines(workspace: Workspace, *, composed=None) -> str:
     """Return sorted IDs, one per line, or empty text."""
-    return "".join(f"{id}\n" for id in load_pipelines(workspace))
+    return "".join(f"{id}\n" for id in load_pipelines(workspace, composed=composed))
 
 
 def show_pipeline(workspace: Workspace, id: str, record_id: str | None = None, *,
                   schema: RelationshipSchema | None = None,
-                  index: RelationshipIndex | None = None) -> str:
+                  index: RelationshipIndex | None = None, composed=None) -> str:
     """Return query text; an unknown record is a successful empty lookup."""
     if schema is None:
         schema = RelationshipSchema.from_workspace(workspace)
-    pipeline = load_pipelines(workspace, schema=schema).get(id)
+    pipeline = load_pipelines(workspace, schema=schema, composed=composed).get(id)
     if pipeline is None:
         raise ValueError(f"unknown pipeline {id!r}")
     if index is None:

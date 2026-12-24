@@ -101,9 +101,9 @@ def _record_owner_decisions(record, blockers):
     return decisions
 
 
-def _inspect(workspace, values, blockers):
+def _inspect(workspace, values, blockers, *, composed=None):
     arguments = Namespace(**{name: values.get(name) for name in SELECTION + RUN_CONTEXT})
-    findings, scopes = inspect_current_delivery(workspace, arguments)
+    findings, scopes = inspect_current_delivery(workspace, arguments, composed=composed)
     for finding in findings:
         if finding not in blockers:
             blockers.append(finding)
@@ -119,13 +119,13 @@ def _report(command, candidate, blockers, owner_decisions, diagnostics=()):
             "refused": bool(blockers or owner_decisions)}
 
 
-def prepare_run(workspace, args):
+def prepare_run(workspace, args, *, composed=None):
     """Explain the candidate for a run; never write, launch or approve."""
     values = {name: getattr(args, name, None) for name in SELECTION + RUN_CONTEXT}
     owner_decisions, blockers = _parse_owner_decisions(getattr(args, "owner_decision", None))
     selection = {name: values[name] for name in ("release", "lane", "project", "task")}
     candidate = _candidate(workspace, values["source"], selection)
-    diagnostics = _inspect(workspace, values, blockers)
+    diagnostics = _inspect(workspace, values, blockers, composed=composed)
     return _report("run prepare", candidate, blockers, owner_decisions, diagnostics)
 
 
@@ -137,7 +137,7 @@ def _load_record(path):
     return record
 
 
-def check_start(workspace, args):
+def check_start(workspace, args, *, composed=None):
     """Refuse start unless the record matches the re-observed pinned source."""
     blockers = []
     try:
@@ -163,7 +163,7 @@ def check_start(workspace, args):
     values = {name: record.get(name) for name in SELECTION + RUN_CONTEXT}
     selection = {name: record.get(name) for name in ("release", "lane", "project", "task")}
     candidate = _candidate(workspace, record.get("source"), selection)
-    diagnostics = _inspect(workspace, values, blockers)
+    diagnostics = _inspect(workspace, values, blockers, composed=composed)
     return _report("run check-start", candidate, blockers, owner_decisions, diagnostics)
 
 
@@ -203,9 +203,10 @@ def add_arguments(parser, *, require_record):
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
 
 
-def run_command(workspace, args):
-    report = check_start(workspace, args) if args.run_command == "check-start" \
-        else prepare_run(workspace, args)
+def run_command(workspace, args, *, composed=None):
+    report = (check_start(workspace, args, composed=composed)
+              if args.run_command == "check-start"
+              else prepare_run(workspace, args, composed=composed))
     if getattr(args, "json", False):
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

@@ -16,18 +16,27 @@ freezes (§7). Given the packs a workspace selected — already loaded through
   from an inventory whose refusals are non-empty, and
   :meth:`Inventory.require_composable` raises on exactly that condition.
 
-The composer is *pure*: it reads no file, spawns nothing, makes no LLM call and
-no network fetch, and it never re-enters itself from a reader. Declaration
-order — of ``[[packs]]``, of contributions inside a pack, of ``select`` — can
-change neither the digest nor the refusal set, because every output is sorted
-before it is returned or hashed. The workspace's ``local`` layer therefore
-"composes last" only in the sense that it can never *override*: a ``local``
-pack that reuses a public name is a collision like any other (contract §3).
+The composer is *pure*: :func:`compose` reads no file, spawns nothing, makes no
+LLM call and no network fetch, and it never re-enters itself from a reader.
+Declaration order — of ``[[packs]]``, of contributions inside a pack, of
+``select`` — can change neither the digest nor the refusal set, because every
+output is sorted before it is returned or hashed. The workspace's ``local``
+layer therefore "composes last" only in the sense that it can never *override*:
+a ``local`` pack that reuses a public name is a collision like any other
+(contract §3).
 
 Refusal site: this module is the ``inventory.py`` site of contract §14
 (*public-name collision*), plus the composition-time refusals below. Selection
 resolution that needs the host template (``applies_to``,
 ``requires.capabilities``) stays with ``otto/config.py`` (``PK-4a``).
+
+:func:`resolve_pack` and :func:`compose_workspace` are the workspace entry
+point over the composer (``PK-5b``): they resolve the workspace's ``[[packs]]``
+entries and the bytes each names, then hand :func:`compose` the resolved
+selections. They read the workspace's selections by attribute — the same
+contract :func:`otto.pack_manifest.verify_selection` uses — so this engine
+layer never imports the workspace layer. Only :func:`resolve_pack` reads the
+pack bytes it resolves, before composition begins.
 
 * ``name-collision``     — two entries declare one public ``(kind, id)``
 * ``duplicate-pack``     — one pack id selected twice
@@ -35,18 +44,22 @@ resolution that needs the host template (``applies_to``,
 * ``unknown-select``     — ``select`` names an id the pack never contributes
 * ``origin``             — an origin outside ``wheel | git | local``
 * ``contribution-id``    — a contribution with no usable ``id``
-* ``unmet-requires`` / ``incompatible-requires`` — from
-  :func:`otto.pack_manifest.resolve_requires`, never auto-activated
+* ``manifest`` / ``symlink`` / ``requires`` / ``contributes`` — from
+  :func:`otto.pack_manifest.load_pack`, raised by :func:`resolve_pack`
+* ``identity`` / ``digest`` — a resolved pack's bytes disagree with the entry
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 import hashlib
 import json
 
+from . import __version__
 from .outcomes import Refused
-from .pack_manifest import BindingDecl, PackManifest, PackRefusal, resolve_requires
+from .pack_manifest import (BindingDecl, PackManifest, PackRefusal, PackRefused,
+                            load_pack, pack_digest, resolve_requires)
 
 __all__ = [
     "SITE",
@@ -58,6 +71,10 @@ __all__ = [
     "Contribution",
     "Inventory",
     "compose",
+    "ResolvedPack",
+    "ComposedInventory",
+    "resolve_pack",
+    "compose_workspace",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -285,3 +302,152 @@ def _digest(packs: tuple[PackRef, ...], contributions: tuple[Contribution, ...],
     }
     text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --- PK-5b: the workspace entry point over the one composer ------------------
+#
+# Every reader that used to walk two roots — the wheel's own resources and the
+# workspace — walks the composed layers instead: the wheel base, then each
+# selected ``[[packs]]`` layer, then the workspace itself, whose ``local`` layer
+# composes last. With no ``[[packs]]`` selected the layer list is exactly the
+# wheel-plus-workspace pair, so the composed output is byte-identical to the
+# two-root readers. Composition happens once, here; a reader only consumes the
+# result and never re-enters the composer (contract §7).
+
+#: The stable compose order of the origins: the wheel base, then vendored
+#: ``git`` stacks, then the workspace's own ``local`` pack.
+_ORIGIN_ORDER = {origin: index for index, origin in enumerate(ORIGINS)}
+
+
+@dataclass(frozen=True)
+class ResolvedPack:
+    """One ``[[packs]]`` entry resolved to the bytes it names (PK-5b).
+
+    ``manifest`` is the parsed ``pack.toml`` and its ``root`` is the pack
+    directory; a reader iterates the resolved packs in compose order between
+    the wheel base and the workspace's own ``local`` layer.
+    """
+
+    origin: str
+    manifest: PackManifest
+    version: str
+    digest: str
+
+    @property
+    def id(self) -> str:
+        return self.manifest.id
+
+    @property
+    def root(self) -> Path:
+        return self.manifest.root
+
+    @property
+    def namespace(self) -> str:
+        """The skill namespace this pack's guidance publishes under (PK-5b).
+
+        A pack directory plays the workspace's ``source_root`` role, so its
+        documents carry the pack's own namespace and pack-relative source path
+        rather than the workspace's; a generated package from a pack layer must
+        be validated against *this* identity, never the workspace's.
+        """
+        return f"{self.id}-"
+
+    @property
+    def source_root(self) -> Path:
+        """The pack-relative guidance root, read exactly like the workspace's."""
+        return Path(self.manifest.root.name)
+
+
+@dataclass(frozen=True)
+class ComposedInventory:
+    """The one composed view a reader consumes (contract §7; PK-5b).
+
+    ``inventory`` is the frozen protocol object (``packs``, ``contributions``,
+    ``binding``, ``digest``, ``refusals``); ``packs`` is the ordered list of
+    resolved pack layers *between* the wheel base and the workspace ``local``
+    layer, so every reader iterates ``wheel → packs → workspace`` with the
+    local layer composing last. A reader never composes, so the caller that
+    builds this object is the only writer of the one composition.
+    """
+
+    inventory: Inventory
+    packs: tuple[ResolvedPack, ...]
+
+    def require_composable(self) -> "ComposedInventory":
+        """Return ``self`` unless composition refused; raise before any write."""
+        self.inventory.require_composable()
+        return self
+
+    def contributions(self, pack_id: str,
+                      capability: str | None = None) -> tuple[Contribution, ...]:
+        """The contributions one selected pack has activated (PK-5b).
+
+        ``capability`` narrows to one ``contributes.*`` key (``roles``,
+        ``workstreams``, ``templates``, ...); without it, every key the pack
+        declares. A reader exposes exactly these, so ``[[packs]].select`` decides
+        what a pack contributes rather than the pack's own tree: an item the pack
+        never declared — or one it deselected — is not data the pack activated
+        (contract §3, decision 2).
+        """
+        manifest = next((pack.manifest for pack in self.packs if pack.id == pack_id), None)
+        if manifest is None:
+            return ()
+        keys = (capability,) if capability is not None else tuple(manifest.contributes)
+        return tuple(c for key in keys for c in self.inventory.contributions(key)
+                     if c.pack == pack_id)
+
+
+def resolve_pack(root: Path | str, selection: Any, *,
+                 package_root: Path | None = None) -> ResolvedPack:
+    """Resolve one ``[[packs]]`` entry to the pack directory it names.
+
+    ``selection`` is an ``otto.config.PackSelection``, read by attribute so this
+    engine layer never imports the workspace layer. A ``wheel`` pack's bytes are
+    pinned by Otto's own release and live under ``<package_root>/packs/<id>``, so
+    that origin always needs its caller to name the Otto package root; a ``git``
+    or ``local`` pack's bytes are vendored under its recorded workspace-relative
+    path. The tree is loaded and (for a ``git`` pack) digest-verified here, so a
+    missing, malformed or tampered pack is refused by name rather than composing
+    silently.
+    """
+    root = Path(root)
+    if selection.origin == "wheel":
+        if package_root is None:
+            raise PackRefused("origin", f"{selection.id}: a wheel pack needs the "
+                                       "Otto package root to resolve against")
+        pack_root = Path(package_root) / "packs" / selection.id
+        version = __version__
+    else:
+        pack_root = root / selection.vendor
+        version = selection.commit or "local"
+    manifest = load_pack(pack_root)
+    if manifest.id != selection.id:
+        raise PackRefused("identity",
+                          f"{selection.id}: pack.toml declares id {manifest.id!r}")
+    digest = pack_digest(pack_root)
+    if selection.origin == "git" and digest != selection.sha256:
+        raise PackRefused("digest", f"{selection.id}: vendored bytes hash to "
+                                    f"{digest}, recorded {selection.sha256}")
+    return ResolvedPack(selection.origin, manifest, version, digest)
+
+
+def compose_workspace(root: Path | str, workspace: Any, *,
+                      package_root: Path | None = None,
+                      core: Iterable[tuple[str, str]] = ()) -> ComposedInventory:
+    """Compose the workspace's ``[[packs]]`` into the one reader inventory.
+
+    ``workspace`` is an ``otto.config.Workspace``, read by attribute like
+    ``selection`` above. ``core`` is the set of public ``(kind, id)`` names Otto
+    itself owns, so a pack that reuses one is refused rather than shadowing it.
+    The result is declaration-order independent: a reversed ``[[packs]]`` list
+    yields the same layers, the same digest and the same refusal set.
+    """
+    root = Path(root)
+    pairs = [(resolve_pack(root, entry, package_root=package_root), entry.select)
+             for entry in workspace.config.packs]
+    pairs.sort(key=lambda item: (_ORIGIN_ORDER[item[0].origin], item[0].id))
+    selections = tuple(
+        PackSelection(pack.manifest, pack.origin, pack.version, pack.digest, select)
+        for pack, select in pairs)
+    return ComposedInventory(compose(selections, core=tuple(core)),
+                             tuple(pack for pack, _ in pairs))

@@ -49,7 +49,7 @@ class Guard:
             raise ValueError("guard must be callable")
 
     @classmethod
-    def from_check(cls, check_id: str, *, context=None):
+    def from_check(cls, check_id: str, *, context=None, composed=None):
         """Use a registered check, with an optional (workspace, args) context factory.
 
         Selection is explicit: a PR check cannot silently skip itself because
@@ -57,6 +57,9 @@ class Guard:
         Selection uses the same workspace registry as CLI discovery, retaining
         generic policies, local checks and automatically registered checks.
         A selected check also reports failures of its own prerequisites.
+        ``composed`` is the invoking command's one pack composition (PK-5b):
+        it is threaded to the registry so a guard reads the same layers
+        ``otto check`` does, rather than the wheel-plus-workspace pair.
         """
         _name(check_id, "check id")
         if context is not None and not callable(context):
@@ -66,7 +69,8 @@ class Guard:
             # Import at selection time: cli imports transitions for dispatch.
             from .cli import _workspace_registry
 
-            registry = _workspace_registry(workspace, include_prerequisite_errors=True)
+            registry = _workspace_registry(workspace, include_prerequisite_errors=True,
+                                           composed=composed)
             entry = next((entry for entry in registry if entry.id == check_id), None)
             if entry is None:
                 return [f"unknown check {check_id!r}"]
@@ -366,7 +370,8 @@ class Receipt:
         return "\n".join(lines) + "\n"
 
 
-def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transition, ...]:
+def workspace_registry(workspace: Workspace, *, composed=None,
+                       _check_ids=None) -> tuple[Transition, ...]:
     """Resolve local exports, then only the selected common delivery transitions."""
     registration = workspace.config.transitions
     entries = ()
@@ -406,7 +411,7 @@ def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transi
     from . import delivery_guards
     if not delivery_guards.delivery_selected(workspace):
         return entries
-    common = delivery_guards.register_transitions(workspace)
+    common = delivery_guards.register_transitions(workspace, composed=composed)
     common_names = {entry.name for entry in common}
     local_names = {entry.name for entry in entries}
     entries = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
@@ -414,7 +419,8 @@ def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transi
     entries += tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
                      for entry in common if entry.name not in local_names)
     if _check_ids is None:
-        _check_ids = {entry.id for entry in checks.workspace_registry(workspace, _check_delivery_clashes=False)}
+        _check_ids = {entry.id for entry in checks.workspace_registry(
+            workspace, _check_delivery_clashes=False, composed=composed)}
     clashes = _check_ids & {entry.name for entry in entries}
     if clashes:
         raise workspace.source_map.error(("transitions",),
@@ -515,7 +521,8 @@ def run_transition(workspace: Workspace, transition: Transition,
                    skipped=tuple(skipped), errors=tuple(errors))
 
 
-def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receipt:
+def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
+           composed=None) -> Receipt:
     """Resolve a named transition and validate its CLI arguments before guards.
 
     Resolution order is workspace first, packaged code second: an authored
@@ -532,8 +539,9 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receip
                 raise ValueError(
                     f"transition {name!r}: declared command cannot be invoked: {error}")
             from .declarations import invoke_declared
-            return invoke_declared(workspace, declaration, argv, dry_run=dry_run)
-    entries = workspace_registry(workspace)
+            return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
+                                   composed=composed)
+    entries = workspace_registry(workspace, composed=composed)
     transition = next((entry for entry in entries if entry.name == name), None)
     if transition is None:
         # Nobody here declares it: the delivery package answers for the generic
@@ -549,7 +557,9 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receip
             # packaged software rules answer for it, workspace rules first.
             from .declarations import invoke_declared, packaged_rule_fallback
             return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
-                                   fallback_rules=packaged_rule_fallback(workspace))
+                                   composed=composed,
+                                   fallback_rules=packaged_rule_fallback(
+                                       workspace, composed=composed))
         available = ", ".join(entry.name for entry in entries) or "none registered"
         raise ValueError(f"unknown transition {name!r}; available: {available}")
     parser = ArgumentParser(prog=f"otto transition {name}",
