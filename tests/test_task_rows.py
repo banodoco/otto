@@ -146,8 +146,8 @@ class FalseEmptyTableTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         rows = read_task_rows(text)
         self.assertEqual([row.task_id for row in rows], [
-            "BC-0", "BC-2", "BC-3", "BC-4a", "BC-5", "CL-1", "CL-2", "CL-3",
-            "CL-4a", "CL-3a", "CL-5", "CL-4b", "R"])
+            "BC-0", "BC-2", "BC-2.1", "BC-3", "BC-4a", "BC-5", "CL-1", "CL-2",
+            "CL-3", "CL-4a", "CL-3a", "CL-5", "CL-4b", "R"])
         self.assertTrue(all(row.well_formed for row in rows))
         gate = next(row for row in rows if row.task_id == "BC-4a")
         self.assertIn("`pending, cleared, unknown`", gate.outcome)

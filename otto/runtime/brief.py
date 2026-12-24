@@ -172,12 +172,13 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
     "--run <run> --to <role> --tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
     "never a raw `gh api …?per_page=10` read.",
-    "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
+    "**Board posting and activity:** one structured `STATUS` comment "
     "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
     "declare `idle` when no actionable work remains, so the host can drain and "
     "stop cleanly; declare `waiting` only with a verifiable dependency and its "
     "expiry; never claim progress you cannot evidence, and never fake it over "
-    "missing telemetry.",
+    "missing telemetry. A redemption posts its machine-readable "
+    "`<!-- otto:claim:<id> -->` record, not a `CLAIM`/`STATUS` comment.",
     "**Role lifecycle:** `otto launch`; `otto claim --appointment <id>`; "
     "`otto ready` for zero-token actionability.",
     "**Durable check-ins:** on a live Linux/EC2 host, `otto schedule "

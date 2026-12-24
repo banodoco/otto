@@ -9,9 +9,16 @@ to ``otto.toml``; ``remove`` is a **preview only** — the destructive apply and
 its deselect-before-delete proof land with the safe-removal transaction
 (PK-4b-core). ``otto tool`` (PK-7) runs one *declared* tool of one selected pack
 out of process under the ref-only ``.otto/trust.toml`` grant, checked by
-:mod:`otto.tool_runner`; it spawns nothing the grant does not name. The verbs
-live here, not in ``otto/cli.py``, so the pack surface grows without touching
-the shared CLI.
+:mod:`otto.tool_runner`; it spawns nothing the grant does not name. ``ratchet``
+(PK-8) reads or advances one check's tracked ``objective_score`` floor in
+``.otto/ratchet.toml``: raising is free, and lowering is a **floor change** the
+verb writes only when the same host-attested approval record the ``packs-ratchet``
+check consults (named by ``OTTO_TRUSTED_RATCHET_APPROVAL``) covers it exactly;
+with no such record the verb refuses, because free text is never an authority.
+``check`` additionally refuses the governed blind-review flags
+(``--run-batches``, ``--external-start``, ``--external-submission``), because a
+pack declares checks but never governs a candidate round. The verbs live here,
+not in ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
 """
 from __future__ import annotations
 
@@ -27,10 +34,27 @@ import tarfile
 import tempfile
 
 from . import tool_runner
-from .pack_manifest import (PackRefused, load_pack, pack_digest, plan_remove,
-                            verify_selection)
+from .inventory import compose_workspace as _compose_workspace
+from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
+                            load_pack, pack_digest, plan_remove, ratchet_scope,
+                            ratchet_state, refused_review_operation, verify_selection)
 
-__all__ = ["add_arguments", "add_tool_arguments", "run", "run_tool"]
+__all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
+           "run_tool"]
+
+
+def compose_workspace(workspace, *, package_root=None, core=()):
+    """Compose one resolved workspace's ``[[packs]]`` for the readers (PK-5b).
+
+    ``otto.inventory`` is pure engine and never imports the workspace layer, so
+    the CLI's composition root builds the one inventory here and threads it to
+    every reader a command runs. A wheel pack resolves under ``package_root``,
+    which the caller names with the same value the readers use. With no
+    ``[[packs]]`` selected the composed layer list is exactly the wheel-plus-
+    workspace pair, so every reader's output is byte-identical.
+    """
+    return _compose_workspace(workspace.root, workspace, package_root=package_root,
+                              core=core)
 
 
 def add_arguments(parser) -> None:
@@ -46,6 +70,16 @@ def add_arguments(parser) -> None:
              "(default: the workspace root itself)")
     check.add_argument("--json", action="store_true",
                        help="emit the validated manifest as JSON")
+    # A pack declares checks; it never governs a candidate round. These three
+    # governed blind-review operations are refused by name (PK-8): Otto alone
+    # dispatches investigation_batches, and only its review-start/review-verdict
+    # lifecycle may spend or clear a candidate round.
+    check.add_argument("--run-batches", action="store_true",
+                       help="run governed blind-review batches (refused: Otto alone dispatches them)")
+    check.add_argument("--external-start", action="store_true",
+                       help="start an external review (refused)")
+    check.add_argument("--external-submission", action="store_true",
+                       help="submit results externally (refused)")
     listing = commands.add_parser(
         "list", help="list the workspace's [[packs]] selection",
         description="List every [[packs]] entry with its origin, selected data "
@@ -78,6 +112,20 @@ def add_arguments(parser) -> None:
                     "safe-removal transaction.")
     remove.add_argument("id", help="the pack id")
     remove.add_argument("--json", action="store_true", help="emit JSON")
+    ratchet = commands.add_parser(
+        "ratchet", help="read or advance one check's objective_score floor",
+        description="Read or move the tracked ratchet floor for one (pack, check). "
+                    "Raising is free. Lowering is a floor change, written only "
+                    "when the host-attested approval record the packs-ratchet "
+                    "check consults (named by OTTO_TRUSTED_RATCHET_APPROVAL) "
+                    "covers exactly this lowering at this head SHA; with no such "
+                    "record the verb refuses. Free text is never an authority.")
+    ratchet.add_argument("pack", help="the pack id")
+    ratchet.add_argument("check", help="the declared check id")
+    ratchet.add_argument("--floor", type=float,
+                         help="the new floor (raising is free; lowering needs a "
+                              "verified host-attested approval record)")
+    ratchet.add_argument("--json", action="store_true", help="emit JSON")
 
 
 def add_tool_arguments(parser) -> None:
@@ -107,6 +155,12 @@ def run(root: Path, args, config=None) -> int:
     if args.packs_command in _SELECTION_VERBS:
         try:
             return _SELECTION_VERBS[args.packs_command](Path(root), args, config)
+        except (PackRefused, ValueError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+    if args.packs_command == "ratchet":
+        try:
+            return _ratchet(Path(root), args)
         except (PackRefused, ValueError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 1
@@ -183,6 +237,13 @@ def _pack_bytes_root(root: Path, selection, config) -> Path:
 
 
 def _check(root: Path, args) -> int:
+    for flag, operation in (("run_batches", "run-batches"),
+                            ("external_start", "external-start"),
+                            ("external_submission", "external-submission")):
+        if getattr(args, flag, False):
+            print(f"refused: {refused_review_operation(operation)}",
+                  file=sys.stderr)
+            return 1
     path = Path(args.path)
     if not path.is_absolute():
         path = Path(root) / path
@@ -209,6 +270,71 @@ def _check(root: Path, args) -> int:
     else:
         print(f"{manifest.id} v{manifest.version}: ok ({digest[:12]})")
     return 0
+
+
+def _ratchet(root: Path, args) -> int:
+    """Read or advance one ``(pack, check)`` floor in the tracked ratchet state.
+
+    Raising (or setting an initial floor) is free. Lowering is a floor change:
+    the verb writes it only when **the same verifier the ``packs-ratchet`` check
+    consults** proves a host-attested owner approval for exactly this
+    ``pack.check:from->to`` at this head SHA (the record named by
+    ``OTTO_TRUSTED_RATCHET_APPROVAL``). Free text is never an authority, and with
+    no verified record the verb refuses rather than writing state nothing honours.
+    """
+    state, problems = ratchet_state(root)
+    if problems:
+        print(f"refused: {problems[0]}", file=sys.stderr)
+        return 1
+    current = state.get(args.pack, {}).get(args.check)
+    if args.floor is None:
+        if args.json:
+            print(json.dumps({"pack": args.pack, "check": args.check,
+                              "floor": current}, indent=2))
+        else:
+            shown = "unset" if current is None else f"{current:g}"
+            print(f"{args.pack}.{args.check}: floor {shown}")
+        return 0
+    if current is not None and args.floor < current:
+        from . import permissions
+
+        covered = permissions.verified_ratchet_approval(
+            root, action=RATCHET_APPROVAL_ACTION,
+            scope=ratchet_scope(args.pack, args.check, current, args.floor))
+        if covered is None:
+            print(
+                f"refused: lowering {args.pack}.{args.check} from {current:g} to "
+                f"{args.floor:g} needs a broker-verified owner approval bound to this "
+                f"exact change and head SHA; the host attests it on "
+                f"{permissions.RATCHET_APPROVAL_ENV} (an in-tree or free-text approval "
+                f"is never an authority)", file=sys.stderr)
+            return 1
+    _write_ratchet(root, args.pack, args.check, args.floor)
+    if args.json:
+        print(json.dumps({"pack": args.pack, "check": args.check,
+                          "floor": args.floor}, indent=2))
+    else:
+        print(f"{args.pack}.{args.check}: floor {args.floor:g}")
+    return 0
+
+
+def _write_ratchet(root: Path, pack: str, check: str, floor: float) -> None:
+    """Rewrite the tracked ratchet state with one advanced floor.
+
+    Keys are quoted so an id with a dot round-trips. Only floors are written: an
+    approval is never recorded here, because the one authority a floor change may
+    cite is the host-attested record the ``packs-ratchet`` check verifies.
+    """
+    state, _ = ratchet_state(root)
+    state.setdefault(pack, {})[check] = floor
+    lines: list[str] = []
+    for pack_id in sorted(state):
+        lines.append(f"[{json.dumps(pack_id)}]")
+        lines.extend(f"{json.dumps(name)} = {value!r}"
+                     for name, value in sorted(state[pack_id].items()))
+    path = root / RATCHET_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, "\n".join(lines) + "\n")
 
 
 def _workspace(root: Path, config):

@@ -780,7 +780,8 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
 
 
 def workstream_index_views(root: Path, config, *, marker_prefix: str | None = None,
-                           required: bool = False) -> tuple[tuple[View, ...], list[str]]:
+                           required: bool = False,
+                           composed=None) -> tuple[tuple[View, ...], list[str]]:
     """Use one selector for role sections and the existing PR #53 indexes.
 
     Only authored targets in this workspace are ever written. Installed roles
@@ -815,7 +816,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         if not legacy_on and not any(contains(text, region)
                                      for text in texts.values() for region in modern):
             return (), []
-        documents = discover_documents(root, config)
+        documents = discover_documents(root, config, composed=composed)
         roles = tuple(doc for doc in documents if doc.kind == "role"
                       and doc.root == root and doc.source_root == config.source_root)
         shared_folders = (Path("workstreams"), Path("shared/workstreams"))
@@ -829,7 +830,8 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                     return quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
                 # A workspace cannot link by a host-specific installed path.
                 return quote(doc.canonical_id, safe=":/-._~")
-            sections = role_sections(role, discover_documents(root, config), link=link, root=root)
+            sections = role_sections(role, discover_documents(root, config, composed=composed),
+                                     link=link, root=root)
             content = sections[region] or ("None." if region in modern else "")
             return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
@@ -1439,12 +1441,16 @@ def _builtin_views(workspace) -> tuple[View, ...]:
     return tuple(views)
 
 
-def load_views(workspace, *, inventory=None, dispatch=None) -> tuple[tuple[View, ...], list[str]]:
+def load_views(workspace, *, composed=None, inventory=None,
+               dispatch=None) -> tuple[tuple[View, ...], list[str]]:
     """Resolve built-in views and the declared trusted adapter factory.
 
-    ``inventory`` is an already-composed :class:`otto.inventory.Inventory` and
-    ``dispatch`` its built queue snapshot; both default to ``None`` so a
-    workspace with no pack selection keeps today's registry byte for byte.
+    ``composed`` is the caller's one pack composition (PK-5b), threaded to the
+    index views that read guidance; without it those readers take the
+    wheel-plus-workspace path. ``inventory`` is an already-composed
+    :class:`otto.inventory.Inventory` and ``dispatch`` its built queue
+    snapshot; both default to ``None`` so a workspace with no pack selection
+    keeps today's registry byte for byte.
     """
     registration = workspace.config.views
     provider = getattr(workspace, "_declared_provider", None)
@@ -1455,7 +1461,8 @@ def load_views(workspace, *, inventory=None, dispatch=None) -> tuple[tuple[View,
 
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
-        marker_prefix=registration.marker_prefix if registration else None)
+        marker_prefix=registration.marker_prefix if registration else None,
+        composed=composed)
     from .templates import vision_summary_view
     from .delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)

@@ -103,12 +103,14 @@ class PackViewTests(WorkspaceCase):
 
     def test_the_inventory_seam_is_named_inventory(self):
         # The seam name is pinned: PR #928 adds ``composed`` (a different,
-        # richer object) to this same signature, so this view's parameter must
-        # not collide with it.
+        # richer object) to ``load_views``, so this view's pack-composition
+        # parameter must not collide with it. The fused signature carries both
+        # seams; ``pack_views`` reads only the composed inventory.
         import inspect
-        for function in (load_views, pack_views):
-            self.assertIn("inventory", inspect.signature(function).parameters)
-            self.assertNotIn("composed", inspect.signature(function).parameters)
+        self.assertIn("inventory", inspect.signature(load_views).parameters)
+        self.assertIn("composed", inspect.signature(load_views).parameters)
+        self.assertIn("inventory", inspect.signature(pack_views).parameters)
+        self.assertNotIn("composed", inspect.signature(pack_views).parameters)
 
     def test_a_markerless_readme_emits_no_pack_view(self):
         workspace = self.workspace(README_NO_MARKER)

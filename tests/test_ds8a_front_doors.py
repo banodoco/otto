@@ -3248,15 +3248,15 @@ print(json.dumps({
                     new = self.invoke(self.candidate, new_repo, new_root, *args)
                     self.assertEqual(old[0], 0, old)
                     if args == ("list",):
-                        # Five checks joined the fixed generic order after the
+                        # Six checks joined the fixed generic order after the
                         # pinned base: the workspace routing-table and
                         # allocation-sidecar checks (docs/contract.md), the P1-7
                         # executable-prose detector, the P1-7 agent-test
-                        # coverage ratchet, and the PR-only shrinkage guard
-                        # (placed before model-routing). A plain workspace
-                        # produces no finding from any of them, so the candidate
-                        # inventory is the base's own list with those five lines
-                        # appended and nothing else moved.
+                        # coverage ratchet, the PR-only shrinkage guard (placed
+                        # before model-routing) and the PK-8 packs-ratchet guard.
+                        # A plain workspace produces no finding from any of them,
+                        # so the candidate inventory is the base's own list with
+                        # those six lines appended and nothing else moved.
                         added = ("shrinkage pr Check the diff deletes no test, "
                                  "adds no skip and weakens no criterion\n"
                                  "model-routing always Check the workspace "
@@ -3267,6 +3267,8 @@ print(json.dumps({
                                  "standing-permission ledger (SP-1)\n"
                                  "packs-current always Check every [[packs]] entry's "
                                  "bytes match what it records (PK-4a)\n"
+                                 "packs-ratchet always Check selected packs' "
+                                 "declared checks and the objective_score ratchet (PK-8)\n"
                                  "executable-prose always Check prose commands "
                                  "resolve against the live parser\n"
                                  "agent-test-coverage-floor always Check agent-test "
