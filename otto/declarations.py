@@ -1379,7 +1379,8 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
+def _packaged_software_rules(workspace: Workspace, *,
+                             dispatch: RuleRegistry | None = None) -> RuleRegistry:
     """The packaged software rules factory: `software.lifecycle` needs no adapter.
 
     Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
@@ -1393,18 +1394,22 @@ def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
 
     A workspace that declares ``[dispatch]`` supplies its domain ports through
     the optional ``software_dispatch_rules`` adapter export (mirroring
-    ``[transitions].rules``); the packaged factory only composes them.
+    ``[transitions].rules``); the packaged factory only composes them. A
+    caller may pass the ``[dispatch]`` machinery already composed as
+    ``dispatch``; the packaged lifecycle reader is then bound to that
+    registry's snapshot instead of a second composition.
     """
     from .software_lifecycle import software_lifecycle_reader
 
-    dispatch = RuleRegistry()
-    if workspace.config.dispatch is not None:
-        from .dispatch_commands import bind_command_rules, register_command_decisions
-        from .dispatch_ports import bind_dispatch_rules
-        supplied = _adapter_dispatch_registry(workspace)
-        dispatch = bind_command_rules(
-            bind_dispatch_rules(workspace, register_command_decisions(supplied),
-                                hb_reader=_adapter_board_reader(workspace)))
+    if dispatch is None:
+        dispatch = RuleRegistry()
+        if workspace.config.dispatch is not None:
+            from .dispatch_commands import bind_command_rules, register_command_decisions
+            from .dispatch_ports import bind_dispatch_rules
+            supplied = _adapter_dispatch_registry(workspace)
+            dispatch = bind_command_rules(
+                bind_dispatch_rules(workspace, register_command_decisions(supplied),
+                                    hb_reader=_adapter_board_reader(workspace)))
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(
@@ -1416,6 +1421,34 @@ def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
 
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
                                    "software": _packaged_software_rules})
+
+
+def packaged_rule_fallback(workspace: Workspace) -> RuleRegistry:
+    """Packaged rules filling the names a workspace's own ``[transitions] rules`` omits.
+
+    Offered only for a declaration resolved from packaged code, and always
+    merged *beneath* the workspace's own registry: a workspace rule wins, and a
+    workspace-authored declaration naming an unknown rule is still refused. A
+    workspace whose registry already composed its ``[dispatch]`` machinery
+    supplies that side, so the packaged ``software.lifecycle`` reader is bound
+    over the snapshot it resolved.
+    """
+    try:
+        dispatch: RuleRegistry | None = load_rule_registry(workspace)
+    except Exception:
+        dispatch = None
+    return _packaged_software_rules(workspace, dispatch=dispatch)
+
+
+def _merge_registries(primary: RuleRegistry, fallback: RuleRegistry | None) -> RuleRegistry:
+    """``primary``, with ``fallback`` supplying only the names ``primary`` omits."""
+    if fallback is None:
+        return primary
+    return RuleRegistry(
+        {**dict(fallback.readers), **dict(primary.readers)},
+        {**dict(fallback.predicates), **dict(primary.predicates)},
+        {**dict(fallback.effects), **dict(primary.effects)},
+        {**dict(fallback.decisions), **dict(primary.decisions)})
 
 
 def rule_factory(workspace: Workspace) -> Callable:
@@ -1511,12 +1544,18 @@ def _result_refs(value, key=()):
             yield from _result_refs(child, key + (index,))
 
 
-def validate_declarations(workspace: Workspace, declarations) -> tuple:
-    """Registry/collision validation. Loads trusted factories, runs no rule."""
+def validate_declarations(workspace: Workspace, declarations, *,
+                          fallback_rules: RuleRegistry | None = None) -> tuple:
+    """Registry/collision validation. Loads trusted factories, runs no rule.
+
+    ``fallback_rules`` (``packaged_rule_fallback``) only fills names the
+    workspace's own ``[transitions] rules`` registry omits, never overriding
+    one, so a workspace-authored declaration naming an unknown rule is refused.
+    """
     errors: list[LocatedError] = []
     reg = workspace.config.transitions
     try:
-        registry = load_rule_registry(workspace)
+        registry = _merge_registries(load_rule_registry(workspace), fallback_rules)
     except LocatedError as exc:
         return (exc,)
     check_ids = None
@@ -1989,17 +2028,22 @@ def _finding_text(finding):
 
 
 def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
-                    dry_run=False) -> Receipt:
-    """Run one declared command through the fixed contract order."""
+                    dry_run=False, fallback_rules: RuleRegistry | None = None) -> Receipt:
+    """Run one declared command through the fixed contract order.
+
+    ``fallback_rules`` is the packaged registry offered beneath the workspace's
+    own for a declaration resolved from packaged code; see
+    :func:`validate_declarations`.
+    """
     from .checks import Context as CheckContext
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
-    reg_errors = validate_declarations(workspace, (decl,))
+    reg_errors = validate_declarations(workspace, (decl,), fallback_rules=fallback_rules)
     # Filter to this declaration's own names/collisions or otto.toml rules errors.
     own = [e for e in reg_errors]
     if own:
         return Receipt(decl.name, is_dry, errors=tuple(str(e) for e in own))
-    registry = load_rule_registry(workspace)
+    registry = _merge_registries(load_rule_registry(workspace), fallback_rules)
     try:
         batch = load_records(workspace)
         records = batch.records

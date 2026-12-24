@@ -544,8 +544,12 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receip
             if error is not None:
                 raise ValueError(
                     f"transition {name!r}: declared command cannot be invoked: {error}")
-            from .declarations import invoke_declared
-            return invoke_declared(workspace, declaration, argv, dry_run=dry_run)
+            # A declaration resolved from packaged code may name a rule the
+            # workspace's own [transitions] rules registry does not supply: the
+            # packaged software rules answer for it, workspace rules first.
+            from .declarations import invoke_declared, packaged_rule_fallback
+            return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
+                                   fallback_rules=packaged_rule_fallback(workspace))
         available = ", ".join(entry.name for entry in entries) or "none registered"
         raise ValueError(f"unknown transition {name!r}; available: {available}")
     parser = ArgumentParser(prog=f"otto transition {name}",
