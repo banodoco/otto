@@ -1,0 +1,94 @@
+version = 1
+name = "task-close"
+description = "Record the verified closure on the task row and post it to the plan board"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+]
+
+# P2-5: the close section reconciles a lagging row against the verified
+# terminal receipt and posts the merged document. Both are declarations: the
+# row is written by the one writer and the document is a board post, so no
+# contract, review or closing-prose rule lives in consumer Python.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/delivery/transitions/task-close.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-close.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-close.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-close.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "closure"
+builtin = "field-present"
+source = "templates/delivery/transitions/task-close.toml#closure"
+inputs = { record = { state = "evidence" }, field = { literal = "closure" } }
+
+[[guards]]
+id = "landing"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-close.toml#landing"
+inputs = { record = { state = "evidence" }, field = { literal = "landing" }, values = [{ state = "merged.data.head" }] }
+
+[[guards]]
+id = "last-round"
+builtin = "field-present"
+source = "templates/delivery/transitions/task-close.toml#last-round"
+inputs = { record = { state = "evidence" }, field = { literal = "review" } }
+
+[[guards]]
+id = "progress"
+builtin = "field-present"
+source = "templates/delivery/transitions/task-close.toml#progress"
+inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
+
+[[effects]]
+id = "close-row"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+
+[[effects]]
+id = "merged-post"
+builtin = "board-comment"
+inputs = { repo = { state = "board.repository" }, number = { state = "board.number" }, body = { state = "evidence.record.fields.merge" }, marker = { state = "evidence.record.fields.closure" } }
+
+[[effects]]
+id = "refresh"
+builtin = "refresh-views"
+inputs = {}
