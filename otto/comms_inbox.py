@@ -23,7 +23,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from typing import Mapping
+
 from .boards import INTERRUPT_TYPES
+from .comms import RESOLUTION_MESSAGE_TYPES, parse_witness, reply_deadline
 
 #: The three lifecycle states, in order.
 UNREAD = "unread"
@@ -179,43 +182,89 @@ def resolve(store, *, message_id, generation, role, session, note=None,
 
 @dataclass(frozen=True)
 class InboxRow:
-    """One inbox row: the message, its recipient, its observed state and age."""
+    """One inbox row: the message, its recipient, its observed state, age and due.
+
+    ``due_at`` is the ask's own ``reply_within`` deadline (UTC ISO-8601), when
+    the caller can derive it from the line; a row with no ``due_at`` but which
+    still ``needs_action`` is treated as an unanswered interrupt past its
+    escalation window, so the renderer escalates it rather than softening it."""
 
     message_id: str
     message_type: str
     sender: str
     posted_at: str | None
     state: str = UNREAD
+    due_at: str | None = None
 
     @property
     def needs_action(self) -> bool:
         return self.message_type in INTERRUPT_TYPES and self.state != RESOLVED
 
 
-def _answered_ids(messages) -> set:
-    """The message ids a later comment answers (links the ask via ``reply_to``).
+def _overdue(row, *, now) -> bool:
+    """Whether ``row`` has reached or passed its escalation deadline.
 
-    A ``REQUEST`` is answered only by a posted comment that names it; that link
-    is the board's own record of a resolution, so it survives a deleted store."""
-    return {message.reply_to for message, _created in messages if message.reply_to}
+    An unanswered interrupt carrying an explicit ``due_at`` is overdue at or
+    past that instant; one with no declared deadline falls back to the
+    ``STALE_INTERRUPT_AFTER`` window measured from its own ``posted_at``, so
+    the same cutoff that used to soften the row now escalates it."""
+    if not row.needs_action:
+        return False
+    if row.due_at:
+        try:
+            due = _utc(datetime.fromisoformat(str(row.due_at).replace("Z", "+00:00")))
+        except ValueError:
+            return False
+        return _utc(now) >= due
+    age = _age(row.posted_at, now=now)
+    return age is not None and age >= STALE_INTERRUPT_AFTER
+
+
+def _answered_ids(messages) -> set:
+    """The message ids a later comment **resolves** (links the ask via ``reply_to``).
+
+    A ``REQUEST`` is resolved only by a posted comment whose type is a
+    resolution (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`:
+    ``ANSWER``/``DECISION``/``RULING``/``NACK``) and which names it. That link is
+    the board's own record of a resolution, so it survives a deleted store. An
+    ``ACK``/``NOTE``/``STATUS`` carrying a ``reply_to`` only acknowledges receipt
+    or reports progress and never resolves the ask -- counting it would let the
+    very chatter this inbox watches for close a live interrupt."""
+    return {message.reply_to for message, _created in messages
+            if message.reply_to
+            and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES}
 
 
 def project_inbox(messages, store, *, role: str, session: str, generation: int,
-                  now=None) -> list[InboxRow]:
+                  now=None, reply_windows: Mapping[str, str] | None = None
+                  ) -> list[InboxRow]:
     """Rebuild the Turn-1 inbox from the board alone, overlaying the local cache.
 
     ``messages`` is the transport's own ``(BoardMessage, created_at)`` stream, as
     :func:`otto.boards.read_messages` returns it.  Every message addressed to
     ``role`` (or ``all``) and to ``session`` (or a broadcast) becomes a row; its
-    state is the board's own truth -- a message an answer links is ``resolved`` --
-    with the local ``hosts.json`` row used only as the cache for the
-    ``acknowledged`` step the board does not itself record.
+    state is the board's own truth -- a message a *resolution* links is
+    ``resolved`` -- with the local ``hosts.json`` row used only as the cache for
+    the ``acknowledged`` step the board does not itself record. A row the board
+    resolves (or that the local store already resolved) is **dropped**: resolved
+    mail is history, not open mail, and rendering it would re-open a closed ask.
+
+    ``reply_windows`` maps a declared line name to its ``reply_within`` window
+    (the config's own ``[[lines]]`` declarations). When given, each row's
+    ``due_at`` is the ask's **own** deadline -- ``posted_at + reply_within``,
+    derived by :func:`otto.comms.reply_deadline` from the authoritative posted
+    timestamp, never a local clock -- so :func:`_overdue` and :func:`render_inbox`
+    escalate an unanswered interrupt at its declared deadline rather than falling
+    back to the generic stale window. A message whose ``@line`` is unknown, or a
+    caller that passes no windows, leaves ``due_at`` ``None`` and the row falls
+    back to :data:`STALE_INTERRUPT_AFTER`.
 
     The store is a disposable projection, never the truth: deleting it mid-run
     loses no ask (every ask comes from the board) and no resolution (a resolution
     is a posted answer).  The next read rebuilds every ``unread ->
     acknowledged -> resolved`` row from the comments it was derived from."""
     answered = _answered_ids(messages)
+    windows = reply_windows or {}
     rows: list[InboxRow] = []
     for message, created in messages:
         if message.to_role not in (role, "all"):
@@ -224,10 +273,15 @@ def project_inbox(messages, store, *, role: str, session: str, generation: int,
             continue
         cached = read_row(store, message.message_id, generation)
         state = RESOLVED if message.message_id in answered else cached.state
+        if state == RESOLVED:
+            continue
+        line_name, _decision = parse_witness(getattr(message, "body", "") or "")
+        window = windows.get(line_name) if line_name else None
+        due_at = reply_deadline(created, window) if (window and created) else None
         rows.append(InboxRow(message_id=message.message_id,
                              message_type=message.message_type,
                              sender=message.from_role, posted_at=created,
-                             state=state))
+                             state=state, due_at=due_at))
     return rows
 
 
@@ -242,37 +296,71 @@ def _age(posted_at, *, now):
     return _utc(now) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc))
 
 
+def _age_seconds(posted_at, *, now):
+    """Whole seconds of age, or ``None``; the one ordering key's raw value."""
+    age = _age(posted_at, now=now)
+    return None if age is None else int(age.total_seconds())
+
+
 def render_inbox(rows, *, board_url: str, readable: bool = True, now=None) -> str:
     """Render the Turn-1 inbox at the top of the envelope layer.
 
-    Exactly one line when empty; action-needed rows first; at most
-    ``INBOX_LIMIT`` rows with overflow named (``+N more: otto comms --all``); the
-    age on every row, with an interrupt at or past ``STALE_INTERRUPT_AFTER``
-    rendered ``verify still true`` rather than as a live alarm; a distinct
-    ``could not read <board>`` line (never an empty inbox) when the board could
-    not be read; and one raw board URL that still prints when ``otto comms``
-    itself fails."""
+    Ordering is **overdue first, then oldest first**: overdue rows (an
+    unanswered interrupt at or past its deadline) come before new ones, and
+    within each group the oldest ``posted_at`` comes first. The order is a
+    function of the row's own deadline and timestamp only -- it is deliberately
+    **never** the transport ``message_id``, whose UUID order is unrelated to age
+    and would let a new alarm hide behind a stale one.
+
+    Exactly one line when empty; at most ``INBOX_LIMIT`` rows with overflow named
+    (``+N more: otto comms --all``); the age on every row. An unanswered
+    interrupt at or past its deadline is escalated **louder** (``⚠ OVERDUE``),
+    never softened: the old ``verify still true`` phrasing is gone, because
+    telling a reader to doubt a live alarm is exactly how a real one is missed.
+    A distinct ``could not read <board>`` line (never an empty inbox) renders
+    when the board could not be read; and one raw board URL still prints when
+    ``otto comms`` itself fails."""
     if not readable:
         return (f"**Inbox** — could not read {board_url}\n"
                 f"_(raw board: {board_url})_\n")
-    ordered = sorted(rows, key=lambda row: (not row.needs_action,
-                                            row.message_id))
+    # Overdue first, then oldest first; ``_age_seconds`` is ``None`` for an
+    # unreadable timestamp, which sorts last within its group (never a UUID).
+    ordered = sorted(
+        rows,
+        key=lambda row: (not _overdue(row, now=now),
+                         -(_age_seconds(row.posted_at, now=now) or 0),
+                         not row.needs_action))
     lines = [f"**Inbox** — {len(ordered)} open message(s)" if ordered
              else "**Inbox** — no open mail"]
     for row in ordered[:INBOX_LIMIT]:
         age = _age(row.posted_at, now=now)
-        stale = (row.needs_action and age is not None
-                 and age >= STALE_INTERRUPT_AFTER)
-        if stale:
-            detail = "verify still true"
-        elif age is not None:
-            detail = f"age {int(age.total_seconds())}s"
+        detail = f"age {int(age.total_seconds())}s" if age is not None else "age unknown"
+        if _overdue(row, now=now):
+            due = f" (due {row.due_at})" if row.due_at else ""
+            lines.append(f"  - ⚠ OVERDUE `{row.message_id}` {row.message_type} from "
+                         f"`{row.sender}` [{row.state}] — {detail}{due}; escalate now")
         else:
-            detail = "age unknown"
-        lines.append(f"  - `{row.message_id}` {row.message_type} from "
-                     f"`{row.sender}` [{row.state}] — {detail}")
+            lines.append(f"  - `{row.message_id}` {row.message_type} from "
+                         f"`{row.sender}` [{row.state}] — {detail}")
     overflow = len(ordered) - INBOX_LIMIT
     if overflow > 0:
         lines.append(f"  - +{overflow} more: otto comms --all")
     lines.append(f"  - raw board: {board_url}")
     return "\n".join(lines) + "\n"
+
+
+def inbox_view(messages, store, *, role: str, session: str, generation: int,
+               board_url: str, now=None, reply_windows: Mapping[str, str] | None = None
+               ) -> str:
+    """The Turn-1 inbox block for one role, from the board read and the store.
+
+    The one entrypoint a caller needs: it :func:`project_inbox`\\ s the live
+    ``(BoardMessage, created_at)`` stream -- dropping resolved mail, overlaying
+    the disposable ``hosts.json`` cache and deriving each ask's own ``due_at``
+    from ``reply_windows`` -- and :func:`render_inbox`\\ s the result (overdue
+    first, then oldest). It is what the brief, the wake prompt builder and
+    ``otto comms inbox`` all call, so the projection is never dead code and never
+    re-derived at a second call site."""
+    rows = project_inbox(messages, store, role=role, session=session,
+                         generation=generation, now=now, reply_windows=reply_windows)
+    return render_inbox(rows, board_url=board_url, now=now)

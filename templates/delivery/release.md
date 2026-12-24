@@ -44,6 +44,15 @@ No owner GO, active custody or publication authority is established by this temp
 
 Use **Lead check-in** in `otto guidance show otto:workstreams/release-lane-delivery`. Compare each lane with the last report. Link the evidence for changes, including missed dependencies and contested reservations. Record the ruling, responsible actor, next trigger and expected result. Take changes to the commitment to the owner.
 
+## Lead Merge Broker
+
+**Merging is the Release Lead's act, not the Chairman's.** Wire one merge identity per Lead before the first Stage-1/Stage-2 merge, so a Lead host merges its own release under the Ruleset's one required approval and the Chairman is never pulled into a product merge — reaching for a product merge is the altitude violation the Chairman's own role forbids (`otto guidance show otto:roles/chairman`).
+
+- **One broker identity per Lead, named in the release record.** Attach an instance profile that maps to the Lead's role, and register that role in the broker's `LeadRoleMapJson` against exactly the repositories and base branches this release may merge (`main`, `release/*`). An entry with no repository or no base branch is refused, so a half-written entry fails closed.
+- **The Lead host holds no GitHub token.** The Privileged verbs — approve-and-auto-merge, close, mark-ready — go through the token-free broker overlay; the Ruleset's required approval and `CODEOWNERS` remain the only merge gate, and the broker supplies just that one approval.
+- **Pin the reviewed head.** Every merge pins the exact `expected_head_sha` (taken from `gh pr view --json headRefOid`, never the local checkout); a head that has moved since review is refused, so an approval can never bless unread commits.
+- **What this saves.** When the broker is wired per Lead, Stage-1 (the lane's designated merger) and Stage-2 (the Release Lead) merges are the Lead's act, and no product merge reaches the Chairman. Once the per-Lead broker is live, the Owner Proxy's emergency Stage-2 carve-out is retired — the Lead is the single owner of its release's merge. The Otto repository's `deploy/aws/github_lead_broker/README.md` carries the deployment, the role map and the `gh` PATH shim this onboarding refers to.
+
 At the trigger, check the landing and the consumer's readiness against the ruling. Link the result or name the remaining block and who acts next.
 
 ## Miscellaneous contributions

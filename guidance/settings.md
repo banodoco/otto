@@ -12,18 +12,22 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 
 | Role | Fast Pulse | Deep Dive |
 | --- | --- | --- |
-| Orchestrator | `board_wake` event + 30–60m fallback | 3h |
+| Orchestrator | `board_wake` event + 30–60m fallback | none |
 | Release Lead | `board_wake` event + 1h fallback | 6h |
 | Initiative Lead | `board_wake` event + 6h fallback | 12h |
-| Chairman | native wake + 1h, exception-only | 24h |
+| Chairman | native wake + 1h fast pulse | 24h |
+
+**The Deep Dive cadences are not inverted, and they are not per-orchestrator.** The **Release Lead `6h`** and the **Initiative Lead `12h`** are the two top-level dives, and they run as their own scheduled sessions — never a soft clause inside a pulse. The **Chairman keeps a `3h` fast pulse plus a `24h` Deep Dive**: the fast pulse is the machine-bound clock (`30 */3 * * *`) that notices dead roles and machinery faults, and the `24h` dive is the systemic pass, so a slow pulse is never read as a wide window. There are **no per-orchestrator Opus Deep Dives** — one dive per lane would waste roughly 128 Opus sessions a day for a level the Release Lead's `6h` dive already covers.
+
+**The Lead-missed-cycle rule.** The Chairman acts on a lane **only after that lane's Lead has missed one full cycle** — the Chairman equips the first Lead with authority, it does not take the lane itself. The **one exception is a stall that blocks recovery**, where waiting the cycle would strand the run: there, one cycle is the **ceiling**, not a gate, and the Chairman acts at once and records why. Discretionary escalation is therefore never justified by a single quiet tick; it is justified by a full cycle of unmet cadence or by a recovery blocker.
 
 A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that pass, and stays silent when nothing changed. A **Deep Dive** is a fresh, independent look at the level below, defined in [check-in](workstreams/check-in.md#report-by-role): it runs as its own scheduled top-level route `T` session — never a soft clause inside a pulse — given only its brief (**its scope and its operational boards**), and that session directs its own cheap, read-only route `N` (`default_route`) scouts, so no role grades its own homework inline. The brief carries **no prior `DEEP` records**: the workspace Deep Dive log is a **"Pass 2 only"** link the dive opens after Pass 1 has written its blind facts, and Pass 1 skips any older dive comments still sitting on its operational boards.
 
-**The 6h and 24h Chairman Deep Dive, and the separate Behaviour Improver.** These are **two different obligations with two different owners**, and neither is the other's interval, so the table above is read as written:
+**The `24h` Chairman Deep Dive, and the separate Behaviour Improver.** These are **two different obligations with two different owners** — the Chairman's `24h` dive and the Behaviour Improver's own `24h` loop — and neither is the other's interval, so the table above is read as written:
 
 | Obligation | Interval | Owner | What it does |
 | --- | --- | --- | --- |
-| Chairman Deep Dive | as in the table above | the Chairman | the adherence and machinery pass over the portfolio, run as the Chairman's own route `T` session |
+| Chairman Deep Dive | `24h` | the Chairman | the adherence and machinery pass over the portfolio, run as the Chairman's own route `T` session |
 | Behaviour Improver | 24h | its own role | grading role behaviour and holding the **sole** write authority over role and workstream rules |
 
 The Chairman's Deep Dive **never edits a rule**: a `Design gap` candidate, or a rule the dive would promote to a check or delete, is *forwarded* to the Behaviour Improver with its evidence ([split the write authority](workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)), which is what keeps the two from colliding. A pass that instead merged them — the dive quietly amending the rule it is auditing — is the failure this split exists to prevent, and 24h is the Behaviour Improver's own cadence, never a second name for the Chairman's.

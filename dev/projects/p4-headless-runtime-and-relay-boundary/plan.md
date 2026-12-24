@@ -21,14 +21,27 @@
 
 **Included:**
 
-- Break **both remaining non-trivial SCCs** that Dossier B §B1 records: the runtime component (`otto/adherence.py` + `otto/runtime/{__init__,brief,launch,supervisor}.py`) and the host component (`otto/hosts/{__init__,base,omp_controller,omp_relay,schedule}.py`).
+- Clear the **measured post-P3 residuals**, not a fixed cycle count: P4 asserts no **fixed** two-SCC split but clears whatever the P3 Strata-DAG test measures as residual after P3-3 (`otto/adherence.py` + `otto/runtime/{__init__,brief,launch,supervisor}.py` and `otto/hosts/{__init__,base,omp_controller,omp_relay,schedule}.py` are the named candidates, re-read at P4-1). The frozen side components **`hosts` (5)** and **`session_logs` (4)** are the only side SCCs at the P3 join, and the runtime substrate fused into the core-path SCC (**57 → 77** at `18f71ae0`) is the measured debt P4 inherits and clears.
 - Extract headless **`runtime.{route,brief,summarize,tick}`** ports that run with no `dev/` workspace and no daemon attached.
 - Merge the `schedule` / `schedules` CLI family and merge the `DeclaredHooks` / `HookContext` duplicate types (Dossier B §B3).
-- Extract AWS transport behind a **provider port**, replacing the reach from `otto/runtime/launch.py:904` into `deploy/aws/driver/ec2_fleet_transport.py` (Dossier A §A6). The port is **independent of `RS0-3`**: it exists whether or not `deploy/aws` later leaves the wheel. The same card isolates child environments: children receive only declared env, and a sentinel secret is absent from child env and diagnostics.
+- Extract AWS transport behind a **provider port**, replacing the reach from `otto/runtime/launch.py:904` into `deploy/aws/driver/ec2_fleet_transport.py` (Dossier A §A6). The port is **independent of `RS0-3`**: it exists whether or not `deploy/aws` later leaves the wheel. **P4-4 cuts `AwsEc2Backend`'s CLI/import reaches under custody; it is not a `CE-3` dependency, and `CE` and `P4` advance independently** — `CE` owns classification and executor selection, P4 owns compute transport, and **executor is explicitly separated from compute provider** (a `cli-executor` pack translates a frozen request into a process; the provider port selects the machine). The same card isolates child environments: children receive only declared env, and a sentinel secret is absent from child env and diagnostics.
 - Finish the `astrid-dev/scripts/task_dispatch.py` **runner/permit cut** in two-part form: the framework proves the runner and permit lifecycle *deletable* (its pinned checkout works unchanged, and a throwaway proof branch with the consumer runner/permit code removed passes dispatch parity), and the deletion itself is an `astrid-dev` **adoption handoff** — P4 edits no consumer repository.
 - Execute `RS0-1` for the `personal-relay` **handover and protocol cutover**, using the process contract narrow-facts §4 identifies (relay pulls via the `'otto task pulse'` literal), not a fork. The overlap deletion and the crash/restart + reversal proofs are **throwaway proof-only**, run strictly before `RS4`; the **live** cut is gated on `RS4` — no live authority transfers before `RS4` returns `ACCEPT`.
 
 **Not included:** the peripheral deletion (P5). P4 does not change the read or write seams, and it does not thin the CLI beyond the `schedule`/`schedules` merge.
+
+## One delivery rail (cadence + one-shot reminders)
+
+P4 exposes **one delivery rail** with two durable sources and one normalized delivery decision:
+
+- **Recurring cadence:** a Git `otto-schedule` block with `pulse`/`deep`, workspace defaults and **one pure resolver** (`otto/runtime/schedules.py:119–121,254,287–320` currently rejects these keys and can empty the table).
+- **One-shot:** one typed `REMINDER` **board message**, addressed to a role, with UTC `deliver_at`, `expires_at` and a stable message ID — **no separate schedule file and no delayed `REQUEST`**.
+- **Urgency witness:** **no sender-selected `delivery: interrupt`**; urgency is derived through the existing line/kind policy and the witness persisted (`otto/comms.py:68,111–141`). Default queue; an authorized interrupt line requires a reason. Opus's `delivery: interrupt` example is **rejected**.
+- **Settlement evidence is distinct and never collapsed:** clock → check-in evidence; reminder → verified linked result/cancellation; **a delivery receipt ≠ completed work**, and distinct unanswered reminders are never collapsed when missed recurring slots are collapsed.
+- **Rebuild:** scan the **full supported reminder horizon** (including expiry/missed reporting, not just 24 hours); self-addressing is permitted **only for validated reminders** (`board_wake.py:516–521,596`); and a reminder is **never re-armed from its own results**.
+- **Declared wake owner and a disposable due cache:** the declared wake owner stays authoritative and the due cache is disposable, per the store contract.
+
+Proposed (owner-policy, **not existing limits**): seven-day maximum, five outstanding per role, fifteen minutes' notice, owner reminders via Hub/Discord without compute. Direct-parent cadence overrides remain [#853's owner decision](https://github.com/banodoco/otto/issues/853); a shared-login `from:` alone cannot authenticate them. The immediate relay reliability repairs (deferred-`once` loss, ledger-deletion cursor validity, one-page recovery) are **existing-behaviour repairs routed separately to the relay owner**, not permission to migrate runtime authority early.
 
 ## Store contract and invariants
 
