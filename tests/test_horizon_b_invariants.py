@@ -80,14 +80,27 @@ class ScheduleAuditTest(unittest.TestCase):
 
 class HostPreflightTest(unittest.TestCase):
     OK = '{"status": "ok"}'
+    # The installer's own record shape.
+    LINE = ("{} uid=1000 user=ubuntu stage={} time=2026-12-24T00:00:00Z "
+            "profile=codex attempt=a1 exit={} revision=abc123\n")
 
-    def test_admits_only_a_proven_host(self):
-        self.assertTrue(evaluate_host_preflight(5120, self.OK).admitted)
+    def test_admits_the_installer_record_and_both_status_forms(self):
+        for marker in (self.LINE.format("ready", "verification", 0),
+                       "status=ok stage=done exit=0 rev=abc123\n", self.OK):
+            with self.subTest(marker=marker):
+                self.assertTrue(evaluate_host_preflight(5120, marker).admitted)
+
+    def test_refuses_an_unproven_host(self):
         cases = [
             (5119, self.OK, "LOW_DISK"),
             (None, self.OK, "LOW_DISK"),
+            (9000, self.LINE.format("failed", "skills", 1), "SETUP_MARKER_FAILED"),
+            (9000, self.LINE.format("running", "product", "-"), "SETUP_MARKER_FAILED"),
+            (9000, "status=ok exit=1", "SETUP_MARKER_FAILED"),
             (9000, '{"status": "failed"}', "SETUP_MARKER_FAILED"),
+            (9000, '{"status": "ok", "exit": 2}', "SETUP_MARKER_FAILED"),
             (9000, "{truncat", "SETUP_MARKER_UNPARSEABLE"),
+            (9000, "stage=skills exit=0", "SETUP_MARKER_UNPARSEABLE"),
             (9000, None, "SETUP_MARKER_UNPARSEABLE"),
             (9000, '["ok"]', "SETUP_MARKER_UNPARSEABLE"),
         ]

@@ -679,24 +679,49 @@ def evaluate_host_preflight(disk_free_mib: float | None, setup_marker_text: str 
                             min_disk_mib: int = DEFAULT_MIN_DISK_MIB) -> HostPreflight:
     """Judge already-observed host facts, refusing anything short of proof.
 
-    The setup marker is a JSON object whose ``status`` is ``"ok"`` once setup
-    succeeded. Refusals: ``LOW_DISK`` (below the floor, or unobserved),
-    ``SETUP_MARKER_UNPARSEABLE`` (absent, not that JSON shape) and
-    ``SETUP_MARKER_FAILED`` (any other status).
+    The setup marker is ``.astrid-linux-setup`` text (``ready stage=… exit=0 …``,
+    or ``status=ok …``) or a JSON object with a ``status``. Refusals:
+    ``LOW_DISK`` (below the floor, or unobserved), ``SETUP_MARKER_UNPARSEABLE``
+    (no readable state) and ``SETUP_MARKER_FAILED`` (any state but success, or a
+    non-zero ``exit``).
     """
     if disk_free_mib is None or not disk_free_mib >= min_disk_mib:
         return HostPreflight(False, "LOW_DISK",
                              f"free disk {disk_free_mib} MiB, need {min_disk_mib} MiB")
-    try:
-        marker = json.loads(setup_marker_text or "")
-    except ValueError as exc:
-        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", f"not JSON: {exc}")
-    status = marker.get("status") if isinstance(marker, dict) else None
-    if not isinstance(status, str):
-        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", "no string 'status' field")
-    if status != "ok":
-        return HostPreflight(False, "SETUP_MARKER_FAILED", f"setup status is {status!r}")
+    status, exit_code = _setup_outcome(setup_marker_text or "")
+    if status is None:
+        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", "no readable setup state")
+    if status not in _SETUP_SUCCEEDED or exit_code not in ("0", "-"):
+        return HostPreflight(False, "SETUP_MARKER_FAILED",
+                             f"setup status is {status!r}, exit {exit_code}")
     return HostPreflight(True)
+
+
+#: ``ready`` is what the installer records on success; ``running`` is not yet proof.
+_SETUP_SUCCEEDED = frozenset({"ok", "ready"})
+_SETUP_STATES = _SETUP_SUCCEEDED | {"failed", "running"}
+
+
+def _setup_outcome(text: str) -> tuple[str | None, str]:
+    """``(status, exit)`` of a setup marker; ``status`` is ``None`` when unreadable.
+
+    ``exit`` is ``"-"`` when unrecorded. In the text form the last assignment wins.
+    """
+    try:
+        document = json.loads(text)
+    except ValueError:
+        fields: dict[str, str] = {}
+        for line in text.splitlines():
+            words = line.split()
+            if words and words[0] in _SETUP_STATES:
+                fields["status"] = words[0]
+            fields.update(word.split("=", 1) for word in words if "=" in word)
+    else:
+        fields = document if isinstance(document, dict) else {}
+    status = fields.get("status")
+    if not isinstance(status, str) or not status:
+        return None, "-"
+    return status, str(fields.get("exit", "-"))
 
 
 # --------------------------------------------------------------------------- #
