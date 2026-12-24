@@ -1571,16 +1571,26 @@ def _touches_owner_only(ledger, request):
     return False
 
 
-def _check_owner_write(ledger, request, approval, *, at, approval_store):
-    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+def verify_owner_approval(approval, *, action, scope, revision, at,
+                          approval_store=None):
+    """S1: verify one independently authenticated owner approval for one act.
+
+    The **one home** of the owner-approval rules. ``mutate`` calls this for a
+    ledger write; the packs-ratchet check calls it for a floor change, so an
+    approval is honoured only when the ledger's own owner-check would accept it:
+    broker ``custody`` names the same human the record claims, the approval is
+    live at the trusted instant ``at``, its ``action``/``scope``/``revision`` bind
+    it to exactly this act (``revision`` being the exact head SHA for a ratchet
+    lowering, D-1), and its single-use ``token`` is not already spent.
+    """
     if approval is None:
         raise PermissionError(
-            "refused (owner): an owner_only write needs an independently authenticated "
+            "refused (owner): an owner_only act needs an independently authenticated "
             "human approval; a bare shared GitHub login never authenticates one")
     if not approval.custody:
         raise PermissionError(
             "refused (owner): broker custody is not verified; a shared GitHub login "
-            "alone never authenticates an owner_only write (S1)")
+            "alone never authenticates an owner_only act (S1)")
     if approval.custody != approval.owner:
         raise PermissionError(
             f"refused (owner): broker custody names {approval.custody!r}, but the "
@@ -1588,22 +1598,79 @@ def _check_owner_write(ledger, request, approval, *, at, approval_store):
     if not approval.live(at):
         raise PermissionError(
             f"refused (owner): the approval expired at {approval.expires.isoformat()}")
-    if approval.action != request.action:
+    if approval.action != action:
         raise PermissionError(
             f"refused (owner): the approval is bound to action {approval.action!r}, "
-            f"not {request.action!r}")
-    if approval.scope != request.rule_id:
+            f"not {action!r}")
+    if approval.scope != scope:
         raise PermissionError(
             f"refused (owner): the approval is bound to scope {approval.scope!r}, "
-            f"not {request.rule_id!r}")
-    if approval.revision != request.policy_revision:
+            f"not {scope!r}")
+    if approval.revision != revision:
         raise PermissionError(
             f"refused (owner): the approval is bound to policy revision "
-            f"{approval.revision!r}, not {request.policy_revision!r}")
+            f"{approval.revision!r}, not {revision!r}")
     if approval_store is not None and approval.token in approval_store.spent():
         raise PermissionError(
             f"refused (owner): the approval token {approval.token!r} has already been "
             "spent (single-use replay guard)")
+
+
+#: The out-of-band channel a host/broker attests a verified ratchet approval on.
+#: The **host's obligation**: point it at a record the host produced (or a
+#: location the pull request cannot write). A record that resolves inside the
+#: workspace root is the pull request's own bytes and is refused (B1), so a
+#: repository-relative path — the shape the neighbouring ``--approval-file``
+#: surface takes — re-opens the spoof by misconfiguration. The record is a JSON
+#: :class:`Approval` bound to the exact action, scope and head SHA.
+RATCHET_APPROVAL_ENV = "OTTO_TRUSTED_RATCHET_APPROVAL"
+
+
+def head_revision(root) -> str:
+    """The exact commit a checkout stands on (the D-1 head binding), or ``""``."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
+                                text=True, capture_output=True, check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def verified_ratchet_approval(root, *, action, scope):
+    """The broker-verified owner approval for exactly this scoped act, or ``None``.
+
+    The one home for the out-of-band ratchet channel, read by **both** the
+    ``packs-ratchet`` check and the ``otto packs ratchet`` verb so the two can
+    never drift: a floor change is written or honoured only when a record the
+    host attests on ``OTTO_TRUSTED_RATCHET_APPROVAL`` passes
+    :func:`verify_owner_approval` against the exact ``action``, ``scope`` and
+    head SHA. A missing channel, a record that resolves inside the workspace, an
+    unreadable record or a failed binding is a plain refusal, never a fallback.
+    """
+    path = os.environ.get(RATCHET_APPROVAL_ENV)
+    if not path:
+        return None
+    try:
+        record_path = Path(path).resolve()
+        workspace = Path(root).resolve()
+        if record_path == workspace or workspace in record_path.parents:
+            return None  # inside the tree is the pull request's own bytes, not a host attestation
+        record = Approval.from_dict(
+            json.loads(record_path.read_text(encoding="utf-8")))
+        verify_owner_approval(
+            record, action=action, scope=scope, revision=head_revision(workspace),
+            at=datetime.now(timezone.utc),
+            approval_store=ApprovalStore(workspace / DEFAULT_APPROVAL_STORE))
+    except (OSError, ValueError):
+        return None
+    return record
+
+
+def _check_owner_write(ledger, request, approval, *, at, approval_store):
+    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+    verify_owner_approval(approval, action=request.action, scope=request.rule_id,
+                          revision=request.policy_revision, at=at,
+                          approval_store=approval_store)
 
 
 def _check_chairman_write(ledger, request, *, at):
