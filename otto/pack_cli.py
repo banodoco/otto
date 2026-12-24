@@ -39,13 +39,28 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
+from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
                             declared_items, diff_pack_trees, load_pack,
                             pack_digest, plan_remove, ratchet_scope, ratchet_state,
                             refused_review_operation, verify_selection)
 
-__all__ = ["add_arguments", "add_tool_arguments", "run", "run_tool",
-           "plan_update", "pack_inputs"]
+__all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
+           "run_tool", "plan_update", "pack_inputs"]
+
+
+def compose_workspace(workspace, *, package_root=None, core=()):
+    """Compose one resolved workspace's ``[[packs]]`` for the readers (PK-5b).
+
+    ``otto.inventory`` is pure engine and never imports the workspace layer, so
+    the CLI's composition root builds the one inventory here and threads it to
+    every reader a command runs. A wheel pack resolves under ``package_root``,
+    which the caller names with the same value the readers use. With no
+    ``[[packs]]`` selected the composed layer list is exactly the wheel-plus-
+    workspace pair, so every reader's output is byte-identical.
+    """
+    return _compose_workspace(workspace.root, workspace, package_root=package_root,
+                              core=core)
 
 
 def add_arguments(parser) -> None:

@@ -241,8 +241,9 @@ def _string(value, key, label, source):
 class _TemplateBindings:
     """Resolve dependencies once per discovery, without invoking their actions."""
 
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, composed=None):
         self.workspace = workspace
+        self.composed = composed
         self.kinds = {kind.name for kind in workspace.record_kinds}
 
     @cached_property
@@ -271,7 +272,7 @@ class _TemplateBindings:
     def _documents(self):
         from .skills.documents import discover_documents
         return discover_documents(self.workspace.root, self.workspace.skill_config,
-                                  include_replaced=True)
+                                  composed=self.composed, include_replaced=True)
 
     @cached_property
     def guidance(self):
@@ -377,7 +378,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
     reference = _string(data["workstream"], ("workstream",), "workstream", source)
     address, separator, anchor = reference.partition("#")
     where = source.location(("workstream",))
-    if address.startswith(("otto:", "workspace:")):
+    if address.startswith(("otto:", "workspace:", "pack:")):
         try:
             guidance = bindings.guidance if bindings else {}
         except (OSError, ValueError) as exc:
@@ -503,19 +504,49 @@ def _manifest_paths(owner: Path, root: Path, label: str, location: SourceLocatio
     yield from walk(root, frozenset())
 
 
-def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT
-                       ) -> Mapping[str, TemplateManifest]:
+def _pack_template_activated(composed, pack, name: str, path: Path) -> bool:
+    """Whether the composer activated this pack template (PK-5b).
+
+    ``[[packs]].select`` narrows the pack's ``contributes.templates`` ids, so a
+    template the pack never declared — or one it left out — stays inert even
+    though its bytes are vendored (contract §3, decision 2). The manifest reader
+    and reverse navigation both call this, so the two never disagree.
+    """
+    activated = composed.contributions(pack.id, "templates")
+    if name in {contribution.id for contribution in activated}:
+        return True
+    return path.relative_to(pack.root).as_posix() in {
+        contribution.source for contribution in activated}
+
+
+def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT,
+                       composed=None) -> Mapping[str, TemplateManifest]:
+    """Discover the composed template inventory (PK-5b).
+
+    The origins are the wheel base, then each selected pack's ``templates/``
+    directory in compose order, then the workspace's own ``templates`` path
+    last; with no ``[[packs]]`` selected the result is exactly today's
+    wheel-plus-workspace pair. Every layer is read before any write, so a
+    duplicate template name across layers is refused by name.
+    """
+    if composed is not None:
+        composed.require_composable()
     package_root = Path(package_root).resolve()
     inventory = {}
-    bindings = _TemplateBindings(workspace)
-    roots = (
-        (package_root, package_root / "templates", "package root", SourceLocation("templates", 1)),
-        (workspace.root, workspace.paths["templates"], "workspace root",
-         workspace.source_map.location(("paths", "templates"))),
-    )
-    for owner, root, label, where in roots:
+    bindings = _TemplateBindings(workspace, composed)
+    roots = [(package_root, package_root / "templates", "package root",
+              SourceLocation("templates", 1), None)]
+    for pack in (composed.packs if composed is not None else ()):
+        roots.append((pack.root, pack.root / "templates", f"pack {pack.id}",
+                      SourceLocation(f"{pack.root.name}/templates", 1), pack))
+    roots.append((workspace.root, workspace.paths["templates"], "workspace root",
+                  workspace.source_map.location(("paths", "templates")), None))
+    for owner, root, label, where, pack in roots:
         for path in _manifest_paths(owner, root, label, where):
             manifest = _load_manifest(path, owner, root, label, bindings)
+            if pack is not None and not _pack_template_activated(composed, pack,
+                                                                manifest.name, path):
+                continue
             if manifest.name in inventory:
                 _error(manifest.location, f"duplicate template name {manifest.name!r}")
             inventory[manifest.name] = manifest
@@ -1074,12 +1105,15 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
 
 def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Record], *,
                      base: str | None = None, package_root: Path = PACKAGE_ROOT,
-                     base_packs: Mapping[RecordRef, BasePack] | None = None) -> list[str]:
+                     base_packs: Mapping[RecordRef, BasePack] | None = None,
+                     composed=None) -> list[str]:
     """Check explicit record selections, starter packs and new project packs.
 
     Compact kinds using Otto's common pack follow the starter task contract
     even in a snapshot. Workspace-owned common packs and legacy declarations
     retain the old selection and shape rules. A snapshot makes no history claim.
+    ``composed`` is the command's one pack composition (PK-5b); without it the
+    template inventory is the wheel-plus-workspace pair.
 
     A supplied base_packs is the complete prior inventory from a fixture or
     trusted adapter. In PR context the Git revision must still be available.
@@ -1098,7 +1132,8 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
     except (OSError, ValueError) as exc:
         return [str(LocatedError(SourceLocation("otto.toml", 1), f"cannot compare template selection: {exc}"))]
     try:
-        templates = discover_templates(workspace, package_root=package_root)
+        templates = discover_templates(workspace, package_root=package_root,
+                                       composed=composed)
     except LocatedError as exc:
         return [str(exc)]
 
@@ -1164,10 +1199,19 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
 
 
 def pack_shape(context: Context) -> list[str]:
-    """Check runner entry point; register as always so explicit opt-ins run."""
+    """Check runner entry point; register as always so explicit opt-ins run.
+
+    A standalone runner has no command composition to borrow, so it builds the
+    one composition itself (as ``otto check`` does) rather than reading a pack
+    template un-composed.
+    """
     try:
+        from .inventory import compose_workspace
+
         workspace = load_workspace(context.root)
-        return check_pack_shape(workspace, load_records(workspace), base=context.base)
+        composed = compose_workspace(workspace.root, workspace, package_root=PACKAGE_ROOT)
+        return check_pack_shape(workspace, load_records(workspace), base=context.base,
+                                composed=composed)
     except (OSError, ValueError) as exc:
         return [str(exc)]
 
@@ -1220,7 +1264,8 @@ def _seed_referenced_tasks(tasks: str, manifest: TemplateManifest,
 
 def project_template_files(workspace: Workspace, template: str = "standard", *,
                            title: str = "Project name",
-                           package_root: Path = PACKAGE_ROOT) -> Mapping[str, bytes]:
+                           package_root: Path = PACKAGE_ROOT,
+                           composed=None) -> Mapping[str, bytes]:
     """Resolve and render a new pack from the current selected manifest.
 
     This is the creation-only resource seam for setup and delivery composition:
@@ -1230,7 +1275,7 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
     if not isinstance(title, str) or not title.strip() or title != title.strip() or any(
             ord(char) < 32 or ord(char) == 127 for char in title):
         raise ValueError("project title must be a nonempty single line")
-    inventory = discover_templates(workspace, package_root=package_root)
+    inventory = discover_templates(workspace, package_root=package_root, composed=composed)
     manifest = _selected_manifest(inventory, template, "project", SourceLocation("otto.toml", 1))
     shape = common_shape(workspace, package_root=package_root)
     owner, directory, _ = _common_source(workspace, package_root)
@@ -1293,7 +1338,8 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
 
 
 def create_project(workspace: Workspace, folder: str, *, template: str = "standard",
-                   title: str | None = None, package_root: Path = PACKAGE_ROOT) -> Path:
+                   title: str | None = None, package_root: Path = PACKAGE_ROOT,
+                   composed=None) -> Path:
     """Materialize one new project under its configured pack root, never adopt.
 
     F-3 can preview the same bytes via project_template_files. Destination and
@@ -1321,7 +1367,7 @@ def create_project(workspace: Workspace, folder: str, *, template: str = "standa
     if any(record.ref == ref for record in load_records(workspace).records):
         raise ValueError(f"project identity already exists: {ref}")
     files = project_template_files(workspace, template, title=folder if title is None else title,
-                                   package_root=package_root)
+                                   package_root=package_root, composed=composed)
     root.mkdir(parents=True, exist_ok=True)  # an inherited pack folder may be unfilled
     target.mkdir()  # exclusive; a racing destination is a refusal
     for path, content in files.items():
