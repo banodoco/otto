@@ -28,7 +28,7 @@ workspace-specific routing pass ``--routing-file`` or set
 ``OTTO_MODEL_ROUTING``. Each command prints one JSON object to stdout and
 returns ``0`` on success or ``2`` on a launcher refusal.
 
-Two Astra §1/§2 behaviours live here rather than in the transport:
+Two launcher behaviours live here rather than in the transport:
 
 * ``run --detach`` waits **at most** ``--detach-wait`` seconds (default 10) for
   an ``ACCEPTED`` / ``STARTED`` / ``WAITING_FOR_SETUP`` receipt. A
@@ -92,7 +92,7 @@ TERMINAL_STATES = frozenset(
 #: own budget is still open.
 DRAIN_MARGIN_SECONDS = 300.0
 
-#: The default receipt window, in seconds, for ``run --detach`` (Astra §1): the
+#: The default receipt window, in seconds, for ``run --detach``: the
 #: launcher waits **at most this long** for a receipt the fleet accepted the
 #: job. ``--detach-wait 0`` skips the check and returns immediately.
 DETACH_WAIT_SECONDS = 10.0
@@ -434,7 +434,7 @@ def _receipt_stage(result: Mapping[str, Any]) -> str | None:
 
 def _await_receipt(args: argparse.Namespace, fleet: Ec2FleetTransport,
                    job: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Wait at most ``--detach-wait`` seconds for an ACCEPTED receipt (Astra §1).
+    """Wait at most ``--detach-wait`` seconds for an ACCEPTED receipt.
 
     Submission already happened, so this never reports submission failed and
     never resubmits: it only classifies the receipt. On ``SETUP_FAILED`` the
