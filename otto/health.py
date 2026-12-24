@@ -2834,7 +2834,9 @@ def run_health_command(args):
             raise HealthError(
                 "board health needs --repo/--issue/--run, or --fixture for offline mode")
         from .boards import default_board_reader
-        reader = default_board_reader(cache_dir=args.cache_dir)
+        reader = default_board_reader(cache_dir=args.cache_dir,
+                                      repository=args.repo,
+                                      cwd=getattr(args, "root", None))
         observations, cache_stats = collect_from_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, extra_types=extra_types,

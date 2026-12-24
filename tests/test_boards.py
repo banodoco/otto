@@ -1136,6 +1136,68 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertTrue(scope.startswith("ctx-"))
         self.assertEqual(run.calls, [])
 
+    def test_broker_gh_scope_forwards_workspace_cwd_and_broker_timeout(self):
+        import subprocess
+        seen = []
+
+        def fake_run(command, **kwargs):
+            seen.append((list(command), kwargs))
+            if command[1:3] == ["auth", "token"]:
+                return subprocess.CompletedProcess(command, 4, stdout="", stderr="no raw token")
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps({"total_count": 1, "repositories": []}), stderr="")
+
+        self.cache.mkdir(parents=True, exist_ok=True)
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            scope = boards.board_credential_scope(cwd=self.cache)
+        self.assertEqual(scope, "ctx-gh-cli")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1][0], ["gh", "api", "--hostname", "github.com",
+                                      "/installation/repositories"])
+        self.assertEqual(seen[1][1].get("cwd"), str(self.cache))
+        self.assertGreaterEqual(seen[1][1].get("timeout", 0), 45)
+
+    def test_broker_gh_scope_retries_with_repository_when_outside_git_checkout(self):
+        import subprocess
+        calls = []
+
+        def fake_run(command, **_kwargs):
+            calls.append(list(command))
+            if command[1:3] == ["auth", "token"]:
+                return subprocess.CompletedProcess(command, 4, stdout="", stderr="no raw token")
+            if command[1:3] == ["-R", "banodoco/otto"]:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=json.dumps({"total_count": 1, "repositories": []}), stderr="")
+            return subprocess.CompletedProcess(
+                command, 1, stdout="", stderr="fatal: not a git repository")
+
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            scope = boards.board_credential_scope(repository="banodoco/otto")
+        self.assertEqual(scope, "ctx-gh-cli")
+        self.assertEqual(calls[1:], [
+            ["gh", "api", "--hostname", "github.com", "/installation/repositories"],
+            ["gh", "-R", "banodoco/otto", "api", "--hostname", "github.com",
+             "/installation/repositories"],
+        ])
+
+    def test_broker_gh_scope_rejects_malformed_repository_and_fails_closed(self):
+        import subprocess
+        calls = []
+
+        def fake_run(command, **_kwargs):
+            calls.append(list(command))
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr="refused")
+
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(BoardReadError, "credential context"):
+                boards.board_credential_scope(repository="--bad repo")
+        self.assertEqual(calls[1:], [
+            ["gh", "api", "--hostname", "github.com", "/installation/repositories"],
+        ])
+
     def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
         from otto.cli import main
         from otto.config import load_workspace
