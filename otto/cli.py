@@ -3501,7 +3501,8 @@ def _comms_lifecycle(args, config):
     store = BindingStore(args.state_dir)
     if args.comms_command == "resolve":
         reply_to = getattr(args, "reply_to", None)
-        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        answered = (found.message_type != "REQUEST"
+                    or _answer_posted(args, reply_to, ask_id=found.message_id))
         row = resolve(store, message_id=args.message_id, generation=generation,
                       role=binding.role, session=args.session, note=args.note,
                       reply_to=reply_to, answered_request=answered)
@@ -3718,24 +3719,32 @@ def _comms_check_in(args, workspace, config) -> int:
     return 0
 
 
-def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+def _answer_posted(args, reply_to, *, ask_id=None):
+    """Whether ``reply_to`` names the posted comment that answers the ask ``ask_id``.
 
     The linked comment must both exist and carry a resolution type
     (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
     ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
     ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
     answers the ask -- so admitting it here would let the very chatter the ask
-    waits through close the ask and disable its silence escalation. This mirrors
-    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
-    agree on exactly what "answered" means."""
+    waits through close the ask and disable its silence escalation. ``ask_id``
+    names the ``REQUEST`` being resolved: the linked comment must itself link
+    that ask, so a resolution that answers an unrelated ask is never admitted as
+    this one's answer. ``ask_id`` is ``None`` only for a caller with no ask in
+    hand, which asks the weaker question -- whether ``reply_to`` names a posted
+    resolution at all. This mirrors :func:`otto.comms.build_ask_index`, so
+    ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
     from .comms import RESOLUTION_MESSAGE_TYPES
 
-    return any(message.message_id == reply_to
-               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
-               for message, _ in _comms_records(args))
+    for message, _ in _comms_records(args):
+        if message.message_id != reply_to:
+            continue
+        if getattr(message, "message_type", None) not in RESOLUTION_MESSAGE_TYPES:
+            return False
+        return ask_id is None or getattr(message, "reply_to", None) == ask_id
+    return False
 
 
 def _comms_scope(config, binding):

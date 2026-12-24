@@ -5,9 +5,12 @@ locked ``hosts.json`` store, keyed by the transport's ``message_id`` **and** the
 binding generation, authenticated by the addressed role **and** session.  A
 replayed ``ack`` after a ``resolve`` reloads ``resolved`` and never regresses it;
 a resolution written under generation ``N`` is not inherited by ``N+1``; and a
-local-only close of an unanswered ``REQUEST`` is refused.  The inbox renders
-capped, action-needed first, with the named ``STALE_INTERRUPT_AFTER`` cutoff, a
-distinct unreadable-board line and one raw URL escape hatch.
+local-only close of an unanswered ``REQUEST`` is refused **however** its
+``reply_to`` is spelled -- the posted answer is the board's own record, so
+deleting the local cache mid-run reopens no answered request and conceals no
+open one.  The inbox renders capped, action-needed first, with the named
+``STALE_INTERRUPT_AFTER`` cutoff, a distinct unreadable-board line and one raw
+URL escape hatch.
 """
 from __future__ import annotations
 
@@ -85,6 +88,17 @@ class LifecycleTest(unittest.TestCase):
                      session="s-1", note="closed", reply_to="answer-5",
                      answered_request=True)
         self.assertEqual(ok.state, RESOLVED)
+
+    def test_a_reply_to_is_no_substitute_for_the_posted_answer(self):
+        # CL-3a: spelling *a* ``reply_to`` does not close a request the caller
+        # has not read an answer for -- the posted answer is the board's own
+        # record, and a local field never stands in for it.
+        with self.assertRaises(InboxError) as raised:
+            resolve(self.store, message_id="m-7", generation=1, role="lead",
+                    session="s-1", note="closing", reply_to="answer-7",
+                    answered_request=False)
+        self.assertIn("local-only close", str(raised.exception))
+        self.assertEqual(read_row(self.store, "m-7", 1).state, UNREAD)
 
     def test_bad_generation_is_refused(self):
         with self.assertRaises(InboxError):
@@ -197,6 +211,43 @@ class ProjectInboxTest(unittest.TestCase):
         self.assertEqual(
             project_inbox(stream, self.store, role="orchestrator",
                           session="s-1", generation=1), [])
+
+
+class DurableBoardRecordTest(unittest.TestCase):
+    """CL-3a: the local store is a cache -- the board keeps the resolution.
+
+    ``hosts.json`` is rebuilt on demand from the comments it was derived from,
+    so deleting it mid-run reopens nothing the board answers and conceals
+    nothing the board leaves open."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_dir = Path(self.tmp.name)
+
+    def _msg(self, mid, *, mtype="REQUEST", frm="lead", to_role="orchestrator",
+             reply_to=None):
+        return BoardMessage(run="r-1", message_id=mid, from_role=frm, to_role=to_role,
+                            message_type=mtype, reply_to=reply_to, body="x")
+
+    def _stream(self, *messages):
+        return tuple((message, "2026-01-01T00:00:00Z") for message in messages)
+
+    def test_deleting_the_store_reopens_no_answered_request_and_hides_no_ask(self):
+        stream = self._stream(self._msg("ask-1"),
+                              self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"),
+                              self._msg("ask-2"))
+        store = BindingStore(self.state_dir)
+        resolve(store, message_id="ask-1", generation=1, role="orchestrator",
+                session="s-1", note="closed", reply_to="answer-1")
+        self.assertEqual(read_row(store, "ask-1", 1).state, RESOLVED)
+        # Mid-run the whole cache disappears.
+        store.path.unlink()
+        rebuilt = BindingStore(self.state_dir)
+        rows = {row.message_id: row.state for row in project_inbox(
+            stream, rebuilt, role="orchestrator", session="s-1", generation=1)}
+        self.assertNotIn("ask-1", rows)          # the board's answer still closes it
+        self.assertEqual(rows["ask-2"], UNREAD)  # and the open ask is not concealed
 
 
 class RenderSurfaceTest(unittest.TestCase):

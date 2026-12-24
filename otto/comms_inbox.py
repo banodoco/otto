@@ -126,8 +126,10 @@ def move(store, *, message_id: str, generation: int, target: str, role: str,
     neither the addressed role nor the addressed session is refused; a replayed
     ``ack`` after a ``resolve`` re-reads ``resolved`` and never regresses it; and
     a local-only close is refused: ``resolved`` on an unanswered ``REQUEST``
-    (``answered_request`` false) requires the posted answer linked with
-    ``reply_to``."""
+    (``answered_request`` false) is refused **however** ``reply_to`` is spelled,
+    because the posted answer is the board's own record and a local field cannot
+    stand in for it.  Only a caller that has read that answer off the board (the
+    CLI's ``_answer_posted``) passes ``answered_request=True``."""
     if target not in (ACKNOWLEDGED, RESOLVED):
         raise InboxError(f"move: unknown lifecycle target {target!r}")
     key = lifecycle_key(message_id, generation)
@@ -143,7 +145,7 @@ def move(store, *, message_id: str, generation: int, target: str, role: str,
         refusal = _identity_refusal(row, role=role, session=session)
         if refusal is not None:
             raise InboxError(f"move: refusing lifecycle move on {message_id!r}: {refusal}")
-        if (target == RESOLVED and not answered_request and not reply_to):
+        if target == RESOLVED and not answered_request:
             raise InboxError(
                 f"move: refusing a local-only close of unanswered REQUEST "
                 f"{message_id!r}; link the posted answer with --reply-to")
