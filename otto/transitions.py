@@ -21,6 +21,7 @@ import hashlib
 import json
 import sqlite3
 from argparse import ArgumentParser, Namespace
+from collections.abc import Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -202,8 +203,18 @@ class Transition:
 
 
 def _argument_items(args) -> tuple[tuple[str, str], ...]:
-    """Resolved CLI arguments as sorted, stringified key/value pairs."""
-    values = vars(args) if hasattr(args, "__dict__") else {}
+    """Resolved CLI arguments as sorted, stringified key/value pairs.
+
+    One canonical form for every runner: an ``argparse.Namespace`` (the
+    registered path) or the resolved mapping a declaration's own parser
+    produced, so a declared invocation names its arguments the same way.
+    """
+    if isinstance(args, Mapping):
+        values = args
+    elif hasattr(args, "__dict__"):
+        values = vars(args)
+    else:
+        values = {}
     return tuple(sorted((str(key), "" if value is None else str(value))
                         for key, value in values.items()))
 

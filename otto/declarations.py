@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import inspect
+import json
 import re
 import stat
 from dataclasses import dataclass, field, replace
@@ -22,8 +23,9 @@ from .config import DeclarationSourceMap, Workspace, _path_reason, read_declarat
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .templates import _tables, _task_cell
-from .transitions import (ChangeSet, Decision, Effect, Gate, Guard, OverrideRecord,
-                          Receipt, apply, workspace_authority, workspace_journal)
+from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
+                          OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
+                          workspace_authority, workspace_journal)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -2377,8 +2379,11 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         return run
 
     change_set = ChangeSet(
-        decl.name, tuple(Effect(item["id"], "change", lambda: True, _step(item))
-                         for item in prepared), (),
+        decl.name,
+        tuple(Effect(item["id"], "change", lambda: True, _step(item),
+                     **_declared_binding(item, workspace))
+              for item in prepared),
+        _argument_items(args),
         pending=tuple(item["id"] for item in prepared))
     authority = workspace_authority(workspace, change_set)
     journal = workspace_journal(workspace)
@@ -2397,6 +2402,113 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
 
 class _StepFailure(Exception):
     """One declaration effect item failed; the commit authority stops there."""
+
+
+def _declared_binding(item, workspace) -> dict:
+    """The canonical ``target``/``payload`` one prepared item commits.
+
+    ``transitions.change_identity`` names an intent by its transition, its
+    resolved arguments and each bound effect's canonical ``target`` and
+    ``payload`` content -- never by a label alone. A declaration's effects are
+    built by name and carry neither, so, exactly as the registered runner
+    passes its plan's bound effects through, this reuses a real effect's
+    ``target``/``payload`` where an effect binds one and otherwise derives the
+    resource the resolved inputs name (a record/row edit or a board post) and a
+    content identity over those inputs. Two distinct invocations of one
+    declaration are therefore two intents, while a genuine replay of one intent
+    keeps one identity and still reconciles under the durable journal.
+    """
+    effects = item["effects"]
+    payload = next((eff.payload for eff in effects if eff.payload is not None), None)
+    if payload is None:
+        payload = _content_identity(item["bound"])
+    target = next((eff.target for eff in effects if eff.target is not None), None)
+    if target is None:
+        target = _declared_target(item["bound"], workspace)
+    binding = {"payload": payload}
+    if target is not None:
+        binding["target"] = target
+    return binding
+
+
+def _content_identity(bound) -> str:
+    """A deterministic content identity over one item's resolved inputs.
+
+    Only the intent's own data is hashed: a bound record/row names its resource
+    by path, kind and key, never by its current bytes, so replanning one
+    unchanged intent still yields the same identity after it was applied.
+    """
+    encoded = json.dumps(_canonical_content(bound), sort_keys=True,
+                         separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _canonical_content(value):
+    """Resolved input data as a stable, JSON-able content identity."""
+    if value is _MISSING:
+        return {"unresolved": True}
+    if isinstance(value, RecordHandle):
+        return {"record": value.source_path, "kind": str(value.ref.kind),
+                "id": str(value.ref.id)}
+    if isinstance(value, RowHandle):
+        return {"row": value.path, "key": [str(part) for part in value.key],
+                "columns": [str(column) for column in value.key_columns],
+                "section": value.section, "mode": value.key_mode}
+    if isinstance(value, Mapping):
+        return {str(name): _canonical_content(child) for name, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical_content(child) for child in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return f"{type(value).__name__}:{value}"
+
+
+def _declared_target(bound, workspace):
+    """The canonical resource key one item's resolved inputs commit, or ``None``.
+
+    Names the record or row an item edits (``record-md-v1``) or the board post
+    it addresses (``board-post-v1``). ``None`` leaves the commit on its own key,
+    exactly as a plan whose effects bind no target does.
+    """
+    home = getattr(workspace, "name", None) or "workspace"
+    for value in _walk_inputs(bound):
+        if isinstance(value, RowHandle):
+            return _resource_key(home, value.path, value.section or "",
+                                 AuthorityMap.RECORD_SCHEMA)
+        if isinstance(value, RecordHandle):
+            return _resource_key(home, value.source_path, "",
+                                 AuthorityMap.RECORD_SCHEMA)
+    repo = bound.get("repo") if isinstance(bound, Mapping) else None
+    if isinstance(repo, str) and repo:
+        number = bound.get("number")
+        label = repo if number is None else f"{repo}#{number}"
+        return _resource_key(home, label, "", AuthorityMap.POST_SCHEMA)
+    return None
+
+
+def _walk_inputs(value):
+    """Every resolved input beneath ``value``, in a deterministic order."""
+    yield value
+    if isinstance(value, Mapping):
+        for child in value.values():
+            yield from _walk_inputs(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _walk_inputs(child)
+
+
+def _resource_key(home, resource, span, schema):
+    """One canonical ``(workspace, resource, span, schema)`` tuple, or ``None``.
+
+    A resolved input is workspace-authored data, so its path is admitted only
+    when it is a canonical resource for the key grammar; anything else leaves
+    the commit on its own key rather than refusing an edit the declaration
+    could make.
+    """
+    try:
+        return ResourceKey(home, resource, span, schema).as_tuple()
+    except ValueError:
+        return None
 
 
 def _run_effects(item, workspace, handles, env, changed, posted, skipped, results,
