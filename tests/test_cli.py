@@ -104,6 +104,7 @@ class CliTests(unittest.TestCase):
             "allocation-valid always Check the workspace allocation sidecar\n"
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
+            "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             ""))
@@ -167,6 +168,7 @@ class CliTests(unittest.TestCase):
             "allocation-valid always Check the workspace allocation sidecar\n"
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
+            "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             "",

@@ -27,8 +27,9 @@ import tarfile
 import tempfile
 
 from . import tool_runner
-from .pack_manifest import (PackRefused, load_pack, pack_digest, plan_remove,
-                            verify_selection)
+from .pack_manifest import (PackRefused, RATCHET_PATH, load_pack, lower_ratchet,
+                            pack_digest, plan_remove, ratchet_state,
+                            refused_review_operation, verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "run", "run_tool"]
 
@@ -46,6 +47,16 @@ def add_arguments(parser) -> None:
              "(default: the workspace root itself)")
     check.add_argument("--json", action="store_true",
                        help="emit the validated manifest as JSON")
+    # A pack declares checks; it never governs a candidate round. These three
+    # governed blind-review operations are refused by name (PK-8): Otto alone
+    # dispatches investigation_batches, and only its review-start/review-verdict
+    # lifecycle may spend or clear a candidate round.
+    check.add_argument("--run-batches", action="store_true",
+                       help="run governed blind-review batches (refused: Otto alone dispatches them)")
+    check.add_argument("--external-start", action="store_true",
+                       help="start an external review (refused)")
+    check.add_argument("--external-submission", action="store_true",
+                       help="submit results externally (refused)")
     listing = commands.add_parser(
         "list", help="list the workspace's [[packs]] selection",
         description="List every [[packs]] entry with its origin, selected data "
@@ -78,6 +89,18 @@ def add_arguments(parser) -> None:
                     "safe-removal transaction.")
     remove.add_argument("id", help="the pack id")
     remove.add_argument("--json", action="store_true", help="emit JSON")
+    ratchet = commands.add_parser(
+        "ratchet", help="read or advance one check's objective_score floor",
+        description="Read or move the tracked ratchet floor for one (pack, check). "
+                    "Raising is free; lowering is a floor change and is refused "
+                    "unless an owner approval names it.")
+    ratchet.add_argument("pack", help="the pack id")
+    ratchet.add_argument("check", help="the declared check id")
+    ratchet.add_argument("--floor", type=float,
+                         help="the new floor (raising is free; lowering needs --owner-approval)")
+    ratchet.add_argument("--owner-approval", dest="owner_approval", metavar="REF",
+                         help="a dated inputs.md owner decision authorizing a lowering")
+    ratchet.add_argument("--json", action="store_true", help="emit JSON")
 
 
 def add_tool_arguments(parser) -> None:
@@ -107,6 +130,12 @@ def run(root: Path, args, config=None) -> int:
     if args.packs_command in _SELECTION_VERBS:
         try:
             return _SELECTION_VERBS[args.packs_command](Path(root), args, config)
+        except (PackRefused, ValueError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+    if args.packs_command == "ratchet":
+        try:
+            return _ratchet(Path(root), args)
         except (PackRefused, ValueError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 1
@@ -183,6 +212,13 @@ def _pack_bytes_root(root: Path, selection, config) -> Path:
 
 
 def _check(root: Path, args) -> int:
+    for flag, operation in (("run_batches", "run-batches"),
+                            ("external_start", "external-start"),
+                            ("external_submission", "external-submission")):
+        if getattr(args, flag, False):
+            print(f"refused: {refused_review_operation(operation)}",
+                  file=sys.stderr)
+            return 1
     path = Path(args.path)
     if not path.is_absolute():
         path = Path(root) / path
@@ -209,6 +245,45 @@ def _check(root: Path, args) -> int:
     else:
         print(f"{manifest.id} v{manifest.version}: ok ({digest[:12]})")
     return 0
+
+
+def _ratchet(root: Path, args) -> int:
+    """Read or advance one ``(pack, check)`` floor in the tracked ratchet state."""
+    state, problems = ratchet_state(root)
+    if problems:
+        print(f"refused: {problems[0]}", file=sys.stderr)
+        return 1
+    current = state.get(args.pack, {}).get(args.check)
+    if args.floor is None:
+        if args.json:
+            print(json.dumps({"pack": args.pack, "check": args.check,
+                              "floor": current}, indent=2))
+        else:
+            shown = "unset" if current is None else f"{current:g}"
+            print(f"{args.pack}.{args.check}: floor {shown}")
+        return 0
+    new = lower_ratchet(current, args.floor, approval=args.owner_approval)
+    _write_ratchet(root, args.pack, args.check, new)
+    if args.json:
+        print(json.dumps({"pack": args.pack, "check": args.check,
+                          "floor": new}, indent=2))
+    else:
+        print(f"{args.pack}.{args.check}: floor {new:g}")
+    return 0
+
+
+def _write_ratchet(root: Path, pack: str, check: str, floor: float) -> None:
+    """Rewrite the tracked ratchet state with one advanced floor."""
+    state, _ = ratchet_state(root)
+    state.setdefault(pack, {})[check] = floor
+    lines: list[str] = []
+    for pack_id in sorted(state):
+        lines.append(f"[{pack_id}]")
+        lines.extend(f"{name} = {value!r}"
+                     for name, value in sorted(state[pack_id].items()))
+    path = root / RATCHET_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, "\n".join(lines) + "\n")
 
 
 def _workspace(root: Path, config):

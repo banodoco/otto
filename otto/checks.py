@@ -1,7 +1,7 @@
 """Registry contract and runner for repository checks."""
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Literal, Mapping
 import argparse
 import json
 import posixpath
@@ -11,6 +11,8 @@ from urllib.parse import unquote
 from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
+from .pack_manifest import (OWNER_APPROVAL_REQUIRED, ratchet_state,
+                            refused_review_operation)
 
 
 @dataclass(frozen=True)
@@ -2208,6 +2210,238 @@ def _packs_current_findings(workspace):
             for refusal in verify_selection(workspace.root, selection)]
 
 
+# --------------------------------------------------------------------------- #
+# PK-8: pack checks — ``assert_backend``, ``provider_call``, ``for_each`` and
+# the ``direction="raise"`` ratchet.
+# --------------------------------------------------------------------------- #
+#
+# A pack declares its assertions as inert data (``[[contributes.checks]]``,
+# :mod:`otto.pack_manifest`); running the out-of-process tool that produces a
+# result is the granted path (:mod:`otto.tool_runner`, PK-7) and never happens
+# here. This engine is *pure*: it evaluates a **recorded result document**
+# against a floor and a ratchet, so ``otto check`` reads committed facts
+# offline and makes no call of its own (plan invariant 3). Every closed surface
+# fails closed — a forbidden operation, a timed-out call, non-JSON output, a
+# below-floor score and a lowered ratchet each surface as a finding.
+
+
+#: Where a governed route records one check's result document.
+RESULTS_DIR = ".otto/checks"
+
+#: The finding codes this engine raises.
+BELOW_FLOOR = "below-floor"
+BAD_RESULT = "bad-result"
+TIMEOUT = "timeout"
+MISSING_BACKEND = "missing-backend"
+
+
+def parse_result(text: str) -> tuple[dict | None, list[str]]:
+    """Parse one recorded result document; non-JSON output fails closed."""
+    try:
+        data = json.loads(text or "null")
+    except (ValueError, TypeError) as exc:
+        return None, [f"result is not valid JSON [{BAD_RESULT}]: {exc}"]
+    if not isinstance(data, dict):
+        return None, [f"result is not a JSON object [{BAD_RESULT}]"]
+    return data, []
+
+
+def evaluate_check(decl, data: Mapping, *, baseline: float | None = None,
+                   approval: str | None = None) -> list[str]:
+    """Evaluate one declared pack check against its parsed result document.
+
+    ``decl`` is an :class:`otto.pack_manifest.CheckDecl`. A forbidden operation
+    is refused before anything is read; a recorded ``timed_out`` fails closed; a
+    ``score`` below the declared ``floor`` is a below-floor finding; and a
+    ``direction="raise"`` ratchet refuses a score under its recorded baseline
+    unless an owner approval is named.
+    """
+    label = f"{decl.pack}.{decl.id}" if decl.pack else decl.id
+    refusal = refused_review_operation(decl.operation)
+    if refusal is not None:
+        return [f"{label}: {refusal}"]
+    if data.get("timed_out"):
+        return [f"{label}: provider call timed out [{TIMEOUT}]"]
+    if decl.kind == "assert_backend":
+        backend = data.get("backend")
+        if not backend:
+            return [f"{label}: no backend named in the result [{MISSING_BACKEND}]"]
+        if decl.operation and str(backend) != decl.operation:
+            return [f"{label}: backend {backend!r} is not the declared "
+                    f"{decl.operation!r} [{MISSING_BACKEND}]"]
+    score = data.get("score")
+    if score is None:
+        return []
+    if not isinstance(score, (int, float)) or isinstance(score, bool):
+        return [f"{label}: score is not a number [{BAD_RESULT}]: {score!r}"]
+    score = float(score)
+    if decl.floor is not None and score < decl.floor:
+        return [f"{label}: objective_score {score:g} is below the floor "
+                f"{decl.floor:g} [{BELOW_FLOOR}]"]
+    if (decl.direction == "raise" and baseline is not None
+            and score < baseline and approval is None):
+        return [f"{label}: objective_score {score:g} lowers the ratchet from "
+                f"{baseline:g}; an owner approval is required "
+                f"[{OWNER_APPROVAL_REQUIRED}]"]
+    return []
+
+
+def evaluate_document(decl, text: str, *, baseline: float | None = None,
+                      approval: str | None = None) -> list[str]:
+    """Parse and evaluate one recorded result document (bad JSON fails closed)."""
+    label = f"{decl.pack}.{decl.id}" if decl.pack else decl.id
+    refusal = refused_review_operation(decl.operation)
+    if refusal is not None:
+        return [f"{label}: {refusal}"]
+    data, findings = parse_result(text)
+    if data is None:
+        return [f"{label}: {message}" for message in findings]
+    return evaluate_check(decl, data, baseline=baseline, approval=approval)
+
+
+def select_results(decl, results: Mapping[str, str], *,
+                   changed: "set[str] | None" = None) -> tuple[str, ...]:
+    """The result keys one ``for_each`` check evaluates, changed-only when set."""
+    matched = [path for path in sorted(results)
+               if any(_matches(Path(path), pattern) for pattern in decl.for_each)]
+    if decl.only_changed and changed is not None:
+        matched = [path for path in matched if posixpath.normpath(path) in changed
+                   or path in changed]
+    return tuple(matched)
+
+
+def evaluate_for_each(decl, documents: Mapping[str, str], *,
+                      baselines: Mapping[str, float] | None = None,
+                      approvals: Mapping[str, str] | None = None,
+                      changed: "set[str] | None" = None) -> list[str]:
+    """Evaluate a ``for_each`` check once per matched, changed document."""
+    baselines = baselines or {}
+    approvals = approvals or {}
+    findings = []
+    for key in select_results(decl, documents, changed=changed):
+        findings.extend(f"{key}: {message}" for message in evaluate_document(
+            decl, documents[key], baseline=baselines.get(key),
+            approval=approvals.get(key)))
+    return findings
+
+
+
+@dataclass(frozen=True)
+class CandidateRounds:
+    """The governed allowance; only Otto's review lifecycle may move it."""
+
+    total: int
+    spent: int = 0
+
+    @property
+    def remaining(self) -> int:
+        return self.total - self.spent
+
+    def spend(self) -> "CandidateRounds":
+        return replace(self, spent=self.spent + 1)
+
+    def clear(self) -> "CandidateRounds":
+        return replace(self, total=0, spent=0)
+
+
+@dataclass(frozen=True)
+class ScoreImport:
+    """One validated scoring import: evidence, never an Otto verdict."""
+
+    data: tuple[dict, ...]
+    findings: tuple[str, ...]
+
+
+def import_scores(document: str, *, rounds: CandidateRounds | None = None
+                  ) -> tuple[ScoreImport, CandidateRounds | None]:
+    """Import a scoring document **purely**.
+
+    Importing evidence never spends or clears a candidate round: the ``rounds``
+    object is returned untouched, and only ``review-start``/``review-verdict``
+    may move it. Non-JSON, or JSON that is not an array of objects, fails closed.
+    """
+    try:
+        data = json.loads(document or "[]")
+    except (ValueError, TypeError) as exc:
+        return ScoreImport((), (f"scoring import is not valid JSON [{BAD_RESULT}]: {exc}",)), rounds
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        return ScoreImport((), (f"scoring import is not a JSON array of objects "
+                                f"[{BAD_RESULT}]",)), rounds
+    return ScoreImport(tuple(data), ()), rounds
+
+
+def _pack_bytes_root(root: Path, selection) -> Path:
+    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
+    if selection.origin == "wheel":
+        return Path(__file__).resolve().parent / "packs" / selection.id
+    return root / (selection.vendor or f".otto/packs/{selection.id}")
+
+
+
+def recorded_results(root: Path, pack: str) -> dict[str, str]:
+    """Every recorded result document for one pack, keyed by check id."""
+    directory = root / RESULTS_DIR / pack
+    documents: dict[str, str] = {}
+    if not directory.is_dir():
+        return documents
+    for path in sorted(directory.glob("*.json")):
+        try:
+            documents[path.stem] = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return documents
+
+
+def _packs_ratchet_findings(workspace) -> list[str]:
+    """PK-8: evaluate every selected pack's declared checks against recorded results.
+
+    A workspace that selects no pack, or whose packs record no result document,
+    passes; nothing is fetched or spawned. A recorded result is evaluated
+    purely, so a below-floor score, bad JSON, a timeout and a lowered ratchet
+    all surface here without a call.
+    """
+    from .pack_manifest import declared_checks, load_pack
+
+    root = workspace.root
+    state, findings = ratchet_state(root)
+    for selection in workspace.config.packs:
+        pack_root = _pack_bytes_root(root, selection)
+        try:
+            manifest = load_pack(pack_root)
+        except (OSError, ValueError):
+            continue  # ``packs-current`` reports a bad or unvendored pack
+        documents = recorded_results(root, manifest.id)
+        if not documents:
+            continue
+        baselines = state.get(manifest.id, {})
+        for decl in declared_checks(manifest.contributes, pack=manifest.id):
+            if decl.for_each:
+                per_file = _result_documents(root, manifest.id, decl.id)
+                findings.extend(evaluate_for_each(
+                    decl, per_file, baselines=baselines))
+            elif decl.id in documents:
+                findings.extend(evaluate_document(
+                    decl, documents[decl.id], baseline=baselines.get(decl.id)))
+    return findings
+
+
+def _result_documents(root: Path, pack: str, check_id: str) -> dict[str, str]:
+    """Per-file documents for one ``for_each`` check, keyed by relative path."""
+    directory = root / RESULTS_DIR / pack / check_id
+    documents: dict[str, str] = {}
+    if not directory.is_dir():
+        return documents
+    for path in sorted(directory.rglob("*.json")):
+        try:
+            documents[path.relative_to(directory).as_posix()] = path.read_text(
+                encoding="utf-8")
+        except OSError:
+            continue
+    return documents
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2490,6 +2724,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("packs-current", "always",
               "Check every [[packs]] entry's bytes match what it records (PK-4a)",
               lambda context: _packs_current_findings(workspace)),
+        Check("packs-ratchet", "always",
+              "Check selected packs' declared checks and the objective_score ratchet (PK-8)",
+              lambda context: _packs_ratchet_findings(workspace)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",
