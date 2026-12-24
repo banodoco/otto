@@ -54,7 +54,7 @@ from .fence import (
     ReservationRefused,
     ScheduleSlotKey,
 )
-from .shadow import Decision, ShadowLedger
+from .shadow import Decision, ReadOnlyFence, ShadowLedger
 
 __all__ = [
     "ScheduleSpec",
@@ -462,7 +462,7 @@ class ControllerRunner:
             raise ControllerRefused(f"mode {mode!r} is not shadow or live")
         self.schedules = [s if isinstance(s, ScheduleSpec) else ScheduleSpec.from_mapping(s)
                           for s in schedules]
-        self.fence = fence
+        self.fence = ReadOnlyFence(fence) if mode == "shadow" else fence
         self.mode = mode
         self.holder = holder or f"controller-{os.uname().nodename}"
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -547,14 +547,60 @@ class ControllerRunner:
                 decisions.append(self._consider(spec, slot, pulse, moment))
         return decisions
 
-    def _consider(self, spec: ScheduleSpec, slot: str, pulse: PulseResult,
-                  moment: datetime) -> Decision:
-        key = ScheduleSlotKey(spec.schedule_id, slot)
+    def reconcile_unclaimed_slots(self, since: datetime | str,
+                                  now: datetime | str | None = None, *,
+                                  live_jobs: Iterable[str] = (),
+                                  max_slots: int = 10) -> list[Decision]:
+        """Startup pass: retry the due slots in ``(since, now]`` that nothing holds.
+
+        A slot is left alone when it is named in ``live_jobs``
+        (``<schedule_id>@<canonical_utc_slot>``) or the fence records it as spent,
+        so a wake in flight across a restart is preserved. Each remaining slot is
+        tried once per call; a deferred one carries its recorded
+        ``no_launch_evidence``. At most ``max_slots`` are tried, newest first;
+        the rest wait for the next cycle.
+        """
+        moment = _parse_ts(now) or self._clock()
+        start = _parse_ts(since)
+        if start is None:
+            raise ControllerRefused(f"since {since!r} is not an instant")
+        if max_slots < 1:
+            raise ControllerRefused("max_slots must be at least 1")
+        seen = set(live_jobs)
+        unclaimed: list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]] = []
+        for spec in self.schedules:
+            slots = spec.due_slots(start, moment)
+            if not slots:
+                continue
+            self._bind(spec.schedule_id)
+            for slot in slots:
+                key = ScheduleSlotKey(spec.schedule_id, slot)
+                if key.name in seen:
+                    continue
+                seen.add(key.name)
+                row = self.fence.reservation(key)
+                if row is None:
+                    unclaimed.append((slot, spec, None))
+                elif row.state == DEFERRED_NO_LAUNCH:
+                    unclaimed.append((slot, spec, row.no_launch_evidence))
+        if not unclaimed:
+            return []
+        unclaimed.sort(key=lambda item: item[0], reverse=True)
+        pulse = self._pulse(int(max(0.0, (moment - start).total_seconds())))
+        return [self._consider(spec, slot, pulse, moment, no_launch_evidence=evidence)
+                for slot, spec, evidence in unclaimed[:max_slots]]
+
+    def _bind(self, schedule_id: str) -> None:
+        # A group of per-schedule fences: ownership is local to a schedule's
+        # ref, so the right ref must be selected before it is read.
         bind = getattr(self.fence, "bind", None)
         if callable(bind):
-            # A group of per-schedule fences: ownership is local to a schedule's
-            # ref, so the right ref must be selected before it is read.
-            bind(spec.schedule_id)
+            bind(schedule_id)
+
+    def _consider(self, spec: ScheduleSpec, slot: str, pulse: PulseResult, moment: datetime,
+                  *, no_launch_evidence: Mapping[str, Any] | None = None) -> Decision:
+        key = ScheduleSlotKey(spec.schedule_id, slot)
+        self._bind(spec.schedule_id)
         base = {
             "schedule_id": spec.schedule_id,
             "canonical_utc_slot": key.canonical_utc_slot,
@@ -579,7 +625,7 @@ class ControllerRunner:
         if self.mode == "shadow":
             # Observe-only: read the ref, decide, write nothing durable.
             return self._record(self._shadow_decision(spec, key, base, moment))
-        return self._record(self._live_decision(spec, key, base, moment))
+        return self._record(self._live_decision(spec, key, base, moment, no_launch_evidence))
 
     def _shadow_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
                          base: Mapping[str, Any], moment: datetime) -> Decision:
@@ -598,13 +644,15 @@ class ControllerRunner:
                             self.fence.ownership().generation if self.fence.ownership() else None))
 
     def _live_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
-                       base: Mapping[str, Any], moment: datetime) -> Decision:
+                       base: Mapping[str, Any], moment: datetime,
+                       no_launch_evidence: Mapping[str, Any] | None) -> Decision:
         ownership = self.fence.ownership()
         if ownership is None:
             ownership = self.fence.claim_ownership(self.holder, expected_generation=0, ttl_s=900)
         intent_id = uuid.uuid4().hex
         try:
-            self.fence.reserve_slot(key, self.holder, ownership.generation, intent_id)
+            self.fence.reserve_slot(key, self.holder, ownership.generation, intent_id,
+                                    no_launch_evidence=no_launch_evidence)
         except ReservationRefused as exc:
             action = "skip_spent" if exc.state in SPENT_STATES else "refused"
             return Decision(**base, action=action, reason=exc.reason, holder=exc.holder,
