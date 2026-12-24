@@ -12,6 +12,7 @@ marker scan is discovery only, never proof that an attempt did not occur.
 """
 from collections.abc import Mapping
 from contextlib import closing, contextmanager
+import hashlib
 import http.client
 import json
 import os
@@ -126,6 +127,42 @@ def _file_effect(root, path, description, transform, *, create=False):
             return relative if _publish(target, old, new) else None
 
     return Effect(f"{description} {relative}", "change", needed, apply)
+
+
+def record_revision(path) -> str:
+    """The content digest that names a record's revision (``absent`` if missing)."""
+    data = _read(Path(path))
+    return "absent" if data is None else hashlib.sha256(data).hexdigest()
+
+
+def span_effect(root, path, span: str, transform, *, verb: str = "rewrite") -> Effect:
+    """Rewrite only ``span``'s delimited region of a shared record.
+
+    The owned region is ``<!-- span:NAME -->`` … ``<!-- /span:NAME -->``. Every
+    byte outside it — a foreign owner's span — is preserved unchanged, and the
+    existing per-target lock and atomic whole-file publication still apply. A
+    missing or duplicated marker refuses rather than guess which region is owned.
+    """
+    if (not isinstance(span, str) or not span or span != span.strip()
+            or any(c.isspace() for c in span)):
+        raise ValueError("span must be one nonempty token")
+    marker = re.escape(span)
+    pattern = re.compile(
+        rf"<!--\s*span:{marker}\s*-->(?P<body>.*?)<!--\s*/span:{marker}\s*-->", re.S)
+
+    def rewrite(old):
+        if old is None:
+            raise ValueError(f"record {path} does not exist; cannot {verb} span {span!r}")
+        text = old.decode("utf-8")
+        matches = list(pattern.finditer(text))
+        if len(matches) != 1:
+            raise ValueError(
+                f"span {span!r} must appear exactly once in {path}; found {len(matches)}")
+        match = matches[0]
+        return (text[:match.start("body")] + transform(match.group("body"))
+                + text[match.end("body"):]).encode("utf-8")
+
+    return _file_effect(root, path, f"{verb} span {span} of", rewrite)
 
 
 def record_from_template(root, path, template: str,
