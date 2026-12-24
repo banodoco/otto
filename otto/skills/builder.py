@@ -327,7 +327,7 @@ def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False,
 
 
 def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None = None,
-                 inventory: tuple[AgentDocument, ...] | None = None) -> str:
+                 inventory: tuple[AgentDocument, ...] | None = None, composed=None) -> str:
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
     if doc.kind in {"role", "workstream"}:
@@ -339,11 +339,11 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
         if config is None:
             config = SkillConfig(doc.namespace, doc.source_root, Path(".generated/skills"))
         if inventory is None:
-            inventory = discover_documents(root, config, include_replaced=True)
+            inventory = discover_documents(root, config, composed=composed, include_replaced=True)
             doc = documents._lookup(inventory, doc.canonical_id)
         if not doc.active or not doc.skill:
             raise ValueError(f"{doc.canonical_id}: not a selected skill")
-        content = render_guidance(doc, inventory, root, config, portable=False)
+        content = render_guidance(doc, inventory, root, config, portable=False, composed=composed)
     else:
         content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
     header = ""
@@ -381,7 +381,7 @@ def expected_packages(root: Path, config: SkillConfig, *,
                 source = (f"otto:{doc.source_path}\nversion: {doc.package_version}\n"
                           f"sha256: {doc.content_sha256}\n")
             result[doc.skill_name] = (
-                render_skill(doc, root, config=config, inventory=inventory),
+                render_skill(doc, root, config=config, inventory=inventory, composed=composed),
                 source,
             )
     return dict(sorted(result.items()))

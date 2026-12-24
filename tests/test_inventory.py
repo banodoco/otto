@@ -694,5 +694,82 @@ class ProductionCommandTests(ReaderCase):
         self.assertIn("missing guidance identity", err)
 
 
+LOCAL_BRIEF = WORKSTREAM_DOC.replace("parent: otto:workstreams/plan\n", "")
+
+# ``otto:workstreams/plan`` -> a workspace-authored workstream. This is the one
+# permitted replacement that makes ``_upgrade_obligations`` exercise its
+# generated-package ownership check (the ``if config.replacements`` branch).
+REPLACEMENT = ('\n[guidance.replacements]\n'
+               '"otto:workstreams/plan" = "workspace:demo:shared/workstreams/brief"\n')
+
+
+class UpgradeObligationsTests(ReaderCase):
+    """``otto upgrade`` composes, so a valid pack package is not read as stale (finding 1)."""
+
+    def fixture(self):
+        root = self.workspace("alpha")
+        self.pack(root, "alpha", workstream="audit")
+        declaration = root / "otto.toml"
+        declaration.write_text(declaration.read_text(encoding="utf-8") + REPLACEMENT,
+                               encoding="utf-8")
+        (root / "agent" / "shared" / "workstreams").mkdir(parents=True)
+        (root / "agent" / "shared" / "workstreams" / "brief.md").write_text(
+            LOCAL_BRIEF, encoding="utf-8")
+        return root, load_workspace(root, validate_registrations=False)
+
+    def test_a_pack_owned_generated_package_is_accepted_by_upgrade(self):
+        from otto import cli as cli_module
+
+        root, workspace = self.fixture()
+        composed = compose_workspace(root, workspace)
+        self.assertIn("alpha-audit", expected_packages(root, workspace.skill_config,
+                                                       composed=composed))
+        self.assertIn("created alpha-audit",
+                      build_packages(root, workspace.skill_config, composed=composed))
+
+        # Pre-fix the un-composed reader did not expect ``alpha-audit``, read it as
+        # stale and refused it: ``ValueError: invalid ownership marker``.
+        obligations = cli_module._upgrade_obligations(workspace, root, frozenset())
+        self.assertEqual(obligations["generated_refresh"], {})
+
+
+class RenderedBacklinkTests(ReaderCase):
+    """A built pack skill's ``## Used by`` agrees with ``guidance show`` (finding 2)."""
+
+    @staticmethod
+    def used_by(text):
+        lines = text.splitlines()
+        start = lines.index("## Used by")
+        section = [lines[start]]
+        for line in lines[start + 1:]:
+            if line.startswith("## "):
+                break
+            section.append(line)
+        return "\n".join(section).rstrip()
+
+    def test_a_pack_skill_backlink_matches_guidance_show(self):
+        import io
+        from contextlib import redirect_stdout
+
+        from otto import cli as cli_module
+
+        root = self.workspace("alpha")
+        workspace, composed = self.composed(
+            root, template="pack-scope",
+            template_workstream="pack:alpha:workstreams/audit")
+        self.assertIn("created alpha-audit",
+                      build_packages(root, workspace.skill_config, composed=composed))
+        skill = (root / workspace.skill_config.output / "alpha-audit"
+                 / "SKILL.md").read_text(encoding="utf-8")
+        # The backlink exists only because ``render_skill`` composed (finding 2).
+        self.assertIn("## Used by", skill)
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli_module.main(["--root", str(root), "guidance", "show",
+                                    "pack:alpha:workstreams/audit"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.used_by(skill), self.used_by(out.getvalue()))
+
 if __name__ == "__main__":
     unittest.main()

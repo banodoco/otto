@@ -2005,7 +2005,8 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
 
 def _upgrade_obligations(workspace, repo, protected):
     """Check selected destinations and replacements without loading adapters."""
-    from .skills.builder import _assert_package_dir, _output_root, expected_packages
+    from .skills.builder import (_assert_package_dir, _output_root, _ownership_layers,
+                                 expected_packages)
     from .skills.documents import discover_documents
     from .templates import COMMON, vision_summary_view
 
@@ -2033,18 +2034,22 @@ def _upgrade_obligations(workspace, repo, protected):
     replacements, refresh = {}, {}
     output = _output_root(workspace.root, config)
     if config.replacements or workspace.config.organisation:
+        # One composition per command, threaded to every reader it runs (PK-5b):
+        # a pack-owned generated package is expected under its own layer, so an
+        # un-composed upgrade would read a valid pack skill as stale and refuse it.
+        composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
         agent = workspace.root / config.source_root
         require_visible(agent)
         for path in agent.rglob("*.md"):
             require_visible(path)
         if config.replacements:
-            for doc in discover_documents(workspace.root, config):
+            for doc in discover_documents(workspace.root, config, composed=composed):
                 if doc.replaces:
                     replacements[doc.replaces] = {"target": doc.canonical_id, "sha256": doc.content_sha256}
         # Skills are a separate local build, never a second inherited source.
         # Check ownership even for ignored outputs and show the expected delta.
         require_visible(output)
-        expected = expected_packages(workspace.root, config)
+        expected = expected_packages(workspace.root, config, composed=composed)
         actual = {p.name for p in output.iterdir()} if output.exists() else set()
         for name in sorted(actual | expected.keys()):
             directory = output / name
@@ -2052,7 +2057,8 @@ def _upgrade_obligations(workspace, repo, protected):
             for leaf in ("SKILL.md", config.marker):
                 require_visible(directory / leaf)
             if name in actual:
-                _assert_package_dir(directory, config, stale=name not in expected)
+                _assert_package_dir(directory, config, stale=name not in expected,
+                                    layers=_ownership_layers(config, composed))
             for leaf, content in zip(("SKILL.md", config.marker), expected.get(name, (None, None))):
                 path = directory / leaf
                 before = _setup_observe(path)
