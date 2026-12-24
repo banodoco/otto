@@ -474,18 +474,18 @@ def _render(pipeline: Pipeline, path: PipelinePath) -> str:
     return " -> ".join(slots)
 
 
-def list_pipelines(workspace: Workspace) -> str:
+def list_pipelines(workspace: Workspace, *, composed=None) -> str:
     """Return sorted IDs, one per line, or empty text."""
-    return "".join(f"{id}\n" for id in load_pipelines(workspace))
+    return "".join(f"{id}\n" for id in load_pipelines(workspace, composed=composed))
 
 
 def show_pipeline(workspace: Workspace, id: str, record_id: str | None = None, *,
                   schema: RelationshipSchema | None = None,
-                  index: RelationshipIndex | None = None) -> str:
+                  index: RelationshipIndex | None = None, composed=None) -> str:
     """Return query text; an unknown record is a successful empty lookup."""
     if schema is None:
         schema = RelationshipSchema.from_workspace(workspace)
-    pipeline = load_pipelines(workspace, schema=schema).get(id)
+    pipeline = load_pipelines(workspace, schema=schema, composed=composed).get(id)
     if pipeline is None:
         raise ValueError(f"unknown pipeline {id!r}")
     if index is None:

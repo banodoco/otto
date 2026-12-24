@@ -129,7 +129,7 @@ def _retarget_owned_link(link: Path, source: Path, expected_identity: tuple,
 
 
 def install_packages(root: Path, config: SkillConfig, destinations: list[Path] | None = None,
-                     *, dry_run: bool = False) -> list[str]:
+                     *, dry_run: bool = False, composed=None) -> list[str]:
     """Link named packages; never replace other repositories' files or links.
 
     By default only this workspace's marked packages and exact former
@@ -138,7 +138,7 @@ def install_packages(root: Path, config: SkillConfig, destinations: list[Path] |
     general cleanup tool.
     """
     root = Path(root).resolve()
-    failures = check_packages(root, config)
+    failures = check_packages(root, config, composed=composed)
     if failures:
         raise ValueError("build/check skills before installing: " + "; ".join(failures))
     package_root = root / config.output
