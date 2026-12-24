@@ -262,7 +262,9 @@ def change_identity(change_set: ChangeSet) -> str:
     Transition, resolved arguments and the effect surface — never the
     probe-dependent ``pending`` / ``satisfied`` state, which changes as work
     completes. Two replans of one intent share this identity; a replay is
-    recognized by it alone.
+    recognized by it within one ``ResourceKey`` — the journal scopes every
+    record by ``(key, identity)``, so another workspace's identical intent is
+    a distinct commit.
     """
     if not isinstance(change_set, ChangeSet):
         raise ValueError("change identity requires a ChangeSet")
@@ -288,8 +290,8 @@ class CommitJournal:
         " key TEXT PRIMARY KEY, revision INTEGER NOT NULL,"
         " holder TEXT, generation INTEGER)",
         "CREATE TABLE IF NOT EXISTS commits ("
-        " identity TEXT PRIMARY KEY, key TEXT NOT NULL, revision INTEGER NOT NULL,"
-        " state TEXT NOT NULL, receipt TEXT)",
+        " identity TEXT NOT NULL, key TEXT NOT NULL, revision INTEGER NOT NULL,"
+        " state TEXT NOT NULL, receipt TEXT, PRIMARY KEY (key, identity))",
     )
 
     def __init__(self, path: PathLike | None = None):
@@ -322,11 +324,24 @@ class CommitJournal:
                 db.execute("BEGIN IMMEDIATE")
                 for statement in self._SCHEMA:
                     db.execute(statement)
+                self._scope_commits_by_key(db)
                 yield db
             except BaseException:
                 db.rollback()
                 raise
             db.commit()
+
+    @staticmethod
+    def _scope_commits_by_key(db) -> None:
+        """Rebuild a ledger whose ``commits`` were unique by identity alone."""
+        primary = {row[1] for row in db.execute("PRAGMA table_info(commits)") if row[5]}
+        if primary == {"key", "identity"}:
+            return
+        db.execute("ALTER TABLE commits RENAME TO commits_unscoped")
+        db.execute(CommitJournal._SCHEMA[1])
+        db.execute("INSERT INTO commits(identity, key, revision, state, receipt)"
+                   " SELECT identity, key, revision, state, receipt FROM commits_unscoped")
+        db.execute("DROP TABLE commits_unscoped")
 
     def _read(self):
         """Return ``(connection, owned)``; ``(None, False)`` when no ledger exists."""
@@ -353,13 +368,20 @@ class CommitJournal:
                 db.close()
         return 0 if row is None else int(row[0])
 
-    def commit(self, identity: str) -> dict | None:
+    def commit(self, identity: str, key: ResourceKey | None = None) -> dict | None:
+        """The record of ``identity`` on ``key`` (newest across keys when omitted)."""
         db, owned = self._read()
         if db is None:
             return None
         try:
-            row = db.execute("SELECT key, revision, state, receipt FROM commits"
-                             " WHERE identity=?", (identity,)).fetchone()
+            if key is None:
+                row = db.execute("SELECT key, revision, state, receipt FROM commits"
+                                 " WHERE identity=? ORDER BY rowid DESC",
+                                 (identity,)).fetchone()
+            else:
+                row = db.execute("SELECT key, revision, state, receipt FROM commits"
+                                 " WHERE key=? AND identity=?",
+                                 (self._key_id(key), identity)).fetchone()
         finally:
             if owned:
                 db.close()
@@ -370,7 +392,10 @@ class CommitJournal:
 
     def reserve(self, key: ResourceKey, identity: str, expected_revision: int,
                 holder: str | None, generation: int | None):
-        """Atomically claim the next revision for ``identity`` or refuse.
+        """Atomically claim the next revision for ``identity`` on ``key`` or refuse.
+
+        A change identity is scoped to its key: the same intent on another
+        workspace's key is a distinct commit, never a replay.
 
         Returns ``(status, payload)``: ``"reserved"`` with the new revision,
         ``"replayed"`` with the recorded receipt, ``"partial"`` with the
@@ -379,7 +404,8 @@ class CommitJournal:
         key_id = self._key_id(key)
         with self._write() as db:
             prior = db.execute("SELECT revision, state, receipt FROM commits"
-                               " WHERE identity=?", (identity,)).fetchone()
+                               " WHERE key=? AND identity=?",
+                               (key_id, identity)).fetchone()
             if prior is not None:
                 if prior[1] == "applied":
                     return "replayed", (json.loads(prior[2]) if prior[2] else None)
@@ -399,21 +425,22 @@ class CommitJournal:
                        (identity, key_id, expected_revision + 1))
             return "reserved", expected_revision + 1
 
-    def complete(self, identity: str, receipt: dict) -> None:
+    def complete(self, key: ResourceKey, identity: str, receipt: dict) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
         with self._write() as db:
             changed = db.execute("UPDATE commits SET state='applied', receipt=?"
-                                 " WHERE identity=? AND state='pending'",
-                                 (encoded, identity)).rowcount
+                                 " WHERE key=? AND identity=? AND state='pending'",
+                                 (encoded, self._key_id(key), identity)).rowcount
             if changed != 1:
                 raise Refused("commit-state",
                               f"commit {identity} is not pending; inspect before retry")
 
-    def record_partial(self, identity: str, receipt: dict) -> None:
+    def record_partial(self, key: ResourceKey, identity: str, receipt: dict) -> None:
         """Persist what a failed commit did, leaving its ``pending`` fence up."""
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
         with self._write() as db:
-            db.execute("UPDATE commits SET receipt=? WHERE identity=?", (encoded, identity))
+            db.execute("UPDATE commits SET receipt=? WHERE key=? AND identity=?",
+                       (encoded, self._key_id(key), identity))
 
 
 # -- the commit and its receipt -----------------------------------------------
@@ -575,12 +602,12 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
     except BaseException:
         # An interrupt cannot be turned into a silent partial state: the ledger
         # keeps this identity's pending fence up so a retry refuses.
-        journal.record_partial(identity, {"revision": revision,
+        journal.record_partial(authority.key, identity, {"revision": revision,
                                           "committed": committed, "posted": posted})
         raise
 
     if errors:
-        journal.record_partial(identity, {"revision": revision,
+        journal.record_partial(authority.key, identity, {"revision": revision,
                                           "committed": committed, "posted": posted})
         return CommitResult(identity, transition, revision,
                             committed=tuple(committed), posted=tuple(posted),
@@ -588,7 +615,7 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
 
     receipt = {"revision": revision, "committed": committed, "posted": posted,
                "skipped": list(change_set.satisfied)}
-    journal.complete(identity, receipt)
+    journal.complete(authority.key, identity, receipt)
     return CommitResult(identity, transition, revision, committed=tuple(committed),
                         posted=tuple(posted), skipped=change_set.satisfied)
 
