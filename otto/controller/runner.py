@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import uuid
 from dataclasses import dataclass, field, replace
@@ -58,6 +59,8 @@ from .shadow import Decision, ReadOnlyFence, ShadowLedger
 __all__ = [
     "ScheduleSpec",
     "load_schedules",
+    "wake_role_conflicts",
+    "check_wake_role_consistency",
     "PulseResult",
     "LaunchResult",
     "ControllerRunner",
@@ -173,6 +176,32 @@ def _interval_next(seconds: int, after: datetime, anchor: str | None) -> datetim
     return moment
 
 
+_FLAG_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _flag_value(text: str | None, name: str) -> str | None:
+    """The value of ``--<name> <v>`` / ``--<name>=<v>`` in a command string.
+
+    A command is an opaque shell string, so the flag is read as a whole token
+    (never a substring of a path) and its value may be bare or quoted. Absent is
+    ``None`` — the caller decides whether that is legal, never this helper.
+    """
+    if not text:
+        return None
+    pattern = _FLAG_RE_CACHE.get(name)
+    if pattern is None:
+        pattern = re.compile(r"(?<![\w-])--" + re.escape(name)
+                             + r"(?![\w-])(?:=|\s+)(?P<value>'[^']*'|\"[^\"]*\"|\S+)")
+        _FLAG_RE_CACHE[name] = pattern
+    match = pattern.search(text)
+    if match is None:
+        return None
+    value = match.group("value")
+    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+        return value[1:-1]
+    return value
+
+
 @dataclass(frozen=True)
 class ScheduleSpec:
     """One enabled schedule as the controller sees it.
@@ -256,6 +285,21 @@ class ScheduleSpec:
         slots = self.due_slots(now - timedelta(seconds=1), now + timedelta(days=366))
         return slots[0] if slots else None
 
+    # -- wake identity --------------------------------------------------- #
+    @property
+    def role(self) -> str | None:
+        """The ``--role`` this schedule launches its agent with, if it names one."""
+        return _flag_value(self.command, "role")
+
+    @property
+    def wake_name(self) -> str | None:
+        """The agent this schedule wakes — its ``--wake`` name, else its ``owner``.
+
+        A clock and its board-wake canary wake the *same* agent, so grouping by
+        this value is what lets the two wake paths' roles be compared.
+        """
+        return _flag_value(self.command, "wake") or self.owner
+
 
 def _duration_seconds(text: Any) -> int:
     if isinstance(text, (int, float)):
@@ -286,8 +330,52 @@ def _weekly_expression(text: str) -> str:
     return f"{minute} {hour} * * {_WEEKDAYS.index(day)}"
 
 
+def wake_role_conflicts(specs: Iterable[ScheduleSpec]) -> list[str]:
+    """Every agent whose wake paths disagree on their role, as one message each.
+
+    A clock entry and its board-wake canary wake the *same* agent (its ``owner``
+    and its ``--wake`` name agree), so both must launch it with the same
+    ``--role`` — otherwise the brief the agent renders depends on which path woke
+    it. A path that names no role at all is a disagreement too, because it would
+    launch the agent with a default role instead of the declared one (Chairman
+    item 2, ``banodoco/otto#174``). The check is pure: it reads the loaded specs
+    and writes nothing.
+    """
+    first_by_agent: dict[str, ScheduleSpec] = {}
+    conflicts: list[str] = []
+    for spec in specs:
+        agent = spec.wake_name
+        if agent is None:
+            continue
+        first = first_by_agent.get(agent)
+        if first is None:
+            first_by_agent[agent] = spec
+        elif first.role != spec.role:
+            conflicts.append(
+                f"wake paths for {agent!r} name different roles: "
+                f"{first.schedule_id} declares --role {first.role or '(none)'} but "
+                f"{spec.schedule_id} declares --role {spec.role or '(none)'}")
+    return conflicts
+
+
+def check_wake_role_consistency(specs: Iterable[ScheduleSpec]) -> None:
+    """Refuse a document in which one agent's wake paths name different roles.
+
+    Fails closed before any slot is evaluated: a document that would launch one
+    agent with two different roles is unreadable, never a first-wins guess.
+    """
+    conflicts = wake_role_conflicts(specs)
+    if conflicts:
+        raise ControllerRefused("; ".join(conflicts))
+
+
 def load_schedules(path: Path | str) -> list[ScheduleSpec]:
-    """Load a schedule document — the relay's own ``{"schedules": [...]}`` shape included."""
+    """Load a schedule document — the relay's own ``{"schedules": [...]}`` shape included.
+
+    The document is refused, not repaired, when one agent's clock and canary name
+    different roles: role is what renders the brief, so a mismatch must never
+    reach a run.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(data, Mapping):
         rows = data.get("schedules") or data.get("tasks") or []
@@ -295,7 +383,9 @@ def load_schedules(path: Path | str) -> list[ScheduleSpec]:
         rows = data
     if not isinstance(rows, Iterable):
         raise ControllerRefused(f"{path} does not carry a list of schedules")
-    return [ScheduleSpec.from_mapping(row) for row in rows]
+    specs = [ScheduleSpec.from_mapping(row) for row in rows]
+    check_wake_role_consistency(specs)
+    return specs
 
 
 @dataclass(frozen=True)

@@ -117,17 +117,22 @@ class InboxRenderTest(unittest.TestCase):
         self.assertIn("m-interrupt", body[0])
         self.assertIn(f"+{len(rows) - INBOX_LIMIT} more: otto comms --all", text)
 
-    def test_stale_interrupt_renders_verify_still_true_on_both_sides(self):
+    def test_stale_interrupt_escalates_louder_not_softer_on_both_sides(self):
+        # The old "verify still true" softening is gone: an unanswered interrupt
+        # at or past its deadline escalates, never tells the reader to doubt it.
         posted = "2026-01-01T00:00:00Z"
         row = InboxRow(message_id="m-9", message_type="REQUEST", sender="lead",
                        posted_at=posted)
         just_before = datetime(2026, 1, 1, tzinfo=timezone.utc) + STALE_INTERRUPT_AFTER \
             - timedelta(seconds=1)
         at_cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc) + STALE_INTERRUPT_AFTER
-        self.assertNotIn("verify still true",
-                         render_inbox([row], board_url="https://x/176", now=just_before))
-        self.assertIn("verify still true",
-                      render_inbox([row], board_url="https://x/176", now=at_cutoff))
+        early = render_inbox([row], board_url="https://x/176", now=just_before)
+        overdue = render_inbox([row], board_url="https://x/176", now=at_cutoff)
+        self.assertNotIn("verify still true", early)
+        self.assertNotIn("⚠ OVERDUE", early)
+        self.assertNotIn("verify still true", overdue)
+        self.assertIn("⚠ OVERDUE", overdue)
+        self.assertIn("escalate now", overdue)
 
     def test_unreadable_board_is_distinct_never_empty(self):
         text = render_inbox([], board_url="https://x/176", readable=False)
@@ -163,13 +168,22 @@ class ProjectInboxTest(unittest.TestCase):
         self.assertTrue(all(row.state == UNREAD for row in rows))
         self.assertTrue(all(row.sender == "lead" for row in rows))
 
-    def test_a_posted_answer_is_the_board_derived_resolution(self):
+    def test_a_resolution_type_is_the_board_derived_resolution(self):
+        # Only ANSWER/DECISION/RULING/NACK resolve; the resolved row is dropped.
         stream = self._stream(self._msg("m-ask"),
-                              self._msg("m-answer", mtype="STATUS", reply_to="m-ask"))
+                              self._msg("m-answer", mtype="DECISION", reply_to="m-ask"))
         rows = {row.message_id: row.state for row in project_inbox(
             stream, self.store, role="orchestrator", session="s-1", generation=1)}
-        self.assertEqual(rows["m-ask"], RESOLVED)
+        self.assertNotIn("m-ask", rows)  # resolved mail is history, not open mail
         self.assertEqual(rows["m-answer"], UNREAD)
+
+    def test_an_ack_or_status_reply_never_resolves_the_ask(self):
+        for kind in ("ACK", "NOTE", "STATUS"):
+            stream = self._stream(self._msg("m-ask"),
+                                  self._msg("m-ack", mtype=kind, reply_to="m-ask"))
+            rows = {row.message_id: row.state for row in project_inbox(
+                stream, self.store, role="orchestrator", session="s-1", generation=1)}
+            self.assertEqual(rows["m-ask"], UNREAD, f"{kind} resolved the ask")
 
     def test_the_local_cache_supplies_the_acknowledged_step(self):
         acknowledge(self.store, message_id="m-ask", generation=1,

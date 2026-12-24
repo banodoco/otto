@@ -5,6 +5,8 @@
 [Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (active)
 <!-- block:delivery-links:end -->
 
+**Declarative contribution shapes (Stream B).** A pack may declaratively contribute **role vocabulary, line names, message types (existing `@body-fields` grammar) and suggested intake labels** — **shapes only**. It may **not** carry concrete live assignments, authority, executable behaviour or wake ownership, and a name collision is a **refusal**. The shapes are resolved by the composed readers (`PK-5b`), which never grant a permission from vocabulary alone.
+
 **Project:** Interoperable packs and Semantic PRs
 
 **Goal:** Any Otto workspace can pin, select and share interoperable packs from any Git source, run their declared tools and checks deterministically and offline, and carry perspective-driven Semantic PRs that rebase themselves as the workspace, its templates and its sibling packs change.

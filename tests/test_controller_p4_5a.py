@@ -21,7 +21,11 @@ What is asserted, in the order the card names it:
   ``deferred_no_launch`` row carrying ``no_launch_evidence`` may be retried;
 * **simulated clock replay** — weekly, ``once`` and deferred slots replay in
   ``shadow`` mode without touching production refs, and the parity diff detects
-  both exact parity and an unexplained difference.
+  both exact parity and an unexplained difference;
+* **one role per agent** — a document whose clock and board-wake canary name the
+  same agent with two different ``--role`` values is refused at load, and the
+  refusal names both schedule ids and both roles (Chairman item 2, #174);
+* **zero edits** — the change touches ``otto/controller/**`` and this file only.
 """
 
 from __future__ import annotations
@@ -59,7 +63,12 @@ from otto.controller.fence import (  # noqa: E402
     ScheduleSlotKey,
     SlotReservation,
 )
-from otto.controller.runner import ScheduleSpec  # noqa: E402
+from otto.controller.runner import (  # noqa: E402
+    ScheduleSpec,
+    check_wake_role_consistency,
+    load_schedules,
+    wake_role_conflicts,
+)
 from otto.controller.shadow import Decision, ShadowLedger, diff_shadow_decisions  # noqa: E402
 
 SCHEDULE = "nightly-orchestrator"
@@ -587,6 +596,185 @@ class ParityDiffTest(unittest.TestCase):
         result = diff_shadow_decisions([unresolved], [])
         self.assertTrue(result["parity"], "an unresolved evaluation proves nothing either way")
         self.assertEqual([], result["missing_in_production"])
+
+
+class WakeRoleConsistencyTest(unittest.TestCase):
+    """Chairman item 2 (#174): a role's clock and canary must name the same role.
+
+    The relay launches each agent on two paths — its hourly *clock*
+    (``relay-cli aws-tick --role <r>``) and its event-driven *board-wake canary*
+    (``otto_tools.board_wake --wake <agent> --role <r>``). Whichever path wakes
+    the agent, it must get the same brief, so both must carry the same
+    ``--role``. ``wake_role_conflicts`` is the pure rule; ``load_schedules``
+    refuses a whole document that breaks it. The fixtures are the two real
+    mismatches the Chairman named (the qualifier and the Initiative Lead), plus
+    a matching lane that must keep loading.
+    """
+
+    RELAY_CLI = "/opt/personal-relay/bin/relay-cli"
+    BOARD_WAKE = "cd /opt/personal-relay && python3 -m otto_tools.board_wake"
+
+    def clock(self, name: str, owner: str, role: str) -> dict:
+        return {"name": name, "kind": "cron", "schedule": "0 * * * *", "owner": owner,
+                "reports_to": "otto-lead", "action": "shell",
+                "command": f"{self.RELAY_CLI} aws-tick --host i-abc --role {role} "
+                           f"--workspace astro --target astro#1 --minutes 30"}
+
+    def canary(self, name: str, wake: str, role: str) -> dict:
+        return {"name": name, "kind": "cron", "schedule": "* * * * *", "action": "shell",
+                "command": f"{self.BOARD_WAKE} --board astro#1 --wake {wake} --host i-abc "
+                           f"--role {role} --workspace astro --target astro#1 "
+                           f"--state-file ~/.local/state/astro-{wake}.json --minutes 30"}
+
+    def specs(self, rows):
+        return [ScheduleSpec.from_mapping(row) for row in rows]
+
+    def document(self, rows) -> Path:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump({"schema": 1, "schedules": rows}, handle)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return Path(handle.name)
+
+    def test_a_clock_and_canary_that_name_the_same_role_pass(self):
+        specs = self.specs([self.clock("lane-1h", "lane-orchestrator", "orchestrator"),
+                            self.canary("lane-canary", "lane-orchestrator", "orchestrator")])
+        self.assertEqual([], wake_role_conflicts(specs))
+        check_wake_role_consistency(specs)  # must not raise
+
+    def test_the_qualifier_canary_naming_a_different_role_is_refused(self):
+        specs = self.specs([
+            self.clock("astrid-r18-qualifier-2h", "astrid-r18-qualifier", "qualifier"),
+            self.canary("astrid-r18-qualifier-board-wake-canary",
+                        "astrid-r18-qualifier", "lead"),
+        ])
+        conflicts = wake_role_conflicts(specs)
+        self.assertEqual(1, len(conflicts))
+        # Both schedule ids and both roles are named, so the operator sees what
+        # to correct without re-reading the command lines.
+        for fragment in ("astrid-r18-qualifier-2h", "astrid-r18-qualifier-board-wake-canary",
+                         "--role qualifier", "--role lead"):
+            self.assertIn(fragment, conflicts[0])
+        with self.assertRaises(ControllerRefused) as caught:
+            check_wake_role_consistency(specs)
+        self.assertEqual(conflicts[0], str(caught.exception))
+
+    def test_the_initiative_lead_pair_is_refused_too(self):
+        specs = self.specs([
+            self.clock("astrid-initiative-lead-2h", "astrid-initiative-lead", "initiative-lead"),
+            self.canary("astrid-initiative-lead-board-wake-canary",
+                        "astrid-initiative-lead", "lead"),
+        ])
+        conflicts = wake_role_conflicts(specs)
+        self.assertEqual(1, len(conflicts))
+        self.assertIn("--role initiative-lead", conflicts[0])
+        self.assertIn("--role lead", conflicts[0])
+
+    def test_load_schedules_refuses_the_document_before_any_slot_runs(self):
+        path = self.document([
+            self.clock("astrid-r18-qualifier-2h", "astrid-r18-qualifier", "qualifier"),
+            self.canary("astrid-r18-qualifier-board-wake-canary",
+                        "astrid-r18-qualifier", "lead"),
+        ])
+        with self.assertRaises(ControllerRefused) as caught:
+            load_schedules(path)
+        self.assertIn("astrid-r18-qualifier", str(caught.exception))
+        self.assertIn("different roles", str(caught.exception))
+
+    def test_a_matching_document_loads_every_schedule(self):
+        path = self.document([self.clock("lane-1h", "lane-orchestrator", "orchestrator"),
+                              self.canary("lane-canary", "lane-orchestrator", "orchestrator")])
+        specs = load_schedules(path)
+        self.assertEqual(["lane-1h", "lane-canary"], [spec.schedule_id for spec in specs])
+
+    def test_a_wake_path_that_names_no_role_is_a_disagreement(self):
+        # A canary that omits --role launches the agent with a default role, not
+        # the clock's — so the pair is refused rather than read as a match.
+        specs = self.specs([
+            self.clock("lane-1h", "lane-orchestrator", "orchestrator"),
+            {"name": "lane-canary", "kind": "cron", "schedule": "* * * * *", "action": "shell",
+             "command": f"{self.BOARD_WAKE} --board astro#1 --wake lane-orchestrator"},
+        ])
+        conflicts = wake_role_conflicts(specs)
+        self.assertEqual(1, len(conflicts))
+        self.assertIn("--role orchestrator", conflicts[0])
+        self.assertIn("--role (none)", conflicts[0])
+
+    def test_an_entry_that_names_no_agent_is_never_compared(self):
+        # The bookkeeping schedules (a lead digest, an idle check) carry a role
+        # but no agent, so they can never be another path's disagreement.
+        specs = self.specs([
+            {"name": "digest", "command": f"{self.RELAY_CLI} lead-digest --role lead"},
+            {"name": "idle", "command": f"{self.RELAY_CLI} fleet list --role qualifier"},
+        ])
+        self.assertEqual([], wake_role_conflicts(specs))
+
+    def test_the_role_flag_is_read_in_both_spellings_and_quoted(self):
+        spaced = ScheduleSpec.from_mapping({"id": "a", "command": "x aws-tick --role orchestrator"})
+        inline = ScheduleSpec.from_mapping({"id": "b", "command": "x aws-tick --role=orchestrator"})
+        quoted = ScheduleSpec.from_mapping({"id": "c", "command": 'x aws-tick --role "initiative-lead"'})
+        self.assertEqual("orchestrator", spaced.role)
+        self.assertEqual("orchestrator", inline.role)
+        self.assertEqual("initiative-lead", quoted.role)
+
+    def test_a_longer_flag_is_not_mistaken_for_the_role(self):
+        # ``--role-name`` is a different flag, and a path is not a flag either —
+        # neither may be read as this schedule's role.
+        spec = ScheduleSpec.from_mapping({"id": "a", "command": "x aws-tick --role-name owner"})
+        self.assertIsNone(spec.role)
+        self.assertIsNone(ScheduleSpec.from_mapping(
+            {"id": "b", "command": "x /opt/--role/aws-tick"}).role)
+
+    def test_the_shipped_example_document_still_loads(self):
+        specs = load_schedules(_REPO_ROOT / "otto" / "controller" / "deploy" / "schedules.example.json")
+        self.assertEqual(["example-shadow-observer"], [spec.schedule_id for spec in specs])
+
+
+class ZeroEditsTest(unittest.TestCase):
+    """The change is confined to the leaf and its test — no runtime, no CLI, no CODEOWNERS."""
+
+    RESERVED = ("dev/otto.toml", ".github/workflows/", "deploy/aws/")
+    #: The §2 Strata-DAG ledger classifies every module, so a new leaf package
+    #: must be registered there in the same change.  It is a test-side ledger,
+    #: not runtime, CLI or CODEOWNERS surface.
+    LEDGER = "tests/test_strata_dag.py"
+    BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD")
+
+    def _base(self) -> str:
+        """The ref to diff against; ``HEAD`` when the checkout carries no base.
+
+        A CI checkout of ``refs/pull/<n>/merge`` is ``--depth=1`` and has no
+        ``origin/main``, so the diff falls back to ``HEAD`` — the working tree
+        and index — which is clean there and skips below rather than erroring.
+        """
+        preferred = os.environ.get("OTTO_CONTROLLER_BASE_REF")
+        candidates = ([preferred] if preferred else []) + list(self.BASE_CANDIDATES)
+        for ref in candidates:
+            probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                                   cwd=str(_REPO_ROOT), capture_output=True, text=True)
+            if probe.returncode == 0:
+                return ref
+        return "HEAD"
+
+    def _changed(self) -> list[str]:
+        result = subprocess.run(["git", "diff", "--name-only", self._base()], cwd=str(_REPO_ROOT),
+                                capture_output=True, text=True, check=True)
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def test_only_the_leaf_and_its_test_changed(self):
+        changed = self._changed()
+        if not changed:
+            self.skipTest("nothing changed in this tree")
+        allowed = ("otto/controller/", "tests/test_controller_p4_5a.py", self.LEDGER)
+        stray = [path for path in changed if not path.startswith(allowed)]
+        self.assertEqual([], stray, f"edits outside the leaf: {stray}")
+
+    def test_no_runtime_or_cli_or_codeowners_path_is_touched(self):
+        for path in self._changed():
+            self.assertFalse(path.startswith("otto/runtime/"), path)
+            self.assertNotEqual("otto/cli.py", path)
+            for reserved in self.RESERVED:
+                self.assertFalse(path.startswith(reserved), f"reserved path touched: {path}")
 
 
 class DeploymentSurfaceTest(unittest.TestCase):
