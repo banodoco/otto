@@ -569,13 +569,19 @@ _ANSWER_PURPOSES = frozenset({"ask", "coordinate", "approve"})
 #: an abstract line.
 COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
                              "reply_within", "interrupt_kinds"})
+#: The keys one ``intake`` row may carry — exactly two, a repository and a label.
+#: A row is a read-only *query*, never ingestion authority: no transport, cursor,
+#: ACK, wake owner or approval may be declared here, because those stay with the
+#: controller (``CT-3``/``CT-7``, see plan §Out of scope), and the closed set is
+#: how that refusal is enforced.
+COMMS_INTAKE_KEYS = frozenset({"repo", "label"})
 #: The complete field set one assignment binding may carry — exactly what the
 #: generated relay/wake projection reads.
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
                                 "trusted", "wake", "governs",
                                 "scope", "resource_policy", "check_in",
-                                "reports_to", "repo_id"})
+                                "reports_to", "repo_id", "intake"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -591,6 +597,26 @@ class CommsLine:
     when: str
     reply_within: str | None = None
     interrupt_kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class IntakeSelector:
+    """One assignment's read-only discovery selector (CL-5).
+
+    ``repo`` names a repository as ``owner/name`` and ``label`` the one label an
+    issue must carry to be discovered.  A selector is a *query*, never a
+    subscription: it holds no cursor, no ACK, no wake owner and no approval, and
+    resolving the immutable ``repo_id`` it names is the whole of its power, so an
+    assignment's issues become discoverable without a second poller or inbox.
+    """
+
+    repo: str
+    label: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """The declared identity an identical row is deduplicated by."""
+        return (self.repo, self.label)
 
 
 @dataclass(frozen=True)
@@ -624,6 +650,9 @@ class CommsBinding:
     #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
     #: bind to ``#12`` in another.
     repo_id: int | None = None
+    #: CL-5: this assignment's read-only discovery selectors.  Empty for an
+    #: assignment that declares none, so such a binding discovers nothing.
+    intake: tuple[IntakeSelector, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -639,6 +668,24 @@ class CommsConfig:
         default_factory=lambda: MappingProxyType({}))
     bindings: Mapping[str, CommsBinding] = field(
         default_factory=lambda: MappingProxyType({}))
+
+    def intake_selectors(self, assignment: str | None = None) -> tuple[IntakeSelector, ...]:
+        """Every declared discovery selector, in assignment then declared order.
+
+        The selectors are read off the bindings and never cached, so reassigning
+        an assignment re-targets discovery with no stale target left behind, and
+        a row declared twice — in one assignment or across two — is deduplicated
+        and selects its issues once.  ``assignment`` restricts the read to one
+        assignment; ``None`` reads them all.
+        """
+        rows: list[IntakeSelector] = []
+        for name, binding in self.bindings.items():
+            if assignment is not None and name != assignment:
+                continue
+            for selector in binding.intake:
+                if selector not in rows:
+                    rows.append(selector)
+        return tuple(rows)
 
 
 @dataclass(frozen=True)
@@ -2185,8 +2232,12 @@ class WorkspaceReader:
         missing or empty ``when``, a missing or zero ``reply_within`` on a
         ``standard`` line that expects an answer, an unknown or empty
         ``interrupt_kinds``, ``wake_owner`` on a line, a duplicate line name, and
-        an unknown or missing ``purpose``. A workspace that declares neither
-        table keeps today's behaviour exactly.
+        an unknown or missing ``purpose``. A binding's ``intake`` rows (CL-5,
+        ``{repo, label}``) are read here too, refusing a malformed repository
+        ref, an empty, padded or multi-line label, a missing key, and any third
+        key — so no transport, cursor, ACK, wake owner or approval can be
+        declared beside the two discovery fields. A workspace that declares
+        neither table keeps today's behaviour exactly.
         """
 
         from .boards import INTERRUPT_TYPES
@@ -2312,7 +2363,9 @@ class WorkspaceReader:
                                        location + ("reports_to",))
                 if "reports_to" in body else None,
                 repo_id=self._comms_repo_id(body.get("repo_id"),
-                                            location + ("repo_id",)))
+                                            location + ("repo_id",)),
+                intake=self._comms_intake(body.get("intake"),
+                                          location + ("intake",)))
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
@@ -2335,6 +2388,38 @@ class WorkspaceReader:
         if type(raw) is not int or raw < 1:
             self.fail(key, f"{self.label(key)} must be a positive repository id")
         return raw
+
+    def _comms_intake(self, raw, key) -> tuple[IntakeSelector, ...]:
+        """Read one assignment's ``intake = [{repo, label}]`` discovery selector.
+
+        A row is a *query*, never ingestion authority: it names a repository as
+        ``owner/name`` and one label, and nothing else — the closed key set is
+        what refuses a transport, cursor, ACK, wake owner or approval declared
+        beside them (see plan §Out of scope).  The name is resolved to its
+        immutable ``repo_id`` before anything is selected, never trusted alone,
+        and identical rows are deduplicated in declared order so a row declared
+        twice selects its issues once.  A malformed repository ref, an empty,
+        padded or multi-line label, and a missing key are refused here, at
+        instantiation, never at discovery time.
+        """
+        if raw is None:
+            return ()
+        rows: list[IntakeSelector] = []
+        for index, entry in enumerate(self.tables(raw, key)):
+            where = key + (index,)
+            table = self.table(entry, where, COMMS_INTAKE_KEYS, ("repo", "label"))
+            repo = self.string(table["repo"], where + ("repo",))
+            if not REF_PATTERN.fullmatch(repo):
+                self.fail(where + ("repo",),
+                          f"invalid repository ref {repo!r}; expected owner/name")
+            label = self.string(table["label"], where + ("label",))
+            if label != label.strip() or any(char in label for char in "\r\n"):
+                self.fail(where + ("label",),
+                          f"{self.label(where + ('label',))} must be one unpadded line")
+            selector = IntakeSelector(repo, label)
+            if selector not in rows:
+                rows.append(selector)
+        return tuple(rows)
 
     def _comms_wake_owner(self, raw, key, owners):
         if raw is None:
