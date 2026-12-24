@@ -125,7 +125,7 @@ ALLOWLIST = {
     'packs check': frozenset({'--external-start', '--external-submission', '--json', '--run-batches'}),
     'packs add': frozenset({'--commit', '--origin', '--repo', '--select'}),
     'packs list': frozenset({'--json'}),
-    'packs ratchet': frozenset({'--floor', '--json', '--owner-approval'}),
+    'packs ratchet': frozenset({'--floor', '--json'}),
     'packs remove': frozenset({'--json'}),
     'packs show': frozenset({'--json'}),
     'permissions': frozenset({}),
