@@ -37,10 +37,11 @@ python3 -m deploy.aws.driver.ec2_cli stop   --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli terminate --instance-id i-EXAMPLE --confirm i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE --workspace astrid
 python3 -m deploy.aws.driver.ec2_cli extend --instance-id i-EXAMPLE --minutes 60 --owner otto-a
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --route X --minutes 30 \
-    --workspace home --tools on --detach
+    --workspace home --tools on --detach --detach-wait 10
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --model <provider>/<model> \
     --routing-file ./model-routing.yaml --minutes 30 --workspace home --detach
@@ -103,6 +104,35 @@ launched from another machine, and override deliberately with
 
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
+
+### `run --detach`: an `ACCEPTED` receipt, never a false "failed"
+
+Submission and the worker's setup are distinct, and a `--detach` that returned
+before the worker acknowledged the job could be read as a failure. `run
+--detach` therefore waits **at most** `--detach-wait` seconds (default `10`, `0`
+to skip) for a receipt:
+
+- `ACCEPTED`, `STARTED` or `WAITING_FOR_SETUP` — the job exists on the worker;
+  the reply carries `"receipt"` with that state and exits `0`;
+- `SETUP_FAILED` — a hard, terminal failure; the command **exits `2`** and the
+  error names the exact stage. Submission is never retried;
+- the window elapsing with no proof either way — the reply carries the
+  `job_id` **and** `"receipt": "UNCONFIRMED"` and exits `0`. This is **not** a
+  failed submission: poll with `result`/`messages`. The driver never implies
+  failure and never auto-resubmits.
+
+### `ready --workspace <home|astrid>`: workspace readiness beside transport readiness
+
+A host can be reachable and idle (`ready`) while the *astrid* checkout is
+missing or stale. `ready` keeps its transport meaning unchanged; adding
+`--workspace` reports a second verdict, `workspace_readiness.state`, of:
+
+- `READY` — the host supplied evidence this workspace is present;
+- `NOT_READY` — the host supplied evidence it is not;
+- `UNKNOWN` — no evidence either way. A **legacy host** (or an older fleet
+  function) supplies none and answers `UNKNOWN`, so workspace readiness starts
+  reporting **without a Lambda or CloudFormation redeploy**, and an unavailable
+  workspace is never reported as ready.
 
 ## Concurrency: several lanes and `Fleet busy`
 
@@ -211,6 +241,20 @@ cover both providers:
   identities to a 32-hex token, so a retry with the same `job_id` is
   idempotent. The `run` poll deadline is derived from `--minutes` plus a 300s
   drain margin unless `--timeout` names an exact deadline.
+- **A leased inner deadline.** `compute_inner_job_timeout(lease_minutes,
+  requested_timeout=None)` derives the worker-side deadline from the **outer
+  lease**, reserving `min(600s, 15% of the lease)` for finalization — `90s` of a
+  10-minute lease, never a fixed `600s` — and honours an explicit shorter
+  `--inner-timeout`. The outer lease funds setup *and* the job, so the reserve
+  is a fraction, not a constant.
+- **No false failure on detach.** `run --detach` waits at most `--detach-wait`
+  seconds for an `ACCEPTED` receipt, exits non-zero only on `SETUP_FAILED`
+  (naming the stage), and otherwise returns the `job_id` with
+  `"receipt": "UNCONFIRMED"`. It never implies submission failed and never
+  resubmits.
+- **Honest workspace readiness.** `ready --workspace` reports `READY` /
+  `NOT_READY` / `UNKNOWN` and never treats transport readiness as proof a
+  workspace exists; a legacy host answers `UNKNOWN` with no redeploy.
 - **Guarded termination.** `terminate` requires `--confirm` to repeat the
   instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
