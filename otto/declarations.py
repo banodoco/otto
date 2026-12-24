@@ -22,7 +22,8 @@ from .config import DeclarationSourceMap, Workspace, _path_reason, read_declarat
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .templates import _tables, _task_cell
-from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
+from .transitions import (ChangeSet, Decision, Effect, Gate, Guard, OverrideRecord,
+                          Receipt, apply, workspace_authority, workspace_journal)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -1346,6 +1347,15 @@ SOFTWARE_DISPATCH_EXPORT = "software_dispatch_rules"
 #: the packaged factory keeps ``boards.default_board_reader()``.
 SOFTWARE_BOARD_READER_EXPORT = "software_board_reader"
 
+#: The delivery lifecycle's declarations. ``software.lifecycle`` reads the
+#: policy export for its own allowlist (task-close, review-start, review-verdict,
+#: project-complete); the engine composes the same channel for the rest of the
+#: lifecycle, which reads the same trusted facts.
+LIFECYCLE_COMMANDS = frozenset({
+    "task-claim", "task-release", "task-close", "task-accept",
+    "review-start", "review-verdict", "submit",
+})
+
 
 def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
     """The workspace adapter's optional ``[dispatch]`` port registry, or empty."""
@@ -1399,7 +1409,7 @@ def _packaged_software_rules(workspace: Workspace, composed=None, *,
     ``dispatch``; the packaged lifecycle reader is then bound to that
     registry's snapshot instead of a second composition.
     """
-    from .software_lifecycle import software_lifecycle_reader
+    from .software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
 
     if dispatch is None:
         dispatch = RuleRegistry()
@@ -1413,11 +1423,59 @@ def _packaged_software_rules(workspace: Workspace, composed=None, *,
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(
-        software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
-                                  composed=composed),
+        _trusted_lifecycle_state(
+            workspace, snapshot.func if snapshot else None,
+            software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
+                                      composed=composed)),
         source="packaged:software")
     return RuleRegistry(readers, dict(dispatch.predicates),
                         dict(dispatch.effects), dict(dispatch.decisions))
+
+
+def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
+    """Compose the workspace's trusted ``software_policy`` for the whole lifecycle.
+
+    ``software.lifecycle`` reads that one trusted channel for its own
+    policy-command allowlist; the delivery lifecycle's other declarations
+    (``task-accept``, ``task-claim``, ``task-release``, ``submit``) also read the
+    trusted ``head`` and ``board.repository``/``board.number`` it supplies, and
+    had no source for them on the packaged path. The engine composes the same
+    channel for every lifecycle command and stays fail-closed: with no export, no
+    snapshot or an unreadable one it fabricates nothing, so a declaration that
+    needs trusted state refuses on the absent value rather than passing.
+    """
+    from .software_lifecycle import POLICY_EXPORT
+    module = getattr(workspace, "_module", None)
+    export = getattr(module, POLICY_EXPORT, None) if module is not None else None
+    if not callable(export):
+        return base
+
+    def session_for(invocation):
+        # The export's ``session`` is the TD one when the workspace composes a
+        # ``[dispatch]`` snapshot and ``None`` otherwise; an export that needs a
+        # session it did not get raises, and the read above fails closed.
+        if snapshot_reader is None:
+            return None
+        from .dispatch_commands import (CapacityStore, CommandInputs, Session,
+                                        command_port)
+        value = snapshot_reader(invocation)
+        ports = value.values["dispatch_ports"]
+        inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
+        store = command_port(ports, invocation, "command_store", CapacityStore)
+        return Session(invocation, value.values["snapshot"], ports, inputs, store)
+
+    def reader(invocation):
+        state = base(invocation)
+        if not isinstance(state, StateRead) or invocation.command not in LIFECYCLE_COMMANDS:
+            return state
+        try:
+            mapping = export(invocation, session_for(invocation))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            return state
+        if not isinstance(mapping, Mapping):
+            return state
+        return StateRead({**dict(mapping), **dict(state.values)}, state.findings)
+    return reader
 
 
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
@@ -2007,6 +2065,23 @@ def _parse_declared_args(decl: Declaration, argv, dry_run=False):
     return values, bool(dry_run or ns.dry_run)
 
 
+class EveryValue(tuple):
+    """A guard's required values, **all** of which must hold (equality).
+
+    ``values = [{arg = "head"}, {state = "head"}]`` names the requested and the
+    independently verified head: the recorded field must equal *both*, not fall
+    in either one, so a mismatch refuses rather than passing on membership. A
+    value that does not resolve (an absent ``state.head``) is retained as
+    :data:`_MISSING`, which no recorded field can equal, so absent trusted state
+    fails closed. A ``values = {literal = [...]}`` list stays an ordinary
+    membership set, since it names alternatives rather than evidence to bind.
+    """
+
+
+def _is_candidate_refs(ref) -> bool:
+    return bool(ref) and all(isinstance(x, dict) and len(x) == 1 for x in ref)
+
+
 def _resolve_inputs(inputs, env):
     out = {}
     for key, ref in (inputs or {}).items():
@@ -2016,8 +2091,11 @@ def _resolve_inputs(inputs, env):
         elif isinstance(ref, dict):
             val = _resolve_map(ref, env)
         elif isinstance(ref, list):
-            val = [_resolve(x, env) if isinstance(x, dict) and len(x) == 1 else x
-                   for x in ref]
+            resolved = [_resolve(x, env) if isinstance(x, dict) and len(x) == 1 else x
+                        for x in ref]
+            # A list of refs names values the field must all equal; a bare list
+            # of literals is a membership set (and is written as ``{literal=…}``).
+            val = EveryValue(resolved) if _is_candidate_refs(ref) else resolved
         else:
             val = ref
         if val is not _MISSING:
@@ -2272,102 +2350,141 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
                        planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped),
                        overridden=tuple(overridden))
-    # Apply in declared order; record sub-effects follow their producer.
+    # Apply in declared order through the one commit authority (``apply`` in
+    # the engine): it resolves the journal, fences every affected key, checks
+    # the authority and revision, and invokes each item exactly once. This
+    # module supplies only the per-item step -- its effects, their
+    # confirmations and the record sub-effect that follows its producer.
     changed: list[str] = []
     posted: list[str] = []
     skipped: list[str] = []
     results: dict[str, dict] = {}
     outcomes: dict[str, _Outcome] = {}
     env["results"] = results
-    for item in prepared:
-        for req in item["spec"].get("requires") or []:
-            if outcomes.get(req) not in (_Outcome.VERIFIED, _Outcome.CONFIRMED):
-                errors.append(f"{item['id']}: required effect {req!r} did not complete")
-        for ref, _ in _result_refs(item["spec"].get("inputs")):
-            if _resolve(ref, env) is _MISSING:
-                errors.append(f"{item['id']}: confirmed result {ref['result']!r} unavailable")
-        if errors:
-            break
-        outcome = _Outcome.VERIFIED if item["effects"] else _Outcome.UNNEEDED
-        confirmed = None
-        for eff in item["effects"]:
-            # Earlier writes can make an initially current target stale or vice versa.
-            try:
-                needed = _effect_needed(eff)
-                got = eff.apply() if needed else None
-            except Exception as exc:
-                errors.append(f"{eff.name}: application failed; inspect its target before retry "
-                              f"(it may have changed): {exc}")
-                break
-            if got is None:
-                skipped.append(eff.name)
-            elif not isinstance(got, str) or not got.strip():
-                errors.append(f"{eff.name}: effect must return a nonempty receipt item or None")
-                break
-            vals = _confirmed_values(eff, item["result_fields"])
-            if vals:
-                confirmed = vals
-            elif callable(getattr(eff, "confirmed_result", None)):
-                # Reconciliation can be a change. It still needs confirmation.
-                outcome = _Outcome.INCOMPLETE
-                if got is not None:
-                    errors.append(f"{eff.name}: outbound operation returned no confirmed result")
-                break
-            elif eff.kind == "post":
-                # Legacy posts report receipts but expose no confirmed values.
-                outcome = _Outcome.INCOMPLETE
-            elif needed and got is None and outcome is _Outcome.VERIFIED:
-                # A bare no-op is weaker than a probe verifying the target.
-                outcome = _Outcome.UNNEEDED
-            if got is not None:
-                (changed if eff.kind == "change" else posted).append(got)
-        if errors:
-            break
-        # A tuple publishes completion and results only if every member finished.
-        if outcome is _Outcome.VERIFIED and confirmed:
-            outcome = _Outcome.CONFIRMED
-            results[item["id"]] = confirmed
-        outcomes[item["id"]] = outcome
-        # Record confirmed result into its target binding.
-        if "record" in item["spec"]:
-            rec = item["spec"]["record"]
-            resolved_values = {}
-            missing_ref = False
-            for fname, fref in (rec.get("values") or {}).items():
-                fval = _resolve(fref, env)
-                if fval is _MISSING:
-                    missing_ref = True
-                else:
-                    resolved_values[fname] = fval
-            if missing_ref or outcome is not _Outcome.CONFIRMED:
-                errors.append(f"{item['id']}.record: confirmed result could not be resolved; "
-                              "inspect the producer outcome before retry")
-                break
-            target = handles.get(rec.get("target"))
-            try:
-                record_effects = _record_effects(workspace, target, resolved_values,
-                                                 f"{item['id']}.record")
-            except Exception as exc:
-                errors.append(f"{item['id']}.record: cannot record result: {exc}")
-                break
-            rec_failed = False
-            for reff in record_effects:
-                try:
-                    if not reff.needed():
-                        continue
-                    got = reff.apply()
-                except Exception as exc:
-                    errors.append(f"{item['id']}.record: application failed: {exc}")
-                    rec_failed = True
-                    break
-                if got is not None:
-                    (changed if reff.kind == "change" else posted).append(got)
-            if rec_failed:
-                break
-            outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
+
+    def _step(item):
+        def run():
+            for req in item["spec"].get("requires") or []:
+                if outcomes.get(req) not in (_Outcome.VERIFIED, _Outcome.CONFIRMED):
+                    errors.append(f"{item['id']}: required effect {req!r} did not complete")
+            for ref, _ in _result_refs(item["spec"].get("inputs")):
+                if _resolve(ref, env) is _MISSING:
+                    errors.append(f"{item['id']}: confirmed result {ref['result']!r} unavailable")
+            if errors:
+                raise _StepFailure
+            return _run_effects(item, workspace, handles, env, changed, posted, skipped,
+                                results, outcomes, errors)
+        return run
+
+    change_set = ChangeSet(
+        decl.name, tuple(Effect(item["id"], "change", lambda: True, _step(item))
+                         for item in prepared), (),
+        pending=tuple(item["id"] for item in prepared))
+    authority = workspace_authority(workspace, change_set)
+    journal = workspace_journal(workspace)
+    result = apply(change_set, authority, journal.revision(authority.key),
+                   journal=journal)
+    if result.findings:
+        all_findings = tuple(findings + list(result.findings))
+        return Receipt(decl.name, is_dry, tuple(checked),
+                       tuple(_finding_text(f) for f in result.findings),
+                       findings=all_findings, overridden=tuple(overridden))
     return Receipt(decl.name, False, tuple(checked), changed=tuple(changed),
                    posted=tuple(posted), skipped=tuple(skipped),
-                   errors=tuple(errors), overridden=tuple(overridden))
+                   errors=tuple(errors) or tuple(result.errors),
+                   overridden=tuple(overridden))
+
+
+class _StepFailure(Exception):
+    """One declaration effect item failed; the commit authority stops there."""
+
+
+def _run_effects(item, workspace, handles, env, changed, posted, skipped, results,
+                 outcomes, errors):
+    """Apply one prepared item's effects, their confirmation and its record.
+
+    Returns the item id, a nonempty receipt item, and raises
+    :class:`_StepFailure` when the item did not complete, so the commit
+    authority stops at the first failing item rather than continuing.
+    """
+    outcome = _Outcome.VERIFIED if item["effects"] else _Outcome.UNNEEDED
+    confirmed = None
+    for eff in item["effects"]:
+        # Earlier writes can make an initially current target stale or vice versa.
+        try:
+            needed = _effect_needed(eff)
+            got = eff.apply() if needed else None
+        except Exception as exc:
+            errors.append(f"{eff.name}: application failed; inspect its target before retry "
+                          f"(it may have changed): {exc}")
+            break
+        if got is None:
+            skipped.append(eff.name)
+        elif not isinstance(got, str) or not got.strip():
+            errors.append(f"{eff.name}: effect must return a nonempty receipt item or None")
+            break
+        vals = _confirmed_values(eff, item["result_fields"])
+        if vals:
+            confirmed = vals
+        elif callable(getattr(eff, "confirmed_result", None)):
+            # Reconciliation can be a change. It still needs confirmation.
+            outcome = _Outcome.INCOMPLETE
+            if got is not None:
+                errors.append(f"{eff.name}: outbound operation returned no confirmed result")
+            break
+        elif eff.kind == "post":
+            # Legacy posts report receipts but expose no confirmed values.
+            outcome = _Outcome.INCOMPLETE
+        elif needed and got is None and outcome is _Outcome.VERIFIED:
+            # A bare no-op is weaker than a probe verifying the target.
+            outcome = _Outcome.UNNEEDED
+        if got is not None:
+            (changed if eff.kind == "change" else posted).append(got)
+    if errors:
+        raise _StepFailure
+    # A tuple publishes completion and results only if every member finished.
+    if outcome is _Outcome.VERIFIED and confirmed:
+        outcome = _Outcome.CONFIRMED
+        results[item["id"]] = confirmed
+    outcomes[item["id"]] = outcome
+    # Record confirmed result into its target binding.
+    if "record" in item["spec"]:
+        rec = item["spec"]["record"]
+        resolved_values = {}
+        missing_ref = False
+        for fname, fref in (rec.get("values") or {}).items():
+            fval = _resolve(fref, env)
+            if fval is _MISSING:
+                missing_ref = True
+            else:
+                resolved_values[fname] = fval
+        if missing_ref or outcome is not _Outcome.CONFIRMED:
+            errors.append(f"{item['id']}.record: confirmed result could not be resolved; "
+                          "inspect the producer outcome before retry")
+            raise _StepFailure
+        target = handles.get(rec.get("target"))
+        try:
+            record_effects = _record_effects(workspace, target, resolved_values,
+                                             f"{item['id']}.record")
+        except Exception as exc:
+            errors.append(f"{item['id']}.record: cannot record result: {exc}")
+            raise _StepFailure
+        rec_failed = False
+        for reff in record_effects:
+            try:
+                if not reff.needed():
+                    continue
+                got = reff.apply()
+            except Exception as exc:
+                errors.append(f"{item['id']}.record: application failed: {exc}")
+                rec_failed = True
+                break
+            if got is not None:
+                (changed if reff.kind == "change" else posted).append(got)
+        if rec_failed:
+            raise _StepFailure
+        outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
+    return str(item["id"])
 
 
 def _record_effects(workspace, target, values, description):
