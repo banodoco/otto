@@ -2242,6 +2242,14 @@ BELOW_FLOOR = "below-floor"
 BAD_RESULT = "bad-result"
 TIMEOUT = "timeout"
 MISSING_BACKEND = "missing-backend"
+BAD_BOOTSTRAP = "bad-bootstrap"
+
+#: The one CI bootstrap action that installs the isolated, verified offline tool
+#: bundle (plan, "Robustness repairs"). A pack's tools run from the pinned
+#: bundle, **not** from an ad-hoc ``uvx --isolated`` fetch, so a bootstrap that
+#: omits this action, or reaches for ``uvx --isolated``, is refused by name.
+CI_BOOTSTRAP_ACTION = "astral-sh/setup-uv"
+CI_BOOTSTRAP_FORBIDDEN = "uvx --isolated"
 
 
 def parse_result(text: str) -> tuple[dict | None, list[str]]:
@@ -2253,6 +2261,25 @@ def parse_result(text: str) -> tuple[dict | None, list[str]]:
     if not isinstance(data, dict):
         return None, [f"result is not a JSON object [{BAD_RESULT}]"]
     return data, []
+
+
+def check_ci_bootstrap(text: str) -> list[str]:
+    """Assert a pack's CI bootstrap installs the offline tool bundle.
+
+    The bootstrap must declare :data:`CI_BOOTSTRAP_ACTION` (``astral-sh/setup-uv``)
+    and must not reach for :data:`CI_BOOTSTRAP_FORBIDDEN` (``uvx --isolated``),
+    which would fetch a tool outside the verified bundle. A missing action or a
+    forbidden fetch is refused by name; empty text fails closed.
+    """
+    if not text.strip():
+        return [f"CI bootstrap is empty [{BAD_BOOTSTRAP}]"]
+    if CI_BOOTSTRAP_ACTION not in text:
+        return [f"CI bootstrap must install the offline tool bundle with "
+                f"{CI_BOOTSTRAP_ACTION!r} [{BAD_BOOTSTRAP}]"]
+    if CI_BOOTSTRAP_FORBIDDEN in text:
+        return [f"CI bootstrap must not fetch a tool with {CI_BOOTSTRAP_FORBIDDEN!r}; "
+                f"use the verified offline bundle [{BAD_BOOTSTRAP}]"]
+    return []
 
 
 def evaluate_check(decl, data: Mapping, *, baseline: float | None = None,
@@ -2278,6 +2305,11 @@ def evaluate_check(decl, data: Mapping, *, baseline: float | None = None,
         if decl.operation and str(backend) != decl.operation:
             return [f"{label}: backend {backend!r} is not the declared "
                     f"{decl.operation!r} [{MISSING_BACKEND}]"]
+        if "bootstrap" in data:
+            bootstrap = [f"{label}: {message}"
+                         for message in check_ci_bootstrap(str(data["bootstrap"]))]
+            if bootstrap:
+                return bootstrap
     score = data.get("score")
     if score is None:
         return []

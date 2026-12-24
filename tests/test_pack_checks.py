@@ -99,6 +99,32 @@ class DeclaredChecksTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, FORBIDDEN_OPERATION)
 
 
+class CiBootstrapTests(unittest.TestCase):
+    """``assert_backend`` requires the CI ``setup-uv`` bootstrap, not ``uvx``."""
+
+    GOOD = "steps:\n  - uses: astral-sh/setup-uv@v5\n  - run: uv run otto packs check\n"
+
+    def test_a_setup_uv_bootstrap_passes(self):
+        self.assertEqual(checks.check_ci_bootstrap(self.GOOD), [])
+
+    def test_a_missing_setup_uv_bootstrap_is_refused(self):
+        findings = checks.check_ci_bootstrap("steps:\n  - run: python -m otto check\n")
+        self.assertIn("astral-sh/setup-uv", findings[0])
+        self.assertIn(f"[{checks.BAD_BOOTSTRAP}]", findings[0])
+
+    def test_a_uvx_isolated_fetch_is_refused(self):
+        text = self.GOOD + "  - run: uvx --isolated desloppify\n"
+        findings = checks.check_ci_bootstrap(text)
+        self.assertIn("uvx --isolated", findings[0])
+
+    def test_an_assert_backend_check_carries_the_bootstrap(self):
+        self.assertEqual(evaluate_document(BACKEND, json.dumps(
+            {"backend": "desloppify", "bootstrap": self.GOOD})), [])
+        findings = evaluate_document(BACKEND, json.dumps(
+            {"backend": "desloppify", "bootstrap": "run: uvx --isolated x"}))
+        self.assertIn(f"[{checks.BAD_BOOTSTRAP}]", findings[0])
+
+
 class BelowFloorTests(unittest.TestCase):
     """A below-floor result fails with a message naming the floor and the code."""
 
