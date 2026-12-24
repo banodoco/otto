@@ -403,34 +403,40 @@ def resolve_gate(name: str, *, selected: bool = True) -> GateResolution:
 
 
 def gate_problems(name: str, manifest: Mapping, graph: Mapping, *,
-                  gate: Gate | None = None, selected: bool = True) -> tuple[dict, list[str]]:
-    """Resolve and run one gate; return ``(verdict, problems)``.
+                  gate: Gate | None = None, selected: bool = True,
+                  resolution: "GateResolution | None" = None) -> tuple[dict, list[str]]:
+    """Run one *already resolved* gate; return ``(verdict, problems)``.
 
-    An explicitly unselected gate is skipped — the only case a caller may skip.
-    A selected gate with no installed implementation refuses visibly with the
-    manifest-declared message, before any write or publication.
+    A caller that resolved the gate itself passes its :class:`GateResolution`,
+    so the module is never imported twice for one publication: the case and its
+    diagnostic are retained from the one resolution, never recomputed (a
+    provider that raised ``ImportError`` once can never read as installed on a
+    second attempt). An explicitly unselected gate is skipped — the only case a
+    caller may skip — and a selected gate with no installed implementation
+    refuses visibly with the manifest-declared message, before any write.
     """
-    if gate is None:
-        resolution = resolve_gate(name, selected=selected)
-        if resolution.status == "unselected":
-            return ({"name": name, "ok": True, "case": "unselected",
-                     "skipped": True, "problems": []}, [])
-        if not resolution.installed:
-            problem = (f"gate {name!r} is declared by the manifest but no "
-                       f"implementation is installed")
-            return ({"name": name, "ok": False, "case": resolution.status,
-                     "problems": [problem]}, [problem])
-        gate = resolution.gate
-    found = [str(problem) for problem in gate(manifest, graph)]
+    if resolution is None:
+        resolution = (GateResolution(name, "installed", gate=gate) if callable(gate)
+                      else resolve_gate(name, selected=selected))
+    if resolution.status == "unselected":
+        return ({"name": name, "ok": True, "case": "unselected",
+                 "skipped": True, "problems": []}, [])
+    if not resolution.installed:
+        problem = (f"gate {name!r} is declared by the manifest but no "
+                   f"implementation is installed")
+        return ({"name": name, "ok": False, "case": resolution.status,
+                 "problems": [problem]}, [problem])
+    found = [str(problem) for problem in resolution.gate(manifest, graph)]
     return {"name": name, "ok": not found, "case": "installed", "problems": found}, found
 
 
-def _default_gate(name: str, local: Mapping | None) -> Gate | None:
+def resolve_selected(name: str, local: Mapping | None) -> GateResolution:
+    """Resolve one declared gate **once**: the graph gate built here, else a provider."""
     if name == GRAPH_GATE:
         def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
             return release_graph_gate(manifest, graph, local=local)
-        return gate
-    return resolve_gate(name).gate
+        return GateResolution(name, "installed", gate=gate)
+    return resolve_gate(name)
 
 
 def _approval_problems(manifest: Mapping, approval: object) -> list[str]:
@@ -486,12 +492,16 @@ def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
 
     overrides = dict(gates or {})
     verdicts = []
-    # Every gate the manifest declares is selected; a resolution that is not
-    # installed refuses here, visibly, before any write or publication.
+    # Every gate the manifest declares is selected and resolved exactly once: a
+    # caller-supplied gate is already installed, and a provider module is
+    # imported once for this publication. The one resolution's case and
+    # diagnostic are retained, so a provider that fails its first import can
+    # never read as installed on a second attempt and lose the refusal.
     for name in manifest["gates"]:
-        verdict, _found = gate_problems(
-            name, manifest, graph,
-            gate=overrides.get(name) or _default_gate(name, local))
+        override = overrides.get(name)
+        resolution = (GateResolution(name, "installed", gate=override)
+                      if callable(override) else resolve_selected(name, local))
+        verdict, _found = gate_problems(name, manifest, graph, resolution=resolution)
         verdicts.append(verdict)
 
     approval_problems = _approval_problems(manifest, approval)

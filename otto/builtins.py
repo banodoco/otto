@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from . import effects as fx
-from .declarations import (RecordHandle, RowHandle, _MISSING, _actor,
+from .declarations import (EveryValue, RecordHandle, RowHandle, _MISSING, _actor,
                            _allowed, _canonical_role_word, _field_value,
                            _find_tables)
 from .effects import _cell_value
@@ -334,7 +334,16 @@ def guard(name, bound, source, actor=None, root=None):
         if actual is _MISSING or actual is None:
             return [Gate("field-missing",
                          f"field {bound['field']!r} is missing", source)]
-        if str(actual) not in [str(v) for v in bound["values"]]:
+        values = bound["values"]
+        if isinstance(values, EveryValue):
+            # Every named value must hold: the requested and the verified head
+            # (say) must both equal the recorded field, never either alone.
+            if not values or not all(str(actual) == str(v) for v in values):
+                return [Gate("field-in-denied",
+                             f"field {bound['field']!r} value {actual!r} does not "
+                             f"match every required value", source)]
+            return []
+        if str(actual) not in [str(v) for v in values]:
             return [Gate("field-in-denied",
                          f"field {bound['field']!r} value {actual!r} is not allowed",
                          source)]
