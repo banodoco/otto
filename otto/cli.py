@@ -4659,8 +4659,9 @@ def main(argv: list[str] | None = None) -> int:
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "packs":
+            from . import config as workspace_config
             from .pack_cli import run as packs_run
-            return packs_run(args.root, args)
+            return packs_run(args.root, args, workspace_config)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":

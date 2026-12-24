@@ -45,6 +45,46 @@ _DEFAULT_PATHS = {
     "templates": "templates",
 }
 _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
+#: ``.otto/`` is one reserved namespace (pack contract §4): no declared path or
+#: record kind may resolve at or under it. It is refused by resolved location,
+#: not by key name, because ``_RESERVED_PATHS`` names the *keys* a ``[paths]``
+#: table may carry without a record kind.
+RESERVED_NAMESPACE = ".otto"
+PACK_ORIGINS = ("wheel", "git", "local")
+_PACK_KEYS = {
+    "wheel": frozenset({"id", "origin", "select"}),
+    "git": frozenset({"id", "origin", "select", "repo", "commit", "vendor", "sha256"}),
+    "local": frozenset({"id", "origin", "select", "path"}),
+}
+_PACK_REQUIRED = {"wheel": ("id", "origin"),
+                  "git": ("id", "origin", "repo", "commit", "vendor", "sha256"),
+                  "local": ("id", "origin", "path")}
+_FLOATING_REF_KEYS = frozenset({"branch", "tag", "ref", "head", "rev", "version"})
+_EXACT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def pack_vendor_path(pack_id: str) -> str:
+    """The one workspace-relative home of a vendored or local pack's bytes."""
+    return f"{RESERVED_NAMESPACE}/packs/{pack_id}"
+
+
+@dataclass(frozen=True)
+class PackSelection:
+    """One ``[[packs]]`` entry over the three origins (pack contract §3).
+
+    ``select`` names the data explicitly activated; an empty ``select`` makes
+    the pack available but contributes nothing. ``vendor`` is the workspace-
+    relative directory holding a ``git`` or ``local`` pack's bytes (``None`` for
+    ``wheel``, whose bytes are pinned by Otto's own release).
+    """
+    id: str
+    origin: str
+    select: tuple[str, ...] = ()
+    repo: str | None = None
+    commit: str | None = None
+    sha256: str | None = None
+    vendor: str | None = None
 
 # Runtime declaration (C8). A workspace declares *what* runtime it needs and an
 # operator declares *where* work runs; nothing here names a cloud account, ARN,
@@ -650,6 +690,9 @@ class WorkspaceConfig:
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
+    # The workspace's one pack selection (``[[packs]]``, PK-4a), in declared
+    # order; order is never meaning, composition sorts by ``(kind, id)``.
+    packs: tuple[PackSelection, ...] = ()
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -1600,6 +1643,10 @@ class WorkspaceReader:
             key = ("paths", name)
             output = name == "skills_output"
             path = self.path(value, key, output=output, allow_dot=not output)
+            if (path == self.root / RESERVED_NAMESPACE
+                    or path.is_relative_to(self.root / RESERVED_NAMESPACE)):
+                self.fail(key, f"path reserved: {RESERVED_NAMESPACE}/ is the pack namespace, "
+                               f"and {self.label(key)} may not resolve under it")
             resolved[name] = path
             authored[name] = self.root / value
             _directory(self.root, path,
@@ -1802,7 +1849,7 @@ class WorkspaceReader:
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
             "runtime", "orchestration", "repos", "role", "bindings", "contribution",
-            "permissions"},
+            "permissions", "packs"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1920,7 +1967,8 @@ class WorkspaceReader:
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None,
-                                 permissions=self.permissions_declaration(data.get("permissions")))
+                                 permissions=self.permissions_declaration(data.get("permissions")),
+                                 packs=self.packs_declaration(data.get("packs")))
         return config, authored, adapter_path
 
     def permissions_declaration(self, raw) -> str | None:
@@ -1980,6 +2028,77 @@ class WorkspaceReader:
                 self.fail(location, f"duplicate repository {ref!r}")
             refs.append(ref)
         return RepositoryRegistry(tuple(refs))
+
+    def packs_declaration(self, raw) -> tuple[PackSelection, ...]:
+        """Read the optional ``[[packs]]`` selection (pack contract §3).
+
+        The one closed selection key. A floating ref (``branch``, ``tag``,
+        ``HEAD``) or a non-exact commit, a malformed digest, a wildcard in
+        ``select`` and a duplicate id are each refused at their own line. This
+        parse is pure: it reads no pack bytes — ``otto.pack_manifest`` verifies
+        the vendored tree against the recorded ``sha256``.
+        """
+        key = ("packs",)
+        if raw is None:
+            return ()
+        if not isinstance(raw, list):
+            self.fail(key, "packs must be an array of [[packs]] tables")
+        selections: list[PackSelection] = []
+        for index, entry in enumerate(raw):
+            where = key + (index,)
+            if isinstance(entry, Mapping):
+                for name in entry:
+                    if isinstance(name, str) and name.lower() in _FLOATING_REF_KEYS:
+                        self.fail(where + (name,),
+                                  f"floating ref {name!r} refused: pin an exact commit")
+            origin = entry.get("origin") if isinstance(entry, Mapping) else None
+            if origin is not None and origin not in PACK_ORIGINS:
+                self.fail(where + ("origin",),
+                          f"unknown pack origin {origin!r}; expected one of {', '.join(PACK_ORIGINS)}")
+            if origin is None and isinstance(entry, Mapping) and "origin" in entry:
+                self.fail(where + ("origin",), "origin must be a string")
+            if origin is None:
+                self.table(entry, where, set().union(*_PACK_KEYS.values()), ("id", "origin"))
+            body = self.table(entry, where, _PACK_KEYS[origin], _PACK_REQUIRED[origin])
+            pack_id = self.string(body["id"], where + ("id",))
+            if not _NAME.fullmatch(pack_id):
+                self.fail(where + ("id",),
+                          f"invalid pack id {pack_id!r}; expected lowercase kebab-case")
+            if any(existing.id == pack_id for existing in selections):
+                self.fail(where + ("id",), f"duplicate pack {pack_id!r}")
+            select = ()
+            if "select" in body:
+                select = self.strings(body["select"], where + ("select",), nonempty=False)
+                for name in select:
+                    if not _NAME.fullmatch(name):
+                        self.fail(where + ("select",),
+                                  f"select entry {name!r} must name one contribution; "
+                                  "wildcards and implicit activation are refused")
+                if len(set(select)) != len(select):
+                    self.fail(where + ("select",), "duplicate select entry")
+            fields: dict = {}
+            if origin == "git":
+                fields["repo"] = self.string(body["repo"], where + ("repo",))
+                commit = self.string(body["commit"], where + ("commit",))
+                if not _EXACT_COMMIT.fullmatch(commit):
+                    self.fail(where + ("commit",),
+                              f"commit {commit!r} is not an exact commit "
+                              "(40 or 64 lowercase hex); a ref or abbreviation is refused")
+                fields["commit"] = commit
+                digest = self.string(body["sha256"], where + ("sha256",))
+                if not _SHA256.fullmatch(digest):
+                    self.fail(where + ("sha256",),
+                              "bad digest: sha256 must be 64 lowercase hex characters")
+                fields["sha256"] = digest
+            if origin in ("git", "local"):
+                vendor_key = "vendor" if origin == "git" else "path"
+                vendor = self.string(body[vendor_key], where + (vendor_key,))
+                if vendor.rstrip("/") != pack_vendor_path(pack_id):
+                    self.fail(where + (vendor_key,),
+                              f"{origin} pack {pack_id!r} must live at {pack_vendor_path(pack_id)}")
+                fields["vendor"] = vendor.rstrip("/")
+            selections.append(PackSelection(pack_id, origin, select, **fields))
+        return tuple(selections)
 
     def runtime_declaration(self, raw) -> RuntimeConfig:
         """Read the optional declarative ``[runtime]`` block.

@@ -19,6 +19,8 @@ Refusal sites (contract §14 — this module is the ``pack_manifest.py`` site):
 * a declared path escaping the pack root   — :func:`load_pack` (``escape``)
 * malformed manifest / bad version or id   — :func:`load_pack` (``manifest``)
 * unmet or version-incompatible ``requires.packs`` — :func:`resolve_requires`
+* a vendored tree that is not the recorded one — :func:`verify_selection`
+  (``digest``, ``symlink``, ``escape``, ``missing``, ``identity``)
 """
 from __future__ import annotations
 
@@ -42,6 +44,8 @@ __all__ = [
     "load_pack",
     "pack_digest",
     "resolve_requires",
+    "verify_selection",
+    "plan_remove",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -382,3 +386,86 @@ def _satisfies(version: str, op: str, spec: str) -> bool:
     left, right = _version_key(version), _version_key(spec)
     return {"==": left == right, "!=": left != right, ">=": left >= right,
             "<=": left <= right, ">": left > right, "<": left < right}[op]
+
+
+def verify_selection(root: os.PathLike[str] | str, selection: Any) -> tuple[PackRefusal, ...]:
+    """Check one ``[[packs]]`` entry's bytes against what the workspace recorded.
+
+    ``selection`` is an ``otto.config.PackSelection`` (read by attribute so this
+    engine layer never imports the workspace layer). A ``wheel`` pack's bytes are
+    pinned by Otto's own release and are not re-read here. A ``git`` pack must
+    be present at its vendor path, load as a valid pack of the recorded id, and
+    hash to the recorded ``sha256`` (a bad digest, a symlink or an escape is
+    refused). A ``local`` pack must be present and valid but has no digest: it is
+    the workspace's own and is never overwritten by an upgrade. Reads only; an
+    unselected-but-vendored pack is checked the same, because it is still bytes
+    the workspace tracks.
+    """
+    if selection.origin == "wheel":
+        return ()
+    root = Path(root)
+    vendor = root / selection.vendor
+    pack_id = selection.id
+
+    def refused(code: str, detail: str) -> tuple[PackRefusal, ...]:
+        return (PackRefusal(SITE, code, f"{pack_id}: {detail}"),)
+
+    for parent in (root / ".otto", root / ".otto" / "packs", vendor):
+        if parent.is_symlink():
+            return refused("symlink", f"{parent.relative_to(root).as_posix()} is a symlink")
+    if not vendor.is_dir():
+        return refused("missing", f"{selection.vendor} is absent")
+    try:
+        manifest = load_pack(vendor)
+        digest = pack_digest(vendor)
+    except PackRefused as exc:
+        return refused(exc.code, exc.detail)
+    if manifest.id != pack_id:
+        return refused("identity", f"{selection.vendor}/pack.toml declares id {manifest.id!r}")
+    if selection.origin == "git" and digest != selection.sha256:
+        return refused("digest", f"vendored bytes hash to {digest}, recorded {selection.sha256}")
+    return ()
+
+
+def plan_remove(root: os.PathLike[str] | str, selections: tuple[Any, ...],
+                pack_id: str) -> dict[str, Any]:
+    """Preview removing one selected pack. Reads only; writes nothing.
+
+    The destructive apply and its deselect-before-delete proof belong to the
+    safe-removal transaction (``PK-4b-core``), not to this preview. The preview
+    names what an apply would touch and what it must refuse: the selection entry,
+    the vendored (or local, workspace-authored) tree, the pack's override file,
+    and the tracked ``bindings/<pack>/`` answers the workspace owns. A selected
+    pack another selected pack ``requires`` blocks removal; a pack with active
+    ``select`` entries must be deselected first.
+    """
+    root = Path(root)
+    chosen = next((entry for entry in selections if entry.id == pack_id), None)
+    if chosen is None:
+        raise PackRefused("unselected", f"no [[packs]] entry for {pack_id!r}")
+    blockers: list[str] = []
+    for other in selections:
+        if other.id != pack_id and other.vendor and (root / other.vendor / "pack.toml").is_file():
+            try:
+                requires = load_pack(root / other.vendor).requires_packs
+            except PackRefused:
+                continue
+            if any(_parse_requires(entry)[0] == pack_id for entry in requires):
+                blockers.append(f"{other.id} requires {pack_id}")
+    tree: list[str] = []
+    if chosen.vendor and (root / chosen.vendor).is_dir() and not (root / chosen.vendor).is_symlink():
+        tree = [f"{chosen.vendor}/{rel}" for rel, is_dir in _walk(root / chosen.vendor) if not is_dir]
+    overrides = f".otto/overrides/{pack_id}.toml"
+    bindings = f"bindings/{pack_id}"
+    return {
+        "id": pack_id,
+        "origin": chosen.origin,
+        "selected": list(chosen.select),
+        "would_delete": tree,
+        "would_delete_override": overrides if (root / overrides).is_file() else None,
+        "workspace_owned_kept": bindings if (root / bindings).is_dir() else None,
+        "local_pack_is_workspace_authored": chosen.origin == "local",
+        "blockers": blockers,
+        "deselect_first": bool(chosen.select),
+        "applies": False,
+    }
