@@ -409,7 +409,88 @@ class FileEffectsTests(unittest.TestCase):
             self.effects.update_table_row(
                 self.root, "tasks.md", HEADER, "A-1", {"Route": "S"},
                 section="  ", task_id=True)
+        for bad_kwargs in (dict(match="any"), dict(match=""), dict(match=None),
+                           dict(heading_level=0), dict(heading_level=7),
+                           dict(heading_level=True), dict(heading_level="3")):
+            with self.subTest(bad_kwargs=bad_kwargs), self.assertRaises(ValueError):
+                self.effects.update_table_row(
+                    self.root, "tasks.md", HEADER, "A-1", {"Route": "S"},
+                    task_id=True, **bad_kwargs)
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_multi_table_match_all_and_heading_level_3(self):
+        phase1 = ("| Task / outcome | Route | Progress |\n"
+                  "| --- | --- | --- |\n"
+                  "| **P1-1** First | N | [ ] pending |\n")
+        phase2 = ("| Task / outcome | Route | Progress |\n"
+                  "| --- | --- | --- |\n"
+                  "| **P2-1** Second | N | [ ] pending |\n")
+        archive = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **P2-1** Old copy | N | [x] archived |\n")
+        doc = ("## Task index\n\n### Phase 1\n\n" + phase1
+               + "\n### Phase 2\n\n" + phase2)
+        self.path.write_text(doc, encoding="utf-8")
+
+        # Default match="one" still refuses multiple same-header tables.
+        default_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(default_effect).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
+
+        # match="all" updates the unique row in Phase 2 and replays cleanly.
+        all_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True, match="all")
+        self.assertEqual(all_effect.apply(), "tasks.md")
+        expected = doc.replace(
+            "| **P2-1** Second | N | [ ] pending |",
+            "| **P2-1** Second | N | [x] done |")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+        self.assertFalse(all_effect.needed())
+        self.assertIsNone(all_effect.apply())
+
+        # tick_table_row supports match="all" too.
+        tick = self.effects.tick_table_row(
+            self.root, "tasks.md", HEADER, "P1-1", task_id=True, match="all")
+        self.assertEqual(tick.apply(), "tasks.md")
+        self.assertIn("| **P1-1** First | N | [x] pending |",
+                      self.path.read_text(encoding="utf-8"))
+
+        # section + match="all" isolates ## Task index from ## Archive,
+        # while whole-document match="all" still refuses duplicate keys.
+        with_archive = doc + "\n## Archive\n\n" + archive
+        self.path.write_text(with_archive, encoding="utf-8")
+        dup_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True, match="all")
+        self.assertFalse(self.run_effects(dup_effect).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), with_archive)
+
+        scoped_all = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True,
+            section="Task index", match="all")
+        self.assertEqual(scoped_all.apply(), "tasks.md")
+        updated = self.path.read_text(encoding="utf-8")
+        self.assertIn("| **P2-1** Second | N | [x] done |", updated)
+        self.assertIn("| **P2-1** Old copy | N | [x] archived |", updated)
+
+        # heading_level=3 scopes directly to ### Phase 2 even when ### Phase 1
+        # shares the same key.
+        same_key_doc = ("## Task index\n\n### Phase 1\n\n" + phase2
+                        + "\n### Phase 2\n\n" + phase2)
+        self.path.write_text(same_key_doc, encoding="utf-8")
+        level3 = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] phase2"}, task_id=True,
+            section="Phase 2", heading_level=3)
+        self.assertEqual(level3.apply(), "tasks.md")
+        updated3 = self.path.read_text(encoding="utf-8")
+        self.assertEqual(updated3.count("[x] phase2"), 1)
+        self.assertGreater(updated3.index("[x] phase2"),
+                           updated3.index("### Phase 2"))
 
 
 class RestEffectsTests(unittest.TestCase):
