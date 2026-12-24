@@ -9,9 +9,13 @@ to ``otto.toml``; ``remove`` is a **preview only** — the destructive apply and
 its deselect-before-delete proof land with the safe-removal transaction
 (PK-4b-core). ``otto tool`` (PK-7) runs one *declared* tool of one selected pack
 out of process under the ref-only ``.otto/trust.toml`` grant, checked by
-:mod:`otto.tool_runner`; it spawns nothing the grant does not name. The verbs
-live here, not in ``otto/cli.py``, so the pack surface grows without touching
-the shared CLI.
+:mod:`otto.tool_runner`; it spawns nothing the grant does not name. ``ratchet``
+(PK-8) reads or advances one check's tracked ``objective_score`` floor in
+``.otto/ratchet.toml``: raising is free, lowering needs ``--owner-approval``.
+``check`` additionally refuses the governed blind-review flags
+(``--run-batches``, ``--external-start``, ``--external-submission``), because a
+pack declares checks but never governs a candidate round. The verbs live here,
+not in ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
 """
 from __future__ import annotations
 

@@ -1,4 +1,13 @@
-"""Registry contract and runner for repository checks."""
+"""Registry contract and runner for repository checks.
+
+Beyond the fixed built-in registry, this module hosts the **pack-check engine**
+(PK-8): ``assert_backend`` / ``provider_call`` / ``for_each`` declarations and
+the ``direction="raise"`` ratchet are evaluated **purely** against a recorded
+result document, so ``otto check`` reads committed facts offline and makes no
+call of its own. Running the out-of-process tool that produces a result is the
+granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
+the ratchet state live in :mod:`otto.pack_manifest`.
+"""
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Literal, Mapping
@@ -2323,7 +2332,6 @@ def evaluate_for_each(decl, documents: Mapping[str, str], *,
             decl, documents[key], baseline=baselines.get(key),
             approval=approvals.get(key)))
     return findings
-
 
 
 @dataclass(frozen=True)

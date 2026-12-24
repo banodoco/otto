@@ -307,6 +307,22 @@ class PacksRatchetCheckTests(unittest.TestCase):
             checks._packs_ratchet_findings(workspace)
 
 
+class PurityTests(unittest.TestCase):
+    """The engine spawns nothing and opens no socket: execution is the PK-7 path."""
+
+    def test_evaluation_makes_no_spawn_or_socket_call(self):
+        from unittest import mock
+
+        with mock.patch("subprocess.Popen") as popen, \
+                mock.patch("socket.socket") as sock:
+            evaluate_document(PROVIDER, json.dumps({"score": 70}))
+            evaluate_for_each(ForEachTests.DECL, ForEachTests.DOCS)
+            import_scores(json.dumps([{"id": "T4-1"}]))
+            refused_review_operation("run-batches")
+        popen.assert_not_called()
+        sock.assert_not_called()
+
+
 class RatchetCliTests(unittest.TestCase):
     """``otto packs check`` refusals and the ``otto packs ratchet`` verb."""
 
