@@ -572,11 +572,11 @@ class CheckedPostTests(unittest.TestCase):
         return sum(method == "POST" for method, _ in self.calls)
 
     def _reader(self):
-        creds = effects._board_credentials(effects.Destination(
+        creds = effects.board_credentials(effects.Destination(
             "github", f"/repos/{REPO}/issues/7", "fixture-poster", "fixture-poster"))
         return ConditionalBoardReader(
             lambda endpoint, etag: FetchResult(
-                200, None, effects._api("GET", endpoint, credentials=creds)),
+                200, None, effects.github_api("GET", endpoint, credentials=creds)),
             scope="oc5", cache_dir=None)
 
     def test_unknown_outcome_retry_is_refused_and_reconcile_does_not_resend(self):

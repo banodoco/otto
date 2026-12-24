@@ -22,7 +22,7 @@ from .contribution import (
     EvidenceError, PullIdentity, Target, _branch, _identity, _inspect, _number,
     _path, _plain, _repo, _sha, _snapshot, _text_sha, _tree, _verified_author,
 )
-from .effects import _api
+from .effects import github_api
 from .records import load_records
 from .send import Credentials, Destination
 from .transitions import Effect, Guard, Transition, run_transition
@@ -427,7 +427,7 @@ def workflow_main(env=None, *, request=None, disposable=None):
         elif request is None:
             destination = Destination("github", repository, str(repository_id), "github-actions[bot]")
             credentials = Credentials(destination, (("token", env["GH_TOKEN"]),))
-            request = partial(_api, credentials=credentials)
+            request = partial(github_api, credentials=credentials)
         get = _read_only(request)
         remote = get(f"/repos/{repository}")
         if _repo(remote) != (repository_id, repository) or remote.get("default_branch") != base_ref:

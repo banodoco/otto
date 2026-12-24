@@ -1,7 +1,13 @@
-"""Transport-independent issue vocabulary and board message contract.
+"""Transport-independent issue vocabulary and the board message codec.
 
-Parsing only describes a message. It does not authenticate a sender, grant
-permission to act, deduplicate messages, or implement a mailbox transport.
+The codec is the single owner of the board grammar: the message types and
+``@body-fields`` forms, the header contract, :class:`BoardMessage`,
+``parse_message`` / ``format_message`` / ``post_message``, and the canonical
+envelope marker and ``otto-board-continuation`` grammar that links a board's
+segments. Read, watch, journal and send paths call these; none re-implements
+the grammar. Parsing only describes a message: it does not authenticate a
+sender, grant permission to act, deduplicate messages, or implement a mailbox
+transport.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -410,6 +416,80 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
     return "\n".join(f"{key}: {value}" for key, value in header.items()) + "\n\n" + message.body
 
 
+# --- Board codec: canonical markers and the continuation/segment grammar ---
+# One owner for the wire grammar a board message carries beyond its header:
+# the ``message_id`` envelope marker, the reserved successor marker, and the
+# ``otto-board-continuation`` line linking one board's segments. The write
+# path (``post_message``) and every read/watch/journal/send caller import
+# these rather than re-deriving the strings or re-parsing the line.
+
+MESSAGE_ID_MARKER = "message_id: "
+SUCCESSOR_MARKER_PREFIX = "otto-board-successor: "
+
+_CONTINUATION = re.compile(
+    r"^otto-board-continuation:[ \t]+(successor|predecessor)=(\S+)[ \t]+"
+    r"board=(\S+)[ \t]+run=(\S+)[ \t]*$", re.MULTILINE)
+_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
+
+
+def message_marker(message: "BoardMessage | str") -> str:
+    """The canonical envelope marker naming one message's stable id.
+
+    ``message`` is a :class:`BoardMessage` or the bare id; the one marker
+    grammar is ``message_id: <id>``.
+    """
+    message_id = message.message_id if isinstance(message, BoardMessage) else message
+    _validate_header_value("message id", message_id)
+    return MESSAGE_ID_MARKER + message_id
+
+
+def is_successor_marker(marker) -> bool:
+    """Whether ``marker`` is the reserved continuation (successor) marker."""
+    return isinstance(marker, str) and marker.startswith(SUCCESSOR_MARKER_PREFIX)
+
+
+def segment_key(repository: str, issue: int) -> str:
+    """The stable ``owner/name#issue`` key naming one board segment."""
+    return f"{repository}#{issue}"
+
+
+def successor_marker(repository: str, issue: int) -> str:
+    """One reserved marker per predecessor, even for a conflicting caller."""
+    return SUCCESSOR_MARKER_PREFIX + segment_key(repository, issue)
+
+
+def continuation_line(field: str, *, key: str, board: str, run: str) -> str:
+    """Render one continuation marker line; :func:`continuation_link` parses it."""
+    if field not in ("successor", "predecessor"):
+        raise ValueError("continuation field must be successor or predecessor")
+    return f"otto-board-continuation: {field}={key} board={board} run={run}"
+
+
+def continuation_link(body, field: str):
+    """Parse one exact successor/predecessor marker line, or None."""
+    if not isinstance(body, str):
+        return None
+    found = None
+    for line in body.splitlines():
+        if not line.startswith("otto-board-continuation:"):
+            continue
+        match = _CONTINUATION.fullmatch(line)
+        if match is None:
+            raise BoardReadError("board issue carries a malformed continuation marker")
+        if match.group(1) != field:
+            continue
+        if found is not None:
+            raise BoardReadError("board issue carries duplicate continuation markers")
+        target = match.group(2)
+        repo, sep, number = target.partition("#")
+        if (not sep or not _REPOSITORY.fullmatch(repo) or not number.isdigit()
+                or int(number) < 1):
+            raise BoardReadError(f"unverifiable continuation target {target!r}")
+        found = {"repository": repo, "issue": int(number),
+                 "board": match.group(3), "run": match.group(4)}
+    return found
+
+
 # --- Write transport ------------------------------------------------------
 
 def post_message(repository: str, issue: int, message: BoardMessage, *,
@@ -437,7 +517,7 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
     if message.from_role != actor or message.from_session != actor_session:
         raise BoardFormatError("board post from/from_session must match the authorized actor binding")
     # The canonical envelope already contains this exact marker line.
-    return logical_board_comment(repository, issue, body, "message_id: " + message.message_id,
+    return logical_board_comment(repository, issue, body, message_marker(message),
                                  run=run, logical_board=logical_board, reconcile=reconcile)
 
 
@@ -455,7 +535,7 @@ _INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK"})
 # acknowledges receipt and is not.
 _DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})
 _PAGE_SIZE = 100
-_MAX_SEGMENTS = 100
+MAX_SEGMENTS = 100
 
 ACTIONABLE = "actionable"
 INFORMATIONAL = "informational"
@@ -1007,37 +1087,6 @@ def _classify(body: str, *, run: str, recipient_role: str,
             f"type {message.message_type!r} has no declared wake semantics", message)
 
 
-_CONTINUATION = re.compile(
-    r"^otto-board-continuation:[ \t]+(successor|predecessor)=(\S+)[ \t]+"
-    r"board=(\S+)[ \t]+run=(\S+)[ \t]*$", re.MULTILINE)
-_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
-
-
-def _continuation_link(body, field: str):
-    """Parse one exact successor/predecessor marker line, or None."""
-    if not isinstance(body, str):
-        return None
-    found = None
-    for line in body.splitlines():
-        if not line.startswith("otto-board-continuation:"):
-            continue
-        match = _CONTINUATION.fullmatch(line)
-        if match is None:
-            raise BoardReadError("board issue carries a malformed continuation marker")
-        if match.group(1) != field:
-            continue
-        if found is not None:
-            raise BoardReadError("board issue carries duplicate continuation markers")
-        target = match.group(2)
-        repo, sep, number = target.partition("#")
-        if (not sep or not _REPOSITORY.fullmatch(repo) or not number.isdigit()
-                or int(number) < 1):
-            raise BoardReadError(f"unverifiable continuation target {target!r}")
-        found = {"repository": repo, "issue": int(number),
-                 "board": match.group(3), "run": match.group(4)}
-    return found
-
-
 def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
                      root_issue: int, run: str, logical_board: str | None = None,
                      ) -> tuple[tuple[int, dict], ...]:
@@ -1061,7 +1110,7 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
     while True:
         if current in visited:
             raise BoardReadError(f"board continuation cycle at issue {current}")
-        if len(segments) >= _MAX_SEGMENTS:
+        if len(segments) >= MAX_SEGMENTS:
             raise BoardReadError("board continuation chain is unreasonably long")
         visited.add(current)
         issue = reader.get_issue(repository, current)
@@ -1069,7 +1118,7 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
                 or isinstance(issue.get("comments"), bool) or issue["comments"] < 0):
             raise BoardReadError(f"board issue {repository}#{current} has no comment count")
         if predecessor is not None:
-            back = _continuation_link(issue.get("body"), "predecessor")
+            back = continuation_link(issue.get("body"), "predecessor")
             if back is None:
                 raise BoardReadError(
                     f"continuation issue {repository}#{current} has no predecessor link")
@@ -1080,7 +1129,7 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
                     f"continuation issue {repository}#{current} back-link does not "
                     f"verify against its predecessor")
         segments.append((current, issue))
-        forward = _continuation_link(issue.get("body"), "successor")
+        forward = continuation_link(issue.get("body"), "successor")
         if forward is None:
             return tuple(segments)
         if forward["repository"] != repository or forward["run"] != run:
@@ -1111,16 +1160,16 @@ def resolve_plan_segments(reader: ConditionalBoardReader, *, repository: str,
     board = logical_board
     if board is None:
         for _, issue in segments:
-            link = _continuation_link(issue.get("body"), "successor")
+            link = continuation_link(issue.get("body"), "successor")
             if link is not None:
                 board = link["board"]
                 break
     earliest, issue = segments[0]
     while True:
-        back = _continuation_link(issue.get("body"), "predecessor")
+        back = continuation_link(issue.get("body"), "predecessor")
         if back is None:
             return tuple(segments)
-        if len(segments) >= _MAX_SEGMENTS:
+        if len(segments) >= MAX_SEGMENTS:
             raise BoardReadError("board continuation chain is unreasonably long")
         if back["repository"] != repository or back["run"] != run:
             raise BoardReadError("continuation link jumps repository or run")
@@ -1137,7 +1186,7 @@ def resolve_plan_segments(reader: ConditionalBoardReader, *, repository: str,
                 or earlier["comments"] < 0):
             raise BoardReadError(
                 f"board issue {repository}#{target} has no comment count")
-        forward_link = _continuation_link(earlier.get("body"), "successor")
+        forward_link = continuation_link(earlier.get("body"), "successor")
         if (forward_link is None or forward_link["repository"] != repository
                 or forward_link["issue"] != earliest or forward_link["run"] != run
                 or forward_link["board"] != board):
