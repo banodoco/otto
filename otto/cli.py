@@ -2784,13 +2784,13 @@ def _dispatch(args, workspace) -> int:
     raise AssertionError("unhandled command")
 
 
-def _guidance(args) -> int:
+def _guidance(args, composed=None) -> int:
     from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from .skills.builder import _real_anchors
     from .workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
-    inventory = discover_documents(args.root, config, include_replaced=True)
+    inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
     if args.guidance_command == "list":
         records = [document_provenance(doc) for doc in inventory]
         if args.json:
@@ -2827,7 +2827,7 @@ def _guidance(args) -> int:
         allowed = target.suffix.lower() == ".md"
         if target.suffix == ".toml":
             # Only follow declaration backlinks, never arbitrary TOML files.
-            uses = guidance_uses(args.root, config, inventory)
+            uses = guidance_uses(args.root, config, inventory, composed=composed)
             allowed = any(use.source == identity for rows in uses.values() for use in rows)
         if not target.is_file() or not allowed:
             raise ValueError(f"guidance show needs a Markdown resource or linked declaration: {identity}")
@@ -2848,7 +2848,7 @@ def _guidance(args) -> int:
     doc = _lookup(inventory, identity)
     # Keep the authored source separate from generated navigation.
     original = doc.source_text
-    body = render_guidance(doc, inventory, args.root, config, portable=True)
+    body = render_guidance(doc, inventory, args.root, config, portable=True, composed=composed)
     if separator and fragment not in _real_anchors(body):
         raise ValueError(f"missing heading in {args.identity}")
     if args.json:
@@ -4652,17 +4652,25 @@ def main(argv: list[str] | None = None) -> int:
                 print("no otto.toml found", file=sys.stderr)
                 return 0
         if args.command == "agent-test":
-            return agent_tests.run(args.root, args)
+            return agent_tests.run(args.root, args,
+                                   composed=compose_workspace(
+                                       load_workspace(args.root, validate_registrations=False),
+                                       package_root=PACKAGE_ROOT))
         if args.command == "calibrate":
             from .calibration import cli as calibration_cli
             return calibration_cli.run(args)
         if args.command == "guidance":
-            return _guidance(args)
+            return _guidance(args, compose_workspace(
+                load_workspace(args.root, validate_registrations=False),
+                package_root=PACKAGE_ROOT))
         if args.command == "workstreams":
-            result = search_workstreams(args.root, load_skill_config(args.root),
+            workspace = load_workspace(args.root, validate_registrations=False)
+            result = search_workstreams(args.root, workspace.skill_config,
                                         role=args.role, query=args.search,
                                         all_roles=args.all_roles, shared_only=args.shared,
-                                        include_shared=not args.no_shared)
+                                        include_shared=not args.no_shared,
+                                        composed=compose_workspace(workspace,
+                                                                   package_root=PACKAGE_ROOT))
             print(render_workstreams(result, args.format), end="")
             return 0
         if args.command == "impact":

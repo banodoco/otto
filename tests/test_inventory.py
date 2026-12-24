@@ -647,5 +647,52 @@ class PackSkillBuildTests(ReaderCase):
         _assert_package_dir(package, config, layers=_ownership_layers(config, composed))
 
 
+class ProductionCommandTests(ReaderCase):
+    """The shipped commands compose, not only the tests (finding 1, end to end)."""
+
+    def run_cli(self, argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        from otto import cli as cli_module
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli_module.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_selected_pack_reaches_skills_build_check_and_guidance_show(self):
+        root = self.workspace("alpha")
+        self.pack(root, "alpha", workstream="audit")
+
+        code, out, err = self.run_cli(["--root", str(root), "skills", "build"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("created alpha-audit", out)
+        package = root / ".generated" / "skills" / "alpha-audit"
+        self.assertIn("Composed reader fixture workstream",
+                      (package / "SKILL.md").read_text(encoding="utf-8"))
+
+        code, out, err = self.run_cli(["--root", str(root), "skills", "check"])
+        self.assertEqual((code, out, err), (0, "", ""))
+
+        code, out, err = self.run_cli(["--root", str(root), "guidance", "show",
+                                       "pack:alpha:workstreams/audit"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("A reconciled fixture ledger.", out)
+
+    def test_an_unselected_pack_stays_inert_through_the_commands(self):
+        root = self.workspace()                       # bytes present, no [[packs]]
+        self.pack(root, "alpha", workstream="audit")
+
+        code, out, err = self.run_cli(["--root", str(root), "skills", "build"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("alpha-audit", out)
+        self.assertFalse((root / ".generated" / "skills" / "alpha-audit").exists())
+
+        code, out, err = self.run_cli(["--root", str(root), "guidance", "show",
+                                       "pack:alpha:workstreams/audit"])
+        self.assertEqual(code, 1)
+        self.assertIn("missing guidance identity", err)
+
+
 if __name__ == "__main__":
     unittest.main()
