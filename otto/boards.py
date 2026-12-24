@@ -749,7 +749,8 @@ def _raw_token() -> str:
     return (result.stdout or "").strip() if result.returncode == 0 else ""
 
 
-def _gh_cli_scope() -> str | None:
+def _gh_cli_scope(*, repository: str | None = None,
+                  cwd: Path | str | None = None) -> str | None:
     """A cache scope for a host whose own ``gh`` CLI is the credential, or None.
 
     The read transport is already a read-only ``gh api`` GET, so a host whose
@@ -760,30 +761,52 @@ def _gh_cli_scope() -> str | None:
     The probe is one strict GET of an endpoint only an authenticated
     installation may read, so a missing ``gh``, the broker's refusal (exit 4),
     any other non-zero exit or unparseable output all leave the context
-    unresolved and a genuinely unauthenticated host still fails closed. The
-    scope is a stable label, never a token: one host holds one installation
-    credential, and the cache key already names the exact endpoint, so there is
-    nothing else to keep apart.
+    unresolved and a genuinely unauthenticated host still fails closed. When
+    ``cwd`` is an existing directory (such as a workspace checkout passed via
+    ``--root``), the probe runs there so a repository-scoped broker wrapper can
+    resolve ``origin`` even when the caller's own cwd is outside a git tree;
+    if that still fails and a valid ``owner/name`` ``repository`` is known,
+    one broker-scoped ``gh -R <repository> api`` retry of the same endpoint is
+    attempted (which an unauthenticated ``gh`` still refuses). The scope is a
+    stable label, never a token: one host holds one installation credential,
+    and the cache key already names the exact endpoint, so there is nothing
+    else to keep apart.
     """
-    try:
-        result = subprocess.run(["gh", "api", "--hostname", "github.com",
-                                 "/installation/repositories"],
-                                capture_output=True,
-                                encoding="utf-8", timeout=15, check=False)
-    except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode:
-        return None
-    try:
-        payload = json.loads(result.stdout or "")
-    except ValueError:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    return "ctx-gh-cli"
+    run_kwargs = {}
+    if cwd is not None:
+        cwd_path = Path(cwd)
+        if cwd_path.is_dir():
+            run_kwargs["cwd"] = str(cwd_path)
+
+    def _probe(command: list[str]) -> str | None:
+        try:
+            result = subprocess.run(command, capture_output=True,
+                                    encoding="utf-8", timeout=45, check=False,
+                                    **run_kwargs)
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode:
+            return None
+        try:
+            payload = json.loads(result.stdout or "")
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return "ctx-gh-cli"
+
+    scope = _probe(["gh", "api", "--hostname", "github.com",
+                    "/installation/repositories"])
+    if scope is not None:
+        return scope
+    if isinstance(repository, str) and _REPOSITORY.fullmatch(repository):
+        return _probe(["gh", "-R", repository, "api", "--hostname", "github.com",
+                       "/installation/repositories"])
+    return None
 
 
-def board_credential_scope() -> str:
+def board_credential_scope(*, repository: str | None = None,
+                           cwd: Path | str | None = None) -> str:
     """Fingerprint of the credential context, used only to scope the cache.
 
     The token itself is never stored or printed. A changed account gets a
@@ -794,7 +817,7 @@ def board_credential_scope() -> str:
     """
     token = _raw_token()
     if not token:
-        scope = _gh_cli_scope()
+        scope = _gh_cli_scope(repository=repository, cwd=cwd)
         if scope is None:
             raise BoardReadError("cannot establish the GitHub credential context for board reads")
         return scope
@@ -964,7 +987,8 @@ class ConditionalBoardReader:
 
 
 def default_board_reader(cache_dir: Path | None = None, scope: str | None = None,
-                         coordinator=None) -> ConditionalBoardReader:
+                         coordinator=None, *, repository: str | None = None,
+                         cwd: Path | str | None = None) -> ConditionalBoardReader:
     """The `gh`-backed reader, scoped to the current credential context.
 
     Pass a `coordinator` (otto/shared_reads.py) to share and order these
@@ -976,7 +1000,8 @@ def default_board_reader(cache_dir: Path | None = None, scope: str | None = None
         cache_dir = Path(base) / "otto" / "board-read"
     elif cache_dir is None and os.environ.get("OTTO_BOARD_CACHE") == "0":
         cache_dir = None
-    return ConditionalBoardReader(_gh_transport, scope=scope or board_credential_scope(),
+    resolved_scope = scope or board_credential_scope(repository=repository, cwd=cwd)
+    return ConditionalBoardReader(_gh_transport, scope=resolved_scope,
                                   cache_dir=cache_dir, coordinator=coordinator)
 
 

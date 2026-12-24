@@ -3922,8 +3922,9 @@ def _comms_records(args):
     workspace = (load_workspace(root, validate_registrations=False)
                  if root is not None and (root / "otto.toml").is_file() else None)
     extra_types = workspace.config.board_type_extensions if workspace else None
-    return read_messages(default_board_reader(), repository=args.repo,
-                         root_issue=args.issue, run=args.run, extra_types=extra_types)
+    return read_messages(default_board_reader(repository=args.repo, cwd=root),
+                         repository=args.repo, root_issue=args.issue,
+                         run=args.run, extra_types=extra_types)
 
 
 def _comms_posted_at(args, message_id):
@@ -3970,7 +3971,11 @@ def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
     from . import boards
 
-    reader = boards.default_board_reader(cache_dir=args.cache_dir)
+    reader = boards.default_board_reader(
+        cache_dir=args.cache_dir,
+        repository=getattr(args, "repo", None),
+        cwd=getattr(args, "root", None),
+    )
     if args.board_command == "watermark":
         marks = boards.capture_watermark(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
