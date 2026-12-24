@@ -33,9 +33,6 @@ from .skills import (
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
 from .core.inputs import capture_workspace_inputs
-from . import __version__
-from .inventory import Inventory, PackSelection as InventoryPackSelection, compose
-from .pack_manifest import PackManifest, PackRefused, load_pack, pack_digest
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -79,7 +76,9 @@ class PackSelection:
     ``select`` names the data explicitly activated; an empty ``select`` makes
     the pack available but contributes nothing. ``vendor`` is the workspace-
     relative directory holding a ``git`` or ``local`` pack's bytes (``None`` for
-    ``wheel``, whose bytes are pinned by Otto's own release).
+    ``wheel``, whose bytes are pinned by Otto's own release). This layer only
+    declares and validates their shape; :func:`otto.inventory.resolve_pack` and
+    :func:`otto.inventory.compose_workspace` resolve and compose them.
     """
     id: str
     origin: str
@@ -89,119 +88,6 @@ class PackSelection:
     sha256: str | None = None
     vendor: str | None = None
 
-# --- PK-5b: one composed inventory over the three origins -------------------
-#
-# Every reader that used to walk two roots — the wheel's own resources and the
-# workspace — now walks the composed layers instead: the wheel base, then each
-# selected ``[[packs]]`` layer, then the workspace itself, whose ``local``
-# layer composes last. With no ``[[packs]]`` selected the layer list is exactly
-# the wheel-plus-workspace pair, so the composed output is byte-identical to
-# today. Composition happens once, here; a reader only consumes the result and
-# never re-enters the composer (contract §7).
-
-#: The stable compose order of the origins: the wheel base, then vendored
-#: ``git`` stacks, then the workspace's own ``local`` pack.
-_ORIGIN_ORDER = {"wheel": 0, "git": 1, "local": 2}
-
-
-@dataclass(frozen=True)
-class ResolvedPack:
-    """One ``[[packs]]`` entry resolved to the bytes it names (PK-5b).
-
-    ``manifest`` is the parsed ``pack.toml`` and its ``root`` is the pack
-    directory; a reader iterates the resolved packs in compose order between
-    the wheel base and the workspace's own ``local`` layer.
-    """
-
-    origin: str
-    manifest: PackManifest
-    version: str
-    digest: str
-
-    @property
-    def id(self) -> str:
-        return self.manifest.id
-
-    @property
-    def root(self) -> Path:
-        return self.manifest.root
-
-
-@dataclass(frozen=True)
-class ComposedInventory:
-    """The one composed view a reader consumes (contract §7; PK-5b).
-
-    ``inventory`` is the frozen protocol object (``packs``, ``contributions``,
-    ``binding``, ``digest``, ``refusals``); ``packs`` is the ordered list of
-    resolved pack layers *between* the wheel base and the workspace ``local``
-    layer, so every reader iterates ``wheel → packs → workspace`` with the
-    local layer composing last. A reader never composes, so the caller that
-    builds this object is the only writer of the one composition.
-    """
-
-    inventory: Inventory
-    packs: tuple[ResolvedPack, ...]
-
-    def require_composable(self) -> "ComposedInventory":
-        """Return ``self`` unless composition refused; raise before any write."""
-        self.inventory.require_composable()
-        return self
-
-
-def _package_root() -> Path:
-    """The installed or in-checkout package root, imported lazily (no cycle)."""
-    from .templates import PACKAGE_ROOT
-    return Path(PACKAGE_ROOT)
-
-
-def resolve_pack(root: Path | str, selection: PackSelection, *,
-                 package_root: Path | None = None) -> ResolvedPack:
-    """Resolve one ``[[packs]]`` entry to the pack directory it names.
-
-    A ``wheel`` pack's bytes are pinned by Otto's own release and live under
-    ``<package_root>/packs/<id>``; a ``git`` or ``local`` pack's bytes are
-    vendored under its recorded workspace-relative path. The tree is loaded and
-    (for a ``git`` pack) digest-verified here, so a missing, malformed or
-    tampered pack is refused by name rather than composing silently.
-    """
-    root = Path(root)
-    if selection.origin == "wheel":
-        pack_root = (Path(package_root) if package_root is not None else _package_root()) \
-            / "packs" / selection.id
-        version = __version__
-    else:
-        pack_root = root / selection.vendor
-        version = selection.commit or "local"
-    manifest = load_pack(pack_root)
-    if manifest.id != selection.id:
-        raise PackRefused("identity",
-                          f"{selection.id}: pack.toml declares id {manifest.id!r}")
-    digest = pack_digest(pack_root)
-    if selection.origin == "git" and digest != selection.sha256:
-        raise PackRefused("digest", f"{selection.id}: vendored bytes hash to "
-                                    f"{digest}, recorded {selection.sha256}")
-    return ResolvedPack(selection.origin, manifest, version, digest)
-
-
-def compose_workspace(root: Path | str, workspace: Workspace, *,
-                      package_root: Path | None = None,
-                      core: Iterable[tuple[str, str]] = ()) -> ComposedInventory:
-    """Compose the workspace's ``[[packs]]`` into the one reader inventory.
-
-    ``core`` is the set of public ``(kind, id)`` names Otto itself owns, so a
-    pack that reuses one is refused rather than shadowing it. The result is
-    declaration-order independent: a reversed ``[[packs]]`` list yields the
-    same layers, the same digest and the same refusal set.
-    """
-    root = Path(root)
-    pairs = [(resolve_pack(root, entry, package_root=package_root), entry.select)
-             for entry in workspace.config.packs]
-    pairs.sort(key=lambda item: (_ORIGIN_ORDER[item[0].origin], item[0].id))
-    selections = tuple(
-        InventoryPackSelection(pack.manifest, pack.origin, pack.version, pack.digest, select)
-        for pack, select in pairs)
-    return ComposedInventory(compose(selections, core=tuple(core)),
-                             tuple(pack for pack, _ in pairs))
 
 # Runtime declaration (C8). A workspace declares *what* runtime it needs and an
 # operator declares *where* work runs; nothing here names a cloud account, ARN,

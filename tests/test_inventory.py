@@ -249,7 +249,8 @@ class PurityTests(ComposerCase):
 
 import shutil
 
-from otto.config import compose_workspace, load_workspace, resolve_pack
+from otto.config import load_workspace
+from otto.inventory import compose_workspace, resolve_pack
 from otto.outcomes import Refused
 from otto.pipelines import load_pipelines
 from otto.skills.builder import expected_packages
