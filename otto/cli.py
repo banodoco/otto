@@ -3049,9 +3049,9 @@ def _check_authored_body(workspace, message, target: str) -> None:
     Three checks, all on human-authored bodies only: a ``DEEP`` record must go to
     the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
     ``FLOW:`` lines must be well-formed, and an authored check-in body must be
-    structurally sound (:func:`otto.checkin.lint_checkin` — a malformed line, a
-    ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one slot
-    claimed twice in one message).
+    structurally sound (:func:`otto.comms.lint_authored_checkin` — a malformed
+    line, a ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one
+    slot claimed twice in one message).
 
     The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
     line — is refused before any write, while every other type, each interrupt
@@ -3062,7 +3062,6 @@ def _check_authored_body(workspace, message, target: str) -> None:
     ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
     refused.
     """
-    from . import checkin as checkin_module
     from . import comms as comms_module
 
     log = workspace.config.deep_dive_log if workspace is not None else None
@@ -3070,7 +3069,7 @@ def _check_authored_body(workspace, message, target: str) -> None:
     problems = comms_module.lint_authored_request(message.message_type, message.body)
     if problems:
         raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
-    problems = checkin_module.lint_checkin(message.body)
+    problems = comms_module.lint_authored_checkin(message.body)
     if not problems:
         return
     if message.message_type == comms_module.ROUTINE_TYPE:

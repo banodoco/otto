@@ -34,8 +34,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_flow_lines,
-                      parse_pulse, render_checkin, render_dive_brief as render_dive_brief)
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_checkin,
+                      lint_flow_lines, parse_pulse, render_checkin,
+                      render_dive_brief as render_dive_brief)
 from .correspondence import CorrespondenceError as CorrespondenceError
 from .correspondence import resolve_declared_line
 
@@ -536,6 +537,19 @@ def lint_authored_request(kind: str, body: str) -> list[str]:
     that merely carries a ``FLOW`` value is never rewritten or refused.
     """
     return lint_flow_lines(body) if kind == REQUEST_TYPE else []
+
+
+def lint_authored_checkin(body: str) -> list[str]:
+    """Structural problems in an **authored** check-in body, or an empty list.
+
+    The check-in lint (:func:`otto.checkin.lint_checkin`) lives in the same
+    stratum as this module, so the authored-write seams reach it here rather
+    than importing a pack from above their own layer. Like
+    :func:`lint_authored_request`, it only inspects; the caller decides what a
+    problem means for its message type (a routine ``STATUS`` refuses, an
+    interrupt warns).
+    """
+    return lint_checkin(body)
 
 
 @dataclass(frozen=True)
