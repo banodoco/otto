@@ -242,6 +242,19 @@ def manifest_at(base, candidate):
     return load_manifest(read_record(base if present(base, MANIFEST) else candidate, MANIFEST))
 
 
+def record_at(base, candidate, path):
+    """A record read at the base; a candidate supplies it only at first installation.
+
+    A declared pack whose records first appear in the pull request under test --
+    the normal shape when a records PR installs its pack -- has no copy at the
+    base, so the trusted-base read would raise. Mirror ``manifest_at``: read the
+    base whenever the record exists there (the tamper and round guards are
+    unchanged), and fall back to the candidate only while the pack is not yet
+    installed at the base.
+    """
+    return read_record(base if present(base, path) else candidate, path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True, help="trusted full base commit SHA")
@@ -264,8 +277,9 @@ def main(argv=None):
             if not spec["stops"]:
                 print(slug, "exempt")
                 continue
-            records = [tuple(read_record(ref, root / name) for name in ("inputs.md", "tasks.md"))
-                       for ref in (args.base, args.candidate)]
+            records = [tuple(record_at(args.base, args.candidate, root / name)
+                             for name in ("inputs.md", "tasks.md"))
+                       for _ in (args.base, args.candidate)]
             budget = compare(*records, spec)
             print(slug, " ".join(f"{k} {used}/{limit}" for k, (used, limit) in budget.items()))
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:

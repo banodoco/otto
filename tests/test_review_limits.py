@@ -1,6 +1,7 @@
 """Regression cases for the declared review stops of every project pack."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import subprocess
 import unittest
 
 
@@ -85,6 +86,31 @@ class ReviewLimits(unittest.TestCase):
         self.assertNotIn("shared-github-reads", limits.DECLARATIONS)
         self.assertEqual(compare(pack("shared-github-reads"), pack("shared-github-reads"), FINAL),
                          {"R": (1, 1)})
+
+    def test_first_install_records_read_the_candidate_but_an_existing_base_record_wins(self):
+        # A declared pack whose records first appear in the pull request under
+        # test has no copy at the trusted base. ``record_at`` must fall back to
+        # the candidate there -- a first-install records PR is not a tamper --
+        # yet still read the base unconditionally once the record exists there,
+        # so a rewritten base record is compared against, not ignored.
+        base = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                              cwd=ROOT, check=True).stdout.strip()
+        # A record that exists at the base is read from the base, never the
+        # candidate, so a rewritten base record is surfaced as a change.
+        name = "dev/projects/comms-lines-and-cli/inputs.md"
+        path = Path(name)
+        self.assertTrue(limits.present(base, path))
+        self.assertEqual(limits.record_at(base, "HEAD", path),
+                         subprocess.run(["git", "show", f"{base}:{name}"], capture_output=True,
+                                        text=True, cwd=ROOT, check=True).stdout)
+        # A record absent at the base falls back to the candidate: the pack is
+        # being installed, so its own records are what get compared. The
+        # candidate here is the working tree, whose copy is what is read.
+        installed = Path("dev/projects/comms-lines-and-cli/plan.md")
+        self.assertTrue(installed.is_file())
+        self.assertFalse(limits.present(base, Path("dev/projects/__not_installed__/plan.md")))
+        self.assertEqual(limits.record_at(base, None, installed),
+                         installed.read_text(encoding="utf-8"))
 
     def test_undeclared_pack_is_refused_rather_than_skipped(self):
         with self.assertRaises(ValueError):
