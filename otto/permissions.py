@@ -669,7 +669,7 @@ def trusted_commit_pin(value=None):
     return value
 
 
-def _trusted_commit(root, blob, pinned):
+def _resolve_commit(root, blob, pinned):
     """``(commit, where)`` - the one immutable commit this ledger is read from.
 
     A checkout that already has ``origin/main`` reads **that** protected branch
@@ -750,7 +750,7 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH,
             return _read_local(root, path), ""
         _, prefix = _checkout(root)
         blob = f"{prefix}{path}"
-        commit, where = _trusted_commit(root, blob, pinned)
+        commit, where = _resolve_commit(root, blob, pinned)
         if commit is None:
             # The work tree has no commit at all (``git init`` and nothing
             # else), so there is no protected branch and no committed blob to
