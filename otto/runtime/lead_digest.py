@@ -1352,6 +1352,7 @@ def build_lead_digest(
     open_pulls: Sequence[Mapping[str, Any]] | None = None,
     prior_open_queue: Mapping[str, Any] | None = None,
     wip_limit: int = DEFAULT_WIP_LIMIT,
+    pack_obligations: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
 
@@ -1453,6 +1454,16 @@ def build_lead_digest(
                 cards_merged.append(card)
 
     dispatcher = scope_dispatcher(dispatcher, lane)
+    #: Raised pack obligations (PK-9a), already routed by the caller. ``None``
+    #: (the default) leaves the report exactly as before.
+    pack_rows: list[dict[str, Any]] | None = None
+    if pack_obligations is not None:
+        pack_rows = [{"obligation_id": str(row.get("obligation_id") or ""),
+                      "owner_role": str(row.get("owner_role") or ""),
+                      "action": str(row.get("action") or ""),
+                      "due_at": row.get("due_at"),
+                      "overdue": bool(row.get("overdue"))}
+                     for row in pack_obligations]
     open_pr_queue: dict[str, Any] | None = None
     if open_pulls is not None:
         selected = list(open_pulls)
@@ -1529,6 +1540,7 @@ def build_lead_digest(
         "dispatcher": dispatcher,
         "summary": summary,
         "open_pr_queue": open_pr_queue,
+        "pack_obligations": pack_rows,
         "warnings": warnings,
     }
 
@@ -1664,6 +1676,17 @@ def _open_queue_lines(queue: Mapping[str, Any], *, full_queue: bool) -> list[str
     return lines
 
 
+def _pack_obligation_line(row: Mapping[str, Any]) -> str:
+    """One raised pack obligation: its identity, its one owner and its clock."""
+    line = (f"- `{row.get('obligation_id') or '?'}` → "
+            f"**{row.get('owner_role') or '?'}** ({row.get('action') or '?'})")
+    if row.get("due_at"):
+        line += f" · due {row['due_at']}"
+    if row.get("overdue"):
+        line += " · **overdue**"
+    return line
+
+
 def format_lead_digest_markdown(report: Mapping[str, Any], *,
                                 full_queue: bool = False) -> str:
     """Render the digest as the Lead's check-in briefing.
@@ -1717,6 +1740,11 @@ def format_lead_digest_markdown(report: Mapping[str, Any], *,
     if queue:
         lines.extend(["## Standing Open PR Queue", ""])
         lines.extend(_open_queue_lines(queue, full_queue=full_queue))
+        lines.append("")
+    pack_rows = report.get("pack_obligations")
+    if pack_rows:
+        lines.extend(["## Pack Obligations", ""])
+        lines.extend(_pack_obligation_line(row) for row in pack_rows)
         lines.append("")
     for workspace in workspaces:
         lines.extend([f"## {workspace.get('name') or '(unnamed)'} — {workspace.get('repo') or '—'}",

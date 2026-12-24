@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 import re
 
+from .adaptations import Input, changed_inputs, check_schedules
 from .dispatch_types import EventRef, Obligation, canonical_scope, frozen, utc
 
 
@@ -57,6 +58,11 @@ def screen_name(text):
 
 
 _PERMISSION_CODES = {"permission-refused", "permission-decision", "owner-permission"}
+
+#: The one refusal this pack wiring adds: a snapshot whose recorded input
+#: digests have moved since an obligation relied on them cannot route on stale
+#: facts, so it is refused by name rather than served.
+STALE_VIEW = "stale-view"
 
 
 def _field(value, name, default=None):
@@ -443,6 +449,64 @@ def build_queue(snapshot, obligations=None, *, flags=None, now=None,
 def build_obligations(snapshot, obligations=None, **kwargs):
     """The base queue entries for one snapshot (see `build_queue`)."""
     return build_queue(snapshot, obligations, **kwargs).entries
+
+
+def _stale_inputs(snapshot, evidence):
+    """The recorded inputs whose digest moved under an obligation's evidence.
+
+    Reuses the one change-detector, :func:`otto.adaptations.changed_inputs`, so
+    the pack wiring cannot drift from the due core: an input the snapshot does
+    not record counts as changed, and re-opens the pass rather than silently
+    passing on stale facts.
+    """
+    recorded = snapshot.identity.digests or {}
+    return changed_inputs((Input(str(name), str(digest))
+                           for name, digest in (evidence or ())), recorded)
+
+
+def raise_pack_obligations(snapshot, raised, *, now=None):
+    """Route every *raised* pack obligation to exactly one owning role.
+
+    ``raised`` is the due queue a selected pack raises (contract §15): an
+    iterable of mappings carrying ``id``, ``role``, ``due`` and ``clear``. Two
+    rows sharing one ``(id, role, due)`` schedule identity are refused by name
+    (:class:`otto.adaptations.AdaptationRefused`, ``duplicate-schedule``); one
+    entry is emitted per identity otherwise, so a repeated read of one snapshot
+    and row set returns the same single entry, a cleared obligation
+    (``open=False``) is absent, and a reopened one is present exactly once. A
+    snapshot whose recorded input digests moved under the obligation's
+    ``evidence`` — or that does not record one of them — is refused
+    (:data:`STALE_VIEW`) rather than routed on stale facts. Only the raised set
+    routes: a contradictory engine reminder never moves an owner.
+    """
+    moment = utc(now) if now is not None else utc(snapshot.identity.observed_at)
+    open_rows = []
+    for item in raised:
+        row = item if isinstance(item, Mapping) else vars(item)
+        if not row.get("open", True):
+            continue
+        missing = [key for key in ("id", "role", "due", "clear") if not row.get(key)]
+        if missing:
+            raise ValueError("obligation-missing: a raised pack obligation is "
+                             f"missing {', '.join(missing)}")
+        open_rows.append(row)
+    check_schedules(open_rows)
+    entries = []
+    for row in open_rows:
+        stale = _stale_inputs(snapshot, row.get("evidence"))
+        if stale:
+            raise ValueError(f"{STALE_VIEW}: the view moved under obligation "
+                             f"{row['id']} ({', '.join(stale)}); re-read before routing")
+        identity = ("obligation", str(row["id"]), str(row["role"]), str(row["due"]))
+        evidence = tuple(row.get("evidence") or ())
+        entries.append(QueueEntry(
+            Obligation(identity, None, str(row["role"]), str(row["clear"]),
+                       utc(row.get("opened_at", moment)), None, None, None,
+                       evidence, "complete"),
+            row.get("scope") or snapshot.scope.workspace, str(row["id"]),
+            str(row["id"]), (), "declared", None, False))
+    return tuple(sorted(entries, key=lambda e: (str(e.owner_role), e.scope, e.obligation_id)))
+
 
 
 def role_queue(view, role, scope=None):
