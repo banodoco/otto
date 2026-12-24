@@ -13,7 +13,7 @@ Findings F1–F5 are closed at the reviewed seam and every mandatory attachment 
 
 ## Provenance
 
-Executed natively on this EC2 host by the assignment's main session model `modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216` under route assignment `S`. No external provider, network, gateway or consumer checkout was exercised; only local `unittest`, `git`, `sqlite3` and the repo's own `scripts/`. The "RED" observations at `e6610d5e` and `31346fbf` were produced from throwaway read-only worktrees of the same git dir.
+Executed natively on this EC2 host under route assignment `S`; the session ran on the Modal DeepSeek family rather than route `S`'s provider (a disclosed deviation of the same kind RS2 round 1 recorded, not a finding). No external provider, network, gateway or consumer checkout was exercised; only local `unittest`, `git`, `sqlite3` and the repo's own `scripts/`. The "RED" observations at `e6610d5e` and `31346fbf` were produced from throwaway read-only worktrees of the same git dir.
 
 ---
 
