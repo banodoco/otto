@@ -2175,6 +2175,25 @@ def coverage_floor(context):
     return coverage_floor_findings(PACKAGE_ROOT)
 
 
+def _permissions_findings(workspace):
+    """SP-1: the workspace's declared ledger must load, or it is refused.
+
+    An **unenrolled** workspace resolves the packaged nested-pyramid defaults and
+    passes; an **enrolled** workspace whose declared ledger is missing, malformed
+    or unreadable is refused, naming the responsible source.
+    """
+    from .permissions import (DEFAULT_PERMISSIONS_PATH, PermissionError,
+                              load_workspace_permissions)
+
+    declaration = ({"permissions": workspace.config.permissions}
+                   if workspace.config.permissions else None)
+    try:
+        load_workspace_permissions(workspace.root, declaration=declaration)
+    except PermissionError as exc:
+        return [f"{workspace.config.permissions or DEFAULT_PERMISSIONS_PATH}: {exc}"]
+    return []
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2397,6 +2416,32 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             return [f"{ALLOCATION_FILE}: {exc}"]
         return []
 
+    def shrinkage(context):
+        """PR-only: flag a diff that deletes tests, adds skips or weakens criteria.
+
+        Reads ``git diff <base>...HEAD`` for the workspace repository and runs
+        the pure analyzer in :mod:`otto.shrinkage`. Only a real shrink move
+        reports; a normal edit is clean. With no ``--base`` the check is a
+        no-op (the runner skips ``pr`` triggers without a base anyway).
+
+        The diff is read through the engine's own ``templates._git`` seam (the
+        same one :func:`_task_rows` and :func:`_pack_paths` use) rather than
+        ``otto.git``: this module is the ``engine`` stratum and ``otto.git`` the
+        ``adapters`` one, so importing it here would be an upward edge
+        (``tests/test_strata_dag``)."""
+        if not context.base:
+            return []
+        from . import templates
+        from .shrinkage import analyze_diff
+        try:
+            diff = templates._git(context.root, "diff", "--no-color", "--no-ext-diff",
+                                  f"{context.base}...HEAD")
+        except ValueError as exc:
+            return [f"shrinkage: cannot read the diff against {context.base!r}: {exc}"]
+        report = analyze_diff(diff)
+        return [f"shrinkage: {finding.kind} in {finding.path}: {finding.line} "
+                f"({finding.detail})" for finding in report.findings]
+
     generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
@@ -2418,10 +2463,16 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
+        Check("shrinkage", "pr",
+              "Check the diff deletes no test, adds no skip and weakens no criterion",
+              shrinkage),
         Check("model-routing", "always", "Check the workspace routing table",
               model_routing),
         Check("allocation-valid", "always", "Check the workspace allocation sidecar",
               allocation_valid),
+        Check("permissions-ledger", "always",
+              "Check the workspace standing-permission ledger (SP-1)",
+              lambda context: _permissions_findings(workspace)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",

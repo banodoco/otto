@@ -25,14 +25,14 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | --- | --- |
 | [Consolidate Otto around one neutral core](architecture-consolidation.md) (active) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
-| [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
+| [Extend an organisation with packs](extensions.md) (active) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
 | [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) |
 | [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](../projects/pluggable-cli-executors/plan.md) (queued) · [Workspace management](../projects/workspace-management/plan.md) (active)
+**No lane declared** · [Actor agenda](../projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](../projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](../projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](../projects/live-improvement-loop/plan.md) (active) · [Operational issues](../projects/operational-issues/plan.md) (queued) · [Otto Controller](../projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](../projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](../projects/pluggable-cli-executors/plan.md) (queued) · [Workspace management](../projects/workspace-management/plan.md) (active)
 <!-- block:delivery-map:end -->
 
 ## Current lanes

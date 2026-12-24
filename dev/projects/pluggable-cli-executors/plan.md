@@ -44,10 +44,14 @@ These are the exact places a CLI name lives today; `CE-3` removes them **after**
 | Seam | Change |
 | --- | --- |
 | `otto/hosts/__init__.py` | Replace the `if adapter_id` chain with the existing, unused `_ADAPTERS` registry. The OMP relay and controller remain **session hosts**, not CLI executors. |
+| `otto/boards.py:2031,2162–2185` (**D2**) | Generalize the delivery-adapter selection through registered **compatible host capabilities**, retaining every journal-identity, payload, target and receipt check. |
+| `deploy/aws/driver/ec2_fleet_transport.py:142,449–458` (**D2**) | Replace the session-family **inference from model** with **frozen executor identity + compatible session-format evidence**, verified at worker admission. Never equate model, executor and compute provider. |
 | `otto/runtime/launch.py` | `HostBackend` stays transport. `classify_executor_output` reads the pack's exit and output rules rather than a hard-coded CLI table. |
 | `otto/runtime/allocation.py` | Replace `DEFAULT_EXECUTOR = "omp"` with a workspace default. The probe resolves pack id to binary, and the pack digest joins the frozen decision under `ENVELOPE_VERSION = 2`, with v1 envelopes remaining readable. |
-| `otto/ec2_fleet_transport.py` | Send executor id and digest, not CLI-specific commands; the worker **re-verifies** the digest before start. |
-| `otto/image.py` | Generate `COMPONENTS` from enabled packs' pinned `[install]` entries so the fleet image is composed from the same manifest the runner reads. |
+| `deploy/aws/driver/ec2_fleet_transport.py` | Send executor id and digest, not CLI-specific commands; the worker **re-verifies** the digest before start. |
+| `deploy/aws/image/image.py` | Generate `COMPONENTS` from enabled packs' pinned `[install]` entries so the fleet image is composed from the same manifest the runner reads. |
+
+**Delivery (D1) — the smallest useful `[delivery]`, frozen in `CE-1`.** An optional `[delivery].resume_argv`, a closed `{session}` placeholder valid only there, the existing `supports_resume` capability and the session output pointer; consistency required between capability, resume recipe and observed session identity; **absent = cold-only**; never resume a live session or cross principal, workspace, executor, generation or an incompatible session format. **Not in v1:** `[delivery].live`, `[delivery.hook]`, vendor event names, `supports_live_delivery`, `otto inbox drain` — they conflate CLI execution with host lifecycle; the host adapter owns turn-boundary injection and live steering (`otto/hosts/base.py:171–200`), and the four tiers are preserved as behaviour, not four manifest protocols.
 
 ## All five Astra rulings, baked in
 
@@ -101,19 +105,19 @@ Reuse is the whole design; the pieces are in-repo and proven, and the source rep
 
 ## Sequence and readiness
 
-`CE-1 → CE-2 → RS1 → CE-3 → CE-4 → CE-5 → R`, with `CE-6` (**Astrid**) running beside `CE-5` once `CE-4` lands. `CE-1` freezes the schema, loader and receipt; `CE-2` builds the generic runner and the first two packs; `RS1` independently reviews the contract and returns a verdict before any seam moves; `CE-3` removes the five seams; `CE-4` proves Muse with **zero core diff**; `CE-5` adds the remaining executors, the probe, the contributor guide and the conformance command; `CE-6` migrates Astrid; `R` closes over all of them.
+`CE-1 → RS1 → CE-2 → CE-3 → CE-4 → CE-5 → R`, with `CE-6` (**Astrid**) running beside `CE-5` once `CE-4` lands. `CE-1` freezes the schema, loader and receipt; `RS1` independently reviews **`CE-1`'s frozen contract alone** and returns a verdict before any seam moves — it depends only on `CE-1`, never on a card it gates; `CE-2` builds the generic runner and the first two packs; `CE-3` removes the five seams; `CE-4` proves Muse with **zero core diff**; `CE-5` adds the remaining executors, the probe, the contributor guide and the conformance command; `CE-6` migrates Astrid; `R` closes over all of them.
 
 Real constraints:
 
 - **The contract is policy, and policy lands ahead of its consumers.** Just as [`scripts/check_review_limits.py`](../../../scripts/check_review_limits.py) reads a declared pack's records at the **trusted base**, the executor schema and its refusals land as ordinary reviewed changes **before** the cards that consume them, and a session that moves the ref its own checkout calls `origin/main` cannot widen its own authority.
-- **`RS1` is a real gate, not a formality.** It is the review the Astra ruling requires before implementation proceeds at the security and accounting boundaries; **no `CE-3` start is permitted until it returns `ACCEPT` with no open blockers.**
+- **`RS1` is a real gate, not a formality.** It is the review the Astra ruling requires before implementation proceeds at the security and accounting boundaries, and it reviews `CE-1`'s frozen contract **alone** — so its dependency is acyclic (`CE-1 → RS1`) rather than waiting on a card it is meant to gate; **no `CE-2` start is permitted until it returns `ACCEPT` with no open blockers.**
 - **`CE-4` is a hard `HOLD` bar.** If Muse requires a core branch, the card stops and the finding goes to the owner; the whole point of the proof is that a pack needs no core change.
 - **`CE-6` is a cross-repository card.** It edits [`astrid-dev`](https://github.com/banodoco/astrid-dev), so it runs against that repository's own branch policy and review rules, and it deletes `ember_runner.py` only after the Astrid-owned module has absorbed the non-invocation half.
 - **No card adds a second registry, a second runner, a second conformance suite or a second `ExecutorPort`.** The P4 join imports this project's interface; a second implementation is refused by the Astra ruling.
 
 ## Interfaces and handoff
 
-**Consumes:** the existing host registry (`otto/hosts/__init__.py`'s `_ADAPTERS`); the frozen-decision envelope (`otto/runtime/allocation.py`, `ENVELOPE_VERSION`) and the transport (`otto/runtime/launch.py`'s `HostBackend`); the fleet image composition (`otto/image.py`, `otto/ec2_fleet_transport.py`); the `interoperable-packs` manifest, discovery and pinning contract ([`pack.toml`](../interoperable-packs/plan.md), `PK-1`, `PK-3`, `PK-5a`) — **read, never re-implemented**; and the trusted-ref reader and its refusals ([`otto/policies.py`](../../../otto/policies.py)) as the non-self-widening policy shape.
+**Consumes:** the existing host registry (`otto/hosts/__init__.py`'s `_ADAPTERS`); the frozen-decision envelope (`otto/runtime/allocation.py`, `ENVELOPE_VERSION`) and the transport (`otto/runtime/launch.py`'s `HostBackend`); the fleet image composition (`deploy/aws/image/image.py`, `deploy/aws/driver/ec2_fleet_transport.py`); the `interoperable-packs` manifest, discovery and pinning contract ([`pack.toml`](../interoperable-packs/plan.md), `PK-1`, `PK-3`, `PK-5a`) — **read, never re-implemented**; and the trusted-ref reader and its refusals ([`otto/policies.py`](../../../otto/policies.py)) as the non-self-widening policy shape.
 
 **Produces:** the `otto-cli-executor/1` schema and its loader with the refusal matrix (`CE-1`); the generic executor runner and `classify_executor_output` with quota, interrupt, uncertain and grace handling (`CE-2`); the seam removals with no CLI-name branch in core and v1 envelopes still readable (`CE-3`); the Muse, OMP and Codex packs with complete receipts from real local and EC2 runs (`CE-4`), and the Claude Code pack, the Antigravity probe, the contributor guide and the conformance command (`CE-5`).
 

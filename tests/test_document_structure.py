@@ -2,7 +2,8 @@
 import unittest
 
 from otto.markdown import (frontmatter, headings, markdown_heading_anchors,
-                                ordered_bold_fields, ordered_heading_error, section)
+                                ordered_bold_fields, ordered_heading_error, section,
+                                section_spans)
 
 
 class DocumentStructureTests(unittest.TestCase):
@@ -79,6 +80,24 @@ class DocumentStructureTests(unittest.TestCase):
             (2, "Same heading", "same-heading"),
             (2, "Same heading", "same-heading-1"),
         ])
+
+    def test_section_spans_keep_identically_titled_sections_distinct(self):
+        # PK-2: two `## Same` sections are addressed by anchor (`same`,
+        # `same-1`), each with its own body — a caller keyed on the title alone
+        # would collapse them and digest only the first.
+        text = ("# Example\n\n## Same\n\nfirst\n\n## Same\n\nsecond\n\n## Other\n\nthird\n")
+        self.assertEqual(section_spans(text), [
+            ("Same", "same", "first"),
+            ("Same", "same-1", "second"),
+            ("Other", "other", "third"),
+        ])
+        # Fenced examples are not sections, and offsets stay exact around them.
+        fenced = "## Real\n\nbody\n\n```markdown\n## Fake\n\nnope\n```\n\n## After\n\ntail\n"
+        self.assertEqual(section_spans(fenced), [
+            ("Real", "real", "body\n\n```markdown\n## Fake\n\nnope\n```"),
+            ("After", "after", "tail"),
+        ])
+        self.assertEqual(section_spans("# Only a title\n", level=2), [])
 
 
 

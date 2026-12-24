@@ -536,9 +536,12 @@ class ShippedDocumentsTests(unittest.TestCase):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
             with self.subTest(path=path):
                 table = load_routing(path=path)
+                # `qualifier` is a role onto the existing `lead` route (Gemini 4
+                # Neon), not a fifth capability band: it declares no route of
+                # its own.
                 self.assertEqual(table["defaults_by_role"],
                                  {"worker": "N", "orchestrator": "N", "reviewer": "review",
-                                  "lead": "lead"})
+                                  "lead": "lead", "qualifier": "lead"})
                 self.assertEqual(table["default_route"], "N")
                 self.assertEqual(set(table["aliases"]), self.CANONICAL_ALIASES)
                 self.assertEqual(set(table["routes"]), self.CANONICAL_ROUTES)
@@ -808,7 +811,10 @@ routes:
     model: hard
 """
 
-#: A config whose unmanaged keys must survive every sync untouched.
+#: A config whose unmanaged keys (``vision``, ``default``, ``advisor``) must
+#: survive every sync untouched. ``smol``, ``slow`` and ``designer`` are OMP's
+#: built-in subagent role aliases, so a sync re-points them at the worker route
+#: instead of preserving their (would-be stale) values.
 SYNC_CONFIG = """\
 theme:
   light: light
@@ -872,17 +878,21 @@ class SyncOmpTests(unittest.TestCase):
         self.assertEqual(referenced_routes(self.agents, table), ["S", "T"])
         result = self.sync()
         self.assertEqual(result["routes"], ["S", "T"])
-        self.assertEqual(sorted(result["managed"]), ["S", "T", "task"])
+        self.assertEqual(sorted(result["managed"]),
+                         ["S", "T", "designer", "slow", "smol", "task"])
         self.assertTrue(result["written"])
         roles = self.roles()
         # The referenced routes and task carry the routing file's values.
         self.assertEqual(roles["S"], table["routes"]["S"]["model"])
         self.assertEqual(roles["T"], f"{table['routes']['T']['model']}:low")
         self.assertEqual(roles["task"], f"{table['routes']['N']['model']}:high")
-        # Every unmanaged key is exactly as it was.
-        for key, value in (("smol", "local/smol-model:low"), ("slow", "local/slow-model"),
-                           ("vision", "local/vision-model"),
-                           ("designer", "local/designer-model"),
+        # OMP's built-in subagent role aliases are re-pointed at the worker
+        # route, so a scout/librarian/sonic/reviewer subagent is served by the
+        # cheap worker model and never OMP's own heavy default.
+        for alias in ("smol", "slow", "designer"):
+            self.assertEqual(roles[alias], f"{table['routes']['N']['model']}:high", alias)
+        # Every genuinely unmanaged key is exactly as it was.
+        for key, value in (("vision", "local/vision-model"),
                            ("default", "local/default-model"),
                            ("advisor", "local/advisor-model")):
             self.assertEqual(roles[key], value, key)
@@ -897,6 +907,8 @@ class SyncOmpTests(unittest.TestCase):
         self.sync()
         roles = self.roles()
         self.assertEqual(roles["review"], "local/hard-model:low")
+        # In-place keys keep their position; the managed aliases already exist
+        # here, so nothing is appended out of order.
         self.assertEqual(list(roles), ["smol", "slow", "vision", "designer", "default",
                                        "advisor", "S", "T", "review", "task"])
 
@@ -913,7 +925,10 @@ class SyncOmpTests(unittest.TestCase):
         (self.agents / "astra.md").unlink()
         result = self.sync()
         self.assertEqual(result["managed"], {"T": "local/hard-model:low",
-                                             "task": "local/cheap-model:high"})
+                                             "task": "local/cheap-model:high",
+                                             "smol": "local/cheap-model:high",
+                                             "slow": "local/cheap-model:high",
+                                             "designer": "local/cheap-model:high"})
         # Nothing is deleted: a sync only ever writes the keys it manages, so
         # the route an agent stopped pinning keeps its last value.
         self.assertEqual(self.roles()["S"], "local/hard-model")
@@ -926,6 +941,11 @@ class SyncOmpTests(unittest.TestCase):
         self.assertEqual(sorted(result["drift"]),
                          ["modelRoles.S: (missing) -> 'local/hard-model'",
                           "modelRoles.T: (missing) -> 'local/hard-model:low'",
+                          "modelRoles.designer: 'local/designer-model' -> "
+                          "'local/cheap-model:high'",
+                          "modelRoles.slow: 'local/slow-model' -> 'local/cheap-model:high'",
+                          "modelRoles.smol: 'local/smol-model:low' -> "
+                          "'local/cheap-model:high'",
                           "modelRoles.task: (missing) -> 'local/cheap-model:high'"])
 
     def test_a_config_without_a_model_roles_block_gains_one(self):
@@ -935,7 +955,10 @@ class SyncOmpTests(unittest.TestCase):
         self.assertEqual(fresh.read_text(encoding="utf-8"),
                          "theme:\n  light: light\nmodelRoles:\n"
                          "  S: local/hard-model\n  T: local/hard-model:low\n"
-                         "  task: local/cheap-model:high\n")
+                         "  task: local/cheap-model:high\n"
+                         "  designer: local/cheap-model:high\n"
+                         "  slow: local/cheap-model:high\n"
+                         "  smol: local/cheap-model:high\n")
 
     def test_a_config_with_a_non_block_model_roles_is_refused(self):
         fresh = self.root / "flow.yml"
@@ -1029,7 +1052,10 @@ class SyncOmpTests(unittest.TestCase):
         self.assertEqual(keys.count("S"), 1, text)
         self.assertEqual(keys.count('"S"'), 0, text)
         self.assertIn("  S: local/hard-model\n", text)
-        self.assertEqual(self.roles()["smol"], "local/smol-model")
+        # ``smol`` is a managed alias now, so its stale value is re-pointed and
+        # the quoted ``S`` key is not duplicated.
+        self.assertEqual(keys.count("smol"), 1, text)
+        self.assertEqual(self.roles()["smol"], "local/cheap-model:high")
 
     def test_a_single_quoted_model_roles_key_is_updated_in_place(self):
         self.config.write_text("modelRoles:\n  'T': local/stale-model\n", encoding="utf-8")
@@ -1147,13 +1173,14 @@ class SyncOmpRoundTripTests(unittest.TestCase):
         self.routing = self.route_for(model)
         self.assertTrue(self.sync()["written"])
         text = self.config.read_text(encoding="utf-8")
-        for key in ("N", "task"):
+        managed = ("N", "task", "smol", "slow", "designer")
+        for key in managed:
             # The one scalar YAML always reads back as this exact string.
             self.assertIn(f"  {key}: {json.dumps(model)}\n", text)
             self.assertEqual(json.loads(json.dumps(model)), model)
         parsed = yaml_read(text)
         if parsed is not None:
-            self.assertEqual(parsed["modelRoles"], {"N": model, "task": model})
+            self.assertEqual(parsed["modelRoles"], dict.fromkeys(managed, model))
         self.assertEqual(self.check(), 0)
         second = self.sync()
         self.assertEqual(second["drift"], [])
@@ -1182,7 +1209,8 @@ class SyncOmpRoundTripTests(unittest.TestCase):
                 self.assertEqual(text.count("modelRoles"), 1, text)
                 self.assertIn(f"{parent}:\n", text)
                 self.assertIn("  N: local/n-model\n", text)
-                self.assertIn("  smol: local/smol-model\n", text)
+                # ``smol`` is a managed alias now, so it is re-pointed too.
+                self.assertIn("  smol: local/n-model\n", text)
                 self.assertIn("  task: local/n-model\n", text)
                 self.assertEqual(self.check(), 0)
                 second = self.sync()
@@ -1198,6 +1226,159 @@ class SyncOmpRoundTripTests(unittest.TestCase):
         self.assertIn("modelRoles", str(caught.exception))
         self.assertIn("twice", str(caught.exception))
         self.assertEqual(self.config.read_text(encoding="utf-8"), duplicate)
+
+
+class SyncOmpRoleAliasesTests(unittest.TestCase):
+    """A fresh config pins OMP's subagent role aliases at the worker route.
+
+    The regression this guards: an OMP subagent named for ``smol``, ``slow`` or
+    ``designer`` (``scout``, ``librarian``, ``sonic``, ``reviewer``) is served
+    by its role alias. With the alias unset it silently falls back to OMP's own
+    heavy default — on EC2 that meant the expensive Gemini ``neon`` model
+    instead of the cheap DeepSeek worker. A fresh/empty ``config.yml`` must
+    therefore gain ``smol``, ``slow``, ``task`` and ``designer`` pointing at the
+    worker route.
+    """
+
+    #: The worker route is ``N`` (DeepSeek); ``T`` is a separate, non-worker
+    #: route, so an alias pointed at ``T`` is a visible mistake.
+    ROUTING = """\
+default_route: N
+
+defaults_by_role:
+  worker: N
+
+aliases:
+  deepseek: modal/deepseek-worker
+  opus: local/opus-model
+
+routes:
+  N:
+    model: deepseek
+    effort: high
+  T:
+    model: opus
+    effort: low
+"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.routing = write_routing(self.root, self.ROUTING)
+        self.agents = self.root / "agents"
+        self.agents.mkdir()
+
+    def sync(self, **overrides):
+        kwargs = dict(path=self.routing, config=self.config, agents_dir=self.agents)
+        kwargs.update(overrides)
+        return sync_omp_config(**kwargs)
+
+    def roles(self, path=None) -> dict:
+        """The ``modelRoles`` a plain reread of the config sees."""
+        roles, inside = {}, False
+        for line in (path or self.config).read_text(encoding="utf-8").splitlines():
+            if line.startswith("modelRoles:"):
+                inside = True
+                continue
+            if inside and line and not line.startswith(" "):
+                break
+            if inside and line.strip():
+                key, _, value = line.strip().partition(":")
+                roles[key] = value.split("#")[0].strip()
+        return roles
+
+    def test_an_empty_config_gains_every_subagent_alias_at_the_worker_model(self):
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        managed = self.sync()["managed"]
+        worker = "modal/deepseek-worker:high"
+        for key in ("smol", "slow", "task", "designer"):
+            self.assertEqual(managed[key], worker, key)
+        # And those keys land in the file itself.
+        roles = self.roles()
+        for key in ("smol", "slow", "task", "designer"):
+            self.assertEqual(roles[key], worker, key)
+
+    def test_the_aliases_point_at_the_worker_not_a_heavier_route(self):
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        self.sync()
+        roles = self.roles()
+        heavier = "local/opus-model:low"  # route T
+        for key in ("smol", "slow", "designer"):
+            self.assertNotEqual(roles[key], heavier, key)
+            self.assertEqual(roles[key], "modal/deepseek-worker:high", key)
+
+    def test_a_second_sync_is_idempotent(self):
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        self.assertTrue(self.sync()["written"])
+        before = self.config.read_text(encoding="utf-8")
+        second = self.sync()
+        self.assertEqual(second["drift"], [])
+        self.assertFalse(second["written"])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+
+    def test_check_reports_missing_aliases_as_drift_and_writes_nothing(self):
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        result = self.sync(check=True)
+        self.assertFalse(result["written"])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), "")
+        drifted = {line.split(":")[0].split(".")[1] for line in result["drift"]}
+        self.assertEqual(drifted, {"smol", "slow", "task", "designer"})
+
+    def test_a_route_of_the_same_name_beats_the_alias_default(self):
+        # A document that literally defines a ``smol`` route wins outright.
+        self.routing = write_routing(
+            self.root,
+            self.ROUTING + "  smol:\n    model: opus\n    effort: low\n")
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        self.sync()
+        self.assertEqual(self.roles()["smol"], "local/opus-model:low")
+
+    def test_an_omp_roles_table_overrides_one_alias(self):
+        self.routing = write_routing(
+            self.root,
+            self.ROUTING + "omp_roles:\n  smol: T\n")
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        self.sync()
+        roles = self.roles()
+        self.assertEqual(roles["smol"], "local/opus-model:low")   # overridden to T
+        self.assertEqual(roles["slow"], "modal/deepseek-worker:high")  # still worker
+        self.assertEqual(roles["designer"], "modal/deepseek-worker:high")
+
+    def test_an_omp_roles_table_naming_an_unknown_route_is_refused(self):
+        self.routing = write_routing(
+            self.root, self.ROUTING + "omp_roles:\n  smol: nope\n")
+        with self.assertRaises(ValueError) as caught:
+            load_routing(path=self.routing)
+        self.assertIn("omp_roles.smol", str(caught.exception))
+        self.assertIn("nope", str(caught.exception))
+
+    def test_an_agent_pinning_a_role_alias_is_also_covered(self):
+        # An agent may pin ``@smol`` (an OMP role alias), not just ``@N``.
+        (self.agents / "scout.md").write_text(
+            '---\nname: scout\nmodel: ["@smol"]\n---\n', encoding="utf-8")
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        result = self.sync()
+        self.assertEqual(self.roles()["smol"], "modal/deepseek-worker:high")
+        self.assertEqual(result["routes"], [])
+        self.assertEqual(result["managed"]["smol"], "modal/deepseek-worker:high")
+
+    def test_a_document_with_no_worker_default_manages_no_aliases(self):
+        # No worker default -> no alias is second-guessed (matches ``task``).
+        self.routing = write_routing(
+            self.root, self.ROUTING.replace("  worker: N\n", ""))
+        self.config = self.root / "config.yml"
+        self.config.write_text("", encoding="utf-8")
+        result = self.sync()
+        for alias in ("smol", "slow", "designer", "task"):
+            self.assertNotIn(alias, result["managed"], alias)
 
 
 class RoutingValueGuardTests(unittest.TestCase):

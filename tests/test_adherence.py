@@ -31,10 +31,12 @@ from otto.adherence import (
     GREEN,
     RED,
     UNKNOWN,
+    Subagent,
     Tick,
     append_tick,
     build_tick,
     evaluate,
+    max_concurrency,
     missing_markers,
     prompt_fingerprint,
     read_ticks,
@@ -551,6 +553,290 @@ class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
         self.assertFalse(tick.ok)
         self.assertIn("artifact_at_invalid", tick.reasons)
 
+
+class SubagentRecordTests(unittest.TestCase):
+    """Every wake record lists its subagents' check and observed provider/model.
+
+    The companion to the relay's host machinery: a wake that farmed work out
+    names each subagent and the provider/model read from its session file, so a
+    subagent silently running on another route makes the record ``RED``.
+    """
+
+    def _record(self, subagents, *, outcome="ran"):
+        return build_tick("alpha", "w1", outcome, at="2026-01-01T12:00:00Z",
+                          brief=_brief("p"), subagents=subagents)
+
+    def test_a_wake_lists_each_subagent_with_its_check_and_observed_model(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="provider-a/model-x", check="ok"),
+            {"role": "reviewer", "route": "N",
+             "observed": "provider-a/model-x", "check": "ok"}])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual([s.role for s in record.subagents], ["scout", "reviewer"])
+        self.assertEqual(record.subagents[0].observed, "provider-a/model-x")
+
+    def test_a_subagent_on_another_route_makes_the_record_red(self):
+        record = self._record([
+            Subagent(role="scout", route="N",
+                     observed="provider-b/model-y", check="mismatch")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_failed:scout:mismatch", record.reasons)
+        report = evaluate([record], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        cell = report["lanes"][0]["windows"][0]
+        self.assertEqual(cell["state"], RED)
+        self.assertIn("subagent_check_failed", cell["reason"])
+        self.assertEqual(cell["subagents"][0]["observed"], "provider-b/model-y")
+
+    def test_an_unreadable_subagent_session_reads_red(self):
+        # ``unknown`` is a declared verdict but not a passing one: a session file
+        # the reader could not open never proves the subagent ran on its route.
+        record = self._record([
+            Subagent(role="scout", route="N", observed="unknown", check="unknown")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_failed:scout:unknown", record.reasons)
+
+    def test_a_subagent_missing_its_observed_model_fails(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="", check="ok")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_observed_missing:scout", record.reasons)
+
+    def test_a_subagent_with_no_route_named_fails(self):
+        record = self._record([
+            Subagent(role="scout", route="", observed="m", check="ok")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_route_missing:scout", record.reasons)
+
+    def test_a_blank_verdict_fails_rather_than_defaulting_to_a_pass(self):
+        record = self._record([
+            Subagent(role="scout", route="N", observed="m", check="")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_check_unknown:scout:", record.reasons)
+
+    def test_a_malformed_subagent_entry_is_not_silently_dropped(self):
+        record = self._record([42])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_role_missing:0", record.reasons)
+
+    def test_a_locked_tick_with_no_subagents_stays_green(self):
+        record = self._record([], outcome="locked")
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.subagents, ())
+
+    def test_the_record_round_trips_through_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = self._record([
+                Subagent(role="scout", route="N", observed="m", check="ok")])
+            append_tick(root, record)
+            ticks, error = read_ticks(root)
+            self.assertIsNone(error)
+            self.assertEqual(ticks[0].as_dict(), record.as_dict())
+            self.assertEqual(ticks[0].subagents[0].role, "scout")
+
+    def test_read_back_keeps_a_non_ok_subagent_red(self):
+        # The C10 P1-4 defect class: a record edited to say ``ok: true`` must not
+        # hide a subagent that ran on another route.
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            "lane": "alpha", "window": "w1", "outcome": "ran",
+            "at": "2026-01-01T12:00:00Z", "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS),
+            "subagents": [{"role": "scout", "route": "N",
+                           "observed": "provider-b/model-y",
+                           "check": "mismatch"}]})
+        self.assertFalse(tick.ok)
+        report = evaluate([tick], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+
+    def test_a_record_whose_subagent_list_cannot_be_read_is_not_green(self):
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            "lane": "alpha", "window": "w1", "outcome": "ran",
+            "at": "2026-01-01T12:00:00Z", "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS), "subagents": {"role": "scout"}})
+        self.assertFalse(tick.ok)
+        self.assertIn("subagents_invalid", tick.reasons)
+
+    def test_the_supervisor_carries_subagents_into_the_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supervisor = Supervisor(
+                {"lanes": [{"name": "alpha"}], "adherence": {"windowSeconds": WINDOW}},
+                launch=lambda config: LaneRun(
+                    brief=_brief("p"),
+                    subagents=[Subagent(role="scout", route="N", observed="m",
+                                        check="mismatch")]),
+                control_dir=root / "control", session_root=root / "sessions", pid=1)
+            supervisor.run_once(now=NOW)
+            ticks, error = read_ticks(root / "control")
+            self.assertIsNone(error)
+            self.assertEqual([t.subagents[0].check for t in ticks], ["mismatch"])
+            self.assertFalse(ticks[0].ok)
+
+
+class WorkerConcurrencyTests(unittest.TestCase):
+    """A wake record shows *whether workers ran together*, not only how many.
+
+    Each subagent carries the instants it ran and the tick carries the largest
+    number running at once: three workers sent one after another report ``1``
+    and three sent in one call report ``3``, so a busy-looking list of workers
+    that in truth ran one at a time can never be read as a fan-out.
+    """
+
+    def _record(self, subagents, *, outcome="ran"):
+        return build_tick("alpha", "w1", outcome, at="2026-01-01T12:00:00Z",
+                          brief=_brief("p"), subagents=subagents)
+
+    def _worker(self, name, started, ended):
+        return Subagent(role=name, route="N", observed="provider-a/model-x",
+                        check="ok", started=started, ended=ended)
+
+    def test_three_workers_sent_one_after_another_report_one(self):
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z"),
+            self._worker("b", "2026-01-01T12:00:30Z", "2026-01-01T12:01:00Z"),
+            self._worker("c", "2026-01-01T12:01:00Z", "2026-01-01T12:01:30Z")])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.max_concurrency, 1)
+        self.assertEqual(max_concurrency(record.subagents), 1)
+
+    def test_three_workers_sent_in_one_call_report_three(self):
+        record = self._record([
+            self._worker(name, "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z")
+            for name in ("a", "b", "c")])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.max_concurrency, 3)
+        self.assertEqual(max_concurrency(record.subagents), 3)
+
+    def test_a_staggered_overlap_reports_the_peak_not_the_total(self):
+        # b overlaps a; c starts only after both have ended, so the peak is 2.
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:20Z"),
+            self._worker("b", "2026-01-01T12:00:10Z", "2026-01-01T12:00:30Z"),
+            self._worker("c", "2026-01-01T12:00:40Z", "2026-01-01T12:00:50Z")])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.max_concurrency, 2)
+
+    def test_a_worker_the_record_cannot_place_in_time_reads_unknown_not_one(self):
+        # No worker carries a placeable interval, so the peak is unknown: a
+        # record that placed nothing in time may never claim they ran alone.
+        record = self._record([
+            Subagent(role="scout", route="N", observed="m", check="ok")])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertIsNone(record.max_concurrency)
+        self.assertNotIn("started", record.as_dict()["subagents"][0])
+
+    def test_an_unplaceable_worker_is_left_out_of_the_peak(self):
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z"),
+            self._worker("b", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z"),
+            Subagent(role="c", route="N", observed="m", check="ok",
+                     started="2026-01-01T12:00:00Z")])
+        self.assertTrue(record.ok, record.reasons)
+        self.assertEqual(record.max_concurrency, 2)
+
+    def test_a_worker_that_ends_before_it_starts_fails(self):
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:30Z", "2026-01-01T12:00:00Z")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_ended_before_started:a", record.reasons)
+
+    def test_an_unparseable_stamp_fails_rather_than_reading_as_absent(self):
+        record = self._record([
+            Subagent(role="a", route="N", observed="m", check="ok",
+                     started="not-a-timestamp", ended="2026-01-01T12:00:00Z")])
+        self.assertFalse(record.ok)
+        self.assertIn("subagent_started_invalid:a", record.reasons)
+
+    def test_the_record_round_trips_with_its_instants_and_peak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = self._record([
+                self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z"),
+                self._worker("b", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z")])
+            append_tick(root, record)
+            ticks, error = read_ticks(root)
+            self.assertIsNone(error)
+            self.assertEqual(ticks[0].as_dict(), record.as_dict())
+            self.assertEqual(ticks[0].max_concurrency, 2)
+            self.assertEqual(ticks[0].subagents[0].started, "2026-01-01T12:00:00Z")
+
+    def test_a_record_that_drops_the_peak_its_workers_imply_is_not_green(self):
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z")])
+        data = record.as_dict()
+        del data["max_concurrency"]
+        tick = Tick.from_dict(data)
+        self.assertFalse(tick.ok)
+        self.assertIn("max_concurrency_missing", tick.reasons)
+
+    def test_a_record_edited_to_a_flattering_peak_is_not_green(self):
+        record = self._record([
+            self._worker("a", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z"),
+            self._worker("b", "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z")])
+        data = record.as_dict()
+        data["max_concurrency"] = 1
+        tick = Tick.from_dict(data)
+        self.assertFalse(tick.ok)
+        self.assertIn("max_concurrency_mismatch", tick.reasons)
+
+    def test_a_peak_with_no_worker_to_place_it_is_not_green(self):
+        data = self._record([
+            Subagent(role="a", route="N", observed="m", check="ok")]).as_dict()
+        data["max_concurrency"] = 3
+        tick = Tick.from_dict(data)
+        self.assertFalse(tick.ok)
+        self.assertIn("max_concurrency_mismatch", tick.reasons)
+
+    def test_a_record_written_before_this_field_still_reads_green(self):
+        # The change is additive: a record with no instants and no peak is
+        # exactly what the v1 writer produced and still passes read-back.
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            "lane": "alpha", "window": "w1", "outcome": "ran",
+            "at": "2026-01-01T12:00:00Z", "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS),
+            "subagents": [{"role": "scout", "route": "N", "observed": "m",
+                           "check": "ok"}]})
+        self.assertTrue(tick.ok, tick.reasons)
+        self.assertIsNone(tick.max_concurrency)
+
+    def test_the_report_carries_the_peak_for_each_window(self):
+        record = self._record([
+            self._worker(name, "2026-01-01T12:00:00Z", "2026-01-01T12:00:30Z")
+            for name in ("a", "b", "c")])
+        report = evaluate([record], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        cell = report["lanes"][0]["windows"][0]
+        self.assertEqual(cell["state"], GREEN)
+        self.assertEqual(cell["max_concurrency"], 3)
+
+    def test_the_command_shows_the_peak_per_window(self):
+        stamp = _window(NOW)
+        record = build_tick("alpha", stamp, "ran", at=stamp, brief=_brief("p"),
+                            subagents=[
+                                self._worker(name, stamp, stamp)
+                                for name in ("a", "b", "c")],
+                            artifact_at=stamp)
+        self.assertEqual(record.max_concurrency, 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            append_tick(root, record)
+            from otto.cli import main
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(["adherence", "--record", str(root / ADHERENCE_NAME),
+                             "--lane", "alpha", "--windows", "1",
+                             "--window-seconds", str(WINDOW),
+                             "--now", "2026-01-01T12:00:00Z"])
+        self.assertEqual(code, 0)
+        self.assertIn("workers=3", out.getvalue())
 
 
 if __name__ == "__main__":  # pragma: no cover
