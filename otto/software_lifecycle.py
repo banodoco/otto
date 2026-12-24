@@ -284,6 +284,44 @@ def _current_lanes(workspace, name: str) -> str:
     return str(sum(1 for edge in memberships if records[edge.source].status in CURRENT))
 
 
+
+
+def _carry_facts(workspace, name: str, target) -> dict:
+    """The ``project-move`` carry facts, read from the declared graph.
+
+    A live carry may start from a lane that is *still running*: the source lane
+    is not required to be historical first, because the one atomic carry PR
+    retargets both releases together. The move's own evidence names the exact
+    sending lane (``source_lane``) and the canonical project identity being
+    moved (``evidence-ref``); facts over the canonical records, never prose,
+    and an unresolvable target leaves them unset so the declared guards refuse
+    instead of fabricating.
+    """
+    from .delivery_guards import CURRENT, _graph
+    from .ids import RecordRef
+
+    records, index = _graph(workspace)
+    memberships = [records[edge.source]
+                   for edge in index.incoming(RecordRef("project", name), "includes-project")]
+    # The sending lane is the lane the caller names, or the project's single
+    # live membership. The argument is the lane ID the manifest declares
+    # (``old``); the record ref is canonical (``lane:old``), so both spellings
+    # resolve. Ambiguity resolves nothing rather than an arbitrary edge, so the
+    # declared guards refuse instead of moving the wrong lane.
+    def named(record):
+        ref = str(record.ref)
+        return target is not None and ref in (str(target), f"lane:{target}")
+
+    if target is not None:
+        candidate = next((m for m in memberships if named(m)), None)
+    else:
+        live = sorted((m for m in memberships if m.status in CURRENT), key=lambda m: str(m.ref))
+        candidate = live[0] if len(live) == 1 else None
+    if candidate is None:
+        return {}
+    return {"source_lane": str(candidate.ref)}
+
+
 def _governing_brief(workspace, name: str) -> str | None:
     """The accepted brief revision a project's live lane is running under.
 
@@ -423,6 +461,13 @@ def read_lifecycle(invocation):
             values["brief"] = brief
     elif invocation.command == "project-move":
         fields["current-lanes"] = _current_lanes(workspace, name)
+        # A live carry's source lane may still be running, so the move's facts
+        # come from the canonical graph rather than the caller: the sending
+        # lane (``from``, since ``to`` is the receiving lane) and the exact
+        # moved identity. They are top-level state paths, so the declared
+        # ``carry`` effect can bind them; the pack's authored prose stays in
+        # its own record fields.
+        values.update(_carry_facts(workspace, name, invocation.arguments.get("from")))
     elif invocation.command == "project-complete":
         errors = _completion_errors(invocation, name)
         if errors is not None:

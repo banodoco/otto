@@ -18,6 +18,7 @@ from otto.checks import Context, workspace_registry
 from otto.delivery import delivery_setup
 from otto.config import load_workspace
 from otto.delivery_guards import resolve_card_evidence
+from otto.ids import RecordRef
 from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
@@ -114,9 +115,14 @@ class DeliveryGuardsTests(unittest.TestCase):
         return target
 
     def release(self, name, status, *lanes):
-        return self.write(f"releases/{name}.md", f"# {name}\n\n**Status:** {status}\n\n"
+        # A carry is only read from a release the delivery template owns, so
+        # every fixture release declares its Draft/Final record state and the
+        # template's Carried work table, exactly as the generated record does.
+        return self.write(f"releases/{name}.md",
+                          f"# {name}\n\n**Status:** {status}\n\n**Record state:** Draft\n\n"
                           "## Relationships\n\n" + HEADER +
-                          "".join(f"| has-lane | lane:{lane} | delivery |\n" for lane in lanes))
+                          "".join(f"| has-lane | lane:{lane} | delivery |\n" for lane in lanes)
+                          + "\n## Carried work\n\n" + self.CARRY_HEADER)
 
     def lane(self, release, name, status, *projects):
         return self.write(f"releases/{release}/briefs/{name}.md",
@@ -489,6 +495,14 @@ class DeliveryGuardsTests(unittest.TestCase):
                         "| --- | --- | --- | --- |\n"
                         "| release-ready | candidate-build | manager-one | pass |\n"
                         "| release-ready | installed-package | manager-one | pass |\n")
+        # Freeze is only reachable once the release's own allocation has
+        # nothing open, so the fixture's two projects finish their work first.
+        for project in ("first", "second"):
+            tasks = self.root / f"projects/{project}/tasks.md"
+            tasks.write_text(tasks.read_text().replace(
+                "| [ ] |", f"| [x] [MERGED]({RECEIPT}) |"))
+            plan = self.root / f"projects/{project}/plan.md"
+            plan.write_text(plan.read_text().replace("**Status:** queued", "**Status:** done"))
         self.publish()
         identity = dict(release="release:current", gate="release-ready",
                         source=self.context["source"], candidate=self.context["source"],
@@ -517,6 +531,139 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertRefused(refused, "stale qualification packet identity")
         print("RD-5 FIX stale qualification:", "; ".join(refused.missing))
         self.assertEqual(self.snapshot(), before)
+
+    CARRY_HEADER = ("| Item | From | To | Decision | Evidence | Remaining | Continuation |"
+                    " Reviews used | Received |\n"
+                    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+
+    def carry_row(self, release, item, target, *, source="current"):
+        """Append one ``Carried work`` row to a release record.
+
+        The row is inserted into the ``## Carried work`` table itself, so a
+        record that later grows further sections keeps one contiguous table.
+        """
+        path = self.root / f"releases/{release}.md"
+        row = (f"| {item} | release:{source} | release:{target} | carry-1 | "
+               f"[{RECEIPT}]({RECEIPT}) | A-1 remains | branch@abc123 | 1 of 1 | "
+               "manager-one session-one · schedule:pulse |")
+        lines = path.read_text().rstrip("\n").split("\n")
+        if "## Carried work" not in lines:
+            lines += ["", "## Carried work", ""] + self.CARRY_HEADER.rstrip("\n").split("\n")
+        start = lines.index("## Carried work")
+        end = start + 1
+        while end < len(lines) and (lines[end].startswith("|") or lines[end] == ""):
+            if lines[end].startswith("## ") or (lines[end] and not lines[end].startswith("|")):
+                break
+            end += 1
+        while end > start and lines[end - 1] == "":
+            end -= 1
+        lines.insert(end, row)
+        path.write_text("\n".join(lines) + "\n")
+
+    def receiving_release(self, name="next", *, status="running"):
+        """A receiving release whose one lane holds a project distinct from current's."""
+        create_project(load_workspace(self.root), name, template="standard")
+        tasks = self.root / f"projects/{name}/tasks.md"
+        tasks.write_text(tasks.read_text().replace(
+            "| | | | | | |", "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+        self.release(name, "active", f"{name}-lane")
+        self.lane(name, f"{name}-lane", status, name)
+
+    def test_one_sided_carry_is_rejected_by_the_default_check(self):
+        """An atomic carry PR that moved only one side fails every pass."""
+        self.receiving_release()
+        # Only the sending release names the carry; the receiving release's
+        # matching incoming row is missing, so the two directions disagree.
+        self.carry_row("current", "project:first", "next")
+        errors = self.check()
+        self.assertTrue(any("reconcile outgoing and incoming carry" in error
+                            for error in errors), errors)
+        print("R N4 one-sided carry:", "; ".join(errors))
+        # The same defect is reported by the invariant used inside qualification.
+        workspace = load_workspace(self.root)
+        with self.assertRaisesRegex(ValueError, "reconcile outgoing and incoming carry"):
+            delivery_guards._carry_invariants(workspace, *delivery_guards._graph(workspace))
+
+    def test_live_carry_from_a_running_source_lane_is_accepted(self):
+        """A carry out of a still-running lane is valid; both rows land together."""
+        self.receiving_release()
+        # The source lane stays ``running`` — not historical — and the moved
+        # project has already left it. This is the single end state the one
+        # atomic carry PR produces: the incoming lane holds the moved project
+        # while the sending lane keeps the projects that stayed.
+        self.lane("current", "continuing", "running", "first")
+        self.lane("next", "next-lane", "running", "next", "second")
+        # The one atomic carry PR: the outgoing row on the sending release and
+        # the matching incoming row on the receiving one, moved together.
+        self.carry_row("current", "project:second", "next")
+        self.carry_row("next", "project:second", "next", source="current")
+        workspace = load_workspace(self.root)
+        records, index = delivery_guards._graph(workspace)
+        self.assertEqual(delivery_guards._carry_rows(workspace, records, index),
+                         {(RecordRef("release", "current"), "project:second"): {
+                             "Item": "project:second", "From": "release:current",
+                             "To": "release:next", "Decision": "carry-1",
+                             "Evidence": f"[{RECEIPT}]({RECEIPT})", "Remaining": "A-1 remains",
+                             "Continuation": "branch@abc123", "Reviews used": "1 of 1",
+                             "Received": "manager-one session-one · schedule:pulse"}})
+        self.assertEqual(self.check(), [])
+        self.assertEqual(delivery_guards.open_uncarried(workspace, records, index,
+                                                        RecordRef("release", "current")),
+                         ("project:first", "task:first/A-1"))
+
+    def test_freeze_is_refused_while_open_uncarried_is_non_empty(self):
+        """The default-owned work list blocks the Freeze until it is carried."""
+        path = self.root / "releases/current.md"
+        path.write_text(path.read_text() + "\n## Qualification\n\n"
+                        "| Gate | Claim | Receiver | Requirement |\n| --- | --- | --- | --- |\n"
+                        "| release-ready | candidate-build | manager-one | pass |\n"
+                        "| release-ready | installed-package | manager-one | pass |\n")
+        self.publish()
+        workspace = load_workspace(self.root)
+        records, index = delivery_guards._graph(workspace)
+        release = RecordRef("release", "current")
+        self.assertEqual(delivery_guards.open_uncarried(workspace, records, index, release),
+                         ("project:first", "project:second",
+                          "task:first/A-1", "task:second/A-1"))
+        self.assertIn("Freeze requires a carry row", self.qualify())
+        # Carry both projects to a receiving release; the Freeze is then clear.
+        # The one PR moves both sides: the incoming lane takes the carried
+        # projects, and the sending release keeps their rows as provenance.
+        self.receiving_release()
+        self.lane("next", "next-lane", "running", "next", "first", "second")
+        for project in ("first", "second"):
+            self.carry_row("current", f"project:{project}", "next")
+            self.carry_row("next", f"project:{project}", "next", source="current")
+        self.publish()
+        workspace = load_workspace(self.root)
+        records, index = delivery_guards._graph(workspace)
+        self.assertEqual(delivery_guards.open_uncarried(workspace, records, index, release), ())
+        self.assertNotIn("Freeze requires a carry row", self.qualify())
+
+    def qualify(self):
+        """Run the release-qualification preflight and return its refusals."""
+        identity = dict(release="release:current", gate="release-ready",
+                        source=self.context["source"], candidate=self.context["source"],
+                        tree=self.git(self.repo, "rev-parse", "HEAD^{tree}"),
+                        version="1.2.3", artifact="a" * 64, installed="b" * 64)
+
+        def claim(name, **extra):
+            return dict(claim=name, receiver="manager-one", identity=dict(identity),
+                        receipt=RECEIPT, verdict="pass", proof="exact fixture proof",
+                        proof_kind="command", exit=0, observations=1,
+                        result="observed pass", **extra)
+        packet = dict(identity=dict(identity), claims=[
+            claim("candidate-build", built_from=identity["candidate"],
+                  built_tree=identity["tree"], artifact_sha256=identity["artifact"]),
+            claim("installed-package", installed_from_sha256=identity["artifact"],
+                  installed_record_sha256=identity["installed"],
+                  installed_version=identity["version"])])
+        evidence = self.outer / "qualification.json"
+        evidence.write_text(json.dumps(packet))
+        args = dict(identity, evidence_file=str(evidence))
+        argv = [arg for key, value in args.items() for arg in ("--" + key.replace("_", "-"), value)]
+        receipt = invoke(load_workspace(self.root), "delivery-qualification", argv, dry_run=True)
+        return "; ".join(receipt.missing)
 
     def test_adapter_precedence_is_visible_and_cross_kind_collision_refuses(self):
         config = self.root / "otto.toml"

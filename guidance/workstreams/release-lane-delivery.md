@@ -206,10 +206,11 @@ Use [Release qualification and closure](release-qualification.md#procedure). The
 Two triggers start qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence).
 
 - **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.
-- **Automatic Freeze and full qualification** — once **all three** hold, within **one Fast Pulse**:
+- **Automatic Freeze and full qualification** — once **all four** hold, within **one Fast Pulse**:
   1. every plan and fix row is `merged` on `release/<N>/main` or explicitly `carried` (no row still open);
   2. **zero** new failures against the served release on the exact head;
-  3. `unresolved(release) == []` — every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) has reached one terminal state (`landed`, `carried` or `declined`).
+  3. `unresolved(release) == []` — every [miscellaneous-contribution intake row](#lead-owned-miscellaneous-contributions) has reached one terminal state (`landed`, `carried` or `declined`);
+  4. `open_uncarried(release) == []` — every item the release's own lanes still allocate has an atomic carry PR ([One Atomic Carry PR](#one-atomic-carry-pr-single-owner)). The `delivery-qualification` gate refuses Freeze while this is non-empty, so a remaining item is carried (its PR opened, not merged) before the bar is declared met. A gate blocks that merge, never the opening of the carry PR.
 
   At that point the Release Lead freezes the exact integrated candidate and runs the full qualification in the same pass. No separate authorisation is needed: the trigger *is* the authorisation within the release's accepted bar.
 
@@ -235,6 +236,17 @@ If the tail is **entangled** with landed work — a shared surface, pin or contr
 Freeze or identify the exact integrated candidate as the local bar requires. Separate project acceptance, package/release publication, installed artifact identity and actual consumer adoption. A version string, tag, reviewed PR or merged project does not establish qualification. Verify the immutable source-to-artifact mapping and actual authorized publication decision; do not move tags or consumer pins, turn on live automation, or spend without authority. Required missing/stale proof blocks qualification; explicitly record accepted limitations at the proper decision level. Use the selected workspace's accepted qualification/publication/carry procedure and guard when available; the lead remains the accountable receiver for missing claims. If the required guard or integrated proof does not exist, stop at that boundary rather than inventing a passing check or publication command. This page only hands off those decisions and evidence.
 
 When work is carried, the lead and receiving owner record moved scope, existing canonical project/task and continuing lane refs, exact continuation head, decisions, holds, evidence, consumed reviews, actual receiver or explicitly unassigned state. Preserve the sending release's historical result; do not duplicate the lane or overwrite progress. Reconcile retained writers and changed local custody before continuing.
+
+##### One Atomic Carry PR (single owner)
+
+Every carry is **one pull request, authored by the source Release Lead, inside one Fast Pulse**. It moves the whole carry in a single reviewable diff — both release pages' `Carried work` rows, every affected lane brief, and any partial rows — so the sending release stops owning the work and the receiving release starts, in the same commit. A carry is never opened as two PRs, never left one-sided, and never staged across two pulses.
+
+- **Source Release Lead authors it.** The source lead opens the one PR that adds the outgoing row under `From`, the matching incoming row under the receiving release (`To`), the lane-brief membership and any partial rows. A `project-move` from a **running** source lane is valid: the live lane stays `running` and its branch is retargeted in the same PR, so the source lane is never required to go historical first.
+- **Receiving Release Lead reviews it.** The receiving lead confirms the incoming row, the continuation head, the receiver and the lane membership, then records the acceptance on the PR. It does not re-author the carry.
+- **Owner merges if required.** Where the local contribution route requires the Owner's merge, the Owner performs it on the reviewed PR.
+- **Gates may block the merge, never the opening of the PR.** Checks, guards and reviews run against the open PR; a red gate blocks merge and is fixed in the same PR. It is never a reason to withhold, split or delay opening the carry — an unopened carry is a lost handoff, while a failing-but-open carry is a bounded fix.
+
+Because both sides land together, `delivery-invariants` reconciles the two rows on every pass and a carried project is no longer counted as the source release's active work. Do not open the receiving release's lane without the sending release's row in the same PR; the one-sided carry is exactly the defect this rule removes.
 
 ##### Continuous-Execution Carry Invariant
 

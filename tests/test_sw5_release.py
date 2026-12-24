@@ -9,6 +9,7 @@ from otto import checks, transitions
 from otto.config import load_workspace
 from otto.declarations import DecisionEvidence, StateRead
 from otto.delivery import RESOURCES, _new_records
+from otto.delivery_guards import _graph
 from otto.dispatch_types import TaskState
 from otto.ids import RecordRef
 from otto.records import load_records
@@ -313,3 +314,74 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("expected previous content", str(result))
         self.assertEqual(self.release.read_text(), self.draft + "Late edit\n")
+
+    def graph(self):
+        return _graph(load_workspace(self.root))
+
+    def test_one_sided_carry_fails_the_default_invariants(self):
+        """The atomic carry PR must move both releases in the same change."""
+        from otto.delivery_guards import _carry_invariants
+
+        # Drop the receiving release's incoming row, leaving the sending side
+        # alone exactly as a half-applied carry would.
+        self.next.write_text(self.next.read_text().replace(CARRY, ""))
+        workspace = load_workspace(self.root)
+        with self.assertRaisesRegex(ValueError, "reconcile outgoing and incoming carry"):
+            _carry_invariants(workspace, *self.graph())
+        # Restoring both sides reconciles cleanly, with no residue.
+        header = ("| Item | From | To | Decision | Evidence | Remaining | Continuation |"
+                  " Reviews used | Received |\n"
+                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+        self.next.write_text("# Next\n\n**Status:** queued\n\n**Record state:** Draft\n\n"
+                             "## Carried work\n\n" + header + CARRY + "\n")
+        self.assertEqual(_carry_invariants(workspace, *self.graph()), [])
+
+    def test_open_uncarried_names_only_the_releases_own_unmoved_work(self):
+        """A carried task leaves the release; nothing else stays open here."""
+        from otto.delivery_guards import open_uncarried
+
+        workspace = load_workspace(self.root)
+        records, index = self.graph()
+        # ``T-2`` is carried outright and ``T-1`` is terminal with evidence,
+        # so the release's own books are clear.
+        self.assertEqual(open_uncarried(workspace, records, index, REF), ())
+
+    def test_freeze_is_refused_while_a_release_item_is_uncarried(self):
+        """Qualification refuses the Freeze until every item is carried."""
+        from otto.delivery_guards import _carry_invariants, open_uncarried
+
+        # Remove the carry entirely: ``T-2`` is still open on this release, so
+        # its own books are not clear and the Freeze is refused.
+        self.release.write_text(self.draft.replace(CARRY, ""))
+        self.next.write_text(self.next.read_text().replace(CARRY, ""))
+        workspace = load_workspace(self.root)
+        records, index = self.graph()
+        # ``T-2`` is still open and its project is not done, so both the task
+        # and the project remain on this release's books.
+        self.assertEqual(open_uncarried(workspace, records, index, REF),
+                         ("project:client", "task:client/T-2"))
+        self.assertEqual(_carry_invariants(workspace, *self.graph()), [])
+        # With both sides carried again, nothing is left open on this release.
+        header = ("| Item | From | To | Decision | Evidence | Remaining | Continuation |"
+                  " Reviews used | Received |\n"
+                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+        self.release.write_text(self.draft)
+        self.next.write_text("# Next\n\n**Status:** queued\n\n**Record state:** Draft\n\n"
+                             "## Carried work\n\n" + header + CARRY + "\n")
+        workspace = load_workspace(self.root)
+        records, index = self.graph()
+        self.assertEqual(open_uncarried(workspace, records, index, REF), ())
+
+    def test_live_carry_resolves_both_directions(self):
+        """A carry out of a still-running lane resolves both directions."""
+        from otto.delivery_guards import _carry_rows
+
+        workspace = load_workspace(self.root)
+        records, index = self.graph()
+        self.assertEqual(_carry_rows(workspace, records, index),
+                         {(REF, "task:client/T-2"): {
+                             "Item": "task:client/T-2", "From": "release:winter",
+                             "To": "release:17", "Decision": "decision-7",
+                             "Evidence": "proof-8", "Remaining": "Finish import",
+                             "Continuation": "branch@abc123", "Reviews used": "1 of 1",
+                             "Received": "accepted-9"}})

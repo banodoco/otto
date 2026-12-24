@@ -73,6 +73,8 @@ For each promise, enter its milestone, claim, accountable receiver and requireme
 
 An outgoing row names this release under From. The receiving release shows the same row under its incoming work with its own identity under To. Use canonical references such as `task:client/T-1` or `project:client`. For an explicitly unassigned destination use `backlog` and cite its disposition under Received. Keep the continuation head, holds and reviews used against the original allowance. A row records evidence only. Use `project-move` separately for a whole-project transfer.
 
+Both sides of one carry land in the **one atomic carry PR** the source Release Lead authors inside one Fast Pulse; see **One Atomic Carry PR** in `otto guidance show otto:workstreams/release-lane-delivery`. The outgoing and incoming rows move together, so a one-sided row is a defect `delivery-invariants` reports. **Received** names the *live* receiving side, never a bare date: the receiving Release Lead's session ID plus its schedule ID (`<session-id> · schedule:<schedule-id>`), or `backlog` with the disposition that placed it there. A carried project leaves this release's active work — it is no longer allocated under a lane here, and `open_uncarried(release)` is empty once the carry lands.
+
 | Item | From | To | Decision | Evidence | Remaining | Continuation | Reviews used | Received |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 

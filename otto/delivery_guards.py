@@ -242,11 +242,18 @@ def register_checks(workspace):
     def run(context):
         try:
             records, index = _graph(workspace)
-            return _invariants(workspace, records, index)
+            # Two-sided carry evidence is a default property of the declared
+            # graph: an atomic carry PR that moved only one side, or a carried
+            # project still counted as the release's own active work, is a
+            # defect on every pass, not only at Final.
+            errors = _invariants(workspace, records, index)
+            errors.extend(_carry_invariants(workspace, records, index))
+            return errors
         except (OSError, UnicodeError, ValueError) as exc:
             return [str(exc)]
     return (Check("delivery-invariants", "always",
-                  "Check declared current delivery membership and completion", run),
+                  "Check declared current delivery membership, carry reconciliation and completion",
+                  run),
             Check("delivery-qualification-policy", "always",
                   "Check authored release claim tables and named receivers",
                   lambda context: _qualification_policy_check(workspace)))
@@ -878,8 +885,16 @@ def inspect_qualification(workspace, args):
             records, index = _graph(live)
             release = _ref(records, "release", identity["release"])
             errors = _invariants(live, records, index)
+            errors.extend(_carry_invariants(live, records, index))
             if _state(records[release]) not in READY:
                 errors.append("qualification requires an active or running release")
+            # Freeze is refused while any allocated item of the release has no
+            # carry row: authority must land before the bar is declared met,
+            # and a carry only ever moves rows, never blocks opening its PR.
+            uncarried = open_uncarried(live, records, index, release)
+            if uncarried:
+                errors.append(f"{release}: Freeze requires a carry row for "
+                              + ", ".join(uncarried))
             paths = [records[release].source.path]
             lanes = index.outgoing(release, "has-lane")
             if not lanes:
@@ -1321,7 +1336,14 @@ def _carry_rows(workspace, records, index):
                     raise ValueError(f"{row.source}: expected one canonical {item}")
             else:
                 project = _ref(records, "project", item)
-            if not any(edge.target == project for lane in index.outgoing(sender, "has-lane")
+            # The atomic carry PR either side may be the one holding the
+            # allocation: a not-yet-retargeted sending lane still lists it,
+            # while a landed retarget lists it on the receiver. Both are the
+            # same carry; only a *neither*-side allocation is unallocated.
+            holders = (sender,) if receiver is None else (sender, receiver)
+            if not any(edge.target == project
+                       for holder in holders
+                       for lane in index.outgoing(holder, "has-lane")
                        for edge in index.outgoing(lane.target, "includes-project")):
                 raise ValueError(f"{sender}: unallocated carry {item}")
             rows = sends if ref == sender else receives
@@ -1381,6 +1403,103 @@ def _release_allocation(workspace, records, index, ref, sends, tasks):
         if row["To"] == str(ref) and item not in allocated:
             raise ValueError(f"{ref}: allocate incoming carry {item}")
     return allocation
+
+
+def _release_items(workspace, records, index, ref):
+    """Canonical ids the release's governing lanes hold, as one inventory.
+
+    Each governing lane's ``includes-project`` edge contributes the project ref
+    and every canonical ``task:<project>/<id>`` row that project declares. This
+    is derived once from the relationship graph and pack rows, so the Freeze
+    trigger and ``open_uncarried`` read the same objects rather than two prose
+    paraphrases of them.
+    """
+    from .dispatch_types import canonical_task
+
+    items = {}
+    for lane in index.outgoing(ref, "has-lane"):
+        for edge in index.outgoing(lane.target, "includes-project"):
+            project = records[edge.target]
+            ids = {str(project.ref)}
+            for row in _tasks(workspace, project):
+                if row.well_formed and row.task_id:
+                    ids.add(canonical_task(f"task:{project.ref.id}/{row.task_id}"))
+            items[str(lane.target)] = items.get(str(lane.target), set()) | ids
+    return items
+
+
+def open_uncarried(workspace, records, index, ref):
+    """Canonical allocation items under ``ref`` that Freeze still owes work on.
+
+    Returns the sorted canonical ids (``project:<id>`` and
+    ``task:<project>/<id>``) the release allocates *and* has not resolved by
+    either of the two terminal facts:
+
+    - **finished** — the task row is ``[x]`` with its evidence link, or the
+      whole project is ``done`` with complete rows; or
+    - **carried** — the item, or the project containing it, names this release
+      as ``From`` in a valid two-sided carry row.
+
+    Everything else is *open*: work the release still owns outright. An empty
+    tuple means a Freeze has nothing still owing on its own books, which is the
+    condition ``inspect_qualification`` requires. Read from canonical records
+    and ``tasks.md`` rows only, never from prose.
+    """
+    from .dispatch_types import canonical_task
+
+    carried = set()
+    for sender, item in _carry_rows(workspace, records, index):
+        if sender != ref:
+            continue
+        carried.add(item)
+        if item.startswith("task:"):
+            carried.add("project:" + canonical_task(item)[5:].split("/")[0])
+    open_items = set()
+    for lane in index.outgoing(ref, "has-lane"):
+        for edge in index.outgoing(lane.target, "includes-project"):
+            project = records[edge.target]
+            rows = _tasks(workspace, project)
+            whole_carried = str(project.ref) in carried
+            completed = all(row.progress.startswith("[x]") for row in rows) if rows else False
+            if not (whole_carried or (_state(project) == "done" and completed)):
+                open_items.add(str(project.ref))
+            for row in rows:
+                if not row.well_formed or not row.task_id:
+                    continue
+                item = canonical_task(f"task:{project.ref.id}/{row.task_id}")
+                if not (row.progress.startswith("[x]") or whole_carried or item in carried):
+                    open_items.add(item)
+    return tuple(sorted(open_items))
+
+
+def _carry_invariants(workspace, records, index):
+    """Default-pass carry reconciliation over the declared graph.
+
+    ``_carry_rows`` validates the two-sided evidence itself, so running it here
+    makes a one-sided carry a *default* failure rather than a Final-only one,
+    on every pass rather than only at Final. Two-sided means an outgoing row on
+    the sending release and the matching incoming row on the receiving one: an
+    atomic carry PR that moved only one side is exactly what disagrees here.
+
+    A *whole-project* carry also retires the project from the sending release's
+    active work: while the sending lane still ``includes-project``s it, the
+    project is counted twice. A task-level carry leaves the project allocated —
+    only that task moved — so it is not reported.
+    """
+    errors = []
+    sends = _carry_rows(workspace, records, index)
+    for ref in sorted(records, key=str):
+        if ref.kind != "release":
+            continue
+        carried_projects = {item for sender, item in sends
+                            if sender == ref and not item.startswith("task:")}
+        for lane in index.outgoing(ref, "has-lane"):
+            for edge in index.outgoing(lane.target, "includes-project"):
+                project = records[edge.target]
+                if str(project.ref) in carried_projects:
+                    errors.append(f"{ref}: {project.ref} is carried, not "
+                                  f"Release {ref.id}'s active work")
+    return errors
 
 
 def _verify_release(workspace, records, index, record, final, sends, observe):

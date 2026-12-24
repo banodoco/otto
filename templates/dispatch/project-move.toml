@@ -9,6 +9,11 @@ arguments = [
 
 # Keep the sending allocation as history. Only the receiving membership changes.
 # The binding verifies the receiving release and decision for the continuation.
+# A *live* carry (Release N -> N+1) moves a project out of a source lane that is
+# still running, so the source is never required to go historical first: the
+# atomic carry PR retargets both sides in one pass. Guards may block the merge,
+# never the opening of that PR, so #unallocated only applies to a source lane
+# that is genuinely still holding the project after the move.
 [state]
 reader = "software.lifecycle"
 
@@ -83,7 +88,9 @@ inputs = { record = { binding = "allocation" }, field = { literal = "Role" }, va
 id = "sent"
 builtin = "field-in"
 source = "templates/dispatch/project-move.toml#sent"
-inputs = { record = { binding = "from" }, field = { literal = "Status" }, values = { literal = ["historical", "superseded", "archived", "closed", "done", "released", "published", "cancelled"] } }
+# A live carry accepts a running source lane; a historical status stays valid
+# for the retrospective/backlog move that has no live execution to preserve.
+inputs = { record = { binding = "from" }, field = { literal = "Status" }, values = { literal = ["running", "active", "paused", "prepared", "historical", "superseded", "archived", "closed", "done", "released", "published", "cancelled"] } }
 
 [[guards]]
 id = "receiving"
