@@ -479,8 +479,14 @@ def board_issue(repo, title, body, marker, labels=()):
                            labels=tuple(labels or ()))
 
 
-def board_comment(repo, number, body, marker):
-    return fx.comment_issue(str(repo), int(number), str(body), str(marker))
+def board_comment(repo, number, body, marker, run=None, logical_board=None):
+    repo, number = str(repo), int(number)
+    body, marker = str(body), str(marker)
+    if run is None:
+        return fx.comment_issue(repo, number, body, marker)
+    return fx.logical_board_comment(repo, number, body, marker, run=str(run),
+                                    logical_board=None if logical_board is None
+                                    else str(logical_board))
 
 
 def record_result(root, target, values, description="record"):
@@ -688,7 +694,8 @@ def effect_for(name, *, root, workspace=None, bound, source="", list_join=None):
                             bound["marker"], labels=bound.get("labels") or ())]
     if name == "board-comment":
         return [board_comment(bound["repo"], bound["number"], bound["body"],
-                              bound["marker"])]
+                              bound["marker"], bound.get("run"),
+                              bound.get("logical_board"))]
     if name == "refresh-views":
         if workspace is None:
             raise ValueError("refresh-views requires a workspace")

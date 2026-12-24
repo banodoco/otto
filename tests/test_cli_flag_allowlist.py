@@ -172,6 +172,7 @@ ALLOWLIST = {
     'task pulse': frozenset({'--at', '--full', '--hours', '--json', '--window-seconds'}),
     'task queue': frozenset({'--at', '--json', '--owed-by', '--window-seconds'}),
     'task ready': frozenset({'--at', '--free', '--json', '--window-seconds'}),
+    'tool': frozenset({'--input-root', '--json', '--out'}),
     'transition': frozenset({'--dry-run'}),
     'transitions': frozenset({}),
     'transitions list': frozenset({}),

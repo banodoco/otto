@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, is_unchanged,
-                          lint_flow_lines, parse_checkin, parse_flow, render_checkin,
-                          render_dive_brief, render_flow)
+from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, EVIDENCE_FIELDS,
+                          blocker_identities, is_unchanged, lint_checkin, lint_flow_lines,
+                          normalize_identity, parse_checkin, parse_evidence, parse_flow,
+                          parse_pulse, render_checkin, render_dive_brief, render_flow)
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (
@@ -128,6 +129,137 @@ class UnchangedTest(unittest.TestCase):
     def test_state_and_blocked_must_match(self):
         self.assertFalse(is_unchanged(_PREV, {**_PREV, "state": "blocked"}))
         self.assertFalse(is_unchanged(_PREV, {**_PREV, "blocked": 1}))
+
+
+def _pulse(*, state="blocked", slot="s@2026-12-22T18:00Z", did=0, blocked=1,
+           ack="none", next_at="2026-12-22T19:00Z", evidence="gate: banodoco/otto#839"):
+    """One evidence-bearing pulse body: the machine line plus its evidence below it."""
+    line = render_checkin(state=state, slot=slot, did=did, blocked=blocked, ack=ack,
+                          next_at=next_at)
+    return line + "\n\nWRONG: the release train is stalled; owner=relay\n" + evidence + "\n"
+
+
+class EvidenceLineTest(unittest.TestCase):
+    """BC-3: the optional ``did-ref:``/``gate:``/``ask:`` lines below the line."""
+
+    def test_the_first_line_still_parses_unchanged_with_evidence_below_it(self):
+        body = _pulse(blocked=2, evidence="gate: banodoco/otto#839\nask: banodoco/otto#176")
+        self.assertEqual(parse_checkin(body), {
+            "state": "blocked", "slot": "s@2026-12-22T18:00Z", "did": 0, "blocked": 2,
+            "ack": [], "next": "2026-12-22T19:00Z"})
+
+    def test_every_declared_evidence_field_is_read_in_written_order(self):
+        body = _pulse(blocked=2, evidence="did-ref: banodoco/otto#932\n"
+                                          "gate: banodoco/otto#839\n"
+                                          "ask: banodoco/otto#176")
+        self.assertEqual(parse_evidence(body), {
+            "did-ref": ["banodoco/otto#932"], "gate": ["banodoco/otto#839"],
+            "ask": ["banodoco/otto#176"]})
+        self.assertEqual(EVIDENCE_FIELDS, ("did-ref", "gate", "ask"))
+
+    def test_a_legacy_line_with_no_evidence_reads_incomplete_not_invented(self):
+        self.assertEqual(parse_evidence(_pulse(evidence="")),
+                         {"did-ref": [], "gate": [], "ask": []})
+
+    def test_none_declares_no_evidence_rather_than_an_identity_called_none(self):
+        evidence = parse_evidence(_pulse(evidence="gate: none\nask: NONE\ndid-ref: none"))
+        self.assertEqual(evidence, {"did-ref": [], "gate": [], "ask": []})
+
+    def test_a_bare_field_or_a_prose_mention_is_not_evidence(self):
+        self.assertEqual(parse_evidence(_pulse(evidence="gate:\nthe gate: is closed"))["gate"],
+                         [])
+
+    def test_blocker_identities_are_normalized_not_verbatim(self):
+        self.assertEqual(blocker_identities(_pulse(evidence="gate:   Banodoco/Otto#839  ")),
+                         ("banodoco/otto#839",))
+        self.assertEqual(normalize_identity("  Banodoco/Otto#839  "), "banodoco/otto#839")
+
+    def test_a_did_ref_evidences_work_done_and_is_never_a_blocker(self):
+        self.assertEqual(blocker_identities(_pulse(evidence="did-ref: banodoco/otto#932")), ())
+
+
+class SemanticPulseTest(unittest.TestCase):
+    """BC-3: the comparison excludes the changing ``slot`` and reads evidence."""
+
+    def test_a_changing_slot_and_re_worded_prose_are_not_a_delta(self):
+        previous = parse_pulse(_pulse())
+        current = parse_pulse(_pulse(slot="s@2026-12-22T21:00Z",
+                                     next_at="2026-12-22T22:00Z",
+                                     evidence="gate: banodoco/otto#839"))
+        self.assertEqual(current["slot"], "s@2026-12-22T21:00Z")
+        self.assertTrue(is_unchanged(previous, current))
+
+    def test_a_re_spaced_or_re_cased_evidence_line_is_the_same_blocker(self):
+        previous = parse_pulse(_pulse(evidence="gate: banodoco/otto#839"))
+        current = parse_pulse(_pulse(evidence="gate:   Banodoco/Otto#839 "))
+        self.assertTrue(is_unchanged(previous, current))
+
+    def test_a_different_blocker_of_the_same_count_is_a_delta(self):
+        previous = parse_pulse(_pulse())
+        current = parse_pulse(_pulse(evidence="gate: banodoco/otto#932"))
+        self.assertFalse(is_unchanged(previous, current))
+
+    def test_a_new_failure_blocker_acknowledgement_first_observation_or_terminal_posts(self):
+        previous = parse_pulse(_pulse())
+        deltas = {
+            "new failure": parse_pulse(_pulse(state="failed")),
+            "newly discovered blocker": parse_pulse(
+                _pulse(blocked=2, evidence="gate: banodoco/otto#839\nask: banodoco/otto#176")),
+            "acknowledgement": parse_pulse(_pulse(ack=[7889332493])),
+        }
+        for name, current in deltas.items():
+            with self.subTest(delta=name):
+                self.assertFalse(is_unchanged(previous, current))
+        self.assertFalse(is_unchanged(None, previous))                       # first observation
+        self.assertFalse(is_unchanged(previous, {**previous, "next": None}))  # terminal outcome
+
+
+class CheckinLintTest(unittest.TestCase):
+    """BC-3: the structural rules an authored check-in body must satisfy."""
+
+    def test_a_clean_routine_check_in_has_no_problems(self):
+        self.assertEqual(lint_checkin(_pulse(state="idle", blocked=0, evidence="")), [])
+        self.assertEqual(lint_checkin(_pulse()), [])
+        self.assertEqual(lint_checkin(_pulse(
+            blocked=2, evidence="gate: banodoco/otto#839\nask: banodoco/otto#176")), [])
+
+    def test_a_non_integer_or_negative_count_is_a_problem(self):
+        for spelling, field in (("did=2,3", "did"), ("did=-1", "did"),
+                                ("blocked=two", "blocked")):
+            with self.subTest(count=spelling):
+                problems = lint_checkin(
+                    f"check-in: ok | slot=s@2026-12-22T18:00Z | did=0 | blocked=0 | "
+                    f"ack=none | next=none".replace(f"{field}=0", spelling))
+                self.assertTrue(any(f"{field}=" in p and "nonnegative integer" in p
+                                    for p in problems), problems)
+
+    def test_a_non_integer_ack_is_a_problem(self):
+        problems = lint_checkin("check-in: ok | slot=s@2026-12-22T18:00Z | did=0 | "
+                                "blocked=0 | ack=abc | next=none")
+        self.assertTrue(any("ack=abc" in p for p in problems), problems)
+
+    def test_a_blocked_count_without_a_gate_or_ask_is_a_problem(self):
+        problems = lint_checkin(_pulse(blocked=2, evidence="gate: banodoco/otto#839"))
+        self.assertTrue(any("blocked=2" in p and "gate/ask" in p for p in problems), problems)
+        # ``did-ref:`` evidences work done, so it never satisfies a blocked count.
+        again = lint_checkin(_pulse(blocked=2,
+                                   evidence="did-ref: banodoco/otto#839\nask: banodoco/otto#176"))
+        self.assertTrue(any("blocked=2" in p for p in again), again)
+
+    def test_a_malformed_line_is_a_problem(self):
+        problems = lint_checkin("check-in: ok | slot=s@2026-12-22T18:00Z | did=0 | "
+                                "blocked=0 | ack=none | next=soon")
+        self.assertTrue(any("declared grammar" in p for p in problems), problems)
+
+    def test_a_slot_claimed_twice_in_one_message_is_a_problem(self):
+        line = render_checkin(state="idle", slot="s@2026-12-22T18:00Z")
+        problems = lint_checkin(line + "\n\n" + line + "\n")
+        self.assertTrue(any("claimed twice" in p for p in problems), problems)
+
+    def test_a_body_that_does_not_open_with_a_check_in_carries_none_to_lint(self):
+        self.assertEqual(lint_checkin("Some prose first.\ncheck-in: nonsense\n"), [])
+        self.assertEqual(lint_checkin(""), [])
+        self.assertEqual(lint_checkin(None), [])
 
 
 class FlowLineTest(unittest.TestCase):

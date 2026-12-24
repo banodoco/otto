@@ -17,6 +17,14 @@ rather than allowed to close mail that is not theirs.
 This module writes no second inbox: the transport's durable
 ``(repo, issue, comment_id)`` record stays with the controller (``CT-3``); the
 one store touched here is ``BindingStore``'s own ``hosts.json``.
+
+The **discovery selector** (CL-5, :func:`discover_intake`) is the other
+read-only reader here, and the smaller one: an assignment's declared
+``intake = [{repo, label}]`` rows are a *query*, resolved to the immutable
+``repo_id`` and filtered by label so an assignment's issues are discoverable —
+never a subscription. It holds no cursor, ACK, wake owner or approval, writes no
+store and cannot wake or approve; the transport and its durable inbox remain
+``CT-3``/``CT-7``'s, and no second poller is added.
 """
 from __future__ import annotations
 
@@ -27,6 +35,7 @@ from typing import Mapping
 
 from .boards import INTERRUPT_TYPES
 from .comms import RESOLUTION_MESSAGE_TYPES, parse_witness, reply_deadline
+from .repos import REF_PATTERN
 
 #: The three lifecycle states, in order.
 UNREAD = "unread"
@@ -126,8 +135,10 @@ def move(store, *, message_id: str, generation: int, target: str, role: str,
     neither the addressed role nor the addressed session is refused; a replayed
     ``ack`` after a ``resolve`` re-reads ``resolved`` and never regresses it; and
     a local-only close is refused: ``resolved`` on an unanswered ``REQUEST``
-    (``answered_request`` false) requires the posted answer linked with
-    ``reply_to``."""
+    (``answered_request`` false) is refused **however** ``reply_to`` is spelled,
+    because the posted answer is the board's own record and a local field cannot
+    stand in for it.  Only a caller that has read that answer off the board (the
+    CLI's ``_answer_posted``) passes ``answered_request=True``."""
     if target not in (ACKNOWLEDGED, RESOLVED):
         raise InboxError(f"move: unknown lifecycle target {target!r}")
     key = lifecycle_key(message_id, generation)
@@ -143,7 +154,7 @@ def move(store, *, message_id: str, generation: int, target: str, role: str,
         refusal = _identity_refusal(row, role=role, session=session)
         if refusal is not None:
             raise InboxError(f"move: refusing lifecycle move on {message_id!r}: {refusal}")
-        if (target == RESOLVED and not answered_request and not reply_to):
+        if target == RESOLVED and not answered_request:
             raise InboxError(
                 f"move: refusing a local-only close of unanswered REQUEST "
                 f"{message_id!r}; link the posted answer with --reply-to")
@@ -364,3 +375,121 @@ def inbox_view(messages, store, *, role: str, session: str, generation: int,
     rows = project_inbox(messages, store, role=role, session=session,
                          generation=generation, now=now, reply_windows=reply_windows)
     return render_inbox(rows, board_url=board_url, now=now)
+
+
+# --------------------------------------------------------------------------- #
+# CL-5: the read-only discovery selector -- a query, never a subscription.
+# --------------------------------------------------------------------------- #
+
+class IntakeError(ValueError):
+    """A discovery selection refused before it returns anything, naming why."""
+
+
+@dataclass(frozen=True)
+class DiscoveredIssue:
+    """One issue as the transport observed it, read-only.
+
+    ``repo_id`` is the immutable identity a selector resolves by; ``repo`` is
+    only what a reader is shown, so a rename or a name reused by another
+    repository moves nothing.  A discovered issue carries discovery facts and
+    nothing else: no cursor, no ACK, no wake decision and no approval.
+    """
+
+    repo_id: int
+    repo: str
+    number: int
+    labels: tuple[str, ...] = ()
+
+
+def _selector_facts(selector) -> tuple[str, str]:
+    """One declared selector's ``(repo, label)``, or a refusal naming it."""
+    if isinstance(selector, (tuple, list)) and len(selector) == 2:
+        repo, label = selector
+    else:
+        repo, label = getattr(selector, "repo", None), getattr(selector, "label", None)
+    if not isinstance(repo, str) or not REF_PATTERN.fullmatch(repo):
+        raise IntakeError(f"selector names no repository ref: {selector!r}")
+    if not isinstance(label, str) or not label.strip():
+        raise IntakeError(f"selector names no label: {selector!r}")
+    return repo, label
+
+
+def _observed(issue) -> DiscoveredIssue:
+    """One observed issue's immutable identity and labels, or a located refusal.
+
+    An observation without an immutable ``repo_id``, without an issue number, or
+    whose ``repo`` is not an ``owner/name`` ref is refused rather than admitted
+    on its name alone.
+    """
+    def field(name, default=None):
+        if isinstance(issue, Mapping):
+            return issue.get(name, default)
+        return getattr(issue, name, default)
+
+    repo_id = field("repo_id")
+    if type(repo_id) is not int or repo_id < 1:
+        raise IntakeError(f"observed issue has no immutable repo_id: {issue!r}")
+    repo = field("repo")
+    if not isinstance(repo, str) or not REF_PATTERN.fullmatch(repo):
+        raise IntakeError(f"observed issue names no repository ref: {issue!r}")
+    number = field("number")
+    if type(number) is not int or number < 1:
+        raise IntakeError(f"observed issue has no issue number: {issue!r}")
+    labels = field("labels", ())
+    if (isinstance(labels, (str, bytes))
+            or not isinstance(labels, (list, tuple, set, frozenset))):
+        raise IntakeError(f"observed issue labels must be a collection: {issue!r}")
+    return DiscoveredIssue(repo_id=repo_id, repo=repo, number=number,
+                           labels=tuple(labels))
+
+
+def resolve_intake(selector, *, repositories) -> int:
+    """The immutable ``repo_id`` a declared selector names.
+
+    ``repositories`` is the transport's observed read-only ``repo -> repo_id``
+    directory (``CT-3``/``CT-7`` own it and its cursor; this module only reads
+    it).  A name the directory does not resolve to a positive id is **refused**,
+    never matched by name alone: a selector that cannot name an immutable
+    identity discovers nothing rather than guessing at one.
+    """
+    repo, _label = _selector_facts(selector)
+    if not isinstance(repositories, Mapping):
+        raise IntakeError("repositories must be a repo -> repo_id mapping")
+    found = repositories.get(repo)
+    if type(found) is not int or found < 1:
+        raise IntakeError(
+            f"selector names repository {repo!r}, which resolves to no immutable "
+            "repo_id in the directory")
+    return found
+
+
+def discover_intake(selectors, issues, *, repositories) -> list[DiscoveredIssue]:
+    """The issues an assignment's read-only selectors discover, in observed order.
+
+    A row is a *query*, never a subscription: the selection resolves each
+    selector's immutable ``repo_id`` and keeps an observed issue only when its
+    ``repo_id`` is that resolved identity **and** it carries the row's label, so
+    a name that merely matches, another repository's ``#N`` and an issue the
+    directory cannot place are all isolated rather than admitted.  Labels are
+    matched exactly.  Identical rows are deduplicated, so a row declared twice
+    selects its issues once.
+
+    Discovery is read-only in the strong sense: it moves no lifecycle row, writes
+    no store, and its result carries no cursor, ACK, wake decision or approval --
+    it can neither wake a session nor approve anything.  The selection is a pure
+    function of ``selectors``, ``issues`` and ``repositories``.
+    """
+    resolved: list[tuple[int, str]] = []
+    for selector in selectors:
+        _repo, label = _selector_facts(selector)
+        target = (resolve_intake(selector, repositories=repositories), label)
+        if target not in resolved:
+            resolved.append(target)
+    discovered: list[DiscoveredIssue] = []
+    for issue in issues:
+        facts = _observed(issue)
+        for repo_id, label in resolved:
+            if facts.repo_id == repo_id and label in facts.labels:
+                discovered.append(facts)
+                break
+    return discovered

@@ -6,11 +6,15 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from skills.empty_package import empty_package
 
-from otto import __version__
+from otto import __version__, boards
+from otto.boards import BoardMessage
 from otto.cli import main
+from otto.comms_inbox import RESOLVED, UNREAD, read_row
+from otto.hosts.base import BindingStore
 
 
 class CliTests(unittest.TestCase):
@@ -335,6 +339,135 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(stderr, "")
                 for child in children:
                     self.assertIn(child, stdout)
+
+
+class CommsResolveLinkTests(unittest.TestCase):
+    """CL-3a: an answer must be linked to the exact ask it answers.
+
+    ``comms resolve`` closes a ``REQUEST`` only against the posted comment that
+    links *that* ask: a ``--reply-to`` that does not exist, names a
+    non-resolution, or answers an unrelated ask is refused, and the refusal
+    writes no local row. ``hosts.json`` stays a cache -- deleting it mid-run
+    reopens nothing the board answers and conceals nothing it leaves open.
+    """
+
+    CONFIG = '''version = 1
+
+[workspace]
+name = "comms"
+skill_namespace = "comms-"
+
+[[role.orchestrator.lines]]
+name = "lead"
+to = "self"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+session = "s-orch"
+generation = 1
+'''
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        self.state = self.root / "state"
+
+    def invoke(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def board(self, *messages):
+        """Serve ``messages`` as the whole board for one invocation."""
+        records = tuple((message, "2026-01-01T00:00:00Z") for message in messages)
+        for patcher in (patch.object(boards, "read_messages", return_value=records),
+                        patch.object(boards, "default_board_reader",
+                                     return_value=object())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _msg(self, mid, *, mtype="REQUEST", reply_to=None, to_role="orchestrator"):
+        return BoardMessage(run="r-1", message_id=mid, from_role="lead",
+                            to_role=to_role, message_type=mtype, reply_to=reply_to,
+                            body="x")
+
+    def resolve(self, ask_id, *extra):
+        return self.invoke("comms", "resolve", ask_id, "--repo", "banodoco/otto",
+                           "--issue", "176", "--run", "r-1", "--session", "s-orch",
+                           "--state-dir", str(self.state), "--note", "done", *extra)
+
+    def row_state(self, ask_id):
+        return read_row(BindingStore(self.state), ask_id, 1).state
+
+    def test_the_posted_answer_that_links_the_ask_closes_it(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn(RESOLVED, stdout)
+        self.assertEqual(self.row_state("ask-1"), RESOLVED)
+
+    def test_a_reply_id_that_does_not_exist_is_refused(self):
+        self.board(self._msg("ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_reply_that_answers_an_unrelated_ask_is_refused(self):
+        self.board(self._msg("ask-1"), self._msg("ask-2"),
+                   self._msg("answer-2", mtype="DECISION", reply_to="ask-2"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-2")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_non_resolution_reply_is_refused(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("note-1", mtype="NOTE", reply_to="ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "note-1")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_resolve_of_an_unanswered_request_without_a_linked_answer_is_refused(self):
+        # Once with no answer on the board at all, once with one the caller does
+        # not name: the link is required, never merely present.
+        for messages in ((self._msg("ask-1"),),
+                         (self._msg("ask-1"),
+                          self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"))):
+            with self.subTest(messages=len(messages)):
+                self.board(*messages)
+                status, stdout, stderr = self.resolve("ask-1")
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("local-only close", stderr)
+                self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_deleting_the_store_mid_run_rebuilds_the_lifecycle_from_the_board(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"),
+                   self._msg("ask-2"))
+        status, _stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stderr), (0, ""))
+        (self.state / "hosts.json").unlink()
+        status, stdout, stderr = self.invoke(
+            "comms", "inbox", "--repo", "banodoco/otto", "--issue", "176",
+            "--run", "r-1", "--role", "orchestrator", "--session", "s-orch",
+            "--state-dir", str(self.state))
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn("ask-2", stdout)      # an open ask is never concealed
+        self.assertNotIn("ask-1", stdout)   # nor is an answered one reopened
 
 
 if __name__ == "__main__":

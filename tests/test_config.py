@@ -766,5 +766,122 @@ class RepositoryDeclarationTests(unittest.TestCase):
         self.assertIn("unknown key 'account' in repos", str(error))
 
 
+class CommsIntakeDeclarationTests(unittest.TestCase):
+    """CL-5: an assignment declares ``intake = [{repo, label}]``, and nothing else.
+
+    The row is read by the one declaration loader beside the binding's other
+    facts: a repository ref and one label, deduplicated in declared order, with
+    every third key refused — so no transport, cursor, ACK, wake owner or
+    approval can be declared beside the two discovery fields.
+    """
+
+    LINE = '''
+[[role.orchestrator.lines]]
+name = "lead"
+to = "self"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+'''
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.config = self.root / "otto.toml"
+
+    def binding(self, rows: str) -> str:
+        return (MINIMAL + self.LINE
+                + '\n[bindings.boards-hosts-orchestrator]\nrole = "orchestrator"\n'
+                + 'board = "banodoco/otto#176"\n' + rows + "\n")
+
+    def load(self, rows: str):
+        self.config.write_text(self.binding(rows), encoding="utf-8")
+        return load_workspace(self.root)
+
+    def refuse(self, rows: str, message: str):
+        text = self.binding(rows)
+        with self.assertRaises(LocatedError) as raised:
+            self.load(rows)
+        self.assertEqual(str(raised.exception), f"otto.toml:{self.at(text, rows)}: {message}")
+
+    def at(self, text, needle, *, occurrence=1):
+        found = [number for number, line in enumerate(text.splitlines(), 1)
+                 if needle in line]
+        if len(found) < occurrence:
+            raise AssertionError(f"{needle!r} occurrence {occurrence} not found")
+        return found[occurrence - 1]
+
+    # -- acceptance -------------------------------------------------------- #
+
+    def test_a_declared_row_loads_as_a_repository_and_a_label(self):
+        workspace = self.load('intake = [{ repo = "banodoco/otto", label = "intake" }]')
+        selectors = workspace.config.comms.intake_selectors()
+        self.assertEqual([(row.repo, row.label) for row in selectors],
+                         [("banodoco/otto", "intake")])
+        self.assertEqual(selectors, workspace.config.comms.intake_selectors(
+            "boards-hosts-orchestrator"))
+
+    def test_a_workspace_that_declares_no_intake_discovers_nothing(self):
+        workspace = self.load('repo_id = 99')
+        self.assertEqual(workspace.config.comms.intake_selectors(), ())
+        self.assertEqual(
+            workspace.config.comms.bindings["boards-hosts-orchestrator"].intake, ())
+
+    def test_a_duplicate_intake_row_is_deduplicated(self):
+        workspace = self.load(
+            'intake = [\n'
+            '  { repo = "banodoco/otto", label = "intake" },\n'
+            '  { repo = "banodoco/otto", label = "intake" },\n'
+            '  { repo = "banodoco/otto", label = "plan" },\n'
+            ']')
+        self.assertEqual([row.key for row in workspace.config.comms.intake_selectors()],
+                         [("banodoco/otto", "intake"), ("banodoco/otto", "plan")])
+
+    def test_a_reassignment_re_targets_the_selector(self):
+        # The selector is read off the binding, never cached: reassigning the
+        # assignment to another repository moves the query with it.
+        before = self.load('intake = [{ repo = "banodoco/otto", label = "intake" }]')
+        after = self.load('intake = [{ repo = "banodoco/relay", label = "intake" }]')
+        self.assertEqual([row.repo for row in before.config.comms.intake_selectors()],
+                         ["banodoco/otto"])
+        self.assertEqual([row.repo for row in after.config.comms.intake_selectors()],
+                         ["banodoco/relay"])
+
+    # -- refusals ---------------------------------------------------------- #
+
+    def test_a_malformed_repository_ref_is_refused(self):
+        self.refuse('intake = [{ repo = "banodoco", label = "intake" }]',
+                    "invalid repository ref 'banodoco'; expected owner/name")
+
+    def test_an_empty_label_is_refused(self):
+        self.refuse('intake = [{ repo = "banodoco/otto", label = " " }]',
+                    "bindings.boards-hosts-orchestrator.intake.label must be a "
+                    "nonempty string")
+
+    def test_a_padded_label_is_refused(self):
+        self.refuse('intake = [{ repo = "banodoco/otto", label = " intake" }]',
+                    "bindings.boards-hosts-orchestrator.intake.label must be one "
+                    "unpadded line")
+
+    def test_a_missing_key_is_refused(self):
+        self.refuse('intake = [{ repo = "banodoco/otto" }]',
+                    "missing required key 'label' in "
+                    "bindings.boards-hosts-orchestrator.intake")
+
+    def test_no_transport_cursor_ack_wake_or_approval_can_be_declared(self):
+        # The row is a read-only query: a second field is refused wherever it
+        # sits, so the selector can carry no ingestion authority at all.
+        for key, value in (("wake", "true"), ("cursor", "3"), ("ack", "true"),
+                           ("approve", "true"), ("interrupt", "true")):
+            with self.subTest(key=key):
+                self.refuse(
+                    f'intake = [{{ repo = "banodoco/otto", label = "intake", '
+                    f'{key} = {value} }}]',
+                    f"unknown key '{key}' in "
+                    "bindings.boards-hosts-orchestrator.intake")
+
+
 if __name__ == "__main__":
     unittest.main()

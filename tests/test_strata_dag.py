@@ -152,16 +152,22 @@ MODULE_OVERRIDES = {
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
     "core": "ids markdown outcomes exits",
-    "workspace": "config records repos relationships tables pipelines permissions",
+    # ``policies`` reads ``.otto/branch-policy.toml`` — workspace-authored config,
+    # exactly like ``permissions`` (``.otto/permissions.toml``) beside it — and
+    # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
+    # trust grant reader in ``tool_runner`` composes against the workspace layer,
+    # so ``application`` never has to reach into a pack to run a declared tool.
+    "workspace": "config records repos relationships tables pipelines permissions policies",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates shrinkage executor_manifest pack_manifest inventory"),
+               "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
+               "adaptations"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
     "packs:delivery": (
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
-        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
+        "landing_scope chunks milestones lifecycle snapshot software_lifecycle broker "
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
@@ -173,7 +179,7 @@ FLAT_MODULES = {
     # may only import ``application``/``bootstrap``, and ``application`` is the
     # public use case over the engine — the same seam ``otto packs check`` will
     # keep when P3-2 converts ``otto/cli.py`` into ``otto/cli/``.
-    "application": "pack_cli",
+    "application": "pack_cli tool_runner",
     # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 

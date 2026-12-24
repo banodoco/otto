@@ -637,6 +637,9 @@ def _record_selection(workspace: Workspace, kind: RecordKind, record: Record) ->
     return TemplateSelection(record.fields[field], True, record.field_locations.get(field, record.source))
 
 
+_TASK_HEADERS = ("Task / outcome", "Task", "Unit / outcome", "Unit")
+
+
 def _cells(line: str) -> tuple[str, ...] | None:
     line = line.strip()
     if "|" not in line:
@@ -650,6 +653,47 @@ def _cells(line: str) -> tuple[str, ...] | None:
 
 def _separator(cells: tuple[str, ...] | None) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{1,}:?", cell) for cell in cells)
+
+
+def _task_table(header: tuple[str, ...], task_header: tuple[str, ...] | None) -> bool:
+    """Whether ``header`` names one of the task tables ``read_task_rows`` reads."""
+    if task_header is not None:
+        return header == task_header
+    return header[0] in _TASK_HEADERS or bool({"Route", "Progress"}.intersection(header))
+
+
+def _table_break(text: str):
+    """Yield ``(header, header line, row line)`` for a table cut from its rows by a blank line.
+
+    ``_tables`` ends a row run at a blank line, so this shape leaves the table
+    reading as empty and silently loses every row beneath it. ``otto/tables.py``'s
+    ``select_table`` already refuses the equivalent shape as an orphan row at its
+    own line; this names the same offender for the frozen reader. A genuinely
+    empty table (prose or end of file) and a second table's header under the
+    blank line are not this shape.
+    """
+    lines = live_lines(text)
+    index = 0
+    while index + 2 < len(lines):
+        header = _cells(lines[index])
+        separator = _cells(lines[index + 1])
+        if (not header or _separator(header) or not _separator(separator)
+                or len(header) != len(separator)):
+            index += 1
+            continue
+        header_line = index + 1
+        index += 2
+        if lines[index].strip():
+            continue
+        cursor = index
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        cells = _cells(lines[cursor]) if cursor < len(lines) else None
+        following = _cells(lines[cursor + 1]) if cursor + 1 < len(lines) else None
+        if (cells is not None and len(cells) == len(header)
+                and not (_separator(following) and len(following) == len(cells))):
+            yield header, header_line, cursor + 1
+        index = cursor
 
 
 def _tables(text: str):
@@ -696,7 +740,8 @@ def _task_cell(cell: str) -> tuple[str | None, str]:
     return parts[0], outcome
 
 
-def read_task_rows(text: str, task_header: tuple[str, ...] | None = None) -> tuple[TaskRow, ...]:
+def read_task_rows(text: str, task_header: tuple[str, ...] | None = None, *,
+                   path: str = "tasks.md") -> tuple[TaskRow, ...]:
     """Read live task tables, in source order, without enforcing a pack policy.
 
     With a header, match it exactly (including workspace-specific shapes).
@@ -704,14 +749,20 @@ def read_task_rows(text: str, task_header: tuple[str, ...] | None = None) -> tup
     columns, for report consumers.
     Empty, correctly sized scaffold rows are not tasks. Nonempty malformed
     rows remain visible so strict packs cannot silently lose work.
+    A recognized table whose header and separator are cut from their own rows by
+    a blank line is refused at that row through ``path`` rather than read as an
+    empty table.
     """
+    for header, header_line, row_line in _table_break(text):
+        if _task_table(header, task_header):
+            raise LocatedError(
+                SourceLocation(path, row_line),
+                f"orphan table row in {path}: the header at line {header_line} is "
+                f"separated from its rows by a blank line, which would silently "
+                f"read as an empty table; remove the blank line")
     result = []
     for header, _, rows in _tables(text):
-        if task_header is not None:
-            if header != task_header:
-                continue
-        elif (header[0] not in {"Task / outcome", "Task", "Unit / outcome", "Unit"}
-              and not {"Route", "Progress"}.intersection(header)):
+        if not _task_table(header, task_header):
             continue
         for line, cells in rows:
             well_formed = len(cells) == len(header)
@@ -1015,7 +1066,15 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
                 errors.append(LocatedError(SourceLocation((authored / "tasks.md").as_posix(), header[1]),
                                            "common pack: the first table's header row differs from the template's; copy it exactly."))
 
-        rows = read_task_rows(tasks, shape.task_header) if tasks is not None else ()
+        rows = ()
+        if tasks is not None:
+            try:
+                rows = read_task_rows(tasks, shape.task_header,
+                                      path=(authored / "tasks.md").as_posix())
+            except LocatedError as exc:
+                # A task table cut from its rows by a blank line is a refusal at
+                # its offending line, never a silent zero-row read.
+                errors.append(exc)
         # Legacy template references only recognized IDs beginning with a letter.
         # Report consumers and the starter also accept numeric-leading IDs.
         ids.update(row.task_id for row in rows if row.well_formed and row.task_id is not None

@@ -135,6 +135,13 @@ def _parser() -> argparse.ArgumentParser:
     packs = commands.add_parser("packs", help="inspect and validate packs")
     from . import pack_cli
     pack_cli.add_arguments(packs)
+    tool = commands.add_parser(
+        "tool", help="run one declared pack tool in isolation",
+        description="Run one operation of a tool a selected pack declares, out "
+                    "of process, under the ref-only .otto/trust.toml grant and "
+                    "its tamper-before-execution byte check. Nothing runs that "
+                    "the grant does not name.")
+    pack_cli.add_tool_arguments(tool)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -422,7 +429,13 @@ def _parser() -> argparse.ArgumentParser:
         help="post one role's check-in line; silent only when nothing changed",
         epilog=("Prints the parseable 'check-in:' line at column one only after a "
                 "confirmed post, a confirmed replay or a deliberate silent decision; "
-                "a failed post prints nothing and closes nothing."))
+                "a failed post prints nothing and closes nothing. Evidence rides "
+                "below the line as 'did-ref:', 'gate:' and 'ask:' lines in "
+                "--body-file; a blocked count needs one such line per blocked item. "
+                "The comparison is semantic: a pulse that moved nothing is silent "
+                "even when only its slot and its wording changed, while a new "
+                "failure, blocker, acknowledgement, first observation or terminal "
+                "outcome posts."))
     comms_check_in.add_argument("--slot", required=True, help="the obligation this answers")
     comms_check_in.add_argument("--state", required=True,
                                 help="ok | idle | blocked | failed")
@@ -487,8 +500,10 @@ def _parser() -> argparse.ArgumentParser:
     permissions_show.add_argument("--json", action="store_true")
     permissions_check = permissions_commands.add_parser(
         "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
-    permissions_check.add_argument("--actor", required=True)
-    permissions_check.add_argument("--action", required=True)
+    # SP-3.1: ``--actor``/``--action`` are needed only to resolve one pair, so a
+    # bare ``check --verify-fences`` works; the pair is insisted on below.
+    permissions_check.add_argument("--actor")
+    permissions_check.add_argument("--action")
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
     permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
@@ -3050,11 +3065,21 @@ def _tail_view(result, tail: int):
 def _check_authored_body(workspace, message, target: str) -> None:
     """Refuse a malformed authored body **before** any write.
 
-    Two checks, both on human-authored bodies only: a ``DEEP`` record must go to
-    the workspace's one declared Deep Dive log, and an authored ``REQUEST``
-    body's ``FLOW:`` lines must be well-formed. Neither check runs inside
+    Three checks, all on human-authored bodies only: a ``DEEP`` record must go to
+    the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
+    ``FLOW:`` lines must be well-formed, and an authored check-in body must be
+    structurally sound (:func:`otto.comms.lint_authored_checkin` — a malformed
+    line, a ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one
+    slot claimed twice in one message).
+
+    The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
+    line — is refused before any write, while every other type, each interrupt
+    type and a scheduled ``DEEP`` included, is **warned about on stderr and still
+    posted**: the advisory lint can never hide an emergency and weakens no
+    pre-existing mandatory check. None of the checks runs inside
     ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
-    ``FLOW`` value or reuse a type are never rewritten or refused.
+    ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
+    refused.
     """
     from . import comms as comms_module
 
@@ -3063,6 +3088,13 @@ def _check_authored_body(workspace, message, target: str) -> None:
     problems = comms_module.lint_authored_request(message.message_type, message.body)
     if problems:
         raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
+    problems = comms_module.lint_authored_checkin(message.body)
+    if not problems:
+        return
+    if message.message_type == comms_module.ROUTINE_TYPE:
+        raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
+    print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
+          + "; ".join(problems), file=sys.stderr)
 
 
 def _board_post(args) -> int:
@@ -3145,8 +3177,15 @@ def _permissions_command(args) -> int:
     workspace = load_workspace(args.root, validate_registrations=False)
     declaration = ({"permissions": workspace.config.permissions}
                    if workspace.config.permissions else None)
-    ledger, commit = permissions_module.load_workspace_permissions(
-        workspace.root, declaration=declaration)
+    try:
+        # SP-3.1: a host/broker-verified commit pin (``OTTO_TRUSTED_PERMISSIONS_COMMIT``)
+        # binds the read to the exact commit the host attests.
+        pinned = permissions_module.trusted_commit_pin()
+        ledger, commit = permissions_module.load_workspace_permissions(
+            workspace.root, declaration=declaration, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     if args.permissions_command == "show":
         if args.json:
@@ -3169,6 +3208,12 @@ def _permissions_command(args) -> int:
         return _permissions_write(workspace, args)
     if getattr(args, "verify_fences", False):
         return _permissions_verify_fences(workspace, ledger, args)
+
+    if not args.actor or not args.action:
+        print("otto permissions check needs --actor and --action to resolve one pair, "
+              "or --verify-fences to check the declared fences against the live sources",
+              file=sys.stderr)
+        return 2
 
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
@@ -3193,9 +3238,19 @@ def _permissions_write(workspace, args) -> int:
                 if workspace.config.permissions else None)
     path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
     try:
+        pinned = permissions_module.trusted_commit_pin()
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
         source_text, commit = permissions_module.read_source_permissions(
-            workspace.root, path=path)
-    except permissions_module.PermissionError:
+            workspace.root, path=path, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        if pinned is not None:
+            # A pinned read that cannot be honoured is a refusal, never a
+            # fallback: the host attested a commit this checkout cannot honour.
+            print(str(exc), file=sys.stderr)
+            return 2
         # An unenrolled workspace with no committed ledger yet: the proposal is
         # authored from the packaged defaults, still with no committed source to widen.
         source_text, commit = permissions_module.render_ledger(
@@ -3207,8 +3262,11 @@ def _permissions_write(workspace, args) -> int:
             kind=args.permissions_command, rule_id=args.rule,
             actor=getattr(args, "actor", None) or permissions_module.ANY,
             action=getattr(args, "action", None) or "*",
-            decision=args.decision,
-            notify=args.notify or permissions_module.SILENT,
+            # ``revoke`` declares neither flag (its subparser carries only
+            # ``--rule`` and the shared mutation flags), so they are read
+            # defensively rather than assumed present.
+            decision=getattr(args, "decision", None),
+            notify=getattr(args, "notify", None) or permissions_module.SILENT,
             expires=expires, ceiling=getattr(args, "ceiling", None),
             supersedes=getattr(args, "supersedes", None),
             revision=getattr(args, "revision", None), policy_revision=commit)
@@ -3511,7 +3569,8 @@ def _comms_lifecycle(args, config):
     store = BindingStore(args.state_dir)
     if args.comms_command == "resolve":
         reply_to = getattr(args, "reply_to", None)
-        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        answered = (found.message_type != "REQUEST"
+                    or _answer_posted(args, reply_to, ask_id=found.message_id))
         row = resolve(store, message_id=args.message_id, generation=generation,
                       role=binding.role, session=args.session, note=args.note,
                       reply_to=reply_to, answered_request=answered)
@@ -3670,6 +3729,13 @@ def _comms_check_in(args, workspace, config) -> int:
     The line prints at column one **only** after a confirmed post, a confirmed
     replay, or a deliberate silent decision. A failed post prints nothing and
     closes nothing, so a reader never mistakes a failed write for a closed slot.
+
+    Suppression is **semantic** (BC-3): a pulse whose declared fields and
+    ``did-ref:``/``gate:``/``ask:`` evidence add nothing is silent even when only
+    its ``slot`` and its wording changed, and the receipt it prints still carries
+    the **current** slot. A structurally invalid routine check-in (a count that is
+    not a nonnegative integer, ``blocked=N`` with no N gate/ask evidence lines, one
+    slot claimed twice) is refused by ``_check_authored_body`` before any write.
     """
     from .boards import BoardMessage, post_message
 
@@ -3687,9 +3753,14 @@ def _comms_check_in(args, workspace, config) -> int:
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
     if not plan.post:
-        # A deliberate silent decision: the line still prints, so silence closes
-        # the slot without a board write.
+        # A deliberate silent decision: the line still prints -- with the current
+        # slot -- so silence closes the slot without a board write. Suppression is
+        # semantic (BC-3), so a supplied body that declares no delta is not
+        # written; say so rather than let an author believe it posted.
         print(plan.line)
+        if body.strip():
+            print(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
+                  "new and was not posted", file=sys.stderr)
         return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
@@ -3728,24 +3799,32 @@ def _comms_check_in(args, workspace, config) -> int:
     return 0
 
 
-def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+def _answer_posted(args, reply_to, *, ask_id=None):
+    """Whether ``reply_to`` names the posted comment that answers the ask ``ask_id``.
 
     The linked comment must both exist and carry a resolution type
     (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
     ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
     ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
     answers the ask -- so admitting it here would let the very chatter the ask
-    waits through close the ask and disable its silence escalation. This mirrors
-    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
-    agree on exactly what "answered" means."""
+    waits through close the ask and disable its silence escalation. ``ask_id``
+    names the ``REQUEST`` being resolved: the linked comment must itself link
+    that ask, so a resolution that answers an unrelated ask is never admitted as
+    this one's answer. ``ask_id`` is ``None`` only for a caller with no ask in
+    hand, which asks the weaker question -- whether ``reply_to`` names a posted
+    resolution at all. This mirrors :func:`otto.comms.build_ask_index`, so
+    ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
     from .comms import RESOLUTION_MESSAGE_TYPES
 
-    return any(message.message_id == reply_to
-               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
-               for message, _ in _comms_records(args))
+    for message, _ in _comms_records(args):
+        if message.message_id != reply_to:
+            continue
+        if getattr(message, "message_type", None) not in RESOLUTION_MESSAGE_TYPES:
+            return False
+        return ask_id is None or getattr(message, "reply_to", None) == ask_id
+    return False
 
 
 def _comms_scope(config, binding):
@@ -4680,6 +4759,10 @@ def main(argv: list[str] | None = None) -> int:
             from . import config as workspace_config
             from .pack_cli import run as packs_run
             return packs_run(args.root, args, workspace_config)
+        if args.command == "tool":
+            from . import config as workspace_config
+            from .pack_cli import run_tool as tool_run
+            return tool_run(args.root, args, workspace_config)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":

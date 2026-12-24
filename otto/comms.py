@@ -34,8 +34,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_flow_lines,
-                      parse_checkin, render_checkin, render_dive_brief as render_dive_brief)
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_checkin,
+                      lint_flow_lines, parse_pulse, render_checkin,
+                      render_dive_brief as render_dive_brief)
 from .correspondence import CorrespondenceError as CorrespondenceError
 from .correspondence import resolve_declared_line
 
@@ -499,6 +500,11 @@ DEEP_TYPE = "DEEP"
 #: linted for ``FLOW:`` lines (a typed dispatch payload that merely mentions
 #: ``FLOW`` is a value, not an authored prompt).
 REQUEST_TYPE = "REQUEST"
+#: The board type a **routine** check-in carries: the terminal ``STATUS`` line.
+#: Only its structural problems are refused at the authored seam; every other
+#: type -- each interrupt type and a scheduled ``DEEP`` -- is warned about and
+#: still posted, so the advisory lint can never hide an emergency.
+ROUTINE_TYPE = "STATUS"
 
 
 def require_log_home(kind: str, target: str, log: str | None) -> None:
@@ -533,6 +539,19 @@ def lint_authored_request(kind: str, body: str) -> list[str]:
     return lint_flow_lines(body) if kind == REQUEST_TYPE else []
 
 
+def lint_authored_checkin(body: str) -> list[str]:
+    """Structural problems in an **authored** check-in body, or an empty list.
+
+    The check-in lint (:func:`otto.checkin.lint_checkin`) lives in the same
+    stratum as this module, so the authored-write seams reach it here rather
+    than importing a pack from above their own layer. Like
+    :func:`lint_authored_request`, it only inspects; the caller decides what a
+    problem means for its message type (a routine ``STATUS`` refuses, an
+    interrupt warns).
+    """
+    return lint_checkin(body)
+
+
 @dataclass(frozen=True)
 class CheckinPlan:
     """A check-in line and the post it closes, resolved before any network call."""
@@ -557,17 +576,24 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     ``records`` is the recipient-unfiltered board read (``otto.boards.read_messages``);
     the role's previous ``check-in:`` line is found among the records it authored.
     A read that **failed** must be raised by the caller, never passed here as an
-    empty tuple: an empty tuple means "no prior line", which posts. A supplied
-    substantive ``body`` is **never** suppressed -- it always posts, whatever the
-    count comparison says; only a bodyless pulse with nothing changed is silent.
+    empty tuple: an empty tuple means "no prior line", which posts.
+
+    ``body`` is the authored prose and its ``did-ref:``/``gate:``/``ask:`` evidence
+    below the line, and the decision is **semantic** (BC-3): the pulse posts when
+    it declares a delta -- a non-zero ``did``, an ``ack``, a different ``state``,
+    ``blocked`` count or normalized blocker identity, no prior line, or a finished
+    promise -- and stays silent when the only thing that moved is the ``slot`` or
+    the wording. A silent pulse still returns its line, so silence closes the slot
+    and the receipt carries the current slot.
     """
     line_name = f"checkin:{workspace}:{role}:{slot}"
     line = render_checkin_line(fields)
-    current = parse_checkin(line) or fields
+    composed = line if not body else f"{line}\n\n{body}"
+    current = parse_pulse(composed) or fields
     previous = _previous_checkin(records, role)
-    post = bool(str(body or "").strip()) or not is_unchanged(previous, current)
+    post = not is_unchanged(previous, current)
     reason = None if post else f"unchanged since {previous.get('slot')}"
-    return CheckinPlan(post=post, line=line, body=line if not body else f"{line}\n\n{body}",
+    return CheckinPlan(post=post, line=line, body=composed,
                        message_id=line_name, reason=reason)
 
 
@@ -581,11 +607,15 @@ def render_checkin_line(fields: dict) -> str:
 
 
 def _previous_checkin(records, role: str) -> dict | None:
-    """The role's most recent ``check-in:`` line among the parsed board records."""
+    """The role's most recent ``check-in:`` line among the parsed board records.
+
+    The pulse is read with its evidence, so the comparison sees the previous
+    blocker identities rather than only the previous count.
+    """
     for message, _created_at in records:
         if getattr(message, "from_role", None) != role:
             continue
-        parsed = parse_checkin(getattr(message, "body", "") or "")
+        parsed = parse_pulse(getattr(message, "body", "") or "")
         if parsed:
             return parsed
     return None

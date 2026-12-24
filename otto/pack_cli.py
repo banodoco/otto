@@ -1,4 +1,4 @@
-"""``otto packs`` — the pack verbs.
+"""``otto packs`` — the pack verbs — and ``otto tool``, the isolated runner.
 
 ``check`` (PK-3) validates one pack's ``pack.toml`` and tree through the pure
 data layer in :mod:`otto.pack_manifest`. ``list``, ``show``, ``add`` and
@@ -7,12 +7,16 @@ data layer in :mod:`otto.pack_manifest`. ``list``, ``show``, ``add`` and
 (or records a ``local`` or ``wheel`` entry) and appends one ``[[packs]]`` table
 to ``otto.toml``; ``remove`` is a **preview only** — the destructive apply and
 its deselect-before-delete proof land with the safe-removal transaction
-(PK-4b-core). The verbs live here, not in ``otto/cli.py``, so the pack surface
-grows without touching the shared CLI.
+(PK-4b-core). ``otto tool`` (PK-7) runs one *declared* tool of one selected pack
+out of process under the ref-only ``.otto/trust.toml`` grant, checked by
+:mod:`otto.tool_runner`; it spawns nothing the grant does not name. The verbs
+live here, not in ``otto/cli.py``, so the pack surface grows without touching
+the shared CLI.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import argparse
 import io
 import json
 import os
@@ -22,11 +26,13 @@ import sys
 import tarfile
 import tempfile
 
+from . import tool_runner
 from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PackRefused, load_pack, pack_digest, plan_remove,
                             verify_selection)
 
-__all__ = ["add_arguments", "compose_workspace", "run"]
+__all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
+           "run_tool"]
 
 
 def compose_workspace(workspace, *, package_root=None, core=()):
@@ -90,6 +96,21 @@ def add_arguments(parser) -> None:
     remove.add_argument("--json", action="store_true", help="emit JSON")
 
 
+def add_tool_arguments(parser) -> None:
+    """Register ``otto tool`` — run one *declared* pack tool in isolation."""
+    parser.add_argument("id", help="the declared tool id (from a selected pack's pack.toml)")
+    parser.add_argument("operation", help="the declared operation to run")
+    parser.add_argument(
+        "argv", nargs="*", help=argparse.SUPPRESS, metavar="passthrough")
+    # ``--root`` is the global workspace root, so the tool's declared input root
+    # needs its own name: a subparser default would silently clobber it.
+    parser.add_argument("--input-root", dest="input_root", default=".",
+                        help="the declared input root, workspace-relative (default: the root)")
+    parser.add_argument("--out", action="append", default=[], metavar="PATH",
+                        help="a declared output path; repeatable")
+    parser.add_argument("--json", action="store_true", help="emit the run record as JSON")
+
+
 def run(root: Path, args, config=None) -> int:
     """Dispatch a ``packs`` verb; return the process exit status.
 
@@ -106,6 +127,75 @@ def run(root: Path, args, config=None) -> int:
             print(f"refused: {exc}", file=sys.stderr)
             return 1
     raise ValueError(f"unknown packs command: {args.packs_command}")
+
+
+def run_tool(root: Path, args, config) -> int:
+    """Run one declared pack tool in isolation; return the child's exit status.
+
+    The resolution is deliberately narrow: the tool must be *declared* by one
+    selected pack (never chosen by a free-form argument) and the operation must
+    be in that declaration. Execution authority and the byte check live in
+    :mod:`otto.tool_runner`, so this verb can only ever ask, never grant.
+    """
+    root = Path(root)
+    try:
+        workspace = _workspace(root, config)
+        declaration, pack_root = _declared_tool(root, workspace, args.id, config)
+        if args.argv:
+            raise tool_runner.ToolRefused(
+                tool_runner.OPERATION_NOT_DECLARED,
+                f"operation not declared: {args.id!r} takes no free-form arguments, "
+                f"got {args.argv!r}")
+        status = tool_runner.run_tool(
+            args.id, args.operation, declared=declaration, pack_root=pack_root,
+            workspace=workspace.root, root=args.input_root, outputs=tuple(args.out))
+    except (tool_runner.ToolRefused, PackRefused, ValueError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    record = {"tool": args.id, "operation": args.operation, "root": args.input_root,
+              "outputs": list(args.out), "exit": status}
+    if args.json:
+        print(json.dumps(record, indent=2))
+    else:
+        print(f"{args.id} {args.operation}: exit {status}")
+    return status
+
+
+def _declared_tool(root: Path, workspace, tool_id: str, config):
+    """Resolve ``tool_id`` to ``(declaration, bytes root)`` over the selection.
+
+    A pack declares its own tools (``[[contributes.tools]]``); a declaration is
+    inert data, so this only finds *what* may be asked. Two selected packs
+    declaring the same tool id is refused rather than silently ordered, because
+    each names different bytes.
+    """
+    found = []
+    for selection in workspace.config.packs:
+        pack_root = _pack_bytes_root(root, selection, config)
+        try:
+            manifest = load_pack(pack_root)
+        except PackRefused:
+            continue  # a bad or unvendored pack is reported by `otto packs check`
+        for declaration in tool_runner.declared_tools(manifest.contributes, pack=manifest.id):
+            if declaration.id == tool_id:
+                found.append((declaration, pack_root))
+    if not found:
+        raise tool_runner.ToolRefused(
+            tool_runner.UNKNOWN_TOOL,
+            f"unknown tool: no selected pack declares a tool {tool_id!r}")
+    if len(found) > 1:
+        raise tool_runner.ToolRefused(
+            tool_runner.AMBIGUOUS_TOOL,
+            f"ambiguous tool: {len(found)} selected packs declare {tool_id!r}")
+    return found[0]
+
+
+def _pack_bytes_root(root: Path, selection, config) -> Path:
+    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
+    if selection.origin == "wheel":
+        return Path(__file__).resolve().parent / "packs" / selection.id
+    vendor = selection.vendor or config.pack_vendor_path(selection.id)
+    return root / vendor
 
 
 def _check(root: Path, args) -> int:
