@@ -29,9 +29,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 __all__ = [
-    "CHECK_IN", "CHECK_IN_FIELDS", "DEEP_FIELDS", "FLOW", "FLOW_DECISIONS",
-    "lint_flow_lines", "is_unchanged", "parse_checkin", "parse_flow",
-    "render_checkin", "render_dive_brief", "render_flow",
+    "CARRY_OVER_STATES", "CHECK_IN", "CHECK_IN_FIELDS", "DEEP_FIELDS", "FLOW",
+    "FLOW_DECISIONS", "carry_over", "lint_flow_lines", "is_unchanged",
+    "parse_checkin", "parse_flow", "render_checkin", "render_dive_brief",
+    "render_flow",
 ]
 
 #: The one line, anchored to a whole line (``re.M``) so it is read off the top
@@ -108,6 +109,180 @@ def is_unchanged(previous: dict | None, current: dict) -> bool:
     if current.get("ack"):
         return False
     return all(previous.get(key) == current.get(key) for key in _UNCHANGED_KEYS)
+
+
+#: The four carry-over states a Lead's ``LAST`` block settles each tracked item
+#: into -- the mechanical vocabulary behind ``LAST / WRONG / NOW / RIGHT``.
+CARRY_OVER_STATES = ("VERIFIED_MOVING", "PENDING", "RE_STALLED", "DROPPED")
+
+#: The label that opens an item line inside a check-in body. Item lines are
+#: ``LAST:``/``NOW:``/``RIGHT:`` rows; each names one item by its stable id.
+_ITEM_LINE = re.compile(
+    r"^(LAST|WRONG|NOW|RIGHT):\s*(?P<body>.*)$", re.I | re.M)
+#: A stable item id: ``repo#N`` or a bare ``#N`` -- the id a board comment
+#: carries, so two readers of the same item agree on its key.
+_ITEM_ID = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+")
+#: The ``expect`` instant an item promises its next movement by (UTC, minute or
+#: second precision), read off the ``NOW:`` line that first declared it.
+_EXPECT = re.compile(r"expect[=:]?\s*(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?Z)")
+#: A receipt proves movement: a merge/commit/card-close reference -- a 7+ hex
+#: commit, a merged-PR phrase, or an explicit close word. A bare comment id or a
+#: nudge word is *not* a receipt.
+_RECEIPT = re.compile(
+    r"(?:\b[0-9a-f]{7,40}\b|\bmerged?\b|\bmerge\b|\bcommit\b|\bclosed\b|\bclose[sd]?\b"
+    r"|\blanded\b|\bsha\b)", re.I)
+#: Words that a comment or nudge carries without proving movement. A line that
+#: offers only these (or a bare comment id) is rejected as ``VERIFIED_MOVING``.
+_NUDGE_ONLY = re.compile(r"\b(?:commented|nudged?|pinged?|bumped?|asked|posted)\b", re.I)
+#: An explicit stall marker inside a ``LAST:`` line.
+_RE_STALLED_WORD = re.compile(r"\bRE_?STALLED\b", re.I)
+#: An explicit pending marker, or a move word, inside a ``LAST:`` line.
+_PENDING_WORD = re.compile(r"\bPENDING\b", re.I)
+_MOVED_WORD = re.compile(r"\b(?:VERIFIED_MOVING|MOVED)\b", re.I)
+
+
+def _item_ids(text: str) -> list[str]:
+    """Every distinct ``repo#N``/``#N`` item id in ``text``, in first-seen order."""
+    seen: list[str] = []
+    for match in _ITEM_ID.finditer(text or ""):
+        if match.group(0) not in seen:
+            seen.append(match.group(0))
+    return seen
+
+
+def _expected_at(text: str) -> str | None:
+    """The ``expect <UTC>`` instant named on an item line, or ``None``."""
+    match = _EXPECT.search(text or "")
+    return match.group(1) if match else None
+
+
+def _receipt_is_movement(line: str) -> bool:
+    """Whether an item line carries a real movement receipt -- not a nudge.
+
+    A merge, commit, card close or landed SHA counts. A comment id, or a line
+    that only says ``commented``/``nudged``/``pinged``, does **not**: a nudge is
+    not movement, and a receipt the reviewer cannot distinguish from a nudge is
+    refused rather than credited.
+    """
+    if _NUDGE_ONLY.search(line) and not re.search(
+            r"\b(?:merged?|commit|closed|close[sd]?|landed|sha)\b", line, re.I):
+        # A pure nudge/comment line -- no movement word beside it.
+        if not re.search(r"\b[0-9a-f]{7,40}\b", line):
+            return False
+    return bool(_RECEIPT.search(line))
+
+
+def _aware(stamp: str | None) -> datetime | None:
+    """``stamp`` as an aware UTC :class:`datetime`, or ``None`` if unreadable."""
+    if not stamp:
+        return None
+    text = str(stamp).strip()
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def carry_over(prev_body: Any, cur_body: Any, *, now: str | datetime | None = None) -> dict:
+    """Mechanically settle each prior check-in item into one of four states.
+
+    The board is the only store -- there is no second database. This is a **pure
+    function**: it reads the prior check-in body and the current one and returns
+    the settlement, so two readers of the same two comments agree exactly.
+
+    It tracks every item named in the prior body's ``NOW`` block, plus anything
+    that block marked ``PENDING`` or ``RE_STALLED``. Each is then classified in
+    ``cur_body``:
+
+    * ``VERIFIED_MOVING`` -- ``cur`` names it with a real receipt (a merge,
+      commit, card close or landed SHA). A comment or a nudge alone is **not**
+      movement, and a line whose receipt is indistinguishable from a nudge is
+      refused rather than credited.
+    * ``PENDING`` -- ``cur`` marks it pending and its ``expect`` instant has not
+      passed. Once ``expect`` is at or before ``now`` a ``PENDING`` item is
+      **automatically promoted to ``RE_STALLED``** -- a promise kept past its
+      deadline is a stall.
+    * ``RE_STALLED`` -- ``cur`` marks it stalled, or a ``PENDING`` item's
+      ``expect`` has elapsed.
+    * ``DROPPED`` -- the item is missing from ``cur`` entirely (no mis-move is
+      imputed: a missing prior history yields an empty result, never misconduct).
+
+    Returns ``{"verified_moving", "pending", "re_stalled", "dropped"}`` -- each a
+    list of item ids -- plus ``"items"``, the per-item state map, and
+    ``"known"``: ``False`` when no prior item could be read, so a caller reports
+    *unknown* rather than inventing movement or a drop.
+    """
+    previous = str(prev_body or "")
+    current = str(cur_body or "")
+    when = _aware(now) if isinstance(now, str) else (
+        now if isinstance(now, datetime) else None)
+    if when is not None and when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+
+    # Prior items: whatever the prior ``NOW`` tracked, plus the state the prior
+    # body left them in. ``WRONG``/``RIGHT``/``LAST`` are read too, so an item
+    # that only appears under one of those is still carried.
+    tracked: dict[str, dict] = {}
+    for match in _ITEM_LINE.finditer(previous):
+        label = match.group(1).upper()
+        body = match.group("body")
+        for item in _item_ids(body):
+            record = tracked.setdefault(item, {"expect": None, "state": None})
+            expected = _expected_at(body)
+            if expected and not record["expect"]:
+                record["expect"] = expected
+            if label == "NOW":
+                # A new NOW item is pending by default until ``cur`` moves it.
+                record["state"] = record["state"] or "PENDING"
+            elif _RE_STALLED_WORD.search(body):
+                record["state"] = "RE_STALLED"
+            elif _PENDING_WORD.search(body) and not record["state"]:
+                record["state"] = "PENDING"
+
+    result: dict[str, Any] = {
+        "verified_moving": [], "pending": [], "re_stalled": [], "dropped": [],
+        "items": {}, "known": bool(tracked),
+    }
+    if not tracked:
+        return result
+
+    # Current body: what each item is now, read line-by-line so an item's own
+    # receipt is judged against the line that names it (never another item's).
+    cur_seen: set[str] = set()
+    for match in _ITEM_LINE.finditer(current):
+        line = match.group(0)
+        for item in _item_ids(line):
+            cur_seen.add(item)
+            if item not in tracked:
+                continue
+            if _RE_STALLED_WORD.search(line):
+                result["items"][item] = "RE_STALLED"
+            elif _PENDING_WORD.search(line) and not _MOVED_WORD.search(line):
+                result["items"][item] = "PENDING"
+            elif _receipt_is_movement(line):
+                result["items"][item] = "VERIFIED_MOVING"
+            elif _MOVED_WORD.search(line) or _NUDGE_ONLY.search(line):
+                # Claims movement (or offers only a nudge) with no receipt --
+                # refused, not credited, and read as still stalled.
+                result["items"][item] = "RE_STALLED"
+            else:
+                result["items"][item] = "PENDING"
+
+    for item, record in tracked.items():
+        state = result["items"].get(item)
+        if state is None:
+            result["items"][item] = "DROPPED"
+        elif state == "PENDING":
+            expected = _aware(record["expect"])
+            # A promise kept past its deadline is a stall -- promote on the clock.
+            if expected is not None and when is not None and expected <= when:
+                result["items"][item] = "RE_STALLED"
+
+    for item, state in result["items"].items():
+        result[state.lower()].append(item)
+    return result
 
 
 #: The two flow decisions a Chairman prompt carries: feed a lane or drain it.

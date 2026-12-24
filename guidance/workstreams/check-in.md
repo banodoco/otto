@@ -146,20 +146,45 @@ Below the machine line each check-in answers **four labels**, in this fixed orde
 check-in: blocked | slot=<assigned> | did=1 | blocked=1 | ack=none | next=2026-12-24T00:30Z
 RIGHT: <a verified result + its receipt>
 WRONG: <the blocker + the responsible role + the cause>
-NOW: <the completed intervention + receipt> | expect <observable result>
-LAST: <previous check-in comment ID> | moved / flat / worse | <evidence>
+NOW: <the item> | expect <UTC artifact> | <the unblock you completed, with its link>
+LAST: <item> | VERIFIED_MOVING | PENDING | RE_STALLED | <its receipt or cause>
 ```
 
 - **RIGHT** — one result you actually verified, named with its receipt (a commit, PR, check run or board id). It reports what moved; never a re-summary of the machine line.
 - **WRONG** — the single live blocker, the role responsible for it, and its cause. Write `none` when nothing blocks.
-- **NOW** — the one intervention you completed this wake with its receipt, **or** the next action with the observable result to expect. Keep it to the single most useful item.
-- **LAST** — continuity with your **previous check-in comment ID**, then `moved`, `flat` or `worse`, then its evidence.
+- **NOW** — the one item you moved this wake, named by its stable id, the unblock you completed with its link, and the **`expect`** artifact you promise by a UTC instant. Keep it to the single most useful item; a bare re-statement is not a `NOW`.
+- **LAST** — every item your **previous `NOW`** tracked — plus anything it left `PENDING` or `RE_STALLED` — settled into one of three **mechanical** states with its receipt or cause: `VERIFIED_MOVING`, `PENDING`, `RE_STALLED`. `LAST` is the carry-over, not a comment-id echo.
+
+### The three carry-over states (mechanical)
+
+The states are decided by [`carry_over(prev, cur)`](../../otto/checkin.py) — a **pure function over the two board comments**, run by the reader (Chairman / Mr. Backstop) and the relay alike. There is **no second database**: the board is the only store, and missing prior history yields an **unknown**, never an inferred misconduct.
+
+- **`VERIFIED_MOVING`** — the item carries a **receipt newer than the previous post**: a merge, a commit, a card close (or a landed SHA). A **comment or a nudge is not movement**; a line whose only evidence is a comment id or a `nudged`/`pinged`/`bumped` verb is refused and read as `RE_STALLED`.
+- **`PENDING`** — the item is honestly in flight and its **`expect`** instant has **not** passed. A `PENDING` item is valid **only before `expect`**: once `expect` is at or before the current time the item is **automatically promoted to `RE_STALLED`** — a promise kept past its deadline is a stall, not a pending.
+- **`RE_STALLED`** — the item is stalled: marked so, a `PENDING` item whose `expect` elapsed, or a claim of movement offered with no receipt. **`RE_STALLED` changes the holder or the mechanism, never a re-nudge** — repeating the same ask is how a stall becomes a silent one.
+- **`DROPPED`** — the item is **missing from the current check-in** entirely (not just re-stated). It is the carry-over gap the reviewer escalates through the [course-correction ladder](#course-correction-ladder); it is never imputed when the prior history is unreadable.
+
+### Course-correction ladder
+
+A **miss** is any one of: an **unparseable** `check-in:` line, a **`DROPPED`** item, a **false `VERIFIED_MOVING`** (a claim with no receipt), a **repeated blocker with no new action**, or **`blocked>0` with no linked action**. It is **not** a miss for honest `idle`, a `PENDING` item still inside its `expect`, or a **lost wake** — a wake that never ran is an **infrastructure fault for the Chairman**, never a Lead's miss.
+
+| Consecutive misses | Action | Who acts |
+| --- | --- | --- |
+| **1** | **One `REQUEST`** naming the item, the missing line and a reply-by of the next slot | Initiative Lead for a Release Lead; Chairman for the Otto/Astrid Initiative Leads |
+| **2** | **No second nudge.** Fix the **cause**: the brief or the parser, the wake or host binding, or the **item's holder**. A **mechanism or holder change**, not an automatic session reset — only if those are sound does the session reset with its open items handed over | Chairman (deploys/restarts go to the Owner Proxy) |
+| **3** | **Propose replacing the role holder**, with a recommended default, to the **Owner** | Chairman → Owner |
+
+**Two clean check-ins reset the count.** A lost wake is never counted as a miss and never resets the count either — it is routed to the Chairman as a machinery fault. If the responsible role skips its own ladder step, that skip is its own miss.
+
+### Park and Continue
+
+A blocked item **parks alone**: it names **one** card, its **owner**, a **safe default** and the next **independent** card, and all other independent work **continues**. The **4h default** applies **only** to explicitly delegated, **reversible $0** choices — where a decision is genuinely delegated and costs nothing to reverse, the recommended default is taken after 4h so a single parked item never freezes a lane. **Spend, security and publication never take a default**: those park and wait for their owner however long that takes.
 
 ### Labeled-line rules
 
-- **Previous-comment continuity.** `LAST` names the comment ID of the previous completed same-role, same-board check-in — excluding the current slot, CLAIMs, unrelated authors and quoted examples. On your **first wake** write `LAST: none | first wake`. When the previous ID genuinely cannot be read, write `LAST: unknown | <reason>` — a specific cause such as `board unreadable` or `comment history truncated`. **Never invent continuity:** a fabricated ID is worse than an honest `unknown`.
+- **Previous-comment continuity.** `LAST` carries each item your previous `NOW` tracked, settled by `carry_over` into `VERIFIED_MOVING`, `PENDING` or `RE_STALLED` — never a bare comment-id echo. When the prior history genuinely cannot be read the settlement is **unknown**, not an inferred drop: name the cause (`board unreadable`, `comment history truncated`) and **never invent continuity** — a fabricated settlement is worse than an honest `unknown`. On your **first wake** write `LAST: none | first wake`.
 - **Duplicate-free `did`.** Count each distinct action once. A receipt repeated under both `RIGHT` and `NOW` counts **once**, not twice; `did` never inflates with re-statements of the same work.
-- **`flat` on an actionable blocker, never on a legitimate wait.** `flat` is honest when an **actionable** blocker was left unresolved — it should have moved and did not, and two consecutive `flat` windows on the same actionable blocker force a redirect or an escalation rather than a third flat line. A **legitimate dependency wait** (an accepted item genuinely blocked on a person, an event or another role's delivery, with no action inside your authority) is progress on the plan, not a stall, and is reported `worse`-only when its condition degrades — never as `flat`.
+- **`RE_STALLED` on an actionable blocker, never on a legitimate wait.** `RE_STALLED` is honest when an **actionable** blocker was left unresolved — it should have moved and did not — and it **changes the holder or the mechanism rather than repeating the nudge**. A **legitimate dependency wait** (an accepted item genuinely blocked on a person, an event or another role's delivery, with no action inside your authority) is a `PENDING` item inside its `expect`, not a stall, and becomes `RE_STALLED` only once its `expect` elapses.
 - **Healthy idle ≠ failed.** A wake with nothing to move and no actionable item is **healthy idle** (`state: idle`), not a failure: the fleet's fault, not the role's, is a **failed wake** (`state: failed`), which is a **missed or killed wake** — the scheduled wake did not run, did not post, or died — never honest idle. Never pad an idle wake into four paragraphs of filler; one machine line and four terse answers carry it.
 - **Failed-wake handling.** A `failed` wake settles the reporting obligation **for liveness only**: it names the cause (missed schedule, killed process, unreadable board) and sets the next promise, but it never marks execution or delivery healthy, and a `failed` STATUS is a finding to route, not a green result.
 
