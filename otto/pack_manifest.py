@@ -229,7 +229,7 @@ def _build(data: Any, manifest_path: Path, root: Path) -> PackManifest:
     applies_to = _applies_to(data.get("applies_to"), manifest_path)
     capabilities, packs, rules = _requires(data.get("requires", {}), manifest_path)
     contributes = _contributes(data.get("contributes", {}), manifest_path)
-    bindings = _bindings(data.get("bindings", ()), manifest_path)
+    bindings = _bindings(data.get("bindings", []), manifest_path)
     name = data.get("name", pack_id)
     if not isinstance(name, str) or not name:
         raise PackRefused("manifest", f"{manifest_path}: name must be a non-empty string")

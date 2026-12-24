@@ -154,7 +154,7 @@ FLAT_MODULES = {
     "core": "ids markdown outcomes exits",
     "workspace": "config records repos relationships tables pipelines permissions",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates shrinkage executor_manifest pack_manifest"),
+               "runs impact send templates shrinkage executor_manifest pack_manifest inventory"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
