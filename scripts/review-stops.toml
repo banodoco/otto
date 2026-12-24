@@ -185,3 +185,10 @@
 # each carries route `review`. A HOLD requires remediation before progression
 # and no stop may be reset or replaced once consumed.
 "stateless-role-jobs" = { stops = ["RS1", "RS2"], routes = ["review", "review"], counters = false }
+
+# Workspace relationships and organisational hierarchy (24 December 2026).
+# Planning only, queued without a lane or an agreed delivery review budget.
+# As for structured-sense-checks, register the new pack before its records.
+# The requested Opus 5.6 design critique is advisory. Record the agreed
+# stops here before dispatch (proposal in workspace-relationships, WR-D2).
+"workspace-relationships" = { stops = [] }
