@@ -1561,13 +1561,19 @@ def render_launch_text(appointment: Appointment, brief: str, *,
 
 
 def render_claim_receipt(appointment: Appointment, claimant: str, holder: Mapping[str, Any]) -> str:
-    """The board-ready ``CLAIM`` fragment a redemption posts to the role's board."""
+    """The board-ready redemption record a successful claim posts.
+
+    Its first line is the machine-readable marker ``<!-- otto:claim:<id> -->``
+    the board parsers read; the ``- key: value`` record below it carries the
+    appointment facts and renders **no** standalone ``CLAIM`` prose — a
+    redemption is a record, not a message type of its own.
+    """
     return "\n".join([
         f"<!-- otto:claim:{appointment.appointment_id} -->",
-        f"**CLAIM** — role `{appointment.role}` · workspace `{appointment.workspace}`"
-        f" · target `{appointment.target}`",
-        "",
         f"- appointment: `{appointment.appointment_id}`",
+        f"- role: `{appointment.role}`",
+        f"- workspace: `{appointment.workspace}`",
+        f"- target: `{appointment.target}`",
         f"- claimant: `{claimant}`",
         f"- holder: `{holder.get('ref')}`",
         f"- epoch: `{holder.get('epoch')}` (was `{appointment.expected_epoch}`)",
