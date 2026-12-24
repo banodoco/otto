@@ -475,6 +475,78 @@ class SafeSendTests(unittest.TestCase):
                 self.assertEqual(SQLiteStore(path).read(self.spec.operation_id).state, "attempted")
                 self.assert_no_secrets(path.read_bytes().decode("latin-1"))
 
+    def test_pre_attempt_interrupt_releases_reservation(self):
+        def interrupted(_destination):
+            raise KeyboardInterrupt("worker terminated before send")
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.effect(credentials=interrupted).apply()
+        self.assertEqual(self.state().state, "ready")
+        self.assertEqual(self.transport.sends, [])
+        self.assertEqual(self.effect().apply(), "https://provider.invalid/posts/42")
+        self.assertEqual(len(self.transport.sends), 1)
+
+    def test_reset_reserved_clears_only_orphaned_pre_attempt_row(self):
+        store = SQLiteStore(self.path)
+        self.assertTrue(store.claim(self.spec, "crashed-attempt-1"))
+        self.assertEqual(store.read(self.spec.operation_id).state, "reserved")
+
+        # Retrying with updated payload/binding fails closed while reserved.
+        updated_payload = b"updated release reason"
+        updated_spec = replace(self.spec, content_digest=content_digest(updated_payload))
+        self.assert_code("operation-collision",
+                         self.effect(spec=updated_spec, payload=updated_payload).apply)
+
+        # Wrong attempt_id, missing operation_id or invalid arguments refuse.
+        self.assert_code("custody",
+                         lambda: store.reset_reserved(self.spec.operation_id, "other-attempt",
+                                                      evidence="verified-absent"))
+        self.assert_code("custody",
+                         lambda: store.reset_reserved("missing-op", "crashed-attempt-1",
+                                                      evidence="verified-absent"))
+        self.assert_code("invalid-spec",
+                         lambda: store.reset_reserved(self.spec.operation_id, "crashed-attempt-1",
+                                                      evidence=""))
+
+        # Exact orphaned pre-attempt row clears and allows the updated retry.
+        cleared = store.reset_reserved(self.spec.operation_id, "crashed-attempt-1",
+                                       evidence="no-live-writer-board-absent")
+        self.assertEqual(cleared.state, "reserved")
+        self.assertEqual(cleared.attempt_id, "crashed-attempt-1")
+        self.assertIsNone(store.read(self.spec.operation_id))
+
+        self.assertEqual(self.effect(spec=updated_spec, payload=updated_payload).apply(),
+                         "https://provider.invalid/posts/42")
+        self.assertEqual(len(self.transport.sends), 1)
+
+        # Ready, confirmed and attempted rows can NEVER be reset.
+        ready_path = Path(self.temp.name) / "ready.sqlite"
+        ready_store = SQLiteStore(ready_path)
+        self.assertTrue(ready_store.claim(self.spec, "ready-attempt-1"))
+        ready_store.release(self.spec, "ready-attempt-1")
+        self.assertEqual(ready_store.read(self.spec.operation_id).state, "ready")
+        self.assert_code("custody",
+                         lambda: ready_store.reset_reserved(self.spec.operation_id,
+                                                            "ready-attempt-1",
+                                                            evidence="must-refuse"))
+        confirmed = store.read(updated_spec.operation_id)
+        self.assertEqual(confirmed.state, "confirmed")
+        self.assert_code("custody",
+                         lambda: store.reset_reserved(updated_spec.operation_id,
+                                                      confirmed.attempt_id,
+                                                      evidence="must-refuse"))
+
+        attempted_path = Path(self.temp.name) / "attempted.sqlite"
+        attempted_store = SQLiteStore(attempted_path)
+        self.transport.behavior = "error"
+        self.assert_code("unknown", self.effect(store=attempted_store).apply)
+        attempted = attempted_store.read(self.spec.operation_id)
+        self.assertEqual(attempted.state, "attempted")
+        self.assert_code("custody",
+                         lambda: attempted_store.reset_reserved(self.spec.operation_id,
+                                                                attempted.attempt_id,
+                                                                evidence="must-refuse"))
+
 
 if __name__ == "__main__":
     unittest.main()
