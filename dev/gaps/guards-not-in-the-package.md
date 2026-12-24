@@ -29,5 +29,6 @@ Otto's own workspace is enforced by rules that no other workspace receives, so "
 
 ## Projects
 
+- [Composable record operations](../projects/composable-record-operations/plan.md) exercises the same pre-write refusal in a clean external workspace and in Otto dev.
 - [Release-lane delivery](../projects/release-lane-delivery/plan.md), running: RD-6's installed journey, before M2.
 - [Software development template](../projects/software-development-template/plan.md): selects the packaged guards (SW-5) and retires `dev/delivery.py` (SW-8).

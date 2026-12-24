@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** Lead placement, independent design challenge and agreement on the delivery scope and review allowance.
+**Waiting on:** Lead design review and placement, then agreement on the delivery scope and review allowance.
 
 ## Outcome and scope
 
@@ -23,10 +23,16 @@ Try this on a review. From the line “12 blockers” in a brief, open the corre
 
 The same tools should let someone keep an undated recollection in their own words, add a later qualification, and draw on both in two different outlines. Neither an issue per sentence nor an invented life story should be the price of capture.
 
+### Where the project ends
+
+This project owns how to recover and contribute context, including which revision a sentence relied on, what corrected it and whose judgement can change the conclusion. [Composable record operations](../composable-record-operations/plan.md) owns the public way to propose and validate an edit. It has a separate test with an outside author. Share one design review and one set of examples. Allow read-only linking to proceed while the write contract is settled.
+
+When a correction arrives, show the authorised briefs that still rely on the earlier statement. Let the owner amend the sentence, retain it as historical evidence or leave the question open. Save any resulting decision with that brief. Derive the affected list from citations. A correction alone cannot change a verdict, open a task or overwrite another author’s account.
+
 ### What gets stored
 
 - **Record.** Give something its own address when it needs independent retrieval, discussion, ownership or a lifecycle. Use a GitHub issue when a durable thread is useful, a Markdown record when the value is its authored structure, and a contribution to an existing thread for a detail that belongs there. A board can host many conversations. An outline selects and orders evidence. The same source can inform many outlines.
-- **Post.** Treat an opening and a comment as contributions with the same readable content and provenance. Preserve their actual location and capabilities. A post has one home, at most one explicit reply target and any number of references. A reply answers a contribution. A citation in another brief points to it without joining the exchange. Promoting a comment into a new topic keeps a link to the original and its author.
+- **Post.** Treat an opening and a comment as contributions with the same readable content and provenance. Preserve their actual location and capabilities. A post has one home, at most one explicit reply target and any number of references. A reply points to one conversational parent. One authenticated check-in can explicitly acknowledge several other messages. Resolve each through existing board IDs and leave the underlying requests open until individually disposed of. A citation in another brief points to it without joining the exchange. Promoting a comment into a new topic keeps a link to the original and its author.
 - **Meaning.** A workspace declares the kinds it needs through the existing shape and template machinery. Keep record kind, optional purpose of a post, topic labels, lifecycle and author authority separate. For instance, an open topic can remain unresolved without becoming a task. A plain comment needs no type. Add a purpose only where it changes a real view or validation. Keep existing typed board messages and their validation. A label, quote or plausible-looking header grants no authority.
 - **Reference.** Store the assertion once at its source. Use existing relation rows for declared record relationships. For prose, test one readable convention such as “Corrects [the earlier count](https://github.com/banodoco/astrid-dev/issues/5678#issuecomment-8011504107)” followed by the reason. Preserve ordinary links as mentions. An explicit correction names the precise claim affected and can coexist with disagreement. Derive incoming links from visible sources. Never manufacture a reverse comment or infer a decision from the latest post.
 
@@ -41,7 +47,7 @@ Start with the same four user actions everywhere. Names below describe a propose
 | Follow context | Read the sentence, source, reply and named corrections independently. | Show incoming and outgoing links with a short reason, then expand selectively. Return sources, revisions, coverage, truncation and uncertainty with a bounded, cycle-safe answer. A stale snapshot cannot establish that nothing else exists. |
 | Contribute | Add a comment, edit an outline, or open a topic with a source link. | Ask whether the writer wants to reply, cite here or start a topic only when ambiguous. Preview the actual diff or addressed message and any side effects. Submit via the existing checked writer. Keep a workflow transition a separate explicit action. |
 
-For a first walk-through, try `otto ref <target> --incoming --json` and `otto cite <target> --at <commit>` alongside the existing board and record commands. Keep only the verbs the walk-through justifies. A person pasting a GitHub link should never need to learn a second identifier syntax. Manual edits in GitHub must round-trip on the next authorised refresh, including older untyped comments.
+Use the [shared tool contract](../composable-record-operations/tooling.md). Show **Cite here**, **Reply** or **Start topic** when relevant. Bind the open document, expose only missing inputs and show the audience and exact effect. Reuse board commands and public reads. Keep one discovery path for CLI help, agent actions and Hub. A person pasting a GitHub link should never need to learn a second identifier syntax. Manual edits in GitHub must round-trip on the next authorised refresh, including older untyped comments.
 
 ## Existing work and decision
 
@@ -49,9 +55,9 @@ Extend Otto's existing identities, relationships, provenance and checked writers
 
 ## Sequence and readiness
 
-1. DeepSeek traces prior art and actual consumer paths. Opus 5.5 independently tests the simplest end-to-end proposal, including deletion of unnecessary surfaces. Resolve the findings and establish placement with the Lead. This is planning work.
+1. DeepSeek traces prior art and actual consumer paths. Opus 5.6 independently tests both proposals from the perspective of a workspace author and a person using GitHub, including deletion of unnecessary surfaces. Resolve the findings and establish placement with the Lead. This is planning work.
 2. On authorisation, prove one read-only journey on fixed inputs in Otto dev. Freeze the smallest interoperable examples. Coordinate shared module ownership before touching CLI or write paths.
-3. Add guarded creation and amendment through existing operations, test full journeys on candidate consumers and publish through normal release channels. Adopt the released version in each affected repository, verify on its normal entry point and retire duplicate behaviour.
+3. Start write design against the accepted operations examples. Use CO-3 and CO-8 for isolated integration and CO-7 for publication. Add guarded creation and amendment through the same declared operations, test full journeys on candidate consumers and publish through normal release channels. Adopt the released version in each affected repository, verify on its normal entry point and retire duplicate behaviour.
 
 [Tasks](tasks.md) sets out the joins and proof. This queued record confers no launch, merge, spend or cross-workspace authority.
 
@@ -64,7 +70,7 @@ Extend Otto's existing identities, relationships, provenance and checked writers
 
 ## Completion
 
-A fresh reader can reproduce the review and private-fragment journeys, trace each claim both ways within their scope, see what is incomplete and safely amend one source. A conflicting edit, inaccessible target, fabricated board message and ambiguous retry each produce the expected refusal or reconciliation. Rebuilding the index reproduces the visible answers without duplicate delivery.
+A fresh reader can reproduce the review and private-fragment journeys, trace each claim both ways within their scope, see what is incomplete and safely amend one source. A conflicting edit, inaccessible target, fabricated board message and ambiguous retry each produce the expected refusal or reconciliation. Rebuilding the index reproduces the visible answers without duplicate delivery. A new pack action appears across the CLI, agent and Hub through the shared description alone. Each shows equivalent changes, blocks the same invalid write and resolves the same pending or completed receipt.
 
 Show the shipped Otto revision, consumer changes, live entry-point evidence, rollback and old-path disposition for every affected repository. Keep restricted evidence with its owner. A released library or a successful demo in Otto alone leaves the project open.
 
@@ -72,4 +78,5 @@ Show the shipped Otto revision, consumer changes, live entry-point evidence, rol
 
 | Relation | Target | Role |
 | --- | --- | --- |
-| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:operational-state-reflects-reality | primary |
+| bridges-gap | gap:workspaces-carry-generic-code | supporting |

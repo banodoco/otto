@@ -17,6 +17,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Fast, change-aware workspace checks](change-aware-validation/plan.md) (queued) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Comms lines and CLI](comms-lines-and-cli/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Complete the inherited workspace foundation](complete-workspace-foundation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
+| [Composable record operations](composable-record-operations/plan.md) (queued) | No lane declared |
 | [Shared contribution automation](contribution-automation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Unified Cost Accounting and Reconciliation](cost-accounting/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Cost accounting](../releases/extensions/briefs/accounting.md) (draft) |
 | [Declarative workspace modelling](declarative-workspace-modelling/plan.md) (cancelled) | No lane declared |
