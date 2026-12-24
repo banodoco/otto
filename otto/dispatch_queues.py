@@ -18,10 +18,11 @@ emitted signal must route through one (`signal-obligation-missing`).
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import re
 
-from .adaptations import Input, changed_inputs, check_schedules
+from .adaptations import (Input, changed_inputs, check_schedules, period_seconds,
+                          winning_cause)
 from .dispatch_types import EventRef, Obligation, canonical_scope, frozen, utc
 
 
@@ -507,6 +508,78 @@ def raise_pack_obligations(snapshot, raised, *, now=None):
             str(row["id"]), (), "declared", None, False))
     return tuple(sorted(entries, key=lambda e: (str(e.owner_role), e.scope, e.obligation_id)))
 
+
+#: The one purpose the escalation copy is resolved through. Comms owns the line
+#: policy, so the pack wiring never names a board or a session itself.
+ESCALATION_PURPOSE = "report"
+
+#: The durable pass states this router shows: a pending pass, or one being retired.
+ROUTED_STATES = ("selected", "retiring")
+
+
+def route_adaptation_queue(queue, *, scope="workspace:workspace", line=None, session=None,
+                           escalation=None, lease=None, wake=None, now=None):
+    """Route the durable adaptation queue to exactly one owner per identity.
+
+    ``queue`` is :class:`otto.adaptations.Queue`, the durable record the clock in
+    ``otto.adaptations`` maintains. This function is a *read*: it produces the
+    one existing base queue (:class:`QueueView` of :class:`QueueEntry`) and adds
+    **no second queue and no scheduler** — the period that makes an obligation
+    due is the declared ``due`` rule read through the due core, and nothing here
+    ticks or wakes.
+
+    The routing readers are injected, so neither module reads the workspace layer:
+
+    * ``line``/``session`` are comms readers (``otto.correspondence`` resolves a
+      line; the workspace directory resolves a session), and ``escalation`` the
+      declared chain above a role. The escalated copy is addressed to the
+      resolved chain, never to an invented recipient.
+    * ``lease``/``wake`` are runtime readers (``otto.wake``). An owner that
+      already holds a live lease is being worked, so its obligation carries no
+      chain and :meth:`QueueView.for_role` therefore raises no copy for it, and a
+      wake observation is carried as evidence.
+
+    Escalation is **per cause**: only the winning cause
+    (:data:`otto.adaptations.CAUSE_PRECEDENCE`) escalates, and only while the
+    durable record lists it in ``escalated`` — a set — so the same cause never
+    escalates twice and a repeated read is byte-identical. A clear or reopen ends
+    the copy exactly as the durable clock says.
+    """
+    moment = utc(now) if now is not None else utc(datetime.now(timezone.utc))
+    place = canonical_scope(scope)
+    entries = []
+    for item in queue.items:
+        if item.state not in ROUTED_STATES:
+            continue  # a declined or superseded pass owes nothing
+        opened = utc(item.opened_at) if item.opened_at else moment
+        due_at = item.due_at() if item.opened_at else opened + timedelta(
+            seconds=period_seconds(item.due))
+        evidence = []
+        if callable(line):
+            resolved = line(item.role, ESCALATION_PURPOSE)
+            if resolved:
+                evidence.append(f"line:{resolved}")
+        if callable(session):
+            resolved = session(item.role)
+            if resolved:
+                evidence.append(f"session:{resolved}")
+        held = lease(item.role, place) if callable(lease) else None
+        observed = wake(item.role, place) if callable(wake) else None
+        if observed is not None:
+            evidence.append(f"wake:{observed}")
+        cause = winning_cause(item.causes)
+        escalating = bool(cause) and cause in item.escalated and held is None
+        chain = tuple(str(role) for role in (
+            escalation(item.role) if escalating and callable(escalation) else ()))
+        entries.append(QueueEntry(
+            Obligation(("obligation", item.pack, item.semantic, item.due), None,
+                       item.role, item.clear, opened, due_at, None, None,
+                       tuple(evidence), "complete"),
+            place, item.pack, f"adaptation-due:{item.pack}/{item.semantic}",
+            chain, "declared", None, moment >= due_at))
+    ordered = tuple(sorted(entries, key=lambda e: (
+        str(e.owner_role), str(e.scope), e.obligation_id)))
+    return QueueView(ordered, moment, "complete", None)
 
 
 def role_queue(view, role, scope=None):

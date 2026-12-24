@@ -18,6 +18,10 @@ tracked-versus-gitignored line:
   its approval is absent) is refused: hashing proves bytes, never authorship.
 * ``.otto/state/snapshots/`` — **gitignored**, runtime: a content-addressed,
   deterministically reconstructible cache. Nothing replay needs lives here.
+* ``.otto/state/queue.toml`` — **gitignored**, runtime: the adaptation queue's
+  durable clock (PK-11b). A lost queue restarts escalation clocks and loses no
+  record, because the queue is recomputed from the tree and every decline is a
+  tracked ``.otto/provenance/`` shard.
 * ``.otto/overrides/<pack>.toml`` — **tracked**, authored: version-stamped
   overrides (§5); a target that moved between the recorded and the selected
   version is a reviewable conflict, never a silent win for either side.
@@ -50,12 +54,17 @@ Refusal sites (contract §14 — this module is the ``adaptations.py`` site):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
+import fcntl
 import hashlib
 import json
+import os
 import re
+import tempfile
 import tomllib
 
 from .outcomes import Refused
@@ -80,6 +89,11 @@ __all__ = [
     "facts_digest", "verify_facts", "chunk_digest",
     "Answer", "load_schema", "validate", "validate_answer",
     "ScheduleIdentity", "schedule_identities", "check_schedules",
+    "STATE_ROOT", "QUEUE_FILE", "queue_path", "PERIODS", "period_seconds",
+    "CAUSE_PRECEDENCE", "winning_cause", "QueueItem", "Queue",
+    "render_queue", "read_queue", "write_queue", "advance_queue",
+    "adaptation_queue", "ADAPTATION_OBLIGATION",
+    "decline_pass", "reopen_pass", "declined_passes",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -88,15 +102,22 @@ SITE = "otto/adaptations.py"
 # -- §4: the ``.otto/`` tracked-versus-gitignored split --------------------- #
 
 PROVENANCE_ROOT = ".otto/provenance"
-SNAPSHOT_ROOT = ".otto/state/snapshots"
+#: The plan's runtime namespace: ``.otto/state/`` is the one gitignored
+#: ``.otto/`` root. ``snapshots/`` is PK-11a's reconstructible cache and
+#: ``queue.toml`` is PK-11b's durable adaptation queue — both are runtime state,
+#: never authored or tracked.
+STATE_ROOT = ".otto/state"
+SNAPSHOT_ROOT = f"{STATE_ROOT}/snapshots"
+QUEUE_FILE = f"{STATE_ROOT}/queue.toml"
 OVERRIDE_ROOT = ".otto/overrides"
 BINDINGS_ROOT = "bindings"
 
 #: Authored, tracked paths — replay depends on them, so they are never
 #: reconstructed.
 TRACKED_ROOTS = (PROVENANCE_ROOT, OVERRIDE_ROOT, BINDINGS_ROOT)
-#: The only gitignored runtime state: deterministically reconstructible.
-GITIGNORED_ROOTS = (SNAPSHOT_ROOT,)
+#: The gitignored runtime state: the reconstructible snapshot cache and the
+#: adaptation queue's durable clock.
+GITIGNORED_ROOTS = (STATE_ROOT,)
 
 
 class AdaptationRefused(Refused):
@@ -519,11 +540,37 @@ def verify_shard(shard: Shard) -> Shard:
     return shard
 
 
-def write_shard(root: str | Path, shard: Shard) -> Path:
-    """Write one tracked shard, returning its path. The only shard writer."""
-    path = shard_path(root, shard.pack, shard.semantic)
+def _atomic_write(path: Path, text: str) -> None:
+    """Write ``text`` through a temp file and a rename, so no reader sees a partial file.
+
+    The one write primitive the tracked shards and the runtime queue share. A
+    rename into place is atomic, so two processes writing the same path
+    *serialize* on it: a reader gets one writer's whole file or the other's, and
+    never a half-written record.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_shard(shard), encoding="utf-8")
+    handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def write_shard(root: str | Path, shard: Shard) -> Path:
+    """Write one tracked shard, returning its path. The only shard writer.
+
+    Atomic, so two passes writing *separate* shards never conflict (they are
+    separate files) and two writers of one shard serialize on its rename rather
+    than interleaving records.
+    """
+    path = shard_path(root, shard.pack, shard.semantic)
+    _atomic_write(path, render_shard(shard))
     return path
 
 
@@ -1093,3 +1140,401 @@ def check_schedules(obligations: Iterable[Any]) -> tuple[ScheduleIdentity, ...]:
                 f"({identity.id}, {identity.role}, {identity.due})")
         seen.add(identity)
     return identities
+
+
+# ========================================================================== #
+# §6/§15 — the durable adaptation queue: the clock, escalation, clear, reopen
+# ========================================================================== #
+
+#: The closed period vocabulary a declared ``due`` may name (contract §15). The
+#: host planner still accepts hourly slots only, so a period-aware due rule is
+#: proved here rather than silently substituted (plan: the accounting example).
+PERIODS: Mapping[str, int] = {"hourly": 3_600, "daily": 86_400, "weekly": 604_800}
+
+#: The one obligation the adaptation queue itself raises, per due pass (plan:
+#: the Orchestrator owns the generic ``obligation`` primitive that
+#: ``adaptation-due`` and the Desloppify sweep raise).
+ADAPTATION_OBLIGATION: Mapping[str, str] = {
+    "id": "adaptation-due",
+    "role": "orchestrator",
+    "due": "daily",
+    "clear": "adaptation-applied",
+}
+
+#: Cause precedence — **the one place the order is written**. The *first* cause
+#: in this tuple that raised an obligation names it, and only that cause
+#: escalates, so which cause "won" is never a matter of set iteration order. The
+#: order is by severity, not by the due matrix's own order: a missing shard is a
+#: named integrity failure and outranks everything, a removal outranks a pin
+#: move, a moved pin outranks a changed fact, a declaration change outranks
+#: drift from the recorded bytes, and a plain new selection is last.
+CAUSE_PRECEDENCE: tuple[str, ...] = (
+    "missing-history", "remove", "update", "base", "fact", "binding", "drift", "select",
+)
+
+
+def winning_cause(causes: Iterable[str]) -> str:
+    """The one cause ``causes`` attributes an obligation to, or ``""`` for none.
+
+    The order is :data:`CAUSE_PRECEDENCE` and nowhere else, so two callers — the
+    durable clock that records the escalation and the router that labels it —
+    can never disagree on which cause won, and a cause that is not in the closed
+    vocabulary is refused by name rather than silently ranked last.
+    """
+    found = {str(cause) for cause in causes}
+    unknown = sorted(found - set(CAUSE_PRECEDENCE))
+    if unknown:
+        raise AdaptationRefused(
+            "cause",
+            f"unknown cause {unknown[0]!r}; expected one of "
+            + ", ".join(CAUSE_PRECEDENCE))
+    for cause in CAUSE_PRECEDENCE:
+        if cause in found:
+            return cause
+    return ""
+
+
+def period_seconds(due: Any) -> int:
+    """The declared period in seconds; an unknown rule is refused by name."""
+    if isinstance(due, Mapping):
+        due = due.get("seconds", due.get("period", ""))
+    if isinstance(due, int) and not isinstance(due, bool) and due > 0:
+        return due
+    text = str(due)
+    if text in PERIODS:
+        return PERIODS[text]
+    raise AdaptationRefused(
+        "due-rule",
+        f"unknown due rule {due!r}; expected one of "
+        + ", ".join(sorted(PERIODS)) + ", or a positive number of seconds")
+
+
+def _iso(now: Any) -> str:
+    """One UTC instant at second precision: the clock every queue record carries."""
+    if isinstance(now, datetime):
+        moment = now
+    elif isinstance(now, str):
+        moment = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    elif isinstance(now, (int, float)) and not isinstance(now, bool):
+        moment = datetime.fromtimestamp(float(now), tz=timezone.utc)
+    else:
+        raise AdaptationRefused(
+            "clock", f"the queue clock must be a UTC instant, not {now!r}")
+    if moment.tzinfo is None or moment.utcoffset() != timedelta(0):
+        raise AdaptationRefused(
+            "clock", f"the queue clock must be an explicit UTC instant, not {now!r}")
+    return moment.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _moment(stamp: str) -> datetime:
+    """Parse one record's stored clock back to an aware UTC instant."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError as exc:
+        raise AdaptationRefused(
+            "clock", f"unreadable queue clock {stamp!r}: {exc}") from exc
+
+
+@dataclass(frozen=True, order=True)
+class QueueItem:
+    """One durable adaptation-queue record: a pass's identity, clock and state.
+
+    ``opened_at`` is the **durable clock**: the instant this opening was first
+    observed. It does not move while the item stays open, so a repeated or
+    concurrent read can never reset an escalation deadline. ``state`` is the
+    closed per-pass state (:data:`STATES`); ``causes`` are the due-matrix rows
+    that raised it, and ``escalated`` the causes whose escalation has already
+    been recorded — a *set*, so one cause can never escalate twice.
+    """
+
+    pack: str
+    semantic: str
+    role: str = ""
+    due: str = "daily"
+    clear: str = ""
+    opened_at: str = ""
+    state: str = "selected"
+    causes: tuple[str, ...] = ()
+    escalated: tuple[str, ...] = ()
+    recorded_at: str = ""
+
+    def __post_init__(self):
+        object.__setattr__(self, "causes", tuple(str(c) for c in self.causes))
+        object.__setattr__(self, "escalated", tuple(str(c) for c in self.escalated))
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        """The one queue identity: the pack and the pass it belongs to."""
+        return (self.pack, self.semantic)
+
+    @property
+    def cause(self) -> str:
+        """The winning cause (:data:`CAUSE_PRECEDENCE`), or ``""`` for none."""
+        return winning_cause(self.causes)
+
+    def due_at(self) -> datetime:
+        """The instant this opening's declared period elapses (the 24h boundary)."""
+        return _moment(self.opened_at) + timedelta(seconds=period_seconds(self.due))
+
+    def overdue(self, *, now: Any) -> bool:
+        """Whether the opening has stood for its whole period by ``now``."""
+        return _moment(_iso(now)) >= self.due_at()
+
+
+@dataclass(frozen=True)
+class Queue:
+    """The durable adaptation queue: the records a recomputation last observed.
+
+    One identity — ``(pack, semantic)`` — is owned by exactly one record, so
+    "the obligation routes to one owner" is a property of the queue itself and
+    not of any reader: two records for one identity are refused by name, never
+    silently de-duplicated into whichever sorted first.
+    """
+
+    items: tuple[QueueItem, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "items", tuple(sorted(self.items)))
+        seen: set[tuple[str, str]] = set()
+        for item in self.items:
+            if item.identity in seen:
+                raise AdaptationRefused(
+                    "duplicate-identity",
+                    f"{item.pack}/{item.semantic}: two queue records claim one "
+                    "identity, so its owner would not be unique")
+            seen.add(item.identity)
+
+    def get(self, pack: str, semantic: str) -> QueueItem | None:
+        """One record by identity, or ``None``."""
+        for item in self.items:
+            if item.identity == (pack, semantic):
+                return item
+        return None
+
+    def open(self) -> tuple[QueueItem, ...]:
+        """The records that still owe work: a pending pass, or one being retired."""
+        return tuple(item for item in self.items if item.state in ("selected", "retiring"))
+
+    def declined(self) -> tuple[QueueItem, ...]:
+        """The records whose pass was skipped: visible, never silently dropped."""
+        return tuple(item for item in self.items if item.state == "declined")
+
+
+def queue_path(root: str | Path) -> Path:
+    """The one durable queue path: ``.otto/state/queue.toml`` (runtime state)."""
+    return Path(root) / QUEUE_FILE
+
+
+def render_queue(queue: Queue) -> str:
+    """Render the queue as deterministic TOML (one ``[[item]]`` per record)."""
+    rows: list[str] = []
+    for item in queue.items:
+        rows.append("[[item]]")
+        rows += [
+            f"pack = {_q(item.pack)}",
+            f"semantic = {_q(item.semantic)}",
+            f"role = {_q(item.role)}",
+            f"due = {_q(item.due)}",
+            f"clear = {_q(item.clear)}",
+            f"opened_at = {_q(item.opened_at)}",
+            f"state = {_q(item.state)}",
+            f"recorded_at = {_q(item.recorded_at)}",
+            f"causes = {_inline([_q(c) for c in item.causes])}",
+            f"escalated = {_inline([_q(c) for c in item.escalated])}",
+        ]
+    return "\n".join(rows) + ("\n" if rows else "")
+
+
+def read_queue(root: str | Path) -> Queue:
+    """Read the durable queue. An absent file is an empty queue, never a refusal.
+
+    The queue is *runtime* state (``.otto/state/``), not provenance: losing it
+    restarts escalation clocks and loses no record, because the queue is
+    recomputed from the tree and every decline is a tracked shard.
+    """
+    path = queue_path(root)
+    if not path.is_file():
+        return Queue()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise AdaptationRefused(
+            "queue", f"{_posix(queue_path(root))}: unreadable queue: {exc}") from exc
+    items = []
+    for row in data.get("item", []):
+        missing = [key for key in ("pack", "semantic") if not row.get(key)]
+        if missing:
+            raise AdaptationRefused(
+                "queue", f"a queue record is missing {', '.join(missing)}")
+        items.append(QueueItem(
+            pack=str(row["pack"]), semantic=str(row["semantic"]),
+            role=str(row.get("role", "")), due=str(row.get("due", "daily")),
+            clear=str(row.get("clear", "")), opened_at=str(row.get("opened_at", "")),
+            state=str(row.get("state", "selected")),
+            causes=tuple(str(c) for c in row.get("causes", [])),
+            escalated=tuple(str(c) for c in row.get("escalated", [])),
+            recorded_at=str(row.get("recorded_at", ""))))
+    return Queue(tuple(items))
+
+
+@contextmanager
+def _queue_lock(path: Path):
+    """Take the queue's exclusive writer lock for the duration of one write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".lock"), "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def write_queue(root: str | Path, queue: Queue, *,
+                previous: Queue | None = None) -> Path:
+    """Write the durable queue; the only queue writer.
+
+    Serialized under an exclusive lock and *merged*, so parallel shards and
+    parallel processes never conflict and never lose a record:
+
+    * a record a concurrent writer added — one this reader did not see in
+      ``previous`` — is kept, and the **earlier** ``opened_at`` wins, so a
+      racing writer can never move the clock forward;
+    * an identity present in ``previous`` but absent from ``queue`` is *cleared*:
+      its caller proved the cause ended, so it leaves the open queue (a decline
+      is not here at all — it is a tracked shard, and a queue write cannot drop
+      it);
+    * ``escalated`` only ever grows, so a racing writer cannot un-escalate a
+      cause that already escalated.
+    """
+    previous = previous if previous is not None else Queue()
+    path = queue_path(root)
+    with _queue_lock(path):
+        on_disk = {item.identity: item for item in read_queue(root).items}
+        known = {item.identity for item in previous.items}
+        ended = known - {item.identity for item in queue.items}
+        merged = {}
+        for identity, item in on_disk.items():
+            if identity in ended:
+                continue
+            merged[identity] = item
+        for item in queue.items:
+            prior = merged.get(item.identity)
+            if prior is not None and item.identity not in known:
+                clocks = [c for c in (prior.opened_at, item.opened_at) if c]
+                item = replace(item, opened_at=min(clocks) if clocks else "")
+            if prior is not None:
+                item = replace(item, escalated=tuple(sorted(
+                    set(item.escalated) | set(prior.escalated))))
+            merged[item.identity] = item
+        _atomic_write(path, render_queue(Queue(tuple(merged.values()))))
+    return path
+
+
+def advance_queue(previous: Queue, raised: Iterable[QueueItem], *, now: Any) -> Queue:
+    """The durable clock: keep every open item's ``opened_at``; open new ones at ``now``.
+
+    The clock is *durable*: an identity already in ``previous`` keeps the
+    ``opened_at`` it was first observed at, so a repeated or concurrent read can
+    never reset a deadline, while a genuinely new opening starts at ``now``. An
+    identity absent from ``raised`` is cleared by the write (its cause ended).
+
+    The winning cause (:data:`CAUSE_PRECEDENCE`) is recorded once, when the item
+    has stood for its whole declared period — the 24-hour boundary for ``daily``
+    — so the same cause never escalates twice and a later advance cannot escalate
+    it again.
+    """
+    moment = _iso(now)
+    prior = {item.identity: item for item in previous.items}
+    items = []
+    for item in raised:
+        if item.state not in STATES:
+            raise AdaptationRefused(
+                "pass-state",
+                f"{item.pack}/{item.semantic}: unknown pass state {item.state!r}")
+        old = prior.get(item.identity)
+        opened = old.opened_at if old is not None and old.opened_at else (
+            item.opened_at or moment)
+        causes = tuple(sorted(set(item.causes)))
+        escalated = set(item.escalated) | (set(old.escalated) if old is not None else set())
+        cause = winning_cause(causes)
+        if cause and moment >= _iso(_moment(opened) + timedelta(seconds=period_seconds(item.due))):
+            escalated.add(cause)
+        items.append(replace(item, opened_at=opened, causes=causes,
+                             escalated=tuple(sorted(escalated)), recorded_at=moment))
+    return Queue(tuple(items))
+
+
+def adaptation_queue(passes: Iterable[Pass], workspace: Workspace, *, history: bool = True,
+                     obligation: Mapping[str, str] | None = None) -> tuple[QueueItem, ...]:
+    """The recomputed adaptation queue: one item per due pass, from the tree.
+
+    A pass is due exactly when :func:`evaluate` says so, so the queue is
+    *computed* rather than kept in a second ledger: unchanged inputs raise
+    nothing. The owner, the period and the clear condition are the declared
+    ``obligation`` (plan: the Orchestrator owns the generic primitive
+    ``adaptation-due`` raises), and the causes are the due matrix's own rows.
+    """
+    declared = dict(obligation or ADAPTATION_OBLIGATION)
+    items = []
+    for pass_ in passes:
+        due = evaluate(pass_, workspace, history=history)
+        if not due.due:
+            continue
+        items.append(QueueItem(
+            pack=due.pack, semantic=due.semantic, role=str(declared["role"]),
+            due=str(declared["due"]), clear=str(declared["clear"]),
+            state=due.state, causes=due.triggers))
+    check_schedules([{"id": item.semantic, "role": item.role, "due": item.due}
+                     for item in items])
+    return tuple(sorted(items))
+
+
+# -- §6/§15: the per-pass decline, the one legal skip ---------------------- #
+
+def decline_pass(root: str | Path, shard: Shard, *, authority: str) -> Path:
+    """Record the only legal skip: a shard in state ``declined`` with its authority.
+
+    A decline is *visible*: it is a tracked ``.otto/provenance/`` shard, a queue
+    advance can never drop it, and nothing silently returns the pass to work —
+    only :func:`reopen_pass` (``declined --reopen--> selected``) ends it. An
+    empty authority is refused, because a skip names who authorized it, and an
+    illegal transition is refused by the closed state machine.
+    """
+    if not str(authority).strip():
+        raise AdaptationRefused(
+            "decline-authority",
+            f"{shard.pack}/{shard.semantic}: a decline names the owner authority "
+            "that authorized the skip")
+    declined = replace(shard, state=advance(shard.state, "decline"),
+                       approval=str(authority), digest="")
+    return write_shard(root, declined)
+
+
+def reopen_pass(root: str | Path, pack: str, semantic: str) -> Shard:
+    """Reopen a pass: ``declined``/``applied``/``retiring`` ``--reopen--> selected``.
+
+    The reopened pass is due again, and its next queue opening starts a fresh
+    clock (the durable clock belongs to an *opening*, not to the pass).
+    """
+    shard = load_shard(root, pack, semantic)
+    reopened = replace(shard, state=advance(shard.state, "reopen"),
+                       triggers=("reopen",), digest="")
+    write_shard(root, reopened)
+    return reopened
+
+
+def declined_passes(root: str | Path) -> tuple[Shard, ...]:
+    """Every pass currently declined: the skips that stay visible.
+
+    A shard whose bytes do not match its digest, or that binds no trusted state,
+    is refused rather than skipped, so a decline can never be hidden by
+    corruption.
+    """
+    directory = Path(root) / PROVENANCE_ROOT
+    found = []
+    for pack_dir in sorted(p for p in directory.glob("*") if p.is_dir()):
+        for path in sorted(pack_dir.glob("*.toml")):
+            shard = verify_shard(parse_shard(path.read_text(encoding="utf-8")))
+            if shard.state == "declined":
+                found.append(shard)
+    return tuple(sorted(found, key=lambda s: (s.pack, s.semantic)))

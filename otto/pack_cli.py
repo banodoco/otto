@@ -22,11 +22,16 @@ pack declares checks but never governs a candidate round. ``update`` (PK-10) is 
 that reopen, the new items the workspace has not selected, and the trust step a
 declared tool needs — and writes nothing; the safe update transaction lands with
 ``PK-4b-core``. :func:`pack_inputs` is the pack block ``otto settings`` reports.
-The verbs live here, not in ``otto/cli.py``, so the pack surface grows without
-touching the shared CLI.
+``status``, ``decline`` and ``reopen`` (PK-11b) are the adaptation queue's durable
+surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`) and
+routes the due obligations to one owner each (:mod:`otto.dispatch_queues`),
+``decline`` writes the one legal skip as a visible provenance shard, and
+``reopen`` returns a skipped pass to the queue. The verbs live here, not in
+``otto/cli.py``, so the pack surface grows without touching the shared CLI.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 import argparse
 import io
@@ -37,8 +42,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
-from . import adaptations, tool_runner
+from . import adaptations, dispatch_queues, tool_runner
 from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
                             declared_items, diff_pack_trees, load_pack,
@@ -147,6 +153,39 @@ def add_arguments(parser) -> None:
                          help="the new floor (raising is free; lowering needs a "
                               "verified host-attested approval record)")
     ratchet.add_argument("--json", action="store_true", help="emit JSON")
+    status = commands.add_parser(
+        "status", help="show the adaptation queue and the visible declines",
+        description="Refresh the durable adaptation clock (.otto/state/queue.toml) "
+                    "from the selected packs' recorded passes and declared "
+                    "obligations, route every due obligation to exactly one owner, "
+                    "and list the declined passes that stay visible. The queue is "
+                    "recomputed from the tree; a pin move is previewed by "
+                    "`packs update`.")
+    status.add_argument("--json", action="store_true", help="emit JSON")
+    status.add_argument("--now", metavar="ISO",
+                        help="the clock to evaluate against (default: now, UTC)")
+    status.add_argument("--lease-store", dest="lease_store", type=Path,
+                        help="the runtime wake/lease store to read, when the "
+                             "workspace has one (never written to)")
+    decline = commands.add_parser(
+        "decline", help="record the one legal skip for a pass (writes a shard)",
+        description="Decline one pass: writes its tracked provenance shard in "
+                    "state declined with the owner authority that authorized the "
+                    "skip. A decline stays visible until it is reopened.")
+    decline.add_argument("id", help="the pack id")
+    decline.add_argument("pass_id", metavar="PASS",
+                         help="the pass (semantic) id, as recorded under "
+                              ".otto/provenance/<pack>/")
+    decline.add_argument("--authority", required=True,
+                         help="the owner authority ref that authorized the skip")
+    decline.add_argument("--json", action="store_true", help="emit JSON")
+    reopen = commands.add_parser(
+        "reopen", help="return a declined pass to the queue (writes a shard)",
+        description="Reopen one declined pass: its shard returns to `selected`, so "
+                    "the next `packs status` opens it on a fresh clock.")
+    reopen.add_argument("id", help="the pack id")
+    reopen.add_argument("pass_id", metavar="PASS", help="the pass (semantic) id")
+    reopen.add_argument("--json", action="store_true", help="emit JSON")
 
 
 def add_tool_arguments(parser) -> None:
@@ -517,6 +556,298 @@ def _print_update(plan: dict) -> None:
         print(f"  blocked: {blocker}")
 
 
+def _clock(args) -> datetime:
+    """The clock a verb evaluates against: the caller's ``--now``, else the wall clock."""
+    return getattr(args, "now", None) or datetime.now(timezone.utc)
+
+
+def _declared_rows(manifest) -> tuple:
+    """The ``[[contributes.obligations]]`` rows one pack's manifest declares (§15)."""
+    contributes = getattr(manifest, "contributes", None) or {}
+    return tuple(contributes.get("obligations") or ())
+
+
+def _declared_obligations(entry, manifest) -> list["adaptations.QueueItem"]:
+    """The obligations one selected pack declares (contract §15), as queue records.
+
+    A declared obligation is the pack's own schedule — a role, a period and the
+    condition that clears it — so it is raised by the selection itself and its
+    owner is the role the pack names, not the generic adaptation owner.
+    """
+    items = []
+    for row in _declared_rows(manifest):
+        missing = [key for key in ("id", "role", "due", "clear") if not row.get(key)]
+        if missing:
+            raise PackRefused(
+                "obligation", f"{entry.id}: a declared obligation is missing "
+                f"{', '.join(missing)}")
+        items.append(adaptations.QueueItem(
+            pack=entry.id, semantic=str(row["id"]), role=str(row["role"]),
+            due=str(row["due"]), clear=str(row["clear"]), causes=("select",)))
+    adaptations.check_schedules(
+        [{"id": item.semantic, "role": item.role, "due": item.due} for item in items])
+    return items
+
+
+def _recorded_shards(root: Path, entry) -> list["adaptations.Shard"]:
+    """The tracked provenance shards one selected pack records, verified on read."""
+    directory = adaptations.shard_path(root, entry.id, "").parent
+    if not directory.is_dir():
+        return []
+    return [adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
+            for path in sorted(directory.glob("*.toml"))]
+
+
+def _recorded_inputs(shard) -> tuple:
+    """Every input one shard's pass relied on (contract §6)."""
+    return shard.facts + tuple(item for binding in shard.bindings
+                               for item in binding.inputs)
+
+
+def _reopened_item(shard) -> "adaptations.QueueItem":
+    """The queue record a reopened pass raises: due again, owned generically."""
+    declared = adaptations.ADAPTATION_OBLIGATION
+    return adaptations.QueueItem(
+        pack=shard.pack, semantic=shard.semantic, role=str(declared["role"]),
+        due=str(declared["due"]), clear=str(declared["clear"]), state="selected",
+        causes=("select",))
+
+
+
+
+def _pack_revision(root: Path, entry, config) -> str:
+    """One selected pack's current revision: its pin, else the digest of its bytes.
+
+    A pinned (``git``/``wheel``) pack is identified by the revision it is pinned
+    to; a ``local`` pack has no pin, so its revision is the digest of the bytes
+    on disk. Either way a shard's ``pack:<id>`` input compares equal while the
+    pack is unchanged, and a pin move is exactly what re-opens a pass.
+    """
+    directory = _pack_bytes_root(root, entry, config)
+    if entry.commit:
+        return entry.commit
+    return pack_digest(directory) if directory.is_dir() else ""
+
+
+def _raised_obligations(root: Path, selections, config) -> list["adaptations.QueueItem"]:
+    """The queue the trusted tree raises for the selection right now.
+
+    Two sources, both *recomputed* rather than kept in a second ledger: the
+    obligations each selected pack declares (contract §15), and the passes its
+    recorded provenance shards show as due against the tree — evaluated through
+    the one due core, with every recorded input supplied at its recorded digest
+    but the pack's own revision read from the tree, so an unchanged pack raises
+    nothing and a pin move re-opens exactly the passes it should.
+
+    A pass whose shard is ``declined`` contributes nothing: the skip stays
+    visible as its tracked shard and owes no work until :func:`reopen_pass`
+    returns it, and a reopened pass is due again by that act alone.
+
+    The fact, target and declaration inputs a shard also records are compared by
+    whichever reader resolves those facts for the workspace (the ``bindings/``
+    answers and the Facts block: PK-9a's join and PK-12's recorder); a pack verb
+    does not invent them. A pack whose bytes the workspace cannot read
+    contributes nothing here; ``packs list`` already refuses it by name.
+    """
+    raised: list[adaptations.QueueItem] = []
+    for entry in selections:
+        manifest = _safe_manifest(_pack_bytes_root(root, entry, config))
+        if manifest is not None:
+            raised.extend(_declared_obligations(entry, manifest))
+        revision = _pack_revision(root, entry, config)
+        for shard in _recorded_shards(root, entry):
+            if shard.state == "declined":
+                continue
+            inputs = _recorded_inputs(shard)
+            pass_ = adaptations.Pass(shard.pack, shard.semantic, shard.state, inputs)
+            workspace = _update_workspace(entry, inputs, {entry.id: revision})
+            items = list(adaptations.adaptation_queue([pass_], workspace))
+            if not items and "reopen" in shard.triggers:
+                items = [_reopened_item(shard)]
+            raised.extend(items)
+    return raised
+
+
+def _comms_readers(workspace):
+    """The comms readers routing consults: ``(line, session, escalation)``.
+
+    All three read the CL-1 comms projection the workspace already resolved
+    (``CommsConfig.bindings``: a role's board, its session and the assignment it
+    reports to), so routing never invents a recipient: a role that binds to no
+    board or session, or to more than one, resolves to ``None`` and the escalated
+    copy is simply not raised.
+    """
+    comms = getattr(workspace.config, "comms", None)
+    bindings = tuple((comms.bindings if comms is not None else {}).values())
+
+    def line(role, purpose):
+        boards = sorted({b.board for b in bindings if b.role == role and b.board})
+        return f"{role}@{boards[0]}" if len(boards) == 1 else None
+
+    def session(role):
+        sessions = sorted({b.session for b in bindings if b.role == role and b.session})
+        return sessions[0] if len(sessions) == 1 else None
+
+    def escalation(role):
+        chain, seen, current = [], {role}, role
+        while True:
+            parents = sorted({b.reports_to for b in bindings
+                              if b.role == current and b.reports_to})
+            if len(parents) != 1 or parents[0] in seen:
+                return tuple(chain)
+            current = parents[0]
+            seen.add(current)
+            chain.append(current)
+
+    return line, session, escalation
+
+
+def _runtime_readers(path):
+    """The runtime readers routing consults: ``(lease, wake)``, from one store.
+
+    ``otto.wake``'s ``LeaseStore`` *is* the runtime's wake-and-lease record (one
+    lease names its ``wake_id`` and generation), so both readers project the one
+    document: an obligation whose owner holds a live lease is being worked and is
+    not escalated again. The store is read ONLY — a pack verb never acquires,
+    renews or releases a lease, and a store that cannot be read yields no
+    observation rather than an invented one.
+    """
+    if path is None:
+        return None, None
+    from .wake import LeaseStore
+    store = LeaseStore(path)
+
+    def current():
+        try:
+            return store.read()
+        except Exception:  # a runtime store this verb cannot read proves nothing
+            return None
+
+    def lease(role, scope):
+        held = current()
+        return held if held is not None and held.role == role and held.live(time.time()) else None
+
+    def wake(role, scope):
+        held = current()
+        if held is None or held.role != role:
+            return None
+        return f"{held.wake_id}@{int(held.acquired_at)}"
+
+    return lease, wake
+
+
+def _queue_status(root: Path, args, config) -> int:
+    """Refresh the durable adaptation queue, route it, and show the visible declines.
+
+    The queue is *computed*: ``status`` recomputes what the trusted tree raises,
+    advances the durable clock (:func:`otto.adaptations.advance_queue`) — keeping
+    every open item's ``opened_at``, so a repeated or concurrent read can never
+    reset an escalation deadline — and writes it back through the one merge-safe
+    writer. Routing reuses the one base queue (:mod:`otto.dispatch_queues`):
+    exactly one owner per obligation, the 24-hour ``daily`` boundary marked, and
+    the next role up the declared chain seeing the same identity once it
+    escalates. Declines are read from their tracked shards, so a skip stays
+    visible until it is reopened.
+    """
+    workspace = _workspace(root, config)
+    moment = _clock(args)
+    previous = adaptations.read_queue(root)
+    queue = adaptations.advance_queue(
+        previous, _raised_obligations(root, workspace.config.packs, config), now=moment)
+    adaptations.write_queue(root, queue, previous=previous)
+    line, session, escalation = _comms_readers(workspace)
+    lease, wake = _runtime_readers(getattr(args, "lease_store", None))
+    view = dispatch_queues.route_adaptation_queue(
+        queue, scope=f"workspace:{workspace.config.name}", line=line, session=session,
+        escalation=escalation, lease=lease, wake=wake, now=moment)
+    declined = adaptations.declined_passes(root)
+    payload = {
+        "queue": adaptations.QUEUE_FILE,
+        "clock": view.now.isoformat(),
+        "entries": [dispatch_queues.entry_to_dict(entry) for entry in view.entries],
+        "escalated": [dispatch_queues.entry_to_dict(entry)
+                      for role in sorted({entry.next_up() for entry in view.entries
+                                          if entry.next_up()})
+                      for entry in dispatch_queues.role_queue(view, role)
+                      if entry.escalated_from],
+        "declined": [{"pack": shard.pack, "pass": shard.semantic,
+                      "authority": shard.approval, "triggers": list(shard.triggers)}
+                     for shard in declined],
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        _print_status(payload)
+    return 0
+
+
+def _print_status(payload: dict) -> None:
+    print(f"adaptation queue ({payload['queue']}); clock {payload['clock']}")
+    if not payload["entries"]:
+        print("  nothing due")
+    for entry in payload["entries"]:
+        due = entry["due_at"] or entry["due_basis"]
+        print(f"  {entry['owner_role']}: {entry['obligation_id']} due {due} "
+              f"overdue={str(entry['overdue']).lower()}")
+        for item in entry["evidence"]:
+            print(f"    evidence {item}")
+    for entry in payload["escalated"]:
+        print(f"  escalated to {entry['escalated_from']}'s next role: "
+              f"{entry['obligation_id']} (owner {entry['owner_role']})")
+    if payload["declined"]:
+        print("declined (visible until reopened):")
+    for row in payload["declined"]:
+        print(f"  {row['pack']}/{row['pass']} by {row['authority']}")
+
+
+def _decline(root: Path, args, config) -> int:
+    """Write the one legal skip: a visible ``declined`` provenance shard.
+
+    A decline is recorded against a *pass* — the adaptation work a shard
+    replays. A pack's declared obligation (§15) is its own schedule and not a
+    pass, and the two share one identity namespace, so declining one by name is
+    refused here rather than left to collide with the raised declaration.
+    """
+    workspace = _workspace(root, config)
+    entry = next((e for e in workspace.config.packs if e.id == args.id), None)
+    if entry is None:
+        raise PackRefused("unselected", f"no [[packs]] entry for {args.id!r}")
+    directory = _pack_bytes_root(root, entry, config)
+    if not directory.is_dir():
+        raise PackRefused(
+            "bytes", f"{args.id}: no bytes on disk to bind the decline to")
+    declared = {str(row.get("id")) for row in _declared_rows(_safe_manifest(directory))}
+    if args.pass_id in declared:
+        raise PackRefused(
+            "declared-obligation",
+            f"{args.id}/{args.pass_id}: that is a declared obligation, not a pass; "
+            "a decline records a skipped adaptation pass")
+    revision = _pack_revision(root, entry, config)
+    shard = adaptations.Shard(
+        pack=args.id, semantic=args.pass_id, state="selected",
+        prior_revision=revision, prior_digest=pack_digest(directory),
+        target_revision=revision, triggers=("declined",))
+    path = adaptations.decline_pass(root, shard, authority=args.authority)
+    if args.json:
+        print(json.dumps({"pack": args.id, "pass": args.pass_id,
+                          "state": "declined", "authority": args.authority,
+                          "shard": str(path)}, indent=2))
+    else:
+        print(f"declined {args.id}/{args.pass_id} by {args.authority}: {path}")
+    return 0
+
+
+def _reopen(root: Path, args, config) -> int:
+    """Return a declined pass to the queue (its next opening starts a fresh clock)."""
+    shard = adaptations.reopen_pass(root, args.id, args.pass_id)
+    if args.json:
+        print(json.dumps({"pack": shard.pack, "pass": shard.semantic,
+                          "state": shard.state}, indent=2))
+    else:
+        print(f"reopened {shard.pack}/{shard.semantic}: state {shard.state}")
+    return 0
+
+
 def _add(root: Path, args, config) -> int:
     pack_vendor_path = config.pack_vendor_path
     selected = _workspace(root, config).config.packs
@@ -847,4 +1178,5 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
 
 
 _SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove,
-                    "update": _update}
+                    "update": _update, "status": _queue_status, "decline": _decline,
+                    "reopen": _reopen}
