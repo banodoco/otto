@@ -422,7 +422,13 @@ def _parser() -> argparse.ArgumentParser:
         help="post one role's check-in line; silent only when nothing changed",
         epilog=("Prints the parseable 'check-in:' line at column one only after a "
                 "confirmed post, a confirmed replay or a deliberate silent decision; "
-                "a failed post prints nothing and closes nothing."))
+                "a failed post prints nothing and closes nothing. Evidence rides "
+                "below the line as 'did-ref:', 'gate:' and 'ask:' lines in "
+                "--body-file; a blocked count needs one such line per blocked item. "
+                "The comparison is semantic: a pulse that moved nothing is silent "
+                "even when only its slot and its wording changed, while a new "
+                "failure, blocker, acknowledgement, first observation or terminal "
+                "outcome posts."))
     comms_check_in.add_argument("--slot", required=True, help="the obligation this answers")
     comms_check_in.add_argument("--state", required=True,
                                 help="ok | idle | blocked | failed")
@@ -3040,12 +3046,23 @@ def _tail_view(result, tail: int):
 def _check_authored_body(workspace, message, target: str) -> None:
     """Refuse a malformed authored body **before** any write.
 
-    Two checks, both on human-authored bodies only: a ``DEEP`` record must go to
-    the workspace's one declared Deep Dive log, and an authored ``REQUEST``
-    body's ``FLOW:`` lines must be well-formed. Neither check runs inside
+    Three checks, all on human-authored bodies only: a ``DEEP`` record must go to
+    the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
+    ``FLOW:`` lines must be well-formed, and an authored check-in body must be
+    structurally sound (:func:`otto.checkin.lint_checkin` — a malformed line, a
+    ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one slot
+    claimed twice in one message).
+
+    The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
+    line — is refused before any write, while every other type, each interrupt
+    type and a scheduled ``DEEP`` included, is **warned about on stderr and still
+    posted**: the advisory lint can never hide an emergency and weakens no
+    pre-existing mandatory check. None of the checks runs inside
     ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
-    ``FLOW`` value or reuse a type are never rewritten or refused.
+    ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
+    refused.
     """
+    from . import checkin as checkin_module
     from . import comms as comms_module
 
     log = workspace.config.deep_dive_log if workspace is not None else None
@@ -3053,6 +3070,13 @@ def _check_authored_body(workspace, message, target: str) -> None:
     problems = comms_module.lint_authored_request(message.message_type, message.body)
     if problems:
         raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
+    problems = checkin_module.lint_checkin(message.body)
+    if not problems:
+        return
+    if message.message_type == comms_module.ROUTINE_TYPE:
+        raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
+    print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
+          + "; ".join(problems), file=sys.stderr)
 
 
 def _board_post(args) -> int:
@@ -3661,6 +3685,13 @@ def _comms_check_in(args, workspace, config) -> int:
     The line prints at column one **only** after a confirmed post, a confirmed
     replay, or a deliberate silent decision. A failed post prints nothing and
     closes nothing, so a reader never mistakes a failed write for a closed slot.
+
+    Suppression is **semantic** (BC-3): a pulse whose declared fields and
+    ``did-ref:``/``gate:``/``ask:`` evidence add nothing is silent even when only
+    its ``slot`` and its wording changed, and the receipt it prints still carries
+    the **current** slot. A structurally invalid routine check-in (a count that is
+    not a nonnegative integer, ``blocked=N`` with no N gate/ask evidence lines, one
+    slot claimed twice) is refused by ``_check_authored_body`` before any write.
     """
     from .boards import BoardMessage, post_message
 
@@ -3678,9 +3709,14 @@ def _comms_check_in(args, workspace, config) -> int:
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
     if not plan.post:
-        # A deliberate silent decision: the line still prints, so silence closes
-        # the slot without a board write.
+        # A deliberate silent decision: the line still prints -- with the current
+        # slot -- so silence closes the slot without a board write. Suppression is
+        # semantic (BC-3), so a supplied body that declares no delta is not
+        # written; say so rather than let an author believe it posted.
         print(plan.line)
+        if body.strip():
+            print(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
+                  "new and was not posted", file=sys.stderr)
         return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
