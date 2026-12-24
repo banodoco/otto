@@ -21,7 +21,7 @@ import os
 import tempfile
 import unittest
 
-from otto import checks
+from otto import checks, permissions
 from otto.checks import (BAD_RESULT, BELOW_FLOOR, CandidateRounds, MISSING_BACKEND,
                          TIMEOUT, evaluate_document, evaluate_for_each, import_scores,
                          select_results)
@@ -29,16 +29,20 @@ from otto.cli import main
 from otto.config import load_workspace
 from otto.pack_manifest import (CheckDecl, FORBIDDEN_OPERATION,
                                 OWNER_APPROVAL_REQUIRED, PackRefused,
-                                declared_checks, load_pack, lower_ratchet,
-                                parse_ratchet_approval, refused_review_operation)
+                                declared_checks, load_pack, refused_review_operation)
+
+
+def _git(root, *args):
+    """Run one ``git`` command in ``root`` and return its stdout."""
+    import subprocess
+
+    return subprocess.run(["git", *args], cwd=root, check=True, text=True,
+                          capture_output=True).stdout
 
 
 PROVIDER = CheckDecl(id="freshness", kind="provider_call", operation="compare-windows",
                      floor=80.0, direction="raise", pack="cost-accounting")
 
-#: A bound owner approval naming one demo-pack lowering (contract D-1).
-APPROVAL = ("owner=peteromallet; ref=inputs.md#2026-12-20-floor-change; "
-            "pack=demo-pack; check=freshness; from_floor=90; to_floor=70; revision=1")
 
 BACKEND = CheckDecl(id="engine", kind="assert_backend", operation="desloppify",
                     pack="desloppify")
@@ -190,11 +194,16 @@ class AssertBackendTests(unittest.TestCase):
 
 
 class RatchetTests(unittest.TestCase):
-    """A ``direction="raise"`` ratchet refuses a lower score without owner approval."""
+    """A ``direction="raise"`` ratchet refuses a lower score without approval."""
 
-    APPROVAL = ("owner=peteromallet; ref=inputs.md#2026-12-20-floor-change; "
-                "pack=cost-accounting; check=freshness; from_floor=90; to_floor=85; "
-                "revision=1")
+    class _Covers:
+        """A stand-in approval gate that covers exactly one ``from->to`` pair."""
+
+        def __init__(self, current, proposed):
+            self._pair = (current, proposed)
+
+        def covers(self, current, proposed):
+            return (current, proposed) == self._pair
 
     def test_lower_than_baseline_needs_owner_approval(self):
         findings = evaluate_document(PROVIDER, json.dumps({"score": 85}), baseline=90.0)
@@ -202,57 +211,24 @@ class RatchetTests(unittest.TestCase):
         self.assertIn("lowers the ratchet from 90", findings[0])
         self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
 
-    def test_an_arbitrary_string_does_not_admit_a_lowering(self):
+    def test_an_arbitrary_approval_object_does_not_admit_a_lowering(self):
         findings = evaluate_document(PROVIDER, json.dumps({"score": 85}),
-                                     baseline=90.0, approval="x")
+                                     baseline=90.0, approval=object())
         self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
 
-    def test_a_bound_owner_approval_admits_exactly_this_lowering(self):
-        approval = parse_ratchet_approval(self.APPROVAL)
+    def test_a_bound_approval_admits_exactly_this_lowering(self):
+        # The gate is asked for the exact ``baseline->score`` pair; a gate for
+        # another pair is refused.
         self.assertEqual(evaluate_document(
-            PROVIDER, json.dumps({"score": 85}), baseline=90.0, approval=approval), [])
-        # An approval for a different check, or a different floor pair, is refused.
-        other = parse_ratchet_approval(self.APPROVAL.replace("check=freshness",
-                                                             "check=other"))
+            PROVIDER, json.dumps({"score": 85}), baseline=90.0,
+            approval=self._Covers(90.0, 85.0)), [])
         self.assertTrue(evaluate_document(PROVIDER, json.dumps({"score": 85}),
-                                          baseline=90.0, approval=other))
-        wrong_floor = parse_ratchet_approval(self.APPROVAL.replace("to_floor=85",
-                                                                   "to_floor=80"))
-        self.assertTrue(evaluate_document(PROVIDER, json.dumps({"score": 85}),
-                                          baseline=90.0, approval=wrong_floor))
+                                          baseline=90.0,
+                                          approval=self._Covers(90.0, 80.0)))
 
     def test_a_higher_score_raises_freely(self):
         self.assertEqual(evaluate_document(
             PROVIDER, json.dumps({"score": 95}), baseline=90.0), [])
-
-    def test_lower_ratchet_refuses_an_incomplete_or_absent_approval(self):
-        for approval in (None, "x", "owner=o; ref=r"):
-            with self.subTest(approval=approval):
-                parsed = (parse_ratchet_approval(approval)
-                          if approval and "from_floor" in approval else approval)
-                with self.assertRaises(PackRefused) as caught:
-                    lower_ratchet(90.0, 85.0, pack="cost-accounting", check="freshness",
-                                  approval=parsed)
-                self.assertEqual(caught.exception.code, OWNER_APPROVAL_REQUIRED)
-
-    def test_lower_ratchet_refuses_an_expired_or_replayed_approval(self):
-        approval = parse_ratchet_approval(
-            self.APPROVAL.replace("revision=1", "revision=1; expires=2026-01-01"))
-        with self.assertRaises(PackRefused) as expired:
-            lower_ratchet(90.0, 85.0, pack="cost-accounting", check="freshness",
-                          approval=approval, today="2026-12-24")
-        self.assertIn("expired", str(expired.exception))
-        with self.assertRaises(PackRefused) as replayed:
-            lower_ratchet(90.0, 85.0, pack="cost-accounting", check="freshness",
-                          approval=approval, seen={approval.ref})
-        self.assertIn("already been used", str(replayed.exception))
-
-    def test_lower_ratchet_accepts_a_raising_and_a_bound_lowering(self):
-        self.assertEqual(lower_ratchet(90.0, 95.0), 95.0)
-        self.assertEqual(lower_ratchet(90.0, 85.0, pack="cost-accounting",
-                                       check="freshness",
-                                       approval=parse_ratchet_approval(self.APPROVAL)), 85.0)
-        self.assertEqual(lower_ratchet(None, 10.0), 10.0)
 
 
 class ForEachTests(unittest.TestCase):
@@ -332,12 +308,18 @@ class PacksRatchetCheckTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        base = Path(temporary.name).resolve()
+        self.root = base / "workspace"
+        self.root.mkdir()
         (self.root / "otto.toml").write_text(WORKSPACE + SELECTION, encoding="utf-8")
         self.pack = self.root / ".otto" / "packs" / "demo-pack"
         self.pack.mkdir(parents=True)
         (self.pack / "pack.toml").write_text(PACK, encoding="utf-8")
         self.results = self.root / ".otto" / "checks" / "demo-pack"
+        # A host-attested record must live **outside** the workspace; one inside
+        # is the pull request's own bytes and is refused (B1).
+        self.outside = base / "host-attested"
+        self.outside.mkdir()
 
     def record(self, document):
         self.results.mkdir(parents=True, exist_ok=True)
@@ -396,23 +378,15 @@ class PacksRatchetCheckTests(unittest.TestCase):
 
     def commit_base(self, floors: str) -> str:
         """Commit a base revision carrying ``floors`` and return its SHA."""
-        import subprocess
-
         state = self.root / ".otto" / "ratchet.toml"
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(floors, encoding="utf-8")
-
-        def git(*args):
-            subprocess.run(["git", *args], cwd=self.root, check=True,
-                           capture_output=True)
-
-        git("init", "-q")
-        git("config", "user.email", "t@example.com")
-        git("config", "user.name", "t")
-        git("add", "-A")
-        git("commit", "-qm", "base")
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
-                              check=True, capture_output=True, text=True).stdout.strip()
+        _git(self.root, "init", "-q")
+        _git(self.root, "config", "user.email", "t@example.com")
+        _git(self.root, "config", "user.name", "t")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-qm", "base")
+        return _git(self.root, "rev-parse", "HEAD").strip()
 
     def test_a_score_below_the_committed_base_floor_is_a_ratchet_failure(self):
         # The floor is read from the committed ref (PK-7's trust-read pattern),
@@ -436,26 +410,31 @@ class PacksRatchetCheckTests(unittest.TestCase):
         self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
 
     def test_a_self_written_in_tree_approval_never_lowers_the_ratchet(self):
-        # The reviewer's repro: the pull request writes its own ``[approvals]``
-        # line into the very ``.otto/ratchet.toml`` it is editing. That is
-        # unauthenticated free text, so it must not admit the score lowering.
+        # The reviewer's repro: the pull request edits its own ``.otto/ratchet.toml``.
+        # Nothing written there is an authority - a lowered floor still needs the
+        # host-attested record, and a free-text ``[approvals]`` line is not even a
+        # floor, so it is refused rather than read as an approval.
         self.record(json.dumps({"score": 85}))
         base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
         (self.root / ".otto" / "ratchet.toml").write_text(
-            '[demo-pack]\nfreshness = 90.0\n[approvals]\n'
+            '[demo-pack]\nfreshness = 85.0\n', encoding="utf-8")
+        findings = self.findings(base)
+        self.assertTrue(findings)
+        self.assertTrue(any(OWNER_APPROVAL_REQUIRED in finding for finding in findings))
+        # A free-text ``[approvals]`` table is refused outright, never honoured.
+        (self.root / ".otto" / "ratchet.toml").write_text(
+            '[demo-pack]\nfreshness = 85.0\n[approvals]\n'
             '"demo-pack.freshness" = '
             + json.dumps("owner=spoof; ref=x; pack=demo-pack; check=freshness; "
                          "from_floor=90; to_floor=85; revision=1") + "\n",
             encoding="utf-8")
-        findings = self.findings(base)
-        self.assertTrue(findings)
-        self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
+        self.assertTrue(self.findings(base))
 
     def verified_record(self, *, scope, revision, filename="approval.json",
                         owner="peteromallet", token="tok-1",
                         expires="2999-01-01T00:00:00+00:00"):
-        """Write one broker-attested approval record and return its path."""
-        path = self.root / filename
+        """Write one host-attested record **outside** the workspace; return its path."""
+        path = self.outside / filename
         path.write_text(json.dumps({
             "owner": owner, "token": token, "action": "pack.ratchet",
             "scope": scope, "revision": revision, "expires": expires,
@@ -463,10 +442,7 @@ class PacksRatchetCheckTests(unittest.TestCase):
         return path
 
     def head(self):
-        import subprocess
-
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
-                              check=True, capture_output=True, text=True).stdout.strip()
+        return _git(self.root, "rev-parse", "HEAD").strip()
 
     def test_a_broker_verified_approval_admits_the_lowering(self):
         # D-1: the same-pull-request lowering is admitted only through a distinct
@@ -479,7 +455,7 @@ class PacksRatchetCheckTests(unittest.TestCase):
         record = self.verified_record(scope="demo-pack.freshness:90->85",
                                       revision=self.head())
         with mock.patch.dict(os.environ, {
-                checks.RATCHET_APPROVAL_ENV: str(record)}):
+                permissions.RATCHET_APPROVAL_ENV: str(record)}):
             self.assertEqual(self.findings(base), [])
 
     def test_a_verified_approval_bound_to_another_change_is_refused(self):
@@ -490,10 +466,65 @@ class PacksRatchetCheckTests(unittest.TestCase):
         record = self.verified_record(scope="demo-pack.freshness:90->80",
                                       revision=self.head())
         with mock.patch.dict(os.environ, {
-                checks.RATCHET_APPROVAL_ENV: str(record)}):
+                permissions.RATCHET_APPROVAL_ENV: str(record)}):
             findings = self.findings(base)
         self.assertTrue(findings)
         self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
+
+    def test_a_deleted_base_floor_is_a_floor_change_requiring_approval(self):
+        # D-2: a floor recorded at the base may be lowered (with approval) but
+        # never silently deleted - a deletion would erase the ratchet and hand
+        # the next change a free floor. The reviewer's three-step case: base
+        # floor 90 / score 95, then the entry is deleted.
+        self.record(json.dumps({"score": 95}))
+        base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
+        (self.root / ".otto" / "ratchet.toml").write_text(
+            "# the floor is gone\n", encoding="utf-8")
+        findings = self.findings(base)
+        self.assertTrue(findings)
+        self.assertIn("removes the committed floor 90", findings[0])
+        self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
+
+    def test_a_record_committed_inside_the_workspace_is_refused(self):
+        # B1: a record the pull request commits inside its own tree is not a host
+        # attestation, whatever path the variable points at.
+        self.record(json.dumps({"score": 85}))
+        base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
+        (self.root / ".otto" / "ratchet.toml").write_text(
+            '[demo-pack]\nfreshness = 85.0\n', encoding="utf-8")
+        forged = self.root / ".otto" / "forged.json"
+        forged.write_text(json.dumps({
+            "owner": "peteromallet", "token": "tok-forged", "action": "pack.ratchet",
+            "scope": "demo-pack.freshness:90->85", "revision": self.head(),
+            "expires": "2999-01-01T00:00:00+00:00",
+            "custody": "peteromallet"}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {
+                permissions.RATCHET_APPROVAL_ENV: str(forged)}):
+            findings = self.findings(base)
+        self.assertTrue(findings)
+        self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
+
+    def test_the_gate_covers_only_the_pack_check_it_was_built_for(self):
+        # R3 item 4: a gate built for one ``pack.check`` never covers another; the
+        # verifier is asked for the exact scope the gate holds.
+        with mock.patch("otto.permissions.verified_ratchet_approval") as verify:
+            verify.return_value = object()
+            gate = checks._RatchetApprovalGate(self.root, "demo-pack", "freshness")
+            self.assertTrue(gate.covers(90.0, 85.0))
+            verify.assert_called_once_with(
+                self.root, action="pack.ratchet",
+                scope="demo-pack.freshness:90->85")
+            verify.reset_mock()
+            self.assertTrue(gate.covers_removal(90.0))
+            verify.assert_called_once_with(
+                self.root, action="pack.ratchet",
+                scope="demo-pack.freshness:90->removed")
+            verify.reset_mock()
+            other = checks._RatchetApprovalGate(self.root, "other-pack", "freshness")
+            other.covers(90.0, 85.0)
+            verify.assert_called_once_with(
+                self.root, action="pack.ratchet",
+                scope="other-pack.freshness:90->85")
 
 
 class PurityTests(unittest.TestCase):
@@ -516,11 +547,20 @@ class RatchetCliTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        base = Path(temporary.name).resolve()
+        self.root = base / "workspace"
+        self.root.mkdir()
         (self.root / "otto.toml").write_text(WORKSPACE + SELECTION, encoding="utf-8")
         self.pack = self.root / ".otto" / "packs" / "demo-pack"
         self.pack.mkdir(parents=True)
         (self.pack / "pack.toml").write_text(PACK, encoding="utf-8")
+        self.outside = base / "host-attested"
+        self.outside.mkdir()
+        _git(self.root, "init", "-q")
+        _git(self.root, "config", "user.email", "t@example.com")
+        _git(self.root, "config", "user.name", "t")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-qm", "base")
 
     def invoke(self, *args):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -530,6 +570,20 @@ class RatchetCliTests(unittest.TestCase):
             except SystemExit as exc:
                 status = exc.code
         return status, stdout.getvalue(), stderr.getvalue()
+
+    def head(self):
+        return _git(self.root, "rev-parse", "HEAD").strip()
+
+    def verified_record(self, *, scope, revision, filename="approval.json",
+                        owner="peteromallet", token="tok-1",
+                        expires="2999-01-01T00:00:00+00:00"):
+        """Write one host-attested record **outside** the workspace; return its path."""
+        path = self.outside / filename
+        path.write_text(json.dumps({
+            "owner": owner, "token": token, "action": "pack.ratchet",
+            "scope": scope, "revision": revision, "expires": expires,
+            "custody": owner}), encoding="utf-8")
+        return path
 
     def test_packs_check_refuses_run_batches(self):
         status, _, err = self.invoke("packs", "check", ".otto/packs/demo-pack",
@@ -550,7 +604,7 @@ class RatchetCliTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("demo-pack v1: ok", out)
 
-    def test_ratchet_raises_and_reports(self):
+    def test_ratchet_raises_for_free_and_reports(self):
         status, out, _ = self.invoke("packs", "ratchet", "demo-pack", "freshness",
                                      "--floor", "80")
         self.assertEqual(status, 0)
@@ -558,35 +612,67 @@ class RatchetCliTests(unittest.TestCase):
         status, out, _ = self.invoke("packs", "ratchet", "demo-pack", "freshness")
         self.assertEqual(status, 0)
         self.assertIn("floor 80", out)
+        # Raising writes only floors - never a free-text ``[approvals]`` table
+        # nothing consults.
+        self.assertNotIn("[approvals]",
+                         (self.root / ".otto" / "ratchet.toml").read_text())
 
-    def test_ratchet_lowering_is_refused_without_owner_approval(self):
+    def test_ratchet_lowering_is_refused_without_a_verified_record(self):
         self.invoke("packs", "ratchet", "demo-pack", "freshness", "--floor", "90")
-        status, _, err = self.invoke("packs", "ratchet", "demo-pack", "freshness",
-                                     "--floor", "70")
+        with mock.patch.dict(os.environ, {permissions.RATCHET_APPROVAL_ENV: ""}):
+            status, _, err = self.invoke("packs", "ratchet", "demo-pack", "freshness",
+                                         "--floor", "70")
         self.assertEqual(status, 1)
-        self.assertIn("owner approval", err)
-        # An unbound free-text approval no longer admits a lowering.
-        status, _, err = self.invoke("packs", "ratchet", "demo-pack", "freshness",
-                                     "--floor", "70", "--owner-approval",
-                                     "inputs.md 2026-12-20")
-        self.assertEqual(status, 1)
-        self.assertIn("owner approval", err)
+        self.assertIn("verified owner approval", err)
+        self.assertIn(permissions.RATCHET_APPROVAL_ENV, err)
+        # Nothing was written: the floor never moved.
+        self.assertIn("90", (self.root / ".otto" / "ratchet.toml").read_text())
 
-    def test_ratchet_lowering_is_admitted_with_a_bound_owner_approval(self):
+    def test_the_verb_writes_only_the_floor_the_check_then_honours(self):
+        # The reviewer's repro, end to end: the sanctioned verb writes the floor
+        # and the shipped ``packs-ratchet`` check runs over the same tree. The two
+        # must agree - with the host-attested record the verb exits 0 AND the
+        # check passes; with no record the verb refuses rather than writing dead
+        # state the check would reject.
+        (self.pack / "pack.toml").write_text(
+            'version = 1\nid = "demo-pack"\nname = "Demo"\napplies_to = "*"\n'
+            '[[contributes.checks]]\nid = "freshness"\nkind = "provider_call"\n'
+            'operation = "compare-windows"\nfloor = 70\n', encoding="utf-8")
+        results = self.root / ".otto" / "checks" / "demo-pack"
+        results.mkdir(parents=True)
+        (results / "freshness.json").write_text(json.dumps({"score": 70}),
+                                                encoding="utf-8")
         self.invoke("packs", "ratchet", "demo-pack", "freshness", "--floor", "90")
-        status, out, _ = self.invoke("packs", "ratchet", "demo-pack", "freshness",
-                                     "--floor", "70", "--owner-approval", APPROVAL)
-        self.assertEqual(status, 0)
-        self.assertIn("floor 70", out)
-        state = (self.root / ".otto" / "ratchet.toml").read_text()
-        self.assertIn("70", state)
-        self.assertIn("2026-12-20-floor-change", state)
-        # The same approval cannot be replayed against another lowering.
-        self.invoke("packs", "ratchet", "demo-pack", "freshness", "--floor", "90")
-        status, _, err = self.invoke("packs", "ratchet", "demo-pack", "freshness",
-                                     "--floor", "70", "--owner-approval", APPROVAL)
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-qm", "tracked floor 90")
+        base = self.head()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"body": ""}}), encoding="utf-8")
+
+        # No record: the verb refuses and writes nothing.
+        with mock.patch.dict(os.environ, {permissions.RATCHET_APPROVAL_ENV: ""}):
+            status, _, err = self.invoke("packs", "ratchet", "demo-pack", "freshness",
+                                         "--floor", "70")
         self.assertEqual(status, 1)
-        self.assertIn("already been used", err)
+        self.assertIn(permissions.RATCHET_APPROVAL_ENV, err)
+
+        # With the host-attested record bound to this head, the verb writes the
+        # floor and the same record makes the check pass over this tree.
+        record = self.verified_record(scope="demo-pack.freshness:90->70",
+                                      revision=self.head())
+        with mock.patch.dict(os.environ, {
+                permissions.RATCHET_APPROVAL_ENV: str(record)}):
+            status, out, _ = self.invoke("packs", "ratchet", "demo-pack", "freshness",
+                                         "--floor", "70")
+            self.assertEqual(status, 0)
+            self.assertIn("floor 70", out)
+            _, check_out, check_err = self.invoke(
+                "check", "--base", base, "--event", str(event))
+        self.assertEqual(
+            [line for line in (check_out + check_err).splitlines()
+             if "packs-ratchet" in line], [])
+        self.assertNotIn("[approvals]",
+                         (self.root / ".otto" / "ratchet.toml").read_text())
 
 
 class ManifestReaderTests(unittest.TestCase):

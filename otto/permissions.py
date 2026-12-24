@@ -1616,6 +1616,56 @@ def verify_owner_approval(approval, *, action, scope, revision, at,
             "spent (single-use replay guard)")
 
 
+#: The out-of-band channel a host/broker attests a verified ratchet approval on.
+#: The **host's obligation**: point it at a record the host produced (or a
+#: location the pull request cannot write). A record that resolves inside the
+#: workspace root is the pull request's own bytes and is refused (B1), so a
+#: repository-relative path — the shape the neighbouring ``--approval-file``
+#: surface takes — re-opens the spoof by misconfiguration. The record is a JSON
+#: :class:`Approval` bound to the exact action, scope and head SHA.
+RATCHET_APPROVAL_ENV = "OTTO_TRUSTED_RATCHET_APPROVAL"
+
+
+def head_revision(root) -> str:
+    """The exact commit a checkout stands on (the D-1 head binding), or ``""``."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
+                                text=True, capture_output=True, check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def verified_ratchet_approval(root, *, action, scope):
+    """The broker-verified owner approval for exactly this scoped act, or ``None``.
+
+    The one home for the out-of-band ratchet channel, read by **both** the
+    ``packs-ratchet`` check and the ``otto packs ratchet`` verb so the two can
+    never drift: a floor change is written or honoured only when a record the
+    host attests on ``OTTO_TRUSTED_RATCHET_APPROVAL`` passes
+    :func:`verify_owner_approval` against the exact ``action``, ``scope`` and
+    head SHA. A missing channel, a record that resolves inside the workspace, an
+    unreadable record or a failed binding is a plain refusal, never a fallback.
+    """
+    path = os.environ.get(RATCHET_APPROVAL_ENV)
+    if not path:
+        return None
+    try:
+        record_path = Path(path).resolve()
+        workspace = Path(root).resolve()
+        if record_path == workspace or workspace in record_path.parents:
+            return None  # inside the tree is the pull request's own bytes, not a host attestation
+        record = Approval.from_dict(
+            json.loads(record_path.read_text(encoding="utf-8")))
+        verify_owner_approval(
+            record, action=action, scope=scope, revision=head_revision(workspace),
+            at=datetime.now(timezone.utc),
+            approval_store=ApprovalStore(workspace / DEFAULT_APPROVAL_STORE))
+    except (OSError, ValueError):
+        return None
+    return record
+
+
 def _check_owner_write(ledger, request, approval, *, at, approval_store):
     """S1: an ``owner_only`` write needs broker custody and a bound approval."""
     verify_owner_approval(approval, action=request.action, scope=request.rule_id,

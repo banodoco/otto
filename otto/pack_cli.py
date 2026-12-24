@@ -11,7 +11,10 @@ its deselect-before-delete proof land with the safe-removal transaction
 out of process under the ref-only ``.otto/trust.toml`` grant, checked by
 :mod:`otto.tool_runner`; it spawns nothing the grant does not name. ``ratchet``
 (PK-8) reads or advances one check's tracked ``objective_score`` floor in
-``.otto/ratchet.toml``: raising is free, lowering needs ``--owner-approval``.
+``.otto/ratchet.toml``: raising is free, and lowering is a **floor change** the
+verb writes only when the same host-attested approval record the ``packs-ratchet``
+check consults (named by ``OTTO_TRUSTED_RATCHET_APPROVAL``) covers it exactly;
+with no such record the verb refuses, because free text is never an authority.
 ``check`` additionally refuses the governed blind-review flags
 (``--run-batches``, ``--external-start``, ``--external-submission``), because a
 pack declares checks but never governs a candidate round. The verbs live here,
@@ -19,7 +22,6 @@ not in ``otto/cli.py``, so the pack surface grows without touching the shared CL
 """
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 import argparse
 import io
@@ -32,10 +34,9 @@ import tarfile
 import tempfile
 
 from . import tool_runner
-from .pack_manifest import (PackRefused, RATCHET_PATH, load_pack, lower_ratchet,
-                            pack_digest, parse_ratchet_approval, plan_remove,
-                            ratchet_state, recorded_approval_refs,
-                            refused_review_operation, verify_selection)
+from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
+                            load_pack, pack_digest, plan_remove, ratchet_scope,
+                            ratchet_state, refused_review_operation, verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "run", "run_tool"]
 
@@ -98,14 +99,16 @@ def add_arguments(parser) -> None:
     ratchet = commands.add_parser(
         "ratchet", help="read or advance one check's objective_score floor",
         description="Read or move the tracked ratchet floor for one (pack, check). "
-                    "Raising is free; lowering is a floor change and is refused "
-                    "unless an owner approval names it.")
+                    "Raising is free. Lowering is a floor change, written only "
+                    "when the host-attested approval record the packs-ratchet "
+                    "check consults (named by OTTO_TRUSTED_RATCHET_APPROVAL) "
+                    "covers exactly this lowering at this head SHA; with no such "
+                    "record the verb refuses. Free text is never an authority.")
     ratchet.add_argument("pack", help="the pack id")
     ratchet.add_argument("check", help="the declared check id")
     ratchet.add_argument("--floor", type=float,
-                         help="the new floor (raising is free; lowering needs --owner-approval)")
-    ratchet.add_argument("--owner-approval", dest="owner_approval", metavar="REF",
-                         help="a dated inputs.md owner decision authorizing a lowering")
+                         help="the new floor (raising is free; lowering needs a "
+                              "verified host-attested approval record)")
     ratchet.add_argument("--json", action="store_true", help="emit JSON")
 
 
@@ -254,8 +257,16 @@ def _check(root: Path, args) -> int:
 
 
 def _ratchet(root: Path, args) -> int:
-    """Read or advance one ``(pack, check)`` floor in the tracked ratchet state."""
-    state, approvals, problems = ratchet_state(root)
+    """Read or advance one ``(pack, check)`` floor in the tracked ratchet state.
+
+    Raising (or setting an initial floor) is free. Lowering is a floor change:
+    the verb writes it only when **the same verifier the ``packs-ratchet`` check
+    consults** proves a host-attested owner approval for exactly this
+    ``pack.check:from->to`` at this head SHA (the record named by
+    ``OTTO_TRUSTED_RATCHET_APPROVAL``). Free text is never an authority, and with
+    no verified record the verb refuses rather than writing state nothing honours.
+    """
+    state, problems = ratchet_state(root)
     if problems:
         print(f"refused: {problems[0]}", file=sys.stderr)
         return 1
@@ -268,50 +279,46 @@ def _ratchet(root: Path, args) -> int:
             shown = "unset" if current is None else f"{current:g}"
             print(f"{args.pack}.{args.check}: floor {shown}")
         return 0
-    approval = (parse_ratchet_approval(args.owner_approval)
-                if args.owner_approval else None)
-    new = lower_ratchet(current, args.floor, pack=args.pack, check=args.check,
-                        approval=approval, seen=recorded_approval_refs(approvals),
-                        today=date.today().isoformat())
-    _write_ratchet(root, args.pack, args.check, new, approval)
+    if current is not None and args.floor < current:
+        from . import permissions
+
+        covered = permissions.verified_ratchet_approval(
+            root, action=RATCHET_APPROVAL_ACTION,
+            scope=ratchet_scope(args.pack, args.check, current, args.floor))
+        if covered is None:
+            print(
+                f"refused: lowering {args.pack}.{args.check} from {current:g} to "
+                f"{args.floor:g} needs a broker-verified owner approval bound to this "
+                f"exact change and head SHA; the host attests it on "
+                f"{permissions.RATCHET_APPROVAL_ENV} (an in-tree or free-text approval "
+                f"is never an authority)", file=sys.stderr)
+            return 1
+    _write_ratchet(root, args.pack, args.check, args.floor)
     if args.json:
         print(json.dumps({"pack": args.pack, "check": args.check,
-                          "floor": new}, indent=2))
+                          "floor": args.floor}, indent=2))
     else:
-        print(f"{args.pack}.{args.check}: floor {new:g}")
+        print(f"{args.pack}.{args.check}: floor {args.floor:g}")
     return 0
 
 
-def _write_ratchet(root: Path, pack: str, check: str, floor: float,
-                   approval=None) -> None:
+def _write_ratchet(root: Path, pack: str, check: str, floor: float) -> None:
     """Rewrite the tracked ratchet state with one advanced floor.
 
-    Keys are quoted so an id with a dot round-trips, and a bound approval's
-    reference is recorded beside the floor so a replay is refused.
+    Keys are quoted so an id with a dot round-trips. Only floors are written: an
+    approval is never recorded here, because the one authority a floor change may
+    cite is the host-attested record the ``packs-ratchet`` check verifies.
     """
-    state, approvals, _ = ratchet_state(root)
+    state, _ = ratchet_state(root)
     state.setdefault(pack, {})[check] = floor
-    if approval is not None:
-        approvals[f"{pack}.{check}"] = _approval_line(approval)
     lines: list[str] = []
     for pack_id in sorted(state):
         lines.append(f"[{json.dumps(pack_id)}]")
         lines.extend(f"{json.dumps(name)} = {value!r}"
                      for name, value in sorted(state[pack_id].items()))
-    if approvals:
-        lines.append("[approvals]")
-        lines.extend(f"{json.dumps(name)} = {json.dumps(value)}"
-                     for name, value in sorted(approvals.items()))
     path = root / RATCHET_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     _write(path, "\n".join(lines) + "\n")
-
-
-def _approval_line(approval) -> str:
-    """The recorded replay key for one bound approval."""
-    return "; ".join(f"{key}={getattr(approval, key)}"
-                     for key in ("owner", "ref", "action", "pack", "check",
-                                 "from_floor", "to_floor", "revision", "expires"))
 
 
 def _workspace(root: Path, config):

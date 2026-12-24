@@ -59,7 +59,8 @@ __all__ = [
     "OWNER_APPROVAL_REQUIRED",
     "refused_review_operation",
     "ratchet_state",
-    "lower_ratchet",
+    "ratchet_scope",
+    "ratchet_removal_scope",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -177,52 +178,45 @@ def refused_review_operation(operation: str) -> str | None:
 
 
 def ratchet_state(root: os.PathLike[str] | str) -> tuple[
-        dict[str, dict[str, float]], dict[str, str], list[str]]:
-    """Read the tracked ratchet state as ``pack -> check -> floor`` and its approvals."""
+        dict[str, dict[str, float]], list[str]]:
+    """Read the tracked ratchet state as ``pack -> check -> floor``."""
     path = Path(root) / RATCHET_PATH
     if not path.is_file():
-        return {}, {}, []
+        return {}, []
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        return {}, {}, [f"{RATCHET_PATH}: {exc}"]
+        return {}, [f"{RATCHET_PATH}: {exc}"]
     return parse_ratchet_state(text)
 
 
-def parse_ratchet_state(text: str) -> tuple[
-        dict[str, dict[str, float]], dict[str, str], list[str]]:
-    """Parse ratchet-state TOML: ``pack -> check -> floor`` plus ``[approvals]``."""
+def parse_ratchet_state(text: str) -> tuple[dict[str, dict[str, float]], list[str]]:
+    """Parse ratchet-state TOML: ``pack -> check -> floor``.
+
+    Only floors live here. An approval is **never** read from this file: the one
+    authority a floor change may cite is the out-of-band, host-attested record
+    the ``packs-ratchet`` check verifies (D-1), so a table of free-text approvals
+    in the pull request's own tree can never move a floor.
+    """
     try:
         data = tomllib.loads(text)
     except (OSError, ValueError) as exc:
-        return {}, {}, [f"{RATCHET_PATH}: {exc}"]
+        return {}, [f"{RATCHET_PATH}: {exc}"]
     state: dict[str, dict[str, float]] = {}
-    approvals: dict[str, dict[str, str]] = {}
     for pack, checks in data.items():
         if not isinstance(checks, dict):
-            return {}, {}, [f"{RATCHET_PATH}: {pack} must be a table of check floors"]
-        if pack == "approvals":
-            approvals = {str(k): str(v) for k, v in checks.items()}
-            continue
+            return {}, [f"{RATCHET_PATH}: {pack} must be a table of check floors"]
         floors: dict[str, float] = {}
         for name, value in checks.items():
-            if isinstance(value, dict):  # a bound approval record, not a floor
-                approvals[f"{pack}.{name}"] = "; ".join(
-                    f"{key}={value[key]}" for key in APPROVAL_KEYS if key in value)
-                continue
+            if isinstance(value, (dict, list)):  # a nested table is not a floor
+                return {}, [f"{RATCHET_PATH}: {pack}.{name} is not a floor"]
             try:
                 floors[str(name)] = float(value)
             except (TypeError, ValueError):
-                return {}, {}, [f"{RATCHET_PATH}: {pack}.{name} is not a floor"]
+                return {}, [f"{RATCHET_PATH}: {pack}.{name} is not a floor"]
         state[str(pack)] = floors
-    return state, approvals, []
+    return state, []
 
-
-#: The fields a bound ratchet approval must carry (contract D-1; inputs.md
-#: "Integration constraints" — a floor change is an authorized exception that
-#: names its evidence, owner, scope and revision).
-APPROVAL_KEYS = ("owner", "ref", "action", "pack", "check",
-                 "from_floor", "to_floor", "revision", "expires")
 
 #: The declared ``action`` a ratchet-floor approval is bound to.
 RATCHET_APPROVAL_ACTION = "pack.ratchet"
@@ -237,112 +231,15 @@ def ratchet_scope(pack: str, check: str, from_floor: float, to_floor: float) -> 
     return f"{pack}.{check}:{from_floor:g}->{to_floor:g}"
 
 
-@dataclass(frozen=True)
-class RatchetApproval:
-    """One owner decision that authorizes lowering a ``(pack, check)`` floor."""
+def ratchet_removal_scope(pack: str, check: str, from_floor: float) -> str:
+    """The canonical ``scope`` authorizing the outright removal of a floor.
 
-    owner: str
-    ref: str
-    pack: str
-    check: str
-    from_floor: float
-    to_floor: float
-    revision: int
-    action: str = "pack.ratchet"
-    expires: str = ""
-
-    def expired(self, today: str) -> bool:
-        """Whether the approval's expiry date is before ``today`` (ISO dates)."""
-        return bool(self.expires) and self.expires < today
-
-    def covers(self, pack: str, check: str, current: float, proposed: float) -> bool:
-        """Whether this approval names exactly this lowering."""
-        return (self.action == "pack.ratchet" and self.pack == pack
-                and self.check == check and self.from_floor == current
-                and self.to_floor == proposed)
-
-
-def parse_ratchet_approval(text: str) -> RatchetApproval:
-    """Parse a ``key=value; ...`` owner approval, refusing anything incomplete.
-
-    The approval must name its owner, its evidence ``ref``, its pack and check,
-    the ``from_floor``/``to_floor`` it authorizes and a positive ``revision``;
-    an optional ``expires`` date bounds it.
+    A floor recorded at the base may be lowered (with approval) but never
+    silently deleted — a deletion would erase the ratchet and hand the next
+    change a free floor — so a removal is a floor change that needs the same
+    approval, bound here to ``<pack>.<check>:<from>->removed``.
     """
-    fields: dict[str, str] = {}
-    for part in str(text or "").split(";"):
-        if not part.strip():
-            continue
-        key, sep, value = part.partition("=")
-        if not sep:
-            raise PackRefused(OWNER_APPROVAL_REQUIRED,
-                              f"owner approval field {part.strip()!r} must be key=value")
-        fields[key.strip()] = value.strip()
-    unknown = sorted(set(fields) - set(APPROVAL_KEYS))
-    if unknown:
-        raise PackRefused(OWNER_APPROVAL_REQUIRED,
-                          f"unknown owner approval field(s): {', '.join(unknown)}")
-    missing = sorted({"owner", "ref", "pack", "check", "from_floor", "to_floor",
-                      "revision"} - set(fields))
-    if missing:
-        raise PackRefused(OWNER_APPROVAL_REQUIRED,
-                          f"owner approval missing {', '.join(missing)}")
-    try:
-        from_floor, to_floor = float(fields["from_floor"]), float(fields["to_floor"])
-        revision = int(fields["revision"])
-    except ValueError as exc:
-        raise PackRefused(OWNER_APPROVAL_REQUIRED,
-                          f"owner approval has a non-numeric field: {exc}") from exc
-    if revision < 1 or not fields["owner"] or not fields["ref"]:
-        raise PackRefused(OWNER_APPROVAL_REQUIRED,
-                          "owner approval needs a non-empty owner and ref and revision >= 1")
-    return RatchetApproval(fields["owner"], fields["ref"], fields["pack"], fields["check"],
-                           from_floor, to_floor, revision,
-                           fields.get("action", "pack.ratchet"), fields.get("expires", ""))
-
-
-def lower_ratchet(current: float | None, proposed: float, *, pack: str = "",
-                  check: str = "", approval: RatchetApproval | None = None,
-                  seen: "frozenset[str] | set[str]" = frozenset(),
-                  today: str = "") -> float:
-    """Return the new ratchet floor, refusing a lowering without a bound approval.
-
-    Raising (or setting an initial floor) is free; lowering is a floor change,
-    which the project's integration constraints authorize only through a dated
-    owner decision, so it is refused by name until a **bound** approval names
-    exactly this (pack, check, from_floor, to_floor) — one that is not expired
-    and whose ``ref`` has not already been replayed.
-    """
-    if current is None or proposed >= current:
-        return proposed
-    code = OWNER_APPROVAL_REQUIRED
-    if not isinstance(approval, RatchetApproval):
-        raise PackRefused(
-            code, f"lowering the ratchet from {current:g} to {proposed:g} requires a "
-            "bound owner approval (owner/ref/pack/check/from_floor/to_floor/revision)")
-    if approval.ref in seen:
-        raise PackRefused(code, f"owner approval {approval.ref!r} has already been used")
-    if approval.expired(today):
-        raise PackRefused(code, f"owner approval {approval.ref!r} expired on "
-                                f"{approval.expires}")
-    if not approval.covers(pack, check, current, proposed):
-        raise PackRefused(
-            code, f"owner approval {approval.ref!r} names "
-            f"{approval.pack}.{approval.check} {approval.from_floor:g}->{approval.to_floor:g}, "
-            f"not {pack}.{check} {current:g}->{proposed:g}")
-
-    return proposed
-
-
-def recorded_approval_refs(approvals: Mapping[str, str]) -> set[str]:
-    """The refs already recorded in ``[approvals]``, for the replay guard."""
-    refs: set[str] = set()
-    for record in approvals.values():
-        try:
-            refs.add(parse_ratchet_approval(record).ref)
-        except PackRefused:
-            continue
-    return refs
+    return f"{pack}.{check}:{from_floor:g}->removed"
 
 
 @dataclass(frozen=True)
