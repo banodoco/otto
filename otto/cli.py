@@ -7,8 +7,8 @@ import sys
 import subprocess
 import re
 import json
-
 from . import __version__, agent_tests, checks, exits, transitions, views
+from .pack_cli import compose_workspace
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -2005,7 +2005,8 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
 
 def _upgrade_obligations(workspace, repo, protected):
     """Check selected destinations and replacements without loading adapters."""
-    from .skills.builder import _assert_package_dir, _output_root, expected_packages
+    from .skills.builder import (_assert_package_dir, _output_root, _ownership_layers,
+                                 expected_packages)
     from .skills.documents import discover_documents
     from .templates import COMMON, vision_summary_view
 
@@ -2033,18 +2034,22 @@ def _upgrade_obligations(workspace, repo, protected):
     replacements, refresh = {}, {}
     output = _output_root(workspace.root, config)
     if config.replacements or workspace.config.organisation:
+        # One composition per command, threaded to every reader it runs (PK-5b):
+        # a pack-owned generated package is expected under its own layer, so an
+        # un-composed upgrade would read a valid pack skill as stale and refuse it.
+        composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
         agent = workspace.root / config.source_root
         require_visible(agent)
         for path in agent.rglob("*.md"):
             require_visible(path)
         if config.replacements:
-            for doc in discover_documents(workspace.root, config):
+            for doc in discover_documents(workspace.root, config, composed=composed):
                 if doc.replaces:
                     replacements[doc.replaces] = {"target": doc.canonical_id, "sha256": doc.content_sha256}
         # Skills are a separate local build, never a second inherited source.
         # Check ownership even for ignored outputs and show the expected delta.
         require_visible(output)
-        expected = expected_packages(workspace.root, config)
+        expected = expected_packages(workspace.root, config, composed=composed)
         actual = {p.name for p in output.iterdir()} if output.exists() else set()
         for name in sorted(actual | expected.keys()):
             directory = output / name
@@ -2052,7 +2057,8 @@ def _upgrade_obligations(workspace, repo, protected):
             for leaf in ("SKILL.md", config.marker):
                 require_visible(directory / leaf)
             if name in actual:
-                _assert_package_dir(directory, config, stale=name not in expected)
+                _assert_package_dir(directory, config, stale=name not in expected,
+                                    layers=_ownership_layers(config, composed))
             for leaf, content in zip(("SKILL.md", config.marker), expected.get(name, (None, None))):
                 path = directory / leaf
                 before = _setup_observe(path)
@@ -2288,8 +2294,12 @@ def _new_project(args) -> int:
     template = args.template or "standard"
     from .delivery_navigation import enabled, refresh_after_creation
     workspace = load_workspace(root)
+    # One composition for this command, so a pack-declared template resolves
+    # exactly as ``otto check`` resolves it (PK-5b).
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     navigation = enabled(workspace.root)
-    target = create_project(workspace, args.slug, template=template, title=args.title)
+    target = create_project(workspace, args.slug, template=template, title=args.title,
+                            composed=composed)
     print(f"Created project {args.slug} from the {template} template: {target}")
     if navigation:
         # The pack now exists. A projection failure is recoverable and must
@@ -2404,21 +2414,25 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
             print(f"Created {target}")
         return int(result["status"] != "applied")
 
-def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                        composed=None):
     """Assemble the checks shared by CLI discovery, full runs and guard selection.
 
     Add the runner's always-check for opted-in workspaces, without duplicating
     a workspace's own agent-tests registration. Selected guards can opt in to
-    prerequisite diagnostics without changing the full-run default.
+    prerequisite diagnostics without changing the full-run default. ``composed``
+    is the command's one pack composition (PK-5b), threaded to the checks that
+    read guidance or pipelines.
     """
     entries = checks.workspace_registry(
         workspace, listing=listing,
-        include_prerequisite_errors=include_prerequisite_errors)
+        include_prerequisite_errors=include_prerequisite_errors, composed=composed)
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
-                                 lambda context: agent_tests.validate(context.root)),)
+                                 lambda context: agent_tests.validate(context.root,
+                                                                     composed=composed)),)
     if (workspace.config.transitions is not None
             and workspace.config.transitions.directory is not None
             and not any(entry.id == "declared-transitions" for entry in entries)):
@@ -2725,14 +2739,21 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
 
 
 def _dispatch(args, workspace) -> int:
+    # One composition per command, threaded to every reader it runs (PK-5b).
+    # With no ``[[packs]]`` selected the composed layer list is exactly the
+    # wheel-plus-workspace pair, so the output is byte-identical to the
+    # two-root readers.
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     if args.command == "transition":
-        receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
+        receipt = transitions.invoke(workspace, args.name, args.arguments,
+                                     dry_run=args.dry_run, composed=composed)
         print(receipt.render(), end="")
         return int(not receipt.ok)
     if args.command == "list":
-        return checks.list_registry(_workspace_registry(workspace, listing=True))
+        return checks.list_registry(_workspace_registry(workspace, listing=True,
+                                                        composed=composed))
     if args.command == "check":
-        entries = _workspace_registry(workspace)
+        entries = _workspace_registry(workspace, composed=composed)
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
@@ -2741,7 +2762,7 @@ def _dispatch(args, workspace) -> int:
         # outcome snapshot across generated source regions before projections.
         findings = provider.findings() if provider is not None else []
         try:
-            declared, errors = views.load_views(workspace)
+            declared, errors = views.load_views(workspace, composed=composed)
             if errors:
                 for message in checks._ordered(findings):
                     print(f"ERROR declared-tables: {message}")
@@ -2769,33 +2790,33 @@ def _dispatch(args, workspace) -> int:
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
-            errors = checks._skill_findings(workspace)
+            errors = checks._skill_findings(workspace, composed=composed)
             for message in errors:
                 print(message)
             return int(bool(errors))
         if args.subcommand == "build":
-            actions = build_packages(workspace.root, config)
+            actions = build_packages(workspace.root, config, composed=composed)
         else:
             actions = install_packages(workspace.root, config, args.destination,
-                                       dry_run=args.dry_run)
+                                       dry_run=args.dry_run, composed=composed)
         for action in actions:
             print(action)
         return 0
     if args.command == "pipeline":
-        output = (list_pipelines(workspace) if args.subcommand == "list"
-                  else show_pipeline(workspace, args.pipeline, args.record))
+        output = (list_pipelines(workspace, composed=composed) if args.subcommand == "list"
+                  else show_pipeline(workspace, args.pipeline, args.record, composed=composed))
         print(output, end="")
         return 0
     raise AssertionError("unhandled command")
 
 
-def _guidance(args) -> int:
+def _guidance(args, composed=None) -> int:
     from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from .skills.builder import _real_anchors
     from .workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
-    inventory = discover_documents(args.root, config, include_replaced=True)
+    inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
     if args.guidance_command == "list":
         records = [document_provenance(doc) for doc in inventory]
         if args.json:
@@ -2832,7 +2853,7 @@ def _guidance(args) -> int:
         allowed = target.suffix.lower() == ".md"
         if target.suffix == ".toml":
             # Only follow declaration backlinks, never arbitrary TOML files.
-            uses = guidance_uses(args.root, config, inventory)
+            uses = guidance_uses(args.root, config, inventory, composed=composed)
             allowed = any(use.source == identity for rows in uses.values() for use in rows)
         if not target.is_file() or not allowed:
             raise ValueError(f"guidance show needs a Markdown resource or linked declaration: {identity}")
@@ -2853,7 +2874,7 @@ def _guidance(args) -> int:
     doc = _lookup(inventory, identity)
     # Keep the authored source separate from generated navigation.
     original = doc.source_text
-    body = render_guidance(doc, inventory, args.root, config, portable=True)
+    body = render_guidance(doc, inventory, args.root, config, portable=True, composed=composed)
     if separator and fragment not in _real_anchors(body):
         raise ValueError(f"missing heading in {args.identity}")
     if args.json:
@@ -4776,17 +4797,25 @@ def main(argv: list[str] | None = None) -> int:
                 print("no otto.toml found", file=sys.stderr)
                 return 0
         if args.command == "agent-test":
-            return agent_tests.run(args.root, args)
+            return agent_tests.run(args.root, args,
+                                   composed=compose_workspace(
+                                       load_workspace(args.root, validate_registrations=False),
+                                       package_root=PACKAGE_ROOT))
         if args.command == "calibrate":
             from .calibration import cli as calibration_cli
             return calibration_cli.run(args)
         if args.command == "guidance":
-            return _guidance(args)
+            return _guidance(args, compose_workspace(
+                load_workspace(args.root, validate_registrations=False),
+                package_root=PACKAGE_ROOT))
         if args.command == "workstreams":
-            result = search_workstreams(args.root, load_skill_config(args.root),
+            workspace = load_workspace(args.root, validate_registrations=False)
+            result = search_workstreams(args.root, workspace.skill_config,
                                         role=args.role, query=args.search,
                                         all_roles=args.all_roles, shared_only=args.shared,
-                                        include_shared=not args.no_shared)
+                                        include_shared=not args.no_shared,
+                                        composed=compose_workspace(workspace,
+                                                                   package_root=PACKAGE_ROOT))
             print(render_workstreams(result, args.format), end="")
             return 0
         if args.command == "impact":
@@ -4815,7 +4844,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run":
             from .runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)
-            return run_command(workspace, args)
+            return run_command(workspace, args,
+                               composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
         if args.command == "board":
             if args.board_command == "post":
                 return _board_post(args)

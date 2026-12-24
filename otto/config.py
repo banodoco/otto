@@ -76,7 +76,9 @@ class PackSelection:
     ``select`` names the data explicitly activated; an empty ``select`` makes
     the pack available but contributes nothing. ``vendor`` is the workspace-
     relative directory holding a ``git`` or ``local`` pack's bytes (``None`` for
-    ``wheel``, whose bytes are pinned by Otto's own release).
+    ``wheel``, whose bytes are pinned by Otto's own release). This layer only
+    declares and validates their shape; :func:`otto.inventory.resolve_pack` and
+    :func:`otto.inventory.compose_workspace` resolve and compose them.
     """
     id: str
     origin: str
@@ -85,6 +87,7 @@ class PackSelection:
     commit: str | None = None
     sha256: str | None = None
     vendor: str | None = None
+
 
 # Runtime declaration (C8). A workspace declares *what* runtime it needs and an
 # operator declares *where* work runs; nothing here names a cloud account, ARN,
