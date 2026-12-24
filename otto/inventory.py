@@ -341,6 +341,22 @@ class ResolvedPack:
     def root(self) -> Path:
         return self.manifest.root
 
+    @property
+    def namespace(self) -> str:
+        """The skill namespace this pack's guidance publishes under (PK-5b).
+
+        A pack directory plays the workspace's ``source_root`` role, so its
+        documents carry the pack's own namespace and pack-relative source path
+        rather than the workspace's; a generated package from a pack layer must
+        be validated against *this* identity, never the workspace's.
+        """
+        return f"{self.id}-"
+
+    @property
+    def source_root(self) -> Path:
+        """The pack-relative guidance root, read exactly like the workspace's."""
+        return Path(self.manifest.root.name)
+
 
 @dataclass(frozen=True)
 class ComposedInventory:
@@ -361,6 +377,20 @@ class ComposedInventory:
         """Return ``self`` unless composition refused; raise before any write."""
         self.inventory.require_composable()
         return self
+
+    def activated(self, pack_id: str) -> frozenset[str]:
+        """The contribution ids one selected pack has activated (PK-5b).
+
+        A reader narrows a pack layer to exactly these ids, so ``[[packs]].select``
+        decides what a pack contributes rather than the pack's own tree: an
+        unselected item is not data the pack activated (contract §3, decision 2).
+        """
+        manifest = next((pack.manifest for pack in self.packs if pack.id == pack_id), None)
+        if manifest is None:
+            return frozenset()
+        return frozenset(c.id for capability in manifest.contributes
+                         for c in self.inventory.contributions(capability)
+                         if c.pack == pack_id)
 
 
 def _package_root() -> Path:

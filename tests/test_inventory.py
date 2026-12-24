@@ -253,7 +253,7 @@ from otto.config import load_workspace
 from otto.inventory import compose_workspace, resolve_pack
 from otto.outcomes import Refused
 from otto.pipelines import load_pipelines
-from otto.skills.builder import expected_packages
+from otto.skills.builder import build_packages, check_packages, expected_packages
 from otto.skills.documents import discover_documents, document_provenance
 from otto.templates import discover_templates
 
@@ -588,6 +588,52 @@ class WheelOriginTests(ReaderCase):
         ids = {doc.canonical_id for doc in
                discover_documents(root, workspace.skill_config, composed=composed)}
         self.assertIn("pack:in-wheel:roles/accountant", ids)
+
+
+class PackSkillBuildTests(ReaderCase):
+    """A pack-contributed skill builds and checks against its owning layer (finding 2).
+
+    The marker of a pack skill names the pack's own source root and namespace
+    (``alpha/workstreams/audit.md`` -> ``alpha-audit``), so ``build_packages``
+    must validate it against the pack layer rather than only the workspace's
+    ``SkillConfig`` -- otherwise a pack skill can neither be built nor checked.
+    """
+
+    def test_a_pack_workstream_builds_and_checks_as_its_own_package(self):
+        root = self.workspace("alpha")
+        workspace = load_workspace(root, validate_registrations=False)
+        self.pack(root, "alpha")
+        composed = compose_workspace(root, workspace)
+        config = workspace.skill_config
+
+        expected = expected_packages(root, config, composed=composed)
+        self.assertIn("alpha-audit", expected)
+        content, source = expected["alpha-audit"]
+        self.assertEqual(source, "alpha/workstreams/audit.md\n")
+
+        # The workspace layer alone must still refuse the pack's marker.
+        built = build_packages(root, config, composed=composed)
+        self.assertIn("created alpha-audit", built)
+        self.assertEqual(check_packages(root, config, composed=composed), [])
+        package = root / config.output / "alpha-audit"
+        self.assertEqual((package / "SKILL.md").read_text(encoding="utf-8"), content)
+        self.assertEqual((package / config.marker).read_text(encoding="utf-8"), source)
+
+    def test_the_pack_marker_is_refused_against_the_workspace_layer_alone(self):
+        from otto.skills.builder import _assert_package_dir, _ownership_layers
+
+        root = self.workspace("alpha")
+        workspace = load_workspace(root, validate_registrations=False)
+        self.pack(root, "alpha")
+        composed = compose_workspace(root, workspace)
+        config = workspace.skill_config
+        build_packages(root, config, composed=composed)
+        package = root / config.output / "alpha-audit"
+        # The pre-fix reader validated every package's marker against the
+        # workspace's own namespace and source root -- exactly this refusal.
+        with self.assertRaisesRegex(ValueError, "invalid ownership marker"):
+            _assert_package_dir(package, config)
+        _assert_package_dir(package, config, layers=_ownership_layers(config, composed))
 
 
 if __name__ == "__main__":

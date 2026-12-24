@@ -13,6 +13,7 @@ import re
 import shutil
 import tempfile
 from urllib.parse import quote, unquote
+from dataclasses import dataclass
 
 from otto.markdown import markdown_heading_anchors
 from . import SkillConfig, documents
@@ -407,7 +408,37 @@ def _repo_link(config: SkillConfig, source: str) -> str:
     return config.repo_link
 
 
-def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = False) -> None:
+@dataclass(frozen=True)
+class _Ownership:
+    """One composed layer's generated-package identity (PK-5b).
+
+    A pack's guidance tree is read as its own origin, so the packages it
+    contributes are published under the pack's namespace and pack-relative
+    source root rather than the workspace's. ``_assert_package_dir`` must
+    validate each package's marker against the layer that actually owns it.
+    """
+
+    namespace: str
+    source_root: Path
+
+
+def _ownership_layers(config: SkillConfig, composed) -> tuple[_Ownership, ...]:
+    """The workspace layer plus each selected pack's own published identity (PK-5b)."""
+    layers = [_Ownership(config.namespace, config.source_root)]
+    for pack in (composed.packs if composed is not None else ()):
+        layers.append(_Ownership(pack.namespace, pack.source_root))
+    return tuple(layers)
+
+
+def _owned_by_layer(source: str, package: Path, layer: _Ownership) -> bool:
+    """Whether ``source`` is ``layer``'s own ownership marker for ``package``."""
+    match = re.fullmatch(re.escape(layer.source_root.as_posix()) +
+                         r"/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n\Z", source)
+    return match is not None and package.name == layer.namespace + match.group(1)
+
+
+def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = False,
+                        layers: tuple[_Ownership, ...] | None = None) -> None:
     if package.is_symlink() or not package.is_dir():
         raise ValueError(f"package must be a real directory: {package}")
     marker = package / config.marker
@@ -418,16 +449,14 @@ def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = Fal
         marker_source = re.compile(
             r"otto:guidance/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n"
             r"version: [a-zA-Z0-9.+!_-]+\nsha256: [0-9a-f]{64}\n\Z")
-        namespace = "otto-"
+        match = marker_source.fullmatch(source)
         source_path = source.splitlines()[0].removeprefix("otto:")
+        owned = match is not None and package.name == "otto-" + match.group(1)
     else:
-        marker_source = re.compile(re.escape(config.source_root.as_posix()) +
-                                   r"/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n\Z")
-        namespace = config.namespace
+        owned = any(_owned_by_layer(source, package, layer) for layer in
+                    (layers or (_Ownership(config.namespace, config.source_root),)))
         source_path = source.strip()
-    match = marker_source.fullmatch(source)
-    if (match is None or any(part in (".", "..") for part in source_path.split("/"))
-            or package.name != namespace + match.group(1)):
+    if not owned or any(part in (".", "..") for part in source_path.split("/")):
         raise ValueError(f"invalid ownership marker: {package}")
     # Verify every package's SKILL.md before build_packages can retire anything.
     # A symlink with matching bytes is still foreign content and must be refused.
@@ -448,7 +477,8 @@ def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = Fal
         raise ValueError(f"{package}: expected canonical repo link")
 
 
-def _check_output(output: Path, expected: dict[str, tuple[str, str]], config: SkillConfig) -> None:
+def _check_output(output: Path, expected: dict[str, tuple[str, str]], config: SkillConfig,
+                  *, layers: tuple[_Ownership, ...] | None = None) -> None:
     if not output.exists():
         if expected:
             raise ValueError("generated skill packages are missing")
@@ -460,7 +490,7 @@ def _check_output(output: Path, expected: dict[str, tuple[str, str]], config: Sk
         raise ValueError(f"generated skill names differ: missing={sorted(set(expected)-actual)}, extra={sorted(actual-set(expected))}")
     for name, (content, source) in expected.items():
         package = output / name
-        _assert_package_dir(package, config)
+        _assert_package_dir(package, config, layers=layers)
         if (package / "SKILL.md").read_text(encoding="utf-8") != content:
             raise ValueError(f"{name}: generated SKILL.md is stale")
         if (package / config.marker).read_text(encoding="utf-8") != source:
@@ -472,24 +502,25 @@ def check_packages(root: Path, config: SkillConfig, *, composed=None) -> list[st
     root = Path(root).resolve()
     try:
         _check_output(_output_root(root, config),
-                      expected_packages(root, config, composed=composed), config)
+                      expected_packages(root, config, composed=composed), config,
+                      layers=_ownership_layers(config, composed))
         return []
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)]
 
 
-def _build_output(output: Path, expected: dict[str, tuple[str, str]], config: SkillConfig) -> list[str]:
-    """Apply changes to a private staged copy of the generated tree."""
+def _build_output(output: Path, expected: dict[str, tuple[str, str]], config: SkillConfig,
+                  *, layers: tuple[_Ownership, ...] | None = None) -> list[str]:
     actions = []
     # Validate every existing package before any destructive or corrective write.
     # A foreign package must not leave an earlier owned package half-retired.
     existing = {item.name: item for item in output.iterdir()}
     for name, package in sorted(existing.items()):
-        _assert_package_dir(package, config, stale=name not in expected)
+        _assert_package_dir(package, config, stale=name not in expected, layers=layers)
     for name, (content, source) in expected.items():
         package = output / name
         if package.exists() or package.is_symlink():
-            _assert_package_dir(package, config)
+            _assert_package_dir(package, config, layers=layers)
             if _inherited_marker((package / config.marker).read_text(encoding="utf-8")) != _inherited_marker(source):
                 raise ValueError(f"{name}: refusing a change of package origin")
         else:
@@ -526,7 +557,7 @@ def _build_output(output: Path, expected: dict[str, tuple[str, str]], config: Sk
         target = existing[extra]
         shutil.rmtree(target)
         actions.append(f"retired {extra}")
-    _check_output(output, expected, config)
+    _check_output(output, expected, config, layers=layers)
     return actions
 
 
@@ -627,6 +658,11 @@ def build_packages(root: Path, config: SkillConfig, *, composed=None) -> list[st
 def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
                     composed=None) -> list[str]:
     root = Path(root).resolve()
+    # A refused composition must not create the output directory or its lock;
+    # refuse before any write (contract §3, plan invariant 8).
+    if composed is not None:
+        composed.require_composable()
+    layers = _ownership_layers(config, composed)
     output = _output_root(root, config)
     output.parent.mkdir(parents=True, exist_ok=True)
     with _build_lock(output.parent, config):
@@ -638,7 +674,7 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
         initial_identity = ((initial_stat.st_dev, initial_stat.st_ino) if initial_stat else None)
         existing = {item.name: item for item in output.iterdir()} if output.exists() else {}
         for name, package in sorted(existing.items()):
-            _assert_package_dir(package, config, stale=name not in expected)
+            _assert_package_dir(package, config, stale=name not in expected, layers=layers)
         for name, (content, source) in expected.items():
             package = existing.get(name)
             if package is None:
@@ -669,7 +705,7 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
                 for child in seed.iterdir():
                     os.replace(child, stage / child.name)
                 seed.rmdir()
-            actions = _build_output(stage, expected, config)
+            actions = _build_output(stage, expected, config, layers=layers)
             if not actions and output.exists():
                 return actions
             if expected_packages(root, config, composed=composed) != expected:
@@ -680,7 +716,7 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
             if current_identity != initial_identity:
                 raise RuntimeError("skill output changed during build; retry")
             for name, package in sorted(existing.items()):
-                _assert_package_dir(package, config, stale=name not in expected)
+                _assert_package_dir(package, config, stale=name not in expected, layers=layers)
             # Initial publication creates an empty owned directory without
             # replacing an existing path; subsequent publication exchanges it.
             created = False
