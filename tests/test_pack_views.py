@@ -1,0 +1,217 @@
+"""PK-9a: the pure pack views, the ``block:packs`` Now region and the raised
+pack obligation's one-owner routing (pack contract §10, §15).
+
+Covers the row's focused proof: a stale view fails ``generated-views``; a
+raised ``obligation`` routes to exactly one owner across repeated reads, a
+clear and a reopen, refuses a stale view and keeps its routing under a
+contradictory engine reminder; and the committed Now block stays stable for an
+unrelated fact-only change.
+"""
+import subprocess
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from otto.config import load_workspace
+from otto.dispatch_queues import build_queue, raise_pack_obligations
+from otto.inventory import PackSelection, compose
+from otto.pack_manifest import load_pack, pack_digest
+from otto.views import check_registered, load_views, sync, touched
+from test_dispatch_views import ORCH, snapshot, state
+
+README = """# Demo
+
+<!-- block:packs:start -->
+<!-- block:packs:end -->
+
+Authored prose after the region.
+"""
+
+README_NO_MARKER = "# Demo\n\nNo pack region here.\n"
+
+PACK = """version = 1
+id = "cost-accounting"
+name = "Cost accounting"
+applies_to = "*"
+
+[contributes.roles.accountant]
+description = "Portfolio cost reconciliation."
+
+[[contributes.obligations]]
+id = "reconcile-daily"
+role = "accountant"
+due = "daily"
+clear = "period-reconciled"
+
+[[contributes.obligations]]
+id = "review-weekly"
+role = "accountant"
+due = "weekly"
+clear = "week-reviewed"
+"""
+
+
+# The pack source directories must outlive the call that composes them.
+_KEEP = []
+
+
+def pack_selection(pack_id="cost-accounting", text=PACK, *, origin="wheel",
+                   version="1.0") -> PackSelection:
+    temporary = tempfile.TemporaryDirectory()
+    _KEEP.append(temporary)
+    root = Path(temporary.name) / pack_id
+    root.mkdir(parents=True)
+    (root / "pack.toml").write_text(text, encoding="utf-8")
+    return PackSelection(load_pack(root), origin, version, pack_digest(root))
+
+
+class WorkspaceCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, name, body, *, root=None):
+        path = (root or self.root) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def workspace(self, readme=README):
+        self.write("otto.toml", 'version = 1\n[workspace]\nname = "demo"\n'
+                               'skill_namespace = "demo-"\n[paths]\nagent = "instructions"\n')
+        self.write("README.md", readme)
+        return load_workspace(self.root)
+
+    def names(self, registry):
+        views, errors = registry
+        self.assertEqual(errors, [])
+        return {view.name for view in views}
+
+
+class PackViewTests(WorkspaceCase):
+    def test_no_pack_path_is_byte_identical_to_today(self):
+        workspace = self.workspace()
+        self.assertNotIn("packs", self.names(load_views(workspace)))
+        self.assertEqual(self.names(load_views(workspace)),
+                         self.names(load_views(workspace, composed=None)))
+
+    def test_a_markerless_readme_emits_no_pack_view(self):
+        workspace = self.workspace(README_NO_MARKER)
+        self.assertNotIn("packs", self.names(load_views(workspace, composed=compose([pack_selection()]))))
+
+    def test_pack_view_renders_the_roster_and_declared_obligations(self):
+        workspace = self.workspace()
+        inventory = compose([pack_selection()])
+        views, errors = load_views(workspace, composed=inventory)
+        self.assertEqual(errors, [])
+        pack_view = next(view for view in views if view.name == "packs")
+        self.assertEqual(pack_view.region, "block:packs")
+        self.assertEqual(pack_view.target, "README.md")
+        sync(self.root, views)
+        body = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("- cost-accounting (wheel, v1.0)", body)
+        self.assertIn("- reconcile-daily (from cost-accounting)", body)
+        self.assertIn("- review-weekly (from cost-accounting)", body)
+        self.assertIn("Authored prose after the region.", body)
+        self.assertEqual(check_registered(workspace, views, errors), [])
+
+    def test_stale_pack_view_fails_generated_views(self):
+        workspace = self.workspace()
+        views, errors = load_views(workspace, composed=compose([pack_selection()]))
+        sync(self.root, views)
+        self.assertEqual(check_registered(workspace, views, errors), [])
+        # A hand-edit inside the generated region is exactly what the check refuses.
+        text = (self.root / "README.md").read_text(encoding="utf-8")
+        self.write("README.md", text.replace("- reconcile-daily (from cost-accounting)",
+                                             "- reconcile-daily (from somewhere else)"))
+        findings = check_registered(workspace, views, errors)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("view packs", findings[0])
+        self.assertIn("README.md", findings[0])
+
+    def test_committed_block_is_stable_for_an_unrelated_fact_only_change(self):
+        workspace = self.workspace()
+        views, errors = load_views(workspace, composed=compose([pack_selection()]))
+        sync(self.root, views)
+        git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+        subprocess.run([*git, "init", "-q"], cwd=self.root, check=True)
+        subprocess.run([*git, "add", "-A"], cwd=self.root, check=True)
+        subprocess.run([*git, "commit", "-qm", "base"], cwd=self.root, check=True)
+        pack_view = next(view for view in views if view.name == "packs")
+        before = (self.root / "README.md").read_text(encoding="utf-8")
+        # A fact-only change: tracked provenance moves, the view's sources do not.
+        self.write(".otto/provenance/cost-accounting.toml", 'digest = "moved"\n')
+        for view in views:
+            self.assertFalse(touched(view, self.root, "HEAD"), view.name)
+        self.assertEqual(before, (self.root / "README.md").read_text(encoding="utf-8"))
+        self.assertEqual(check_registered(workspace, views, errors), [])
+
+
+def raised(obligation_id, role, due="daily", clear="period-reconciled", **extra):
+    row = {"id": obligation_id, "role": role, "due": due, "clear": clear}
+    row.update(extra)
+    return row
+
+
+class PackObligationRoutingTests(unittest.TestCase):
+    def test_routes_to_exactly_one_owner_across_repeated_reads(self):
+        snap = snapshot()
+        due = [raised("reconcile-daily", "accountant"), raised("review-weekly", "accountant")]
+        first = raise_pack_obligations(snap, due)
+        second = raise_pack_obligations(snap, due)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 2)
+        self.assertEqual({entry.owner_role for entry in first}, {"accountant"})
+        self.assertEqual(len({entry.identity for entry in first}), 2)
+
+    def test_a_clear_ends_and_a_reopen_restores_exactly_one(self):
+        snap = snapshot()
+        due = [raised("reconcile-daily", "accountant")]
+        self.assertEqual(len(raise_pack_obligations(snap, due)), 1)
+        self.assertEqual(raise_pack_obligations(snap, [raised("reconcile-daily", "accountant",
+                                                              open=False)]), ())
+        reopened = raise_pack_obligations(snap, due)
+        self.assertEqual(len(reopened), 1)
+        self.assertEqual(reopened[0].obligation_id, "obligation:reconcile-daily:accountant:daily")
+
+    def test_duplicate_raised_rows_do_not_double_route(self):
+        snap = snapshot()
+        due = [raised("reconcile-daily", "accountant"), raised("reconcile-daily", "accountant")]
+        self.assertEqual(len(raise_pack_obligations(snap, due)), 1)
+
+    def test_refuses_a_stale_view(self):
+        stale = replace(snapshot(), identity=replace(
+            snapshot().identity, digests={"inventory": "moved"}))
+        with self.assertRaises(ValueError) as caught:
+            raise_pack_obligations(stale, [raised("reconcile-daily", "accountant",
+                                                  evidence=(("inventory", "opened"),))])
+        self.assertIn("stale-view", str(caught.exception))
+
+    def test_a_moved_digest_under_unknown_inputs_is_not_stale(self):
+        snap = replace(snapshot(), identity=replace(
+            snapshot().identity, digests={"inventory": "moved"}))
+        entries = raise_pack_obligations(snap, [raised("reconcile-daily", "accountant",
+                                                       evidence=(("other", "opened"),))])
+        self.assertEqual(len(entries), 1)
+
+    def test_routing_is_unchanged_under_a_contradictory_engine_reminder(self):
+        # The snapshot's own engine reminder points a task at the orchestrator.
+        # The pack obligation is derived only from the raised set, so it still
+        # routes once, to its declared owner, unchanged by that reminder.
+        task = "task:alpha/A"
+        reminded = snapshot(states={task: state(task, "unheld", "READY", mover=ORCH)})
+        entries = raise_pack_obligations(reminded, [raised("reconcile-daily", "accountant")])
+        quiet = raise_pack_obligations(snapshot(), [raised("reconcile-daily", "accountant")])
+        self.assertEqual(entries, quiet)
+        self.assertEqual([e.owner_role for e in entries], ["accountant"])
+        # ``build_queue`` routes the reminder as its own entry and never mints a
+        # second copy of the pack obligation.
+        queued = build_queue(reminded, flags=())
+        self.assertEqual(
+            len([e for e in queued.entries if "reconcile-daily" in e.obligation_id]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

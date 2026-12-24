@@ -1346,6 +1346,72 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
     return text[:body_start] + generated + text[body_end:]
 
 
+def _pack_rows(composed, dispatch) -> list[str]:
+    """The obligation rows: routed owners when a snapshot is supplied, else declared."""
+    if dispatch is not None:
+        return [f"- {_now_label(entry.obligation_id)} → {_now_label(entry.owner_role)} "
+                f"({_now_label(entry.action)})"
+                for entry in sorted(dispatch.entries,
+                                    key=lambda e: (str(e.owner_role), e.scope, e.obligation_id))]
+    return [f"- {_now_label(c.id)} (from {_now_label(c.pack)})"
+            for c in composed.contributions("obligations")]
+
+
+def _render_packs(workspace, root: Path, composed, dispatch=None) -> str:
+    """Render the ``block:packs`` Now region from the composed inventory.
+
+    Pure: the roster comes from the composed inventory (PK-5a) and the
+    obligation rows from the dispatch snapshot. No fact participates, so an
+    unrelated fact-only change leaves the committed block byte-identical.
+    """
+    if root.resolve() != workspace.root:
+        raise ValueError("packs view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = block_regions(text, "README.md")
+    if ("block", "packs") not in regions:
+        raise ValueError("README.md: restore the packs block marker pair")
+    _, body_start, body_end, _ = regions[("block", "packs")]
+
+    roster = [f"- {_now_label(pack.id)} ({pack.origin}, v{_now_label(pack.version)})"
+              for pack in composed.packs()]
+    rows = _pack_rows(composed, dispatch)
+    refusals = [f"- {_now_label(r.code)}: {_now_label(r.detail)}" for r in composed.refusals()]
+    generated = (
+        "\n### Packs\n\n"
+        + ("\n".join(roster) if roster else "None selected.")
+        + "\n\n### Obligations\n\n"
+        + ("\n".join(rows) if rows else "None due.")
+        + ("\n\n### Refusals\n\n" + "\n".join(refusals) if refusals else "")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
+def pack_views(workspace, *, composed=None, dispatch=None) -> tuple[View, ...]:
+    """The pure pack views: one ``block:packs`` Now region per workspace.
+
+    ``composed`` is the already-composed :class:`otto.inventory.Inventory`
+    (PK-5a) or ``None`` while nothing is composed. ``None`` — and a workspace
+    without the ``block:packs`` marker pair — emits no view at all, so the
+    no-pack path stays byte-identical to the registry before packs existed.
+    ``dispatch`` is the built queue snapshot (``dispatch_queues.QueueView``) so
+    each due obligation shows its one routed owner.
+    """
+    if composed is None:
+        return ()
+    readme = workspace.root / "README.md"
+    if readme.is_symlink() or not readme.is_file():
+        return ()
+    live = _blank_fences(readme.read_text(encoding="utf-8"))
+    blocks = {hit.group(1, 2) for hit in BLOCK_MARKER.finditer(live)}
+    if ("block", "packs") not in blocks:
+        return ()
+    return (View("packs", ("otto.toml", "the composed pack inventory"),
+                 "README.md",
+                 lambda root: _render_packs(workspace, root, composed, dispatch),
+                 region="block:packs"),)
+
+
 def _builtin_views(workspace) -> tuple[View, ...]:
     """A README now marker opts in; existing workspaces need no config change.
 
@@ -1372,8 +1438,13 @@ def _builtin_views(workspace) -> tuple[View, ...]:
     return tuple(views)
 
 
-def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
-    """Resolve built-in views and the declared trusted adapter factory."""
+def load_views(workspace, *, composed=None, dispatch=None) -> tuple[tuple[View, ...], list[str]]:
+    """Resolve built-in views and the declared trusted adapter factory.
+
+    ``composed`` is an already-composed :class:`otto.inventory.Inventory` and
+    ``dispatch`` its built queue snapshot; both default to ``None`` so a
+    workspace with no pack selection keeps today's registry byte for byte.
+    """
     registration = workspace.config.views
     provider = getattr(workspace, "_declared_provider", None)
 
@@ -1387,7 +1458,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     from .templates import vision_summary_view
     from .delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
-                + delivery_views(workspace))
+                + delivery_views(workspace)
+                + pack_views(workspace, composed=composed, dispatch=dispatch))
     if registration is None:
         return bind(builtins), index_errors
     declaration = ("views", "register")
