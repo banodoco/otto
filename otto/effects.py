@@ -31,7 +31,6 @@ import stat
 import subprocess
 import tempfile
 
-from . import boards
 from .ids import RecordRef, SourceLocation
 from .tables import select_table
 from .templates import TASK_ID
@@ -1089,6 +1088,7 @@ def _body_digest(body):
 def create_issue(repo: str, title: str, body: str, marker: str, *,
                  labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
     """Native issue create; reserved rollover keys belong to the board writer."""
+    from . import boards
     effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
     path, poster = board_binding()
     store = _BoardRoutingStore(path)
@@ -1120,6 +1120,7 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     A new raw native create must not bypass a registered board's capacity
     reservations. Both paths use the same writer lock and native send fence.
     """
+    from . import boards
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
     repo = _repository_name(repo).lower()
     path, poster = board_binding()
@@ -1155,6 +1156,7 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
 
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
+        from . import boards
         self.repo = _repository_name(repo).lower()
         if type(root) is not int or root < 1:
             raise ValueError("GitHub board root issue must be a positive integer")
@@ -1226,7 +1228,7 @@ class _BoardRouter:
         return route, row, native
 
     def _snapshot(self):
-        from .boards import resolve_segments
+        from . import boards
         if board_binding() != (self.path, self.poster):
             raise SendError("authorization")
         route, row, native = self._existing()
@@ -1241,8 +1243,8 @@ class _BoardRouter:
         creds = board_credentials(Destination("github", _repository(self.repo)
                                                + "/" + str(self.root), self.poster, self.poster))
         reader = self._reader(creds)
-        segments = resolve_segments(reader, repository=self.repo,
-                                    root_issue=self.root, run=self.run, logical_board=board)
+        segments = boards.resolve_segments(reader, repository=self.repo,
+                                           root_issue=self.root, run=self.run, logical_board=board)
         if boards.continuation_link(segments[0][1].get("body"), "predecessor") is not None:
             raise ValueError("board post requires the configured root, not a continuation segment")
         if board is None:
@@ -1258,6 +1260,7 @@ class _BoardRouter:
         return binding, segments, metadata, creds, route, row, target
 
     def _successor_spec(self, binding, predecessor):
+        from . import boards
         key = boards.segment_key(self.repo, predecessor)
         marker = boards.successor_marker(self.repo, predecessor)
         back = boards.continuation_line("predecessor", key=key, board=binding["board"],
@@ -1309,6 +1312,7 @@ class _BoardRouter:
 
     def _observe(self, binding, segments, reader):
         """Check registered ownership and receipts against the reciprocal chain."""
+        from . import boards
         metadata = {}
         for index, (number, issue) in enumerate(segments):
             key = boards.segment_key(self.repo, number)
@@ -1357,6 +1361,7 @@ class _BoardRouter:
         return metadata
 
     def _persist_snapshot(self, binding, metadata):
+        from . import boards
         self.store.publish(("root", self.root_key, binding), *(
             ("segment", boards.segment_key(self.repo, number), record)
             for number, record in metadata.items()))
@@ -1384,6 +1389,7 @@ class _BoardRouter:
 
     def _successor(self, binding, predecessor, metadata, creds):
         """Create/recover one successor, journal its receipt, then link it."""
+        from . import boards
         key = boards.segment_key(self.repo, predecessor)
         title, back, marker, _ = self._successor_spec(binding, predecessor)
         effect = _native_create_issue(self.repo, title, back, marker)
@@ -1432,6 +1438,7 @@ class _BoardRouter:
         # lost PATCH reply. It marks this prepared receipt linked durably.
 
     def _reserve(self, binding, metadata, issue, *, previous_send=False):
+        from . import boards
         segment = metadata[issue]
         if not previous_send and segment["floor"] >= boards.COMMENTS_CAP:
             raise ValueError("board segment has no unreserved capacity")
@@ -1444,6 +1451,7 @@ class _BoardRouter:
                             dict(segment, floor=segment["floor"] + (not previous_send))))
 
     def apply(self):
+        from . import boards
         with self.store.writer():
             binding, segments, metadata, creds, route, row, target = self._snapshot()
             if self.reconcile and row is None:
