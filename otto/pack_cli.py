@@ -19,6 +19,7 @@ not in ``otto/cli.py``, so the pack surface grows without touching the shared CL
 """
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 import argparse
 import io
@@ -32,7 +33,8 @@ import tempfile
 
 from . import tool_runner
 from .pack_manifest import (PackRefused, RATCHET_PATH, load_pack, lower_ratchet,
-                            pack_digest, plan_remove, ratchet_state,
+                            pack_digest, parse_ratchet_approval, plan_remove,
+                            ratchet_state, recorded_approval_refs,
                             refused_review_operation, verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "run", "run_tool"]
@@ -253,7 +255,7 @@ def _check(root: Path, args) -> int:
 
 def _ratchet(root: Path, args) -> int:
     """Read or advance one ``(pack, check)`` floor in the tracked ratchet state."""
-    state, problems = ratchet_state(root)
+    state, approvals, problems = ratchet_state(root)
     if problems:
         print(f"refused: {problems[0]}", file=sys.stderr)
         return 1
@@ -266,8 +268,12 @@ def _ratchet(root: Path, args) -> int:
             shown = "unset" if current is None else f"{current:g}"
             print(f"{args.pack}.{args.check}: floor {shown}")
         return 0
-    new = lower_ratchet(current, args.floor, approval=args.owner_approval)
-    _write_ratchet(root, args.pack, args.check, new)
+    approval = (parse_ratchet_approval(args.owner_approval)
+                if args.owner_approval else None)
+    new = lower_ratchet(current, args.floor, pack=args.pack, check=args.check,
+                        approval=approval, seen=recorded_approval_refs(approvals),
+                        today=date.today().isoformat())
+    _write_ratchet(root, args.pack, args.check, new, approval)
     if args.json:
         print(json.dumps({"pack": args.pack, "check": args.check,
                           "floor": new}, indent=2))
@@ -276,18 +282,36 @@ def _ratchet(root: Path, args) -> int:
     return 0
 
 
-def _write_ratchet(root: Path, pack: str, check: str, floor: float) -> None:
-    """Rewrite the tracked ratchet state with one advanced floor."""
-    state, _ = ratchet_state(root)
+def _write_ratchet(root: Path, pack: str, check: str, floor: float,
+                   approval=None) -> None:
+    """Rewrite the tracked ratchet state with one advanced floor.
+
+    Keys are quoted so an id with a dot round-trips, and a bound approval's
+    reference is recorded beside the floor so a replay is refused.
+    """
+    state, approvals, _ = ratchet_state(root)
     state.setdefault(pack, {})[check] = floor
+    if approval is not None:
+        approvals[f"{pack}.{check}"] = _approval_line(approval)
     lines: list[str] = []
     for pack_id in sorted(state):
-        lines.append(f"[{pack_id}]")
-        lines.extend(f"{name} = {value!r}"
+        lines.append(f"[{json.dumps(pack_id)}]")
+        lines.extend(f"{json.dumps(name)} = {value!r}"
                      for name, value in sorted(state[pack_id].items()))
+    if approvals:
+        lines.append("[approvals]")
+        lines.extend(f"{json.dumps(name)} = {json.dumps(value)}"
+                     for name, value in sorted(approvals.items()))
     path = root / RATCHET_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     _write(path, "\n".join(lines) + "\n")
+
+
+def _approval_line(approval) -> str:
+    """The recorded replay key for one bound approval."""
+    return "; ".join(f"{key}={getattr(approval, key)}"
+                     for key in ("owner", "ref", "action", "pack", "check",
+                                 "from_floor", "to_floor", "revision", "expires"))
 
 
 def _workspace(root: Path, config):

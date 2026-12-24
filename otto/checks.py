@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
-from .pack_manifest import (OWNER_APPROVAL_REQUIRED, ratchet_state,
+from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_PATH, ratchet_state,
                             refused_review_operation)
 
 
@@ -2237,6 +2237,7 @@ def _packs_current_findings(workspace):
 #: Where a governed route records one check's result document.
 RESULTS_DIR = ".otto/checks"
 
+
 #: The finding codes this engine raises.
 BELOW_FLOOR = "below-floor"
 BAD_RESULT = "bad-result"
@@ -2319,16 +2320,18 @@ def evaluate_check(decl, data: Mapping, *, baseline: float | None = None,
     if decl.floor is not None and score < decl.floor:
         return [f"{label}: objective_score {score:g} is below the floor "
                 f"{decl.floor:g} [{BELOW_FLOOR}]"]
-    if (decl.direction == "raise" and baseline is not None
-            and score < baseline and approval is None):
-        return [f"{label}: objective_score {score:g} lowers the ratchet from "
-                f"{baseline:g}; an owner approval is required "
-                f"[{OWNER_APPROVAL_REQUIRED}]"]
+    if decl.direction == "raise" and baseline is not None and score < baseline:
+        covered = getattr(approval, "covers", None)
+        if not (callable(covered) and covered(decl.pack, decl.id, baseline, score)):
+            return [f"{label}: objective_score {score:g} lowers the ratchet from "
+                    f"{baseline:g}; a bound owner approval naming "
+                    f"{decl.pack}.{decl.id} {baseline:g}->{score:g} is required "
+                    f"[{OWNER_APPROVAL_REQUIRED}]"]
     return []
 
 
 def evaluate_document(decl, text: str, *, baseline: float | None = None,
-                      approval: str | None = None) -> list[str]:
+                      approval=None) -> list[str]:
     """Parse and evaluate one recorded result document (bad JSON fails closed)."""
     label = f"{decl.pack}.{decl.id}" if decl.pack else decl.id
     refusal = refused_review_operation(decl.operation)
@@ -2352,17 +2355,17 @@ def select_results(decl, results: Mapping[str, str], *,
 
 
 def evaluate_for_each(decl, documents: Mapping[str, str], *,
-                      baselines: Mapping[str, float] | None = None,
-                      approvals: Mapping[str, str] | None = None,
+                      baseline: float | None = None, approval=None,
                       changed: "set[str] | None" = None) -> list[str]:
-    """Evaluate a ``for_each`` check once per matched, changed document."""
-    baselines = baselines or {}
-    approvals = approvals or {}
+    """Evaluate a ``for_each`` check once per matched, changed document.
+
+    The check's one ratchet ``baseline`` (and its bound ``approval``) applies to
+    every matched file; ``only_changed`` keeps only the paths in ``changed``.
+    """
     findings = []
     for key in select_results(decl, documents, changed=changed):
         findings.extend(f"{key}: {message}" for message in evaluate_document(
-            decl, documents[key], baseline=baselines.get(key),
-            approval=approvals.get(key)))
+            decl, documents[key], baseline=baseline, approval=approval))
     return findings
 
 
@@ -2434,49 +2437,122 @@ def recorded_results(root: Path, pack: str) -> dict[str, str]:
     return documents
 
 
-def _packs_ratchet_findings(workspace) -> list[str]:
-    """PK-8: evaluate every selected pack's declared checks against recorded results.
+def _base_ratchet(root: Path, base: str) -> dict[str, float]:
+    """The pack floors as they stand at ``base``, read through the engine seam.
+
+    A hand-edited ``.otto/ratchet.toml`` in the same pull request must not lower
+    a floor, so the recorded baseline is taken from the committed ref (the same
+    discipline PK-7 applies to ``.otto/trust.toml``); the working tree is only
+    consulted when there is no base.
+    """
+    if not base:
+        return {}
+    from . import templates
+    from .pack_manifest import parse_ratchet_state
+
+    try:
+        text = templates._git(root, "show", f"{base}:{RATCHET_PATH}")
+    except (OSError, ValueError):
+        return {}
+    state, _, _ = parse_ratchet_state(text)
+    return {f"{pack}.{check}": floor
+            for pack, floors in state.items() for check, floor in floors.items()}
+
+
+def _changed_paths(root: Path, base: str) -> "set[str] | None":
+    """The paths changed against ``base``, or ``None`` when there is no base."""
+    if not base:
+        return None
+    from . import templates
+
+    try:
+        diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
+    except (OSError, ValueError):
+        return None
+    return {line.strip() for line in diff.splitlines() if line.strip()}
+
+
+def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-8: evaluate every **selected** pack's declared checks against its results.
 
     A workspace that selects no pack, or whose packs record no result document,
-    passes; nothing is fetched or spawned. A recorded result is evaluated
-    purely, so a below-floor score, bad JSON, a timeout and a lowered ratchet
-    all surface here without a call.
+    passes; nothing is fetched or spawned. A recorded result is evaluated purely,
+    so a below-floor score, bad JSON, a timeout and a lowered ratchet all surface
+    here without a call. Selection narrows activation (``[[packs]].select``), a
+    hand-edit that lowers a floor is caught against the base ref, and a
+    ``for_each`` check fans out over its own recorded per-file directory.
     """
     from .pack_manifest import declared_checks, load_pack
 
     root = workspace.root
-    state, findings = ratchet_state(root)
+    state, approval_refs, findings = ratchet_state(root)
+    base_floors = _base_ratchet(root, base or "")
+    changed = None
     for selection in workspace.config.packs:
         pack_root = _pack_bytes_root(root, selection)
         try:
             manifest = load_pack(pack_root)
         except (OSError, ValueError):
             continue  # ``packs-current`` reports a bad or unvendored pack
-        documents = recorded_results(root, manifest.id)
-        if not documents:
-            continue
-        baselines = state.get(manifest.id, {})
+        selected = set(selection.select or ())
         for decl in declared_checks(manifest.contributes, pack=manifest.id):
+            if selected and decl.id not in selected:
+                continue  # unselected data contributes nothing (contract §3)
+            committed = base_floors.get(f"{manifest.id}.{decl.id}")
+            tree = state.get(manifest.id, {}).get(decl.id)
+            baseline = committed if committed is not None else tree
+            if committed is not None and tree is not None and tree < committed:
+                findings.append(
+                    f"{manifest.id}.{decl.id}: {RATCHET_PATH} lowers the ratchet from "
+                    f"{committed:g} to {tree:g} in this change "
+                    f"[{OWNER_APPROVAL_REQUIRED}]")
+            approval = _bound_approval(approval_refs, manifest.id, decl.id)
             if decl.for_each:
                 per_file = _result_documents(root, manifest.id, decl.id)
+                if not per_file:
+                    continue
+                if changed is None and base:
+                    changed = _changed_paths(root, base)
                 findings.extend(evaluate_for_each(
-                    decl, per_file, baselines=baselines))
-            elif decl.id in documents:
-                findings.extend(evaluate_document(
-                    decl, documents[decl.id], baseline=baselines.get(decl.id)))
+                    decl, per_file, baseline=baseline, approval=approval,
+                    changed=changed if decl.only_changed else None))
+                continue
+            document = recorded_results(root, manifest.id).get(decl.id)
+            if document is None:
+                continue
+            findings.extend(evaluate_document(
+                decl, document, baseline=baseline, approval=approval))
+    return findings
+
+
+def _bound_approval(approval_refs: Mapping[str, str], pack: str, check: str):
+    """Rebuild the bound approval recorded for one ``(pack, check)`` floor."""
+    from .pack_manifest import parse_ratchet_approval
+
+    recorded = approval_refs.get(f"{pack}.{check}")
+    if not recorded:
+        return None
+    try:
+        return parse_ratchet_approval(recorded)
+    except ValueError:
+        return None
     return findings
 
 
 def _result_documents(root: Path, pack: str, check_id: str) -> dict[str, str]:
-    """Per-file documents for one ``for_each`` check, keyed by relative path."""
+    """Per-file documents for one ``for_each`` check, keyed by **source** path.
+
+    The recorder writes ``<source path>.json``; the key strips that suffix so a
+    declaration may name the natural source glob (``src/**/*.py``).
+    """
     directory = root / RESULTS_DIR / pack / check_id
     documents: dict[str, str] = {}
     if not directory.is_dir():
         return documents
     for path in sorted(directory.rglob("*.json")):
         try:
-            documents[path.relative_to(directory).as_posix()] = path.read_text(
-                encoding="utf-8")
+            key = path.relative_to(directory).with_suffix("").as_posix()
+            documents[key] = path.read_text(encoding="utf-8")
         except OSError:
             continue
     return documents
@@ -2766,7 +2842,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _packs_current_findings(workspace)),
         Check("packs-ratchet", "always",
               "Check selected packs' declared checks and the objective_score ratchet (PK-8)",
-              lambda context: _packs_ratchet_findings(workspace)),
+              lambda context: _packs_ratchet_findings(workspace, context.base)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",
