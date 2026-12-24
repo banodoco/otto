@@ -2722,6 +2722,13 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     return config.skills
 
 
+#: A value :func:`set_declaration_value` may splice: one bare TOML literal token
+#: with every character a pin, digest, tag, vendor path or ``owner/repo`` URL
+#: actually carries (``/`` and ``:``), and none of the characters that would
+#: change the line's meaning (quote, whitespace, ``#``, ``=``, brackets).
+_SETTABLE_LITERAL = re.compile(r"[A-Za-z0-9._:/@+-]+")
+
+
 def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath,
                           value: str, *, current: str | None = None) -> str:
     """Rewrite exactly one standalone string value, addressed by its key path.
@@ -2729,7 +2736,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     The editor is structural: the line comes from the declaration's own source
     map, so the same call reaches a dotted table key (``("organisation",
     "version")``) and a value inside an array-of-tables entry (``("packs", 0,
-    "ref")``), and every other byte of the document is returned unchanged. The
+    "commit")``), and every other byte of the document is returned unchanged. The
     call is refused at its own line, never spliced in, when the located line is
     not a standalone single- or double-quoted string, when its literal does not
     equal ``current``, or when ``value`` is not a bare TOML literal token.
@@ -2740,7 +2747,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     match = re.fullmatch(rf"([ \t]*{re.escape(str(key))}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
                          r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
     if (not match or (current is not None and match[3] != current)
-            or not re.fullmatch(r"[a-zA-Z0-9._-]+", value)):
+            or not _SETTABLE_LITERAL.fullmatch(value)):
         label = ".".join(str(part) for part in path if not isinstance(part, int))
         raise source.error(path, f"upgrade needs a standalone {label} string")
     lines[index] = match[1] + match[2] + value + match[2] + match[4]
