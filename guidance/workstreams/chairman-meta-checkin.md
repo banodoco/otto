@@ -54,11 +54,16 @@ The pass answers **seven** falsifiable questions, split across three cheap read-
 **Scout A — machinery.**
 
 - **Q1.** Which enabled schedules have a last due slot without a launch, and what differs
-  between desired and live state?
+  between desired and live state — and, in the other direction, which schedules launched
+  **more than once** for one due slot, or woke a role that had no due slot at all
+  (duplicate launches and duplicate wakes, counted from the launch record, never from the
+  role's own report)?
 - **Q2.** How many broker or canary calls failed in 3h, by error code, and how many lanes
   share the top one?
 - **Q4.** For each role, does the declared host match the host of its last real job? Give
-  state and lease minutes left.
+  state and lease minutes left, **plus the host's disk headroom** — free space per host, and
+  any host whose free space is falling across the window — since a host that fills its disk
+  stops waking and looks exactly like a silent role.
 - **Q7.** Which `otto` or `personal-relay` pull requests are red, what is the first failing
   check, and which single cause explains the most RED adherence rows?
 
@@ -66,9 +71,14 @@ The pass answers **seven** falsifiable questions, split across three cheap read-
 
 - **Q3.** How many pull requests became READY versus merged over 3h and 24h? For each Lead,
   what was the last successful write, and what is the oldest green, qualified pull request it
-  cannot merge?
-- **Q6.** Which `RULING` or `REQUEST` has no resulting commit, merge or dispatch after two of
-  the recipient's cadences?
+  cannot merge? **Count the drafts too:** a pull request that is **approved but blocked** —
+  including one whose only obstacle is a **cancelled CI** run — and any **draft opened after
+  its plan was `ACCEPT`ed** belong to the Lead that owns the release, so an approved PR with no
+  merge and no recorded reason is the finding this question exists to surface.
+- **Q6.** Which `RULING`, `REQUEST` or **`TOOL-FAULT`** has no resulting commit, merge or
+  dispatch after two of the recipient's cadences? A `TOOL-FAULT` counts here like any other
+  ask: an unanswered fault is an open loop on the sender, and the pass names the sender, the
+  route that should have carried it and the missing reply.
 
 **Scout C — lanes.**
 
@@ -111,7 +121,7 @@ new authority.
 
 2. **Reconcile, and name the state — from the output delta, not the post.** *Moving* is a machine fact showing new commits, a merged pull request or an advancing task row. *Quiet* is no movement with a proven wake path and a next due result. *Stalled* is no movement and no proven wake path. *Blocked* is the same failure repeated. An unsupported claim of progress is a finding, not progress. **A role that posts on cadence but advances nothing is not alive:** a `STATUS` with `did=0` for **two consecutive cycles reads as `STALLED`**, however punctually it posts — the "silent-but-posting" false liveness a silence metric misses. The one exemption is a lane with a **declared external gate** — for example R20 waiting on the R19 publish — which reads as `QUIET`, and the gate is named when the lane is scored so a real wait is never counted as a stall.
 
-3. **Check the two operational invariants.** **Merged = Scheduled or Parked:** a merged plan PR whose host carries **no schedule** is a finding unless it has an explicit park record — merged work never sits unscheduled without a recorded decision. **Scheduled = Running & Renewed:** a scheduled host that is **stopped**, or **within 30 minutes of lease expiry with no renewal**, is a finding — the slot-reserve trap is caught at source. Read both from the schedule binding and the lease clock, never from a report that claims them.
+3. **Check the two operational invariants.** **Merged = Scheduled or Parked:** a merged plan PR whose host carries **no schedule** is a finding unless it has an explicit park record — merged work never sits unscheduled without a recorded decision. **Scheduled = Running & Renewed:** a scheduled host that is **stopped**, or **within 4 hours of lease expiry with no renewal**, is a finding — the slot-reserve trap is caught at source. Read both from the schedule binding and the lease clock, never from a report that claims them.
 
 4. **Act on a lane only after its Lead has missed one full cycle.** The Chairman equips the **first Lead with authority**; it does not take the lane. A single quiet tick is never a reason to act, and the one exception is a stall that blocks recovery, where the cycle is the **ceiling**, not a gate — act at once and record why ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).
 
