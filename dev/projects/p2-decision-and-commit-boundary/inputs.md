@@ -18,7 +18,7 @@
 
 **Review rounds:** `RS2` at most 1 round on route `S`, then `R` at most 1 round on route `S`. Agreed number recorded with the launch.
 
-**Run start:** Pending — no run is authorized. Next: record the owner's start decision, the accountable manager, the branch `lane/architecture-consolidation-p2` at its SHA, and the limits.
+**Run start:** Recorded and running. The accountable manager is `boards-hosts-manager`; the lane orchestrator `boards-hosts-orchestrator` holds temporary P2 custody on [#176](https://github.com/banodoco/otto/issues/176) (per the Lead's [#175](https://github.com/banodoco/otto/issues/175)/8032442477 ruling) and runs each card as its own branch `task/p2-decision-and-commit-boundary/<id>` off `main`, commits-only, one author. Merged receipts: P2-1 [#907](https://github.com/banodoco/otto/pull/907) `1432241`; P2-2 [#912](https://github.com/banodoco/otto/pull/912) `911dd80`; P2-3 [#925](https://github.com/banodoco/otto/pull/925) `16348c6`; P2-4 [#949](https://github.com/banodoco/otto/pull/949) `40bbcfcd`; P2-5 [#951](https://github.com/banodoco/otto/pull/951) `d6f65ac9`; RS2 round 1 of 1 [#955](https://github.com/banodoco/otto/pull/955) `389cc6ca` (HOLD). Limits: `RS2` 1 round (spent), then one uncounted read-only `RS2-verify` after the `P2-6` correction merges; `R` 1 round on route `S`.
 
 ## Owner decisions
 
