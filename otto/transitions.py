@@ -20,7 +20,8 @@ WF-2 supplies the concrete file, table and REST posting effects on this seam.
 import hashlib
 import json
 from argparse import ArgumentParser, Namespace
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Callable, Literal
 
 from . import checks
@@ -96,11 +97,23 @@ class Effect:
 
     The name describes the pending edit/post in dry-run. A successful apply
     returns the actual changed item or posted URL; None means no change.
+
+    ``target``, ``payload`` and ``verify`` bind the action to the commit
+    authority so a plan is not identified by its label alone. ``target`` is the
+    canonical ``(workspace, resource, span, schema)`` slot the effect commits;
+    ``payload`` is the exact content identity it will write or post; and
+    ``verify`` re-reads the target at mutation and returns a reason if it
+    changed out of band since planning. They are keyword-only so a bound
+    :class:`otto.transitions.Effect` stays construction-compatible with the
+    effect runner and the ``SendEffect`` subclass.
     """
     name: str
     kind: Literal["change", "post"]
     needed: Callable[[], bool]
     apply: Callable[[], str | None]
+    target: tuple[str, str, str, str] | None = field(default=None, kw_only=True)
+    payload: str | None = field(default=None, kw_only=True)
+    verify: Callable[[], str | None] | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         _line(self.name, "effect name")
@@ -108,6 +121,14 @@ class Effect:
             raise ValueError("effect kind must be change or post")
         if not callable(self.needed) or not callable(self.apply):
             raise ValueError("effect probe and application must be callable")
+        if self.target is not None:
+            if (not isinstance(self.target, tuple) or len(self.target) != 4
+                    or not all(isinstance(part, str) for part in self.target)):
+                raise ValueError("effect target must be a (workspace, resource, span, schema) tuple")
+        if self.payload is not None and not isinstance(self.payload, str):
+            raise ValueError("effect payload must be a string identity or None")
+        if self.verify is not None and not callable(self.verify):
+            raise ValueError("effect verify must be callable or None")
 
 
 def _no_effects(workspace, args):
@@ -203,6 +224,7 @@ class ChangeSet:
     pending: tuple[str, ...] = ()
     satisfied: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    root: Path | None = None
 
     def to_dict(self) -> dict:
         """Return a JSON-able, canonical view of the plan (no callables)."""
@@ -462,7 +484,8 @@ def plan(workspace: Workspace, transition: Transition,
             raise ValueError("duplicate effect name")
     except Exception as exc:
         return ChangeSet(transition.name, (), _argument_items(args),
-                         errors=(f"cannot prepare effects: {exc}",))
+                         errors=(f"cannot prepare effects: {exc}",),
+                         root=workspace.root)
 
     pending, satisfied, errors = [], [], []
     for effect in effects:
@@ -475,7 +498,7 @@ def plan(workspace: Workspace, transition: Transition,
             errors.append(f"{effect.name}: cannot inspect effect: {exc}")
     return ChangeSet(transition.name, effects, _argument_items(args),
                      pending=tuple(pending), satisfied=tuple(satisfied),
-                     errors=tuple(errors))
+                     errors=tuple(errors), root=workspace.root)
 
 
 def run_transition(workspace: Workspace, transition: Transition,

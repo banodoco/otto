@@ -230,6 +230,13 @@ class Authority:
     the resource requires, and ``writer`` the identity claiming to act. ``map``
     is the trusted :class:`AuthorityMap` the decision and the custody are
     validated against.
+
+    ``policy`` is the resolved ``otto.permissions`` ledger the decision was read
+    from, ``policy_revision`` the immutable commit it was read at, and ``action``
+    the act being authorized. When a policy ledger is supplied it is the
+    authority: ``apply`` re-resolves the act against it rather than trusting the
+    ``permission`` string, so a policy revoked after planning refuses before the
+    first mutation.
     """
     key: ResourceKey
     writer: str
@@ -237,6 +244,9 @@ class Authority:
     holder: str | None = None
     generation: int | None = None
     map: AuthorityMap = field(default_factory=AuthorityMap)
+    policy: object | None = None
+    policy_revision: str | None = None
+    action: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.key, ResourceKey):
@@ -251,6 +261,10 @@ class Authority:
             raise ValueError("generation must be a nonnegative integer")
         if not isinstance(self.map, AuthorityMap):
             raise ValueError("authority requires an AuthorityMap")
+        if self.policy_revision is not None:
+            _token(self.policy_revision, "policy_revision")
+        if self.action is not None:
+            _token(self.action, "action")
 
 
 # -- the durable change identity and ledger -----------------------------------
@@ -259,19 +273,23 @@ class Authority:
 def change_identity(change_set: ChangeSet) -> str:
     """The durable identity of one intended change.
 
-    Transition, resolved arguments and the effect surface — never the
-    probe-dependent ``pending`` / ``satisfied`` state, which changes as work
-    completes. Two replans of one intent share this identity; a replay is
-    recognized by it within one ``ResourceKey`` — the journal scopes every
-    record by ``(key, identity)``, so another workspace's identical intent is
-    a distinct commit.
+    Transition, resolved arguments and the bound effect surface — each effect's
+    canonical ``target`` and its ``payload`` content identity, never its label
+    alone — but never the probe-dependent ``pending`` / ``satisfied`` state,
+    which changes as work completes. Two replans of one intent share this
+    identity; a replay is recognized by it within one ``ResourceKey`` — the
+    journal scopes every record by ``(key, identity)``, so another workspace's
+    identical intent is a distinct commit. Two different payloads written under
+    one label therefore name two distinct intents instead of one receipt.
     """
     if not isinstance(change_set, ChangeSet):
         raise ValueError("change identity requires a ChangeSet")
     canonical = {
         "transition": change_set.transition,
         "arguments": [list(pair) for pair in change_set.arguments],
-        "effects": [[effect.name, effect.kind] for effect in change_set.effects],
+        "effects": [[effect.name, effect.kind,
+                     list(effect.target) if effect.target else None,
+                     effect.payload] for effect in change_set.effects],
     }
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=True).encode("utf-8")).hexdigest()
@@ -283,7 +301,9 @@ class CommitJournal:
     ``path`` names a shared SQLite database — the deployment's single commit
     authority, whose ``BEGIN IMMEDIATE`` transaction is the atomic check-and-set
     at commit. ``None`` keeps a process-local ``:memory:`` ledger for tests and
-    dry runs; it is durable within the process only.
+    dry runs; it is durable within the process only. :meth:`resolve` names the
+    durable ledger a workspace root owns, so ``apply`` never silently falls back
+    to a ledger that forgets every call.
     """
     _SCHEMA = (
         "CREATE TABLE IF NOT EXISTS keys ("
@@ -297,6 +317,11 @@ class CommitJournal:
     def __init__(self, path: PathLike | None = None):
         self.path = None if path is None else Path(path).resolve()
         self._memory = None
+
+    @staticmethod
+    def resolve(root: PathLike) -> "CommitJournal":
+        """The shared durable ledger ``root`` owns (``<root>/.otto/commit.db``)."""
+        return CommitJournal(Path(root) / ".otto" / "commit.db")
 
     def _memory_db(self):
         if self._memory is None:
@@ -318,6 +343,7 @@ class CommitJournal:
                 raise
             db.commit()
             return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db:
             db.execute("PRAGMA synchronous=FULL")
             try:
@@ -425,22 +451,84 @@ class CommitJournal:
                        (identity, key_id, expected_revision + 1))
             return "reserved", expected_revision + 1
 
+    def reserve_many(self, keys: "tuple[ResourceKey, ...]", primary: ResourceKey,
+                     identity: str, expected_revision: int,
+                     holder: str | None, generation: int | None):
+        """Fence every affected key in one transaction, or refuse the whole commit.
+
+        The atomic check-and-set still happens on the primary key: a competing
+        intent at the same ``expected_revision`` is refused ``stale``. Every
+        other affected key (a board post beside a row, say) is fenced from its
+        *current* revision inside the same ``BEGIN IMMEDIATE`` transaction, so no
+        concurrent writer can slip between two effects of one commit. A partial
+        or applied prior commit of this identity is reported before any fence.
+
+        Returns ``(status, payload)`` with the same statuses as
+        :meth:`reserve`; ``"reserved"`` carries ``{key_id: revision}``.
+        """
+        primary_id = self._key_id(primary)
+        ids = [self._key_id(key) for key in keys]
+        with self._write() as db:
+            prior = db.execute("SELECT revision, state, receipt FROM commits"
+                               " WHERE key=? AND identity=?",
+                               (primary_id, identity)).fetchone()
+            if prior is not None:
+                if prior[1] == "applied":
+                    return "replayed", (json.loads(prior[2]) if prior[2] else None)
+                return "partial", int(prior[0])
+            row = db.execute("SELECT revision FROM keys WHERE key=?", (primary_id,)).fetchone()
+            current = 0 if row is None else int(row[0])
+            if current != expected_revision:
+                return "stale", current
+            revisions: dict[str, int] = {}
+            for key_id in ids:
+                live = db.execute("SELECT revision FROM keys WHERE key=?",
+                                  (key_id,)).fetchone()
+                base = 0 if live is None else int(live[0])
+                if key_id == primary_id:
+                    base = current
+                new_revision = base + 1
+                revisions[key_id] = new_revision
+                if live is None:
+                    db.execute("INSERT INTO keys(key, revision, holder, generation)"
+                               " VALUES (?, ?, ?, ?)",
+                               (key_id, new_revision, holder, generation))
+                else:
+                    db.execute("UPDATE keys SET revision=?, holder=?, generation=?"
+                               " WHERE key=?", (new_revision, holder, generation, key_id))
+            for key_id in ids:
+                db.execute("INSERT INTO commits(identity, key, revision, state, receipt)"
+                           " VALUES (?, ?, ?, 'pending', NULL)",
+                           (identity, key_id, revisions[key_id]))
+            return "reserved", revisions
+
     def complete(self, key: ResourceKey, identity: str, receipt: dict) -> None:
+        self.complete_many((key,), identity, receipt)
+
+    def complete_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
+                      receipt: dict) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
         with self._write() as db:
-            changed = db.execute("UPDATE commits SET state='applied', receipt=?"
-                                 " WHERE key=? AND identity=? AND state='pending'",
-                                 (encoded, self._key_id(key), identity)).rowcount
-            if changed != 1:
-                raise Refused("commit-state",
-                              f"commit {identity} is not pending; inspect before retry")
+            for key in keys:
+                changed = db.execute(
+                    "UPDATE commits SET state='applied', receipt=?"
+                    " WHERE key=? AND identity=? AND state='pending'",
+                    (encoded, self._key_id(key), identity)).rowcount
+                if changed != 1:
+                    raise Refused("commit-state",
+                                  f"commit {identity} is not pending; inspect before retry")
 
     def record_partial(self, key: ResourceKey, identity: str, receipt: dict) -> None:
         """Persist what a failed commit did, leaving its ``pending`` fence up."""
+        self.record_partial_many((key,), identity, receipt)
+
+    def record_partial_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
+                            receipt: dict) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
         with self._write() as db:
-            db.execute("UPDATE commits SET receipt=? WHERE key=? AND identity=?",
-                       (encoded, self._key_id(key), identity))
+            for key in keys:
+                db.execute("UPDATE commits SET receipt=? WHERE key=? AND identity=?",
+                           (encoded, self._key_id(key), identity))
 
 
 # -- the commit and its receipt -----------------------------------------------
@@ -496,9 +584,38 @@ def _authorization_finding(authority: Authority) -> Finding | None:
                        f"permission is {authority.permission}")
 
 
-def _custody_finding(authority: Authority) -> Finding | None:
-    """The custody identity: the named owner, home, holder and generation."""
-    key = authority.key
+def _policy_finding(authority: Authority) -> Finding | None:
+    """The permission *policy* decision, re-resolved at commit time.
+
+    Omitting a ledger keeps the caller's resolved ``permission`` decision (the
+    trust boundary is the caller). Supplying one makes it the authority: the act
+    is re-resolved through ``otto.permissions`` at the recorded policy revision,
+    so a grant revoked between planning and commit refuses before mutation
+    rather than relying on the value that was true when the plan was made.
+    """
+    if authority.policy is None:
+        return None
+    resolve = getattr(authority.policy, "resolve", None)
+    if not callable(resolve):
+        return _gate("policy-shape",
+                     "authority policy must be an otto.permissions ledger")
+    try:
+        decision = resolve(authority.writer, authority.action or "work.start")
+    except Exception as exc:
+        return _gate("policy-unresolved",
+                     f"writer {authority.writer!r} act {authority.action!r} could not be "
+                     f"resolved at policy revision {authority.policy_revision!r}: {exc}")
+    outcome = getattr(decision, "outcome", None)
+    if outcome != "GO":
+        return _gate("policy-refused",
+                     f"writer {authority.writer!r} act {authority.action!r} is "
+                     f"{getattr(decision, 'decision', outcome)} at policy revision "
+                     f"{authority.policy_revision!r}")
+    return None
+
+
+def _custody_finding_for(authority: Authority, key: ResourceKey) -> Finding | None:
+    """One target key's custody: map coverage, owner, and required holder/generation."""
     grant = authority.map.grant(key)
     if grant is None:
         home = authority.map.home_for(key)
@@ -511,6 +628,16 @@ def _custody_finding(authority: Authority) -> Finding | None:
         return _gate("wrong-holder",
                      f"writer {authority.writer!r} is not the owner {grant.owner!r} "
                      f"of {key.name!r}")
+    # Custody is required exactly when the grant names one; ordinary
+    # non-custodial edits (no holder, generation zero) need no lease.
+    required = grant.holder is not None or grant.generation > 0
+    if required and authority.holder is None:
+        return _gate("missing-holder",
+                     f"{key.name!r} requires a custody holder; the commit omits it")
+    if required and grant.generation > 0 and authority.generation is None:
+        return _gate("missing-generation",
+                     f"{key.name!r} requires custody generation {grant.generation}; "
+                     "the commit omits it")
     if authority.holder is not None and authority.holder != grant.current_holder:
         return _gate("stale-holder",
                      f"custody holder {authority.holder!r} is not the current holder "
@@ -519,6 +646,62 @@ def _custody_finding(authority: Authority) -> Finding | None:
         return _gate("stale-generation",
                      f"custody generation {authority.generation} is stale for {key.name!r} "
                      f"(current {grant.generation})")
+    return None
+
+
+def _effect_key(effect, authority: Authority) -> ResourceKey:
+    """The canonical key one bound effect commits (its own, else the commit's)."""
+    if effect.target is None:
+        return authority.key
+    return ResourceKey(*effect.target)
+
+
+def _verify_finding(change_set: ChangeSet) -> Finding | None:
+    """Re-read every pending target and refuse if it changed out of band.
+
+    A plan binds the exact bytes/revision it was made against; ``verify``
+    re-reads the live target just before the commit reserves anything, so an
+    out-of-band edit refuses *before* the first mutation rather than writing
+    over a state the plan never inspected.
+    """
+    pending = set(change_set.pending)
+    for effect in change_set.effects:
+        if effect.name not in pending or effect.verify is None:
+            continue
+        reason = effect.verify()
+        if reason:
+            return _gate("target-changed", f"{effect.name}: {reason}")
+    return None
+
+
+def _affected_keys(change_set: ChangeSet, authority: Authority) -> tuple[ResourceKey, ...]:
+    """Every distinct key this commit fences, the commit's own key first."""
+    keys = [authority.key]
+    seen = {authority.key.as_tuple()}
+    for effect in change_set.effects:
+        key = _effect_key(effect, authority)
+        if key.as_tuple() not in seen:
+            seen.add(key.as_tuple())
+            keys.append(key)
+    return tuple(keys)
+
+
+def _targets_finding(change_set: ChangeSet, authority: Authority) -> Finding | None:
+    """Validate *every* bound target before the first mutation.
+
+    An effect that commits outside the commit's own key — a board post beside a
+    row — is refused ``unowned-resource`` unless the trusted map covers it and
+    the writer owns it, so a row-only authority can never reach a mixed post.
+    """
+    seen: set[tuple] = set()
+    for effect in change_set.effects:
+        key = _effect_key(effect, authority)
+        if key.as_tuple() in seen:
+            continue
+        seen.add(key.as_tuple())
+        finding = _custody_finding_for(authority, key)
+        if finding is not None:
+            return finding
     return None
 
 
@@ -532,6 +715,10 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
     its code — a stale patch, a replay, a competing writer, a foreign home, an
     unpermitted or stale holder and a lost acknowledgement are all refused
     before mutation or fail closed, never applied partially and silently.
+
+    The permission decision is re-resolved through the supplied policy ledger,
+    every bound effect target is validated against the trusted map *before* the
+    first mutation, and every affected key is fenced in one journal transaction.
     """
     if not isinstance(change_set, ChangeSet):
         raise ValueError("apply requires a ChangeSet")
@@ -540,7 +727,13 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
     if type(expected_revision) is not int or expected_revision < 0:
         raise ValueError("expected_revision must be a nonnegative integer")
     if journal is None:
-        journal = CommitJournal()
+        if change_set.root is None:
+            return CommitResult(
+                change_identity(change_set), change_set.transition, expected_revision,
+                findings=(_gate("no-journal",
+                                "no shared durable ledger resolved and none was supplied; "
+                                "refusing rather than forgetting this commit"),))
+        journal = CommitJournal.resolve(change_set.root)
     elif isinstance(journal, (str, Path)):
         journal = CommitJournal(journal)
     elif not isinstance(journal, CommitJournal):
@@ -555,13 +748,19 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
                                             "the plan could not inspect every effect; "
                                             "nothing was committed"),))
 
-    # The four identities, kept apart: authorization, then custody.
-    finding = _authorization_finding(authority) or _custody_finding(authority)
+    # The four identities, kept apart, all validated before the first mutation:
+    # authorization, then the policy decision at its trusted revision, then the
+    # custody of *every* bound target.
+    finding = (_authorization_finding(authority) or _policy_finding(authority)
+               or _targets_finding(change_set, authority)
+               or _verify_finding(change_set))
     if finding is not None:
         return CommitResult(identity, transition, expected_revision, findings=(finding,))
 
-    status, payload = journal.reserve(authority.key, identity, expected_revision,
-                                      authority.holder, authority.generation)
+    keys = _affected_keys(change_set, authority)
+    status, payload = journal.reserve_many(keys, authority.key, identity,
+                                           expected_revision, authority.holder,
+                                           authority.generation)
     if status == "replayed":
         stored = payload or {}
         return CommitResult(identity, transition,
@@ -581,7 +780,7 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
                                             f"resource is at revision {payload}, not the "
                                             f"planned {expected_revision}"),))
 
-    revision = int(payload)
+    revision = int(payload[journal._key_id(authority.key)])
     pending = set(change_set.pending)
     committed: list[str] = []
     posted: list[str] = []
@@ -590,6 +789,11 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
         for effect in change_set.effects:
             if effect.name not in pending:
                 continue
+            if effect.verify is not None:
+                reason = effect.verify()
+                if reason:
+                    errors.append(f"{effect.name}: {reason}")
+                    break
             try:
                 item = effect.apply()
             except Exception as exc:
@@ -602,20 +806,20 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
     except BaseException:
         # An interrupt cannot be turned into a silent partial state: the ledger
         # keeps this identity's pending fence up so a retry refuses.
-        journal.record_partial(authority.key, identity, {"revision": revision,
-                                          "committed": committed, "posted": posted})
+        journal.record_partial_many(keys, identity, {"revision": revision,
+                                   "committed": committed, "posted": posted})
         raise
 
     if errors:
-        journal.record_partial(authority.key, identity, {"revision": revision,
-                                          "committed": committed, "posted": posted})
+        journal.record_partial_many(keys, identity, {"revision": revision,
+                                   "committed": committed, "posted": posted})
         return CommitResult(identity, transition, revision,
                             committed=tuple(committed), posted=tuple(posted),
                             skipped=change_set.satisfied, errors=tuple(errors))
 
     receipt = {"revision": revision, "committed": committed, "posted": posted,
                "skipped": list(change_set.satisfied)}
-    journal.complete(authority.key, identity, receipt)
+    journal.complete_many(keys, identity, receipt)
     return CommitResult(identity, transition, revision, committed=tuple(committed),
                         posted=tuple(posted), skipped=change_set.satisfied)
 
