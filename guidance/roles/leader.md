@@ -106,7 +106,15 @@ At your check-in, answer the shared [four labels](../workstreams/check-in.md#whe
 - **RIGHT** — which **product or qualification** stage moved since the last check-in, with the receipt that proves it (merged PR, gate passed, intake row landed).
 - **WRONG** — the **critical path** item: the single thing the release's next stage waits on, its owner and its cause.
 - **NOW** — the one **ruling, `FEED`/`DRAIN` prompt or redirect** you issued this pass, with its receipt.
-- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates.
+- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates, followed by one [closed-loop carry-over line](../workstreams/check-in.md#closed-loop-carry-over) per open loop.
+
+### Own every approved PR until merged
+
+An **approved pull request is owned work, not a finished one.** From the moment a PR is approved it belongs to the Lead that owns its release, and it stays owned until it is **merged** — never abandoned as "not 100%-green". **Cancelled CI is not a failed PR:** a cancelled check run is infrastructure, not a verdict, so it is re-run, split, or landed through the four-condition path, and it is never a reason to leave an approved PR sitting. A PR approved and then parked with no recorded reason is an open loop on the Lead, carried hourly in `LAST` until its `expect` artifact (the merge) exists.
+
+**The `blocked` count must equal your open `WRONG` items.** The machine line's `blocked=<n>` is arithmetic, not prose: it is the count of items currently under `WRONG`. A `WRONG` line with `blocked=0` — or a `blocked` count with no matching `WRONG` item — is inconsistent and reads as a false liveness claim, exactly the class where a stalled item is listed as the critical path while the line reports nothing blocked.
+
+**Deep dives carry the loops.** The **Release Lead owns the `6h` Deep Dive** and the **Initiative Lead owns the `12h` Deep Dive**, each as its own scheduled top-level session, and each dive **carries the open loops hourly** until their `expect` artifacts exist ([cadence](../settings.md#check-in-cadence)). There are **no per-orchestrator dives** — a Lead's dive covers the level below it in one pass, never one dive per lane.
 
 ## Standby Lead
 
