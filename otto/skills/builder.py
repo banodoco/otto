@@ -357,10 +357,13 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
             "---\n\n" + header + content.lstrip("\n").rstrip("\n") + "\n")
 
 
-def expected_packages(root: Path, config: SkillConfig) -> dict[str, tuple[str, str]]:
+def expected_packages(root: Path, config: SkillConfig, *,
+                      composed=None) -> dict[str, tuple[str, str]]:
+    if composed is not None:
+        composed.require_composable()
     root = Path(root).resolve()
     result = {}
-    inventory = discover_documents(root, config, include_replaced=True)
+    inventory = discover_documents(root, config, composed=composed, include_replaced=True)
     # Validate the original package links before any retirement, including
     # non-published documents and replaced originals. Ordinary links do not
     # follow a local replacement.
@@ -464,11 +467,12 @@ def _check_output(output: Path, expected: dict[str, tuple[str, str]], config: Sk
             raise ValueError(f"{name}: ownership/source marker is stale")
 
 
-def check_packages(root: Path, config: SkillConfig) -> list[str]:
+def check_packages(root: Path, config: SkillConfig, *, composed=None) -> list[str]:
     """Report drift without changing generated packages."""
     root = Path(root).resolve()
     try:
-        _check_output(_output_root(root, config), expected_packages(root, config), config)
+        _check_output(_output_root(root, config),
+                      expected_packages(root, config, composed=composed), config)
         return []
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)]
@@ -607,11 +611,11 @@ class PublicationCommittedError(OSError):
     """Publication succeeded but a later finalization step failed."""
 
 
-def build_packages(root: Path, config: SkillConfig) -> list[str]:
+def build_packages(root: Path, config: SkillConfig, *, composed=None) -> list[str]:
     """Publish an owned real-directory generation using a capability-gated exchange."""
     published = [False]
     try:
-        return _build_packages(root, published, config)
+        return _build_packages(root, published, config, composed=composed)
     except Exception as exc:
         if published[0]:
             raise PublicationCommittedError(
@@ -620,13 +624,14 @@ def build_packages(root: Path, config: SkillConfig) -> list[str]:
         raise
 
 
-def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> list[str]:
+def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
+                    composed=None) -> list[str]:
     root = Path(root).resolve()
     output = _output_root(root, config)
     output.parent.mkdir(parents=True, exist_ok=True)
     with _build_lock(output.parent, config):
         _output_root(root, config)  # Refuse a changed or symlinked output path again.
-        expected = expected_packages(root, config)
+        expected = expected_packages(root, config, composed=composed)
         if output.exists() and not output.is_dir():
             raise ValueError("generated skills root is not a directory")
         initial_stat = output.stat() if output.exists() else None
@@ -667,7 +672,7 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
             actions = _build_output(stage, expected, config)
             if not actions and output.exists():
                 return actions
-            if expected_packages(root, config) != expected:
+            if expected_packages(root, config, composed=composed) != expected:
                 raise RuntimeError("skill sources changed during build; retry")
             _output_root(root, config)
             current_stat = output.stat() if output.exists() else None

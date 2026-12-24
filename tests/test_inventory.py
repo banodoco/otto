@@ -245,5 +245,349 @@ class PurityTests(ComposerCase):
         self.assertEqual(inventory.refusals(), ())
 
 
+# --- PK-5b: the composed readers consume the one inventory ------------------
+
+import shutil
+
+from otto.config import compose_workspace, load_workspace, resolve_pack
+from otto.outcomes import Refused
+from otto.pipelines import load_pipelines
+from otto.skills.builder import expected_packages
+from otto.skills.documents import discover_documents, document_provenance
+from otto.templates import discover_templates
+
+
+OTTO_TOML = '''version = 1
+
+[workspace]
+name = "demo"
+skill_namespace = "demo-"
+
+[paths]
+agent = "agent"
+skills_output = ".generated/skills"
+pipelines = "pipelines"
+templates = "templates"
+pieces = "pieces"
+series = "series"
+
+[ids.piece]
+policy = "slug"
+source = "stem"
+
+[ids.series]
+policy = "slug"
+source = "stem"
+
+[[record_kinds]]
+name = "piece"
+root = "pieces"
+files = ["*.md"]
+reader = "headers"
+
+[[record_kinds]]
+name = "series"
+root = "series"
+files = ["*.md"]
+reader = "headers"
+
+[[relation_kinds]]
+name = "part-of"
+sources = ["piece"]
+targets = ["series"]
+roles = ["primary"]
+per_source = "any"
+per_target = "any"
+'''
+
+PACK_MANIFEST = '''version = 1
+id = "{id}"
+name = "{id}"
+applies_to = "*"
+bindings = []
+
+[contributes.roles.{role}]
+description = "Composed reader fixture role."
+
+[contributes.workstreams.{workstream}]
+source = "workstreams/{workstream}.md"
+'''
+
+ROLE_DOC = '''---
+description: Composed reader fixture role.
+---
+# Accountant
+
+## Responsibility
+
+Reconcile the fixture ledger.
+
+## Authority
+
+Act within the fixture only.
+
+## Responsibilities
+
+Keep the ledger consistent.
+
+## Handoff
+
+Hand back to the workspace.
+'''
+
+WORKSTREAM_DOC = '''---
+description: Composed reader fixture workstream.
+skill: true
+parent: otto:workstreams/plan
+---
+# Audit
+
+## When to use
+
+Use this when the fixture ledger drifts.
+
+## Outcome
+
+A reconciled fixture ledger.
+
+## Inputs
+
+The fixture workspace and its ledger.
+
+## Procedure
+
+Follow the fixture procedure exactly, and in order.
+
+## Completion
+
+The fixture ledger reconciles.
+'''
+
+TEMPLATE_TOML = '''version = 1
+name = "{name}"
+workstream = "{workstream}"
+documents = []
+'''
+
+PIPELINE_TOML = '''version = 1
+id = "{id}"
+
+[[stages]]
+id = "piece"
+kinds = ["piece"]
+
+[[stages]]
+id = "series"
+kinds = ["series"]
+
+[[links]]
+relation = "part-of"
+from = "piece"
+to = "series"
+per_source = "any"
+per_target = "any"
+'''
+
+
+def _entry(pack_id: str) -> str:
+    return (f'[[packs]]\nid = "{pack_id}"\norigin = "local"\n'
+            f'path = ".otto/packs/{pack_id}"\n')
+
+
+class ReaderCase(unittest.TestCase):
+    """A minimal workspace whose local pack exercises every rewired reader."""
+
+    def workspace(self, *packs: str) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        (root / "otto.toml").write_text(OTTO_TOML + "".join(_entry(p) for p in packs),
+                                        encoding="utf-8")
+        for name in ("pieces", "series", "pipelines"):
+            (root / name).mkdir()
+        return root
+
+    def pack(self, root: Path, pack_id: str, *, role: str = "accountant",
+             workstream: str = "audit", template: str | None = None,
+             template_workstream: str = "otto:workstreams/plan",
+             pipeline: str | None = None) -> Path:
+        directory = root / ".otto" / "packs" / pack_id
+        (directory / "roles").mkdir(parents=True)
+        (directory / "workstreams").mkdir()
+        (directory / "roles" / f"{role}.md").write_text(ROLE_DOC, encoding="utf-8")
+        (directory / "workstreams" / f"{workstream}.md").write_text(WORKSTREAM_DOC,
+                                                                   encoding="utf-8")
+        if template is not None:
+            (directory / "templates" / template).mkdir(parents=True)
+            (directory / "templates" / template / "template.toml").write_text(
+                TEMPLATE_TOML.format(name=template, workstream=template_workstream),
+                encoding="utf-8")
+        if pipeline is not None:
+            (directory / "pipelines").mkdir()
+            (directory / "pipelines" / f"{pipeline}.toml").write_text(
+                PIPELINE_TOML.format(id=pipeline), encoding="utf-8")
+        (directory / "pack.toml").write_text(
+            PACK_MANIFEST.format(id=pack_id, role=role, workstream=workstream),
+            encoding="utf-8")
+        return directory
+
+    def composed(self, root: Path, **pack_kwargs):
+        workspace = load_workspace(root, validate_registrations=False)
+        pack_id = workspace.config.packs[0].id if workspace.config.packs else None
+        if pack_id is not None:
+            self.pack(root, pack_id, **pack_kwargs)
+        return workspace, compose_workspace(root, workspace)
+
+
+class ByteIdenticalTests(ReaderCase):
+    """No ``[[packs]]`` selected means today's output, byte for byte (a)."""
+
+    def test_documents_match_the_two_root_reader(self):
+        root = self.workspace()
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace)
+        self.assertEqual(composed.packs, ())
+        self.assertEqual((composed.inventory.packs(), composed.inventory.refusals()), ((), ()))
+        legacy = discover_documents(root, workspace.skill_config, include_replaced=True)
+        both = discover_documents(root, workspace.skill_config, composed=composed,
+                                  include_replaced=True)
+        self.assertEqual([document_provenance(doc) for doc in both],
+                         [document_provenance(doc) for doc in legacy])
+
+    def test_templates_and_pipelines_match_the_two_root_readers(self):
+        root = self.workspace()
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace)
+        self.assertEqual(discover_templates(workspace, composed=composed),
+                         discover_templates(workspace))
+        self.assertEqual(load_pipelines(workspace, composed=composed),
+                         load_pipelines(workspace))
+        self.assertEqual(expected_packages(root, workspace.skill_config, composed=composed),
+                         expected_packages(root, workspace.skill_config))
+
+
+class ComposedReaderTests(ReaderCase):
+    """A selected pack's items appear through every rewired reader (b)."""
+
+    def test_a_pack_role_workstream_template_and_pipeline_appear(self):
+        root = self.workspace("alpha")
+        workspace, composed = self.composed(root, template="pack-scope", pipeline="pack-flow")
+        self.assertEqual([p.id for p in composed.inventory.packs()], ["alpha"])
+        self.assertEqual(composed.inventory.refusals(), ())
+
+        inventory = discover_documents(root, workspace.skill_config, composed=composed)
+        ids = {doc.canonical_id for doc in inventory}
+        self.assertIn("pack:alpha:roles/accountant", ids)
+        self.assertEqual(
+            [(c.pack, c.kind, c.id) for c in composed.inventory.contributions("workstreams")],
+            [("alpha", "workstreams", "audit")])
+
+        templates = discover_templates(workspace, composed=composed)
+        self.assertIn("pack-scope", templates)
+        self.assertIn("standard", templates)          # the wheel layer still composes
+
+        pipelines = load_pipelines(workspace, composed=composed)
+        self.assertIn("pack-flow", pipelines)
+
+        skills = expected_packages(root, workspace.skill_config, composed=composed)
+        self.assertIn("alpha-audit", skills)
+        self.assertEqual(skills, expected_packages(root, workspace.skill_config,
+                                                   composed=composed))
+
+    def test_deselecting_the_pack_removes_every_item(self):
+        root = self.workspace()
+        legacy = self.pack(root, "alpha", template="pack-scope", pipeline="pack-flow")
+        workspace = load_workspace(root, validate_registrations=False)
+        self.assertTrue(legacy.is_dir())              # bytes are present, but unselected
+        composed = compose_workspace(root, workspace)
+        self.assertEqual(composed.packs, ())
+        ids = {doc.canonical_id for doc in
+               discover_documents(root, workspace.skill_config, composed=composed)}
+        self.assertNotIn("pack:alpha:roles/accountant", ids)
+        self.assertNotIn("pack-scope", discover_templates(workspace, composed=composed))
+        self.assertNotIn("pack-flow", load_pipelines(workspace, composed=composed))
+
+    def test_a_pack_template_resolves_a_pack_workstream_through_composition(self):
+        root = self.workspace("alpha")
+        workspace = load_workspace(root, validate_registrations=False)
+        self.pack(root, "alpha", template="pack-scope",
+                  template_workstream="pack:alpha:workstreams/audit")
+        composed = compose_workspace(root, workspace)
+        templates = discover_templates(workspace, composed=composed)
+        manifest = templates["pack-scope"]
+        self.assertEqual(manifest.owner.name, "alpha")
+        self.assertEqual(manifest.workstream.name, "audit.md")
+
+
+class ReversalTests(ReaderCase):
+    """A reversed ``[[packs]]`` list composes identically (c)."""
+
+    def test_reversed_packs_yield_identical_readers(self):
+        roots = [self.workspace("alpha", "beta"), self.workspace("beta", "alpha")]
+        results = []
+        for root in roots:
+            for pack_id in ("alpha", "beta"):
+                self.pack(root, pack_id, role=f"role-{pack_id}",
+                          workstream=f"audit-{pack_id}",
+                          template=f"tpl-{pack_id}", pipeline=f"flow-{pack_id}")
+            workspace = load_workspace(root, validate_registrations=False)
+            composed = compose_workspace(root, workspace)
+            results.append((
+                composed.inventory.digest(),
+                tuple(p.id for p in composed.packs),
+                tuple(document_provenance(doc) for doc in
+                      discover_documents(root, workspace.skill_config, composed=composed)),
+                tuple(discover_templates(workspace, composed=composed)),
+                tuple(load_pipelines(workspace, composed=composed)),
+            ))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0][1], ("alpha", "beta"))
+
+
+class CollisionTests(ReaderCase):
+    """A public-name collision is refused before any write (d)."""
+
+    def test_a_collision_with_an_otto_owned_name_is_refused_before_a_write(self):
+        root = self.workspace("alpha")
+        workspace = load_workspace(root, validate_registrations=False)
+        self.pack(root, "alpha")
+        composed = compose_workspace(root, workspace, core=[("roles", "accountant")])
+        self.assertEqual([r.code for r in composed.inventory.refusals()], ["name-collision"])
+        with self.assertRaises(Refused):
+            composed.require_composable()
+        for reader in (lambda: discover_documents(root, workspace.skill_config,
+                                                  composed=composed),
+                       lambda: discover_templates(workspace, composed=composed),
+                       lambda: expected_packages(root, workspace.skill_config,
+                                                 composed=composed)):
+            with self.assertRaises(Refused):
+                reader()
+
+
+class WheelOriginTests(ReaderCase):
+    """A ``wheel`` pin resolves under the package root and composes the same way."""
+
+    def test_a_wheel_pack_resolves_under_the_package_root(self):
+        package = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, package, True)
+        source = self.pack(package, "in-wheel", template="wheel-scope")
+        directory = package / "packs"
+        directory.mkdir()
+        shutil.move(str(source), str(directory / "in-wheel"))
+        root = self.workspace()
+        (root / "otto.toml").write_text(
+            OTTO_TOML + '[[packs]]\nid = "in-wheel"\norigin = "wheel"\n', encoding="utf-8")
+        workspace = load_workspace(root, validate_registrations=False)
+        resolved = resolve_pack(root, workspace.config.packs[0], package_root=package)
+        self.assertEqual(resolved.id, "in-wheel")
+        composed = compose_workspace(root, workspace, package_root=package)
+        self.assertEqual([p.origin for p in composed.packs], ["wheel"])
+        self.assertIn("wheel-scope", discover_templates(workspace, package_root=package,
+                                                        composed=composed))
+        ids = {doc.canonical_id for doc in
+               discover_documents(root, workspace.skill_config, composed=composed)}
+        self.assertIn("pack:in-wheel:roles/accountant", ids)
+
+
 if __name__ == "__main__":
     unittest.main()

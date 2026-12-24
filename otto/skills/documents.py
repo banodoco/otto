@@ -477,13 +477,31 @@ def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str,
     raise ValueError(f"missing guidance identity {identity!r}")
 
 
-def discover_documents(root: Path, config: SkillConfig, *,
-                       include_replaced: bool = False) -> tuple[AgentDocument, ...]:
-    """Resolve the one packaged/local inventory, then validate the selected graph.
+def _pack_documents(pack, config: SkillConfig) -> tuple[AgentDocument, ...]:
+    """Read one selected pack's guidance tree as its own origin (PK-5b).
 
-    A replaced document remains an original source for qualified reads, never a
-    second effective node. Relative Markdown links do not follow replacements.
+    A pack directory plays the workspace's ``source_root`` role, so a pack's
+    ``roles/``/``workstreams/`` layout is read exactly like the workspace's and
+    its documents carry a distinct ``pack:<id>`` origin, which keeps a pack
+    name from ever shadowing a wheel or workspace one.
     """
+    pack_config = SkillConfig(f"{pack.id}-", Path(pack.root.name), config.output,
+                              declared_pin=config.declared_pin)
+    return _discover_origin(pack.root.parent, pack_config, f"pack:{pack.id}")
+
+
+def discover_documents(root: Path, config: SkillConfig, *, composed=None,
+                       include_replaced: bool = False) -> tuple[AgentDocument, ...]:
+    """Resolve the one composed inventory, then validate the selected graph.
+
+    The origins are the wheel base, then each selected pack (``composed``), then
+    the workspace's own ``local`` layer last; with no ``[[packs]]`` selected the
+    result is exactly today's wheel-plus-workspace pair. A replaced document
+    remains an original source for qualified reads, never a second effective
+    node. Relative Markdown links do not follow replacements.
+    """
+    if composed is not None:
+        composed.require_composable()
     root = Path(root).resolve()
     package_root = package_resource_root()
     if package_root.is_symlink() or not package_root.is_dir():
@@ -493,13 +511,15 @@ def discover_documents(root: Path, config: SkillConfig, *,
         package_root, SkillConfig("otto-", Path("guidance"), config.output,
                                   declared_pin=config.declared_pin),
         "otto", required=True)
+    packs = tuple(doc for pack in (composed.packs if composed is not None else ())
+                  for doc in _pack_documents(pack, config))
     # A direct reader of the package's own source tree is not a second origin.
     # This identity comparison applies equally to installed and source layouts.
     if root / config.source_root == package_root / "guidance":
         local = ()
     else:
         local = _discover_origin(root, config, f"workspace:{config.workspace_name}")
-    all_docs = (*inherited, *local)
+    all_docs = (*inherited, *packs, *local)
     by_id = {doc.canonical_id: doc for doc in all_docs}
     if len(by_id) != len(all_docs):
         raise ValueError("duplicate canonical guidance IDs")
@@ -651,8 +671,9 @@ def document_provenance(doc: AgentDocument) -> dict:
     }
 
 
-def read_document(root: Path, config: SkillConfig, identity: str) -> AgentDocument:
-    inventory = discover_documents(root, config, include_replaced=True)
+def read_document(root: Path, config: SkillConfig, identity: str, *,
+                  composed=None) -> AgentDocument:
+    inventory = discover_documents(root, config, composed=composed, include_replaced=True)
     doc = _lookup(inventory, identity)
     from .builder import _rewrite_links
     if doc.kind == "role" and doc.effective:
@@ -662,11 +683,11 @@ def read_document(root: Path, config: SkillConfig, identity: str) -> AgentDocume
     return doc
 
 
-def validate_documents(root: Path, config: SkillConfig) -> list[str]:
+def validate_documents(root: Path, config: SkillConfig, *, composed=None) -> list[str]:
     """One fail-closed validation entry for repository checks."""
     from otto.workstreams import guidance_uses
     try:
-        inventory = discover_documents(root, config, include_replaced=True)
+        inventory = discover_documents(root, config, composed=composed, include_replaced=True)
         guidance_uses(Path(root), config, inventory)
     except (OSError, UnicodeError, ValueError) as exc:
         return [f"agent documents: {exc}"]

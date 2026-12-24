@@ -241,8 +241,9 @@ def _string(value, key, label, source):
 class _TemplateBindings:
     """Resolve dependencies once per discovery, without invoking their actions."""
 
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, composed=None):
         self.workspace = workspace
+        self.composed = composed
         self.kinds = {kind.name for kind in workspace.record_kinds}
 
     @cached_property
@@ -271,7 +272,7 @@ class _TemplateBindings:
     def _documents(self):
         from .skills.documents import discover_documents
         return discover_documents(self.workspace.root, self.workspace.skill_config,
-                                  include_replaced=True)
+                                  composed=self.composed, include_replaced=True)
 
     @cached_property
     def guidance(self):
@@ -377,7 +378,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
     reference = _string(data["workstream"], ("workstream",), "workstream", source)
     address, separator, anchor = reference.partition("#")
     where = source.location(("workstream",))
-    if address.startswith(("otto:", "workspace:")):
+    if address.startswith(("otto:", "workspace:", "pack:")):
         try:
             guidance = bindings.guidance if bindings else {}
         except (OSError, ValueError) as exc:
@@ -503,16 +504,28 @@ def _manifest_paths(owner: Path, root: Path, label: str, location: SourceLocatio
     yield from walk(root, frozenset())
 
 
-def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT
-                       ) -> Mapping[str, TemplateManifest]:
+def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT,
+                       composed=None) -> Mapping[str, TemplateManifest]:
+    """Discover the composed template inventory (PK-5b).
+
+    The origins are the wheel base, then each selected pack's ``templates/``
+    directory in compose order, then the workspace's own ``templates`` path
+    last; with no ``[[packs]]`` selected the result is exactly today's
+    wheel-plus-workspace pair. Every layer is read before any write, so a
+    duplicate template name across layers is refused by name.
+    """
+    if composed is not None:
+        composed.require_composable()
     package_root = Path(package_root).resolve()
     inventory = {}
-    bindings = _TemplateBindings(workspace)
-    roots = (
-        (package_root, package_root / "templates", "package root", SourceLocation("templates", 1)),
-        (workspace.root, workspace.paths["templates"], "workspace root",
-         workspace.source_map.location(("paths", "templates"))),
-    )
+    bindings = _TemplateBindings(workspace, composed)
+    roots = [(package_root, package_root / "templates", "package root",
+              SourceLocation("templates", 1))]
+    for pack in (composed.packs if composed is not None else ()):
+        roots.append((pack.root, pack.root / "templates", f"pack {pack.id}",
+                      SourceLocation(f"{pack.root.name}/templates", 1)))
+    roots.append((workspace.root, workspace.paths["templates"], "workspace root",
+                  workspace.source_map.location(("paths", "templates"))))
     for owner, root, label, where in roots:
         for path in _manifest_paths(owner, root, label, where):
             manifest = _load_manifest(path, owner, root, label, bindings)
