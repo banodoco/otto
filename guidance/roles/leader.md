@@ -101,6 +101,13 @@ At each check-in boundary, pull **one cross-lane digest** over the agreed window
 
 - **Leave routine supervision to the lane orchestrators.** Nudge one through its own board; the digest names who acts next, it does not replace them.
 
+At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the Lead:
+
+- **RIGHT** — which **product or qualification** stage moved since the last check-in, with the receipt that proves it (merged PR, gate passed, intake row landed).
+- **WRONG** — the **critical path** item: the single thing the release's next stage waits on, its owner and its cause.
+- **NOW** — the one **ruling, `FEED`/`DRAIN` prompt or redirect** you issued this pass, with its receipt.
+- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates.
+
 ## Standby Lead
 
 When the Lead's own session may stop without warning (a usage allowance, a lost container), the owner can keep a **standby Lead** in another session, on the high-judgment role of the other family.

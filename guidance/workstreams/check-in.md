@@ -131,6 +131,38 @@ escalation: <owner and decision, or none>
 
 An **escalation is not part of the log entry's routing**: send it separately to the recipient's own board as a `type: REQUEST` that **links the dive comment**, so the record stays at its one home and the ask still reaches the role that must answer it. The "Deep Dive log — `<workspace>`" issue is a per-workspace convention, not a role board; the [Chairman](chairman-meta-checkin.md#fast-pulse-and-deep-dive) posts to its portfolio hub's Deep Dive log.
 
+## Where STATUS is written and how the four labels read
+
+Final STATUS is the check-in's **settlement**, not its reservation. Keep the two distinct:
+
+- A **CLAIM** is immediate **occupancy evidence only** — proof the wake arrived and picked up its slot. It settles no obligation and no CLAIM may be read as a completed check-in. A role may still CLAIM early to reserve its slot before it has anything to report.
+- The **terminal `check-in:` line is final STATUS**, written once, at the top of the message body, as [The check-in line](#the-check-in-line) fixes it. An obligation is settled **only** by that terminal STATUS; a CLAIM alone, or a missing terminal line, leaves it open. For continuing roles the terminal STATUS is a scheduled reply; a `failed` check-in **settles the reporting obligation** but **never marks execution healthy**.
+
+Its wire format above is unchanged. The one addition is that `next` may also carry **optional seconds**, `next=<YYYY-MM-DDTHH:MM:SSZ>`, alongside the existing minute form and `none`.
+
+Below the machine line each check-in answers **four labels**, in this fixed order, as terse prose — one short line apiece, never a second serialization:
+
+```text
+check-in: blocked | slot=<assigned> | did=1 | blocked=1 | ack=none | next=2026-12-24T00:30Z
+RIGHT: <a verified result + its receipt>
+WRONG: <the blocker + the responsible role + the cause>
+NOW: <the completed intervention + receipt> | expect <observable result>
+LAST: <previous check-in comment ID> | moved / flat / worse | <evidence>
+```
+
+- **RIGHT** — one result you actually verified, named with its receipt (a commit, PR, check run or board id). It reports what moved; never a re-summary of the machine line.
+- **WRONG** — the single live blocker, the role responsible for it, and its cause. Write `none` when nothing blocks.
+- **NOW** — the one intervention you completed this wake with its receipt, **or** the next action with the observable result to expect. Keep it to the single most useful item.
+- **LAST** — continuity with your **previous check-in comment ID**, then `moved`, `flat` or `worse`, then its evidence.
+
+### Labeled-line rules
+
+- **Previous-comment continuity.** `LAST` names the comment ID of the previous completed same-role, same-board check-in — excluding the current slot, CLAIMs, unrelated authors and quoted examples. On your **first wake** write `LAST: none | first wake`. When the previous ID genuinely cannot be read, write `LAST: unknown | <reason>` — a specific cause such as `board unreadable` or `comment history truncated`. **Never invent continuity:** a fabricated ID is worse than an honest `unknown`.
+- **Duplicate-free `did`.** Count each distinct action once. A receipt repeated under both `RIGHT` and `NOW` counts **once**, not twice; `did` never inflates with re-statements of the same work.
+- **`flat` on an actionable blocker, never on a legitimate wait.** `flat` is honest when an **actionable** blocker was left unresolved — it should have moved and did not, and two consecutive `flat` windows on the same actionable blocker force a redirect or an escalation rather than a third flat line. A **legitimate dependency wait** (an accepted item genuinely blocked on a person, an event or another role's delivery, with no action inside your authority) is progress on the plan, not a stall, and is reported `worse`-only when its condition degrades — never as `flat`.
+- **Healthy idle ≠ failed.** A wake with nothing to move and no actionable item is **healthy idle** (`state: idle`), not a failure: the fleet's fault, not the role's, is a **failed wake** (`state: failed`), which is a **missed or killed wake** — the scheduled wake did not run, did not post, or died — never honest idle. Never pad an idle wake into four paragraphs of filler; one machine line and four terse answers carry it.
+- **Failed-wake handling.** A `failed` wake settles the reporting obligation **for liveness only**: it names the cause (missed schedule, killed process, unreadable board) and sets the next promise, but it never marks execution or delivery healthy, and a `failed` STATUS is a finding to route, not a green result.
+
 ## Anti-amplification guardrail
 
 The anti-amplification guardrail keeps the cascade from becoming a reporting tax: default to Fast Pulse; a fresh adoption never triggers a catch-up `DEEP`; run a `DEEP` only when the cadence makes it due; never displace active delivery work with a dive — keep shipping and record the skipped window as a `pattern`; and a pulse with no change posts nothing.
