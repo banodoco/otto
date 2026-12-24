@@ -137,7 +137,7 @@ def _target(root: Path, ref: str) -> Path:
     return Path(root) / ref.split("#", 1)[0]
 
 
-def validate(root: Path) -> list[str]:
+def validate(root: Path, *, composed=None) -> list[str]:
     root = Path(root)
     errors: list[str] = []
     folder = root / CASES_DIR
@@ -153,7 +153,7 @@ def validate(root: Path) -> list[str]:
     for case in cases.values():
         rel = case.path.relative_to(root).as_posix()
         for ref in case.covers + ([case.brief] if case.brief else []):
-            if ref.startswith("otto:"):
+            if ref.startswith(("otto:", "pack:")):
                 # Use the same origin-qualified reader as guidance show; a
                 # workspace-relative path or copied file cannot satisfy it.
                 from .config import load_skill_config
@@ -161,7 +161,8 @@ def validate(root: Path) -> list[str]:
                 from .skills.documents import read_document
                 identity, separator, anchor = ref.partition("#")
                 try:
-                    document = read_document(root, load_skill_config(root), identity)
+                    document = read_document(root, load_skill_config(root), identity,
+                                             composed=composed)
                     if separator and anchor not in {
                             item[2] for item in markdown_heading_anchors(document.source_text)}:
                         raise ValueError(f"missing heading anchor {anchor!r}")
@@ -514,7 +515,7 @@ def status(root: Path) -> list[tuple[str, str, str]]:
     return out
 
 
-def coverage(root: Path) -> tuple[dict[str, list[str]], list[str]]:
+def coverage(root: Path, *, composed=None) -> tuple[dict[str, list[str]], list[str]]:
     """Cases per skill document, and the skill documents no case covers."""
     from .config import load_skill_config
     from .skills.documents import discover_documents
@@ -526,13 +527,13 @@ def coverage(root: Path) -> tuple[dict[str, list[str]], list[str]]:
         for ref in case.covers:
             by_doc.setdefault(ref.split("#", 1)[0], []).append(case.id)
     skills = [doc.canonical_id if doc.origin == "otto" else doc.source_path
-              for doc in discover_documents(root, config) if doc.skill]
+              for doc in discover_documents(root, config, composed=composed) if doc.skill]
     return by_doc, [doc for doc in skills if doc not in by_doc]
 
 
-def run(root: Path, args) -> int:
+def run(root: Path, args, *, composed=None) -> int:
     root = Path(root)
-    errors = validate(root)
+    errors = validate(root, composed=composed)
     if errors:
         for error in errors:
             print(f"ERROR agent-tests: {error}")
@@ -549,7 +550,7 @@ def run(root: Path, args) -> int:
             print(f"{case_id}\t{state}\t{sheet}")
         return 0
     if action == "coverage":
-        by_doc, uncovered = coverage(root)
+        by_doc, uncovered = coverage(root, composed=composed)
         for doc in sorted(by_doc):
             print(f"{doc}\t{', '.join(sorted(by_doc[doc]))}")
         for doc in uncovered:

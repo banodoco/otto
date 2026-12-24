@@ -378,25 +378,23 @@ class ComposedInventory:
         self.inventory.require_composable()
         return self
 
-    def activated(self, pack_id: str) -> frozenset[str]:
-        """The contribution ids one selected pack has activated (PK-5b).
+    def contributions(self, pack_id: str,
+                      capability: str | None = None) -> tuple[Contribution, ...]:
+        """The contributions one selected pack has activated (PK-5b).
 
-        A reader narrows a pack layer to exactly these ids, so ``[[packs]].select``
-        decides what a pack contributes rather than the pack's own tree: an
-        unselected item is not data the pack activated (contract §3, decision 2).
+        ``capability`` narrows to one ``contributes.*`` key (``roles``,
+        ``workstreams``, ``templates``, ...); without it, every key the pack
+        declares. A reader exposes exactly these, so ``[[packs]].select`` decides
+        what a pack contributes rather than the pack's own tree: an item the pack
+        never declared — or one it deselected — is not data the pack activated
+        (contract §3, decision 2).
         """
         manifest = next((pack.manifest for pack in self.packs if pack.id == pack_id), None)
         if manifest is None:
-            return frozenset()
-        return frozenset(c.id for capability in manifest.contributes
-                         for c in self.inventory.contributions(capability)
-                         if c.pack == pack_id)
-
-
-def _package_root() -> Path:
-    """The installed or in-checkout package root, imported lazily (no cycle)."""
-    from .templates import PACKAGE_ROOT
-    return Path(PACKAGE_ROOT)
+            return ()
+        keys = (capability,) if capability is not None else tuple(manifest.contributes)
+        return tuple(c for key in keys for c in self.inventory.contributions(key)
+                     if c.pack == pack_id)
 
 
 def resolve_pack(root: Path | str, selection: Any, *,
@@ -405,16 +403,19 @@ def resolve_pack(root: Path | str, selection: Any, *,
 
     ``selection`` is an ``otto.config.PackSelection``, read by attribute so this
     engine layer never imports the workspace layer. A ``wheel`` pack's bytes are
-    pinned by Otto's own release and live under ``<package_root>/packs/<id>``; a
-    ``git`` or ``local`` pack's bytes are vendored under its recorded
-    workspace-relative path. The tree is loaded and (for a ``git`` pack)
-    digest-verified here, so a missing, malformed or tampered pack is refused by
-    name rather than composing silently.
+    pinned by Otto's own release and live under ``<package_root>/packs/<id>``, so
+    that origin always needs its caller to name the Otto package root; a ``git``
+    or ``local`` pack's bytes are vendored under its recorded workspace-relative
+    path. The tree is loaded and (for a ``git`` pack) digest-verified here, so a
+    missing, malformed or tampered pack is refused by name rather than composing
+    silently.
     """
     root = Path(root)
     if selection.origin == "wheel":
-        pack_root = (Path(package_root) if package_root is not None else _package_root()) \
-            / "packs" / selection.id
+        if package_root is None:
+            raise PackRefused("origin", f"{selection.id}: a wheel pack needs the "
+                                       "Otto package root to resolve against")
+        pack_root = Path(package_root) / "packs" / selection.id
         version = __version__
     else:
         pack_root = root / selection.vendor

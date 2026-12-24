@@ -7,8 +7,8 @@ import sys
 import subprocess
 import re
 import json
-
 from . import __version__, agent_tests, checks, exits, transitions, views
+from .pack_cli import compose_workspace
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -2389,21 +2389,25 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
             print(f"Created {target}")
         return int(result["status"] != "applied")
 
-def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                        composed=None):
     """Assemble the checks shared by CLI discovery, full runs and guard selection.
 
     Add the runner's always-check for opted-in workspaces, without duplicating
     a workspace's own agent-tests registration. Selected guards can opt in to
-    prerequisite diagnostics without changing the full-run default.
+    prerequisite diagnostics without changing the full-run default. ``composed``
+    is the command's one pack composition (PK-5b), threaded to the checks that
+    read guidance or pipelines.
     """
     entries = checks.workspace_registry(
         workspace, listing=listing,
-        include_prerequisite_errors=include_prerequisite_errors)
+        include_prerequisite_errors=include_prerequisite_errors, composed=composed)
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
-                                 lambda context: agent_tests.validate(context.root)),)
+                                 lambda context: agent_tests.validate(context.root,
+                                                                     composed=composed)),)
     if (workspace.config.transitions is not None
             and workspace.config.transitions.directory is not None
             and not any(entry.id == "declared-transitions" for entry in entries)):
@@ -2714,10 +2718,16 @@ def _dispatch(args, workspace) -> int:
         receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
         print(receipt.render(), end="")
         return int(not receipt.ok)
+    # One composition per command, threaded to every reader it runs (PK-5b).
+    # With no ``[[packs]]`` selected the composed layer list is exactly the
+    # wheel-plus-workspace pair, so the output is byte-identical to the
+    # two-root readers.
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     if args.command == "list":
-        return checks.list_registry(_workspace_registry(workspace, listing=True))
+        return checks.list_registry(_workspace_registry(workspace, listing=True,
+                                                        composed=composed))
     if args.command == "check":
-        entries = _workspace_registry(workspace)
+        entries = _workspace_registry(workspace, composed=composed)
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
@@ -2726,7 +2736,7 @@ def _dispatch(args, workspace) -> int:
         # outcome snapshot across generated source regions before projections.
         findings = provider.findings() if provider is not None else []
         try:
-            declared, errors = views.load_views(workspace)
+            declared, errors = views.load_views(workspace, composed=composed)
             if errors:
                 for message in checks._ordered(findings):
                     print(f"ERROR declared-tables: {message}")
@@ -2754,21 +2764,21 @@ def _dispatch(args, workspace) -> int:
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
-            errors = checks._skill_findings(workspace)
+            errors = checks._skill_findings(workspace, composed=composed)
             for message in errors:
                 print(message)
             return int(bool(errors))
         if args.subcommand == "build":
-            actions = build_packages(workspace.root, config)
+            actions = build_packages(workspace.root, config, composed=composed)
         else:
             actions = install_packages(workspace.root, config, args.destination,
-                                       dry_run=args.dry_run)
+                                       dry_run=args.dry_run, composed=composed)
         for action in actions:
             print(action)
         return 0
     if args.command == "pipeline":
-        output = (list_pipelines(workspace) if args.subcommand == "list"
-                  else show_pipeline(workspace, args.pipeline, args.record))
+        output = (list_pipelines(workspace, composed=composed) if args.subcommand == "list"
+                  else show_pipeline(workspace, args.pipeline, args.record, composed=composed))
         print(output, end="")
         return 0
     raise AssertionError("unhandled command")

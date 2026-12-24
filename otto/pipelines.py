@@ -315,19 +315,25 @@ def load_pipeline_inventory(paths: Iterable[Path], schema: RelationshipSchema, *
     return MappingProxyType(dict(sorted(result.items())))
 
 
-def _pack_pipelines(pack, schema: RelationshipSchema) -> Mapping[str, Pipeline]:
+def _pack_pipelines(pack, schema: RelationshipSchema, activated) -> Mapping[str, Pipeline]:
     """Read one selected pack's ``pipelines/`` directory, if it ships one.
 
     ``load_pack`` already refused any symlink in the pack tree, so a pack's
-    directory is a plain contained directory here.
+    directory is a plain contained directory here. ``activated`` is what the
+    composer activated for this pack, so a pipeline the pack never declared — or
+    one ``[[packs]].select`` left out — stays inert (contract §3, decision 2).
     """
     directory = pack.root / "pipelines"
     if not directory.is_dir():
         return MappingProxyType({})
+    names = {contribution.id for contribution in activated}
+    sources = {contribution.source for contribution in activated}
     location = SourceLocation(f"{pack.root.name}/pipelines", 1)
     _inside(pack.root, directory, source=DeclarationSourceMap(location.path, {(): 1}),
             key=(), label=location.path)
-    paths = [path for path in directory.iterdir() if path.suffix == ".toml"]
+    paths = [path for path in directory.iterdir()
+             if path.suffix == ".toml"
+             and (path.stem in names or path.relative_to(pack.root).as_posix() in sources)]
     return load_pipeline_inventory(paths, schema, root=pack.root)
 
 
@@ -354,7 +360,8 @@ def load_pipelines(workspace: Workspace, *, schema: RelationshipSchema | None = 
         schema = RelationshipSchema.from_workspace(workspace)
     result: dict[str, Pipeline] = {}
     for pack in (composed.packs if composed is not None else ()):
-        for pipeline in _pack_pipelines(pack, schema).values():
+        for pipeline in _pack_pipelines(
+                pack, schema, composed.contributions(pack.id, "pipelines")).values():
             _merge_pipeline(result, pipeline)
     directory = workspace.paths["pipelines"]
     key = ("paths", "pipelines")

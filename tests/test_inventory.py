@@ -312,7 +312,7 @@ description = "Composed reader fixture role."
 
 [contributes.workstreams.{workstream}]
 source = "workstreams/{workstream}.md"
-'''
+{extra}'''
 
 ROLE_DOC = '''---
 description: Composed reader fixture role.
@@ -428,9 +428,20 @@ class ReaderCase(unittest.TestCase):
             (directory / "pipelines" / f"{pipeline}.toml").write_text(
                 PIPELINE_TOML.format(id=pipeline), encoding="utf-8")
         (directory / "pack.toml").write_text(
-            PACK_MANIFEST.format(id=pack_id, role=role, workstream=workstream),
+            PACK_MANIFEST.format(id=pack_id, role=role, workstream=workstream,
+                                 extra=self._extra(template, pipeline)),
             encoding="utf-8")
         return directory
+
+    @staticmethod
+    def _extra(template: str | None, pipeline: str | None) -> str:
+        """The contributions a pack declares for the optional files it ships."""
+        declared = ""
+        if template is not None:
+            declared += f'\n[contributes.templates.{template}]\n'
+        if pipeline is not None:
+            declared += f'\n[contributes.pipelines.{pipeline}]\n'
+        return declared
 
     def composed(self, root: Path, **pack_kwargs):
         workspace = load_workspace(root, validate_registrations=False)

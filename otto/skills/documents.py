@@ -477,17 +477,25 @@ def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str,
     raise ValueError(f"missing guidance identity {identity!r}")
 
 
-def _pack_documents(pack, config: SkillConfig) -> tuple[AgentDocument, ...]:
+def _pack_documents(pack, config: SkillConfig, activated) -> tuple[AgentDocument, ...]:
     """Read one selected pack's guidance tree as its own origin (PK-5b).
 
     A pack directory plays the workspace's ``source_root`` role, so a pack's
     ``roles/``/``workstreams/`` layout is read exactly like the workspace's and
     its documents carry a distinct ``pack:<id>`` origin, which keeps a pack
-    name from ever shadowing a wheel or workspace one.
+    name from ever shadowing a wheel or workspace one. ``activated`` is what the
+    composer activated for this pack, so a document the pack never declared — or
+    one ``[[packs]].select`` left out — stays inert (contract §3, decision 2).
     """
     pack_config = SkillConfig(f"{pack.id}-", Path(pack.root.name), config.output,
                               declared_pin=config.declared_pin)
-    return _discover_origin(pack.root.parent, pack_config, f"pack:{pack.id}")
+    documents = _discover_origin(pack.root.parent, pack_config, f"pack:{pack.id}")
+    declared = {(contribution.kind, contribution.id) for contribution in activated}
+    sources = {contribution.source for contribution in activated}
+    return tuple(
+        document for document in documents
+        if document.relative.as_posix() in sources
+        or (document.relative.parts[0], document.relative.stem) in declared)
 
 
 def discover_documents(root: Path, config: SkillConfig, *, composed=None,
@@ -512,7 +520,7 @@ def discover_documents(root: Path, config: SkillConfig, *, composed=None,
                                   declared_pin=config.declared_pin),
         "otto", required=True)
     packs = tuple(doc for pack in (composed.packs if composed is not None else ())
-                  for doc in _pack_documents(pack, config))
+                  for doc in _pack_documents(pack, config, composed.contributions(pack.id)))
     # A direct reader of the package's own source tree is not a second origin.
     # This identity comparison applies equally to installed and source layouts.
     if root / config.source_root == package_root / "guidance":
@@ -688,7 +696,7 @@ def validate_documents(root: Path, config: SkillConfig, *, composed=None) -> lis
     from otto.workstreams import guidance_uses
     try:
         inventory = discover_documents(root, config, composed=composed, include_replaced=True)
-        guidance_uses(Path(root), config, inventory)
+        guidance_uses(Path(root), config, inventory, composed=composed)
     except (OSError, UnicodeError, ValueError) as exc:
         return [f"agent documents: {exc}"]
     return []

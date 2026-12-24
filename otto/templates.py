@@ -504,6 +504,21 @@ def _manifest_paths(owner: Path, root: Path, label: str, location: SourceLocatio
     yield from walk(root, frozenset())
 
 
+def _pack_template_activated(composed, pack, name: str, path: Path) -> bool:
+    """Whether the composer activated this pack template (PK-5b).
+
+    ``[[packs]].select`` narrows the pack's ``contributes.templates`` ids, so a
+    template the pack never declared — or one it left out — stays inert even
+    though its bytes are vendored (contract §3, decision 2). The manifest reader
+    and reverse navigation both call this, so the two never disagree.
+    """
+    activated = composed.contributions(pack.id, "templates")
+    if name in {contribution.id for contribution in activated}:
+        return True
+    return path.relative_to(pack.root).as_posix() in {
+        contribution.source for contribution in activated}
+
+
 def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT,
                        composed=None) -> Mapping[str, TemplateManifest]:
     """Discover the composed template inventory (PK-5b).
@@ -520,15 +535,18 @@ def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROO
     inventory = {}
     bindings = _TemplateBindings(workspace, composed)
     roots = [(package_root, package_root / "templates", "package root",
-              SourceLocation("templates", 1))]
+              SourceLocation("templates", 1), None)]
     for pack in (composed.packs if composed is not None else ()):
         roots.append((pack.root, pack.root / "templates", f"pack {pack.id}",
-                      SourceLocation(f"{pack.root.name}/templates", 1)))
+                      SourceLocation(f"{pack.root.name}/templates", 1), pack))
     roots.append((workspace.root, workspace.paths["templates"], "workspace root",
-                  workspace.source_map.location(("paths", "templates"))))
-    for owner, root, label, where in roots:
+                  workspace.source_map.location(("paths", "templates")), None))
+    for owner, root, label, where, pack in roots:
         for path in _manifest_paths(owner, root, label, where):
             manifest = _load_manifest(path, owner, root, label, bindings)
+            if pack is not None and not _pack_template_activated(composed, pack,
+                                                                manifest.name, path):
+                continue
             if manifest.name in inventory:
                 _error(manifest.location, f"duplicate template name {manifest.name!r}")
             inventory[manifest.name] = manifest
