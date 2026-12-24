@@ -3052,15 +3052,18 @@ def _tail_view(result, tail: int):
     return messages, proposed
 
 
-def _check_authored_body(workspace, message, target: str) -> None:
-    """Refuse a malformed authored body **before** any write.
+def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
+                         observe=None) -> tuple[str, ...]:
+    """Refuse a malformed authored body **before** any write, and evaluate its gates.
 
-    Three checks, all on human-authored bodies only: a ``DEEP`` record must go to
+    Four checks, all on human-authored bodies only: a ``DEEP`` record must go to
     the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
-    ``FLOW:`` lines must be well-formed, and an authored check-in body must be
+    ``FLOW:`` lines must be well-formed, an authored check-in body must be
     structurally sound (:func:`otto.comms.lint_authored_checkin` — a malformed
     line, a ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one
-    slot claimed twice in one message).
+    slot claimed twice in one message), and the gate facts **already recorded**
+    on the role's prior board record (BC-4a, ``gate_facts``) are evaluated at
+    posting time through ``otto.comms``'s one shared predicate.
 
     The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
     line — is refused before any write, while every other type, each interrupt
@@ -3070,6 +3073,13 @@ def _check_authored_body(workspace, message, target: str) -> None:
     ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
     ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
     refused.
+
+    The gate evaluation is **not** a refusal and is **not** an authority over the
+    write: it returns the honest verdict lines (``cleared`` / ``pending`` /
+    ``unknown``) for the caller to report, derived from the recorded gate rather
+    than from a refusal. A ``cleared`` gate makes the next action *due* without
+    proving the downstream task complete, and an API failure, a missing page or
+    insufficient permission is ``unknown`` — never ``cleared``.
     """
     from . import comms as comms_module
 
@@ -3079,12 +3089,14 @@ def _check_authored_body(workspace, message, target: str) -> None:
     if problems:
         raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
     problems = comms_module.lint_authored_checkin(message.body)
-    if not problems:
-        return
-    if message.message_type == comms_module.ROUTINE_TYPE:
-        raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
-    print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
-          + "; ".join(problems), file=sys.stderr)
+    if problems:
+        if message.message_type == comms_module.ROUTINE_TYPE:
+            raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
+        print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
+              + "; ".join(problems), file=sys.stderr)
+    if not gate_facts:
+        return ()
+    return comms_module.gate_report(gate_facts, observe=observe)
 
 
 def _board_post(args) -> int:
@@ -3713,6 +3725,30 @@ class _RecordProbe:
         self.repo, self.issue, self.run, self.root = repo, issue, run, root
 
 
+def _gate_observer():
+    """One reader of a recorded gate's authoritative state, or an honest ``unknown``.
+
+    ``otto.gh.read`` fetches the prerequisite's own page at posting time (never a
+    cache, a fixture or a guess); the page is normalized by
+    :func:`otto.comms.gate_observation`. Any failure -- a missing page,
+    insufficient permission or an API error -- is returned as an error
+    observation, so the verdict is ``unknown`` and is **never** ``cleared``.
+    """
+
+    def observe(reference):
+        from . import gh
+        from .comms import gate_observation
+
+        try:
+            payload = gh.read(
+                f"/repos/{reference.repository}/issues/{reference.number}")
+        except Exception as exc:  # a failed read is unknown, never a cached answer
+            return gate_observation(None, error=f"{type(exc).__name__}: {exc}")
+        return gate_observation(payload)
+
+    return observe
+
+
 def _comms_check_in(args, workspace, config) -> int:
     """Post one role's check-in line (CL-4), printing it only on a settled outcome.
 
@@ -3726,10 +3762,16 @@ def _comms_check_in(args, workspace, config) -> int:
     the **current** slot. A structurally invalid routine check-in (a count that is
     not a nonnegative integer, ``blocked=N`` with no N gate/ask evidence lines, one
     slot claimed twice) is refused by ``_check_authored_body`` before any write.
+
+    The gate facts **already recorded** on the role's prior record (BC-4a) are
+    evaluated at posting time through ``otto.comms``'s one shared predicate and
+    reported beside the line, on both the posted and the silent path: a silent
+    pulse never hides a cleared gate. A ``cleared`` gate makes the next action
+    *due* without proving the downstream task complete.
     """
     from .boards import BoardMessage, post_message
 
-    from .comms import plan_checkin, reconcile_posted
+    from .comms import gate_report, plan_checkin, reconcile_posted
 
     fields = {"state": args.state, "slot": args.slot, "did": args.did,
               "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
@@ -3742,12 +3784,22 @@ def _comms_check_in(args, workspace, config) -> int:
     records = _comms_records(args)
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
+    # The reader is built only when a gate was recorded, so a check-in with no
+    # gate facts never touches the provider.
+    observe = _gate_observer() if plan.gate_facts else None
+
+    def report(gate_lines):
+        for line in gate_lines:
+            print(line)
+
     if not plan.post:
         # A deliberate silent decision: the line still prints -- with the current
         # slot -- so silence closes the slot without a board write. Suppression is
         # semantic (BC-3), so a supplied body that declares no delta is not
-        # written; say so rather than let an author believe it posted.
+        # written; say so rather than let an author believe it posted. The gate
+        # verdict still prints: silence never hides a cleared gate.
         print(plan.line)
+        report(gate_report(plan.gate_facts, observe=observe))
         if body.strip():
             print(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
                   "new and was not posted", file=sys.stderr)
@@ -3756,7 +3808,8 @@ def _comms_check_in(args, workspace, config) -> int:
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
         from_session=args.actor_session, to_session=None)
-    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    gate_lines = _check_authored_body(workspace, message, f"{args.repo}#{args.issue}",
+                                      gate_facts=plan.gate_facts, observe=observe)
     # A record already carrying this deterministic id is reconciled by
     # *content*: an identical body is an idempotent replay (receipt, no post),
     # a different body is a conflict refused before any write, so a changed
@@ -3772,6 +3825,7 @@ def _comms_check_in(args, workspace, config) -> int:
         print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         print(plan.line)
+        report(gate_lines)
         return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
                           actor_session=args.actor_session,
@@ -3783,6 +3837,7 @@ def _comms_check_in(args, workspace, config) -> int:
     if not result:
         raise ValueError("comms check-in has no verified provider result; reconcile before retry")
     print(plan.line)
+    report(gate_lines)
     if args.json:
         print(json.dumps({"message_id": plan.message_id, "url": result["url"],
                           "created": created is not None}, sort_keys=True))

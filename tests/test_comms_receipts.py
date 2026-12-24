@@ -23,10 +23,12 @@ from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
                          RecipientState, validate_body_form, wake_decision)
 from otto.checkin import lint_flow_lines, parse_flow, render_flow
 from otto.comms import (
-    INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton,
-    line_interrupt, lint_authored_request, parse_field_block, parse_witness,
-    plan_checkin, plan_dive_record, plan_send, render_checkin, render_receipt,
-    render_witness, reply_deadline, require_log_home, validate_escalation)
+    GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError,
+    effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates,
+    gate_report, line_interrupt, lint_authored_request, parse_field_block,
+    parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for,
+    render_checkin, render_receipt, render_witness, reply_deadline, require_log_home,
+    validate_escalation)
 from otto.config import load_workspace
 from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
                                  reroute_chain)
@@ -992,6 +994,154 @@ class PassOneExclusionTests(unittest.TestCase):
 
         self.assertEqual(
             _comms_dive_brief(_DiveBriefArgs(["other/repo#7"]), self.workspace), 0)
+
+
+class GateFactsTests(unittest.TestCase):
+    """BC-4a: gate facts from the one shared predicate, with the honest verdict.
+
+    Every fixture is **evidence-bearing**: it carries its original full body, its
+    board envelope (``BoardMessage``), its bound assignment (workspace, role,
+    board, run) and the authoritative observation at evaluation time -- never a
+    synthesised summary of one.
+    """
+
+    WORKSPACE = "otto-dev"
+    ROLE = "lead"
+    BOARD = "banodoco/otto#174"
+    RUN = "run-1"
+
+    def record(self, body, *, role=None, run=None):
+        """One prior board record: its full body in its envelope, under its assignment."""
+        role = role or self.ROLE
+        run = run or self.RUN
+        message = BoardMessage(
+            run=run, message_id=f"checkin:{self.WORKSPACE}:{role}:s0", from_role=role,
+            to_role=role, message_type="STATUS", reply_to=None, body=body)
+        return (message, "2026-12-22T18:00:00Z")
+
+    def observation(self, *, merged=None, state="closed", merged_at=None):
+        """The authoritative observation at evaluation time, as the provider returns it."""
+        payload = {"state": state}
+        if merged is not None:
+            payload["merged"] = merged
+        if merged_at is not None:
+            payload["merged_at"] = merged_at
+        return payload
+
+    def test_a_merged_prerequisite_is_cleared_with_its_merge_time_and_evidence(self):
+        verdict = evaluate_gate(
+            "banodoco/otto#935",
+            self.observation(merged=True, merged_at="2026-12-22T17:03:11Z"))
+        self.assertEqual(verdict.verdict, GATE_CLEARED)
+        self.assertTrue(verdict.cleared)
+        self.assertTrue(verdict.due)
+        self.assertEqual(verdict.merged_at, "2026-12-22T17:03:11Z")
+        self.assertEqual(verdict.evidence, "banodoco/otto#935")
+        self.assertEqual(
+            verdict.render(),
+            "gate banodoco/otto#935: cleared — merged (2026-12-22T17:03:11Z); "
+            "evidence banodoco/otto#935; the next action is due")
+
+    def test_an_issue_shaped_page_carries_the_merge_through_its_pull_request(self):
+        verdict = evaluate_gate("banodoco/otto#935", {
+            "state": "closed", "pull_request": {"merged_at": "2026-12-22T17:03:11Z"}})
+        self.assertEqual(verdict.verdict, GATE_CLEARED)
+        self.assertEqual(verdict.merged_at, "2026-12-22T17:03:11Z")
+
+    def test_a_closed_but_unmerged_prerequisite_stays_pending(self):
+        for name, payload in (("closed, not merged", self.observation(merged=False)),
+                              ("still open", self.observation(state="open"))):
+            with self.subTest(case=name):
+                verdict = evaluate_gate("banodoco/otto#935", payload)
+                self.assertEqual(verdict.verdict, GATE_PENDING)
+                self.assertFalse(verdict.cleared)
+                self.assertFalse(verdict.due)
+
+    def test_an_api_failure_missing_page_or_permission_is_unknown_never_cleared(self):
+        from otto.gh import GitHubUnavailable
+
+        cases = {
+            "api failure": RuntimeError("gh api GET /repos/... failed (exit 1)"),
+            "missing page": None,
+            "insufficient permission": PermissionError(
+                "Resource not accessible by integration"),
+            "budget unavailable": GitHubUnavailable("gh read pr-checks incomplete"),
+            "unreadable payload": "not-a-mapping",
+        }
+        for name, observed in cases.items():
+            with self.subTest(case=name):
+                verdict = evaluate_gate("banodoco/otto#935", observed)
+                self.assertEqual(verdict.verdict, GATE_UNKNOWN)
+                self.assertFalse(verdict.cleared)
+                self.assertTrue(
+                    verdict.render().startswith("gate banodoco/otto#935: unknown —"))
+
+    def test_a_reader_that_raises_and_a_caller_with_no_reader_are_both_unknown(self):
+        def observe(_reference):
+            raise PermissionError("Resource not accessible by integration")
+
+        raised = evaluate_recorded_gates(("banodoco/otto#935",), observe=observe)
+        self.assertEqual([v.verdict for v in raised], [GATE_UNKNOWN])
+        self.assertFalse(raised[0].cleared)
+        bare = evaluate_recorded_gates(("banodoco/otto#935",), observe=None)
+        self.assertEqual([v.verdict for v in bare], [GATE_UNKNOWN])
+        self.assertFalse(bare[0].cleared)
+
+    def test_a_value_that_is_not_a_repository_qualified_gate_is_unknown_not_guessed(self):
+        verdicts = evaluate_recorded_gates(("see the design doc",), observe=lambda ref: {})
+        self.assertEqual([v.verdict for v in verdicts], [GATE_UNKNOWN])
+
+    def test_the_obligation_is_derived_from_the_prior_record_not_a_refusal(self):
+        """The recorded gate already carries the obligation: nothing must be refused.
+
+        The prior record is on the board and the later, unrelated authored body is
+        planned against it, so the gate facts -- and the obligation -- come from
+        the record, with no post attempted and no refusal produced.
+        """
+        prior = (render_checkin(state="blocked", slot="s0", blocked=1,
+                                next_at="2026-12-23T00:00Z")
+                 + "\ngate: banodoco/otto#935\n")
+        records = (self.record(prior),)
+        plan = plan_checkin(
+            records, workspace=self.WORKSPACE, role=self.ROLE,
+            slot="s@2026-12-22T21:00Z",
+            fields={"state": "idle", "slot": "s@2026-12-22T21:00Z", "did": 0,
+                    "blocked": 0, "ack": "none", "next": "2026-12-22T22:00Z"},
+            body="a fresh, unrelated pass")
+        self.assertEqual(plan.gate_facts, ("banodoco/otto#935",))
+        self.assertEqual(recorded_gates_for(records, role=self.ROLE),
+                         ("banodoco/otto#935",))
+        report = gate_report(plan.gate_facts, observe=lambda ref: self.observation(
+            merged=True, merged_at="2026-12-22T17:03:11Z"))
+        self.assertEqual(report, (
+            "gate banodoco/otto#935: cleared — merged (2026-12-22T17:03:11Z); "
+            "evidence banodoco/otto#935; the next action is due",))
+
+    def test_no_second_outstanding_view_scanner_or_ledger_was_added(self):
+        """Asks stay with ``otto.correspondence.outstanding``; the gate reader is not one."""
+        import ast
+        from pathlib import Path
+
+        import otto
+        import otto.comms as comms_module
+
+        source = Path(comms_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        defined = {node.name for node in ast.walk(tree)
+                   if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        self.assertNotIn("outstanding", defined)
+        self.assertNotIn("scan_requests", defined)
+        self.assertNotIn("Ledger", defined)
+        reached = {alias.name for node in ast.walk(tree)
+                   if isinstance(node, ast.ImportFrom)
+                   and node.module in ("correspondence", ".correspondence")
+                   for alias in node.names}
+        self.assertEqual(reached, {"CorrespondenceError", "resolve_declared_line"})
+        # The one outstanding view in the whole package is OC-3's.
+        package = Path(otto.__file__).parent
+        definers = sorted(path.name for path in package.rglob("*.py")
+                          if "def outstanding(" in path.read_text(encoding="utf-8"))
+        self.assertEqual(definers, ["correspondence.py"])
 
 
 if __name__ == "__main__":
