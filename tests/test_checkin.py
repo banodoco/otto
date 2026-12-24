@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, is_unchanged,
-                          lint_flow_lines, parse_checkin, parse_flow, render_checkin,
-                          render_dive_brief, render_flow)
+from otto.checkin import (CARRY_OVER_STATES, CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS,
+                          carry_over, is_unchanged, lint_flow_lines, parse_checkin,
+                          parse_flow, render_checkin, render_dive_brief, render_flow)
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (
@@ -128,6 +128,121 @@ class UnchangedTest(unittest.TestCase):
     def test_state_and_blocked_must_match(self):
         self.assertFalse(is_unchanged(_PREV, {**_PREV, "state": "blocked"}))
         self.assertFalse(is_unchanged(_PREV, {**_PREV, "blocked": 1}))
+
+
+class CarryOverTest(unittest.TestCase):
+    """``carry_over`` settles each prior item into one of the four states."""
+
+    def test_the_four_states_are_declared_once(self):
+        self.assertEqual(CARRY_OVER_STATES,
+                         ("VERIFIED_MOVING", "PENDING", "RE_STALLED", "DROPPED"))
+
+    def test_missing_prior_history_is_unknown_not_misconduct(self):
+        result = carry_over("", "NOW: banodoco/otto#900 landed in 0abc123")
+        self.assertFalse(result["known"])
+        for state in ("verified_moving", "pending", "re_stalled", "dropped"):
+            self.assertEqual(result[state], [])
+
+    def test_verified_moving_needs_a_receipt(self):
+        prev = "NOW: banodoco/otto#900 | expect 2026-12-24T04:00Z"
+        cur = "LAST: banodoco/otto#900 | VERIFIED_MOVING | merged 0abc1234"
+        result = carry_over(prev, cur, now="2026-12-24T03:00Z")
+        self.assertTrue(result["known"])
+        self.assertEqual(result["verified_moving"], ["banodoco/otto#900"])
+        self.assertEqual(result["re_stalled"], [])
+
+    def test_a_comment_or_nudge_alone_is_not_movement(self):
+        prev = "NOW: banodoco/otto#900 | expect 2026-12-24T04:00Z"
+        for nudge in ("LAST: banodoco/otto#900 commented on the PR",
+                      "LAST: banodoco/otto#900 nudged the holder",
+                      "LAST: banodoco/otto#900 pinged and bumped"):
+            with self.subTest(nudge=nudge):
+                result = carry_over(prev, nudge, now="2026-12-24T03:00Z")
+                self.assertEqual(result["verified_moving"], [])
+                self.assertEqual(result["re_stalled"], ["banodoco/otto#900"])
+
+    def test_pending_before_expect_stays_pending(self):
+        prev = "NOW: banodoco/otto#901 | expect 2026-12-24T05:00Z"
+        cur = "LAST: banodoco/otto#901 | PENDING"
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["pending"], ["banodoco/otto#901"])
+        self.assertEqual(result["re_stalled"], [])
+
+    def test_pending_past_expect_is_promoted_to_re_stalled(self):
+        prev = "NOW: banodoco/otto#901 | expect 2026-12-24T05:00Z"
+        cur = "LAST: banodoco/otto#901 | PENDING"
+        result = carry_over(prev, cur, now="2026-12-24T06:00Z")
+        self.assertEqual(result["pending"], [])
+        self.assertEqual(result["re_stalled"], ["banodoco/otto#901"])
+
+    def test_explicit_re_stalled_reads_as_re_stalled(self):
+        prev = "NOW: banodoco/otto#902 | expect 2026-12-24T05:00Z"
+        cur = "LAST: banodoco/otto#902 | RE_STALLED | holder changed"
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["re_stalled"], ["banodoco/otto#902"])
+
+    def test_an_item_missing_from_cur_is_dropped(self):
+        prev = ("NOW: banodoco/otto#903 | expect 2026-12-24T05:00Z\n"
+                "NOW: banodoco/otto#904 | expect 2026-12-24T05:00Z")
+        cur = "LAST: banodoco/otto#903 | VERIFIED_MOVING | closed 9bcd1234"
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["verified_moving"], ["banodoco/otto#903"])
+        self.assertEqual(result["dropped"], ["banodoco/otto#904"])
+
+    def test_prior_re_stalled_items_are_tracked_even_if_not_in_now(self):
+        prev = ("RIGHT: banodoco/otto#905 | RE_STALLED | nudge ignored\n"
+                "NOW: banodoco/otto#906 | expect 2026-12-24T05:00Z")
+        cur = "LAST: banodoco/otto#906 | VERIFIED_MOVING | landed be1234"
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["dropped"], ["banodoco/otto#905"])
+        self.assertEqual(result["verified_moving"], ["banodoco/otto#906"])
+
+    def test_a_claim_of_movement_without_a_receipt_is_refused(self):
+        prev = "NOW: banodoco/otto#907 | expect 2026-12-24T05:00Z"
+        cur = "LAST: banodoco/otto#907 | VERIFIED_MOVING"
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["verified_moving"], [])
+        self.assertEqual(result["re_stalled"], ["banodoco/otto#907"])
+
+    def test_items_is_the_per_item_state_map(self):
+        prev = ("NOW: banodoco/otto#908 | expect 2026-12-24T05:00Z\n"
+                "NOW: banodoco/otto#909 | expect 2026-12-24T05:00Z")
+        cur = ("LAST: banodoco/otto#908 | VERIFIED_MOVING | merged abc1234\n"
+               "LAST: banodoco/otto#909 | PENDING")
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["items"]["banodoco/otto#908"], "VERIFIED_MOVING")
+        self.assertEqual(result["items"]["banodoco/otto#909"], "PENDING")
+
+    def test_a_stall_past_expect_on_a_moved_item_is_still_movement(self):
+        # A receipt outranks the clock: a settled item is never re-stalled.
+        prev = "NOW: banodoco/otto#910 | expect 2026-12-24T03:00Z"
+        cur = "LAST: banodoco/otto#910 | VERIFIED_MOVING | closed deadbeef"
+        result = carry_over(prev, cur, now="2026-12-24T09:00Z")
+        self.assertEqual(result["verified_moving"], ["banodoco/otto#910"])
+        self.assertEqual(result["re_stalled"], [])
+
+    def test_range_duplicates_count_once(self):
+        prev = "NOW: banodoco/otto#911 | expect 2026-12-24T05:00Z"
+        cur = ("LAST: banodoco/otto#911 | VERIFIED_MOVING | merged \
+abc1234\n"
+               "RIGHT: banodoco/otto#911 | merged abc1234")
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(result["verified_moving"], ["banodoco/otto#911"])
+
+    def test_one_state_lists_every_item_settled_into_it(self):
+        prev = ("NOW: a/b#1 | expect 2026-12-24T05:00Z\n"
+                "NOW: a/b#2 | expect 2026-12-24T05:00Z\n"
+                "NOW: a/b#3 | expect 2026-12-24T05:00Z")
+        cur = ("LAST: a/b#1 | VERIFIED_MOVING | merged abc1234\n"
+               "LAST: a/b#2 | PENDING")
+        result = carry_over(prev, cur, now="2026-12-24T04:00Z")
+        self.assertEqual(sorted(result["verified_moving"]), ["a/b#1"])
+        self.assertEqual(sorted(result["pending"]), ["a/b#2"])
+        self.assertEqual(sorted(result["dropped"]), ["a/b#3"])
+
+    def test_an_unreadable_now_stamp_is_unknown(self):
+        result = carry_over("", "NOW: a/b#1 | expect 2026-12-24T05:00Z")
+        self.assertFalse(result["known"])
 
 
 class FlowLineTest(unittest.TestCase):
