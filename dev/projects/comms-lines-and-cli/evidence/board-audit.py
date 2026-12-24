@@ -370,13 +370,14 @@ def analyse(comments: list[dict], *, since: datetime, until: datetime,
     states: dict[str, int] = {}
     asks_by_type: dict[str, int] = {}
     slots: dict[str, int] = {}
+    settled_slots: set[str] = set()
     ack_ids: set[str] = set()
     gate_asks = 0
     raw = {"standalone_claim": 0, "copy_digest_correction": 0, "checkin_headers": 0,
            "checkin_state_ok": 0, "checkin_blocked_ge1": 0, "checkin_did_zero": 0,
            "checkin_next_valid": 0, "checkin_next_none": 0, "checkin_next_prose": 0,
-           "beacon_posts": 0, "beacon_bytes": 0, "no_change_report": 0,
-           "no_change_report_bytes": 0}
+           "checkin_canonical": 0, "beacon_posts": 0, "beacon_bytes": 0,
+           "no_change_report": 0, "no_change_report_bytes": 0}
     unattributed = refs = prose_population = 0
     near_dupes = 0
 
@@ -424,6 +425,11 @@ def analyse(comments: list[dict], *, since: datetime, until: datetime,
                 raw["checkin_next_prose"] += 1
             slots[pulse["slot"]] = slots.get(pulse["slot"], 0) + 1
             ack_ids.update(pulse["ack"])
+            # A slot is *settled* only under the delivered grammar (otto.checkin):
+            # a line the relay's own parser would refuse settles nothing.
+            if parse_checkin(body) is not None:
+                raw["checkin_canonical"] += 1
+                settled_slots.add(pulse["slot"])
             if pulse["did"] == 0 and pulse["blocked"] == 0 and not pulse["ack"]:
                 raw["no_change_report"] += 1
                 raw["no_change_report_bytes"] += size
@@ -483,7 +489,10 @@ def analyse(comments: list[dict], *, since: datetime, until: datetime,
             "checkin_next_valid": raw["checkin_next_valid"],
             "checkin_next_none": raw["checkin_next_none"],
             "checkin_next_prose": raw["checkin_next_prose"],
+            "checkin_canonical": raw["checkin_canonical"],
             "scheduled_slots": len(slots),
+            "slots_settled": len(settled_slots),
+            "slots_unsettled": len(set(slots) - settled_slots),
             "declared_ack_ids": len(ack_ids),
             "structured_gate_or_ask_lines": gate_asks,
         },
@@ -557,7 +566,9 @@ def render_text(report: dict) -> str:
     add(f"  blocked>=1 / did=0:           {m['checkin_blocked_ge1']} / {m['checkin_did_zero']}")
     add(f"  next= valid/none/prose:       {m['checkin_next_valid']} / "
         f"{m['checkin_next_none']} / {m['checkin_next_prose']}")
-    add(f"  distinct scheduled slots:     {m['scheduled_slots']}")
+    add(f"  lines the delivered grammar settles: {m['checkin_canonical']}")
+    add(f"  distinct scheduled slots:     {m['scheduled_slots']} "
+        f"(settled {m['slots_settled']} / unsettled {m['slots_unsettled']})")
     add(f"  distinct declared ack ids:    {m['declared_ack_ids']}")
     add(f"  structured gate/ask lines:    {m['structured_gate_or_ask_lines']}")
     add("")
