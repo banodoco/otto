@@ -11,12 +11,16 @@ import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from otto.config import load_workspace
-from otto.dispatch_queues import build_queue, raise_pack_obligations
+from otto.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
 from otto.inventory import PackSelection, compose
 from otto.pack_manifest import load_pack, pack_digest
+from otto.runtime.brief import parse_board_header
+from otto.runtime.lead_digest import (SUMMARY_KEYS, build_lead_digest,
+                                      format_lead_digest_markdown)
 from otto.views import check_registered, load_views, sync, touched
 from test_dispatch_views import ORCH, snapshot, state
 
@@ -212,6 +216,43 @@ class PackObligationRoutingTests(unittest.TestCase):
         self.assertEqual(
             len([e for e in queued.entries if "reconcile-daily" in e.obligation_id]), 0)
 
+
+class LeadDigestPackObligationTests(unittest.TestCase):
+    """The runtime consumer: ``build_lead_digest`` carries the join, unchanged
+    for every report that supplies no pack obligations."""
+
+    NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    def digest(self, **kwargs):
+        from test_runtime_extract import _inputs
+        return build_lead_digest(_inputs(), hours=3.0, now=self.NOW,
+                                 owner_handle="owner",
+                                 header_parser=parse_board_header, **kwargs)
+
+    def test_default_leaves_the_report_unchanged(self):
+        report = self.digest()
+        self.assertIsNone(report["pack_obligations"])
+        self.assertEqual(set(report["summary"]), set(SUMMARY_KEYS))
+        self.assertNotIn("Pack Obligations", format_lead_digest_markdown(report))
+
+    def test_raised_obligations_are_carried_without_moving_the_summary(self):
+        rows = [entry_to_dict(entry) for entry in raise_pack_obligations(
+            snapshot(), [raised("reconcile-daily", "accountant")])]
+        report = self.digest(pack_obligations=rows)
+        self.assertEqual(set(report["summary"]), set(SUMMARY_KEYS))
+        self.assertEqual([row["owner_role"] for row in report["pack_obligations"]],
+                         ["accountant"])
+        markdown = format_lead_digest_markdown(report)
+        self.assertIn("## Pack Obligations", markdown)
+        self.assertIn("reconcile-daily", markdown)
+        self.assertIn("**accountant**", markdown)
+
+    def test_an_overdue_obligation_says_so(self):
+        report = self.digest(pack_obligations=[{
+            "obligation_id": "obligation:review-weekly:accountant:weekly",
+            "owner_role": "accountant", "action": "week-reviewed",
+            "due_at": "2026-01-01T09:00:00+00:00", "overdue": True}])
+        self.assertIn("**overdue**", format_lead_digest_markdown(report))
 
 if __name__ == "__main__":
     unittest.main()
