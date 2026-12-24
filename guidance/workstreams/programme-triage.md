@@ -72,6 +72,45 @@ Once a day, step back from the individual releases and read the programme as one
 
 The zoom-out is one short note, not a second status ledger. Its value is catching a cross-release collision a week early, at the boundary, where one ruling still fixes it.
 
+### Deep Dive questions for an early cut
+
+Once a day the zoom-out also reads each release against the [Release Lead's cut triggers](release-lane-delivery.md#release-qualification-triggers-and-ownership). Ask these **six falsifiable questions** of every open release and answer each with a **number, a timestamp and a link** to its raw machine evidence:
+
+1. What fraction of the release's included plans are `merged` on `release/<N>/main`, and has at least one complete headline promise landed?
+2. How many plans remain, and for each: is its forecast longer than one full qualification cycle, or has it produced zero landings across two Deep Dives / 24h?
+3. Does any landed plan depend on the remaining tail — a shared surface, pin or contract?
+4. Is any never-slips item sitting in the tail?
+5. Is `Release N-1` published, or will it be before `N` qualifies?
+6. Is the tail entangled with landed work — and if so, is there a separation plan ([trigger 3](release-lane-delivery.md#release-qualification-triggers-and-ownership))?
+
+`UNKNOWN` never counts as a yes. A question you cannot answer with a number and a link is a **gap to close**, not a licence to proceed: the Initiative Lead asks the Release Lead for the missing evidence instead of guessing.
+
+### Early-cut request
+
+The Initiative Lead **never freezes and never runs checks**. When all four early-cut conditions hold, it sends **one** compact `type: REQUEST` to the Release Lead on the front door — not a proposal to the Owner. Offer the options with the Lead's recommended one first, state the facts, and let the Release Lead confirm them:
+
+```text
+type: REQUEST
+from: initiative-lead
+to: release-lead
+subject: early-cut assessment — release/<N>
+
+facts:
+- merged: <a>/<b> included plans on release/<N>/main (<pct>%), headline promise "<x>" landed (<link>)
+- tail: <n> plans remain; forecast <...>; last landing <link>
+- dependencies: none landed plan depends on the tail; never-slips item "<y>" not in tail (<link>)
+- prior release: N-1 <published | will publish before N qualifies> (<link>)
+
+options:
+A. Recommended — cut release/<N> at <sha> now and carry the tail (<plan ids>) to release/<N+1>
+B. Hold until the declared cut date, <date>
+C. Do nothing — keep integrating and re-assess next zoom-out
+
+default: no cut (C) until the Release Lead confirms the facts above.
+```
+
+Default is **no cut**. After the Release Lead confirms the facts, the Initiative Lead sends **one** Owner proposal carrying the Lead's recommendation ([who decides what](../operating-contract.md#who-decides-what)); it never sends the Owner a cut proposal on unconfirmed facts, and never a second one while the first is open ([two pending proposals](#no-more-than-two-pending-proposals)).
+
 ## Anti-shadow-PM timeout
 
 You will be tempted to manage inside a release — re-planning a lane, re-running its checks, accepting its cards — whenever a Release Lead is slow, absent or overwhelmed. That is a **shadow programme manager**, and it quietly destroys the altitude the programme depends on.

@@ -51,7 +51,6 @@
 "model-allocation-and-transfer" = { stops = [] }
 "workspace-runtime-and-coordination" = { stops = [] }
 "cost-accounting" = { stops = [] }
-"interoperable-packs" = { stops = [] }
 "milestones-calendar" = { stops = [] }
 "release-lane-delivery" = { stops = [] }
 "complete-workspace-foundation" = { stops = [] }
@@ -105,6 +104,17 @@
 # coverage. This records PR declares the stop itself.
 "comms-lines-and-cli" = { stops = ["R"], routes = ["S"], counters = false }
 
+# interoperability-packs — owner authorization, 22 December 2026
+# (`banodoco/otto#174#issuecomment-7961773642`). Placed and allocated, not
+# queued: the owner opened the `extensions` release and launched PK Stage A,
+# starting PK-0/PK-1/RS1 immediately. This pack was declared exempt as "queued
+# and unallocated"; its declared stops are RS1, RA and R (counters = false, the
+# uncounted single/two-stop form; RT1 is a retained uncounted taste round and is
+# not declared here). This entry is the policy amendment that
+# lands ahead of (or with) the pack's records PR, so the guard's trusted-base
+# read no longer sees an unallocated pack.
+"interoperable-packs" = { stops = ["RS1", "RA", "R"], routes = ["review", "review", "review"], counters = false }
+
 # Otto Hub Chat — owner request, 22 December 2026. Registration only.
 # As in #717 / #718 the trusted-base check needs the records to exist before
 # it can compare them. The companion records change activates RS1 (Opus)
@@ -137,3 +147,18 @@
 # coverage; the proposed RS1/R allowance is the owner's open decision (PE-D2
 # in the pack's inputs.md), recorded by a later manifest edit once allocated.
 "pluggable-cli-executors" = { stops = [] }
+
+# --- operational-issues (Astra-adopted design, 23 December 2026) ------------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# #717 / #718, #778 and the pluggable-cli-executors entry above. The pack is
+# queued and unallocated: its architecture is Astra-adopted (RS1 `plan_judgment`
+# returned HOLD and findings 2-6 are all folded in) and its implementation is
+# held behind IS-1's broker capability proof. Its records first appear in the
+# companion records pull request, and the guard reads a declared pack's records
+# at the trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a
+# pack whose records first appear in a pull request cannot be read there.
+# Declared exempt ({ stops = [] }) here rather than letting it drop silently out
+# of coverage; the tightened budget's single RS1-V verification pass is recorded
+# in the pack's inputs.md (OI-D4) and would be declared by a later manifest
+# edit once the owner allocates the pack.
+"operational-issues" = { stops = [] }

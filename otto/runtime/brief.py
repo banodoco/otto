@@ -58,7 +58,7 @@ from .context import (
     resolve_check_in_policy,
 )
 
-from ..comms_inbox import render_inbox
+from ..comms_inbox import inbox_view, render_inbox
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -170,7 +170,7 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
 #: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
 CANONICAL_TOOLS: tuple[str, ...] = (
     "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
-    "--tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
+    "--run <run> --to <role> --tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
     "never a raw `gh api …?per_page=10` read.",
     "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
     "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
@@ -228,7 +228,7 @@ FALLBACK_ROLES: dict[str, str] = {
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
 #: names no operator tool: a workspace overrides these with its own.
 DEFAULT_COMMANDS: dict[str, str] = {
-    "board_read": "otto board read {ref} --tail 15",
+    "board_read": "otto board read {ref} --run <run> --to <role> --tail 15",
     "board_post": (
         "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
         "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
@@ -1469,7 +1469,8 @@ def render_held_check_ins(entries) -> str:
 def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
                            commands=None, run_id=None, directory_rows=(),
-                           delivery_state=None, held=(), inbox_block=None) -> str:
+                           delivery_state=None, held=(), inbox_block=None,
+                           permission_block=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1504,6 +1505,12 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         # above the communication lines table -- the one block a session both is
         # woken with (wake.py) and then reads (this layer).
         lines.append(inbox_block.rstrip("\n"))
+        lines.append("")
+    if permission_block:
+        # SP-2: the Turn-1 GO / ACT+FLAG / ESCALATE / NO-GO block renders at the
+        # top of the live envelope layer, beside the comms lines. A workspace that
+        # declares no ledger passes nothing, so its envelope is byte-identical.
+        lines.append(permission_block.rstrip("\n"))
         lines.append("")
     lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
     lines.append("")
@@ -1635,6 +1642,19 @@ def render_brief(
     inbox_board_url: str | None = None,
     inbox_readable: bool = True,
     inbox_now=None,
+    # The live projection (CL-3): the recipient-unfiltered board read and the
+    # disposable hosts.json store. When both are given, ``inbox_rows`` is built
+    # here by :func:`otto.comms_inbox.inbox_view` (which calls ``project_inbox``)
+    # rather than passed in, so the projection is never dead code.
+    inbox_messages: Sequence | None = None,
+    inbox_store=None,
+    inbox_role: str | None = None,
+    inbox_session: str | None = None,
+    inbox_generation: int = 0,
+    inbox_reply_windows: Mapping | None = None,
+    # Layer 3 — the Turn-1 permission block (SP-2): pre-rendered beside the comms
+    # lines. ``None`` (an unenrolled workspace) leaves the envelope byte-identical.
+    permission_block: str | None = None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1781,8 +1801,19 @@ def render_brief(
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
-    inbox_block = render_inbox(inbox_rows, board_url=inbox_board_url or board or "",
-                               readable=inbox_readable, now=inbox_now)
+    inbox_url = inbox_board_url or board or ""
+    if inbox_messages is not None and inbox_store is not None:
+        # The live path: build the rows from the board read through the one
+        # projection (``inbox_view`` -> ``project_inbox``), so a resolved ask is
+        # dropped and the ordering is the projection's own, not the caller's.
+        inbox_block = inbox_view(
+            inbox_messages, inbox_store, role=inbox_role or role,
+            session=inbox_session or "", generation=inbox_generation,
+            board_url=inbox_url, now=inbox_now,
+            reply_windows=inbox_reply_windows)
+    else:
+        inbox_block = render_inbox(inbox_rows, board_url=inbox_url,
+                                   readable=inbox_readable, now=inbox_now)
 
     envelope = _render_layer_envelope(
         role=role, route=resolved_route, worktree=worktree, branch=branch,
@@ -1790,7 +1821,7 @@ def render_brief(
         lead_board=lead_board, rulings=rulings, board=board, lane=lane,
         model=resolved_model, commands=commands, run_id=run_id,
         directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
-        inbox_block=inbox_block,
+        inbox_block=inbox_block, permission_block=permission_block,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
