@@ -132,6 +132,9 @@ __all__ = [
     "render_claim_receipt",
     "launch_role",
     "claim_role",
+    "DEFAULT_MIN_DISK_MIB",
+    "HostPreflight",
+    "evaluate_host_preflight",
 ]
 
 LAUNCH_SCHEMA_VERSION = "launch/1"
@@ -654,6 +657,71 @@ def _as_argv(value: Any) -> tuple[str, ...]:
     if isinstance(value, (list, tuple)):
         return tuple(str(item) for item in value)
     raise ValueError(f"command must be a string or an array of strings, got {value!r}")
+
+
+# --------------------------------------------------------------------------- #
+# host pre-flight
+# --------------------------------------------------------------------------- #
+#: Free disk a host needs before it is admitted.
+DEFAULT_MIN_DISK_MIB = 5120
+
+
+@dataclass(frozen=True)
+class HostPreflight:
+    """An admission verdict; ``reason`` names the refusal and is empty when admitted."""
+
+    admitted: bool
+    reason: str = ""
+    detail: str = ""
+
+
+def evaluate_host_preflight(disk_free_mib: float | None, setup_marker_text: str | None, *,
+                            min_disk_mib: int = DEFAULT_MIN_DISK_MIB) -> HostPreflight:
+    """Judge already-observed host facts, refusing anything short of proof.
+
+    The setup marker is ``.astrid-linux-setup`` text (``ready stage=… exit=0 …``,
+    or ``status=ok …``) or a JSON object with a ``status``. Refusals:
+    ``LOW_DISK`` (below the floor, or unobserved), ``SETUP_MARKER_UNPARSEABLE``
+    (no readable state) and ``SETUP_MARKER_FAILED`` (any state but success, or a
+    non-zero ``exit``).
+    """
+    if disk_free_mib is None or not disk_free_mib >= min_disk_mib:
+        return HostPreflight(False, "LOW_DISK",
+                             f"free disk {disk_free_mib} MiB, need {min_disk_mib} MiB")
+    status, exit_code = _setup_outcome(setup_marker_text or "")
+    if status is None:
+        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", "no readable setup state")
+    if status not in _SETUP_SUCCEEDED or exit_code not in ("0", "-"):
+        return HostPreflight(False, "SETUP_MARKER_FAILED",
+                             f"setup status is {status!r}, exit {exit_code}")
+    return HostPreflight(True)
+
+
+#: ``ready`` is what the installer records on success; ``running`` is not yet proof.
+_SETUP_SUCCEEDED = frozenset({"ok", "ready"})
+_SETUP_STATES = _SETUP_SUCCEEDED | {"failed", "running"}
+
+
+def _setup_outcome(text: str) -> tuple[str | None, str]:
+    """``(status, exit)`` of a setup marker; ``status`` is ``None`` when unreadable.
+
+    ``exit`` is ``"-"`` when unrecorded. In the text form the last assignment wins.
+    """
+    try:
+        document = json.loads(text)
+    except ValueError:
+        fields: dict[str, str] = {}
+        for line in text.splitlines():
+            words = line.split()
+            if words and words[0] in _SETUP_STATES:
+                fields["status"] = words[0]
+            fields.update(word.split("=", 1) for word in words if "=" in word)
+    else:
+        fields = document if isinstance(document, dict) else {}
+    status = fields.get("status")
+    if not isinstance(status, str) or not status:
+        return None, "-"
+    return status, str(fields.get("exit", "-"))
 
 
 # --------------------------------------------------------------------------- #
@@ -1806,6 +1874,34 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str,
     return None
 
 
+def _permission_block(root, role, resolver=None):
+    """SP-2: the Turn-1 ``GO / ACT+FLAG / ESCALATE / NO-GO`` block, or ``None``.
+
+    An **unenrolled** workspace (no top-level ``permissions`` key) declares no
+    ledger, so it renders no block and its envelope is byte-identical; a role
+    outside the ledger's vocabulary renders none either. An **enrolled**
+    workspace whose declared ledger is missing, malformed or unreadable is
+    refused (``otto.permissions.PermissionError``), never defaulted.
+
+    ``resolver`` is the comms side's own resolver (``resolve_declared_line``),
+    supplied by the caller because this module and ``otto/permissions.py`` are
+    both below the comms stratum: the ledger stores no addressee and the join is
+    one-directional.
+    """
+    from .. import permissions as permissions_module
+    from ..config import load_workspace
+
+    if role not in permissions_module.ROLES:
+        return None
+    if not (Path(root) / "otto.toml").is_file():
+        # A launch rooted outside a declared workspace has no ledger to read and
+        # no declaration to enrol one, so there is no block to render.
+        return None
+    comms = load_workspace(root, validate_registrations=False).config.comms
+    return permissions_module.permission_block_for(root, actor=role, config=comms,
+                                                   resolve=resolver)
+
+
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
     """A launch refused before any appointment existed: nothing was written."""
     return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
@@ -1837,6 +1933,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 reference_docs: Sequence[str] | None = None,
                 role_text: str | None = None, posture_text: str | None = None,
                 customization_files: Sequence = (),
+                permission_resolver=None,
                 size: str | None = None, host: str | None = None,
                 run_id: str | None = None, dry_run: bool = False,
                 now: str | datetime | None = None, stream=None) -> dict:
@@ -1904,6 +2001,11 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     # The brief renders straight from the frozen decision, so its route, model
     # and effort are exactly the ones the appointment and the command carry.
     brief_route = decision["selection"]["route"] if decision is not None else route
+    from .. import permissions as permissions_module
+    try:
+        permission_block = _permission_block(root, role, resolver=permission_resolver)
+    except permissions_module.PermissionError as exc:
+        return _refused_launch(role, target, [f"standing-permission ledger: {exc}"])
     rendered = render_brief(
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
@@ -1913,6 +2015,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         repo=repo, test_cmd=test_cmd, run_id=run_id, route=brief_route,
         model=effective_model, binding=(decision["binding"] if decision is not None else None),
         otto_dir=name, release_page=release_page, cadence=cadence,
+        permission_block=permission_block,
     )
     if not rendered.get("ok"):
         return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,

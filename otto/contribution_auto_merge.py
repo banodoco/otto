@@ -16,7 +16,7 @@ from typing import Callable
 from urllib.parse import quote
 from uuid import uuid4
 
-from . import cli
+from . import cli, exits
 from .config import Workspace, _read_validator
 from .contribution import (
     EvidenceError, PullIdentity, Target, _branch, _identity, _inspect, _number,
@@ -463,4 +463,4 @@ def workflow_main(env=None, *, request=None, disposable=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(workflow_main())
+    exits.run(workflow_main)

@@ -35,6 +35,10 @@ A pack declares where it applies instead of hardcoding a template name. `pack.to
 
 `.otto/` is one namespace, reserved in [`otto/config.py`](../../../otto/config.py)'s `_RESERVED_PATHS` so no record kind or declared path may claim it. Authored, tracked config lives at `.otto/branch-policy.toml` (the existing reader in [`otto/policies.py`](../../../otto/policies.py)), `.otto/trust.toml` and `.otto/overrides/<pack>.toml`, with the vendored `git` pack bytes and the workspace's own `local` pack under `.otto/packs/<name>/`, the workspace's binding answers under `bindings/<pack>/` and the lossless provenance shards under `.otto/provenance/`; the only gitignored runtime state is the reconstructible cache under `.otto/state/snapshots/`. There is no second `.otto/packs.toml` — the `[[packs]]` selection in `otto.toml` is its one home. PK-1 fixes the contract.
 
+## Declarative shapes (Stream B)
+
+The contribution surface a pack may declare is **vocabulary, not authority**: role names, line names, message types (existing `@body-fields` form) and **suggested intake labels** — declared as shapes and refused on collision. Concrete live assignments, authority, executable behaviour and wake ownership are **out of a pack's reach**; `PK-1` freezes the shapes and `PK-5b` proves the composed readers resolve them without granting a permission.
+
 ## Integration constraints
 
 `otto.toml` selected inputs own scoring scope, zones and thresholds. Dated `inputs.md` Owner decisions with evidence authorize exceptions (`wontfix`, suppression, exclusion, zone override or floor change); effective policy references that authority. Generate engine config one way in a disposable, explicitly rooted scan environment. Never read ambient `.desloppify` policy or write workspace engine state. Compare scores only under matching tool and policy identities; changed scope requires an approved measured rebaseline.

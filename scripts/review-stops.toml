@@ -147,3 +147,41 @@
 # coverage; the proposed RS1/R allowance is the owner's open decision (PE-D2
 # in the pack's inputs.md), recorded by a later manifest edit once allocated.
 "pluggable-cli-executors" = { stops = [] }
+
+# --- operational-issues (Astra-adopted design, 23 December 2026) ------------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# #717 / #718, #778 and the pluggable-cli-executors entry above. The pack is
+# queued and unallocated: its architecture is Astra-adopted (RS1 `plan_judgment`
+# returned HOLD and findings 2-6 are all folded in) and its implementation is
+# held behind IS-1's broker capability proof. Its records first appear in the
+# companion records pull request, and the guard reads a declared pack's records
+# at the trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a
+# pack whose records first appear in a pull request cannot be read there.
+# Declared exempt ({ stops = [] }) here rather than letting it drop silently out
+# of coverage; the tightened budget's single RS1-V verification pass is recorded
+# in the pack's inputs.md (OI-D4) and would be declared by a later manifest
+# edit once the owner allocates the pack.
+"operational-issues" = { stops = [] }
+
+# --- stateless-role-jobs (battle-tested design, 24 December 2026) -----------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# #717 / #718, #778 and the operational-issues entry above. The pack is
+# queued and unallocated: its architecture is adopted from Opus 5.6's
+# exploration with all six of Astra 6.3's blockings folded in (findings 1-6;
+# RS1 `plan_judgment` returned HOLD and the execution plan was rejected while
+# the architectural direction was accepted). Its records first appear in the
+# companion records pull request, and the guard reads a declared pack's records
+# at the trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a
+# pack whose records first appear in a pull request cannot be read there.
+#
+# Unlike the *queued* exemptions above, this pack is *allocated*: the owner
+# asked for it on the Controller lane and its two review stops are declared
+# here with their routes and the agreed one-round-each budget, so the records
+# PR is compared against a real declaration rather than an exemption. The stops
+# are the uncounted form (`counters = false`, the same grouping as
+# `interoperable-packs` and `comms-lines-and-cli`): `RS1` is the plan-judgment
+# stop on the contract and the reconciled placement, `RS2` is the independent
+# security and reversal stop on the pooled and Lead provisioning proofs, and
+# each carries route `review`. A HOLD requires remediation before progression
+# and no stop may be reset or replaced once consumed.
+"stateless-role-jobs" = { stops = ["RS1", "RS2"], routes = ["review", "review"], counters = false }

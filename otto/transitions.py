@@ -17,6 +17,8 @@ Dry-run never calls apply. There is no cross-effect transaction or rollback:
 a failure stops later effects and preserves the receipt of earlier successes.
 WF-2 supplies the concrete file, table and REST posting effects on this seam.
 """
+import hashlib
+import json
 from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass, replace
 from typing import Callable, Literal
@@ -129,6 +131,59 @@ class Transition:
             raise ValueError("transition effects factory must be callable")
 
 
+def _argument_items(args) -> tuple[tuple[str, str], ...]:
+    """Resolved CLI arguments as sorted, stringified key/value pairs."""
+    values = vars(args) if hasattr(args, "__dict__") else {}
+    return tuple(sorted((str(key), "" if value is None else str(value))
+                        for key, value in values.items()))
+
+
+@dataclass(frozen=True, eq=False)
+class ChangeSet:
+    """A transition's intended effects as plain, deterministic data.
+
+    ``plan()`` returns one only once every guard passes. A plan is inert: it
+    is built by running the guards and each effect's read-only ``needed()``
+    probe, never ``apply()``, so it performs no filesystem or network action.
+    ``effects`` are the bound actions in declared order, ``pending`` and
+    ``satisfied`` name the effects whose probe reported work versus none, and
+    ``errors`` records any effect that could not be prepared or inspected.
+    ``to_dict()``/``digest()`` project the canonical fields, so two plans over
+    an unchanged workspace compare equal (equal ``digest()``).
+    """
+    transition: str
+    effects: tuple[Effect, ...] = ()
+    arguments: tuple[tuple[str, str], ...] = ()
+    pending: tuple[str, ...] = ()
+    satisfied: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        """Return a JSON-able, canonical view of the plan (no callables)."""
+        return {
+            "transition": self.transition,
+            "arguments": [list(pair) for pair in self.arguments],
+            "effects": [[effect.name, effect.kind] for effect in self.effects],
+            "pending": list(self.pending),
+            "satisfied": list(self.satisfied),
+            "errors": list(self.errors),
+        }
+
+    def digest(self) -> str:
+        """Return a stable hash of the canonical fields."""
+        canonical = json.dumps(self.to_dict(), sort_keys=True,
+                               separators=(",", ":"), ensure_ascii=True)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def __eq__(self, other):
+        if not isinstance(other, ChangeSet):
+            return NotImplemented
+        return self.digest() == other.digest()
+
+    def __hash__(self):
+        return hash(self.digest())
+
+
 @dataclass(frozen=True)
 class Gate:
     """A typed objective refusal from a declared transition."""
@@ -169,6 +224,12 @@ class Decision:
 
 
 Finding = Gate | Decision
+
+
+def _refusal(code: str, message) -> Gate:
+    """A guard's missing item as a typed, one-line refusal."""
+    text = " ".join(str(message).split())
+    return Gate(code, text or "(no detail)")
 
 
 @dataclass(frozen=True)
@@ -314,6 +375,56 @@ def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transi
     return entries
 
 
+def plan(workspace: Workspace, transition: Transition,
+         args: Namespace | None = None) -> ChangeSet | tuple[Finding, ...]:
+    """Compute a transition's intended effects without performing any of them.
+
+    Runs every guard in declared order, then preflights each effect through its
+    read-only ``needed()`` probe. No ``apply()`` runs and nothing is written,
+    created, removed or posted, so two calls over an unchanged workspace return
+    equal plans (equal ``digest()``). A refusing guard is returned as a tuple of
+    typed findings instead of a plan, before any effect is constructed.
+    """
+    if args is None:
+        args = Namespace()
+    findings: list[Finding] = []
+    for guard in transition.guards:
+        try:
+            messages = guard.run(workspace, args)
+            if (not isinstance(messages, list)
+                    or not all(isinstance(m, str) and m.strip() for m in messages)):
+                raise ValueError("guard must return a list of nonempty strings")
+        except Exception as exc:
+            findings.append(_refusal(guard.name, exc))
+            continue
+        findings.extend(_refusal(guard.name, message) for message in messages)
+    if findings:
+        return tuple(findings)
+
+    try:
+        effects = transition.effects(workspace, args)
+        if not isinstance(effects, tuple) or not all(isinstance(e, Effect) for e in effects):
+            raise ValueError("effects factory must return a tuple of Effect objects")
+        if len({e.name for e in effects}) != len(effects):
+            raise ValueError("duplicate effect name")
+    except Exception as exc:
+        return ChangeSet(transition.name, (), _argument_items(args),
+                         errors=(f"cannot prepare effects: {exc}",))
+
+    pending, satisfied, errors = [], [], []
+    for effect in effects:
+        try:
+            needed = effect.needed()
+            if type(needed) is not bool:
+                raise ValueError("effect probe must return a bool")
+            (pending if needed else satisfied).append(effect.name)
+        except Exception as exc:
+            errors.append(f"{effect.name}: cannot inspect effect: {exc}")
+    return ChangeSet(transition.name, effects, _argument_items(args),
+                     pending=tuple(pending), satisfied=tuple(satisfied),
+                     errors=tuple(errors))
+
+
 def run_transition(workspace: Workspace, transition: Transition,
                    args: Namespace | None = None, *, dry_run=False) -> Receipt:
     """Validate every guard, preflight every effect, then apply in declared order.
@@ -324,51 +435,23 @@ def run_transition(workspace: Workspace, transition: Transition,
     """
     if args is None:
         args = Namespace()
-    checked, missing = [], []
-    for guard in transition.guards:
-        checked.append(guard.name)
-        try:
-            messages = guard.run(workspace, args)
-            if (not isinstance(messages, list)
-                    or not all(isinstance(m, str) and m.strip() for m in messages)):
-                raise ValueError("guard must return a list of nonempty strings")
-            missing.extend(f"{guard.name}: {message}" for message in messages)
-        except Exception as exc:
-            missing.append(f"{guard.name}: {exc}")
-    receipt = Receipt(transition.name, dry_run, tuple(checked), tuple(missing))
-    if missing:
+    checked = tuple(guard.name for guard in transition.guards)
+    planned = plan(workspace, transition, args)
+    if isinstance(planned, tuple):
+        missing = tuple(f"{finding.code}: {finding.message}" for finding in planned)
+        return Receipt(transition.name, dry_run, checked, missing)
+    receipt = Receipt(transition.name, dry_run, checked, (),
+                      skipped=planned.satisfied, errors=planned.errors)
+    if planned.errors:
         return receipt
-
-    try:
-        effects = transition.effects(workspace, args)
-        if not isinstance(effects, tuple) or not all(isinstance(e, Effect) for e in effects):
-            raise ValueError("effects factory must return a tuple of Effect objects")
-        if len({e.name for e in effects}) != len(effects):
-            raise ValueError("duplicate effect name")
-    except Exception as exc:
-        return replace(receipt, errors=(f"cannot prepare effects: {exc}",))
-
-    pending, skipped, errors = [], [], []
-    for effect in effects:
-        try:
-            needed = effect.needed()
-            if type(needed) is not bool:
-                raise ValueError("effect probe must return a bool")
-            if needed:
-                pending.append(effect)
-            else:
-                skipped.append(effect.name)
-        except Exception as exc:
-            errors.append(f"{effect.name}: cannot inspect effect: {exc}")
-    receipt = replace(receipt, skipped=tuple(skipped), errors=tuple(errors))
-    if errors:
-        return receipt
+    pending = [effect for effect in planned.effects if effect.name in set(planned.pending)]
     if dry_run:
         return replace(receipt,
                        planned_changes=tuple(e.name for e in pending if e.kind == "change"),
                        planned_posts=tuple(e.name for e in pending if e.kind == "post"))
 
     changed, posted = [], []
+    skipped, errors = list(planned.satisfied), []
     for effect in pending:
         try:
             item = effect.apply()

@@ -1,0 +1,167 @@
+"""P4-5a: ``python -m otto.controller`` — the leaf entry point.
+
+Deliberately *not* a subcommand of ``otto``: the leaf is pinned and deployed
+separately, so it owns its own argument parser and imports nothing from
+``otto.cli`` or ``otto.runtime``. See ``tests/test_controller_p4_5a.py`` for the
+import-closure proof.
+
+    python -m otto.controller --mode shadow --once --schedules deploy/default-schedules.json
+    python -m otto.controller --mode live --repo /path/to/bare.git --holder host-a
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from .cas import ControllerRefused
+from .fence import GitCasScheduleFence
+from .runner import ControllerRunner, DEFAULT_PULSE_CMD, load_schedules
+from .shadow import ShadowLedger
+
+
+def _env_default(name: str, fallback: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    return value if value else fallback
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m otto.controller",
+        description="P4-5a schedule controller: shadow-first, Git CAS fenced.")
+    parser.add_argument("--mode", choices=("shadow", "live"), default="shadow",
+                        help="shadow observes and never claims; live fences before dispatch")
+    parser.add_argument("--once", action="store_true",
+                        help="run one pass and exit (required for a supervised tick)")
+    parser.add_argument("--schedules", default=_env_default("OTTO_CONTROLLER_SCHEDULES"),
+                        help="JSON schedule document to evaluate")
+    parser.add_argument("--repo", default=_env_default("OTTO_CONTROLLER_FENCE_REPO"),
+                        help="git remote the fence refs live on (a bare repo path in tests)")
+    parser.add_argument("--holder", default=_env_default("OTTO_CONTROLLER_HOLDER"),
+                        help="this host's identity in the ownership generation")
+    parser.add_argument("--ledger", default=_env_default("OTTO_CONTROLLER_LEDGER"),
+                        help="shadow decision ledger (JSONL)")
+    parser.add_argument("--schedule-id", action="append", default=None,
+                        help="fence only this schedule id (repeatable); default: every schedule")
+    parser.add_argument("--pulse-cmd", default=None,
+                        help="override the pinned Otto pulse contract, e.g. 'python3 -m otto task pulse --json'")
+    parser.add_argument("--window-seconds", type=int, default=0,
+                        help="replay this many seconds before now instead of a single instant")
+    parser.add_argument("--replay-since",
+                        help="replay every slot in (this ISO instant, now] in canonical order")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="retry only unclaimed slots of the replay window, a bounded number")
+    parser.add_argument("--json", action="store_true", help="print decisions as JSON")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if not args.repo:
+        print("a fence repo is required (--repo or OTTO_CONTROLLER_FENCE_REPO)", file=sys.stderr)
+        return 2
+    if not args.schedules:
+        print("a schedule document is required (--schedules or OTTO_CONTROLLER_SCHEDULES)",
+              file=sys.stderr)
+        return 2
+    mode = args.mode if args.mode in ("shadow", "live") else "shadow"
+    if mode != "live" and args.mode != "shadow":
+        mode = "shadow"
+
+    try:
+        schedules = load_schedules(args.schedules)
+    except (OSError, ValueError, ControllerRefused) as exc:
+        print(f"cannot read schedules: {exc}", file=sys.stderr)
+        return 2
+    if args.schedule_id:
+        wanted = set(args.schedule_id)
+        schedules = [spec for spec in schedules if spec.schedule_id in wanted or spec.name in wanted]
+    if not schedules:
+        print("no schedules selected", file=sys.stderr)
+        return 2
+
+    # One fence per schedule: a single ref for every schedule would make two
+    # unrelated schedules contend, and two refs would make the owner/generation
+    # check non-atomic with the slot reservation it fences.
+    fences: dict[str, GitCasScheduleFence] = {}
+    for spec in schedules:
+        fences.setdefault(spec.schedule_id, GitCasScheduleFence(args.repo, spec.schedule_id))
+
+    ledger_path = args.ledger or str(Path(os.environ.get("TMPDIR", "/tmp")) /
+                                     "otto-controller-shadow.jsonl")
+    pulse_cmd = args.pulse_cmd.split() if args.pulse_cmd else list(DEFAULT_PULSE_CMD)
+
+    runner = ControllerRunner(
+        schedules, fence=_FenceGroup(fences), pulse_cmd=pulse_cmd, mode=mode,
+        ledger=ShadowLedger(ledger_path), holder=args.holder)
+
+    since = args.replay_since
+    if since is None and args.window_seconds:
+        from datetime import datetime, timedelta, timezone
+        since = (datetime.now(timezone.utc) -
+                 timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        decisions = (runner.reconcile_unclaimed_slots(since) if args.reconcile
+                     else runner.run_once(since=since))
+    except ControllerRefused as exc:
+        print(f"controller refused: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        for fence in fences.values():
+            fence.close()
+
+    if args.json:
+        print(json.dumps([decision.to_dict() for decision in decisions], indent=2, sort_keys=True))
+    else:
+        for decision in decisions:
+            print(f"{decision.key_name}\t{decision.action}\t{decision.reason}")
+    return 0
+
+
+class _FenceGroup:
+    """One fence per schedule, behind the single-fence interface the runner uses.
+
+    The runner asks for the schedule's ownership and reservations; this routes
+    each call to that schedule's own ref. Ownership of a schedule is local to its
+    ref — a host taking over one schedule does not fence another.
+    """
+
+    def __init__(self, fences: dict[str, GitCasScheduleFence]) -> None:
+        self._fences = fences
+        self._current: GitCasScheduleFence | None = None
+
+    def bind(self, schedule_id: str) -> None:
+        self._current = self._fences.get(schedule_id)
+
+    def _fence(self) -> GitCasScheduleFence:
+        if self._current is None:
+            raise ControllerRefused("no schedule bound to this fence")
+        return self._current
+
+    def ownership(self):
+        return self._fence().ownership()
+
+    def reservation(self, key, slot=None):
+        return self._fence().reservation(key, slot)
+
+    def claim_ownership(self, *args, **kwargs):
+        return self._fence().claim_ownership(*args, **kwargs)
+
+    def reserve_slot(self, *args, **kwargs):
+        return self._fence().reserve_slot(*args, **kwargs)
+
+    def record_dispatch(self, *args, **kwargs):
+        return self._fence().record_dispatch(*args, **kwargs)
+
+    def record_outcome(self, *args, **kwargs):
+        return self._fence().record_outcome(*args, **kwargs)
+
+    def mark_ambiguous(self, *args, **kwargs):
+        return self._fence().mark_ambiguous(*args, **kwargs)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

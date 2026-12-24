@@ -8,7 +8,7 @@ import subprocess
 import re
 import json
 
-from . import __version__, agent_tests, checks, transitions, views
+from . import __version__, agent_tests, checks, exits, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -19,6 +19,19 @@ from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT
                         workspace_files)
 
 
+def _add_mutation_flags(parser) -> None:
+    """The flags every audited ``permissions`` mutation shares (SP-3)."""
+    parser.add_argument("--by", required=True,
+                        help="the effective role making the change (worker|orchestrator|lead|chairman|owner)")
+    parser.add_argument("--approval-file", type=Path,
+                        help="an independently authenticated owner approval record (JSON; S1)")
+    parser.add_argument("--store", type=Path,
+                        help="the single-use approval store (default .otto/approvals.jsonl)")
+    parser.add_argument("--write", action="store_true",
+                        help="write the new ledger (default: print the proposal only)")
+    parser.add_argument("--json", action="store_true")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="otto",
@@ -27,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
             "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
-            "graph resolve, graph capture."
+            "graph resolve, graph capture, packs check."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -118,6 +131,10 @@ def _parser() -> argparse.ArgumentParser:
         help="calibrate the agent arms against a task corpus, blind and deterministic")
     from .calibration import cli as calibration_cli
     calibration_cli.add_arguments(calibrate)
+
+    packs = commands.add_parser("packs", help="inspect and validate packs")
+    from . import pack_cli
+    pack_cli.add_arguments(packs)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -384,6 +401,22 @@ def _parser() -> argparse.ArgumentParser:
     comms_resolve.add_argument("--reply-to",
                                help="the posted answer this resolution links")
 
+    comms_inbox = comms_commands.add_parser(
+        "inbox",
+        help="render the Turn-1 inbox for one assignment (read-only projection)",
+        epilog=("Projects the live board read through otto.comms_inbox.project_inbox "
+                "(dropping resolved mail, overlaying the disposable hosts.json cache) "
+                "and renders it overdue-first, then oldest. Read-only: it never moves "
+                "a lifecycle row and never posts."))
+    comms_inbox.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_inbox.add_argument("--issue", type=int, required=True,
+                             help="authorized board root issue")
+    comms_inbox.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_inbox.add_argument("--role", required=True, help="the addressed role")
+    comms_inbox.add_argument("--session", required=True, help="the addressed session")
+    comms_inbox.add_argument("--state-dir", type=Path, required=True,
+                             help="the state dir holding hosts.json")
+    comms_inbox.add_argument("--json", action="store_true")
     comms_check_in = comms_commands.add_parser(
         "check-in",
         help="post one role's check-in line; silent only when nothing changed",
@@ -444,6 +477,70 @@ def _parser() -> argparse.ArgumentParser:
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
+
+    permissions = commands.add_parser(
+        "permissions", help="read and resolve the standing-permission ledger (SP-1)")
+    permissions_commands = permissions.add_subparsers(dest="permissions_command",
+                                                      required=True)
+    permissions_show = permissions_commands.add_parser(
+        "show", help="print the workspace's governing rules and their origins")
+    permissions_show.add_argument("--json", action="store_true")
+    permissions_check = permissions_commands.add_parser(
+        "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
+    permissions_check.add_argument("--actor", required=True)
+    permissions_check.add_argument("--action", required=True)
+    permissions_check.add_argument("--amount", type=int,
+                                   help="the act's magnitude, compared with a rule's ceiling")
+    permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
+                                   help="check the declared ledger against the live fences (SP-3)")
+    permissions_check.add_argument("--platform-allowlist", type=Path,
+                                   help="a live platform-fence record (JSON); absent refuses")
+    permissions_check.add_argument("--broker-allowlist", type=Path,
+                                   help="a live broker allow-list record (JSON); absent refuses")
+    permissions_check.add_argument("--json", action="store_true")
+    permissions_grant = permissions_commands.add_parser(
+        "grant", help="write one audited rule to the ledger, compared with your authority (SP-3)")
+    permissions_grant.add_argument("--rule", required=True, help="the new rule's stable id")
+    permissions_grant.add_argument("--actor", required=True, help="the role the rule is for")
+    permissions_grant.add_argument("--action", required=True, help="the action glob the rule covers")
+    permissions_grant.add_argument("--decision", default="go",
+                                   help="go | ask_lead | ask_chairman | owner_only | deny")
+    permissions_grant.add_argument("--notify", default="silent",
+                                   help="silent | daily_flag | interrupt")
+    permissions_grant.add_argument("--expires", help="an ISO-8601 UTC instant the grant lapses at")
+    permissions_grant.add_argument("--ceiling", type=int, help="the numeric ceiling the rule binds")
+    permissions_grant.add_argument("--supersedes", help="the rule id a temporary grant amends")
+    permissions_grant.add_argument("--revision", type=int, help="the grant's monotonic revision")
+    _add_mutation_flags(permissions_grant)
+    permissions_revoke = permissions_commands.add_parser(
+        "revoke", help="remove one audited rule, compared with your authority (SP-3)")
+    permissions_revoke.add_argument("--rule", required=True, help="the rule id to revoke")
+    _add_mutation_flags(permissions_revoke)
+    permissions_tighten = permissions_commands.add_parser(
+        "tighten", help="narrow one declared rule, compared with your authority (SP-3)")
+    permissions_tighten.add_argument("--rule", required=True, help="the rule id to tighten")
+    permissions_tighten.add_argument("--decision", help="the stricter decision (never wider)")
+    permissions_tighten.add_argument("--notify", help="the more visible notify (never lower)")
+    _add_mutation_flags(permissions_tighten)
+    permissions_flag = permissions_commands.add_parser(
+        "flag", help="write one PASSIVE-FLAG for a go + daily_flag act (SP-2)")
+    permissions_flag.add_argument("--actor", required=True)
+    permissions_flag.add_argument("--action", required=True)
+    permissions_flag.add_argument("--undo", required=True, help="the revert that undoes the act")
+    permissions_flag.add_argument("--ref", required=True, help="the URL where the act is visible")
+    permissions_flag.add_argument("--id", dest="flag_id",
+                                  help="the stable id (defaults to a content hash of the act)")
+    permissions_flag.add_argument("--amount", type=int,
+                                  help="the act's magnitude, compared with a rule's ceiling")
+    permissions_flag.add_argument("--store", type=Path,
+                                  help="the write-ahead flag store (default .otto/flags.jsonl)")
+    permissions_flag.add_argument("--json", action="store_true")
+    permissions_digest = permissions_commands.add_parser(
+        "digest", help="roll the day's flags into one Owner Digest entry (SP-2)")
+    permissions_digest.add_argument("--day", help="the UTC day (YYYY-MM-DD; defaults to today)")
+    permissions_digest.add_argument("--store", type=Path,
+                                    help="the write-ahead digest store (default .otto/digests.jsonl)")
+    permissions_digest.add_argument("--json", action="store_true")
 
     host = commands.add_parser(
         "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
@@ -747,6 +844,33 @@ def _parser() -> argparse.ArgumentParser:
                                 help="cooldown length (default: 6h)")
     routing_record.add_argument("--reason", default=None, help="why the rail is paused")
     _routing_args(routing_record, routing=False)
+
+    routing_switch = routing_commands.add_parser(
+        "switch",
+        help="compact a session on its current model, then pin the route to a new one")
+    routing_switch.add_argument("--route", required=True,
+                                help="the logical route to pin (the switch's subject)")
+    routing_switch.add_argument("--project", default=None, metavar="SLUG",
+                                help="narrow the pin to one project")
+    routing_switch.add_argument("--lane", default=None,
+                                help="record the lane this switch serves")
+    routing_switch.add_argument("--owner", default=None,
+                                help="record the owner this switch serves")
+    routing_switch.add_argument("--to", required=True, metavar="MODEL|ROUTE",
+                                help="the target: a rail name, an alias or a model id")
+    routing_switch.add_argument("--session", type=Path, default=None,
+                                help="an OMP session JSONL to compact before pinning")
+    routing_switch.add_argument("--compact", dest="compact", action="store_true",
+                                default=True,
+                                help="compact the session on its current model first (default)")
+    routing_switch.add_argument("--no-compact", dest="compact", action="store_false",
+                                help="pin without compacting the session")
+    routing_switch.add_argument("--reason", default="", help="why this switch exists")
+    routing_switch.add_argument("--expires", default=None, metavar="ISO",
+                                help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_switch.add_argument("--dry-run", action="store_true",
+                                help="report the plan without compacting or pinning")
+    _routing_args(routing_switch)
 
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
@@ -1803,32 +1927,33 @@ def _inherited_document(key: str) -> bool:
 
 
 def _heading_digests(text: str) -> list:
-    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    """Ordered level-2 sections as (anchor, title, SHA-256 of the section body).
+
+    The anchor, not the title, is the identity: a document with two ``## X``
+    sections reports ``x`` and ``x-1`` rather than one collapsed entry.
+    """
     import hashlib
     from . import markdown
 
-    digests = []
-    for level, title, _ in markdown.markdown_heading_anchors(text):
-        if level != 2:
-            continue
-        body = markdown.section_by_heading(text, title) or ""
-        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
-    return digests
+    return [(anchor, title, hashlib.sha256(body.encode("utf-8")).hexdigest())
+            for title, anchor, body in markdown.section_spans(text)]
 
 
 def _heading_changes(before: str, after: str) -> list:
     """Changed, added or removed sections, each with its own authenticated digest."""
-    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    old = {anchor: (title, digest) for anchor, title, digest in _heading_digests(before)}
+    new = {anchor: (title, digest) for anchor, title, digest in _heading_digests(after)}
     changes = []
-    for title in [t for t, _ in _heading_digests(before)] + [
-            t for t, _ in _heading_digests(after) if t not in old]:
-        previous, current = old.get(title), new.get(title)
+    for anchor in [a for a, _, _ in _heading_digests(before)] + [
+            a for a, _, _ in _heading_digests(after) if a not in old]:
+        previous, current = old.get(anchor), new.get(anchor)
         if previous == current:
             continue
-        changes.append({"heading": title,
-                        "status": "changed" if title in old and title in new
-                        else ("added" if title in new else "removed"),
-                        "before_sha256": previous, "after_sha256": current})
+        changes.append({"heading": (current or previous)[0], "anchor": anchor,
+                        "status": "changed" if anchor in old and anchor in new
+                        else ("added" if anchor in new else "removed"),
+                        "before_sha256": previous[1] if previous else None,
+                        "after_sha256": current[1] if current else None})
     return changes
 
 
@@ -2997,6 +3122,222 @@ def _board_ensure(args) -> int:
     return 0
 
 
+def _permissions_command(args) -> int:
+    """SP-1: read the workspace's ledger and resolve one ``(actor, action)`` pair.
+
+    The ledger is read from the workspace's trusted source: an **unenrolled**
+    workspace (whose declaration carries no ``permissions`` key) resolves the
+    packaged nested-pyramid defaults, while an **enrolled** workspace whose
+    declared ledger is missing, malformed or unreadable is refused.
+    """
+    from . import permissions as permissions_module
+
+    workspace = load_workspace(args.root, validate_registrations=False)
+    declaration = ({"permissions": workspace.config.permissions}
+                   if workspace.config.permissions else None)
+    ledger, commit = permissions_module.load_workspace_permissions(
+        workspace.root, declaration=declaration)
+
+    if args.permissions_command == "show":
+        if args.json:
+            print(json.dumps(
+                {"commit": commit, "default": ledger.default,
+                 "rules": [permissions_module._rule_json(rule) for rule in ledger.rules]},
+                sort_keys=True))
+        else:
+            print(f"default\t{ledger.default}\tcommit={commit or '-'}")
+            for rule in ledger.rules:
+                print(f"{rule.id}\t{rule.actor}\t{rule.action}\t"
+                      f"{rule.decision}\t{rule.notify}\tline={rule.line}")
+        return 0
+
+    if args.permissions_command == "flag":
+        return _permissions_flag(workspace, ledger, args)
+    if args.permissions_command == "digest":
+        return _permissions_digest(workspace, args)
+    if args.permissions_command in ("grant", "revoke", "tighten"):
+        return _permissions_write(workspace, args)
+    if getattr(args, "verify_fences", False):
+        return _permissions_verify_fences(workspace, ledger, args)
+
+    decision = ledger.resolve(args.actor, args.action, amount=args.amount)
+    if args.json:
+        print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
+    else:
+        print(decision.render())
+    return 0 if decision.outcome != "NO-GO" else 1
+
+
+def _permissions_write(workspace, args) -> int:
+    """SP-3: one audited mutation, compared with the actor's authority at the base.
+
+    The comparison is against the ledger read from the workspace's **trusted
+    source** (the protected branch), never the working tree, so a session that
+    writes its own checkout mints no authority; ``--write`` lands the reviewed
+    change as an ordinary file edit for the normal review path. Refusals change
+    nothing and exit 2.
+    """
+    from . import permissions as permissions_module
+
+    declared = ({"permissions": workspace.config.permissions}
+                if workspace.config.permissions else None)
+    path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
+    try:
+        source_text, commit = permissions_module.read_source_permissions(
+            workspace.root, path=path)
+    except permissions_module.PermissionError:
+        # An unenrolled workspace with no committed ledger yet: the proposal is
+        # authored from the packaged defaults, still with no committed source to widen.
+        source_text, commit = permissions_module.render_ledger(
+            permissions_module.packaged_permissions()), ""
+    try:
+        expires = (permissions_module._timestamp(args.expires, "expires")
+                   if getattr(args, "expires", None) else None)
+        request = permissions_module.MutationRequest(
+            kind=args.permissions_command, rule_id=args.rule,
+            actor=getattr(args, "actor", None) or permissions_module.ANY,
+            action=getattr(args, "action", None) or "*",
+            decision=args.decision,
+            notify=args.notify or permissions_module.SILENT,
+            expires=expires, ceiling=getattr(args, "ceiling", None),
+            supersedes=getattr(args, "supersedes", None),
+            revision=getattr(args, "revision", None), policy_revision=commit)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    approval = None
+    if args.approval_file:
+        try:
+            approval = permissions_module.Approval.from_dict(
+                json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError, permissions_module.PermissionError) as exc:
+            print(f"cannot read the approval record at {args.approval_file}: {exc}",
+                  file=sys.stderr)
+            return 2
+    store = permissions_module.ApprovalStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
+    try:
+        new_text, status = permissions_module.apply_mutation_text(
+            source_text, request, by=args.by, approval=approval, approval_store=store)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    written = bool(args.write and status == "applied")
+    if written:
+        target = Path(workspace.root) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(new_text, encoding="utf-8")
+    if args.json:
+        print(json.dumps({"status": status, "path": path, "commit": commit,
+                          "written": written, "by": args.by}, sort_keys=True))
+    else:
+        print(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
+              + (" -> " + path if written else " (dry run; pass --write to land it)"))
+        if status == "applied" and not written:
+            print(new_text, end="")
+    return 0
+
+
+def _read_fence(path, name):
+    """Read one live fence record; a missing record is unavailable, not empty."""
+    from . import permissions as permissions_module
+
+    if not path:
+        return permissions_module.LiveFence(name=name, available=False)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return permissions_module.LiveFence(name=name, available=False)
+    return permissions_module.LiveFence(
+        name=str(data.get("name", name)),
+        covered=frozenset(data.get("covered", ())),
+        actions=frozenset(data.get("actions", ())),
+        available=bool(data.get("available", True)))
+
+
+def _permissions_verify_fences(workspace, ledger, args) -> int:
+    """SP-3: compare the declared ledger against the live fences (``--verify-fences``).
+
+    An over-claim is refused (exit 1); a workspace that tightens below the
+    packaged defaults passes with its under-claims reported; a source that is
+    unavailable, or a rule outside every source's declared coverage, is refused
+    rather than guessed at.
+    """
+    from . import permissions as permissions_module
+
+    platform = _read_fence(args.platform_allowlist, "platform")
+    broker = _read_fence(args.broker_allowlist, "broker")
+    findings = permissions_module.verify_fences(ledger, platform=platform, broker=broker)
+    blocked = any(finding.kind != "under_claim" for finding in findings)
+    if args.json:
+        print(json.dumps({"ok": not blocked,
+                          "findings": [{"kind": f.kind, "rule": f.rule, "action": f.action,
+                                        "detail": f.detail} for f in findings]},
+                         sort_keys=True))
+    elif findings:
+        for finding in findings:
+            print(finding.render())
+    else:
+        print("fences ok: the declared ledger claims nothing the live sources block")
+    return 1 if blocked else 0
+
+
+def _permissions_flag(workspace, ledger, args) -> int:
+    """SP-2: write exactly one ``PASSIVE-FLAG`` for a ``go + daily_flag`` act.
+
+    A ``go + silent`` act writes none, an escalation is the comms side's and a
+    ``NO-GO`` act is refused - each with its own reason. The record is written
+    **before** it is posted and deduplicated by its stable ``id`` on retry.
+    """
+    from . import permissions as permissions_module
+
+    flag = permissions_module.flag_for_act(
+        ledger, actor=args.actor, action=args.action, undo=args.undo,
+        ref=args.ref, amount=args.amount, id=args.flag_id)
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    status, recorded = store.record(flag)
+    if status == "duplicate":
+        print(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
+        return 0
+    if status == "new":
+        # The write-ahead record is durable before the post; a post that fails
+        # leaves the record unposted, so a retry recovers it rather than losing it.
+        store.mark_posted(recorded.id)
+    if args.json:
+        print(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
+    else:
+        print(recorded.line())
+        if status == "recovered":
+            print(f"(recovered: flag {recorded.id} was written but never posted)")
+    return 0
+
+
+def _permissions_digest(workspace, args) -> int:
+    """SP-2: roll the day's flags into **one** Owner Digest entry, deduplicated."""
+    from datetime import datetime, timezone
+
+    from . import permissions as permissions_module
+
+    day = args.day or datetime.now(timezone.utc).date().isoformat()
+    store = permissions_module.FlagStore(
+        args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
+    flags = permissions_module.flags_for_day(store.entries(), day=day)
+    text = permissions_module.render_digest(flags, day=day)
+    digest = permissions_module.digest_id(day, flags)
+    digests = permissions_module.DigestStore(
+        Path(workspace.root) / permissions_module.DEFAULT_DIGEST_STORE)
+    fresh = digests.record_digest(digest, day=day) if flags else False
+    if args.json:
+        print(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
+                          "posted": fresh}, sort_keys=True))
+    else:
+        print(text, end="")
+        if flags and not fresh:
+            print(f"(duplicate: digest {digest} for {day} was already rolled up)")
+    return 0
+
+
 def _comms_command(args) -> int:
     """CL-2: the sender's declared lines, and one validated send with its receipt."""
     from dataclasses import asdict
@@ -3039,6 +3380,8 @@ def _comms_command(args) -> int:
     if args.comms_command in ("ack", "resolve"):
         return _comms_lifecycle(args, config)
 
+    if args.comms_command == "inbox":
+        return _comms_inbox(args, config)
     if args.comms_command == "dive-brief":
         return _comms_dive_brief(args, workspace)
     if args.comms_command == "dive-record":
@@ -3171,6 +3514,49 @@ def _comms_lifecycle(args, config):
         print(f"{args.message_id}\t{row.state}"
               + (f"\t{row.note}" if row.note else ""))
     return 0
+
+
+def _comms_inbox(args, config):
+    """CL-3: render the Turn-1 inbox for one assignment (read-only projection).
+
+    The one live caller of :func:`otto.comms_inbox.inbox_view`, which itself
+    calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
+    the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
+    dropped and the order is overdue-first, then oldest."""
+    from .comms_inbox import inbox_view
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms inbox: session {args.session!r} resolves to no assignment")
+    block = inbox_view(_comms_records(args), BindingStore(args.state_dir),
+                       role=args.role, session=args.session,
+                       generation=binding.generation or 0,
+                       board_url=f"{args.repo}#{args.issue}",
+                       reply_windows=_line_reply_windows(config))
+    if args.json:
+        print(json.dumps({"role": args.role, "session": args.session,
+                          "inbox": block}, sort_keys=True))
+    else:
+        print(block, end="")
+    return 0
+
+
+def _line_reply_windows(config):
+    """The declared ``reply_within`` window per line name, from the config.
+
+    The one mapping ``project_inbox`` reads to give each ask its own deadline:
+    ``{line_name: window}`` over every ``[[lines]]`` declaration that carries a
+    ``reply_within``. A line without a window is simply absent, so its asks fall
+    back to the generic stale window rather than inventing a deadline."""
+    windows = {}
+    for lines in (getattr(config, "lines", None) or {}).values():
+        for line in lines:
+            window = getattr(line, "reply_within", None)
+            if window:
+                windows.setdefault(line.name, window)
+    return windows
 
 
 def _comms_dive_brief(args, workspace) -> int:
@@ -3333,10 +3719,23 @@ def _comms_check_in(args, workspace, config) -> int:
 
 
 def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a comment actually posted on the board."""
+    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+
+    The linked comment must both exist and carry a resolution type
+    (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
+    ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
+    ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
+    answers the ask -- so admitting it here would let the very chatter the ask
+    waits through close the ask and disable its silence escalation. This mirrors
+    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
+    agree on exactly what "answered" means."""
     if not reply_to:
         return False
-    return any(message.message_id == reply_to for message, _ in _comms_records(args))
+    from .comms import RESOLUTION_MESSAGE_TYPES
+
+    return any(message.message_id == reply_to
+               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
+               for message, _ in _comms_records(args))
 
 
 def _comms_scope(config, binding):
@@ -3965,8 +4364,10 @@ def _adherence_command(args) -> int:
             body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
                     f"bytes={cell.get('prompt_bytes') if cell.get('prompt_bytes') is not None else '-'}")
             reason = f" ({cell['reason']})" if cell.get("reason") else ""
+            peak = cell.get("max_concurrency")
+            workers = f" workers={peak}" if peak is not None else ""
             print(f"    {cell['window']} {cell['state']} "
-                  f"{cell.get('outcome') or '-'} {body}{reason}")
+                  f"{cell.get('outcome') or '-'} {body}{workers}{reason}")
     return 0 if report["state"] == "GREEN" else 1
 
 
@@ -4026,16 +4427,131 @@ def _routing_command(args) -> int:
             {"billing": args.billing, "requested_model": args.requested or ""},
             quota_exhausted=args.quota_exhausted, observed_model=args.observed,
             state_path=_routing_state_path(args), reason=args.reason, **extra))
+    if command == "switch":
+        return emit(_routing_switch(args))
     raise ValueError(f"unknown routing command: {command}")
+
+
+def _routing_target_model(routing_runtime, args) -> str:
+    """The concrete model ``--to`` names: an alias/route resolved, else the id.
+
+    The route name an override records stays ``--to`` verbatim (the resolver
+    looks it up), but the provider comparison for a pre-switch compaction must
+    see the concrete id, so ``sonnet`` is compared as ``aws/...sonnet-5-5``.
+    """
+    name = str(args.to).strip()
+    if not name:
+        return name
+    table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
+    if table:
+        if name in table["aliases"]:
+            return table["aliases"][name]
+        binding = table["routes"].get(name)
+        if binding:
+            return binding["model"]
+    return name
+
+
+def _routing_switch(args) -> dict:
+    """`otto routing switch`: compact the session first, then pin the route.
+
+    A model switch on a *resumed* session replays its transcript through the new
+    provider; across providers that can be rejected outright. When ``--session``
+    names a JSONL whose recorded model differs from ``--to``, the session is
+    compacted on its **previous** model before the pin is written, so the target
+    never replays another provider's reasoning signatures.
+
+    The pin is written through the same override writer as `otto routing
+    override` — one durable state format, no second one. The route to pin is
+    ``--route`` (``--project`` narrows it); ``--lane``/``--owner`` are recorded
+    for provenance. ``--dry-run`` reports the plan and writes nothing.
+    """
+    from .runtime import routing as routing_runtime
+
+    reason = args.reason or ""
+    scoped = [f"{key}={value}" for key, value in
+              (("lane", args.lane), ("owner", args.owner)) if value]
+    if scoped:
+        reason = (reason + " " + " ".join(scoped)).strip()
+
+    previous = routing_runtime.last_session_model(args.session) if args.session else None
+    target = _routing_target_model(routing_runtime, args)
+    cross_provider = bool(previous) and not routing_runtime.same_provider(previous, target)
+
+    if args.dry_run:
+        # A dry run decides nothing: report what the switch would do and stop.
+        return {
+            "action": "switch",
+            "dry_run": True,
+            "would_pin": True,
+            "route": args.route,
+            "to": args.to,
+            "target_model": target,
+            "project": args.project,
+            "session": str(args.session) if args.session else None,
+            "previous_model": previous,
+            "cross_provider": cross_provider,
+            "would_compact": bool(args.session and args.compact
+                                  and previous is not None and previous != args.to),
+        }
+
+    from .runtime import allocation as allocation_runtime
+
+    switch = None
+    if args.session and args.compact:
+        switch = routing_runtime.compact_session_before_switch(
+            args.session, previous, target)
+
+    return {
+        "action": "switch",
+        "route": args.route,
+        "to": args.to,
+        "target_model": target,
+        "project": args.project,
+        "session": str(args.session) if args.session else None,
+        "previous_model": previous,
+        "compacted": bool(switch and switch.get("compacted")),
+        "cross_provider": bool(cross_provider or (switch and switch.get("cross_provider"))),
+        "compaction": switch,
+        "pinned": allocation_runtime.set_override(
+            args.route, args.to, until=args.expires, reason=reason,
+            scope=_routing_scope(args), project=args.project,
+            state_path=_routing_state_path(args)),
+    }
+
+
+def _launch_permission_resolver(root, role):
+    """SP-2: the comms resolver a launch's Turn-1 permission block joins through.
+
+    The ledger (``otto.permissions``) stores no addressee, so the block resolves
+    its escalation through the comms side's own resolver. It is supplied here as
+    a callable because both the ledger and the launcher sit below the comms
+    stratum, so the join stays one-directional. ``None`` for a directory that
+    declares no workspace at all.
+    """
+    from .config import load_workspace
+    from .correspondence import resolve_declared_line
+
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    config = load_workspace(root, validate_registrations=False).config.comms
+    return lambda name: resolve_declared_line(name, config=config, role=role)
 
 
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
 
+    workspace_root = args.workspace if args.workspace is not None else args.root
+    try:
+        resolver = _launch_permission_resolver(workspace_root, args.role)
+    except (OSError, ValueError) as exc:
+        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
         workspace=args.workspace if args.workspace is not None else args.root,
+        permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
         release=args.release, lane=args.lane, projects=args.project,
@@ -4095,9 +4611,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"otto {__version__}")
         return 0
     if args.command is None:
-        parser.error("a command is required")
+        exits.refuse("a command is required", parser=parser)
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
-        parser.error("--base and one of --event or --body-file must be supplied together")
+        exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
@@ -4142,6 +4658,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "packs":
+            from .pack_cli import run as packs_run
+            return packs_run(args.root, args)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":
@@ -4172,6 +4691,8 @@ def main(argv: list[str] | None = None) -> int:
             return _board_command(args)
         if args.command == "comms":
             return _comms_command(args)
+        if args.command == "permissions":
+            return _permissions_command(args)
         if args.command == "launch":
             return _launch_command(args)
         if args.command == "claim":
@@ -4218,4 +4739,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exits.run(main)
