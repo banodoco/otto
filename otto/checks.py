@@ -2194,6 +2194,20 @@ def _permissions_findings(workspace):
     return []
 
 
+def _packs_current_findings(workspace):
+    """PK-4a: every ``[[packs]]`` entry's bytes are the bytes it records.
+
+    A ``git`` pack's vendored tree must hash to the recorded ``sha256``; a
+    ``local`` pack must be present and valid; a symlink or escape is refused.
+    A workspace that selects no pack passes, and nothing is fetched or spawned.
+    """
+    from .pack_manifest import verify_selection
+
+    return [f"{refusal.detail} [{refusal.code}]"
+            for selection in workspace.config.packs
+            for refusal in verify_selection(workspace.root, selection)]
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
@@ -2473,6 +2487,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("permissions-ledger", "always",
               "Check the workspace standing-permission ledger (SP-1)",
               lambda context: _permissions_findings(workspace)),
+        Check("packs-current", "always",
+              "Check every [[packs]] entry's bytes match what it records (PK-4a)",
+              lambda context: _packs_current_findings(workspace)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",

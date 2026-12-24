@@ -3265,6 +3265,8 @@ print(json.dumps({
                                  "allocation sidecar\n"
                                  "permissions-ledger always Check the workspace "
                                  "standing-permission ledger (SP-1)\n"
+                                 "packs-current always Check every [[packs]] entry's "
+                                 "bytes match what it records (PK-4a)\n"
                                  "executable-prose always Check prose commands "
                                  "resolve against the live parser\n"
                                  "agent-test-coverage-floor always Check agent-test "

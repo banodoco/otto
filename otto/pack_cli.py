@@ -1,19 +1,29 @@
-"""``otto packs`` — the static pack verbs.
+"""``otto packs`` — the pack verbs.
 
-PK-3 lands the first verb, ``otto packs check``: validate one pack's
-``pack.toml`` and tree through the pure data layer in
-:mod:`otto.pack_manifest`, printing a one-line summary and exiting non-zero on
-a refusal. The verbs are deliberately static — selection, vendoring and removal
-are later cards — and live here, not in ``otto/cli.py``, so the pack surface
+``check`` (PK-3) validates one pack's ``pack.toml`` and tree through the pure
+data layer in :mod:`otto.pack_manifest`. ``list``, ``show``, ``add`` and
+``remove`` (PK-4a) read and edit the workspace's ``[[packs]]`` selection:
+``add`` vendors a ``git`` pack at its exact commit under ``.otto/packs/<id>/``
+(or records a ``local`` or ``wheel`` entry) and appends one ``[[packs]]`` table
+to ``otto.toml``; ``remove`` is a **preview only** — the destructive apply and
+its deselect-before-delete proof land with the safe-removal transaction
+(PK-4b-core). The verbs live here, not in ``otto/cli.py``, so the pack surface
 grows without touching the shared CLI.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import io
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
 
-from .pack_manifest import PackRefused, load_pack, pack_digest
+from .pack_manifest import (PackRefused, load_pack, pack_digest, plan_remove,
+                            verify_selection)
 
 __all__ = ["add_arguments", "run"]
 
@@ -31,12 +41,55 @@ def add_arguments(parser) -> None:
              "(default: the workspace root itself)")
     check.add_argument("--json", action="store_true",
                        help="emit the validated manifest as JSON")
+    listing = commands.add_parser(
+        "list", help="list the workspace's [[packs]] selection",
+        description="List every [[packs]] entry with its origin, selected data "
+                    "and whether its recorded bytes are current.")
+    listing.add_argument("--json", action="store_true", help="emit JSON")
+    show = commands.add_parser(
+        "show", help="show one selected pack",
+        description="Show one [[packs]] entry, its manifest and its tracked "
+                    "overrides and binding answers.")
+    show.add_argument("id", help="the pack id")
+    show.add_argument("--json", action="store_true", help="emit JSON")
+    add = commands.add_parser(
+        "add", help="add one pack to [[packs]]",
+        description="Add a pack. A git pack is fetched at its exact commit, "
+                    "vendored under .otto/packs/<id>/ and recorded with the "
+                    "sha256 of the vendored tree; a local pack must already "
+                    "exist there; a wheel pack is pinned by the Otto release. "
+                    "Selecting data is explicit: --select names it, and no "
+                    "wildcard or dependency is activated implicitly.")
+    add.add_argument("id", help="the pack id (lowercase kebab-case)")
+    add.add_argument("--origin", required=True, choices=("wheel", "git", "local"))
+    add.add_argument("--repo", help="git origin: the repository to fetch")
+    add.add_argument("--commit", help="git origin: the exact commit (40 or 64 hex)")
+    add.add_argument("--select", action="append", default=[], metavar="NAME",
+                     help="data to activate; repeatable, no wildcards")
+    remove = commands.add_parser(
+        "remove", help="preview removing one pack (writes nothing)",
+        description="Preview what removing a pack would touch and refuse. This "
+                    "verb never writes: the destructive apply lands with the "
+                    "safe-removal transaction.")
+    remove.add_argument("id", help="the pack id")
+    remove.add_argument("--json", action="store_true", help="emit JSON")
 
 
-def run(root: Path, args) -> int:
-    """Dispatch a ``packs`` verb; return the process exit status."""
+def run(root: Path, args, config=None) -> int:
+    """Dispatch a ``packs`` verb; return the process exit status.
+
+    ``config`` is the ``otto.config`` module, injected by ``otto/cli.py`` (the
+    same seam ``otto impact`` uses) so this application-layer module never
+    imports the workspace layer back into a cycle. ``check`` needs none.
+    """
     if args.packs_command == "check":
         return _check(root, args)
+    if args.packs_command in _SELECTION_VERBS:
+        try:
+            return _SELECTION_VERBS[args.packs_command](Path(root), args, config)
+        except (PackRefused, ValueError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
     raise ValueError(f"unknown packs command: {args.packs_command}")
 
 
@@ -67,3 +120,186 @@ def _check(root: Path, args) -> int:
     else:
         print(f"{manifest.id} v{manifest.version}: ok ({digest[:12]})")
     return 0
+
+
+def _workspace(root: Path, config):
+    return config.load_workspace(root, validate_registrations=False)
+
+
+def _status(root: Path, selection) -> list[dict]:
+    return [{"code": r.code, "detail": r.detail} for r in verify_selection(root, selection)]
+
+
+def _selection_row(root: Path, selection) -> dict:
+    problems = _status(root, selection)
+    return {"id": selection.id, "origin": selection.origin,
+            "select": list(selection.select), "vendor": selection.vendor,
+            "commit": selection.commit, "sha256": selection.sha256,
+            "current": not problems, "problems": problems}
+
+
+def _list(root: Path, args, config) -> int:
+    rows = [_selection_row(root, entry) for entry in _workspace(root, config).config.packs]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    elif not rows:
+        print("no packs selected")
+    for row in ([] if args.json else rows):
+        state = "current" if row["current"] else "STALE: " + row["problems"][0]["detail"]
+        chosen = ", ".join(row["select"]) or "nothing selected"
+        print(f"{row['id']}\t{row['origin']}\t{chosen}\t{state}")
+    return 0 if all(row["current"] for row in rows) else 1
+
+
+def _show(root: Path, args, config) -> int:
+    entry = next((e for e in _workspace(root, config).config.packs if e.id == args.id), None)
+    if entry is None:
+        raise PackRefused("unselected", f"no [[packs]] entry for {args.id!r}")
+    row = _selection_row(root, entry)
+    override = Path(".otto") / "overrides" / f"{entry.id}.toml"
+    row["override"] = override.as_posix() if (root / override).is_file() else None
+    bindings = Path("bindings") / entry.id
+    row["bindings"] = bindings.as_posix() if (root / bindings).is_dir() else None
+    row["name"] = None
+    if entry.vendor and (root / entry.vendor / "pack.toml").is_file():
+        try:
+            manifest = load_pack(root / entry.vendor)
+        except PackRefused:
+            pass
+        else:
+            row["name"], row["version"] = manifest.name, manifest.version
+    if args.json:
+        print(json.dumps(row, indent=2))
+    else:
+        for key, value in row.items():
+            print(f"{key}: {value}")
+    return 0 if row["current"] else 1
+
+
+def _remove(root: Path, args, config) -> int:
+    plan = plan_remove(root, _workspace(root, config).config.packs, args.id)
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        print(f"preview only - nothing written; remove {plan['id']} ({plan['origin']}):")
+        for path in plan["would_delete"]:
+            print(f"  delete {path}")
+        if plan["would_delete_override"]:
+            print(f"  delete {plan['would_delete_override']}")
+        if plan["workspace_owned_kept"]:
+            print(f"  keep {plan['workspace_owned_kept']}/ (the workspace's own answers)")
+        if plan["local_pack_is_workspace_authored"]:
+            print("  WARNING: a local pack is workspace-authored; removing it deletes the only copy")
+        if plan["deselect_first"]:
+            print(f"  deselect first: {', '.join(plan['selected'])} still active")
+        for blocker in plan["blockers"]:
+            print(f"  blocked: {blocker}")
+    return 1 if plan["blockers"] else 0
+
+
+def _add(root: Path, args, config) -> int:
+    pack_vendor_path = config.pack_vendor_path
+    selected = _workspace(root, config).config.packs
+    pack_id = args.id
+    if any(entry.id == pack_id for entry in selected):
+        raise PackRefused("duplicate", f"{pack_id!r} is already in [[packs]]")
+    fields = {"id": pack_id, "origin": args.origin}
+    if args.select:
+        fields["select"] = list(args.select)
+    stage = None
+    vendor = root / pack_vendor_path(pack_id)
+    try:
+        if args.origin == "git":
+            if not args.repo or not args.commit:
+                raise PackRefused("manifest", "a git pack needs --repo and --commit")
+            if vendor.exists() or vendor.is_symlink():
+                raise PackRefused("exists", f"{pack_vendor_path(pack_id)} already exists")
+            stage = _fetch(root, pack_id, args.repo, args.commit)
+            manifest = load_pack(stage / pack_id)
+            if manifest.id != pack_id:
+                raise PackRefused("identity", f"the fetched pack declares id {manifest.id!r}")
+            fields.update(repo=args.repo, commit=args.commit,
+                          vendor=pack_vendor_path(pack_id), sha256=pack_digest(stage / pack_id))
+        elif args.origin == "local":
+            if args.repo or args.commit:
+                raise PackRefused("manifest", "a local pack takes no --repo or --commit")
+            if load_pack(vendor).id != pack_id:
+                raise PackRefused("identity", f"{pack_vendor_path(pack_id)}/pack.toml declares another id")
+            fields["path"] = pack_vendor_path(pack_id)
+        elif args.repo or args.commit:
+            raise PackRefused("manifest", "a wheel pack is pinned by the Otto release: no --repo or --commit")
+        path = root / "otto.toml"
+        text = path.read_text(encoding="utf-8")
+        text += ("" if text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n")
+        text += "[[packs]]\n" + "".join(f"{key} = {_toml(value)}\n" for key, value in fields.items())
+        data, source = config.parse_declaration(text)
+        config.WorkspaceReader(root, data, source).declaration()  # the edited file must still mean exactly this
+        if stage is not None:
+            vendor.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(stage / pack_id, vendor)
+        try:
+            _write(path, text)
+        except BaseException:
+            if stage is not None:  # no selection records these bytes: leave none behind
+                shutil.rmtree(vendor, ignore_errors=True)
+            raise
+    finally:
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+    print(f"added {pack_id} ({args.origin})" + (f" at {fields['commit'][:12]}" if args.origin == "git" else ""))
+    return 0
+
+
+def _toml(value) -> str:
+    return "[" + ", ".join(json.dumps(v) for v in value) + "]" if isinstance(value, list) else json.dumps(value)
+
+
+def _write(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".otto.toml.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _fetch(root: Path, pack_id: str, repo: str, commit: str) -> Path:
+    """Fetch exactly ``commit`` of ``repo`` into ``<stage>/<pack_id>``; return ``<stage>``.
+
+    Never into the vendor path: the caller verifies the staged tree and only
+    then moves it into place, so a refused pack leaves no bytes. The tree sits
+    in a folder named for the pack because ``load_pack`` requires the two to
+    agree; the caller removes the stage directory either way.
+    """
+    if not (len(commit) in (40, 64) and all(c in "0123456789abcdef" for c in commit)):
+        raise PackRefused("floating-ref", f"{commit!r} is not an exact commit")
+    packs = root / ".otto" / "packs"
+    packs.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(dir=packs, prefix=".stage-"))
+    with tempfile.TemporaryDirectory() as scratch:
+        def git(*argv: str) -> bytes:
+            done = subprocess.run(("git", "-C", scratch, *argv), capture_output=True)
+            if done.returncode:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise PackRefused("fetch", f"git {argv[0]} failed: "
+                                  f"{done.stderr.decode('utf-8', 'replace').strip()}")
+            return done.stdout
+        git("init", "-q")
+        git("fetch", "-q", "--depth", "1", repo, commit)
+        if git("rev-parse", "FETCH_HEAD").decode().strip() != commit:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise PackRefused("floating-ref", f"{repo} did not resolve {commit} exactly")
+        archive = git("archive", "--format=tar", "FETCH_HEAD")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            (stage / pack_id).mkdir()
+            tar.extractall(stage / pack_id, filter="data")
+    except (tarfile.TarError, OSError) as exc:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise PackRefused("escape", f"the fetched tree was refused: {exc}") from exc
+    return stage
+
+
+_SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove}

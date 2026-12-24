@@ -282,3 +282,294 @@ class CliTests(PackCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- PK-4a: [[packs]] selection, vendoring, verbs ---------------------------
+
+import json
+import os
+import subprocess
+
+from otto.chunks import matches_protected_path
+from otto.config import load_workspace, PackSelection
+from otto.outcomes import Refused
+from otto.pack_manifest import plan_remove, verify_selection
+
+BASE = 'version = 1\n[workspace]\nname = "demo"\nskill_namespace = "demo-"\n'
+SHA = "a" * 64
+COMMIT = "0" * 40
+
+
+def _entry(**fields):
+    body = "".join(f"{key} = {value}\n" for key, value in fields.items())
+    return BASE + "[[packs]]\n" + body
+
+
+class SelectionCase(unittest.TestCase):
+    def workspace(self, otto_toml: str = BASE) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        (root / "otto.toml").write_text(otto_toml, encoding="utf-8")
+        return root
+
+    def pack(self, root: Path, pack_id: str, *, extra: str = "") -> Path:
+        directory = root / ".otto" / "packs" / pack_id
+        directory.mkdir(parents=True)
+        (directory / "pack.toml").write_text(
+            f'version = 1\nid = "{pack_id}"\nname = "{pack_id}"\napplies_to = "*"\nbindings = []\n' + extra,
+            encoding="utf-8")
+        return directory
+
+    def invoke(self, root: Path, *argv: str):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = main(["--root", str(root), "packs", *argv])
+        return status, out.getvalue(), err.getvalue()
+
+    def refused(self, text: str) -> str:
+        root = self.workspace(text)
+        with self.assertRaises(ValueError) as caught:
+            load_workspace(root, validate_registrations=False)
+        return str(caught.exception)
+
+
+class SelectionParseTests(SelectionCase):
+    def test_three_origins_parse_and_declaration_order_is_not_meaning(self):
+        text = (BASE
+                + '[[packs]]\nid = "delivery"\norigin = "wheel"\nselect = ["software"]\n'
+                + f'[[packs]]\nid = "desloppify"\norigin = "git"\nrepo = "https://x/y"\n'
+                  f'commit = "{COMMIT}"\nvendor = ".otto/packs/desloppify"\nsha256 = "{SHA}"\n'
+                + '[[packs]]\nid = "astrid-local"\norigin = "local"\npath = ".otto/packs/astrid-local"\n')
+        packs = load_workspace(self.workspace(text), validate_registrations=False).config.packs
+        self.assertEqual([(p.id, p.origin) for p in packs],
+                         [("delivery", "wheel"), ("desloppify", "git"), ("astrid-local", "local")])
+        self.assertEqual(packs[0].select, ("software",))
+        self.assertEqual(packs[1].vendor, ".otto/packs/desloppify")
+
+    def test_no_selection_is_empty(self):
+        self.assertEqual(load_workspace(self.workspace(), validate_registrations=False).config.packs, ())
+
+    def test_floating_refs_are_refused(self):
+        for key in ("branch", "tag", "ref", "HEAD"):
+            message = self.refused(_entry(id='"p"', origin='"git"', repo='"r"',
+                                          commit=f'"{COMMIT}"', vendor='".otto/packs/p"',
+                                          sha256=f'"{SHA}"', **{key: '"main"'}))
+            self.assertIn("floating ref", message, key)
+
+    def test_a_commit_must_be_exact(self):
+        for commit in ("main", "0f3c", "A" * 40, "0" * 39):
+            message = self.refused(_entry(id='"p"', origin='"git"', repo='"r"',
+                                          commit=f'"{commit}"', vendor='".otto/packs/p"',
+                                          sha256=f'"{SHA}"'))
+            self.assertIn("not an exact commit", message)
+
+    def test_a_malformed_digest_is_refused(self):
+        message = self.refused(_entry(id='"p"', origin='"git"', repo='"r"', commit=f'"{COMMIT}"',
+                                      vendor='".otto/packs/p"', sha256='"abc"'))
+        self.assertIn("bad digest", message)
+
+    def test_wildcards_and_duplicates_and_stray_keys_are_refused(self):
+        self.assertIn("wildcards", self.refused(
+            _entry(id='"p"', origin='"wheel"', select='["*"]')))
+        self.assertIn("duplicate pack", self.refused(
+            _entry(id='"p"', origin='"wheel"') + '[[packs]]\nid = "p"\norigin = "wheel"\n'))
+        self.assertIn("unknown pack origin", self.refused(_entry(id='"p"', origin='"ftp"')))
+        # a wheel pack is pinned by the Otto release: no repo, no pin of its own
+        self.assertIn("repo", self.refused(_entry(id='"p"', origin='"wheel"', repo='"r"')))
+        # a local pack carries no digest and no remote
+        self.assertIn("sha256", self.refused(
+            _entry(id='"p"', origin='"local"', path='".otto/packs/p"', sha256=f'"{SHA}"')))
+
+    def test_a_pack_lives_only_at_its_own_vendor_path(self):
+        self.assertIn(".otto/packs/p", self.refused(
+            _entry(id='"p"', origin='"local"', path='"elsewhere/p"')))
+
+    def test_the_otto_namespace_is_reserved_for_declared_paths(self):
+        for value in (".otto", ".otto/state", ".otto/packs/x"):
+            self.assertIn("path reserved", self.refused(BASE + f'[paths]\nagent = "{value}"\n'))
+        # a record kind rooted there is refused the same way, by resolved location
+        message = self.refused(
+            BASE + '[paths]\nthings = ".otto/things"\n[[record_kinds]]\nname = "thing"\n'
+                   'root = "things"\nfiles = ["t.md"]\nreader = "headers"\n'
+                   '[ids.thing]\npolicy = "slug"\nsource = "parent"\n')
+        self.assertIn("path reserved", message)
+
+    def test_otto_is_a_protected_path(self):
+        self.assertEqual(matches_protected_path(".otto/trust.toml"), ".otto/**")
+
+
+class VerifySelectionTests(SelectionCase):
+    def selection(self, root, **kw):
+        base = dict(id="p", origin="git", vendor=".otto/packs/p", commit=COMMIT, sha256=SHA)
+        base.update(kw)
+        return PackSelection(**base)
+
+    def test_matching_bytes_pass_and_a_changed_byte_is_a_bad_digest(self):
+        root = self.workspace()
+        directory = self.pack(root, "p")
+        sha = pack_digest(directory)
+        self.assertEqual(verify_selection(root, self.selection(root, sha256=sha)), ())
+        (directory / "extra.md").write_text("tampered")
+        (refusal,) = verify_selection(root, self.selection(root, sha256=sha))
+        self.assertEqual(refusal.code, "digest")
+
+    def test_symlink_missing_and_identity_are_refused(self):
+        root = self.workspace()
+        (refusal,) = verify_selection(root, self.selection(root))
+        self.assertEqual(refusal.code, "missing")
+        directory = self.pack(root, "p")
+        os.symlink("/etc/hostname", directory / "link")
+        (refusal,) = verify_selection(root, self.selection(root))
+        self.assertEqual(refusal.code, "symlink")
+        os.unlink(directory / "link")
+        (refusal,) = verify_selection(root, self.selection(root, id="other",
+                                                           vendor=".otto/packs/p"))
+        self.assertEqual(refusal.code, "identity")
+
+    def test_a_local_pack_needs_no_digest_and_no_remote(self):
+        root = self.workspace()
+        self.pack(root, "mine")
+        with mock.patch("subprocess.run", side_effect=AssertionError("no remote")):
+            self.assertEqual(verify_selection(
+                root, PackSelection("mine", "local", vendor=".otto/packs/mine")), ())
+
+    def test_a_wheel_pack_is_not_reread(self):
+        self.assertEqual(verify_selection(self.workspace(), PackSelection("delivery", "wheel")), ())
+
+
+class GitFixture(SelectionCase):
+    def remote(self, pack_id="vend", files=None) -> tuple[Path, str]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        repo = Path(temporary.name)
+
+        def git(*argv):
+            return subprocess.run(
+                ("git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *argv),
+                check=True, capture_output=True, text=True).stdout.strip()
+
+        git("init", "-q")
+        (repo / "pack.toml").write_text(
+            f'version = 1\nid = "{pack_id}"\nname = "v"\napplies_to = "*"\nbindings = []\n', encoding="utf-8")
+        for name, body in (files or {}).items():
+            (repo / name).write_text(body)
+        git("add", "-A")
+        git("commit", "-q", "-m", "pack")
+        return repo, git("rev-parse", "HEAD")
+
+
+class VerbTests(GitFixture):
+    def test_add_git_vendors_the_exact_commit_and_records_its_digest(self):
+        repo, commit = self.remote()
+        root = self.workspace()
+        status, out, err = self.invoke(root, "add", "vend", "--origin", "git",
+                                       "--repo", str(repo), "--commit", commit,
+                                       "--select", "software")
+        self.assertEqual(status, 0, err)
+        vendored = root / ".otto" / "packs" / "vend"
+        self.assertTrue((vendored / "pack.toml").is_file())
+        self.assertFalse((vendored / ".git").exists())
+        entry = load_workspace(root, validate_registrations=False).config.packs[0]
+        self.assertEqual((entry.commit, entry.sha256, entry.select),
+                         (commit, pack_digest(vendored), ("software",)))
+        self.assertEqual(verify_selection(root, entry), ())
+        # nothing staged is left behind
+        self.assertEqual([p.name for p in (root / ".otto" / "packs").iterdir()], ["vend"])
+
+    def test_add_refuses_a_floating_ref_and_a_wrong_identity_and_writes_nothing(self):
+        repo, commit = self.remote()
+        root = self.workspace()
+        before = (root / "otto.toml").read_bytes()
+        status, _, err = self.invoke(root, "add", "vend", "--origin", "git",
+                                     "--repo", str(repo), "--commit", "main")
+        self.assertEqual(status, 1)
+        self.assertIn("exact commit", err)
+        status, _, err = self.invoke(root, "add", "other", "--origin", "git",
+                                     "--repo", str(repo), "--commit", commit)
+        self.assertEqual(status, 1)
+        self.assertIn("does not match folder", err)
+        self.assertEqual((root / "otto.toml").read_bytes(), before)
+        self.assertFalse((root / ".otto" / "packs" / "other").exists())
+        self.assertEqual([p.name for p in (root / ".otto" / "packs").iterdir()], [])
+
+    def test_add_refuses_a_symlink_in_the_fetched_tree(self):
+        repo, _ = self.remote()
+        os.symlink("/etc/hostname", repo / "link")
+        subprocess.run(("git", "-C", str(repo), "add", "-A"), check=True)
+        subprocess.run(("git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "-m", "link"), check=True)
+        commit = subprocess.run(("git", "-C", str(repo), "rev-parse", "HEAD"),
+                                check=True, capture_output=True, text=True).stdout.strip()
+        root = self.workspace()
+        status, _, err = self.invoke(root, "add", "vend", "--origin", "git",
+                                     "--repo", str(repo), "--commit", commit)
+        self.assertEqual(status, 1)
+        self.assertIn("link", err)
+        self.assertFalse((root / ".otto" / "packs" / "vend").exists())
+
+    def test_add_local_needs_no_remote_and_a_duplicate_is_refused(self):
+        root = self.workspace()
+        self.pack(root, "mine")
+        with mock.patch("subprocess.run", side_effect=AssertionError("no remote")):
+            self.assertEqual(self.invoke(root, "add", "mine", "--origin", "local")[0], 0)
+        status, _, err = self.invoke(root, "add", "mine", "--origin", "local")
+        self.assertEqual(status, 1)
+        self.assertIn("already in [[packs]]", err)
+
+    def test_list_and_show_report_a_stale_vendored_tree(self):
+        repo, commit = self.remote()
+        root = self.workspace()
+        self.invoke(root, "add", "vend", "--origin", "git", "--repo", str(repo), "--commit", commit)
+        status, out, _ = self.invoke(root, "list")
+        self.assertEqual((status, "current" in out), (0, True))
+        (root / ".otto" / "packs" / "vend" / "notes.md").write_text("edited in place")
+        status, out, _ = self.invoke(root, "list", "--json")
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(out)[0]["problems"][0]["code"], "digest")
+        status, out, _ = self.invoke(root, "show", "vend", "--json")
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(out)["origin"], "git")
+        self.assertEqual(self.invoke(root, "show", "ghost")[0], 1)
+
+    def test_packs_current_is_an_always_check(self):
+        from otto.checks import workspace_registry
+        repo, commit = self.remote()
+        root = self.workspace()
+        self.invoke(root, "add", "vend", "--origin", "git", "--repo", str(repo), "--commit", commit)
+        registry = {c.id: c for c in workspace_registry(
+            load_workspace(root, validate_registrations=False))}
+        self.assertEqual(registry["packs-current"].trigger, "always")
+        from otto.checks import _packs_current_findings
+        workspace = load_workspace(root, validate_registrations=False)
+        self.assertEqual(_packs_current_findings(workspace), [])
+        (root / ".otto" / "packs" / "vend" / "notes.md").write_text("x")
+        self.assertIn("digest", _packs_current_findings(workspace)[0])
+
+    def test_remove_is_a_preview_that_writes_nothing(self):
+        repo, commit = self.remote()
+        root = self.workspace()
+        self.invoke(root, "add", "vend", "--origin", "git", "--repo", str(repo),
+                    "--commit", commit, "--select", "software")
+        (root / "bindings" / "vend").mkdir(parents=True)
+        (root / "bindings" / "vend" / "answer.json").write_text("{}")
+        snapshot = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        status, out, _ = self.invoke(root, "remove", "vend", "--json")
+        self.assertEqual(status, 0)
+        plan = json.loads(out)
+        self.assertEqual((plan["applies"], plan["deselect_first"], plan["workspace_owned_kept"]),
+                         (False, True, "bindings/vend"))
+        self.assertIn(".otto/packs/vend/pack.toml", plan["would_delete"])
+        self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, snapshot)
+
+    def test_remove_names_a_dependent_pack_as_a_blocker(self):
+        root = self.workspace(BASE
+                              + '[[packs]]\nid = "base"\norigin = "local"\npath = ".otto/packs/base"\n'
+                              + '[[packs]]\nid = "top"\norigin = "local"\npath = ".otto/packs/top"\n')
+        self.pack(root, "base")
+        self.pack(root, "top", extra='[requires]\npacks = ["base>=1.0"]\n')
+        status, out, _ = self.invoke(root, "remove", "base", "--json")
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(out)["blockers"], ["top requires base"])
+        with self.assertRaises(PackRefused):
+            plan_remove(root, load_workspace(root, validate_registrations=False).config.packs, "ghost")
