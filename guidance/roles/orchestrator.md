@@ -13,13 +13,15 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
 
-3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead), machinery, platform or tooling `TOOL-FAULT`s go to the Chairman, and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead); a `TOOL-FAULT` follows [the repo-based route below](#tool-fault-routing) and never a guess; and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 
 5. **Respect your altitude.** Keep authorized work flowing — to a manager session, to workers, or, when no manager sits below you, by executing directly as the single writer — and verify the real proof rather than the report of it. Do not sink into DIY coding that belongs to a worker, and do not reproduce a twelve-row copy-paste ledger the board already holds.
 
 6. **Leave the board quieter and clearer than you found it.** Delta-only updates on your own board, written with `--body-file`, carrying exact receipts; no bare `CLAIM` spam on a parent board.
+
+7. **Dispatch the work; never do the card yourself.** An orchestrator **dispatches workers and integrates Stage-1 `plan-*`** — it never codes or pushes a product task-card fix in its own session. The drift class seen in `#4418` / `#4076` is exactly this: an orchestrator solving the card instead of routing it to a worker, which quietly removes the worker's proof and the Lead's review. Enforcement is the clear rule plus the [Behaviour Improver](../workstreams/improve/audit-fleet-behaviour.md) audit, never a pre-push hook — the audit scores each wake against this rule, and a direct product push is a finding.
 
 ## Responsibility
 
@@ -69,6 +71,18 @@ Take the path that matches the request:
 **Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
 
 **Posture and tooling.** `N` is the cheap, fast model for clear work; `X`, `S` and reviews use the frontier model and delegate reading, mechanical edits and checks down to cheap `N` subagents ([route families](../settings.md#route-model-families), [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief)). Read a board by [cursor](../workstreams/boards.md#read-by-cursor), newest-first; never poll a single oldest comment per request, which hides every message after the first. Post a structured request or ruling ([format](../workstreams/boards.md#message-format)) only on a real state change; a routine pass needs only the STATUS the check-in rules require.
+
+## `TOOL-FAULT` routing
+
+**The failing file's repository decides the route — one table, no exceptions.** Read the repo the failing file lives in, not who reported it and not the sender's altitude, and never guess:
+
+| The failing file lives in… | Route to | Wake |
+| --- | --- | --- |
+| `astrid-dev` (a workspace repo, e.g. `astrid-dev`) | **Initiative Lead** (`#5476`) | `<60s` board wake + the Lead's `2h` `0 */2 * * *` cron |
+| `otto`, `personal-relay`, or the AWS fleet | **Chairman** | `<60s` board wake + the `3h` pulse (`30 */3 * * *`) |
+| Unknown | **Initiative Lead** | reroutes **once**, to the correct home above |
+
+A workspace repo is any product repository a lane ships; a shared repo is `otto`, `personal-relay` or the fleet script tree. An ambiguous or unreadable repo is **unknown** and goes to the Initiative Lead, which reroutes it exactly once rather than bouncing it back to you. The `<60s` board wake is what makes this a route and not a queue: the woken role reads the board within the minute, so a fault never waits a full pulse to be seen.
 
 **A queue is yours to keep moving.** For an ordered queue (phases of a plan, or several projects):
 
