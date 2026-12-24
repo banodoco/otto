@@ -27,6 +27,10 @@ The previous cursor, task table, live attempts, [host schedule](../../../hosts/R
 
 5. **Make a safe response easy.** Before composing a reply, read your own outstanding mail with `otto board outstanding` (read-only; it composes the existing board and health readers), then answer through the existing checked post — one stable `message_id`, `--reply-to` the original message, and never a fresh `message_id` to retry an unknown outcome. A draft that references the original and flags a changed session needs no new command; route the send through the form's own posting and authority checks.
 
+The one contract, stated once in [otto:workstreams/check-in](otto:workstreams/check-in#the-reporting-contract) and repeated verbatim:
+
+**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+
 ## Deep Dive records
 
 A Deep Dive posts **one `type: DEEP` comment** to the **workspace Deep Dive log** — its address written once in `[boards] deep_dive_log = "owner/repo#N"` and posted with `otto comms dive-record` — and **never** to a role board ([the rule](otto:workstreams/check-in#deep-dive-record)). The dive is **two-pass, blind Pass 1** (`otto comms dive-brief --pass 1`): the brief carries only its scope and operational boards, refuses the Deep Dive log address, and Pass 1 skips any older dive comments still sitting on those boards; the log is a **"Pass 2 only"** link (`--pass 2`). An escalation goes separately to the recipient's board as a `type: REQUEST` linking the dive comment.

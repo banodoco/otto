@@ -26,6 +26,14 @@ Read by [cursor](boards.md#read-by-cursor), reconcile active work against canoni
 
 The addressed STATUS or milestone names what changed, next action, blockers and cursor, with no claimed wake or progress unsupported by evidence.
 
+## The reporting contract
+
+The one contract, stated here and repeated verbatim in [coordination](coordination.md#message-routing), [boards](boards.md#check-ins-and-liveness) and the dev workstream check-in:
+
+**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+
+The `check-in:` grammar (`otto/checkin.py`, the authority for the line) carries no evidence field, so a legacy line with nothing below it parses unchanged and its coverage reads **incomplete** — a reader never invents the missing evidence. The clauses are elaborated below: silence in [Fast Pulse and Deep Dive](#fast-pulse-and-deep-dive), the idle line in [Labeled-line rules](#labeled-line-rules), and counts and evidence in [Where STATUS is written](#where-status-is-written-and-how-the-four-labels-read).
+
 ## Report by role
 
 Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing **when no unblock loop is open** — see [closed-loop carry-over](#closed-loop-carry-over). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
@@ -40,8 +48,8 @@ check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=788
 
 - **state** — `ok` (progress), `idle` (healthy, nothing changed), `blocked` or `failed`.
 - **slot** — the obligation it answers; a worker names its `job:<id>`.
-- **did** / **blocked** — counts, and zero is a valid answer.
-- **ack** — every ask it handled, comma-separated, or `none`.
+- **did** / **blocked** — nonnegative integer counts; zero is a valid answer, and a negative or non-integer value does not parse.
+- **ack** — every ask it handled, as comma-separated integer comment ids, or `none`.
 - **next** — when it will next report, or `none` when finished.
 
 **Liveness is the output delta, never the post.** `did` is the delta since the last report, so a role that posts on cadence but advances nothing is **not** alive: a `STATUS` with `did=0` for **two consecutive cycles reads as `STALLED`**, however tidy the posts are. `idle` is honest only for a genuinely unchanged pass; repeating `did=0` is not. The one exemption is a lane with a **declared external gate** — for example R20 waiting on the R19 publish — which is `QUIET` by contract: the gate is named in the line, so a real wait is neither scored as a stall nor used to excuse one. A reader (the Chairman's [meta check-in](#report-by-role)) counts the delta, never the number of comments.
@@ -138,7 +146,7 @@ Final STATUS is the check-in's **settlement**, not its reservation. Keep the two
 - A **CLAIM** is immediate **occupancy evidence only** — proof the wake arrived and picked up its slot. It settles no obligation and no CLAIM may be read as a completed check-in. A role may still CLAIM early to reserve its slot before it has anything to report.
 - The **terminal `check-in:` line is final STATUS**, written once, at the top of the message body, as [The check-in line](#the-check-in-line) fixes it. An obligation is settled **only** by that terminal STATUS; a CLAIM alone, or a missing terminal line, leaves it open. For continuing roles the terminal STATUS is a scheduled reply; a `failed` check-in **settles the reporting obligation** but **never marks execution healthy**.
 
-Its wire format above is unchanged. The one addition is that `next` may also carry **optional seconds**, `next=<YYYY-MM-DDTHH:MM:SSZ>`, alongside the existing minute form and `none`.
+Its wire format above is unchanged and is the exact spelling `otto/checkin.py` accepts: `next` is a **minute-precision** UTC instant `YYYY-MM-DDTHH:MMZ`, or `none`. A seconds-bearing `next=` is refused by the parser rather than read as a promise, so no spelling drifts between the board copy and the `omp-send` copy.
 
 Below the machine line each check-in answers **four labels**, in this fixed order, as terse prose — one short line apiece, never a second serialization:
 
