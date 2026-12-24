@@ -1331,7 +1331,9 @@ class _BoardRouter:
         metadata = {}
         for index, (number, issue) in enumerate(segments):
             key = boards.segment_key(self.repo, number)
-            if (issue.get("repository_url") != "https://api.github.com/repos/" + self.repo
+            repo_url = issue.get("repository_url")
+            if (not isinstance(repo_url, str)
+                    or repo_url.lower() != ("https://api.github.com/repos/" + self.repo).lower()
                     or "pull_request" in issue
                     or (issue.get("body") is not None and not isinstance(issue["body"], str))):
                 raise ValueError("board issue does not verify its native repository/body")

@@ -945,10 +945,12 @@ class ConditionalBoardReader:
 
     def get_issue(self, repository: str, number: int) -> dict:
         payload = self.get_json(f"/repos/{repository}/issues/{number}")
+        repo_url = payload.get("repository_url") if isinstance(payload, dict) else None
         if (not isinstance(payload, dict) or type(payload.get("number")) is not int
                 or payload["number"] != number
-                or ("repository_url" in payload and payload["repository_url"]
-                    != f"https://api.github.com/repos/{repository}")):
+                or ("repository_url" in payload and (
+                    not isinstance(repo_url, str)
+                    or repo_url.lower() != f"https://api.github.com/repos/{repository}".lower()))):
             raise BoardReadError(f"board issue {repository}#{number} returned a malformed issue")
         return payload
 
