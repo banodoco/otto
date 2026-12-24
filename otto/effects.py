@@ -242,7 +242,8 @@ def _cell_value(value):
 
 
 def _row_effect(root, path, header, key, key_column, task_id, columns, change, verb,
-                *, section=None, compound_key=None, expected=None):
+                *, section=None, heading_level=2, match="one", compound_key=None,
+                expected=None):
     if (not isinstance(header, tuple) or len(header) < 2
             or not all(isinstance(value, str) and value for value in header)):
         raise ValueError("table header must be a tuple of at least two named columns")
@@ -286,7 +287,11 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         key_columns = (key_column,)
     if section is not None and (not isinstance(section, str) or not section
                                 or section != section.strip() or "\n" in section or "\r" in section):
-        raise ValueError("section must be a nonempty literal level-2 heading title")
+        raise ValueError("section must be a nonempty literal heading title")
+    if isinstance(heading_level, bool) or not isinstance(heading_level, int) or not 1 <= heading_level <= 6:
+        raise ValueError("table heading level must be between 1 and 6")
+    if match not in ("one", "all"):
+        raise ValueError("table match must be 'one' or 'all'")
     expected_cells = None
     if expected is not None:
         if not isinstance(expected, Mapping):
@@ -313,7 +318,8 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         located = select_table(
             text, owner=RecordRef("table", path),
             owner_source=SourceLocation(path, 1), table=path, document=".",
-            header=header, heading=section, match="one", layout="omit",
+            header=header, heading=section, heading_level=heading_level,
+            match=match, layout="omit",
             key_column=None if compound_form else key_columns[0],
             leading_token=bool(task_id))
         selected = (located.row_matching(compound_pairs) if compound_form
@@ -358,6 +364,7 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
 def update_table_row(root, path, header: tuple[str, ...], key: str | None,
                      updates: Mapping[str, str], *, key_column: str | None = None,
                      task_id: bool = False, section: str | None = None,
+                     heading_level: int = 2, match: str = "one",
                      compound_key=None, expected: Mapping[str, str] | None = None) -> Effect:
     """Set named cells of one live, exact-header table row.
 
@@ -365,11 +372,14 @@ def update_table_row(root, path, header: tuple[str, ...], key: str | None,
     or use task_id=True to reuse Otto's leading task ID reader (including
     bold/code IDs). With compound_key, pass an ordered sequence of
     (column, value) pairs and omit key; a row matches only when every pair
-    matches. section scopes the search to one level-2 section. expected is
-    a preflight snapshot of named cells; when given, an intervening edit to
-    any of them refuses at apply with zero writes, while unrelated edits are
-    preserved. Supplying both key forms, or neither, is a ValueError.
-    Ambiguous, absent and malformed target rows refuse rather than append.
+    matches. section scopes the search to one literal heading at heading_level
+    (default 2). match="one" (default) refuses more than one exact-header
+    table in scope; match="all" combines matched tables in document order
+    while still refusing duplicate keys across them. expected is a preflight
+    snapshot of named cells; when given, an intervening edit to any of them
+    refuses at apply with zero writes, while unrelated edits are preserved.
+    Supplying both key forms, or neither, is a ValueError. Ambiguous, absent
+    and malformed target rows refuse rather than append.
     """
     if not isinstance(updates, Mapping):
         raise ValueError("table updates must be a mapping")
@@ -378,7 +388,8 @@ def update_table_row(root, path, header: tuple[str, ...], key: str | None,
         _cell_value(value)
     return _row_effect(root, path, header, key, key_column, task_id, tuple(updates),
                        lambda cells: updates, "update row",
-                       section=section, compound_key=compound_key, expected=expected)
+                       section=section, heading_level=heading_level, match=match,
+                       compound_key=compound_key, expected=expected)
 
 
 def software_run_citation(target, merged, receipt, original):
@@ -405,7 +416,9 @@ def software_run_citation(target, merged, receipt, original):
 
 def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
                    column: str = "Progress", suffix: str | None = None,
-                   key_column: str | None = None, task_id: bool = False) -> Effect:
+                   key_column: str | None = None, task_id: bool = False,
+                   section: str | None = None, heading_level: int = 2,
+                   match: str = "one") -> Effect:
     """Set a leading [ ] to [x], preserving its suffix unless explicitly given.
 
     An already ticked row is unchanged with no suffix, or updated to the same
@@ -422,7 +435,9 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
         return {column: ("[x]" + value[3:] if suffix is None
                          else "[x]" + (" " + suffix if suffix else ""))}
 
-    return _row_effect(root, path, header, key, key_column, task_id, (column,), change, "tick row")
+    return _row_effect(root, path, header, key, key_column, task_id, (column,),
+                       change, "tick row", section=section,
+                       heading_level=heading_level, match=match)
 
 
 def _repository_name(repo):
@@ -1316,7 +1331,9 @@ class _BoardRouter:
         metadata = {}
         for index, (number, issue) in enumerate(segments):
             key = boards.segment_key(self.repo, number)
-            if (issue.get("repository_url") != "https://api.github.com/repos/" + self.repo
+            repo_url = issue.get("repository_url")
+            if (not isinstance(repo_url, str)
+                    or repo_url.lower() != ("https://api.github.com/repos/" + self.repo).lower()
                     or "pull_request" in issue
                     or (issue.get("body") is not None and not isinstance(issue["body"], str))):
                 raise ValueError("board issue does not verify its native repository/body")

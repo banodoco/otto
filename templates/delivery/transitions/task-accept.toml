@@ -1,0 +1,83 @@
+version = 1
+name = "task-accept"
+description = "Accept one reviewed task row into the integration line and post the merge to the plan board"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "head", type = "string", flags = ["--head"], required = true },
+]
+
+# P2-5: the accept section is the row write plus the merge post. The fast
+# forward the section performs is the workspace's promotion binding, which
+# arrives as state (``promotion``); packaged code never pushes a ref itself.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/delivery/transitions/task-accept.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-accept.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-accept.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-accept.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "head"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-accept.toml#head"
+inputs = { record = { state = "evidence" }, field = { literal = "head" }, values = [{ arg = "head" }, { state = "head" }] }
+
+[[guards]]
+id = "promotion"
+builtin = "field-present"
+source = "templates/delivery/transitions/task-accept.toml#promotion"
+inputs = { record = { state = "evidence" }, field = { literal = "landing" } }
+
+[[guards]]
+id = "review-disposition"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-accept.toml#review-disposition"
+inputs = { record = { state = "evidence" }, field = { literal = "review" }, values = { literal = ["ACCEPT", "no-review"] } }
+
+[[effects]]
+id = "accept-row"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+
+[[effects]]
+id = "merge-post"
+builtin = "board-comment"
+inputs = { repo = { state = "board.repository" }, number = { state = "board.number" }, body = { state = "evidence.record.fields.merge" }, marker = { state = "evidence.record.fields.review" } }
