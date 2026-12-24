@@ -249,7 +249,7 @@ def _is_vacant(pack_dir: Path) -> bool:
                 and any((pack_dir / name).is_file() for name in _DOCUMENTS))
 
 
-def _pack_facts(workspace, name: str, title) -> dict[str, dict[str, str]]:
+def _pack_facts(workspace, name: str, title, composed=None) -> dict[str, dict[str, str]]:
     """The creation-time bytes ``project-new`` writes, keyed by document stem.
 
     ``project-new`` authors a pack that does not exist yet, so the reader
@@ -259,7 +259,8 @@ def _pack_facts(workspace, name: str, title) -> dict[str, dict[str, str]]:
     """
     from .templates import project_template_files
 
-    files = project_template_files(workspace, title=(title or "Project name"))
+    files = project_template_files(workspace, title=(title or "Project name"),
+                                   composed=composed)
     return {Path(path).stem: {"path": f"projects/{name}/{path}",
                               "text": content.decode("utf-8")}
             for path, content in files.items()}
@@ -355,7 +356,7 @@ def project_name(arguments) -> str | None:
     return name.strip() or None
 
 
-def read_lifecycle(invocation):
+def read_lifecycle(invocation, composed=None):
     """The packaged ``software.lifecycle`` state reader (SW R1.1).
 
     Composes the manifest's ``evidence`` RecordHandle from the workspace's own
@@ -414,7 +415,7 @@ def read_lifecycle(invocation):
     # author. Nothing here is authority or custody.
     if invocation.command == "project-new":
         values["pack"] = _pack_facts(workspace, name,
-                                     invocation.arguments.get("title"))
+                                     invocation.arguments.get("title"), composed=composed)
         fields["occupancy"] = "vacant" if _is_vacant(pack_dir) else "occupied"
     elif invocation.command == "task-new":
         fields["matches"] = _task_matches(pack_dir, invocation.arguments.get("task"))
@@ -630,7 +631,7 @@ def _attest_source(lifecycle, source):
     return StateRead(values, lifecycle.findings)
 
 
-def software_lifecycle_reader(workspace, snapshot_reader=None):
+def software_lifecycle_reader(workspace, snapshot_reader=None, composed=None):
     """The installed ``software.lifecycle`` reader (SW R1.1).
 
     The reader composes, beneath the authored pack state: the dispatch
@@ -651,7 +652,7 @@ def software_lifecycle_reader(workspace, snapshot_reader=None):
     from .declarations import StateRead
 
     def reader(invocation):
-        lifecycle = read_lifecycle(invocation)
+        lifecycle = read_lifecycle(invocation, composed=composed)
         if snapshot_reader is not None:
             try:
                 authority = _authority_state(snapshot_reader, invocation)

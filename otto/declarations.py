@@ -1379,7 +1379,7 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
+def _packaged_software_rules(workspace: Workspace, composed=None) -> RuleRegistry:
     """The packaged software rules factory: `software.lifecycle` needs no adapter.
 
     Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
@@ -1408,7 +1408,8 @@ def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(
-        software_lifecycle_reader(workspace, snapshot.func if snapshot else None),
+        software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
+                                  composed=composed),
         source="packaged:software")
     return RuleRegistry(readers, dict(dispatch.predicates),
                         dict(dispatch.effects), dict(dispatch.decisions))
@@ -1439,13 +1440,14 @@ def rule_factory(workspace: Workspace) -> Callable:
     return factory
 
 
-def load_rule_registry(workspace: Workspace) -> RuleRegistry:
+def load_rule_registry(workspace: Workspace, *, composed=None) -> RuleRegistry:
     reg = workspace.config.transitions
     if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
     factory = rule_factory(workspace)
     try:
-        result = factory(workspace)
+        result = (factory(workspace, composed=composed)
+                  if factory is _packaged_software_rules else factory(workspace))
     except Exception as exc:
         raise workspace.source_map.error(
             ("transitions", "rules"), f"cannot load transition rules: {exc}") from exc
@@ -1989,7 +1991,7 @@ def _finding_text(finding):
 
 
 def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
-                    dry_run=False) -> Receipt:
+                    dry_run=False, composed=None) -> Receipt:
     """Run one declared command through the fixed contract order."""
     from .checks import Context as CheckContext
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
@@ -1999,7 +2001,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own = [e for e in reg_errors]
     if own:
         return Receipt(decl.name, is_dry, errors=tuple(str(e) for e in own))
-    registry = load_rule_registry(workspace)
+    registry = load_rule_registry(workspace, composed=composed)
     try:
         batch = load_records(workspace)
         records = batch.records

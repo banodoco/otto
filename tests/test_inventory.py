@@ -9,8 +9,10 @@ the selections yields the identical digest, packs, contributions and refusal
 set. The purity proof asserts the composer reads no file and spawns nothing.
 """
 
+from contextlib import redirect_stderr, redirect_stdout
 from itertools import permutations
 from pathlib import Path
+import io
 import socket
 import subprocess
 import tempfile
@@ -249,13 +251,14 @@ class PurityTests(ComposerCase):
 
 import shutil
 
+from otto.cli import main
 from otto.config import load_workspace
 from otto.inventory import compose_workspace, resolve_pack
 from otto.outcomes import Refused
 from otto.pipelines import load_pipelines
 from otto.skills.builder import build_packages, check_packages, expected_packages
 from otto.skills.documents import discover_documents, document_provenance
-from otto.templates import discover_templates
+from otto.templates import PACKAGE_ROOT, discover_templates
 
 
 OTTO_TOML = '''version = 1
@@ -770,6 +773,115 @@ class RenderedBacklinkTests(ReaderCase):
                                     "pack:alpha:workstreams/audit"])
         self.assertEqual(code, 0)
         self.assertEqual(self.used_by(skill), self.used_by(out.getvalue()))
+
+PROJECT_CONFIG = '''version = 1
+
+[workspace]
+name = "demo"
+skill_namespace = "demo-"
+
+[paths]
+items = "items"
+templates = "templates"
+
+[ids.project]
+policy = "slug"
+source = "parent"
+
+[[record_kinds]]
+name = "project"
+root = "items"
+files = ["*/plan.md"]
+reader = "headers"
+pack = true
+
+[check_policies.skill-packages-current]
+allow_missing_output = true
+'''
+
+PACK_TEMPLATE_MANIFEST = '''version = 1
+name = "pack-scope"
+workstream = "otto:workstreams/plan"
+documents = []
+'''
+
+
+class PackTemplateProductionTests(unittest.TestCase):
+    """A pack template resolves through the production commands (finding 1).
+
+    ``discover_templates(composed=)`` had no production caller: ``otto check``
+    refused a project whose record selects a pack template, and project creation
+    could not instantiate one. Both commands now compose once and thread it.
+    """
+
+    def workspace(self, *packs: str) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        (root / "items").mkdir()
+        (root / "templates").mkdir()
+        selections = "".join(f'\n[[packs]]\nid = "{pack}"\norigin = "local"\n'
+                             f'path = ".otto/packs/{pack}"\n' for pack in packs)
+        (root / "otto.toml").write_text(PROJECT_CONFIG + selections, encoding="utf-8")
+        return root
+
+    def project(self, root: Path, name: str, template: str | None = None) -> Path:
+        """A real canonical pack from the shipped assets, selecting ``template``."""
+        folder = root / "items" / name
+        folder.mkdir(parents=True)
+        for document in ("plan.md", "inputs.md", "tasks.md"):
+            text = (PACKAGE_ROOT / "templates" / "project" / document).read_text(encoding="utf-8")
+            if document == "plan.md" and template is not None:
+                title, body = text.split("\n", 1)
+                text = f"{title}\n\n**Template:** {template}\n{body}"
+            (folder / document).write_text(text, encoding="utf-8")
+        return folder
+
+    def pack(self, root: Path, pack_id: str, template: str) -> None:
+        directory = root / ".otto" / "packs" / pack_id
+        (directory / "templates" / template).mkdir(parents=True)
+        (directory / "templates" / template / "template.toml").write_text(
+            PACK_TEMPLATE_MANIFEST, encoding="utf-8")
+        (directory / "pack.toml").write_text(
+            f'version = 1\nid = "{pack_id}"\nname = "{pack_id}"\napplies_to = "*"\n'
+            f'bindings = []\n\n[contributes.templates.{template}]\n', encoding="utf-8")
+
+    def invoke(self, root: Path, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--root", str(root), *args])
+        return code, out.getvalue() + err.getvalue()
+
+    def test_check_accepts_a_project_selecting_a_pack_template(self):
+        root = self.workspace("alpha")
+        self.pack(root, "alpha", "pack-scope")
+        self.project(root, "sample", template="pack-scope")
+        code, output = self.invoke(root, "check")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("pack-shape", output)
+        self.assertNotIn("unknown project template", output)
+
+    def test_creating_a_project_instantiates_a_pack_template(self):
+        root = self.workspace("alpha")
+        self.pack(root, "alpha", "pack-scope")
+        code, output = self.invoke(root, "new", "project", "second", "--template", "pack-scope")
+        self.assertEqual(code, 0, output)
+        plan = (root / "items" / "second" / "plan.md").read_text(encoding="utf-8")
+        self.assertIn("**Template:** pack-scope", plan)
+        self.assertIn("**Project:** second", plan)  # the title placeholder was replaced
+
+    def test_an_unselected_pack_changes_nothing(self):
+        root = self.workspace()
+        self.pack(root, "alpha", "pack-scope")   # bytes are present, never selected
+        self.project(root, "sample")             # the standard template
+        code, output = self.invoke(root, "check")
+        self.assertEqual(code, 0, output)
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace)
+        self.assertEqual(composed.packs, ())
+        self.assertEqual(discover_templates(workspace, composed=composed),
+                         discover_templates(workspace))
+
 
 if __name__ == "__main__":
     unittest.main()

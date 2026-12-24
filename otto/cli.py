@@ -2294,8 +2294,12 @@ def _new_project(args) -> int:
     template = args.template or "standard"
     from .delivery_navigation import enabled, refresh_after_creation
     workspace = load_workspace(root)
+    # One composition for this command, so a pack-declared template resolves
+    # exactly as ``otto check`` resolves it (PK-5b).
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     navigation = enabled(workspace.root)
-    target = create_project(workspace, args.slug, template=template, title=args.title)
+    target = create_project(workspace, args.slug, template=template, title=args.title,
+                            composed=composed)
     print(f"Created project {args.slug} from the {template} template: {target}")
     if navigation:
         # The pack now exists. A projection failure is recoverable and must
@@ -2735,15 +2739,16 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
 
 
 def _dispatch(args, workspace) -> int:
-    if args.command == "transition":
-        receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
-        print(receipt.render(), end="")
-        return int(not receipt.ok)
     # One composition per command, threaded to every reader it runs (PK-5b).
     # With no ``[[packs]]`` selected the composed layer list is exactly the
     # wheel-plus-workspace pair, so the output is byte-identical to the
     # two-root readers.
     composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
+    if args.command == "transition":
+        receipt = transitions.invoke(workspace, args.name, args.arguments,
+                                     dry_run=args.dry_run, composed=composed)
+        print(receipt.render(), end="")
+        return int(not receipt.ok)
     if args.command == "list":
         return checks.list_registry(_workspace_registry(workspace, listing=True,
                                                         composed=composed))

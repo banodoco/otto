@@ -1105,12 +1105,15 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
 
 def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Record], *,
                      base: str | None = None, package_root: Path = PACKAGE_ROOT,
-                     base_packs: Mapping[RecordRef, BasePack] | None = None) -> list[str]:
+                     base_packs: Mapping[RecordRef, BasePack] | None = None,
+                     composed=None) -> list[str]:
     """Check explicit record selections, starter packs and new project packs.
 
     Compact kinds using Otto's common pack follow the starter task contract
     even in a snapshot. Workspace-owned common packs and legacy declarations
     retain the old selection and shape rules. A snapshot makes no history claim.
+    ``composed`` is the command's one pack composition (PK-5b); without it the
+    template inventory is the wheel-plus-workspace pair.
 
     A supplied base_packs is the complete prior inventory from a fixture or
     trusted adapter. In PR context the Git revision must still be available.
@@ -1129,7 +1132,8 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
     except (OSError, ValueError) as exc:
         return [str(LocatedError(SourceLocation("otto.toml", 1), f"cannot compare template selection: {exc}"))]
     try:
-        templates = discover_templates(workspace, package_root=package_root)
+        templates = discover_templates(workspace, package_root=package_root,
+                                       composed=composed)
     except LocatedError as exc:
         return [str(exc)]
 
@@ -1195,10 +1199,19 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
 
 
 def pack_shape(context: Context) -> list[str]:
-    """Check runner entry point; register as always so explicit opt-ins run."""
+    """Check runner entry point; register as always so explicit opt-ins run.
+
+    A standalone runner has no command composition to borrow, so it builds the
+    one composition itself (as ``otto check`` does) rather than reading a pack
+    template un-composed.
+    """
     try:
+        from .inventory import compose_workspace
+
         workspace = load_workspace(context.root)
-        return check_pack_shape(workspace, load_records(workspace), base=context.base)
+        composed = compose_workspace(workspace.root, workspace, package_root=PACKAGE_ROOT)
+        return check_pack_shape(workspace, load_records(workspace), base=context.base,
+                                composed=composed)
     except (OSError, ValueError) as exc:
         return [str(exc)]
 
@@ -1251,7 +1264,8 @@ def _seed_referenced_tasks(tasks: str, manifest: TemplateManifest,
 
 def project_template_files(workspace: Workspace, template: str = "standard", *,
                            title: str = "Project name",
-                           package_root: Path = PACKAGE_ROOT) -> Mapping[str, bytes]:
+                           package_root: Path = PACKAGE_ROOT,
+                           composed=None) -> Mapping[str, bytes]:
     """Resolve and render a new pack from the current selected manifest.
 
     This is the creation-only resource seam for setup and delivery composition:
@@ -1261,7 +1275,7 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
     if not isinstance(title, str) or not title.strip() or title != title.strip() or any(
             ord(char) < 32 or ord(char) == 127 for char in title):
         raise ValueError("project title must be a nonempty single line")
-    inventory = discover_templates(workspace, package_root=package_root)
+    inventory = discover_templates(workspace, package_root=package_root, composed=composed)
     manifest = _selected_manifest(inventory, template, "project", SourceLocation("otto.toml", 1))
     shape = common_shape(workspace, package_root=package_root)
     owner, directory, _ = _common_source(workspace, package_root)
@@ -1324,7 +1338,8 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
 
 
 def create_project(workspace: Workspace, folder: str, *, template: str = "standard",
-                   title: str | None = None, package_root: Path = PACKAGE_ROOT) -> Path:
+                   title: str | None = None, package_root: Path = PACKAGE_ROOT,
+                   composed=None) -> Path:
     """Materialize one new project under its configured pack root, never adopt.
 
     F-3 can preview the same bytes via project_template_files. Destination and
@@ -1352,7 +1367,7 @@ def create_project(workspace: Workspace, folder: str, *, template: str = "standa
     if any(record.ref == ref for record in load_records(workspace).records):
         raise ValueError(f"project identity already exists: {ref}")
     files = project_template_files(workspace, template, title=folder if title is None else title,
-                                   package_root=package_root)
+                                   package_root=package_root, composed=composed)
     root.mkdir(parents=True, exist_ok=True)  # an inherited pack folder may be unfilled
     target.mkdir()  # exclusive; a racing destination is a refusal
     for path, content in files.items():

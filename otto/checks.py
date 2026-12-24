@@ -2309,7 +2309,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         current = records()
         if current is None:
             return list(record_errors) if include_prerequisite_errors else []
-        return check_pack_shape(workspace, current, base=context.base)
+        return check_pack_shape(workspace, current, base=context.base, composed=composed)
 
     def relations(context):
         graph()

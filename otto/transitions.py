@@ -468,7 +468,8 @@ def run_transition(workspace: Workspace, transition: Transition,
                    skipped=tuple(skipped), errors=tuple(errors))
 
 
-def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receipt:
+def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
+           composed=None) -> Receipt:
     """Resolve a named transition and validate its CLI arguments before guards."""
     registration = workspace.config.transitions
     if registration is not None and registration.directory is not None:
@@ -480,7 +481,8 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receip
                 raise ValueError(
                     f"transition {name!r}: declared command cannot be invoked: {error}")
             from .declarations import invoke_declared
-            return invoke_declared(workspace, declaration, argv, dry_run=dry_run)
+            return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
+                                   composed=composed)
     entries = workspace_registry(workspace)
     transition = next((entry for entry in entries if entry.name == name), None)
     if transition is None:
