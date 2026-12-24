@@ -24,7 +24,7 @@ declared tool needs — and writes nothing; the safe update transaction lands wi
 ``PK-4b-core``. :func:`pack_inputs` is the pack block ``otto settings`` reports.
 ``status``, ``decline`` and ``reopen`` (PK-11b) are the adaptation queue's durable
 surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`) and
-routes the due obligations to one owner each (:mod:`otto.dispatch_queues`),
+routes the due obligations to one owner each (:mod:`otto.adaptations`),
 ``decline`` writes the one legal skip as a visible provenance shard, and
 ``reopen`` returns a skipped pass to the queue. The verbs live here, not in
 ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
@@ -42,9 +42,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 
-from . import adaptations, dispatch_queues, tool_runner
+from . import adaptations, tool_runner
 from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
                             declared_items, diff_pack_trees, load_pack,
@@ -702,40 +701,6 @@ def _comms_readers(workspace):
     return line, session, escalation
 
 
-def _runtime_readers(path):
-    """The runtime readers routing consults: ``(lease, wake)``, from one store.
-
-    ``otto.wake``'s ``LeaseStore`` *is* the runtime's wake-and-lease record (one
-    lease names its ``wake_id`` and generation), so both readers project the one
-    document: an obligation whose owner holds a live lease is being worked and is
-    not escalated again. The store is read ONLY — a pack verb never acquires,
-    renews or releases a lease, and a store that cannot be read yields no
-    observation rather than an invented one.
-    """
-    if path is None:
-        return None, None
-    from .wake import LeaseStore
-    store = LeaseStore(path)
-
-    def current():
-        try:
-            return store.read()
-        except Exception:  # a runtime store this verb cannot read proves nothing
-            return None
-
-    def lease(role, scope):
-        held = current()
-        return held if held is not None and held.role == role and held.live(time.time()) else None
-
-    def wake(role, scope):
-        held = current()
-        if held is None or held.role != role:
-            return None
-        return f"{held.wake_id}@{int(held.acquired_at)}"
-
-    return lease, wake
-
-
 def _queue_status(root: Path, args, config) -> int:
     """Refresh the durable adaptation queue, route it, and show the visible declines.
 
@@ -743,11 +708,11 @@ def _queue_status(root: Path, args, config) -> int:
     advances the durable clock (:func:`otto.adaptations.advance_queue`) — keeping
     every open item's ``opened_at``, so a repeated or concurrent read can never
     reset an escalation deadline — and writes it back through the one merge-safe
-    writer. Routing reuses the one base queue (:mod:`otto.dispatch_queues`):
-    exactly one owner per obligation, the 24-hour ``daily`` boundary marked, and
-    the next role up the declared chain seeing the same identity once it
-    escalates. Declines are read from their tracked shards, so a skip stays
-    visible until it is reopened.
+    writer. Routing is the engine's, over the one base queue
+    (:func:`otto.adaptations.route_adaptation_queue`): exactly one owner per
+    obligation, the 24-hour ``daily`` boundary marked, and the next role up the
+    declared chain seeing the same identity once it escalates. Declines are read
+    from their tracked shards, so a skip stays visible until it is reopened.
     """
     workspace = _workspace(root, config)
     moment = _clock(args)
@@ -756,20 +721,16 @@ def _queue_status(root: Path, args, config) -> int:
         previous, _raised_obligations(root, workspace.config.packs, config), now=moment)
     adaptations.write_queue(root, queue, previous=previous)
     line, session, escalation = _comms_readers(workspace)
-    lease, wake = _runtime_readers(getattr(args, "lease_store", None))
-    view = dispatch_queues.route_adaptation_queue(
+    lease, wake = adaptations.runtime_lease_readers(getattr(args, "lease_store", None))
+    view = adaptations.route_adaptation_queue(
         queue, scope=f"workspace:{workspace.config.name}", line=line, session=session,
         escalation=escalation, lease=lease, wake=wake, now=moment)
     declined = adaptations.declined_passes(root)
     payload = {
         "queue": adaptations.QUEUE_FILE,
         "clock": view.now.isoformat(),
-        "entries": [dispatch_queues.entry_to_dict(entry) for entry in view.entries],
-        "escalated": [dispatch_queues.entry_to_dict(entry)
-                      for role in sorted({entry.next_up() for entry in view.entries
-                                          if entry.next_up()})
-                      for entry in dispatch_queues.role_queue(view, role)
-                      if entry.escalated_from],
+        "entries": [entry.to_dict() for entry in view.entries],
+        "escalated": [copy.to_dict() for copy in view.escalations()],
         "declined": [{"pack": shard.pack, "pass": shard.semantic,
                       "authority": shard.approval, "triggers": list(shard.triggers)}
                      for shard in declined],

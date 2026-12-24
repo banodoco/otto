@@ -19,6 +19,7 @@ import io
 import json
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from unittest import mock
 
 from otto import adaptations as A
 from otto import dispatch_queues as Dq
+from otto import wake
 from otto.cli import main
 from otto.pack_manifest import pack_digest
 
@@ -345,37 +347,63 @@ class DeclineTests(TempMixin):
 # --------------------------------------------------------------------------- #
 
 class RoutingTests(unittest.TestCase):
+    """The route is the engine's: one owner per identity, over the one base queue."""
+
     def escalated(self, hours: float = 25):
         first = A.advance_queue(A.Queue(), [item(causes=("update",))], now=T0)
         return A.advance_queue(first, [item(causes=("update",))], now=at(hours)), first
 
     def test_exactly_one_owner_per_obligation(self):
         queue, _ = self.escalated(hours=1)
-        view = Dq.route_adaptation_queue(queue, now=at(1))
-        self.assertIsInstance(view, Dq.QueueView)
-        self.assertTrue(all(isinstance(entry, Dq.QueueEntry) for entry in view.entries))
+        view = A.route_adaptation_queue(queue, now=at(1))
+        self.assertIsInstance(view, A.RoutedQueue)
+        self.assertTrue(all(isinstance(entry, A.RoutedPass) for entry in view.entries))
         self.assertEqual([entry.owner_role for entry in view.entries], ["orchestrator"])
         self.assertEqual(len({entry.identity for entry in view.entries}), 1)
         self.assertEqual(view.counts_by_owner(), {"orchestrator": 1})
 
+    def test_the_route_projects_the_queue_payload_the_verb_prints(self):
+        queue, _ = self.escalated(hours=1)
+        entry = A.route_adaptation_queue(queue, now=at(1)).entries[0]
+        self.assertEqual(set(entry.to_dict()), {
+            "identity", "obligation_id", "signal_id", "scope", "subject", "owner_role",
+            "action", "opened_at", "due_at", "due_basis", "elapsed_opportunities",
+            "served_slots", "overdue", "escalated_from", "escalation", "evidence",
+            "coverage"})
+        self.assertEqual(entry.to_dict()["identity"],
+                         ["obligation", "cost-accounting", "cost-drivers", "daily"])
+        self.assertEqual(entry.to_dict()["action"], "cleared")  # the declared clear
+
     def test_a_repeated_read_is_identical_and_escalates_once(self):
         queue, _ = self.escalated()
         readers = dict(escalation=lambda role: ("orchestrator", "lead"))
-        first = Dq.route_adaptation_queue(queue, now=at(25), **readers)
-        second = Dq.route_adaptation_queue(queue, now=at(25), **readers)
+        first = A.route_adaptation_queue(queue, now=at(25), **readers)
+        second = A.route_adaptation_queue(queue, now=at(25), **readers)
         self.assertEqual(first, second)
-        copies = [entry for entry in Dq.role_queue(first, "lead") if entry.escalated_from]
+        copies = [entry for entry in first.for_role("lead") if entry.escalated_from]
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].escalated_from, "orchestrator")
         self.assertEqual(copies[0].owner_role, "orchestrator")
         self.assertEqual(copies[0].identity, ("obligation", "cost-accounting", "cost-drivers",
                                               "daily"))
 
+    def test_escalations_group_the_copies_by_the_role_that_sees_them(self):
+        queue, _ = self.escalated()
+        view = A.route_adaptation_queue(
+            queue, escalation=lambda role: ("orchestrator", "lead", "owner"), now=at(25))
+        copies = view.escalations()
+        # One level up only: the copy is visibility for `lead`, never a new owner.
+        self.assertEqual([copy.escalated_from for copy in copies], ["orchestrator"])
+        self.assertEqual([copy.owner_role for copy in copies], ["orchestrator"])
+        self.assertEqual({copy.identity for copy in copies},
+                         {entry.identity for entry in view.entries})
+        self.assertEqual(copies[0].escalation, ("orchestrator", "lead", "owner"))
+
     def test_a_cause_that_has_not_escalated_raises_no_copy(self):
         queue, _ = self.escalated(hours=1)  # inside the period: nothing escalated
-        view = Dq.route_adaptation_queue(queue, escalation=lambda role: ("lead",), now=at(1))
+        view = A.route_adaptation_queue(queue, escalation=lambda role: ("lead",), now=at(1))
         self.assertEqual([entry.escalation for entry in view.entries], [()])
-        self.assertEqual([entry for entry in Dq.role_queue(view, "lead")
+        self.assertEqual([entry for entry in view.for_role("lead")
                           if entry.escalated_from], [])
 
     def test_the_winning_cause_alone_escalates(self):
@@ -397,11 +425,11 @@ class RoutingTests(unittest.TestCase):
             calls.append(("session", role))
             return "session-orch-1"
 
-        view = Dq.route_adaptation_queue(
+        view = A.route_adaptation_queue(
             queue, line=line, session=session, escalation=lambda role: ("lead",), now=at(25))
-        self.assertIn(("line", "orchestrator", Dq.ESCALATION_PURPOSE), calls)
+        self.assertIn(("line", "orchestrator", A.ESCALATION_PURPOSE), calls)
         self.assertIn(("session", "orchestrator"), calls)
-        self.assertEqual(view.entries[0].obligation.evidence,
+        self.assertEqual(view.entries[0].evidence,
                          ("line:orchestrator@projects", "session:session-orch-1"))
 
     def test_routing_reads_the_runtime_for_a_live_lease_and_a_wake(self):
@@ -416,38 +444,87 @@ class RoutingTests(unittest.TestCase):
             observed.append(("wake", role, scope))
             return "wake-3@1767225600"
 
-        view = Dq.route_adaptation_queue(
+        view = A.route_adaptation_queue(
             queue, scope="workspace:demo", lease=lease, wake=wake,
             escalation=lambda role: ("lead",), now=at(25))
         self.assertEqual(observed, [("lease", "orchestrator", "workspace:demo"),
                                     ("wake", "orchestrator", "workspace:demo")])
-        self.assertEqual(view.entries[0].obligation.evidence, ("wake:wake-3@1767225600",))
+        self.assertEqual(view.entries[0].evidence, ("wake:wake-3@1767225600",))
         # A leased obligation is not escalated again.
         self.assertEqual(view.entries[0].escalation, ())
-        self.assertEqual([entry for entry in Dq.role_queue(view, "lead")
+        self.assertEqual([entry for entry in view.for_role("lead")
                           if entry.escalated_from], [])
+
+    def test_the_runtime_readers_project_the_one_lease_document(self):
+        """One store, two readers: the runtime's own record, read and never written.
+
+        ``otto.wake`` owns the write side, so the read model is bound to the
+        document its ``LeaseStore`` actually writes rather than to a copy of it.
+        """
+        path = Path(tempfile.mkdtemp()) / "leases.json"
+        store = wake.LeaseStore(path)
+        opened = time.time()
+        store.acquire(role="orchestrator", session="session-orch-1", account="acct-1",
+                      wake_id="wake-3", now=opened)
+        lease, observe = A.runtime_lease_readers(path)
+        held = lease("orchestrator", "workspace:demo")
+        self.assertIsNotNone(held)
+        self.assertEqual((held.role, held.wake_id), ("orchestrator", "wake-3"))
+        self.assertEqual(observe("orchestrator", "workspace:demo"),
+                         f"wake-3@{int(opened)}")
+        # Another role is never the holder, and a lapsed or released hold is not
+        # an owner being worked.
+        self.assertIsNone(lease("accountant", "workspace:demo"))
+        self.assertFalse(A.RuntimeLease("orchestrator", "wake-3", opened - 1000.0,
+                                        900.0).live(opened))
+        self.assertFalse(A.RuntimeLease("orchestrator", "wake-3", opened, 900.0,
+                                        released_at=opened).live(opened))
+        # The same document read straight: one record, the runtime's keys.
+        self.assertEqual(A.read_runtime_lease(path),
+                         A.RuntimeLease("orchestrator", "wake-3", opened, 900.0))
+        # A store that cannot be read proves nothing, and invents no reader.
+        corrupt = path.parent / "corrupt.json"
+        corrupt.write_text("{not json", encoding="utf-8")
+        self.assertIsNone(A.read_runtime_lease(corrupt))
+        self.assertIsNone(A.read_runtime_lease(path.parent / "absent.json"))
+        self.assertIsNone(A.read_runtime_lease(None))
+        self.assertEqual(A.runtime_lease_readers(None), (None, None))
+        unreadable = A.runtime_lease_readers(corrupt)
+        self.assertIsNone(unreadable[0]("orchestrator", "workspace:demo"))
+        self.assertIsNone(unreadable[1]("orchestrator", "workspace:demo"))
+
+    def test_the_route_scope_contract_matches_the_dispatch_view(self):
+        """One scope spelling: this route and the dispatch views agree, by binding."""
+        from otto import dispatch_types as Dt
+        for scope in ("workspace:demo", "release:v1.2", "lane:pk-11b", "project:x"):
+            self.assertEqual(A.canonical_scope(scope), Dt.canonical_scope(scope))
+        for refused in ("nonsense", "workspace:", "workspace:a b", "", None, 7):
+            with self.assertRaises(ValueError):
+                A.canonical_scope(refused)
+            with self.assertRaises(ValueError):
+                Dt.canonical_scope(refused)
 
     def test_a_lapsed_lease_does_not_suppress_the_escalation(self):
         queue, _ = self.escalated()
-        view = Dq.route_adaptation_queue(
+        view = A.route_adaptation_queue(
             queue, lease=lambda role, scope: None, escalation=lambda role: ("lead",),
             now=at(25))
         self.assertEqual(view.entries[0].escalation, ("lead",))
 
     def test_a_declined_or_superseded_pass_owes_nothing(self):
         queue = A.Queue((item(state="declined"), item("other", state="superseded")))
-        view = Dq.route_adaptation_queue(queue, now=at(25))
+        view = A.route_adaptation_queue(queue, now=at(25))
         self.assertEqual(view.entries, ())
 
     def test_an_unmapped_scope_is_refused(self):
         queue, _ = self.escalated()
         with self.assertRaises(ValueError):
-            Dq.route_adaptation_queue(queue, scope="nonsense", now=at(25))
+            A.route_adaptation_queue(queue, scope="nonsense", now=at(25))
 
     def test_the_period_boundary_is_the_routes_own_clock(self):
         queue, _ = self.escalated(hours=1)
-        self.assertFalse(Dq.route_adaptation_queue(queue, now=at(23)).entries[0].overdue)
-        self.assertTrue(Dq.route_adaptation_queue(queue, now=at(24)).entries[0].overdue)
+        self.assertFalse(A.route_adaptation_queue(queue, now=at(23)).entries[0].overdue)
+        self.assertTrue(A.route_adaptation_queue(queue, now=at(24)).entries[0].overdue)
 
 
 class NoSecondQueueOrSchedulerTests(unittest.TestCase):
@@ -615,8 +692,8 @@ class CliTests(unittest.TestCase):
         self.assertFalse(lease.exists())
 
     def test_a_workspace_with_no_lease_store_yields_no_runtime_reader(self):
-        with mock.patch.object(Dq, "route_adaptation_queue",
-                               wraps=Dq.route_adaptation_queue) as spy:
+        with mock.patch.object(A, "route_adaptation_queue",
+                               wraps=A.route_adaptation_queue) as spy:
             status, out, err = self.invoke("status", "--json")
         self.assertEqual(status, 0, err)
         self.assertTrue(spy.called)
@@ -683,7 +760,7 @@ class IdentityTests(unittest.TestCase):
 
     def test_one_identity_per_record_is_reported_once_with_its_cause(self):
         queue = A.Queue((item("a"), item("b", pack="other")))
-        view = Dq.route_adaptation_queue(queue, now=T0)
+        view = A.route_adaptation_queue(queue, now=T0)
         self.assertEqual(len({entry.identity for entry in view.entries}), 2)
         with self.assertRaises(A.AdaptationRefused):
             A.advance_queue(A.Queue(), [item(), item()], now=T0)

@@ -5,6 +5,8 @@ fact recorded for it. This module is that comparison, and the lossless material
 it compares: the reconstructible snapshot cache, the tracked provenance shard,
 the lossless ownership (span) map, the per-format target adapters, the closed
 per-pass state machine and the binding input-change detector.
+The *route* (§15) completes the queue's surface: one owner per obligation,
+derived from the durable queue with the comms and runtime readers injected.
 
 The ``.otto/`` split (contract §4) is one namespace with exactly one
 tracked-versus-gitignored line:
@@ -65,6 +67,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import tomllib
 
 from .outcomes import Refused
@@ -93,6 +96,9 @@ __all__ = [
     "CAUSE_PRECEDENCE", "winning_cause", "QueueItem", "Queue",
     "render_queue", "read_queue", "write_queue", "advance_queue",
     "adaptation_queue", "ADAPTATION_OBLIGATION",
+    "ESCALATION_PURPOSE", "DEFAULT_SCOPE", "canonical_scope", "RuntimeLease",
+    "read_runtime_lease", "runtime_lease_readers",
+    "RoutedPass", "RoutedQueue", "route_adaptation_queue",
     "decline_pass", "reopen_pass", "declined_passes",
 ]
 
@@ -1487,6 +1493,345 @@ def adaptation_queue(passes: Iterable[Pass], workspace: Workspace, *, history: b
     check_schedules([{"id": item.semantic, "role": item.role, "due": item.due}
                      for item in items])
     return tuple(sorted(items))
+
+
+# -- §15: the route — one owner per obligation (PK-11b) -------------------- #
+#
+# The route is a *read* over the durable queue above: it decides which open pass
+# is owed by which role, what ends it, and which role above the owner sees the
+# same identity once the winning cause has escalated. It is the engine's because
+# every caller that returns it — the CLI's ``packs`` verbs today — sits at or
+# above the application stratum, while the engine is where the obligation's own
+# primitive lives. Nothing here stores a second queue and nothing ticks: the
+# readers are injected ports, so this module still reads no workspace and no
+# runtime of its own.
+
+#: The one escalation purpose a role's line is resolved with. Comms owns the line
+#: policy, so the route never names a board or a session itself.
+ESCALATION_PURPOSE = "report"
+
+#: The scope a route labels its records with when its caller names none.
+DEFAULT_SCOPE = "workspace:workspace"
+
+_SCOPE = re.compile(r"(workspace|release|lane|project):[^:\s]+")
+
+#: The runtime's lease-store document, as the runtime writes it (:mod:`otto.wake`
+#: owns the write side): one JSON document ``{"schema": 1, "lease": {...}}``. A
+#: route reads it at source — the runtime is a *provider* of the observation, not
+#: a caller — so the read model lives with the route that consults it.
+LEASE_SCHEMA = 1
+#: A hold that names no TTL is good for one cold boot (``otto.wake``'s default).
+LEASE_TTL_SECONDS = 15 * 60.0
+
+
+def canonical_scope(value: Any) -> str:
+    """The one canonical scope spelling, or a refusal by name.
+
+    ``otto.dispatch_types`` owns this contract for the dispatch views; the route
+    labels its own records, and a scope it cannot spell is refused rather than
+    served (a test binds the two spellings).
+    """
+    if not isinstance(value, str) or not _SCOPE.fullmatch(value):
+        raise AdaptationRefused(
+            "scope", f"expected an exact canonical scope, not {value!r}")
+    return value
+
+
+@dataclass(frozen=True)
+class RuntimeLease:
+    """The runtime's current hold on one role, as a route reads it.
+
+    A *read model*, not a second lease: the runtime acquires, renews and releases
+    the record, and a route only ever asks whether an owner is already being
+    worked. Nothing here is written, and no observation is invented for a store
+    that cannot be read.
+    """
+
+    role: str
+    wake_id: str
+    acquired_at: float
+    ttl_seconds: float = LEASE_TTL_SECONDS
+    released_at: float | None = None
+
+    @property
+    def expires_at(self) -> float:
+        return self.acquired_at + self.ttl_seconds
+
+    def live(self, now: float) -> bool:
+        """True while the hold is unreleased and inside its TTL."""
+        return self.released_at is None and now < self.expires_at
+
+
+def _number(value: Any) -> float | None:
+    """One finite number, or ``None`` for anything else (``bool`` is not a number)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def read_runtime_lease(path: str | Path | None) -> RuntimeLease | None:
+    """The runtime's current hold, or ``None`` when the store proves nothing.
+
+    An absent, unreadable, unparsable or foreign-schema store — and one whose
+    holder record is incomplete — yields no observation rather than an invented
+    one: a verb that cannot read the runtime's record must never conclude that a
+    role is idle.
+    """
+    if path is None:
+        return None
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, Mapping) or document.get("schema") != LEASE_SCHEMA:
+        return None
+    holder = document.get("lease")
+    if not isinstance(holder, Mapping):
+        return None
+    role, wake_id = holder.get("role"), holder.get("wake_id")
+    acquired = _number(holder.get("acquired_at"))
+    ttl = _number(holder.get("ttl_seconds", LEASE_TTL_SECONDS))
+    released = holder.get("released_at")
+    if not isinstance(role, str) or not isinstance(wake_id, str) or acquired is None \
+            or ttl is None or ttl <= 0:
+        return None
+    if released is None:
+        return RuntimeLease(role, wake_id, acquired, ttl, None)
+    moment = _number(released)
+    # An unreadable release time never reads as "still held".
+    return None if moment is None else RuntimeLease(role, wake_id, acquired, ttl, moment)
+
+
+def runtime_lease_readers(path: str | Path | None):
+    """The runtime readers a route consults: ``(lease, wake)``, from one store.
+
+    Both readers project the one document (the hold names its ``wake_id``), and
+    the *lease alone* decides whether an owner is being worked, so the two can
+    never disagree about the same record. ``None`` reads no store at all, and a
+    store that cannot be read yields no observation.
+    """
+    if path is None:
+        return None, None
+
+    def current() -> RuntimeLease | None:
+        return read_runtime_lease(path)
+
+    def lease(role, scope):
+        held = current()
+        return held if held is not None and held.role == role \
+            and held.live(time.time()) else None
+
+    def wake(role, scope):
+        held = current()
+        if held is None or held.role != role:
+            return None
+        return f"{held.wake_id}@{int(held.acquired_at)}"
+
+    return lease, wake
+
+
+@dataclass(frozen=True)
+class RoutedPass:
+    """One open pass, routed to its one owner, with the facts the queue shows.
+
+    The record *wraps* the durable :class:`QueueItem` it was routed from, so the
+    identity, the owner, the declared ``due`` rule, the clear condition and the
+    durable ``opened_at`` clock are the queue's own and nothing is stored twice.
+    ``escalation`` is the declared chain above the owner, resolved only once the
+    winning cause (:data:`CAUSE_PRECEDENCE`) has escalated and the owner holds no
+    live lease; ``escalated_from`` marks a copy, which is *visibility* only and
+    never a second owner.
+    """
+
+    item: QueueItem
+    scope: str = DEFAULT_SCOPE
+    now: datetime | None = None
+    escalation: tuple[str, ...] = ()
+    evidence: tuple[str, ...] = ()
+    escalated_from: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "escalation", tuple(str(r) for r in self.escalation))
+        object.__setattr__(self, "evidence", tuple(str(e) for e in self.evidence))
+        if self.now is not None:
+            object.__setattr__(self, "now", _moment(_iso(self.now)))
+
+    @property
+    def identity(self) -> tuple[str, str, str, str]:
+        """The one obligation identity: what the route is keyed by."""
+        return ("obligation", self.item.pack, self.item.semantic, self.item.due)
+
+    @property
+    def obligation_id(self) -> str:
+        return ":".join(self.identity)
+
+    @property
+    def signal_id(self) -> str:
+        return f"adaptation-due:{self.item.pack}/{self.item.semantic}"
+
+    @property
+    def owner_role(self) -> str:
+        return self.item.role
+
+    @property
+    def action(self) -> str:
+        """The declared clear condition: what ends the obligation."""
+        return self.item.clear
+
+    @property
+    def opened_at(self) -> datetime | None:
+        """The durable clock: the instant this opening was first observed."""
+        return _moment(self.item.opened_at) if self.item.opened_at else self.now
+
+    @property
+    def due_at(self) -> datetime | None:
+        """The declared period's boundary, measured from the durable opening."""
+        if self.item.opened_at:
+            return self.item.due_at()
+        opened = self.opened_at
+        if opened is None:
+            return None
+        return opened + timedelta(seconds=period_seconds(self.item.due))
+
+    @property
+    def overdue(self) -> bool:
+        """Whether the opening has stood for its whole period by the route's clock."""
+        due = self.due_at
+        if due is None or self.now is None:
+            return False
+        return _moment(_iso(self.now)) >= due
+
+    def next_up(self) -> str | None:
+        """The single role above the owner in the declared chain, if any."""
+        chain = self.escalation
+        if not chain:
+            return None
+        if self.owner_role in chain:
+            index = chain.index(self.owner_role)
+            return chain[index + 1] if index + 1 < len(chain) else None
+        return chain[0]
+
+    def escalated_copy(self) -> "RoutedPass":
+        """The *same* identity, labelled for the next role up the chain."""
+        return replace(self, escalated_from=self.owner_role)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The record's plain projection: the queue's own fields, and the route's."""
+        opened = self.opened_at
+        due = self.due_at
+        return {
+            "identity": list(self.identity),
+            "obligation_id": self.obligation_id,
+            "signal_id": self.signal_id,
+            "scope": self.scope,
+            "subject": self.item.pack,
+            "owner_role": self.owner_role,
+            "action": self.action,
+            "opened_at": opened.isoformat() if opened else None,
+            "due_at": due.isoformat() if due else None,
+            "due_basis": "declared",
+            "elapsed_opportunities": None,
+            "served_slots": None,
+            "overdue": self.overdue,
+            "escalated_from": self.escalated_from,
+            "escalation": list(self.escalation),
+            "evidence": list(self.evidence),
+            "coverage": "complete",
+        }
+
+
+@dataclass(frozen=True)
+class RoutedQueue:
+    """One route of the durable queue: the open passes, one record per identity."""
+
+    entries: tuple[RoutedPass, ...] = ()
+    now: datetime | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "entries", tuple(self.entries))
+
+    def counts_by_owner(self) -> Mapping[str, int]:
+        """How many identities each role owes."""
+        counts: dict[str, int] = {}
+        for entry in self.entries:
+            counts[entry.owner_role] = counts.get(entry.owner_role, 0) + 1
+        return counts
+
+    def for_scope(self, scope: str | None = None) -> tuple[RoutedPass, ...]:
+        """The records inside one span (``None`` is every record)."""
+        if scope is None:
+            return self.entries
+        return tuple(entry for entry in self.entries if entry.scope == scope)
+
+    def for_role(self, role: str, scope: str | None = None) -> tuple[RoutedPass, ...]:
+        """One role's queue: its own obligations plus its overdue escalations."""
+        result = []
+        for entry in self.for_scope(scope):
+            if entry.owner_role == role:
+                result.append(entry)
+            elif entry.overdue and entry.next_up() == role:
+                result.append(entry.escalated_copy())
+        return tuple(result)
+
+    def escalations(self) -> tuple[RoutedPass, ...]:
+        """Every escalation copy this route raises, grouped by the role that sees it."""
+        roles = sorted({role for role in (e.next_up() for e in self.entries) if role})
+        return tuple(copy for role in roles for copy in self.for_role(role)
+                     if copy.escalated_from)
+
+
+def route_adaptation_queue(queue: Queue, *, scope: str = DEFAULT_SCOPE, line=None,
+                           session=None, escalation=None, lease=None, wake=None,
+                           now: Any = None) -> RoutedQueue:
+    """Route the durable queue to exactly one owner per identity.
+
+    ``queue`` is *this* module's durable record, and the route adds **no second
+    queue and no scheduler**: the period that makes an obligation due is the
+    declared ``due`` rule read through the due core, and nothing here ticks or
+    wakes. A declined or superseded pass owes nothing, so only the queue's open
+    records (:meth:`Queue.open`) route at all.
+
+    Every reader is an injected port, so the route reads no workspace and no
+    runtime of its own: ``line``/``session`` resolve a role's board and session
+    from the comms projection and ``escalation`` its declared chain, while
+    ``lease``/``wake`` observe the runtime (see :func:`runtime_lease_readers`).
+    An owner that already holds a live lease is being worked, so its obligation
+    carries no chain and :meth:`RoutedQueue.for_role` therefore raises no copy for
+    it, and a wake observation is carried as evidence.
+
+    Escalation is **per cause**: only the winning cause escalates, and only while
+    the durable record lists it in ``escalated`` — a set — so the same cause never
+    escalates twice and a repeated read is identical.
+    """
+    moment = _moment(_iso(now if now is not None else datetime.now(timezone.utc)))
+    place = canonical_scope(scope)
+    entries = []
+    for item in queue.open():
+        evidence = []
+        if callable(line):
+            resolved = line(item.role, ESCALATION_PURPOSE)
+            if resolved:
+                evidence.append(f"line:{resolved}")
+        if callable(session):
+            resolved = session(item.role)
+            if resolved:
+                evidence.append(f"session:{resolved}")
+        held = lease(item.role, place) if callable(lease) else None
+        observed = wake(item.role, place) if callable(wake) else None
+        if observed is not None:
+            evidence.append(f"wake:{observed}")
+        cause = winning_cause(item.causes)
+        escalating = bool(cause) and cause in item.escalated and held is None
+        chain = tuple(str(role) for role in (
+            escalation(item.role) if escalating and callable(escalation) else ()))
+        entries.append(RoutedPass(
+            item, place, moment, chain, tuple(evidence), None))
+    ordered = tuple(sorted(entries, key=lambda e: (
+        str(e.owner_role), str(e.scope), e.obligation_id)))
+    return RoutedQueue(ordered, moment)
 
 
 # -- §6/§15: the per-pass decline, the one legal skip ---------------------- #
