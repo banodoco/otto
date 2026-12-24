@@ -135,6 +135,13 @@ def _parser() -> argparse.ArgumentParser:
     packs = commands.add_parser("packs", help="inspect and validate packs")
     from . import pack_cli
     pack_cli.add_arguments(packs)
+    tool = commands.add_parser(
+        "tool", help="run one declared pack tool in isolation",
+        description="Run one operation of a tool a selected pack declares, out "
+                    "of process, under the ref-only .otto/trust.toml grant and "
+                    "its tamper-before-execution byte check. Nothing runs that "
+                    "the grant does not name.")
+    pack_cli.add_tool_arguments(tool)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -4734,6 +4741,10 @@ def main(argv: list[str] | None = None) -> int:
             from . import config as workspace_config
             from .pack_cli import run as packs_run
             return packs_run(args.root, args, workspace_config)
+        if args.command == "tool":
+            from . import config as workspace_config
+            from .pack_cli import run_tool as tool_run
+            return tool_run(args.root, args, workspace_config)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":
