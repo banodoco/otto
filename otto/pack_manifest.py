@@ -21,6 +21,8 @@ Refusal sites (contract §14 — this module is the ``pack_manifest.py`` site):
 * unmet or version-incompatible ``requires.packs`` — :func:`resolve_requires`
 * a vendored tree that is not the recorded one — :func:`verify_selection`
   (``digest``, ``symlink``, ``escape``, ``missing``, ``identity``)
+* a malformed/unknown ``[[contributes.checks]]`` declaration — :func:`declared_checks`
+  (``check-declaration``, ``unknown-key``)
 """
 from __future__ import annotations
 
@@ -46,6 +48,19 @@ __all__ = [
     "resolve_requires",
     "verify_selection",
     "plan_remove",
+    "CheckDecl",
+    "declared_checks",
+    "CHECK_KEYS",
+    "CHECK_KINDS",
+    "RATCHET_DIRECTIONS",
+    "FORBIDDEN_REVIEW_OPERATIONS",
+    "RATCHET_PATH",
+    "FORBIDDEN_OPERATION",
+    "OWNER_APPROVAL_REQUIRED",
+    "refused_review_operation",
+    "ratchet_state",
+    "ratchet_scope",
+    "ratchet_removal_scope",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -61,6 +76,30 @@ TOP_LEVEL_KEYS = frozenset(
 REQUIRES_KEYS = frozenset({"capabilities", "packs", "rules"})
 #: The closed ``[[bindings]]`` key set — all four are required (contract §9).
 BINDING_KEYS = frozenset({"id", "instructions", "schema", "proof"})
+
+#: The closed ``[[contributes.checks]]`` key set (PK-8). The contract fixes
+#: ``id``, ``kind`` and ``operation`` (§2, §15); the card adds exactly the
+#: modifiers its pack checks need — ``floor``/``direction`` for the ratchet and
+#: ``for_each``/``only_changed`` for the changed-only fan-out — and nothing
+#: else, so the surface stays a refusal site rather than an open table.
+CHECK_KEYS = frozenset(
+    {"id", "kind", "operation", "floor", "direction", "for_each", "only_changed"})
+#: The two check engines a pack may declare: a provider call and a backend assert.
+CHECK_KINDS = frozenset({"assert_backend", "provider_call"})
+#: The ratchet directions; ``raise`` may only keep or lift the floor.
+RATCHET_DIRECTIONS = frozenset({"raise", "lower"})
+
+#: Governed blind-review operations a pack may **never** declare or run itself.
+#: Otto alone dispatches ``investigation_batches`` through governed routes, and
+#: only its own ``review-start``/``review-verdict`` lifecycle governs candidate
+#: rounds, independence and allowance (plan, "Robustness repairs").
+FORBIDDEN_REVIEW_OPERATIONS = frozenset(
+    {"run-batches", "external-start", "external-submission"})
+#: The tracked ratchet state: one floor per ``(pack, check)`` (contract §4).
+RATCHET_PATH = ".otto/ratchet.toml"
+#: Refusal/finding codes the check surfaces carry.
+FORBIDDEN_OPERATION = "forbidden-operation"
+OWNER_APPROVAL_REQUIRED = "owner-approval-required"
 
 #: Keys whose string values name a file *inside* the pack; each must resolve
 #: within the pack root, or the pack is refused (``escape``).
@@ -95,6 +134,112 @@ class PackRefusal:
 
     def __iter__(self) -> Iterator[str]:
         return iter((self.site, self.code, self.detail))
+
+
+@dataclass(frozen=True)
+class CheckDecl:
+    """One ``[[contributes.checks]]`` entry — **data, never authority** (PK-8).
+
+    ``kind`` selects the engine (:data:`CHECK_KINDS`), ``operation`` names the
+    declared operation or backend it runs, ``floor`` is the below-floor the
+    result must not fall under, ``direction`` is the ratchet (``raise`` may only
+    keep or lift the floor), and ``for_each``/``only_changed`` fan a check out
+    over changed files. A declaration only says *what* may be asserted; running
+    it is the out-of-process, granted path (``otto.tool_runner``).
+    """
+
+    id: str
+    kind: str
+    operation: str = ""
+    floor: float | None = None
+    direction: str = "raise"
+    for_each: tuple[str, ...] = ()
+    only_changed: bool = False
+    pack: str = ""
+
+    @property
+    def ratchet(self) -> bool:
+        """Whether this check carries a floor whose ratchet is enforced."""
+        return self.floor is not None
+
+
+def refused_review_operation(operation: str) -> str | None:
+    """The refusal detail for a governed blind-review operation, or ``None``.
+
+    A pack declares checks; it never governs a candidate round. The three
+    governed operations — running blind batches, starting an external review and
+    submitting outward — are refused by name, whatever else is declared.
+    """
+    if operation in FORBIDDEN_REVIEW_OPERATIONS:
+        return (f"forbidden operation {operation!r} [{FORBIDDEN_OPERATION}]: a pack "
+                "may not run or submit a blind review; only Otto review-start/"
+                "review-verdict govern candidate rounds")
+    return None
+
+
+def ratchet_state(root: os.PathLike[str] | str) -> tuple[
+        dict[str, dict[str, float]], list[str]]:
+    """Read the tracked ratchet state as ``pack -> check -> floor``."""
+    path = Path(root) / RATCHET_PATH
+    if not path.is_file():
+        return {}, []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {}, [f"{RATCHET_PATH}: {exc}"]
+    return parse_ratchet_state(text)
+
+
+def parse_ratchet_state(text: str) -> tuple[dict[str, dict[str, float]], list[str]]:
+    """Parse ratchet-state TOML: ``pack -> check -> floor``.
+
+    Only floors live here. An approval is **never** read from this file: the one
+    authority a floor change may cite is the out-of-band, host-attested record
+    the ``packs-ratchet`` check verifies (D-1), so a table of free-text approvals
+    in the pull request's own tree can never move a floor.
+    """
+    try:
+        data = tomllib.loads(text)
+    except (OSError, ValueError) as exc:
+        return {}, [f"{RATCHET_PATH}: {exc}"]
+    state: dict[str, dict[str, float]] = {}
+    for pack, checks in data.items():
+        if not isinstance(checks, dict):
+            return {}, [f"{RATCHET_PATH}: {pack} must be a table of check floors"]
+        floors: dict[str, float] = {}
+        for name, value in checks.items():
+            if isinstance(value, (dict, list)):  # a nested table is not a floor
+                return {}, [f"{RATCHET_PATH}: {pack}.{name} is not a floor"]
+            try:
+                floors[str(name)] = float(value)
+            except (TypeError, ValueError):
+                return {}, [f"{RATCHET_PATH}: {pack}.{name} is not a floor"]
+        state[str(pack)] = floors
+    return state, []
+
+
+#: The declared ``action`` a ratchet-floor approval is bound to.
+RATCHET_APPROVAL_ACTION = "pack.ratchet"
+
+
+def ratchet_scope(pack: str, check: str, from_floor: float, to_floor: float) -> str:
+    """The canonical ``scope`` binding one approval to exactly one floor change.
+
+    One home for the string a writer records and a verifier checks, so the two
+    can never drift: ``<pack>.<check>:<from>-><to>`` with ``%g`` floors.
+    """
+    return f"{pack}.{check}:{from_floor:g}->{to_floor:g}"
+
+
+def ratchet_removal_scope(pack: str, check: str, from_floor: float) -> str:
+    """The canonical ``scope`` authorizing the outright removal of a floor.
+
+    A floor recorded at the base may be lowered (with approval) but never
+    silently deleted — a deletion would erase the ratchet and hand the next
+    change a free floor — so a removal is a floor change that needs the same
+    approval, bound here to ``<pack>.<check>:<from>->removed``.
+    """
+    return f"{pack}.{check}:{from_floor:g}->removed"
 
 
 @dataclass(frozen=True)
@@ -310,6 +455,81 @@ def _bindings(value: Any, manifest_path: Path) -> tuple[BindingDecl, ...]:
         declarations.append(BindingDecl(
             binding_id, str(entry["instructions"]), str(entry["schema"]),
             str(entry["proof"])))
+    return tuple(declarations)
+
+
+def declared_checks(contributes: Mapping[str, Any] | None, *,
+                    pack: str = "") -> tuple[CheckDecl, ...]:
+    """Read ``[[contributes.checks]]`` out of one pack manifest, as inert data.
+
+    The key set is closed (``unknown-key``), the kind must be one of
+    :data:`CHECK_KINDS`, the direction one of :data:`RATCHET_DIRECTIONS`, a
+    ``floor`` must be numeric, and ``for_each`` a non-empty list of globs; a
+    duplicate id is refused rather than silently ordered, and a governed
+    blind-review operation is refused by name (:data:`FORBIDDEN_REVIEW_OPERATIONS`).
+    Nothing is executed here — a declaration only says what *may* be asserted.
+    """
+    if not contributes:
+        return ()
+    entries = contributes.get("checks")
+    if entries is None:
+        return ()
+    if not isinstance(entries, list):
+        raise PackRefused(
+            "check-declaration",
+            f"{pack or 'pack'}: contributes.checks must be an array of tables")
+    declarations: list[CheckDecl] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        where = f"{pack or 'pack'} contributes.checks[{index}]"
+        if not isinstance(entry, dict):
+            raise PackRefused("check-declaration", f"{where} must be a table")
+        unknown = sorted(set(entry) - CHECK_KEYS)
+        if unknown:
+            raise PackRefused(
+                "unknown-key", f"{where}: unknown key(s): {', '.join(unknown)}")
+        missing = sorted({"id", "kind"} - set(entry))
+        if missing:
+            raise PackRefused(
+                "check-declaration", f"{where}: missing {', '.join(missing)}")
+        check_id = str(entry["id"])
+        if check_id in seen:
+            raise PackRefused(
+                "check-declaration", f"{where}: duplicate check id {check_id!r}")
+        seen.add(check_id)
+        kind = entry["kind"]
+        if kind not in CHECK_KINDS:
+            raise PackRefused(
+                "check-declaration",
+                f"{where}: unknown check kind {kind!r}; expected one of "
+                f"{sorted(CHECK_KINDS)}")
+        operation = str(entry.get("operation", ""))
+        if not operation:
+            raise PackRefused(
+                "check-declaration", f"{where}: {kind} check needs an operation")
+        if operation in FORBIDDEN_REVIEW_OPERATIONS:
+            raise PackRefused(
+                FORBIDDEN_OPERATION,
+                f"{where}: {refused_review_operation(operation)}")
+        floor = entry.get("floor")
+        if floor is not None and (not isinstance(floor, (int, float))
+                                  or isinstance(floor, bool)):
+            raise PackRefused("check-declaration", f"{where}: floor must be a number")
+        direction = str(entry.get("direction", "raise"))
+        if direction not in RATCHET_DIRECTIONS:
+            raise PackRefused(
+                "check-declaration",
+                f"{where}: direction must be one of {sorted(RATCHET_DIRECTIONS)}")
+        patterns = entry.get("for_each", [])
+        if not isinstance(patterns, list) or not all(
+                isinstance(p, str) and p for p in patterns):
+            raise PackRefused(
+                "check-declaration",
+                f"{where}: for_each must be a non-empty list of glob strings")
+        declarations.append(CheckDecl(
+            check_id, str(kind), operation,
+            None if floor is None else float(floor), direction,
+            tuple(patterns), bool(entry.get("only_changed", False)), pack))
     return tuple(declarations)
 
 

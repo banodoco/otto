@@ -27,6 +27,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -436,14 +437,36 @@ class ClaimTests(LaunchCase):
         self.assertEqual(
             custody_epoch(self.binding_store(), "astrid-dev::orchestrator::timeline-fit"), 0)
 
-    def test_the_receipt_is_a_board_ready_claim_fragment(self):
+    def test_the_receipt_is_a_board_ready_redemption_record(self):
         result = self.claim(self.launch()["appointment"]["appointment_id"])
         receipt = result["receipt_markdown"]
-        self.assertTrue(receipt.startswith(f"<!-- otto:claim:{result['appointment_id']} -->"))
-        self.assertIn("**CLAIM** — role `orchestrator`", receipt)
+        lines = receipt.splitlines()
+
+        # The machine-readable marker is the first line and the only contract
+        # a board parser needs to find this redemption.
+        self.assertEqual(lines[0], f"<!-- otto:claim:{result['appointment_id']} -->")
+        self.assertTrue(receipt.endswith("\n") and not receipt.endswith("\n\n"))
+
+        # No standalone CLAIM survives — not as bold prose, not as a bare line.
+        self.assertEqual(
+            [line for line in lines if re.match(r"^\s*(?:\*\*)?CLAIM\b", line)], [])
+
+        # Every line below the marker is a `- key: value` record line, and the
+        # record still parses back to the appointment facts.
+        record: dict[str, str] = {}
+        for line in lines[1:]:
+            self.assertTrue(line.startswith("- "), f"unstructured line: {line!r}")
+            key, sep, value = line[2:].partition(":")
+            self.assertTrue(sep, f"record line has no key: {line!r}")
+            record[key.strip()] = value.strip().strip("`")
+        self.assertEqual(record["role"], "orchestrator")
+        self.assertEqual(record["workspace"], "astrid-dev")
+        self.assertEqual(record["target"], "timeline-fit")
+        self.assertEqual(record["appointment"], result["appointment_id"])
+        self.assertEqual(record["claimant"], "orchestrator-agent")
+        self.assertEqual(record["state"], "redeemed")
+        self.assertEqual(record["receipt"], result["receipt_id"])
         self.assertIn("- epoch: `1` (was `0`)", receipt)
-        self.assertIn(f"- receipt: `{result['receipt_id']}`", receipt)
-        self.assertIn("- state: `redeemed`", receipt)
 
     def test_the_receipt_can_be_written_for_posting(self):
         target = self.root / "receipts" / "claim.md"
