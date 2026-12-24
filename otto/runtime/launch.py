@@ -132,6 +132,9 @@ __all__ = [
     "render_claim_receipt",
     "launch_role",
     "claim_role",
+    "DEFAULT_MIN_DISK_MIB",
+    "HostPreflight",
+    "evaluate_host_preflight",
 ]
 
 LAUNCH_SCHEMA_VERSION = "launch/1"
@@ -654,6 +657,46 @@ def _as_argv(value: Any) -> tuple[str, ...]:
     if isinstance(value, (list, tuple)):
         return tuple(str(item) for item in value)
     raise ValueError(f"command must be a string or an array of strings, got {value!r}")
+
+
+# --------------------------------------------------------------------------- #
+# host pre-flight
+# --------------------------------------------------------------------------- #
+#: Free disk a host needs before it is admitted.
+DEFAULT_MIN_DISK_MIB = 5120
+
+
+@dataclass(frozen=True)
+class HostPreflight:
+    """An admission verdict; ``reason`` names the refusal and is empty when admitted."""
+
+    admitted: bool
+    reason: str = ""
+    detail: str = ""
+
+
+def evaluate_host_preflight(disk_free_mib: float | None, setup_marker_text: str | None, *,
+                            min_disk_mib: int = DEFAULT_MIN_DISK_MIB) -> HostPreflight:
+    """Judge already-observed host facts, refusing anything short of proof.
+
+    The setup marker is a JSON object whose ``status`` is ``"ok"`` once setup
+    succeeded. Refusals: ``LOW_DISK`` (below the floor, or unobserved),
+    ``SETUP_MARKER_UNPARSEABLE`` (absent, not that JSON shape) and
+    ``SETUP_MARKER_FAILED`` (any other status).
+    """
+    if disk_free_mib is None or not disk_free_mib >= min_disk_mib:
+        return HostPreflight(False, "LOW_DISK",
+                             f"free disk {disk_free_mib} MiB, need {min_disk_mib} MiB")
+    try:
+        marker = json.loads(setup_marker_text or "")
+    except ValueError as exc:
+        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", f"not JSON: {exc}")
+    status = marker.get("status") if isinstance(marker, dict) else None
+    if not isinstance(status, str):
+        return HostPreflight(False, "SETUP_MARKER_UNPARSEABLE", "no string 'status' field")
+    if status != "ok":
+        return HostPreflight(False, "SETUP_MARKER_FAILED", f"setup status is {status!r}")
+    return HostPreflight(True)
 
 
 # --------------------------------------------------------------------------- #

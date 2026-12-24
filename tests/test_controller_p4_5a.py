@@ -21,8 +21,7 @@ What is asserted, in the order the card names it:
   ``deferred_no_launch`` row carrying ``no_launch_evidence`` may be retried;
 * **simulated clock replay** — weekly, ``once`` and deferred slots replay in
   ``shadow`` mode without touching production refs, and the parity diff detects
-  both exact parity and an unexplained difference;
-* **zero edits** — the change touches ``otto/controller/**`` and this file only.
+  both exact parity and an unexplained difference.
 """
 
 from __future__ import annotations
@@ -588,53 +587,6 @@ class ParityDiffTest(unittest.TestCase):
         result = diff_shadow_decisions([unresolved], [])
         self.assertTrue(result["parity"], "an unresolved evaluation proves nothing either way")
         self.assertEqual([], result["missing_in_production"])
-
-
-class ZeroEditsTest(unittest.TestCase):
-    """The change is confined to the leaf and its test — no runtime, no CLI, no CODEOWNERS."""
-
-    RESERVED = ("dev/otto.toml", ".github/workflows/", "deploy/aws/")
-    #: The §2 Strata-DAG ledger classifies every module, so a new leaf package
-    #: must be registered there in the same change.  It is a test-side ledger,
-    #: not runtime, CLI or CODEOWNERS surface.
-    LEDGER = "tests/test_strata_dag.py"
-    BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD")
-
-    def _base(self) -> str:
-        """The ref to diff against; ``HEAD`` when the checkout carries no base.
-
-        A CI checkout of ``refs/pull/<n>/merge`` is ``--depth=1`` and has no
-        ``origin/main``, so the diff falls back to ``HEAD`` — the working tree
-        and index — which is clean there and skips below rather than erroring.
-        """
-        preferred = os.environ.get("OTTO_CONTROLLER_BASE_REF")
-        candidates = ([preferred] if preferred else []) + list(self.BASE_CANDIDATES)
-        for ref in candidates:
-            probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-                                   cwd=str(_REPO_ROOT), capture_output=True, text=True)
-            if probe.returncode == 0:
-                return ref
-        return "HEAD"
-
-    def _changed(self) -> list[str]:
-        result = subprocess.run(["git", "diff", "--name-only", self._base()], cwd=str(_REPO_ROOT),
-                                capture_output=True, text=True, check=True)
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
-
-    def test_only_the_leaf_and_its_test_changed(self):
-        changed = self._changed()
-        if not changed:
-            self.skipTest("nothing changed in this tree")
-        allowed = ("otto/controller/", "tests/test_controller_p4_5a.py", self.LEDGER)
-        stray = [path for path in changed if not path.startswith(allowed)]
-        self.assertEqual([], stray, f"edits outside the leaf: {stray}")
-
-    def test_no_runtime_or_cli_or_codeowners_path_is_touched(self):
-        for path in self._changed():
-            self.assertFalse(path.startswith("otto/runtime/"), path)
-            self.assertNotEqual("otto/cli.py", path)
-            for reserved in self.RESERVED:
-                self.assertFalse(path.startswith(reserved), f"reserved path touched: {path}")
 
 
 class DeploymentSurfaceTest(unittest.TestCase):

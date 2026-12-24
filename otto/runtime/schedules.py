@@ -738,3 +738,134 @@ def check_comms_schedule_drift(workspace: object) -> list[str]:
         return []
     return projection_drift(briefs, bindings,
                             default_check_in=_workspace_check_in(workspace))
+
+
+# --------------------------------------------------------------------------- #
+# operational invariants: pure audits over declared schedules and observed facts
+# --------------------------------------------------------------------------- #
+#
+# Each takes schedule mappings (``id``/``name``, ``kind``, ``schedule``, ``enabled``
+# and the optional ``controller``, ``host``, ``plan``), reads no clock and no host,
+# and returns findings (an empty list is a pass). A disabled schedule is ignored.
+
+#: A scheduled host with less lease than this left is due for renewal now.
+MIN_LEASE_MINUTES = 180
+
+_CRON_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_CRON_BOUNDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+_MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _enabled(schedules: Iterable[dict]) -> Iterable[tuple[str, dict]]:
+    for row in schedules:
+        if row.get("enabled", True):
+            yield str(row.get("id") or row.get("schedule_id") or row.get("name") or ""), row
+
+
+def _cron_sets(expression: object) -> list[set[int]]:
+    """The five allowed-value sets of a cron expression, or ``ValueError``.
+
+    Mirrors the dialect of ``otto.controller.runner`` (weekday 0 is Monday), which
+    this pack may not import: ``packs`` may not depend on ``adapters``.
+    """
+    fields = str(expression).split()
+    if len(fields) != 5:
+        raise ValueError(f"cron {expression!r} is not five fields")
+    sets: list[set[int]] = []
+    for index, (text, (low, high)) in enumerate(zip(fields, _CRON_BOUNDS)):
+        allowed: set[int] = set()
+        for part in text.split(","):
+            name = part.strip().lower()[:3]
+            if index == 4 and name in _CRON_WEEKDAYS:
+                allowed.add(_CRON_WEEKDAYS.index(name))
+                continue
+            if index == 4 and name.isdigit() and "/" not in part and "-" not in part:
+                allowed.add(int(part) % 7)
+                continue
+            part, _, step = part.partition("/")
+            if part == "*":
+                start, end = low, high
+            else:
+                first, dash, last = part.partition("-")
+                start, end = int(first), int(last if dash else first)
+            allowed.update(range(start, end + 1, int(step) if step else 1))
+        if not allowed or min(allowed) < low or max(allowed) > high:
+            raise ValueError(f"cron field {text!r} is out of range")
+        sets.append(allowed)
+    return sets
+
+
+def check_staggered_schedules(schedules: Iterable[dict]) -> list[dict]:
+    """Enabled cron schedules on one controller that can fire in the same minute.
+
+    A cron expression that cannot be read is an ``INVALID_SCHEDULE`` finding,
+    never a silent pass.
+    """
+    findings: list[dict] = []
+    seen: dict[str, list[tuple[str, list[set[int]]]]] = {}
+    for name, row in _enabled(schedules):
+        if str(row.get("kind") or "").lower() != "cron":
+            continue
+        controller = str(row.get("controller") or "")
+        try:
+            sets = _cron_sets(row.get("schedule"))
+        except ValueError as exc:
+            findings.append({"code": "INVALID_SCHEDULE", "schedule": name, "detail": str(exc)})
+            continue
+        for other, others in seen.setdefault(controller, []):
+            minutes, hours, days, months, weekdays = (a & b for a, b in zip(sets, others))
+            # Over the years every weekday meets every real calendar date, so a
+            # shared date exists iff some shared month is long enough for a shared day.
+            if (minutes and hours and weekdays and days
+                    and any(min(days) <= _MONTH_DAYS[month - 1] for month in months)):
+                findings.append({"code": "SCHEDULE_COLLISION", "controller": controller,
+                                 "schedules": [other, name], "minutes": sorted(minutes),
+                                 "hours": sorted(hours)})
+        seen[controller].append((name, sets))
+    return findings
+
+
+def check_scheduled_host_health(schedules: Iterable[dict], host_states: dict, *,
+                                min_lease_minutes: int = MIN_LEASE_MINUTES) -> list[dict]:
+    """**Scheduled = Running & Renewed**: every scheduled host is up and leased.
+
+    ``host_states`` maps a host to ``{"state": str, "lease_minutes_remaining": number}``.
+    An unobserved host or lease is a finding, because health is unproven. A
+    schedule that names no ``host`` is host-independent.
+    """
+    findings: list[dict] = []
+    for name, row in _enabled(schedules):
+        host = row.get("host")
+        if not host:
+            continue
+        observed = host_states.get(host)
+        state = (observed or {}).get("state")
+        lease = (observed or {}).get("lease_minutes_remaining")
+        if not state:
+            code = "HOST_UNKNOWN"
+        elif state == "stopped":
+            code = "HOST_STOPPED"
+        elif state != "running":
+            code = "HOST_NOT_RUNNING"
+        elif lease is None:
+            code = "LEASE_UNKNOWN"
+        elif lease < min_lease_minutes:
+            code = "LEASE_EXPIRING"
+        else:
+            continue
+        findings.append({"code": code, "schedule": name, "host": host, "state": state,
+                         "lease_minutes_remaining": lease})
+    return findings
+
+
+def check_merged_plans_scheduled(active_plans: Iterable[str], schedules: Iterable[dict],
+                                 parked_plans: Iterable[str]) -> list[dict]:
+    """**Merged = Scheduled or Parked**: each active merged plan has one or the other.
+
+    ``parked_plans`` holds the plan ids with an explicit park record (a mapping
+    keyed by plan id works). A plan is scheduled by an enabled schedule naming it.
+    """
+    covered = {row.get("plan") for _, row in _enabled(schedules)}
+    covered.update(parked_plans)
+    return [{"code": "MERGED_UNSCHEDULED", "plan": plan}
+            for plan in dict.fromkeys(active_plans) if plan not in covered]
