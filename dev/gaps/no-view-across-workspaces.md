@@ -32,3 +32,4 @@ The owner cannot yet rely on a single view to distinguish a quiet day from a mis
 - [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md) supplies the common records and milestones.
 - [Workspace management](../projects/workspace-management/plan.md) owns the time snapshot, its handoff to Hub and the wider day view.
 - [Hub Chat](../projects/otto-hub-chat/plan.md) supports conversations across workspaces. Its routing evidence covers a different part of the gap.
+- [Workspace relationships](../projects/workspace-relationships/plan.md) proposes how Hub identifies a team’s parent and counts a shared outcome once across a hierarchy.
