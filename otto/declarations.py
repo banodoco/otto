@@ -23,7 +23,7 @@ from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .templates import _tables, _task_cell
 from .transitions import (ChangeSet, Decision, Effect, Gate, Guard, OverrideRecord,
-                          Receipt)
+                          Receipt, apply, workspace_authority, workspace_journal)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -2350,13 +2350,11 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
                        planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped),
                        overridden=tuple(overridden))
-    # Apply in declared order through the one commit authority
-    # (``application.apply``): it resolves the journal, fences every affected
-    # key, checks the authority and revision, and invokes each item exactly
-    # once. The engine supplies only the per-item step -- its effects, their
+    # Apply in declared order through the one commit authority (``apply`` in
+    # the engine): it resolves the journal, fences every affected key, checks
+    # the authority and revision, and invokes each item exactly once. This
+    # module supplies only the per-item step -- its effects, their
     # confirmations and the record sub-effect that follows its producer.
-    from . import application as _application
-
     changed: list[str] = []
     posted: list[str] = []
     skipped: list[str] = []
@@ -2382,10 +2380,10 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         decl.name, tuple(Effect(item["id"], "change", lambda: True, _step(item))
                          for item in prepared), (),
         pending=tuple(item["id"] for item in prepared))
-    authority = _application.workspace_authority(workspace, change_set)
-    journal = _application.workspace_journal(workspace)
-    result = _application.apply(change_set, authority, journal.revision(authority.key),
-                                journal=journal)
+    authority = workspace_authority(workspace, change_set)
+    journal = workspace_journal(workspace)
+    result = apply(change_set, authority, journal.revision(authority.key),
+                   journal=journal)
     if result.findings:
         all_findings = tuple(findings + list(result.findings))
         return Receipt(decl.name, is_dry, tuple(checked),
