@@ -2507,20 +2507,49 @@ def list_registry(registry):
     return 0
 
 
+def _applicable(context, entry):
+    """Whether a registry entry runs for this context (a PR check needs a base)."""
+    return entry.trigger == "always" or bool(context.base)
+
+
+def _messages(context, entry, *, ordered=False):
+    """Run one check and return its findings, tolerating failure when ordered."""
+    try:
+        messages = entry.run(context)
+    except (OSError, ValueError) as exc:
+        if not ordered:
+            raise
+        messages = [str(exc)]
+    return tuple(_ordered(messages) if ordered else messages)
+
+
 def run_registry(context, registry, *, ordered=False):
     failed = False
     for entry in registry:
-        if entry.trigger == "always" or context.base:
-            try:
-                messages = entry.run(context)
-            except (OSError, ValueError) as exc:
-                if not ordered:
-                    raise
-                messages = [str(exc)]
-            for message in (_ordered(messages) if ordered else messages):
+        if _applicable(context, entry):
+            for message in _messages(context, entry, ordered=ordered):
                 print(f"ERROR {entry.id}: {message}")
                 failed = True
     return int(failed)
+
+
+def evaluate(context, registry, *, ordered=False) -> tuple[tuple[str, str], ...]:
+    """Return every applicable check's findings over the read model, writing nothing.
+
+    The pure counterpart to ``run_registry``: it selects the same entries (an
+    ``always`` check runs, a ``pr`` check runs only when ``context.base`` is
+    set) but returns the messages as ``(check_id, message)`` pairs in registry
+    order instead of printing them. Checks only read the repository, so nothing
+    is created, modified or removed. ``ordered`` sorts located findings the same
+    way the CLI does and, as there, turns a check's own ``OSError``/``ValueError``
+    into a finding rather than aborting the run.
+    """
+    findings = []
+    for entry in registry:
+        if _applicable(context, entry):
+            findings.extend((entry.id, message)
+                            for message in _messages(context, entry, ordered=ordered))
+    return tuple(findings)
 
 
 def main(argv=None, *, root=None, registry=None):
