@@ -1,6 +1,8 @@
 """Generate a jewel city in Blender 4.3 with NumPy, Pillow and SciPy.
 blender -b -t 1 -P art/arcology.py
 Pass -- 720 /path/to/preview.webp for a smaller render.
+Pass -- --layers to export raise.webp and raise-small.webp for the city reveal.
+The 2 × 2 atlases contain the base, district, landmarks, and transit in row order.
 """
 
 import math
@@ -16,7 +18,8 @@ from PIL import Image
 from scipy import ndimage
 
 options = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-size = int(options[0]) if options else 1440
+layers = options == ["--layers"]
+size = 960 if layers else int(options[0]) if options else 2304
 target = (
     Path(options[1])
     if len(options) > 1
@@ -58,6 +61,8 @@ attr.attribute_name = "tint"
 links.new(attr.outputs["Color"], emission.inputs[0])
 links.new(emission.outputs[0], nodes["Material Output"].inputs[0])
 verts, faces, colors = [], [], []
+parts = []
+secondary = False
 
 
 def surface(points, color):
@@ -70,6 +75,9 @@ def surface(points, color):
         (1.05 - 0.26 * depth) * v + exposure * lamp * (1.0 - min(v / 225, 1.0)) * 0.39
         for v, lamp in zip(color, sky)
     )
+    if secondary:
+        # Keep distant office lights softer than the six foreground faces.
+        color = tuple(0.717 * v + h for v, h in zip(color, (2, 4, 11)))
     k = len(verts)
     verts.extend(points)
     faces.append(tuple(range(k, len(verts))))
@@ -79,7 +87,9 @@ def surface(points, color):
 def bake():
     mesh = bpy.data.meshes.new("Arcology")
     mesh.from_pydata(verts, [], faces)
-    scene.collection.objects.link(bpy.data.objects.new("City", mesh))
+    obj = bpy.data.objects.new("City", mesh)
+    scene.collection.objects.link(obj)
+    parts.append(obj)
     mesh.materials.append(material)
     tint = mesh.color_attributes.new(name="tint", type="FLOAT_COLOR", domain="FACE")
     linear = np.ones((len(faces), 4), dtype=np.float32)
@@ -392,11 +402,14 @@ for i in range(-5, 6):
             q = i * 0.7 + d
             a, b = ((q, -3.76), (q, 3.76)) if axis else ((-3.76, q), (3.76, q))
             route(a, b, 0.012, 0.018, 0.012, choose([warm, ice, mint, metal]))
+if layers:
+    bake()
 pads = [
     (0, -1.26, 2.55, 1.42, mint),
     (-3.35, 1.12, 5, 1.12, gold),
     (3.35, 0.76, 5, 1.12, plum),
 ]
+secondary = True
 for i in range(12):
     for j in range(12):
         x, y = (i - 5.5) * 0.64, (j - 5.5) * 0.64
@@ -418,6 +431,10 @@ for i in range(12):
         if ht > 0.115:
             skyscraper(x, y, u(0.34, 0.55), u(0.32, 0.54), ht)
 
+if layers:
+    bake()
+
+secondary = False
 # Three landmark towers with exposed illuminated structural frames.
 for idx, (a, b, roof, w, accent) in enumerate(pads):
     x, y = xy(a, b)
@@ -472,7 +489,8 @@ for j in range(24):
 block(disk(ax, ay, 0.49, 0.49, 24), 0.484, 0.053, ice)
 block(disk(ax, ay, 0.42, 0.42, 24), 0.534, 0.081, mint)
 block(disk(ax, ay, 0.38, 0.38, 24), 0.608, 0.097, metal)
-for x, y in [xy(-3.35, 1.12), xy(3.35, 0.76), xy(0, -1.26)]:
+# The left spoke is a proposal. Draw it live when the owner tries the change.
+for x, y in [xy(3.35, 0.76), xy(0, -1.26)]:
     for i in [0.33, 0.65]:
         xx = ax + (x - ax) * i
         yy = ay + (y - ay) * i
@@ -499,39 +517,68 @@ for rad, w, z, h, col in [
 ]:
     ring(0, 0, rad, w, z, h, col, 200)
 bake()
-with tempfile.TemporaryDirectory() as folder:
-    scene.render.filepath = str(Path(folder) / "arcology.exr")
-    bpy.ops.render.render(write_still=True)
-    layer = bpy.data.images.load(scene.render.filepath)
-    out = np.empty(size * size * 4, dtype=np.float32)
-    layer.pixels.foreach_get(out)
-    frame = out.reshape(size, size, 4)[::-1]
-rgb = frame[:, :, :3].copy()
-alpha = frame[:, :, 3:]
-peaks = np.maximum(rgb - 0.41, 0)
-for k, v in [(1.6, 0.45), (4, 0.32), (12, 0.25), (36, 0.18)]:
-    rgb += ndimage.gaussian_filter(peaks, (k * size / 1440, k * size / 1440, 0)) * v
-# Sky spill and pool of light below the antigravity pods.
-yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) * 12 / size
-for i, j in [
-    (-3.29, -3.29),
-    (3.29, -3.29),
-    (3.29, 3.29),
-    (-3.29, 3.29),
-    (0, -3.49),
-    (3.49, 0),
-    (1.54, -3.32),
-]:
-    dx, dy = plane(i, j, -1.69)
-    depth = yy - (dy + 6)
-    jet = np.exp(-np.maximum(0, depth) * 3) * np.clip(depth * 8, 0, 1)
-    halo = jet * np.exp(-(((xx - (dx + 6)) / 0.145) ** 2))
-    rgb += (
-        halo[:, :, None] * np.array([0.01, 0.75, 0.98], dtype=np.float32) * (1 - alpha)
+
+
+def render(pods):
+    with tempfile.TemporaryDirectory() as folder:
+        scene.render.filepath = str(Path(folder) / "arcology.exr")
+        bpy.ops.render.render(write_still=True)
+        layer = bpy.data.images.load(scene.render.filepath)
+        out = np.empty(size * size * 4, dtype=np.float32)
+        layer.pixels.foreach_get(out)
+        frame = out.reshape(size, size, 4)[::-1]
+    strip = frame[:, :, :3].copy()
+    alpha = frame[:, :, 3:]
+    peaks = np.maximum(strip - 0.41, 0)
+    for k, v in [(1.6, 0.45), (4, 0.32), (12, 0.25), (36, 0.18)]:
+        strip += (
+            ndimage.gaussian_filter(peaks, (k * size / 1440, k * size / 1440, 0)) * v
+        )
+    if pods:
+        # Sky spill and pool of light below the antigravity pods.
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) * 12 / size
+        for i, j in [
+            (-3.29, -3.29),
+            (3.29, -3.29),
+            (3.29, 3.29),
+            (-3.29, 3.29),
+            (0, -3.49),
+            (3.49, 0),
+            (1.54, -3.32),
+        ]:
+            dx, dy = plane(i, j, -1.69)
+            depth = yy - (dy + 6)
+            jet = np.exp(-np.maximum(0, depth) * 3) * np.clip(depth * 8, 0, 1)
+            halo = jet * np.exp(-(((xx - (dx + 6)) / 0.145) ** 2))
+            strip += (
+                halo[:, :, None]
+                * np.array([0.01, 0.75, 0.98], dtype=np.float32)
+                * (1 - alpha)
+            )
+    f = np.clip(strip, 0, 1) ** (1 / 2.2)
+    a = np.maximum(alpha, f.max(axis=2, keepdims=True))
+    # Fall off to zero at the texture boundary. A faint edge on a small
+    # ring becomes a visible vertical seam as the camera enters the city.
+    yy, xx = np.ogrid[-1 : 1 : complex(0, size), -1 : 1 : complex(0, size)]
+    edge = np.clip((1 - np.maximum(np.abs(xx), np.abs(yy))) * 11.8, 0, 1)
+    edge = edge * edge * (3 - 2 * edge)
+    rgba = np.concatenate([f / np.maximum(a, 0.001), a * edge[:, :, None]], axis=2)
+    return Image.fromarray(np.uint8(np.clip(rgba * 255 + 0.5, 0, 255)))
+
+
+if layers:
+    atlas = Image.new("RGBA", (1280, 1280))
+    for index in range(len(parts)):
+        # Previously built sections punch out any hidden portions of this layer.
+        # This lets the ring disappear behind the towers in a source-over draw.
+        for n, part in enumerate(parts):
+            part.hide_render = n > index
+            part.is_holdout = n < index
+        tile = render(index == 0).resize((640, 640), Image.Resampling.LANCZOS)
+        atlas.paste(tile, (index % 2 * 640, index // 2 * 640))
+    atlas.save(target.with_name("raise.webp"), quality=82, method=5)
+    atlas.resize((640, 640), Image.Resampling.LANCZOS).save(
+        target.with_name("raise-small.webp"), quality=78, method=5
     )
-f = np.clip(rgb, 0, 1) ** (1 / 2.2)
-a = np.maximum(alpha, f.max(axis=2, keepdims=True))
-rgba = np.concatenate([f / np.maximum(a, 0.001), a], axis=2)
-Image.fromarray(np.uint8(np.clip(rgba * 255 + 0.5, 0, 255))).save(
-    target, quality=91, method=4
-)
+else:
+    render(True).save(target, quality=91, method=4)

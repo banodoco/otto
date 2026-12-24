@@ -1,9 +1,11 @@
-"""Generate a voxel city planet in Blender 4.3 with NumPy, Pillow and SciPy.
+"""Bake the twelve depth planes of the voxel planet and its six districts.
+Requires Blender 4.3 with NumPy, Pillow and SciPy.
 blender -b -t 1 -P art/planet.py
 Pass -- 720 /path/to/preview.webp for a smaller render.
+Pass -- close for the higher-detail view of the amber district.
 """
 
-import math
+import json
 import random
 import sys
 import tempfile
@@ -16,24 +18,25 @@ from PIL import Image
 from scipy import ndimage
 
 options = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-size = int(options[0]) if options else 1440
+detail = bool(options and options[0] == "close")
+size = 1664 if detail else int(options[0]) if options else 944
 target = (
     Path(options[1])
     if len(options) > 1
     else Path(__file__).resolve().parents[1] / "public/art/planet.webp"
 )
+if detail:
+    target = target.with_name("district.webp")
 rng = random.Random(813)
 r, u, choose = rng.random, rng.uniform, rng.choice
-az = math.radians(32)
-s, c = sin(az), cos(az)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
-scene.cycles.samples = 2 if size < 1024 else 5
+scene.cycles.samples = 2 if size < 820 else 4
 scene.cycles.max_bounces = 0
 scene.cycles.use_denoising = False
-scene.render.resolution_x = size
-scene.render.resolution_y = size
+scene.render.resolution_x = size * 4
+scene.render.resolution_y = size * 3
 scene.render.resolution_percentage = 100
 scene.render.film_transparent = True
 scene.render.image_settings.file_format = "OPEN_EXR"
@@ -44,7 +47,28 @@ scene.render.threads = 1
 bpy.ops.object.camera_add(location=(0, 0, 30), rotation=(0, 0, 0))
 cam = scene.camera = bpy.context.object
 cam.data.type = "ORTHO"
-cam.data.ortho_scale = 12
+cam.data.ortho_scale = 48
+if detail:
+    # The approach has a fixed viewing angle until the road is in view.
+    # This inset covers the part of the sphere that fills the viewport.
+    cam.data.ortho_scale = 6.4
+    cam.location.x = -2.37
+    cam.location.z = 80
+    cam.location.y = 0.39
+    scene.render.resolution_x = size
+    scene.render.resolution_y = size * 3 // 4
+    scene.render.threads = 2
+    scene.cycles.samples = 8
+    yaw, pitch, bank = 0.129, -0.075, 0.043
+    A, B, C, D, E, F = cos(yaw), sin(yaw), cos(pitch), sin(pitch), cos(bank), sin(bank)
+    matrix = [
+        E * A + F * D * B,
+        F * A - E * D * B,
+        -F * C,
+        E * C,
+        E * B - F * D * A,
+        F * B + E * D * A,
+    ]
 material = bpy.data.materials.new("Architectural lighting")
 material.use_nodes = True
 material.cycles.emission_sampling = "NONE"
@@ -56,11 +80,33 @@ attr.attribute_name = "tint"
 links.new(attr.outputs["Color"], emission.inputs[0])
 links.new(emission.outputs[0], nodes["Material Output"].inputs[0])
 verts, faces, colors = [], [], []
+# Keep each building intact so its roof and windows always move together.
+depth_layer = 0
+
+
+def layer(z):
+    return min(11, max(0, round((z + 0.75) / 0.55)))
 
 
 def surface(points, color):
     k = len(verts)
-    verts.extend(points)
+    offset_x = 12 * (depth_layer % 4 - 1.5)
+    offset_y = 12 * (1 - depth_layer // 4)
+    for x, y, z in points:
+        if detail:
+            u, v, w, q, j, l = matrix
+            h = depth_layer * 0.55 - 0.75
+            # Keep each building on the same height layer as the atlas.
+            # Flip vertical coordinates for the browser's canvas projection.
+            verts.append(
+                (u * x - w * y + j * h, -v * x + q * y - l * h, z + depth_layer * 5)
+            )
+        else:
+            verts.append((x + offset_x, y + offset_y, z))
+    # More relief on the night side. Leave hot windows and roof lights legible.
+    shadow = min(1, max(0, (x - 0.78 * y + 1.6) / 6.7))
+    strength = max(0, 1.0 - (max(color) - 156) / 121)
+    color = rgb(color, 1 - 0.48 * shadow * min(1.0, strength))
     faces.append(tuple(range(k, len(verts))))
     colors.append(color)
 
@@ -123,8 +169,8 @@ anchors = [
     (0.68, 0.21, 0.38, ice),
     (0.54, -0.48, 0.46, rose),
     (-0.04, -0.73, 0.37, gold),
-    (-0.62, -0.52, 0.40, mint),
-    (-0.73, 0.09, 0.43, ice),
+    (-0.62, -0.52, 0.40, ice),
+    (-0.73, 0.09, 0.43, (255, 219, 72)),
     (0.02, 0.07, 0.45, lilac),
     (0.08, -0.32, 0.32, ice),
 ]
@@ -164,6 +210,7 @@ for face in range(6):
             x, y, z = globe(face, p, q)
             if z < -0.54:
                 continue
+            depth_layer = layer(z * 4.52)
             region, accent = field(x, y, z)
             coast = transport(x, y, z) < 0.039
             if coast:
@@ -205,6 +252,7 @@ for face in range(6):
             ht = min(ht, 1.12)
             base = 4.52
             top = base + ht
+            depth_layer = layer(z * (base + 0.67 * ht))
             w = u(0.77, 0.98)
             d = u(0.76, 0.98)
             corners = tile(0, 0, w, d, top)
@@ -230,8 +278,7 @@ for face in range(6):
                     )
             if landmark and r() < 0.48:
                 surface(tile(0, 0, w * 0.84, d * 0.84, top + 0.027), (9, 14, 40))
-                for side in [-0.29, 0.29]:
-                    surface(tile(side, 0, 0.096, 0.31, top + 0.032), rgb(accent, 1.88))
+                surface(tile(0.08, 0, 0.674, 0.051, top + 0.032), rgb(accent, 1.31))
             for k in range(4):
                 t = (k + 1) % 4
                 a, b, c0, d0 = bottom[k], bottom[t], corners[t], corners[k]
@@ -281,175 +328,133 @@ for face in range(6):
         bake()
 
 
-# Larger, named buildings break the fine roof texture into neighborhoods.
-def tower(x, y, accent, w=0.237, z=5.29):
-    h = sqrt(max(0.02, 1 - x * x - y * y))
+# On six summits the footprint of a whole complex resolves into one
+# of the original characters. Work in a local tangent frame, with the
+# illuminated windows of each face looking out into space.
+model = Path(__file__).resolve().parents[1] / "src/pieces.json"
+pieces = json.loads(model.read_text())
+
+
+def district(piece, x, y, accent):
+    global depth_layer, block_count, front_count
+    h = sqrt(1 - x * x - y * y)
     normal = norm(x, y, h)
     U = norm(h, 0, -x)
     V = norm(-x * y, x * x + h * h, -h * y)
+    z = 5.28
+    depth_layer = layer(z * h)
+    a = 0.43
+    width = max(i for i, j in piece["cells"]) + 1
 
-    def a(i, j, k):
-        return tuple(v * k + w * (di * i + dj * j) for v, di, dj in zip(normal, U, V))
+    def vertex(i, j, k):
+        return tuple(v * k + a * (di * i + dj * j) for v, di, dj in zip(normal, U, V))
 
-    def cap(rad, height, col):
+    def rect(cx, cy, w, d, r, tint):
         surface(
             [
-                a(i * rad, j * rad, height)
+                vertex(cx + i * w, cy + j * d, r)
                 for i, j in [(-1, -1), (1, -1), (1, 1), (-1, 1)]
             ],
-            col,
+            tint,
         )
 
-    def block(rad, lo, hi, col):
-        for i, j, t, l in [
-            (1, -1, 1, 1),
-            (-1, 1, -1, -1),
-            (1, 1, -1, 1),
+    def row(cx, cy, w, lo, hi, tint):
+        for i, j, l, m in [
             (-1, -1, 1, -1),
+            (1, -1, 1, 1),
+            (1, 1, -1, 1),
+            (-1, 1, -1, -1),
         ]:
             surface(
                 [
-                    a(i * rad, j * rad, lo),
-                    a(i * rad, j * rad, hi),
-                    a(t * rad, l * rad, hi),
-                    a(t * rad, l * rad, lo),
+                    vertex(cx + u * w, cy + v * w, t)
+                    for u, v, t in [(i, j, lo), (i, j, hi), (l, m, hi), (l, m, lo)]
                 ],
-                col,
+                rgb(tint, 0.8 if i > 0 else 1),
             )
-        cap(rad, hi, col)
 
-    block(1, 4.52, z, rgb(accent, 0.24))
-    for k in range(1, 7):
-        block(1.02, 4.52 + 0.103 * k, 4.545 + 0.103 * k, rgb(accent, 0.72))
-    block(1.06, z - 0.19, z - 0.094, accent)
-    block(1.09, z - 0.088, z, rgb(accent, 0.81))
-    cap(0.94, z + 0.003, rgb(accent, 1.38))
-    cap(0.8, z + 0.006, (7, 12, 39))
-    for i in [-0.31, 0.31]:
-        surface(
-            [
-                a(i + j, k, z + 0.01)
-                for j, k in [
-                    (-0.112, -0.35),
-                    (0.112, -0.35),
-                    (0.112, 0.35),
-                    (-0.112, 0.35),
-                ]
-            ],
-            rgb(accent, 2.1),
-        )
+    for ix, iy in piece["cells"]:
+        u = ix - (width - 1) * 0.5
+        v = 0.5 - iy
+        row(u, v, 0.49, 4.52, z, rgb(accent, 0.3))
+        for j in range(6):
+            row(u, v, 0.492, 4.575 + j * 0.102, 4.597 + j * 0.102, rgb(accent, 0.98))
+        row(u, v, 0.493, z - 0.107, z - 0.091, rgb(accent, 1.46))
+        rect(u, v, 0.5, 0.5, z, (6, 17, 48))
+        rect(u, v, 0.466, 0.466, z + 0.006, rgb(accent, 1.33))
+        rect(u, v, 0.381, 0.381, z + 0.011, rgb(accent, 0.47))
+        rect(u, v, 0.351, 0.351, z + 0.016, rgb(accent, 0.719))
+        rect(u - 0.04, v + 0.26, 0.25, 0.022, z + 0.023, rgb(accent, 1.5))
+        block_count += 1
+        front_count += 1
+    fx, fy = piece["eye"][0] - width * 0.5, 1 - piece["eye"][1]
+    rect(fx, fy, 0.615, 0.431, z + 0.026, rgb(accent, 1.72))
+    rect(fx, fy, 0.567, 0.369, z + 0.031, (4, 9, 36))
+    for i in [-0.226, 0.226]:
+        rect(fx + i, fy, 0.088, 0.211, z + 0.037, rgb(accent, 1.91))
 
 
-for x, y, tint, w in [
-    (-0.666, -0.173, ice, 0.267),
-    (0.58, 0.19, ice, 0.274),
-    (0.475, -0.573, rose, 0.277),
-    (-0.245, -0.62, gold, 0.262),
-    (-0.653, 0.447, mint, 0.258),
-    (0.512, 0.625, lilac, 0.272),
-    (-0.118, 0.787, mint, 0.23),
-]:
-    tower(x, y, tint, w)
-    block_count += 1
-    front_count += 1
-print("Raised blocks", block_count, "Front hemisphere", front_count, flush=True)
-
-
-# Inlaid light rail threading through the continents.
-def line(which, t, k, off=0):
-    a = cos(t)
-    h = sin(t)
-    d = (
-        -0.19 * a - 0.21 * cos(a * 3.65 - h * 1.6) - 0.18
-        if which == 0
-        else 0.19 * a + 0.15 * sin(a * 4.92 + h * 2.7) - 0.4
-        if which == 1
-        else -0.21 * a - 0.14 * cos(a * 5.2 + h) + 0.44
-    )
-    for _ in range(4):
-        R = sqrt(max(0.002, 1 - d * d))
-        x, z = a * R, h * R
-        d = (
-            -0.19 * x - 0.21 * cos(x * 3.65 - z * 1.6) - 0.18
-            if which == 0
-            else 0.19 * x + 0.15 * sin(x * 4.92 + z * 2.7) - 0.4
-            if which == 1
-            else -0.21 * x - 0.14 * cos(x * 5.2 + z) + 0.44
-        )
-    return rgb(norm(x, d + off, z) if which == 0 else norm(d + off, x, z), k + 0.11)
-
-
-for idx, glint in enumerate([gold, mint, rose]):
-    for t0 in range(-20, 335):
-        t = t0 * 0.01
-        for radius, width, offset, col in [
-            (4.68, 0.017, 0, (7, 12, 39)),
-            (4.69, 0.004, 0.009, rgb(glint, 2.1)),
-            (4.69, 0.002, -0.009, rgb(ice, 2.2)),
-            (
-                4.7,
-                0.0025,
-                0,
-                rgb((255, 235, 194), 1.6) if r() < 0.32 else (56, 75, 124),
-            ),
-        ]:
-            surface(
-                [
-                    line(idx, v, radius, d + offset)
-                    for v, d in [
-                        (t, -width),
-                        (t, width),
-                        (t + 0.01, width),
-                        (t + 0.01, -width),
-                    ]
-                ],
-                col,
-            )
+# Same order as the six figures. Their capitals are the endpoints of
+# the courier routes in src/planet.js.
+for i, (x, y, tint) in enumerate(
+    [
+        (-0.418, 0.655, mint),
+        (-0.731, 0.203, (255, 215, 70)),
+        (0.518, 0.595, lilac),
+        (-0.608, -0.436, ice),
+        (0.615, -0.462, rose),
+        (-0.099, -0.74, (255, 147, 55)),
+    ]
+):
+    district(pieces[i], x, y, tint)
 bake()
+print("Raised blocks", block_count, "Front hemisphere", front_count, flush=True)
 
 with tempfile.TemporaryDirectory() as folder:
     scene.render.filepath = str(Path(folder) / "planet.exr")
     bpy.ops.render.render(write_still=True)
     layer = bpy.data.images.load(scene.render.filepath)
-    out = np.empty(size * size * 4, dtype=np.float32)
+    nx, ny = scene.render.resolution_x, scene.render.resolution_y
+    out = np.empty(nx * ny * 4, dtype=np.float32)
     layer.pixels.foreach_get(out)
-    frame = out.reshape(size, size, 4)[::-1]
-linear = frame[:, :, :3].copy()
-alpha = frame[:, :, 3:]
-# The nearest violet district is in shadow beneath a floating station.
-yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) * 12 / size - 6
-d2 = (xx / 2.1) ** 2 + ((yy + 0.96) / 1.92) ** 2
-shade = np.exp(-0.69 * d2**1.61)[..., None]
-linear = (
-    linear * (1 - 0.89 * shade)
-    + np.array([0.002, 0.003, 0.014], dtype=np.float32) * shade
-)
-peaks = np.maximum(linear - 0.55, 0)
-for k, v in [(1.5, 0.34), (4, 0.28), (12, 0.15), (32, 0.16)]:
-    linear += ndimage.gaussian_filter(peaks, (k * size / 1440, k * size / 1440, 0)) * v
-rho = np.hypot(xx, yy)
-haze = (
-    np.exp(-(((rho - 4.72) / 0.52) ** 2)) * 0.21
-    + np.exp(-(((rho - 4.76) / 0.15) ** 2)) * 0.33
-)
-rim = np.maximum(0, (xx - yy) / 7)[..., None]
-air = np.array([0.04, 0.47, 1.3]) * (1 - rim) + np.array([0.97, 0.23, 0.95]) * rim
-# A single star lights the upper left rim. The equator slips into indigo.
-shadow = np.clip((xx + yy + 3.1) / 9.6, 0, 1)
-linear = linear * (1 - 0.63 * shadow[:, :, None]) + np.minimum(0.1, peaks) * 0.42
-linear += air * haze[..., None] * (1 - alpha * 0.68)
-ray = np.exp(-(((xx + 3.03) / 1.82) ** 2 + ((yy + 3.61) / 1.37) ** 2))
-linear += (
-    ray[..., None]
-    * np.array([0.093, 0.16, 0.29])
-    * (0.29 + np.exp(-(((rho - 4.89) / 0.42) ** 2)))[..., None]
-)
-f = np.clip(linear, 0, 1) ** (1 / 2.2)
-a = np.maximum(alpha, f.max(axis=2, keepdims=True))
-rgba = np.concatenate([f / np.maximum(a, 0.001), a], axis=2)
-# Feather atmospheric scatter before reaching the edges of the texture.
-edge = np.clip((5.98 - rho) / 0.65, 0, 1)
-rgba[:, :, 3] *= edge * edge * (3 - 2 * edge)
-Image.fromarray(np.uint8(np.clip(rgba * 255 + 0.5, 0, 255))).save(
-    target, quality=90, method=4
-)
+    frame = out.reshape(ny, nx, 4)[::-1]
+
+
+def process(tile):
+    linear = tile[:, :, :3].copy()
+    alpha = tile[:, :, 3:]
+    peaks = np.maximum(linear - 0.50, 0)
+    for k, v in [(1.4, 0.42), (3.8, 0.28), (12, 0.23), (27, 0.12)]:
+        linear += (
+            ndimage.gaussian_filter(peaks, (k * size / 1440, k * size / 1440, 0)) * v
+        )
+    f = np.clip(linear, 0, 1) ** (1 / 2.2)
+    a = np.maximum(alpha, f.max(axis=2, keepdims=True))
+    # Quantize the faint edge of the bloom, where alpha entropy otherwise
+    # dominates the per-layer payload.
+    rgb = f / np.maximum(a, 0.001)
+    a = np.where(a < 0.032, 0, np.round(a * 31) / 31)
+    if detail:
+        grid_y, grid_x = np.ogrid[-1 : 1 : complex(0, ny), -1 : 1 : complex(0, nx)]
+        edge = np.clip((1 - np.maximum(np.abs(grid_x), np.abs(grid_y))) * 6, 0, 1)
+        a *= (edge * edge * (3 - 2 * edge))[:, :, None]
+    rgba = np.concatenate([rgb, a], axis=2)
+    return Image.fromarray(np.uint8(np.clip(rgba * 255 + 0.5, 0, 255)))
+
+
+if detail:
+    patch = process(frame)
+    patch.save(target, quality=87, method=5)
+    patch.resize((960, 720), Image.Resampling.LANCZOS).save(
+        target.with_name("district-small.webp"), quality=85, method=5
+    )
+else:
+    atlas = Image.new("RGBA", (size * 4, size * 3))
+    for i in range(12):
+        x, y = i % 4 * size, i // 4 * size
+        atlas.paste(process(frame[y : y + size, x : x + size]), (x, y))
+    atlas.save(target, quality=86, method=5)
+    phone = size * 9 // 16
+    atlas.resize((4 * phone, 3 * phone), Image.Resampling.LANCZOS).save(
+        target.with_name(target.stem + "-small.webp"), quality=79, method=5
+    )

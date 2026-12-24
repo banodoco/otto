@@ -1,5 +1,7 @@
 """Rebuild the low-poly island with blender -b --factory-startup -t 2 -P art/island.py.
 For a quick test append -- 640 /path/to/preview.webp.
+Use -- --neighbors to bake four outlying terraces in a single atlas.
+Use -- --dry for the moment before Blue releases the waterfall.
 """
 
 import random
@@ -13,19 +15,25 @@ from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 root = Path(__file__).resolve().parents[1]
-size = int(args[0]) if args else 1440
+batch = args == ["--neighbors"]
+dry = args == ["--dry"]
+size = 640 if batch else 768 if dry else int(args[0]) if args else 1440
 out = args[1] if len(args) > 1 else str(root / "public/art/island.webp")
+if batch:
+    out = str(root / "public/art/neighbors.webp")
+if dry:
+    out = str(root / "public/art/bedrock.webp")
 b.ops.wm.read_factory_settings(use_empty=True)
 S = b.context.scene
 S.render.engine = "CYCLES"
-S.cycles.samples = 12 if size > 700 else 2
+S.cycles.samples = 12 if size > 700 and not dry else 8
 S.cycles.max_bounces = 1
 S.cycles.use_denoising = False
 S.render.resolution_percentage = 100
 S.render.film_transparent = True
 S.render.image_settings.file_format = "WEBP"
 S.render.image_settings.color_mode = "RGBA"
-S.render.image_settings.quality = 93
+S.render.image_settings.quality = 85 if batch or dry else 93
 S.render.resolution_x = size
 S.render.resolution_y = size
 S.view_settings.view_transform = "Standard"
@@ -209,6 +217,7 @@ for step in range(32):
             *rect(px, y + r() * 0.22, 0.056, uni(0.05, 0.28), 0.026),
         )
 # A curled lip and a curtain of foaming water, dispersing into sky below.
+bank = (len(verts), len(faces), len(cols))
 X = river(-4)
 for i in range(17):
     x = X - 0.68 + i * 0.08
@@ -244,6 +253,13 @@ for i in range(17):
             uni(0.11, 0.38),
             pick(["adfaff", "2ad7fb", "e7feff"]),
         )
+
+
+if dry:
+    # Preserve the sequence of random choices so both landscapes register.
+    del verts[bank[0] :]
+    del faces[bank[1] :]
+    del cols[bank[2] :]
 
 
 # Winding path to a wooden bridge.
@@ -328,7 +344,10 @@ for x, y, h in [
     (3.34, -3.15, 1.45),
     (2.55, -3.47, 0.83),
 ]:
-    pine(x, y, 0, h)
+    if not dry:
+        pine(x, y, 0, h)
+    else:
+        pick(range(3))
 for x, y, s in [
     (-2.58, -3.37, 1),
     (-2.16, -3.53, 0.64),
@@ -367,25 +386,141 @@ for j in range(215):
         )
 
 
-# Floating collectible rings
-def ring(x, y, z):
-    profiles = []
-    for j in range(15):
-        t = tau * j / 14
-        points = []
-        for k in range(7):
-            h = k * tau / 7
-            radius = 0.22 + 0.055 * sin(h)
-            points.append(
-                (x + radius * cos(t), y + 0.061 * cos(h), z + radius * sin(t))
+def neighbors():
+    # Several distinct outposts share the meadow's light and materials.
+    # Place them in a camera-aligned 2 × 2 atlas.
+    global verts, faces, cols
+    verts, faces, cols = [], [], array("f")
+    random.seed(47)
+
+    def terrace(x, y, z, w, d, h):
+        join(
+            rect(x, y, z + 0.10, w, d),
+            rect(x, y, z + 0.26, w * 1.03, d * 1.03),
+            "318953",
+        )
+        join(
+            rect(x, y, z + 0.26, w * 1.03, d * 1.03),
+            rect(x, y, z + 0.48, w, d),
+            "58c937",
+        )
+        face("72ce34", *rect(x, y, z + 0.48, w, d))
+        above = rect(x, y, z + 0.10, w, d)
+        for i in range(3):
+            lower = rect(
+                x, y, z - h * (i + 1) / 3, w * (0.91 - 0.17 * i), d * (0.91 - 0.18 * i)
             )
-        profiles.append(points)
-    for i in range(14):
-        join(profiles[i], profiles[i + 1], "fffde4" if i in (3, 4) else "ffc31a")
+            join(lower, above, ["8e4a4b", "79455b", "573961"][i])
+            above = lower
+        for i in range(14):
+            xx = x + uni(-0.33, 0.33) * w
+            yy = y + uni(-0.34, 0.34) * d
+            column(
+                xx, yy, z - uni(0.82, 1.35) * h, 0.065, 1.66, "423163", None, 5, 7.85
+            )
+
+    def fall(x, y, z, s):
+        for i in range(9):
+            h = uni(1.29, 2.4) * s
+            box(
+                x + i * s * 0.06,
+                y,
+                z - h,
+                0.064 * s,
+                0.165 * s,
+                h,
+                pick(["21d0ff", "17cdfa", "72f7ff", "44d9ff"]),
+                "d6ffff",
+            )
+
+    def house(x, y, z, s=1):
+        col = pick(["ff7041", "ff8844", "c9607a", "ff8143"])
+        box(x, y, z, 1.07 * s, 1.1 * s, 1.08 * s, "ffe0ab")
+        above = rect(x, y, z + 1.05 * s, 1.32 * s, 1.32 * s)
+        join(above, rect(x, y, z + 1.81 * s, 0.29 * s, 0.26 * s), col)
+        box(x - 0.17 * s, y - 0.55 * s, z, 0.34 * s, 0.09 * s, 0.65 * s, "803a37")
+        box(
+            x + 0.25 * s,
+            y - 0.557 * s,
+            z + 0.55 * s,
+            0.23 * s,
+            0.09 * s,
+            0.29 * s,
+            "fff8bd",
+        )
+        box(
+            x + 0.38 * s,
+            y - 0.23 * s,
+            z + 1.18 * s,
+            0.21 * s,
+            0.24 * s,
+            0.6 * s,
+            "67385b",
+        )
+
+    for i in range(4):
+        offset = len(verts)
+        w = [5.7, 6.6, 6.0, 6.8][i]
+        terrace(0, 0, -0.52, w, 5.08, 2.58)
+        terrace(-1.07, 0.64, 0.41, 3.54, 2.98, 1.76)
+        if i % 2 == 0:
+            terrace(1.57, -1.23, 0.12, 2.41, 2.65, 1.74)
+            fall(0.67, -2.62, 0.63, 1.61)
+        else:
+            box(0, -1.77, 0.04, 1.68, 1.6, 0.063, "25ddec", "58efff")
+            fall(-0.79, -2.66, 0.08, 2.11)
+        for k in range(12):
+            x = uni(-2.41, 2.15)
+            y = uni(-0.86, 1.81)
+            if x > 1.0 and y < 0.22:
+                continue
+            if (i == 1 or i == 3) and x < 1 and x > -1.67:
+                continue
+            h = 0.86 if x < 0.75 else 0.39
+            pine(x, y, h, uni(0.6, 2.1))
+        if i == 1:
+            # Beacon
+            x, y = -0.79, 0.65
+            for j in range(4):
+                column(
+                    x,
+                    y,
+                    0.88 + 0.53 * j,
+                    0.58 - j * 0.041,
+                    0.55,
+                    "fff2da" if j % 2 == 0 else "ff6957",
+                    None,
+                    9,
+                    0.93,
+                )
+            column(x, y, 3.0, 0.62, 0.135, "653d4f")
+            column(x, y, 3.14, 0.381, 0.46, "fff5a6")
+            column(x, y, 3.6, 0.72, 0.56, "ef5542", None, 8, 0.12)
+        elif i == 3:
+            for x, y, s in [
+                (-1.5, 0.9, 1.29),
+                (-0.49, -0.13, 0.97),
+                (-1.98, -0.6, 0.73),
+            ]:
+                house(x, y, 0.86, s)
+        elif i == 2:
+            house(1.82, -0.77, 0.61, 1.08)
+        else:
+            pine(0.22, 0.62, 0.93, 2.43)
+        pine(-1.92, -1.66, 0, 1.22)
+        column(-0.67, -1.49, 0.02, 0.56, 0.11, "26d9fb", "50ecff", 7)
+        for j in range(3):
+            shroom(-2.25 + j * 0.45, -1.99, 0.56)
+        shift = camera.rotation_euler.to_matrix() @ Vector(
+            (6 * (i % 2 * 2 - 1), 6 * (1 - 2 * (i // 2)), 0)
+        )
+        for k in range(offset, len(verts)):
+            verts[k] = Vector(verts[k]) + shift
+    cam.ortho_scale = 24
 
 
-for i in range(3):
-    ring(-2.39 + i * 0.69, 3.55, 2.15 + 0.26 * sin(i * pi / 2))
+if batch:
+    neighbors()
 
 mesh = b.data.meshes.new("Island")
 mesh.from_pydata(verts, [], faces)

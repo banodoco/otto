@@ -15,13 +15,13 @@ Open [the introduction](http://localhost:3030). Scroll or use the five level lin
 
 | Link | What to look for |
 | --- | --- |
-| [Team](http://localhost:3030/#team) | The same six pieces can form different teams. The mint piece completes a five-by-five square. |
+| [Team](http://localhost:3030/#team) | The same six pieces can form different teams. Mint nearly fits, turns the wrong way and earns a few looks. Scroll or tap the piece to complete the square. |
 | [Why](http://localhost:3030/#intent) | A new agent can start with the owner's goal, obstacle and constraint. A courier carries the goal across a bridge. |
-| [Handoff](http://localhost:3030/#work) | A queue accumulates at the violet reviewer. A pull request proposes a change in procedure. |
-| [Trial](http://localhost:3030/#vision) | The owner agrees to a trial. A yellow backup reviewer meets a waiting rose request. |
-| [World](http://localhost:3030/#world) | The city recedes into a globe of districts, each able to work its own way. |
+| [Handoff](http://localhost:3030/#work) | Three settlements send requests to one reviewer. The delay becomes visible. |
+| [Trial](http://localhost:3030/#vision) | A pull request proposes a backup. Try it once to build the new route and inspect the resulting record. |
+| [World](http://localhost:3030/#world) | Follow the courier along the highway into orbit. Tap a district to send a reply. |
 
-The locked-out users, queue, and 42-minute result form a single illustrative case. The real improvement example in the last dialog links to Otto's own development record. The planet illustrates an ambition for many teams. It is not a measurement of capacity.
+The sign-in problem, queue and 42-minute result form a single illustrative case. Skipping the trial preserves the unapproved version of the crossing. The real improvement example in the last dialog links to Otto's own development record. The planet illustrates an ambition for many teams. The number of modeled blocks is independent of supported capacity.
 
 ## Build and verification
 
@@ -34,19 +34,45 @@ npm run standalone
 
 Serve the contents of `dist/` at the root of any static host. The last command also produces `artifacts/Otto.html`, a larger single file containing its own fonts, images, script and styles. Only the links to the repository require a connection.
 
-The checks use Playwright with the system Chromium at `/usr/bin/chromium`, a path in `CHROMIUM` or the Playwright browser. Install the latter with `npx playwright install chromium` if necessary. The tests start their own local preview and check all five levels, the actual canvas, error responses, resize, small screens, keyboard navigation, dialogs and pause. The measurement samples animation frame callbacks on a scripted scroll without an encoder. This can vary with CPU and graphics hardware.
+The checks use Playwright with the system Chromium at `/usr/bin/chromium`, a path in `CHROMIUM` or the Playwright browser. Install the latter with `npx playwright install chromium` if necessary. The tests start their own local preview and check all five levels, the actual canvas, delayed textures, outages, resize, small screens, keyboard navigation, dialogs and pause. The measurement samples animation frame callbacks on a scripted scroll without an encoder. This can vary with CPU and graphics hardware.
 
 With the server running on port 3030, use the additional tools below. Set `URL` to test a different address and `OUT` to change the artifact directory.
 
 - `node qa/shots.mjs` takes resting frames.
-- `node qa/record.mjs` records real-time desktop and phone walks, including the return. This needs Playwright's FFmpeg component. Use `VIEW=desktop` or `VIEW=phone` for one.
-- `node qa/film.mjs` captures the browser on a fixed clock for a smooth silent walkthrough. It requires system FFmpeg with libx264. Use `PHONE=1` for the portrait version.
+- `node qa/engines.mjs` exercises the desktop journey and reduced-motion phone controls in WebKit and Firefox. Install the two Playwright engines first with `npx playwright install webkit firefox`. Set `ENGINES=webkit` or `ENGINES=firefox` to run a single engine.
+- `node qa/record.mjs` records real-time desktop and phone walks, including the return. This needs Playwright's FFmpeg component. Use `VIEW=desktop` or `VIEW=phone` for one. Add `SKIP_TRIAL=1` for a trip without the backup reviewer.
+- `node qa/film.mjs` captures the browser on a fixed clock for a smooth silent walkthrough. It requires system FFmpeg with libx264. Use `PHONE=1` for the portrait version. The desktop film opens the alternative formation and the phone film closes the original gap directly.
+- `node qa/sequence.mjs` makes a contact sheet from the two films. Run both captures first and use the same output directory.
 
 ## How the illustration works
 
-The same entries in `src/pieces.json` define the pixel characters and their 3D counterparts. The browser handles the eyes, gestures, exact tile fit, pitch into perspective, lighting cues, couriers, traffic and team interactions. The city stays on screen as the surrounding world comes into view. The distant planet consists of 6,816 modeled blocks plus surface roads, illuminated landmarks and a live orbital network.
+The same six entries in `src/pieces.json` define the pixel characters and their 3D counterparts. The first mountain landscape and final starfield are procedural. Four scenic backgrounds were made with image generation. The foreground actors, island, station, city and planet were modeled in Blender and lit offline. Every rendered asset needed to run the site is included. A 55 KB WebP packs small copies of the worlds and characters. The browser can start drawing the active chapter while it fetches the detailed textures. At full resolution the actors, roads and eyes remain live on the canvas.
 
-The costly geometry and lighting are baked into transparent WebP images. Three scenic backgrounds were created with image generation. The first mountain landscape and final starfield are drawn procedurally. Foreground pieces, island, station, city and planet were built with Blender. The included renders are sufficient to build the site. To change the models, the commands in `art/*.py` use Blender 4.3 with NumPy, Pillow and SciPy. After rendering, run `bash art/responsive.sh` with ImageMagick installed to update the smaller assets.
+| Source | What it controls |
+| --- | --- |
+| `src/main.js` and `src/example.js` | Native scroll positions, direct links, keyboard focus, motion preference, on-demand textures, the local trial and history-aware dialogs |
+| `src/board.js`, `src/opening.js` and `src/unfold.js` | The misstep, alternate organizations, five-by-five tiling, camera pitch and six individual turns into depth |
+| `src/cast.js`, `src/actors.js` and `src/ascent.js` | Camera framing, eyes, delivery, outlying settlements, jumps and the review queue |
+| `src/city.js` | Rising elevators, changing materials, expressways and the proposed and approved routes |
+| `src/crossing.js` | A perspective street camera, the moving bridge span and the change to the coordinate system of the amber highway |
+| `src/planet.js` | Twelve planes of depth, live routes and replies across six districts. The model contains 6,834 raised blocks, 3,977 on the facing hemisphere. |
+
+### Optional art rebuild
+
+Use Blender 4.3 with NumPy, Pillow and SciPy available to its Python interpreter, plus ImageMagick. Run from this directory. The dedicated atlas commands produce both display sizes. Run the last script after all renders are ready. It makes smaller versions and packs the progressive preview.
+
+```sh
+blender -b -t 2 -P art/pieces.py -- 2 3 4
+blender -b -t 2 -P art/island.py
+blender -b -t 2 -P art/island.py -- --dry
+blender -b -t 2 -P art/island.py -- --neighbors
+blender -b -t 2 -P art/reactor.py
+blender -b -t 2 -P art/arcology.py
+blender -b -t 2 -P art/arcology.py -- --layers
+blender -b -t 2 -P art/planet.py
+blender -b -t 2 -P art/planet.py -- close
+bash art/responsive.sh
+```
 
 All fonts are local. Jersey 10, IBM Plex Mono, Space Grotesk and Inter are supplied via Fontsource under their [font licenses](public/licenses/).
 

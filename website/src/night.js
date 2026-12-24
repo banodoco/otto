@@ -20,8 +20,9 @@ export function paintNight(canvas, width, height) {
   glow.addColorStop(1, '#4822d000')
   put(0, 0, w, h, glow)
   const clear = (x, y) => {
-    if (y < 0.12) return x < 0.17 || x > 0.73
-    if (width <= height || width <= 740) return x > 0.07 && x < 0.93 && y < 0.47
+    if (y < 0.12) return width <= 740 || x < 0.17 || x > 0.73
+    if (width <= height) return y < 0.47 && (width < 380 || (x > 0.07 && x < 0.93))
+    if (width <= 740) return x < 0.5 && y < 0.75
     return x > 0.077 && x < 0.434 && y > 0.19 && y < 0.75
   }
   // Scattered points, with the brightest stars near the edges.
@@ -168,8 +169,8 @@ export function paintGalaxy(canvas, width, height) {
   c.fillRect(0, 0, w, h)
   c.globalCompositeOperation = 'lighter'
   const mobile = h > w
-  const x = w * (mobile ? 0.49 : 0.71),
-    y = h * (mobile ? 0.7 : 0.51),
+  const x = w * 0.5,
+    y = h * (mobile ? 0.7 : 0.36),
     dia = Math.min(w, h)
   glow(x, y, dia * 0.92, '#102654bf')
   glow(x + 0.27 * dia, y - 0.24 * dia, dia * 0.7, '#12447d99')

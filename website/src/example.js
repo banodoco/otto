@@ -1,65 +1,48 @@
 // Short illustrative excerpts. The last link leads to public, first-party evidence.
 const examples = {
   records: {
-    title: 'What a new agent reads',
+    title: 'What the next agent reads',
     rows: [
-      [
-        'vision.md',
-        'People are locked out. Get every sign-in fix reviewed within an hour. The reviewer must be someone other than the author.',
-      ],
-      ['gaps/review.md', 'The last fix waited three hours. One reviewer had six requests.'],
-      [
-        'projects/review/plan.md',
-        'Test a backup reviewer for one week. Compare wait times and verify independent sign-off on every fix.',
-      ],
-      [
-        'projects/review/tasks.md',
-        'Map the current queue. Propose a backup route. Wait for the owner’s approval before starting the trial.',
-      ],
+      ['vision.md · Goal', 'When sign-in breaks, get a second agent to review each fix within an hour.'],
+      ['Why', 'Get people back into their accounts without weakening security.'],
+      ['What must stay true', 'The author can’t approve their own fix.'],
+      ['How we’ll know', 'Record who requested the review, who approved it and when.'],
     ],
     link: ['How Otto captures intent', 'blob/main/guidance/stand-up.md'],
   },
   handoff: {
-    title: 'A new route for reviews',
+    title: 'Inside the queue',
     rows: [
-      [
-        'Role · Author',
-        'The agent who wrote the fix can request a review. Only an independent reviewer can sign off.',
-      ],
+      ['Role · Author', 'Request a review. Leave sign-off to another agent.'],
       [
         'Workstream · When a fix is ready',
-        'The author posts the pull request in a GitHub Issue. The reviewer replies there. The author records the outcome in the project files.',
+        'Post the pull request in a GitHub Issue. The reviewer replies there. Record the outcome in the project files.',
       ],
-      [
-        'Proposal · Change the workstream',
-        'The queue is full. An agent opens a pull request to call a backup reviewer after 30 minutes.',
-      ],
-      [
-        'GitHub Actions · Check the change',
-        'Otto checks that the project links to an existing gap. The checks pass. You decide whether to try the new rule.',
-      ],
+      ['GitHub Issue · Author', 'Three fixes went to one reviewer. The last waited three hours.'],
+      ['gaps/review.md', 'One reviewer can’t always meet the one-hour goal.'],
     ],
     link: ['Read the operating contract', 'blob/main/guidance/operating-contract.md'],
   },
   trial: {
+    title: 'Call a backup reviewer',
+    rows: [
+      ['Workstream · Proposed addition', 'After 30 minutes without a review, call the backup.'],
+      ['Unchanged', 'The author can’t sign off. The one-hour goal still stands.'],
+      ['GitHub Actions · Check passed', 'The project links to the recorded delay in gaps/review.md.'],
+      ['Your call', 'Try the change on one fix. Compare the wait and check who signed off.'],
+    ],
+    link: ['How Otto checks the rules', 'blob/main/dev/vision.md#3-enforced-by-ci'],
+  },
+  result: {
     title: 'Did the change help?',
     rows: [
       [
         'projects/review/inputs.md',
-        'After a three-hour wait, you approved a one-week trial with a backup reviewer. Independent review stays mandatory.',
+        'You approved a backup reviewer for one fix. The previous fix waited three hours for review.',
       ],
-      [
-        'Next fix · 42 minutes',
-        'After 30 minutes the author called the backup. A second agent signed off 12 minutes later.',
-      ],
-      [
-        'Decision · Keep measuring',
-        'One fix met the goal. Compare the full week of review times and signatures before making the change permanent.',
-      ],
-      [
-        'Audit trail · GitHub',
-        'Read the request in the Issue, the rule change in the pull request and the outcome in the project files.',
-      ],
+      ['GitHub Issue · 30 minutes', 'The author called the backup.'],
+      ['Review · 42 minutes', 'An independent reviewer signed off 12 minutes later.'],
+      ['Decision · Keep measuring', 'One fix met the goal. Compare more reviews before keeping the rule.'],
     ],
     link: [
       'See a real improvement in Otto',
@@ -74,7 +57,33 @@ dialog.addEventListener('click', (e) => {
   const r = dialog.getBoundingClientRect()
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close()
 })
-export function openExample(kind) {
+// One history entry for the sheet. Phone Back closes it without changing
+// chapters. Forward restores the same sheet, including a trial result.
+let invoker
+addEventListener('popstate', ({ state }) => {
+  if (state?.example && Object.hasOwn(examples, state.example)) return showExample(state.example)
+  if (dialog.open) dialog.close()
+  // Fragment navigation in mobile Chromium can clear the focus restored
+  // by <dialog> just after popstate. Only repair an otherwise lost focus.
+  const source = invoker
+  invoker = undefined
+  if (source)
+    requestAnimationFrame(() => {
+      if (!dialog.open && !source.closest('[inert]') && document.activeElement === document.body)
+        source.focus({ preventScroll: true })
+    })
+})
+dialog.addEventListener('close', () => {
+  if (history.state?.example && !dialog.open) history.back()
+})
+if (history.state?.example) history.replaceState(null, '')
+export function openExample(kind, button) {
+  invoker = button
+  history.pushState({ example: kind }, '')
+  showExample(kind)
+}
+function showExample(kind) {
+  invoker ??= document.querySelector(kind === 'result' ? '#trial' : '[data-example="' + kind + '"]')
   const example = examples[kind]
   dialog.querySelector('#example').innerHTML = `
     <div class="example-kicker">Example · Sign-in fixes</div>
@@ -82,5 +91,5 @@ export function openExample(kind) {
     <dl>${example.rows.map(([heading, body]) => `<dt>${heading}</dt><dd>${body}</dd>`).join('')}</dl>
     <a target="_blank" rel="noopener" href="https://github.com/banodoco/otto/${example.link[1]}">${example.link[0]} <svg class="out"><use href="#external"/></svg></a>`
   dialog.showModal()
-  dialog.scrollTop = 0
+  dialog.querySelector('#example').scrollTop = 0
 }

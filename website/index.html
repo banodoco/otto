@@ -8,6 +8,7 @@
   <link rel="icon" href="/otto.svg" type="image/svg+xml">
   <title>Otto — Build your agent team</title>
   <link rel="preload" href="/node_modules/@fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/art/overview.webp" as="image" type="image/webp">
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
@@ -19,6 +20,7 @@
     <symbol id="next" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.25"/></symbol>
   </svg>
   <main>
+    <h1 class="sr">Otto — Teams of AI agents on GitHub</h1>
     <div class="stage" data-level="1">
       <div class="sky" aria-hidden="true">
         <canvas id="night"></canvas>
@@ -26,6 +28,7 @@
         <canvas class="world" id="galaxy"></canvas>
         <div class="shade"></div>
       </div>
+      <canvas id="voyage" aria-hidden="true" hidden></canvas>
       <header>
         <a class="brand" href="#team" aria-label="Otto home">
           <svg viewBox="0 0 58 18" fill="currentColor" aria-hidden="true">
@@ -41,49 +44,51 @@
       <span class="sr" id="now" role="status"></span>
       <div class="content">
         <div class="copy">
-          <div class="level" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i><span>Level 01</span></div>
+          <div class="level" aria-hidden="true"><span>Level 01</span></div>
           <section aria-labelledby="team-title">
-            <h1 tabindex="-1" id="team-title">Build your<br> agent team<span>.</span></h1>
-            <p>Otto gives AI agents shared goals, roles and rules in GitHub files you can read and change.</p>
+            <h2 tabindex="-1" id="team-title">Build your<br> agent team<span>.</span></h2>
+            <p>Otto gives AI agents shared goals, roles and rules in plain files on GitHub.</p>
             <button type="button" class="action" id="shuffle-button"><svg><use href="#shuffle"/></svg>Shuffle team</button>
           </section>
           <section aria-labelledby="intent-title" inert>
-            <h2 tabindex="-1" id="intent-title">Start with<br> why<span>.</span></h2>
-            <p>Your agent asks what success looks like and what’s in the way. The next agent can pick up from the Markdown files.</p>
-            <button class="action inspect" data-example="records">Read the files <svg><use href="#next"/></svg></button>
+            <h2 tabindex="-1" id="intent-title">Share your<br> intent<span>.</span></h2>
+            <p>One agent asks what matters and why. The next reads it in Markdown.</p>
+            <button type="button" class="action inspect excerpt" data-example="records">
+              <small>Example · vision.md <svg><use href="#next"/></svg></small>
+              <span>“When sign-in breaks, get a second agent to review each fix within an hour.”</span>
+            </button>
           </section>
           <section aria-labelledby="work-title" inert>
             <h2 tabindex="-1" id="work-title">Guide each<br> handoff<span>.</span></h2>
-            <p>Roles define who can decide. Workstreams tell agents when to act. Follow their handoffs in GitHub Issues.</p>
-            <button class="action inspect" data-example="handoff">Trace a handoff <svg><use href="#next"/></svg></button>
+            <p>Workstreams tell agents when to act. They coordinate in GitHub Issues.</p>
+            <button type="button" class="action inspect excerpt" data-example="handoff">
+              <small>Example · GitHub Issue <svg><use href="#next"/></svg></small>
+              <span>Three fixes. One reviewer.<br> The last fix waited three hours.</span>
+            </button>
           </section>
           <section aria-labelledby="vision-title" inert>
             <h2 tabindex="-1" id="vision-title">They adapt.<br> You decide<span>.</span></h2>
-            <p>Agents can propose changes to their own rules in pull requests. You choose what to try and see how it worked.</p>
-            <button type="button" class="action inspect" data-example="trial">Inspect the trial <svg><use href="#next"/></svg></button>
+            <button type="button" class="action inspect excerpt" data-example="trial">
+              <small>Agents’ pull request <svg><use href="#next"/></svg></small>
+              <span>A second agent reviews each fix.<br><span class="addition"><span aria-hidden="true">+ </span>Call a backup after 30 minutes.</span></span>
+            </button>
+            <div class="end">
+              <button type="button" class="action" id="trial">Try it once <svg><use href="#next"/></svg></button>
+              <p id="decision" role="status"></p>
+            </div>
           </section>
           <section aria-labelledby="world-title" inert>
             <h2 tabindex="-1" id="world-title">Many teams.<br> One vision<span>.</span></h2>
-            <p>Imagine agents improving how each team works, from code reviews to film edits. Trace every change back to your goals on GitHub.</p>
-            <div class="end"><a class="action" href="https://github.com/banodoco/otto#start-a-workspace" target="_blank" rel="noopener">Get started <svg><use href="#external"/></svg></a>
+            <p>Imagine a thousand agents improving how they work. <span>You can still read what changed and why.</span></p>
+            <div class="end"><a class="action" href="https://github.com/banodoco/otto#install" target="_blank" rel="noopener">Get started <svg><use href="#external"/></svg></a>
             <a class="story-link" href="https://github.com/banodoco/otto/blob/main/dev/vision.md" target="_blank" rel="noopener">Read the vision</a></div>
           </section>
         </div>
         <figure>
           <canvas id="cast" aria-hidden="true"></canvas>
           <figcaption class="sr"></figcaption>
-          <div class="notes" inert><small>Example · vision.md</small>
-            <strong>People are locked out.</strong>
-            <span>Sign-in fixes need an independent review within an hour.</span>
-          </div>
-          <div class="notes" inert><small>GitHub Issue · 3 hours waiting</small>
-            <strong>Six fixes. One reviewer.</strong>
-            <span>Pull request → Call a backup after 30 min.</span>
-          </div>
-          <div class="notes" inert><small>Example · You approved a trial</small>
-            <strong>3 hours → 42 minutes</strong>
-            <span>Next fix independently reviewed ✓</span>
-          </div>
+          <button type="button" class="signal" aria-label="Send a light to another district"></button>
+          <a class="drop" href="#intent" aria-label="Fit the last piece and continue"></a>
         </figure>
       </div>
       <footer>
@@ -94,14 +99,14 @@
           <a href="#vision" aria-label="Level 4, Improvement"></a>
           <a href="#world" aria-label="Level 5, Organization"></a>
         </nav>
-        <a class="scroll" href="#intent"><span>Scroll to evolve</span><svg><use href="#down"/><use href="#down" y="7"/></svg></a>
+        <a class="scroll" href="#intent"><span>Scroll</span><svg><use href="#down"/><use href="#down" y="7"/></svg></a>
         <button id="pause" aria-label="Pause animation" title="Pause animation"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
       </footer>
     </div>
     <div class="anchors" aria-hidden="true"><div id="team"></div><div id="intent"></div><div id="work"></div><div id="vision"></div><div id="world"></div></div>
   </main>
   <dialog aria-labelledby="modal-heading">
-    <button class="close" aria-label="Close example">×</button>
+    <button class="close" aria-label="Close example"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
     <div id="example"></div>
   </dialog>
   <script type="module" src="/src/main.js"></script>

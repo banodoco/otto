@@ -214,18 +214,14 @@ for level in map(int, sys.argv[sys.argv.index("--") + 1 :]):
                         h = 0.33 + random.random() * 0.14
                         box(x, 0.09, z + 0.5 + h / 2, 0.022, 0.021, h, alum)
                         box(x, 0.09, z + 0.5 + h, 0.032, 0.033, 0.031, ruby)
+        # The eyes themselves follow the action in the browser.
         if level == 2:
             box(fx, -0.449, fz, 0.84, 0.025, 0.66, body, 0.012)
-            for s in [-1, 1]:
-                box(fx + s * 0.186, -0.476, fz, 0.139, 0.058, 0.34, black, 0.026, 2)
         else:
             box(fx, -0.513, fz, 1.08, 0.18, 0.716, edge, 0.083, 5)
             box(fx, -0.584, fz, 1.002, 0.116, 0.651, alum, 0.056, 4)
             box(fx, -0.621, fz, 0.967, 0.102, 0.626, black, 0.05, 5)
             box(fx, -0.658, fz, 0.859, 0.067, 0.528, glass, 0.032, 5)
-            for s in [-1, 1]:
-                box(fx + s * 0.18, -0.692, fz, 0.124, 0.025, 0.277, neon, 0.012, 4)
-                box(fx + s * 0.18, -0.707, fz, 0.089, 0.009, 0.246, glow, 0.004)
     S.render.filepath = str(root / f"public/art/pieces{level}.webp")
     b.ops.render.render(write_still=True)
     for group in groups:

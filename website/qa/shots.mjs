@@ -20,8 +20,8 @@ for (const vp of viewports) {
   await page.setViewportSize({ width, height })
   await page.waitForTimeout(170)
   for (const i of (process.env.LEVELS || '0 1 2 3 4').split(' ')) {
-    await page.evaluate((i) => scrollTo(0, i * document.getElementById('intent').offsetTop), +i)
-    await page.waitForTimeout(1580)
+    await page.evaluate((i) => scrollTo(0, document.querySelectorAll('.anchors div')[i].offsetTop), +i)
+    await page.waitForTimeout(i === '4' ? 3050 : 1580)
     await page.screenshot({ path: path.join(dir, vp + '-' + i + '.png') })
   }
 }

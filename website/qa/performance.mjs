@@ -32,14 +32,15 @@ try {
       )
       observer.observe({ type: 'longtask' })
       await new Promise((resolve) => {
-        const step = document.getElementById('intent').offsetTop
+        const stops = [...document.querySelectorAll('.anchors div')].map((el) => el.offsetTop)
         let last
         function animate(t) {
           if (last !== undefined) deltas.push(t - last)
           last = t
-          const p = Math.min(4, Math.max(0, (t - before) / 1800))
-          scrollTo(0, p * step)
-          if (p < 4 || t - before < 7700) requestAnimationFrame(animate)
+          const p = Math.min(4, Math.max(0, (t - before) / 2100))
+          const i = Math.min(Math.floor(p), 3)
+          scrollTo(0, stops[i] + (p - i) * (stops[i + 1] - stops[i]))
+          if (p < 4 || t - before < 9600) requestAnimationFrame(animate)
           else resolve()
         }
         requestAnimationFrame(animate)
