@@ -19,7 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 GENERIC = (
     "markdown-links", "link-anchors", "pack-shape", "relationship-validity",
     "pipeline-conformance", "skill-packages-current", "generated-views",
-    "model-routing", "allocation-valid", "permissions-ledger",
+    "shrinkage", "model-routing", "allocation-valid", "permissions-ledger",
     "executable-prose", "agent-test-coverage-floor",
 )
 LAUNCH = "projects/launch-note/plan.md"
@@ -55,7 +55,12 @@ class FixtureWorkspaceTests(unittest.TestCase):
         status, output, stderr = self.invoke("list")
         self.assertEqual((status, stderr), (0, ""))
         self.assertEqual(tuple(line.split()[0] for line in output.splitlines()), expected)
-        self.assertTrue(all(line.split()[1] == "always" for line in output.splitlines()))
+        # The one dispatched check (`shrinkage`) is `pr`; every other generic
+        # check runs `always`.
+        self.assertEqual({line.split()[0]: line.split()[1] for line in output.splitlines()}
+                         .get("shrinkage"), "pr")
+        self.assertTrue(all(line.split()[1] == "always"
+                            for line in output.splitlines() if line.split()[0] != "shrinkage"))
 
     def prepare_marketing(self):
         self.copy_fixture("marketing")

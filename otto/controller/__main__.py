@@ -52,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="replay this many seconds before now instead of a single instant")
     parser.add_argument("--replay-since",
                         help="replay every slot in (this ISO instant, now] in canonical order")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="retry only unclaimed slots of the replay window, a bounded number")
     parser.add_argument("--json", action="store_true", help="print decisions as JSON")
     return parser
 
@@ -102,7 +104,8 @@ def main(argv: list[str] | None = None) -> int:
         since = (datetime.now(timezone.utc) -
                  timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        decisions = runner.run_once(since=since)
+        decisions = (runner.reconcile_unclaimed_slots(since) if args.reconcile
+                     else runner.run_once(since=since))
     except ControllerRefused as exc:
         print(f"controller refused: {exc}", file=sys.stderr)
         return 1

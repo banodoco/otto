@@ -2416,6 +2416,32 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             return [f"{ALLOCATION_FILE}: {exc}"]
         return []
 
+    def shrinkage(context):
+        """PR-only: flag a diff that deletes tests, adds skips or weakens criteria.
+
+        Reads ``git diff <base>...HEAD`` for the workspace repository and runs
+        the pure analyzer in :mod:`otto.shrinkage`. Only a real shrink move
+        reports; a normal edit is clean. With no ``--base`` the check is a
+        no-op (the runner skips ``pr`` triggers without a base anyway).
+
+        The diff is read through the engine's own ``templates._git`` seam (the
+        same one :func:`_task_rows` and :func:`_pack_paths` use) rather than
+        ``otto.git``: this module is the ``engine`` stratum and ``otto.git`` the
+        ``adapters`` one, so importing it here would be an upward edge
+        (``tests/test_strata_dag``)."""
+        if not context.base:
+            return []
+        from . import templates
+        from .shrinkage import analyze_diff
+        try:
+            diff = templates._git(context.root, "diff", "--no-color", "--no-ext-diff",
+                                  f"{context.base}...HEAD")
+        except ValueError as exc:
+            return [f"shrinkage: cannot read the diff against {context.base!r}: {exc}"]
+        report = analyze_diff(diff)
+        return [f"shrinkage: {finding.kind} in {finding.path}: {finding.line} "
+                f"({finding.detail})" for finding in report.findings]
+
     generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
@@ -2437,6 +2463,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
+        Check("shrinkage", "pr",
+              "Check the diff deletes no test, adds no skip and weakens no criterion",
+              shrinkage),
         Check("model-routing", "always", "Check the workspace routing table",
               model_routing),
         Check("allocation-valid", "always", "Check the workspace allocation sidecar",
@@ -2478,20 +2507,49 @@ def list_registry(registry):
     return 0
 
 
+def _applicable(context, entry):
+    """Whether a registry entry runs for this context (a PR check needs a base)."""
+    return entry.trigger == "always" or bool(context.base)
+
+
+def _messages(context, entry, *, ordered=False):
+    """Run one check and return its findings, tolerating failure when ordered."""
+    try:
+        messages = entry.run(context)
+    except (OSError, ValueError) as exc:
+        if not ordered:
+            raise
+        messages = [str(exc)]
+    return tuple(_ordered(messages) if ordered else messages)
+
+
 def run_registry(context, registry, *, ordered=False):
     failed = False
     for entry in registry:
-        if entry.trigger == "always" or context.base:
-            try:
-                messages = entry.run(context)
-            except (OSError, ValueError) as exc:
-                if not ordered:
-                    raise
-                messages = [str(exc)]
-            for message in (_ordered(messages) if ordered else messages):
+        if _applicable(context, entry):
+            for message in _messages(context, entry, ordered=ordered):
                 print(f"ERROR {entry.id}: {message}")
                 failed = True
     return int(failed)
+
+
+def evaluate(context, registry, *, ordered=False) -> tuple[tuple[str, str], ...]:
+    """Return every applicable check's findings over the read model, writing nothing.
+
+    The pure counterpart to ``run_registry``: it selects the same entries (an
+    ``always`` check runs, a ``pr`` check runs only when ``context.base`` is
+    set) but returns the messages as ``(check_id, message)`` pairs in registry
+    order instead of printing them. Checks only read the repository, so nothing
+    is created, modified or removed. ``ordered`` sorts located findings the same
+    way the CLI does and, as there, turns a check's own ``OSError``/``ValueError``
+    into a finding rather than aborting the run.
+    """
+    findings = []
+    for entry in registry:
+        if _applicable(context, entry):
+            findings.extend((entry.id, message)
+                            for message in _messages(context, entry, ordered=ordered))
+    return tuple(findings)
 
 
 def main(argv=None, *, root=None, registry=None):

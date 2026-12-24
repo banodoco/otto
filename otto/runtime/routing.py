@@ -88,6 +88,9 @@ __all__ = [
     "resolve_model",
     "provider_of",
     "model_id_of",
+    "same_provider",
+    "last_session_model",
+    "compact_session_before_switch",
     "route_summary_lines",
     "format_routing_table",
     "routing_instructions",
@@ -306,6 +309,171 @@ def model_id_of(model: str) -> str:
     """``vendor/team.model-name`` → ``team.model-name``; a bare id is unchanged."""
     text = str(model)
     return text.split("/", 1)[1] if "/" in text else text
+
+
+def same_provider(old_model: str | None, new_model: str | None) -> bool:
+    """Whether two model ids share a provider (the prefix before ``/``).
+
+    A missing side is treated as the same provider: an unrecorded model must
+    never trigger a cross-provider handover on its own.
+    """
+    if not old_model or not new_model:
+        return True
+    return provider_of(str(old_model)) == provider_of(str(new_model))
+
+
+def last_session_model(session_jsonl) -> str | None:
+    """The last model id an OMP session JSONL names, or ``None``.
+
+    A session is append-only, so only its tail is scanned. Both shapes are read:
+    ``model_change`` records name ``provider/model`` in ``model``; assistant
+    messages name ``provider`` and ``model`` separately.
+    """
+    path = Path(session_jsonl)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size == 0:
+        return None
+    read_from = max(0, size - (256 * 1024))
+    try:
+        with path.open("rb") as handle:
+            handle.seek(read_from)
+            chunk = handle.read()
+    except OSError:
+        return None
+    lines = chunk.decode("utf-8", "ignore").splitlines()
+    if read_from > 0 and lines:
+        lines = lines[1:]
+    for line in reversed(lines):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        if record.get("type") == "model_change":
+            model = record.get("model")
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+        message = record.get("message")
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            model = message.get("model")
+            provider = message.get("provider")
+            if isinstance(model, str) and model.strip():
+                model = model.strip()
+                if isinstance(provider, str) and provider.strip() and "/" not in model:
+                    return f"{provider.strip()}/{model}"
+                return model
+    return None
+
+
+def compact_session_before_switch(session_jsonl, current_model: str, target_model: str,
+                                  *, omp_bin: str = "omp", timeout: int = 120,
+                                  runner=None) -> dict:
+    """Compact ``session_jsonl`` on ``current_model`` before it resumes on ``target_model``.
+
+    Resuming a session onto another model replays provider-bound reasoning
+    signatures; across providers that can be rejected outright. Compacting on
+    the **previous** model first rewrites the history into one provider-neutral
+    summary, so the target never sees another provider's signatures.
+
+    ``omp --mode rpc`` is a newline-delimited JSON protocol over stdio; the
+    command ``{"type": "compact", "customInstructions": ...}`` answers with the
+    compaction result once the pass ends. ``runner(argv, stdin_text, timeout)``
+    (a test double) short-circuits the subprocess.
+
+    Returns ``{compacted, cross_provider, summary, error}``; a failure is an
+    ``error`` message, never a silent fork of the session history.
+    """
+    path = Path(session_jsonl)
+    cross_provider = not same_provider(current_model, target_model)
+    result = {"compacted": False, "cross_provider": cross_provider,
+              "summary": None, "error": None}
+    if not path.is_file():
+        result["error"] = f"session JSONL not found: {path}"
+        return result
+
+    if cross_provider:
+        instructions = (
+            "The session is switching models mid-flight, across providers "
+            f"({provider_of(current_model)} -> {provider_of(target_model)}). "
+            "Compaction is a hard handover: produce a durable brief the target "
+            "model can run on with no access to your raw turns — task and "
+            "intent, decisions and why, files and paths touched, what is "
+            "verified versus assumed, open threads and blockers, and the exact "
+            "next step. Do not carry provider-specific reasoning signatures "
+            "forward.")
+    else:
+        instructions = (
+            f"The session is switching models ({current_model} -> {target_model}). "
+            "Summarize the transcript into a compact, durable brief the new "
+            "model can resume from: task and intent, decisions and rationale, "
+            "files and paths touched, what is verified versus assumed, open "
+            "threads and blockers, and the next step.")
+
+    argv = [omp_bin, "--mode", "rpc", "--model", str(current_model),
+            "--resume", str(path)]
+    stdin_text = json.dumps({"id": "compact-1", "type": "compact",
+                             "customInstructions": instructions}) + "\n"
+    runner = runner or _default_rpc_runner
+    try:
+        outcome = runner(argv, stdin_text, timeout)
+    except Exception as exc:  # a runner must never take the caller down with it
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        return result
+    if not isinstance(outcome, dict):
+        result["error"] = "omp runner returned an unexpected result"
+        return result
+
+    response = _rpc_response(outcome.get("stdout") or "", "compact-1")
+    if response is None:
+        result["error"] = (outcome.get("stderr") or "").strip() \
+            or "no compact response on the RPC stream"
+        return result
+    if not response.get("success"):
+        result["error"] = response.get("error") or "compact command failed"
+        return result
+    result["compacted"] = True
+    data = response.get("data")
+    if isinstance(data, dict):
+        summary = data.get("summary") or data.get("shortSummary")
+        result["summary"] = summary if isinstance(summary, str) else None
+    return result
+
+
+def _rpc_response(stdout: str, command_id: str) -> dict | None:
+    """The ``RpcResponse`` for ``command_id`` in a JSONL stdout stream, or None."""
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line or command_id not in line:
+            continue
+        try:
+            frame = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(frame, dict) and frame.get("type") == "response" \
+                and frame.get("id") == command_id:
+            return frame
+    return None
+
+
+def _default_rpc_runner(argv, stdin_text, timeout) -> dict:
+    """Run one OMP RPC compaction as a child and normalise its outcome."""
+    import subprocess
+
+    try:
+        proc = subprocess.run([str(a) for a in argv], input=stdin_text, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "returncode": -1, "stdout": "", "stderr": type(exc).__name__}
+    return {"ok": proc.returncode == 0, "returncode": proc.returncode,
+            "stdout": proc.stdout, "stderr": proc.stderr}
 
 
 def _mapping(value, *, where: str) -> Mapping:

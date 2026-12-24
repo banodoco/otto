@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import uuid
 from dataclasses import dataclass, field, replace
@@ -53,11 +54,13 @@ from .fence import (
     ReservationRefused,
     ScheduleSlotKey,
 )
-from .shadow import Decision, ShadowLedger
+from .shadow import Decision, ReadOnlyFence, ShadowLedger
 
 __all__ = [
     "ScheduleSpec",
     "load_schedules",
+    "wake_role_conflicts",
+    "check_wake_role_consistency",
     "PulseResult",
     "LaunchResult",
     "ControllerRunner",
@@ -173,6 +176,32 @@ def _interval_next(seconds: int, after: datetime, anchor: str | None) -> datetim
     return moment
 
 
+_FLAG_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _flag_value(text: str | None, name: str) -> str | None:
+    """The value of ``--<name> <v>`` / ``--<name>=<v>`` in a command string.
+
+    A command is an opaque shell string, so the flag is read as a whole token
+    (never a substring of a path) and its value may be bare or quoted. Absent is
+    ``None`` — the caller decides whether that is legal, never this helper.
+    """
+    if not text:
+        return None
+    pattern = _FLAG_RE_CACHE.get(name)
+    if pattern is None:
+        pattern = re.compile(r"(?<![\w-])--" + re.escape(name)
+                             + r"(?![\w-])(?:=|\s+)(?P<value>'[^']*'|\"[^\"]*\"|\S+)")
+        _FLAG_RE_CACHE[name] = pattern
+    match = pattern.search(text)
+    if match is None:
+        return None
+    value = match.group("value")
+    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+        return value[1:-1]
+    return value
+
+
 @dataclass(frozen=True)
 class ScheduleSpec:
     """One enabled schedule as the controller sees it.
@@ -256,6 +285,21 @@ class ScheduleSpec:
         slots = self.due_slots(now - timedelta(seconds=1), now + timedelta(days=366))
         return slots[0] if slots else None
 
+    # -- wake identity --------------------------------------------------- #
+    @property
+    def role(self) -> str | None:
+        """The ``--role`` this schedule launches its agent with, if it names one."""
+        return _flag_value(self.command, "role")
+
+    @property
+    def wake_name(self) -> str | None:
+        """The agent this schedule wakes — its ``--wake`` name, else its ``owner``.
+
+        A clock and its board-wake canary wake the *same* agent, so grouping by
+        this value is what lets the two wake paths' roles be compared.
+        """
+        return _flag_value(self.command, "wake") or self.owner
+
 
 def _duration_seconds(text: Any) -> int:
     if isinstance(text, (int, float)):
@@ -286,8 +330,52 @@ def _weekly_expression(text: str) -> str:
     return f"{minute} {hour} * * {_WEEKDAYS.index(day)}"
 
 
+def wake_role_conflicts(specs: Iterable[ScheduleSpec]) -> list[str]:
+    """Every agent whose wake paths disagree on their role, as one message each.
+
+    A clock entry and its board-wake canary wake the *same* agent (its ``owner``
+    and its ``--wake`` name agree), so both must launch it with the same
+    ``--role`` — otherwise the brief the agent renders depends on which path woke
+    it. A path that names no role at all is a disagreement too, because it would
+    launch the agent with a default role instead of the declared one (Chairman
+    item 2, ``banodoco/otto#174``). The check is pure: it reads the loaded specs
+    and writes nothing.
+    """
+    first_by_agent: dict[str, ScheduleSpec] = {}
+    conflicts: list[str] = []
+    for spec in specs:
+        agent = spec.wake_name
+        if agent is None:
+            continue
+        first = first_by_agent.get(agent)
+        if first is None:
+            first_by_agent[agent] = spec
+        elif first.role != spec.role:
+            conflicts.append(
+                f"wake paths for {agent!r} name different roles: "
+                f"{first.schedule_id} declares --role {first.role or '(none)'} but "
+                f"{spec.schedule_id} declares --role {spec.role or '(none)'}")
+    return conflicts
+
+
+def check_wake_role_consistency(specs: Iterable[ScheduleSpec]) -> None:
+    """Refuse a document in which one agent's wake paths name different roles.
+
+    Fails closed before any slot is evaluated: a document that would launch one
+    agent with two different roles is unreadable, never a first-wins guess.
+    """
+    conflicts = wake_role_conflicts(specs)
+    if conflicts:
+        raise ControllerRefused("; ".join(conflicts))
+
+
 def load_schedules(path: Path | str) -> list[ScheduleSpec]:
-    """Load a schedule document — the relay's own ``{"schedules": [...]}`` shape included."""
+    """Load a schedule document — the relay's own ``{"schedules": [...]}`` shape included.
+
+    The document is refused, not repaired, when one agent's clock and canary name
+    different roles: role is what renders the brief, so a mismatch must never
+    reach a run.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(data, Mapping):
         rows = data.get("schedules") or data.get("tasks") or []
@@ -295,7 +383,9 @@ def load_schedules(path: Path | str) -> list[ScheduleSpec]:
         rows = data
     if not isinstance(rows, Iterable):
         raise ControllerRefused(f"{path} does not carry a list of schedules")
-    return [ScheduleSpec.from_mapping(row) for row in rows]
+    specs = [ScheduleSpec.from_mapping(row) for row in rows]
+    check_wake_role_consistency(specs)
+    return specs
 
 
 @dataclass(frozen=True)
@@ -372,7 +462,7 @@ class ControllerRunner:
             raise ControllerRefused(f"mode {mode!r} is not shadow or live")
         self.schedules = [s if isinstance(s, ScheduleSpec) else ScheduleSpec.from_mapping(s)
                           for s in schedules]
-        self.fence = fence
+        self.fence = ReadOnlyFence(fence) if mode == "shadow" else fence
         self.mode = mode
         self.holder = holder or f"controller-{os.uname().nodename}"
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -457,14 +547,60 @@ class ControllerRunner:
                 decisions.append(self._consider(spec, slot, pulse, moment))
         return decisions
 
-    def _consider(self, spec: ScheduleSpec, slot: str, pulse: PulseResult,
-                  moment: datetime) -> Decision:
-        key = ScheduleSlotKey(spec.schedule_id, slot)
+    def reconcile_unclaimed_slots(self, since: datetime | str,
+                                  now: datetime | str | None = None, *,
+                                  live_jobs: Iterable[str] = (),
+                                  max_slots: int = 10) -> list[Decision]:
+        """Startup pass: retry the due slots in ``(since, now]`` that nothing holds.
+
+        A slot is left alone when it is named in ``live_jobs``
+        (``<schedule_id>@<canonical_utc_slot>``) or the fence records it as spent,
+        so a wake in flight across a restart is preserved. Each remaining slot is
+        tried once per call; a deferred one carries its recorded
+        ``no_launch_evidence``. At most ``max_slots`` are tried, newest first;
+        the rest wait for the next cycle.
+        """
+        moment = _parse_ts(now) or self._clock()
+        start = _parse_ts(since)
+        if start is None:
+            raise ControllerRefused(f"since {since!r} is not an instant")
+        if max_slots < 1:
+            raise ControllerRefused("max_slots must be at least 1")
+        seen = set(live_jobs)
+        unclaimed: list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]] = []
+        for spec in self.schedules:
+            slots = spec.due_slots(start, moment)
+            if not slots:
+                continue
+            self._bind(spec.schedule_id)
+            for slot in slots:
+                key = ScheduleSlotKey(spec.schedule_id, slot)
+                if key.name in seen:
+                    continue
+                seen.add(key.name)
+                row = self.fence.reservation(key)
+                if row is None:
+                    unclaimed.append((slot, spec, None))
+                elif row.state == DEFERRED_NO_LAUNCH:
+                    unclaimed.append((slot, spec, row.no_launch_evidence))
+        if not unclaimed:
+            return []
+        unclaimed.sort(key=lambda item: item[0], reverse=True)
+        pulse = self._pulse(int(max(0.0, (moment - start).total_seconds())))
+        return [self._consider(spec, slot, pulse, moment, no_launch_evidence=evidence)
+                for slot, spec, evidence in unclaimed[:max_slots]]
+
+    def _bind(self, schedule_id: str) -> None:
+        # A group of per-schedule fences: ownership is local to a schedule's
+        # ref, so the right ref must be selected before it is read.
         bind = getattr(self.fence, "bind", None)
         if callable(bind):
-            # A group of per-schedule fences: ownership is local to a schedule's
-            # ref, so the right ref must be selected before it is read.
-            bind(spec.schedule_id)
+            bind(schedule_id)
+
+    def _consider(self, spec: ScheduleSpec, slot: str, pulse: PulseResult, moment: datetime,
+                  *, no_launch_evidence: Mapping[str, Any] | None = None) -> Decision:
+        key = ScheduleSlotKey(spec.schedule_id, slot)
+        self._bind(spec.schedule_id)
         base = {
             "schedule_id": spec.schedule_id,
             "canonical_utc_slot": key.canonical_utc_slot,
@@ -489,7 +625,7 @@ class ControllerRunner:
         if self.mode == "shadow":
             # Observe-only: read the ref, decide, write nothing durable.
             return self._record(self._shadow_decision(spec, key, base, moment))
-        return self._record(self._live_decision(spec, key, base, moment))
+        return self._record(self._live_decision(spec, key, base, moment, no_launch_evidence))
 
     def _shadow_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
                          base: Mapping[str, Any], moment: datetime) -> Decision:
@@ -508,13 +644,15 @@ class ControllerRunner:
                             self.fence.ownership().generation if self.fence.ownership() else None))
 
     def _live_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
-                       base: Mapping[str, Any], moment: datetime) -> Decision:
+                       base: Mapping[str, Any], moment: datetime,
+                       no_launch_evidence: Mapping[str, Any] | None) -> Decision:
         ownership = self.fence.ownership()
         if ownership is None:
             ownership = self.fence.claim_ownership(self.holder, expected_generation=0, ttl_s=900)
         intent_id = uuid.uuid4().hex
         try:
-            self.fence.reserve_slot(key, self.holder, ownership.generation, intent_id)
+            self.fence.reserve_slot(key, self.holder, ownership.generation, intent_id,
+                                    no_launch_evidence=no_launch_evidence)
         except ReservationRefused as exc:
             action = "skip_spent" if exc.state in SPENT_STATES else "refused"
             return Decision(**base, action=action, reason=exc.reason, holder=exc.holder,

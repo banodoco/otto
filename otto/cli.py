@@ -401,6 +401,22 @@ def _parser() -> argparse.ArgumentParser:
     comms_resolve.add_argument("--reply-to",
                                help="the posted answer this resolution links")
 
+    comms_inbox = comms_commands.add_parser(
+        "inbox",
+        help="render the Turn-1 inbox for one assignment (read-only projection)",
+        epilog=("Projects the live board read through otto.comms_inbox.project_inbox "
+                "(dropping resolved mail, overlaying the disposable hosts.json cache) "
+                "and renders it overdue-first, then oldest. Read-only: it never moves "
+                "a lifecycle row and never posts."))
+    comms_inbox.add_argument("--repo", required=True, help="authorized owner/name")
+    comms_inbox.add_argument("--issue", type=int, required=True,
+                             help="authorized board root issue")
+    comms_inbox.add_argument("--run", required=True, help="authorized run in the envelope")
+    comms_inbox.add_argument("--role", required=True, help="the addressed role")
+    comms_inbox.add_argument("--session", required=True, help="the addressed session")
+    comms_inbox.add_argument("--state-dir", type=Path, required=True,
+                             help="the state dir holding hosts.json")
+    comms_inbox.add_argument("--json", action="store_true")
     comms_check_in = comms_commands.add_parser(
         "check-in",
         help="post one role's check-in line; silent only when nothing changed",
@@ -828,6 +844,33 @@ def _parser() -> argparse.ArgumentParser:
                                 help="cooldown length (default: 6h)")
     routing_record.add_argument("--reason", default=None, help="why the rail is paused")
     _routing_args(routing_record, routing=False)
+
+    routing_switch = routing_commands.add_parser(
+        "switch",
+        help="compact a session on its current model, then pin the route to a new one")
+    routing_switch.add_argument("--route", required=True,
+                                help="the logical route to pin (the switch's subject)")
+    routing_switch.add_argument("--project", default=None, metavar="SLUG",
+                                help="narrow the pin to one project")
+    routing_switch.add_argument("--lane", default=None,
+                                help="record the lane this switch serves")
+    routing_switch.add_argument("--owner", default=None,
+                                help="record the owner this switch serves")
+    routing_switch.add_argument("--to", required=True, metavar="MODEL|ROUTE",
+                                help="the target: a rail name, an alias or a model id")
+    routing_switch.add_argument("--session", type=Path, default=None,
+                                help="an OMP session JSONL to compact before pinning")
+    routing_switch.add_argument("--compact", dest="compact", action="store_true",
+                                default=True,
+                                help="compact the session on its current model first (default)")
+    routing_switch.add_argument("--no-compact", dest="compact", action="store_false",
+                                help="pin without compacting the session")
+    routing_switch.add_argument("--reason", default="", help="why this switch exists")
+    routing_switch.add_argument("--expires", default=None, metavar="ISO",
+                                help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_switch.add_argument("--dry-run", action="store_true",
+                                help="report the plan without compacting or pinning")
+    _routing_args(routing_switch)
 
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
@@ -3337,6 +3380,8 @@ def _comms_command(args) -> int:
     if args.comms_command in ("ack", "resolve"):
         return _comms_lifecycle(args, config)
 
+    if args.comms_command == "inbox":
+        return _comms_inbox(args, config)
     if args.comms_command == "dive-brief":
         return _comms_dive_brief(args, workspace)
     if args.comms_command == "dive-record":
@@ -3469,6 +3514,49 @@ def _comms_lifecycle(args, config):
         print(f"{args.message_id}\t{row.state}"
               + (f"\t{row.note}" if row.note else ""))
     return 0
+
+
+def _comms_inbox(args, config):
+    """CL-3: render the Turn-1 inbox for one assignment (read-only projection).
+
+    The one live caller of :func:`otto.comms_inbox.inbox_view`, which itself
+    calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
+    the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
+    dropped and the order is overdue-first, then oldest."""
+    from .comms_inbox import inbox_view
+    from .correspondence import binding_for_session
+    from .hosts.base import BindingStore
+
+    binding = binding_for_session(config, args.session)
+    if binding is None:
+        raise ValueError(f"comms inbox: session {args.session!r} resolves to no assignment")
+    block = inbox_view(_comms_records(args), BindingStore(args.state_dir),
+                       role=args.role, session=args.session,
+                       generation=binding.generation or 0,
+                       board_url=f"{args.repo}#{args.issue}",
+                       reply_windows=_line_reply_windows(config))
+    if args.json:
+        print(json.dumps({"role": args.role, "session": args.session,
+                          "inbox": block}, sort_keys=True))
+    else:
+        print(block, end="")
+    return 0
+
+
+def _line_reply_windows(config):
+    """The declared ``reply_within`` window per line name, from the config.
+
+    The one mapping ``project_inbox`` reads to give each ask its own deadline:
+    ``{line_name: window}`` over every ``[[lines]]`` declaration that carries a
+    ``reply_within``. A line without a window is simply absent, so its asks fall
+    back to the generic stale window rather than inventing a deadline."""
+    windows = {}
+    for lines in (getattr(config, "lines", None) or {}).values():
+        for line in lines:
+            window = getattr(line, "reply_within", None)
+            if window:
+                windows.setdefault(line.name, window)
+    return windows
 
 
 def _comms_dive_brief(args, workspace) -> int:
@@ -3631,10 +3719,23 @@ def _comms_check_in(args, workspace, config) -> int:
 
 
 def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a comment actually posted on the board."""
+    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+
+    The linked comment must both exist and carry a resolution type
+    (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
+    ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
+    ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
+    answers the ask -- so admitting it here would let the very chatter the ask
+    waits through close the ask and disable its silence escalation. This mirrors
+    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
+    agree on exactly what "answered" means."""
     if not reply_to:
         return False
-    return any(message.message_id == reply_to for message, _ in _comms_records(args))
+    from .comms import RESOLUTION_MESSAGE_TYPES
+
+    return any(message.message_id == reply_to
+               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
+               for message, _ in _comms_records(args))
 
 
 def _comms_scope(config, binding):
@@ -4263,8 +4364,10 @@ def _adherence_command(args) -> int:
             body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
                     f"bytes={cell.get('prompt_bytes') if cell.get('prompt_bytes') is not None else '-'}")
             reason = f" ({cell['reason']})" if cell.get("reason") else ""
+            peak = cell.get("max_concurrency")
+            workers = f" workers={peak}" if peak is not None else ""
             print(f"    {cell['window']} {cell['state']} "
-                  f"{cell.get('outcome') or '-'} {body}{reason}")
+                  f"{cell.get('outcome') or '-'} {body}{workers}{reason}")
     return 0 if report["state"] == "GREEN" else 1
 
 
@@ -4324,7 +4427,97 @@ def _routing_command(args) -> int:
             {"billing": args.billing, "requested_model": args.requested or ""},
             quota_exhausted=args.quota_exhausted, observed_model=args.observed,
             state_path=_routing_state_path(args), reason=args.reason, **extra))
+    if command == "switch":
+        return emit(_routing_switch(args))
     raise ValueError(f"unknown routing command: {command}")
+
+
+def _routing_target_model(routing_runtime, args) -> str:
+    """The concrete model ``--to`` names: an alias/route resolved, else the id.
+
+    The route name an override records stays ``--to`` verbatim (the resolver
+    looks it up), but the provider comparison for a pre-switch compaction must
+    see the concrete id, so ``sonnet`` is compared as ``aws/...sonnet-5-5``.
+    """
+    name = str(args.to).strip()
+    if not name:
+        return name
+    table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
+    if table:
+        if name in table["aliases"]:
+            return table["aliases"][name]
+        binding = table["routes"].get(name)
+        if binding:
+            return binding["model"]
+    return name
+
+
+def _routing_switch(args) -> dict:
+    """`otto routing switch`: compact the session first, then pin the route.
+
+    A model switch on a *resumed* session replays its transcript through the new
+    provider; across providers that can be rejected outright. When ``--session``
+    names a JSONL whose recorded model differs from ``--to``, the session is
+    compacted on its **previous** model before the pin is written, so the target
+    never replays another provider's reasoning signatures.
+
+    The pin is written through the same override writer as `otto routing
+    override` — one durable state format, no second one. The route to pin is
+    ``--route`` (``--project`` narrows it); ``--lane``/``--owner`` are recorded
+    for provenance. ``--dry-run`` reports the plan and writes nothing.
+    """
+    from .runtime import routing as routing_runtime
+
+    reason = args.reason or ""
+    scoped = [f"{key}={value}" for key, value in
+              (("lane", args.lane), ("owner", args.owner)) if value]
+    if scoped:
+        reason = (reason + " " + " ".join(scoped)).strip()
+
+    previous = routing_runtime.last_session_model(args.session) if args.session else None
+    target = _routing_target_model(routing_runtime, args)
+    cross_provider = bool(previous) and not routing_runtime.same_provider(previous, target)
+
+    if args.dry_run:
+        # A dry run decides nothing: report what the switch would do and stop.
+        return {
+            "action": "switch",
+            "dry_run": True,
+            "would_pin": True,
+            "route": args.route,
+            "to": args.to,
+            "target_model": target,
+            "project": args.project,
+            "session": str(args.session) if args.session else None,
+            "previous_model": previous,
+            "cross_provider": cross_provider,
+            "would_compact": bool(args.session and args.compact
+                                  and previous is not None and previous != args.to),
+        }
+
+    from .runtime import allocation as allocation_runtime
+
+    switch = None
+    if args.session and args.compact:
+        switch = routing_runtime.compact_session_before_switch(
+            args.session, previous, target)
+
+    return {
+        "action": "switch",
+        "route": args.route,
+        "to": args.to,
+        "target_model": target,
+        "project": args.project,
+        "session": str(args.session) if args.session else None,
+        "previous_model": previous,
+        "compacted": bool(switch and switch.get("compacted")),
+        "cross_provider": bool(cross_provider or (switch and switch.get("cross_provider"))),
+        "compaction": switch,
+        "pinned": allocation_runtime.set_override(
+            args.route, args.to, until=args.expires, reason=reason,
+            scope=_routing_scope(args), project=args.project,
+            state_path=_routing_state_path(args)),
+    }
 
 
 def _launch_permission_resolver(root, role):

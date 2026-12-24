@@ -28,6 +28,7 @@ __all__ = [
     "ShadowLedger",
     "diff_shadow_decisions",
     "canonical_slot_of",
+    "ReadOnlyFence",
 ]
 
 #: A decision that was recorded but must not be compared with production — an
@@ -102,6 +103,26 @@ class Decision:
             otto_view=dict(data.get("otto_view") or {}),
             mode=str(data.get("mode") or "shadow"),
         )
+
+
+class ReadOnlyFence:
+    """The only view of the fence a shadow run holds: reads, and nothing else.
+
+    Any other attribute — every method that pushes a ref among them — is refused,
+    so shadow mode's zero-mutation property does not rest on each caller's branch.
+    """
+
+    _READS = frozenset({"bind", "ownership", "reservation"})
+
+    def __init__(self, fence: Any) -> None:
+        self._fence = fence
+
+    def __getattr__(self, name: str) -> Any:
+        if name not in self._READS:
+            from .cas import ControllerRefused
+
+            raise ControllerRefused(f"shadow mode may not call fence.{name}")
+        return getattr(self._fence, name)
 
 
 def _iso(moment: datetime) -> str:
