@@ -1,4 +1,5 @@
-"""Declared branch policies and the trusted-``main`` pull-request base check.
+"""Declared branch policies, the trusted-``main`` pull-request base check, and
+the ref-only reader for the tool trust grant.
 
 A workspace declares, once, which base branch each project's pull requests must
 target. The declaration is read only from a trusted ref (``origin/main`` or a
@@ -7,6 +8,13 @@ branch that rewrites its own policy cannot widen the base it is held to. Every
 input that cannot be read is refused rather than defaulted - an unknown project,
 a missing or malformed declaration and a diff that edits the declaration itself
 all fail closed.
+
+The same trusted-ref shape carries the tool trust grant (pack contract §4):
+:func:`read_source_trust` reads ``.otto/trust.toml`` **only** from the immutable
+Git object, so a session that edits the grant in its own checkout - or moves the
+local ref its checkout calls ``origin/main`` - resolves the committed answer and
+never its own working tree. What the grant *means* for execution is decided by
+``otto/tool_runner.py``; this module only proves the bytes came from Git.
 
 Pure standard library; the only Otto import is the existing root-anchored
 matcher, so this module adds no second glob.
@@ -56,6 +64,10 @@ from .core.documents import matches as _matches
 DEFAULT_POLICY_PATH = ".otto/branch-policy.toml"
 DEFAULT_POLICY_REF = "origin/main"
 TRUNK = "main"
+
+#: The tool trust grant (pack contract §4). ``otto/tool_runner.py`` owns what a
+#: grant *means*; this module owns only the ref-only read of its bytes.
+DEFAULT_TRUST_PATH = ".otto/trust.toml"
 
 DIRECT_TO_MAIN = "direct-to-main"
 PROJECT_BRANCH = "project-branch"
@@ -279,6 +291,39 @@ def load_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
     except tomllib.TOMLDecodeError as exc:
         raise PolicyError(f"trusted branch policy is not valid TOML: {exc}") from exc
     return parse_policy(data), policy_commit
+
+
+def read_source_trust(source, *, repo=None, path=DEFAULT_TRUST_PATH):
+    """Return ``(text, commit)`` for the tool trust grant, read only from Git.
+
+    ``.otto/trust.toml`` is **ref-only** (pack contract §4): the grant is the
+    one fact that authorizes running a pack's code, so it is read from the
+    immutable Git object and never from the working tree of the checkout asking.
+    A dirty tree, or a checkout whose own ``origin/main`` was moved, therefore
+    resolves the committed answer rather than the session's own edit.
+
+    ``source`` is a git ref such as ``origin/main`` (relative to ``repo``, or
+    the current directory) or a checkout root, which is resolved to its
+    committed ``HEAD`` OID first; either way the bytes come from ``git show``.
+    """
+    path = policy_path(path)
+    root = _as_root(source)
+    if root is not None:
+        base, commit = root, _git(root, "rev-parse", "HEAD").strip()
+    else:
+        ref = str(source)
+        base = _as_root(repo) if repo is not None else Path.cwd()
+        if base is None:
+            raise PolicyError(
+                f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
+        commit = _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    try:
+        text = _git(base, "show", f"{commit}:{path}")
+    except PolicyError as exc:
+        if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
+            raise PolicyError(f"trusted tool trust grant is missing at {commit}:{path}") from exc
+        raise
+    return text, commit
 
 
 def _touches_policy(changed_files, path):
