@@ -224,6 +224,18 @@ def parse_ratchet_state(text: str) -> tuple[
 APPROVAL_KEYS = ("owner", "ref", "action", "pack", "check",
                  "from_floor", "to_floor", "revision", "expires")
 
+#: The declared ``action`` a ratchet-floor approval is bound to.
+RATCHET_APPROVAL_ACTION = "pack.ratchet"
+
+
+def ratchet_scope(pack: str, check: str, from_floor: float, to_floor: float) -> str:
+    """The canonical ``scope`` binding one approval to exactly one floor change.
+
+    One home for the string a writer records and a verifier checks, so the two
+    can never drift: ``<pack>.<check>:<from>-><to>`` with ``%g`` floors.
+    """
+    return f"{pack}.{check}:{from_floor:g}->{to_floor:g}"
+
 
 @dataclass(frozen=True)
 class RatchetApproval:

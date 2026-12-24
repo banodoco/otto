@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 import io
 import json
+import os
 import tempfile
 import unittest
 
@@ -434,14 +435,65 @@ class PacksRatchetCheckTests(unittest.TestCase):
         self.assertIn("lowers the ratchet from 90 to 70 in this change", findings[0])
         self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
 
-    def test_a_recorded_bound_approval_admits_the_lowering_from_the_base(self):
-        approval = ("owner=peteromallet; ref=inputs.md#floor-change; pack=demo-pack; "
-                    "check=freshness; from_floor=90; to_floor=85; revision=1")
+    def test_a_self_written_in_tree_approval_never_lowers_the_ratchet(self):
+        # The reviewer's repro: the pull request writes its own ``[approvals]``
+        # line into the very ``.otto/ratchet.toml`` it is editing. That is
+        # unauthenticated free text, so it must not admit the score lowering.
         self.record(json.dumps({"score": 85}))
-        base = self.commit_base(
+        base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
+        (self.root / ".otto" / "ratchet.toml").write_text(
             '[demo-pack]\nfreshness = 90.0\n[approvals]\n'
-            f'"demo-pack.freshness" = {json.dumps(approval)}\n')
-        self.assertEqual(self.findings(base), [])
+            '"demo-pack.freshness" = '
+            + json.dumps("owner=spoof; ref=x; pack=demo-pack; check=freshness; "
+                         "from_floor=90; to_floor=85; revision=1") + "\n",
+            encoding="utf-8")
+        findings = self.findings(base)
+        self.assertTrue(findings)
+        self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
+
+    def verified_record(self, *, scope, revision, filename="approval.json",
+                        owner="peteromallet", token="tok-1",
+                        expires="2999-01-01T00:00:00+00:00"):
+        """Write one broker-attested approval record and return its path."""
+        path = self.root / filename
+        path.write_text(json.dumps({
+            "owner": owner, "token": token, "action": "pack.ratchet",
+            "scope": scope, "revision": revision, "expires": expires,
+            "custody": owner}), encoding="utf-8")
+        return path
+
+    def head(self):
+        import subprocess
+
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_a_broker_verified_approval_admits_the_lowering(self):
+        # D-1: the same-pull-request lowering is admitted only through a distinct
+        # trusted approval verifier - a record read out-of-band and bound to the
+        # exact change (pack.check:from->to) and the exact head SHA.
+        self.record(json.dumps({"score": 85}))
+        base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
+        (self.root / ".otto" / "ratchet.toml").write_text(
+            '[demo-pack]\nfreshness = 85.0\n', encoding="utf-8")
+        record = self.verified_record(scope="demo-pack.freshness:90->85",
+                                      revision=self.head())
+        with mock.patch.dict(os.environ, {
+                checks.RATCHET_APPROVAL_ENV: str(record)}):
+            self.assertEqual(self.findings(base), [])
+
+    def test_a_verified_approval_bound_to_another_change_is_refused(self):
+        self.record(json.dumps({"score": 85}))
+        base = self.commit_base('[demo-pack]\nfreshness = 90.0\n')
+        (self.root / ".otto" / "ratchet.toml").write_text(
+            '[demo-pack]\nfreshness = 85.0\n', encoding="utf-8")
+        record = self.verified_record(scope="demo-pack.freshness:90->80",
+                                      revision=self.head())
+        with mock.patch.dict(os.environ, {
+                checks.RATCHET_APPROVAL_ENV: str(record)}):
+            findings = self.findings(base)
+        self.assertTrue(findings)
+        self.assertIn(f"[{OWNER_APPROVAL_REQUIRED}]", findings[0])
 
 
 class PurityTests(unittest.TestCase):

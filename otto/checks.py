@@ -9,10 +9,12 @@ granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
 the ratchet state live in :mod:`otto.pack_manifest`.
 """
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 import argparse
 import json
+import os
 import posixpath
 import re
 from urllib.parse import unquote
@@ -20,7 +22,8 @@ from urllib.parse import unquote
 from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
-from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_PATH, ratchet_state,
+from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
+                            RATCHET_PATH, ratchet_scope, ratchet_state,
                             refused_review_operation)
 
 
@@ -2485,7 +2488,7 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
     from .pack_manifest import declared_checks, load_pack
 
     root = workspace.root
-    state, approval_refs, findings = ratchet_state(root)
+    state, _, findings = ratchet_state(root)
     base_floors = _base_ratchet(root, base or "")
     changed = None
     for selection in workspace.config.packs:
@@ -2501,12 +2504,17 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
             committed = base_floors.get(f"{manifest.id}.{decl.id}")
             tree = state.get(manifest.id, {}).get(decl.id)
             baseline = committed if committed is not None else tree
-            if committed is not None and tree is not None and tree < committed:
+            # D-1: the only gate that may honour a lowering is the trusted
+            # approval verifier; a free-text approval in the pull request's own
+            # tree is never consulted, so it can never move the ratchet.
+            approval = _RatchetApprovalGate(root, manifest.id, decl.id)
+            if (committed is not None and tree is not None and tree < committed
+                    and not approval.covers(manifest.id, decl.id, committed, tree)):
                 findings.append(
                     f"{manifest.id}.{decl.id}: {RATCHET_PATH} lowers the ratchet from "
-                    f"{committed:g} to {tree:g} in this change "
+                    f"{committed:g} to {tree:g} in this change; no broker-verified "
+                    f"owner approval binds it to head {_head_sha(root) or 'HEAD'} "
                     f"[{OWNER_APPROVAL_REQUIRED}]")
-            approval = _bound_approval(approval_refs, manifest.id, decl.id)
             if decl.for_each:
                 per_file = _result_documents(root, manifest.id, decl.id)
                 if not per_file:
@@ -2525,18 +2533,70 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
     return findings
 
 
-def _bound_approval(approval_refs: Mapping[str, str], pack: str, check: str):
-    """Rebuild the bound approval recorded for one ``(pack, check)`` floor."""
-    from .pack_manifest import parse_ratchet_approval
+#: The out-of-band channel a host/broker attests a verified ratchet approval on.
+RATCHET_APPROVAL_ENV = "OTTO_TRUSTED_RATCHET_APPROVAL"
 
-    recorded = approval_refs.get(f"{pack}.{check}")
-    if not recorded:
+
+@dataclass(frozen=True)
+class _RatchetApprovalGate:
+    """D-1: the only gate that may honour a floor lowering.
+
+    ``covers`` asks the **distinct trusted approval verifier**: a record read
+    out-of-band from the host/broker-attested file named by
+    ``OTTO_TRUSTED_RATCHET_APPROVAL`` and checked through
+    :func:`otto.permissions.verify_owner_approval` against action
+    ``pack.ratchet``, the exact ``pack.check:from->to`` scope, the **exact head
+    SHA**, broker ``custody`` and a single-use ``token``. No approval read from
+    the pull request's own tree is consulted, so free text in
+    ``.otto/ratchet.toml`` can never lower a floor.
+    """
+
+    root: Path
+    pack: str
+    check: str
+
+    def covers(self, pack: str, check: str, current: float, proposed: float) -> bool:
+        return _verified_ratchet_approval(
+            self.root, pack, check, current, proposed) is not None
+
+
+def _head_sha(root: Path) -> str:
+    """The exact commit this checkout stands on (the D-1 head binding)."""
+    from . import templates
+
+    try:
+        return templates._git(root, "rev-parse", "HEAD").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def _verified_ratchet_approval(root: Path, pack: str, check: str,
+                               from_floor: float, to_floor: float):
+    """The broker-verified owner approval for exactly this floor change, or ``None``.
+
+    The record is read **out-of-band** (never from the pull request's tree) and
+    verified through the permissions verifier, so a lowering is honoured only by
+    an approval the ledger's own owner-check would accept (S1/D-1). A missing
+    channel, an unreadable record or a failed binding is a plain refusal, never a
+    fallback.
+    """
+    from . import permissions
+
+    path = os.environ.get(RATCHET_APPROVAL_ENV)
+    if not path:
         return None
     try:
-        return parse_ratchet_approval(recorded)
-    except ValueError:
+        record = permissions.Approval.from_dict(
+            json.loads(Path(path).read_text(encoding="utf-8")))
+        permissions.verify_owner_approval(
+            record, action=RATCHET_APPROVAL_ACTION,
+            scope=ratchet_scope(pack, check, from_floor, to_floor),
+            revision=_head_sha(root), at=datetime.now(timezone.utc),
+            approval_store=permissions.ApprovalStore(
+                Path(root) / permissions.DEFAULT_APPROVAL_STORE))
+    except (OSError, ValueError, permissions.PermissionError):
         return None
-    return findings
+    return record
 
 
 def _result_documents(root: Path, pack: str, check_id: str) -> dict[str, str]:

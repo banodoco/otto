@@ -1571,16 +1571,26 @@ def _touches_owner_only(ledger, request):
     return False
 
 
-def _check_owner_write(ledger, request, approval, *, at, approval_store):
-    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+def verify_owner_approval(approval, *, action, scope, revision, at,
+                          approval_store=None):
+    """S1: verify one independently authenticated owner approval for one act.
+
+    The **one home** of the owner-approval rules. ``mutate`` calls this for a
+    ledger write; the packs-ratchet check calls it for a floor change, so an
+    approval is honoured only when the ledger's own owner-check would accept it:
+    broker ``custody`` names the same human the record claims, the approval is
+    live at the trusted instant ``at``, its ``action``/``scope``/``revision`` bind
+    it to exactly this act (``revision`` being the exact head SHA for a ratchet
+    lowering, D-1), and its single-use ``token`` is not already spent.
+    """
     if approval is None:
         raise PermissionError(
-            "refused (owner): an owner_only write needs an independently authenticated "
+            "refused (owner): an owner_only act needs an independently authenticated "
             "human approval; a bare shared GitHub login never authenticates one")
     if not approval.custody:
         raise PermissionError(
             "refused (owner): broker custody is not verified; a shared GitHub login "
-            "alone never authenticates an owner_only write (S1)")
+            "alone never authenticates an owner_only act (S1)")
     if approval.custody != approval.owner:
         raise PermissionError(
             f"refused (owner): broker custody names {approval.custody!r}, but the "
@@ -1588,22 +1598,29 @@ def _check_owner_write(ledger, request, approval, *, at, approval_store):
     if not approval.live(at):
         raise PermissionError(
             f"refused (owner): the approval expired at {approval.expires.isoformat()}")
-    if approval.action != request.action:
+    if approval.action != action:
         raise PermissionError(
             f"refused (owner): the approval is bound to action {approval.action!r}, "
-            f"not {request.action!r}")
-    if approval.scope != request.rule_id:
+            f"not {action!r}")
+    if approval.scope != scope:
         raise PermissionError(
             f"refused (owner): the approval is bound to scope {approval.scope!r}, "
-            f"not {request.rule_id!r}")
-    if approval.revision != request.policy_revision:
+            f"not {scope!r}")
+    if approval.revision != revision:
         raise PermissionError(
             f"refused (owner): the approval is bound to policy revision "
-            f"{approval.revision!r}, not {request.policy_revision!r}")
+            f"{approval.revision!r}, not {revision!r}")
     if approval_store is not None and approval.token in approval_store.spent():
         raise PermissionError(
             f"refused (owner): the approval token {approval.token!r} has already been "
             "spent (single-use replay guard)")
+
+
+def _check_owner_write(ledger, request, approval, *, at, approval_store):
+    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+    verify_owner_approval(approval, action=request.action, scope=request.rule_id,
+                          revision=request.policy_revision, at=at,
+                          approval_store=approval_store)
 
 
 def _check_chairman_write(ledger, request, *, at):
