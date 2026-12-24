@@ -487,8 +487,10 @@ def _parser() -> argparse.ArgumentParser:
     permissions_show.add_argument("--json", action="store_true")
     permissions_check = permissions_commands.add_parser(
         "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
-    permissions_check.add_argument("--actor", required=True)
-    permissions_check.add_argument("--action", required=True)
+    # SP-3.1: ``--actor``/``--action`` are needed only to resolve one pair, so a
+    # bare ``check --verify-fences`` works; the pair is insisted on below.
+    permissions_check.add_argument("--actor")
+    permissions_check.add_argument("--action")
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
     permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
@@ -3135,8 +3137,15 @@ def _permissions_command(args) -> int:
     workspace = load_workspace(args.root, validate_registrations=False)
     declaration = ({"permissions": workspace.config.permissions}
                    if workspace.config.permissions else None)
-    ledger, commit = permissions_module.load_workspace_permissions(
-        workspace.root, declaration=declaration)
+    try:
+        # SP-3.1: a host/broker-verified commit pin (``OTTO_TRUSTED_PERMISSIONS_COMMIT``)
+        # binds the read to the exact commit the host attests.
+        pinned = permissions_module.trusted_commit_pin()
+        ledger, commit = permissions_module.load_workspace_permissions(
+            workspace.root, declaration=declaration, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     if args.permissions_command == "show":
         if args.json:
@@ -3159,6 +3168,12 @@ def _permissions_command(args) -> int:
         return _permissions_write(workspace, args)
     if getattr(args, "verify_fences", False):
         return _permissions_verify_fences(workspace, ledger, args)
+
+    if not args.actor or not args.action:
+        print("otto permissions check needs --actor and --action to resolve one pair, "
+              "or --verify-fences to check the declared fences against the live sources",
+              file=sys.stderr)
+        return 2
 
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
@@ -3183,9 +3198,19 @@ def _permissions_write(workspace, args) -> int:
                 if workspace.config.permissions else None)
     path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
     try:
+        pinned = permissions_module.trusted_commit_pin()
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
         source_text, commit = permissions_module.read_source_permissions(
-            workspace.root, path=path)
-    except permissions_module.PermissionError:
+            workspace.root, path=path, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        if pinned is not None:
+            # A pinned read that cannot be honoured is a refusal, never a
+            # fallback: the host attested a commit this checkout cannot honour.
+            print(str(exc), file=sys.stderr)
+            return 2
         # An unenrolled workspace with no committed ledger yet: the proposal is
         # authored from the packaged defaults, still with no committed source to widen.
         source_text, commit = permissions_module.render_ledger(
@@ -3197,8 +3222,11 @@ def _permissions_write(workspace, args) -> int:
             kind=args.permissions_command, rule_id=args.rule,
             actor=getattr(args, "actor", None) or permissions_module.ANY,
             action=getattr(args, "action", None) or "*",
-            decision=args.decision,
-            notify=args.notify or permissions_module.SILENT,
+            # ``revoke`` declares neither flag (its subparser carries only
+            # ``--rule`` and the shared mutation flags), so they are read
+            # defensively rather than assumed present.
+            decision=getattr(args, "decision", None),
+            notify=getattr(args, "notify", None) or permissions_module.SILENT,
             expires=expires, ceiling=getattr(args, "ceiling", None),
             supersedes=getattr(args, "supersedes", None),
             revision=getattr(args, "revision", None), policy_revision=commit)
