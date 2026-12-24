@@ -59,6 +59,7 @@ import json
 from . import __version__
 from .outcomes import Refused
 from .pack_manifest import (BindingDecl, PackManifest, PackRefusal, PackRefused,
+                            contribution_entries, contribution_name_key,
                             load_pack, pack_digest, resolve_requires)
 
 __all__ = [
@@ -86,11 +87,6 @@ ORIGINS = ("wheel", "git", "local")
 #: ``PackRef.kind`` — every selected pack is one ``pack``; the field is carried
 #: because the frozen contract sorts by ``(kind, id)``.
 PACK_KIND = "pack"
-
-#: The key that names an entry in an array-form contribution, by capability.
-#: ``extensions`` are named by their ``step`` (contract §10); every other array
-#: entry by ``id``.
-_NAME_KEY = {"extensions": "step"}
 
 
 class InventoryRefused(Refused):
@@ -269,12 +265,8 @@ def _declared(manifest: PackManifest, refuse) -> list[Contribution]:
     """Every contribution a manifest declares, before ``select`` narrows them."""
     found: list[Contribution] = []
     for kind, entry in manifest.contributes.items():
-        name_key = _NAME_KEY.get(kind, "id")
-        if isinstance(entry, list):
-            items = [(item.get(name_key), item, index) for index, item in enumerate(entry)]
-        else:
-            items = [(key, body, key) for key, body in entry.items()]
-        for name, body, where in items:
+        name_key = contribution_name_key(kind)
+        for name, body, where in contribution_entries(kind, entry):
             if not isinstance(name, str) or not name:
                 refuse("contribution-id",
                        f"pack {manifest.id}: contributes.{kind}[{where}] has no usable "

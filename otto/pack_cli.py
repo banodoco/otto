@@ -17,8 +17,13 @@ check consults (named by ``OTTO_TRUSTED_RATCHET_APPROVAL``) covers it exactly;
 with no such record the verb refuses, because free text is never an authority.
 ``check`` additionally refuses the governed blind-review flags
 (``--run-batches``, ``--external-start``, ``--external-submission``), because a
-pack declares checks but never governs a candidate round. The verbs live here,
-not in ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
+pack declares checks but never governs a candidate round. ``update`` (PK-10) is a
+**preview** of one pin move — the per-file diff of the vendored bytes, the passes
+that reopen, the new items the workspace has not selected, and the trust step a
+declared tool needs — and writes nothing; the safe update transaction lands with
+``PK-4b-core``. :func:`pack_inputs` is the pack block ``otto settings`` reports.
+The verbs live here, not in ``otto/cli.py``, so the pack surface grows without
+touching the shared CLI.
 """
 from __future__ import annotations
 
@@ -33,14 +38,15 @@ import sys
 import tarfile
 import tempfile
 
-from . import tool_runner
+from . import adaptations, tool_runner
 from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
-                            load_pack, pack_digest, plan_remove, ratchet_scope,
-                            ratchet_state, refused_review_operation, verify_selection)
+                            declared_items, diff_pack_trees, load_pack,
+                            pack_digest, plan_remove, ratchet_scope, ratchet_state,
+                            refused_review_operation, verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
-           "run_tool"]
+           "run_tool", "plan_update", "pack_inputs"]
 
 
 def compose_workspace(workspace, *, package_root=None, core=()):
@@ -112,6 +118,21 @@ def add_arguments(parser) -> None:
                     "safe-removal transaction.")
     remove.add_argument("id", help="the pack id")
     remove.add_argument("--json", action="store_true", help="emit JSON")
+    update = commands.add_parser(
+        "update", help="preview a pin move (writes nothing)",
+        description="Preview what moving a pack to another revision would touch: "
+                    "the per-file diff of its vendored bytes, the passes that "
+                    "reopen, the new items the workspace has not selected and the "
+                    "trust step a declared tool needs. This verb never writes: the "
+                    "safe update transaction lands with PK-4b-core.")
+    update.add_argument("id", nargs="?",
+                        help="the pack id (default: every selected pack)")
+    update.add_argument("--repo",
+                        help="git origin: the repository to fetch the candidate "
+                             "from (default: the recorded one)")
+    update.add_argument("--commit",
+                        help="git origin: the exact candidate commit (40 or 64 hex)")
+    update.add_argument("--json", action="store_true", help="emit JSON")
     ratchet = commands.add_parser(
         "ratchet", help="read or advance one check's objective_score floor",
         description="Read or move the tracked ratchet floor for one (pack, check). "
@@ -233,7 +254,13 @@ def _pack_bytes_root(root: Path, selection, config) -> Path:
     if selection.origin == "wheel":
         return Path(__file__).resolve().parent / "packs" / selection.id
     vendor = selection.vendor or config.pack_vendor_path(selection.id)
+
     return root / vendor
+
+
+def _bytes_roots(root: Path, selections, config) -> dict[str, Path]:
+    """Every selection's bytes root, by the one resolver ``otto tool`` uses."""
+    return {entry.id: _pack_bytes_root(root, entry, config) for entry in selections}
 
 
 def _check(root: Path, args) -> int:
@@ -412,6 +439,84 @@ def _remove(root: Path, args, config) -> int:
     return 1 if plan["blockers"] else 0
 
 
+def _update(root: Path, args, config) -> int:
+    """Preview one pin move; never writes to the workspace."""
+    selections = _workspace(root, config).config.packs
+    if args.id is None:
+        if args.commit or args.repo:
+            raise PackRefused("manifest", "--commit/--repo name one pack: give its id")
+        plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config))
+    else:
+        chosen = next((entry for entry in selections if entry.id == args.id), None)
+        if chosen is None:
+            raise PackRefused("unselected", f"no [[packs]] entry for {args.id!r}")
+        if args.commit is None:
+            if args.repo:
+                raise PackRefused(
+                    "manifest",
+                    f"--repo names the candidate repository for {args.id!r}: pass --commit too")
+            plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
+                               only=args.id)
+        else:
+            if chosen.origin != "git":
+                holder = ("the Otto release" if chosen.origin == "wheel"
+                          else "the workspace")
+                raise PackRefused(
+                    "manifest",
+                    f"only a git pack moves by --commit; the {chosen.origin} pack "
+                    f"{args.id!r} is pinned by {holder}")
+            repo = args.repo or chosen.repo
+            if not repo:
+                raise PackRefused("manifest", f"{args.id}: no recorded repo; pass --repo")
+            # Staged outside the workspace: a preview fetches the candidate bytes
+            # to diff them and leaves the workspace untouched.
+            stage_parent = Path(tempfile.mkdtemp(prefix="otto-pack-update-"))
+            try:
+                stage = _fetch(root, args.id, repo, args.commit, stage_parent=stage_parent)
+                plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
+                                   candidate_roots={args.id: stage / args.id},
+                                   candidates={args.id: args.commit})
+            finally:
+                shutil.rmtree(stage_parent, ignore_errors=True)
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        _print_update(plan)
+    return 1 if plan["blockers"] else 0
+
+
+def _print_update(plan: dict) -> None:
+    print("preview only - nothing written; packs update:")
+    if not plan["packs"]:
+        print("  no packs selected - nothing to preview")
+        return
+    for row in plan["changes"]:
+        moved = row["before"] != row["after"]
+        print(f"  {row['key']}: {row['before'] or 'unpinned'} -> "
+              f"{row['after'] or 'unpinned'}{'' if moved else ' (unchanged)'}")
+        for diff in (d for d in plan["vendored_diffs"] if d["pack"] == row["key"]):
+            for change in diff["files"]:
+                print(f"    {change['status']} {change['path']}")
+            if not diff["files"]:
+                print("    (vendored bytes identical)")
+        for reopened in (r for r in plan["pack_passes_reopened"] if r["pack"] == row["key"]):
+            print(f"    reopen pass {reopened['pass']} ({', '.join(reopened['triggers'])})")
+    for item in plan["unselected_new_items"]:
+        print(f"  new, unselected: {item['kind']} {item['id']} ({item['pack']}); "
+              "listed, never applied")
+    step = plan["trust_step"]
+    if step["required"]:
+        for tool in step["tools"]:
+            state = ("granted" if tool["granted"]
+                     else "NOT granted" if tool["bound"] else "unbound: no bytes to check")
+            print(f"  trust step: {step['path']} must grant tool {tool['tool']} "
+                  f"({tool['pack']}) - {state}")
+    else:
+        print(f"  trust step: none ({step['detail']})")
+    for blocker in plan["blockers"]:
+        print(f"  blocked: {blocker}")
+
+
 def _add(root: Path, args, config) -> int:
     pack_vendor_path = config.pack_vendor_path
     selected = _workspace(root, config).config.packs
@@ -465,6 +570,226 @@ def _add(root: Path, args, config) -> int:
     return 0
 
 
+def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=None,
+                candidates=None, only: str | None = None) -> dict:
+    """Preview a pin move over the selected packs. Reads only; writes nothing.
+
+    ``bytes_roots`` maps a pack id to where its bytes live (:func:`_pack_bytes_root`);
+    ``candidate_roots`` maps a pack id to a staged directory holding the bytes a
+    pin move would bring, and ``candidates`` maps a pack id to the revision those
+    bytes would pin; a pack absent from ``candidates`` does not move and
+    contributes no diff. The four things the preview must name are computed from
+    the existing layers rather than re-derived here: the per-file vendored diff
+    from the pack engine (:mod:`otto.pack_manifest`), the reopened passes from
+    the provenance core (:mod:`otto.adaptations`), and the trust step from the
+    trust adapter (:mod:`otto.tool_runner`). ``applies`` is always ``False``:
+    the safe update transaction lands with ``PK-4b-core``.
+    """
+    bytes_roots, candidate_roots = dict(bytes_roots or {}), dict(candidate_roots or {})
+    candidates = dict(candidates or {})
+    packs = [entry for entry in selections if only is None or entry.id == only]
+    vendored_diffs: list[dict] = []
+    reopened: list[dict] = []
+    unselected: list[dict] = []
+    changes: list[dict] = []
+    blockers: list[str] = []
+    tools: list[dict] = []
+    for entry in packs:
+        vendor = bytes_roots.get(entry.id) or (root / entry.vendor if entry.vendor else None)
+        candidate = candidate_roots.get(entry.id)
+        old_manifest = _safe_manifest(vendor)
+        new_manifest = _safe_manifest(candidate) if candidate is not None else old_manifest
+        if candidate is not None and new_manifest is None:
+            blockers.append(f"{entry.id}: the candidate bytes declare no valid pack.toml, "
+                            "so none of what they would bring can be listed")
+        if candidate is not None:
+            if vendor is None:
+                blockers.append(
+                    f"{entry.id}: the pack has no bytes root on disk (a wheel "
+                    "pack with no vendored tree), so its per-file diff cannot "
+                    "be computed")
+            else:
+                vendored_diffs.append({"pack": entry.id, "from": entry.commit,
+                                       "to": candidates.get(entry.id),
+                                       "files": diff_pack_trees(vendor, candidate)})
+        pack_reopened = _reopened_passes(root, entry, candidates)
+        reopened.extend(pack_reopened)
+        unselected.extend(_unselected_new_items(entry, old_manifest, new_manifest))
+        if new_manifest is not None:
+            # The grant binds the exact bytes ``otto tool`` will hash, so a tool
+            # row carries the digest of the tree a run would use (the staged
+            # candidate when a move is previewed, otherwise the pack's own
+            # vendored, local or in-wheel tree). A grant for other bytes is not a
+            # grant for these, and bytes we cannot read leave the step unbound.
+            bytes_dir = candidate if candidate is not None else vendor
+            digest = (pack_digest(bytes_dir)
+                      if bytes_dir is not None and bytes_dir.is_dir() else None)
+            tools.extend({"pack": entry.id, "tool": declaration.id,
+                          "operations": list(declaration.operations),
+                          "sha256": digest}
+                         for declaration in tool_runner.declared_tools(
+                             new_manifest.contributes, pack=entry.id))
+        blockers.extend(f"{entry.id}: {problem['code']} - {problem['detail']}"
+                        for problem in _status(root, entry))
+        changes.append({"section": "packs", "key": entry.id, "before": entry.commit,
+                        "after": candidates.get(entry.id, entry.commit),
+                        "requires_resolution": False,
+                        "pack_passes_reopened": [row["pass"] for row in pack_reopened]})
+    return {
+        "operation": "update",
+        "applies": False,
+        "packs": [entry.id for entry in packs],
+        "vendored_diffs": vendored_diffs,
+        "pack_passes_reopened": reopened,
+        "unselected_new_items": unselected,
+        "trust_step": _trust_step(root, tools),
+        "changes": changes,
+        "blockers": blockers,
+        "scope": "preview only; the safe update transaction (PK-4b-core) applies",
+    }
+
+
+def pack_inputs(root: Path, config) -> dict:
+    """The pack block ``otto settings`` reports: selection, trust grants, floors.
+
+    One read-only view over the same engine (:func:`_selection_row`,
+    :func:`ratchet_state`, :mod:`otto.tool_runner`) the ``packs`` verbs use, so
+    ``otto settings`` and ``otto packs list`` cannot drift. ``config`` is the
+    ``otto.config`` module injected by the CLI seam. A pack contributes selection
+    and data, never authority, so an upgrade cannot widen any of these.
+    """
+    rows = [_selection_row(root, entry)
+            for entry in _workspace(root, config).config.packs]
+    grants, refused = _trust_grants(root)
+    return {
+        "packs": rows,
+        "trust": {"path": tool_runner.TRUST_PATH,
+                  "commit": grants.commit if grants else None,
+                  "tools": [grant.tool for grant in (grants.grants if grants else ())],
+                  "refused": refused},
+        "ratchet": {pack: dict(checks) for pack, checks in ratchet_state(root)[0].items()},
+        "scope": "pack selection, trust grants and check floors; a pack "
+                 "contributes inert data, never authority",
+    }
+
+
+def _safe_manifest(directory: Path | None):
+    """The manifest at ``directory``, or ``None`` when there is nothing to read."""
+    if directory is None:
+        return None
+    try:
+        return load_pack(directory)
+    except PackRefused:
+        return None
+
+
+def _reopened_passes(root: Path, entry, candidates) -> list[dict]:
+    """The passes of ``entry`` a pin move to ``candidates`` re-opens.
+
+    The recorded inputs a pass relied on come from its tracked provenance shard
+    (:mod:`otto.adaptations`); the candidate revision is the only input a pin
+    move changes, so every other recorded input is supplied at its recorded
+    digest and only ``update``/``base`` can fire. A pack that is not moving has
+    no candidate and no reopened pass.
+    """
+    if entry.id not in candidates:
+        return []
+    directory = adaptations.shard_path(root, entry.id, "").parent
+    if not directory.is_dir():
+        return []
+    rows = []
+    for path in sorted(directory.glob("*.toml")):
+        shard = adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
+        recorded = shard.facts + tuple(
+            item for binding in shard.bindings for item in binding.inputs)
+        pass_ = adaptations.Pass(shard.pack, shard.semantic, shard.state, recorded)
+        due = adaptations.evaluate(pass_, _update_workspace(entry, recorded, candidates))
+        if due.due and set(due.triggers) & {"update", "base"}:
+            rows.append({"pack": entry.id, "pass": shard.semantic,
+                         "triggers": list(due.triggers), "state": due.state})
+    return rows
+
+
+def _update_workspace(entry, recorded, candidates) -> "adaptations.Workspace":
+    """The trusted state a pin move is evaluated against: recorded inputs, moved pin."""
+    by_prefix = {
+        "fact:": {},
+        "target:": {},
+        "binding:": {},
+    }
+    for item in recorded:
+        for prefix, table in by_prefix.items():
+            if item.name.startswith(prefix):
+                table[item.name[len(prefix):]] = item.digest
+    return adaptations.Workspace(
+        revisions={entry.id: candidates[entry.id]},
+        facts=by_prefix["fact:"], targets=by_prefix["target:"],
+        declarations=by_prefix["binding:"],
+        selected=frozenset({entry.id}))
+
+
+def _unselected_new_items(entry, old_manifest, new_manifest) -> list[dict]:
+    """Items the candidate declares that are both new and not selected.
+
+    An item is *new* when the currently vendored manifest does not already
+    declare it, and *unselected* when the workspace's ``select`` list does not
+    name it. Selection is explicit, so a new item is listed and never applied.
+    """
+    if new_manifest is None:
+        return []
+    known = ({(item["kind"], item["id"]) for item in declared_items(old_manifest)}
+             if old_manifest is not None else set())
+    return [{"pack": entry.id, "kind": item["kind"], "id": item["id"],
+             "selected": False, "applies": False}
+            for item in declared_items(new_manifest)
+            if (item["kind"], item["id"]) not in known and item["id"] not in entry.select]
+
+
+def _trust_grants(root: Path) -> tuple:
+    """``(grants, refusal)`` for ``.otto/trust.toml`` read where ``otto tool`` reads it.
+
+    :func:`otto.tool_runner.run_tool` reads the grant at ``DEFAULT_TRUST_REF``
+    (``origin/main``) relative to the workspace — never at the checkout's
+    ``HEAD`` — so the preview calls the same reader with the same ref: a grant
+    committed only on a session's branch is not one the runner honours, and a
+    grant on ``main`` is honoured by both.
+    """
+    try:
+        return tool_runner.load_trust(tool_runner.DEFAULT_TRUST_REF, repo=root), None
+    except tool_runner.ToolRefused as exc:
+        return None, str(exc)
+
+
+def _trust_step(root: Path, tools: list[dict]) -> dict:
+    """The trust step a pin move's declared tools need: a ref-only grant, named.
+
+    The row is ``granted`` only on exactly what ``otto.tool_runner.run_tool``
+    checks before it spawns: a grant naming this tool, for this pack, approving
+    the digest of the bytes the run would hash **and** every operation the pack
+    declares — a narrowing ``operations`` list the runner refuses leaves the row
+    ungranted here too. Bytes the preview cannot read (a wheel pack with no tree
+    on disk) leave the step ``bound: false`` and so never ``granted`` — the
+    preview never claims a grant it cannot prove.
+    """
+    if not tools:
+        return {"path": tool_runner.TRUST_PATH, "required": False, "granted": True,
+                "tools": [], "detail": "no selected pack declares a tool"}
+    grants, _ = _trust_grants(root)
+    rows = []
+    for tool in tools:
+        grant = grants.for_tool(tool["tool"]) if grants else None
+        digest = tool.get("sha256")
+        bound = digest is not None
+        rows.append({**tool, "bound": bound, "granted": bool(
+            bound and grant and grant.pack == tool["pack"] and grant.sha256 == digest
+            and all(grant.approves(operation) for operation in tool["operations"]))})
+    return {"path": tool_runner.TRUST_PATH, "required": True,
+            "granted": all(row["granted"] for row in rows), "tools": rows,
+            "detail": "a declared tool runs only under a ref-only .otto/trust.toml "
+                      "grant that lands on main first, naming the tool, its pack and "
+                      "the digest of those exact bytes; the preview grants nothing"}
+
+
 def _toml(value) -> str:
     return "[" + ", ".join(json.dumps(v) for v in value) + "]" if isinstance(value, list) else json.dumps(value)
 
@@ -480,17 +805,21 @@ def _write(path: Path, text: str) -> None:
         raise
 
 
-def _fetch(root: Path, pack_id: str, repo: str, commit: str) -> Path:
+def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
+           stage_parent: Path | None = None) -> Path:
     """Fetch exactly ``commit`` of ``repo`` into ``<stage>/<pack_id>``; return ``<stage>``.
 
     Never into the vendor path: the caller verifies the staged tree and only
     then moves it into place, so a refused pack leaves no bytes. The tree sits
     in a folder named for the pack because ``load_pack`` requires the two to
-    agree; the caller removes the stage directory either way.
+    agree; the caller removes the stage directory either way. ``stage_parent``
+    defaults to the workspace's ``.otto/packs/`` (the ``add`` writer); a
+    read-only preview passes its own directory so a fetch never touches the
+    workspace it is previewing.
     """
     if not (len(commit) in (40, 64) and all(c in "0123456789abcdef" for c in commit)):
         raise PackRefused("floating-ref", f"{commit!r} is not an exact commit")
-    packs = root / ".otto" / "packs"
+    packs = root / ".otto" / "packs" if stage_parent is None else stage_parent
     packs.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=packs, prefix=".stage-"))
     with tempfile.TemporaryDirectory() as scratch:
@@ -517,4 +846,5 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str) -> Path:
     return stage
 
 
-_SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove}
+_SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove,
+                    "update": _update}

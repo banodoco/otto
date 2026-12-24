@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+from difflib import unified_diff
 import hashlib
 import os
 import re
@@ -45,6 +46,10 @@ __all__ = [
     "PackManifest",
     "load_pack",
     "pack_digest",
+    "diff_pack_trees",
+    "declared_items",
+    "contribution_name_key",
+    "contribution_entries",
     "resolve_requires",
     "verify_selection",
     "plan_remove",
@@ -323,6 +328,92 @@ def pack_digest(root: os.PathLike[str] | str) -> str:
             digest = hashlib.sha256((root / rel).read_bytes()).hexdigest()
             rows.append(f"{rel}\0{digest}")
     return hashlib.sha256("\n".join(sorted(rows)).encode("utf-8")).hexdigest()
+
+
+def _tree_files(root: Path) -> dict[str, bytes]:
+    """Every file byte under ``root`` by pack-relative posix path (``{}`` if none)."""
+    if root.is_symlink() or not root.is_dir():
+        return {}
+    return {rel: (root / rel).read_bytes() for rel, is_dir in _walk(root) if not is_dir}
+
+
+def diff_pack_trees(before: os.PathLike[str] | str,
+                    after: os.PathLike[str] | str) -> list[dict[str, Any]]:
+    """The per-file diff between two pack trees, in stable path order. Reads only.
+
+    ``before`` is a pack's currently vendored bytes and ``after`` the bytes a pin
+    move would bring; the same function serves an ``update`` preview and a
+    wheel pack's installed tree. A path present on one side only is ``added`` or
+    ``removed``; an unchanged byte is not a row, so an empty result means the two
+    trees are identical. Directories are never rows of their own. Nothing is
+    written, and a symlink in either tree is refused by :func:`_walk`.
+    """
+    old, new = _tree_files(Path(before)), _tree_files(Path(after))
+    rows: list[dict[str, Any]] = []
+    for rel in sorted(set(old) | set(new)):
+        was, now = old.get(rel), new.get(rel)
+        if was == now:
+            continue
+        rows.append({
+            "path": rel,
+            "status": "added" if was is None else "removed" if now is None else "changed",
+            "before_sha256": hashlib.sha256(was).hexdigest() if was is not None else None,
+            "after_sha256": hashlib.sha256(now).hexdigest() if now is not None else None,
+            "diff": list(unified_diff(
+                (was or b"").decode("utf-8", "replace").splitlines(keepends=True),
+                (now or b"").decode("utf-8", "replace").splitlines(keepends=True),
+                fromfile=f"before/{rel}", tofile=f"after/{rel}", n=2)),
+        })
+    return rows
+
+
+def contribution_name_key(kind: str) -> str:
+    """The key that names an entry of ``contributes.<kind>``.
+
+    ``extensions`` are named by their ``step`` (contract §10); every other
+    capability names an array entry by ``id``. This is the composer's own rule
+    (:func:`otto.inventory.compose`), kept here — one layer down — so the update
+    preview and the composer read names the same way rather than each walking
+    the table for itself.
+    """
+    return "step" if kind == "extensions" else "id"
+
+
+def contribution_entries(kind: str, entry: Any) -> list[tuple[Any, Any, Any]]:
+    """Every ``(name, body, where)`` a ``contributes.<kind>`` entry declares.
+
+    The one walker for both contract forms: an **array of tables**
+    (``[[contributes.tools]]``, ``[[contributes.extensions]]``) named by
+    :func:`contribution_name_key`, and a **table keyed by name**
+    (``[contributes.roles.accountant]``). ``name`` is ``None`` when an entry
+    carries no usable name, and ``where`` is the array index or the table key,
+    so a caller can refuse it by position. Declaration order is preserved.
+    """
+    if isinstance(entry, list):
+        key = contribution_name_key(kind)
+        return [(item.get(key), item, index) for index, item in enumerate(entry)]
+    if isinstance(entry, dict):
+        return [(name, body, name) for name, body in entry.items()]
+    return []
+
+
+def declared_items(manifest: PackManifest) -> list[dict[str, str]]:
+    """Every selectable item a pack declares, in stable ``(kind, id)`` order.
+
+    Bindings are the top-level ``[[bindings]]``; every other contribution is read
+    through :func:`contribution_entries`, so the ``kind`` keys and the names are
+    exactly what the composer (:func:`otto.inventory.compose`) activates —
+    ``contributes.roles`` yields kind ``roles``, and an ``[[contributes.extensions]]``
+    entry is named by its ``step``. Data only — an item is *available* to select
+    and is never activated by being listed here.
+    """
+    items = [{"kind": "binding", "id": declaration.id}
+             for declaration in manifest.bindings]
+    for kind, entry in manifest.contributes.items():
+        items.extend({"kind": kind, "id": name}
+                     for name, _, _ in contribution_entries(kind, entry)
+                     if isinstance(name, str) and name)
+    return sorted(items, key=lambda item: (item["kind"], item["id"]))
 
 
 def resolve_requires(manifest: PackManifest,

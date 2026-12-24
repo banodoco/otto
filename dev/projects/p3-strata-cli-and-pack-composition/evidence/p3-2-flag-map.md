@@ -8,9 +8,10 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-**Verbs:** 141 (root included; 135 at the slice base plus SP-1's three `permissions`
-verb paths, PK-3's two `packs` verb paths and PK-8's one `packs ratchet` verb path,
-added to the inventory below and to the mechanical allowlist test in the same change).
+**Verbs:** 142 (root included; 135 at the slice base plus SP-1's three `permissions`
+verb paths, PK-3's two `packs` verb paths, PK-8's one `packs ratchet` verb path and
+PK-10's one `packs update` verb path, added to the inventory below and to the
+mechanical allowlist test in the same change).
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
 ## Per-verb inventory
@@ -54,6 +55,7 @@ added to the inventory below and to the mechanical allowlist test in the same ch
 | `packs` | — | — | — |
 | `packs check` | `path` | `--external-start`, `--external-submission`, `--json`, `--run-batches` | output; the three governed blind-review flags are refused by name (PK-8) |
 | `packs ratchet` | `pack`, `check` | `--floor`, `--json`, `--owner-approval` | output; lowering the ratchet needs `--owner-approval` (PK-8) |
+| `packs update` | `id` | `--commit`, `--json`, `--repo` | output, path/state; preview only (`--commit`/`--repo` fetch a candidate off-tree) (PK-10) |
 | `check` | — | `--base`, `--body-file`, `--event` | — |
 | `impact` | — | `--base`, `--candidate`, `--full`, `--groups` | — |
 | `gh` | — | — | — |
