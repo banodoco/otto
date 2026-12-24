@@ -1351,9 +1351,45 @@ class ContinuationEffectsTests(unittest.TestCase):
         self.assertIsNone(replay)
         self.assertIn("/issues/7#issuecomment-", confirmed["url"])
         self.assertEqual(self.counts(), (1, 4, 1))
+        refusal = self.effects.comment_issue(REPO, 7, "raw", "raw-new")
         with self.assertRaisesRegex(ValueError, "managed board segment"):
-            self.effects.comment_issue(REPO, 7, "raw", "raw-new").apply()
+            refusal.needed()
         self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_board_comment_routes_a_managed_segment_to_the_logical_writer(self):
+        # A native board-comment write to an enrolled segment is refused, but
+        # the same builtin dispatches through the logical writer when a run is
+        # bound, so a new transition marker on a declared board still lands.
+        from otto import builtins
+        self.post("one")
+        self.assertIsNotNone(
+            self.effects._BoardRoutingStore(self.store_path).metadata("segment", f"{REPO}#7"))
+        body = self.boards.format_message(self.message("rt2"))
+        comments = len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")])
+        with self.assertRaisesRegex(ValueError, "managed board segment"):
+            builtins.board_comment(REPO, 7, body, "message_id: rt2").needed()
+        self.assertEqual(
+            len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")]), comments)
+        routed = builtins.board_comment(REPO, 7, body, "message_id: rt2",
+                                        run="run-1", logical_board="logical-1")
+        self.assertTrue(routed.needed())
+        result = routed.apply()
+        self.assertEqual(result, self.comments[7][-1]["html_url"])
+        self.assertEqual(self.comments[7][-1]["body"], body)
+        self.assertEqual(
+            len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")]),
+            comments + 1)
+
+    def test_board_comment_needs_a_run_to_route_through_the_logical_writer(self):
+        # Without a run the builtin stays native: a non-positive root is refused
+        # by the logical writer's own argument check, so the native path proves
+        # the run gate by never reaching _BoardRouter.
+        from otto import builtins
+        native = builtins.board_comment(REPO, 7, "Act\n\nmessage_id: gate", "message_id: gate")
+        self.assertTrue(native.needed())
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            builtins.board_comment(REPO, 0, "Act\n\nmessage_id: gate", "message_id: gate",
+                                   run="run-1", logical_board="logical-1").needed()
 
     def test_concurrent_rollover_and_duplicate_message_single_winner(self):
         from concurrent.futures import ThreadPoolExecutor
