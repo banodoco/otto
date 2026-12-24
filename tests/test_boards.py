@@ -340,6 +340,23 @@ class BoardReadWatchTests(unittest.TestCase):
                          "--cache-dir", str(cache or self.cache), *args])
         return code, out.getvalue(), err.getvalue()
 
+    def test_get_issue_accepts_mixed_case_repository_url_and_rejects_mismatch(self):
+        mixed = {
+            "number": 1,
+            "comments": 0,
+            "body": "",
+            "repository_url": "https://api.github.com/repos/PeterOmallet/2nd-Renaissance-Man",
+        }
+        reader = self.reader(lambda endpoint, etag: FetchResult(200, '"e1"', mixed), scope="mixed")
+        self.assertEqual(reader.get_issue("peteromallet/2nd-renaissance-man", 1)["number"], 1)
+
+        for bad_url in ("https://api.github.com/repos/other/repo", 123, None):
+            bad = dict(mixed, repository_url=bad_url)
+            bad_reader = self.reader(lambda endpoint, etag, payload=bad: FetchResult(200, None, payload),
+                                     scope=f"bad-{bad_url}")
+            with self.assertRaisesRegex(BoardReadError, "returned a malformed issue"):
+                bad_reader.get_issue("peteromallet/2nd-renaissance-man", 1)
+
     def test_cursor_watermark_and_proposed_scan(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
             comment(11, board_text("m-1")), comment(12, board_text("m-2")),

@@ -1622,6 +1622,18 @@ class ContinuationEffectsTests(unittest.TestCase):
         self.assertEqual([len(self.comments[n]) for n in (7, 8)], [3, 1])
         self.assertEqual(self.counts(), (1, 4, 1))
 
+    def test_board_post_accepts_mixed_case_repository_url(self):
+        mixed_repo = "Example/Scratch"
+        self.issues[7]["repository_url"] = "https://api.github.com/repos/" + mixed_repo
+        self.issues[7]["html_url"] = f"https://github.com/{mixed_repo}/issues/7"
+        effect = self.boards.post_message(
+            mixed_repo, 7, self.message("mixed-case"), run="run-1",
+            actor="worker", actor_session="worker-session", logical_board="logical-1")
+        self.assertTrue(effect.needed())
+        result = effect.apply()
+        self.assertIn("/issues/7#issuecomment-", result)
+        self.assertIsNotNone(effect.confirmed_result())
+
 
 if __name__ == "__main__":
     unittest.main()
