@@ -485,7 +485,7 @@ def plan(workspace: Workspace, transition: Transition,
     except Exception as exc:
         return ChangeSet(transition.name, (), _argument_items(args),
                          errors=(f"cannot prepare effects: {exc}",),
-                         root=workspace.root)
+                         root=getattr(workspace, "root", None))
 
     pending, satisfied, errors = [], [], []
     for effect in effects:
@@ -498,7 +498,7 @@ def plan(workspace: Workspace, transition: Transition,
             errors.append(f"{effect.name}: cannot inspect effect: {exc}")
     return ChangeSet(transition.name, effects, _argument_items(args),
                      pending=tuple(pending), satisfied=tuple(satisfied),
-                     errors=tuple(errors), root=workspace.root)
+                     errors=tuple(errors), root=getattr(workspace, "root", None))
 
 
 def run_transition(workspace: Workspace, transition: Transition,
@@ -526,22 +526,51 @@ def run_transition(workspace: Workspace, transition: Transition,
                        planned_changes=tuple(e.name for e in pending if e.kind == "change"),
                        planned_posts=tuple(e.name for e in pending if e.kind == "post"))
 
+    # Every pending change and post commits through the one commit authority
+    # (``application.apply``): it resolves the journal, fences every affected
+    # key, checks the authority and revision, and applies each effect once, in
+    # declared order. The runner only records the receipt items an apply
+    # returned, so the refusal and partial-failure semantics are unchanged.
+    from . import application as _application
+
+    items: list[tuple[Effect, str | None]] = []
+    failures: list[str] = []
+
+    def _recorder(effect: Effect):
+        def run() -> str | None:
+            try:
+                item = effect.apply()
+                if item is not None:
+                    _line(item, "effect receipt item")
+            except Exception as exc:
+                failures.append(
+                    f"{effect.name}: application failed; inspect its target before retry "
+                    f"(it may have changed): {exc}")
+                raise
+            items.append((effect, item))
+            return item
+        return run
+
+    change_set = replace(planned, effects=tuple(replace(e, apply=_recorder(e)) for e in pending),
+                         pending=tuple(e.name for e in pending))
+    authority = _application.workspace_authority(workspace, change_set)
+    journal = _application.workspace_journal(workspace)
+    result = _application.apply(change_set, authority, journal.revision(authority.key),
+                                journal=journal)
+    if result.findings:
+        missing = tuple(f"{finding.code}: {finding.message}" for finding in result.findings)
+        return replace(receipt, missing=missing, skipped=tuple(planned.satisfied))
     changed, posted = [], []
-    skipped, errors = list(planned.satisfied), []
-    for effect in pending:
-        try:
-            item = effect.apply()
-            if item is None:
-                skipped.append(effect.name)
-            else:
-                _line(item, "effect receipt item")
-                (changed if effect.kind == "change" else posted).append(item)
-        except Exception as exc:
-            errors.append(f"{effect.name}: application failed; inspect its target before retry "
-                          f"(it may have changed): {exc}")
-            break
+    skipped = list(planned.satisfied)
+    for effect, item in items:
+        if item is None:
+            skipped.append(effect.name)
+        else:
+            _line(item, "effect receipt item")
+            (changed if effect.kind == "change" else posted).append(item)
     return replace(receipt, changed=tuple(changed), posted=tuple(posted),
-                   skipped=tuple(skipped), errors=tuple(errors))
+                   skipped=tuple(skipped),
+                   errors=tuple(failures) or tuple(result.errors))
 
 
 def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,

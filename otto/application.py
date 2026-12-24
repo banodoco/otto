@@ -656,6 +656,49 @@ def _effect_key(effect, authority: Authority) -> ResourceKey:
     return ResourceKey(*effect.target)
 
 
+def workspace_journal(workspace) -> CommitJournal:
+    """The shared ledger a workspace's own runner commits through.
+
+    A workspace whose root is a real checkout shares ``<root>/.otto/commit.db``
+    across processes, so two concurrent runners fence each other. A scratch
+    directory that is not a checkout keeps an in-process ledger instead: the
+    runner never writes runtime state into a directory it does not own.
+    """
+    root = getattr(workspace, "root", None)
+    if root is not None and Path(root, ".git").exists():
+        return CommitJournal.resolve(root)
+    return CommitJournal()
+
+
+def workspace_authority(workspace, change_set: ChangeSet, *,
+                        writer: str | None = None) -> Authority:
+    """The first-party :class:`Authority` a workspace's own runner commits under.
+
+    The runner is the workspace's own first-party writer, so the map is declared
+    over exactly the keys the plan's bound effects name (the three records when
+    none is bound), with no custody lease: an ordinary non-custodial edit needs
+    none. A caller that needs a stricter authority (a board post under another
+    holder, a custody generation, a policy revision) builds it itself and calls
+    :func:`apply` directly.
+    """
+    name = getattr(workspace, "name", None) or "workspace"
+    keys: list[ResourceKey] = []
+    seen: set[tuple] = set()
+    for effect in change_set.effects:
+        if effect.target is None:
+            continue
+        key = ResourceKey(*effect.target)
+        if key.as_tuple() not in seen:
+            seen.add(key.as_tuple())
+            keys.append(key)
+    if not keys:
+        keys = [ResourceKey(name, resource, "", AuthorityMap.RECORD_SCHEMA)
+                for resource in AuthorityMap.RECORD_RESOURCES]
+    who = writer or f"workspace:{name}"
+    return Authority(keys[0], who, "granted",
+                     map=AuthorityMap([(key, ResourceGrant(who)) for key in keys]))
+
+
 def _verify_finding(change_set: ChangeSet) -> Finding | None:
     """Re-read every pending target and refuse if it changed out of band.
 
