@@ -2507,7 +2507,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
                                        if entry.id not in local_ids)
-    common = delivery_guards.register_checks(workspace)
+    common = delivery_guards.register_checks(workspace, composed=composed)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
@@ -2516,7 +2516,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
-        transitions.workspace_registry(workspace, _check_ids={entry.id for entry in entries})
+        transitions.workspace_registry(workspace, composed=composed,
+                                       _check_ids={entry.id for entry in entries})
     return entries
 
 

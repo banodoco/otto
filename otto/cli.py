@@ -4789,7 +4789,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run":
             from .runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)
-            return run_command(workspace, args)
+            return run_command(workspace, args,
+                               composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
         if args.command == "board":
             if args.board_command == "post":
                 return _board_post(args)

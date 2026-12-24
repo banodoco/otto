@@ -2139,7 +2139,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 return CheckContext(workspace.root, _map.get("base"),
                                     Path(event) if isinstance(event, str) else event,
                                     Path(body) if isinstance(body, str) else body)
-            guard_obj = Guard.from_check(guard["check"], context=_factory)
+            guard_obj = Guard.from_check(guard["check"], context=_factory,
+                                         composed=composed)
             try:
                 messages = guard_obj.run(workspace, argparse.Namespace())
             except Exception as exc:
