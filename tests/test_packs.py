@@ -587,6 +587,7 @@ import tarfile
 
 from otto import adaptations as A
 from otto import config as workspace_config
+from otto import tool_runner
 from otto.pack_cli import pack_inputs, plan_update
 
 #: The candidate revision a pin move would bring: a new binding and a new tool
@@ -598,6 +599,18 @@ NEXT = ('version = 1\nid = "vend"\nname = "v"\napplies_to = "*"\n'
 #: A candidate that only edits bytes: nothing new to select, nothing to trust.
 NEXT_BYTES_ONLY = ('version = 1\nid = "vend"\nname = "v"\napplies_to = "*"\n'
                    'bindings = []\n')
+
+#: One declared tool, in the array form ``contributes.tools`` takes.
+TOOL_RECONCILE = '[[contributes.tools]]\nid = "reconcile"\noperations = ["compare"]\n'
+#: A candidate whose contributions use the contract's *table* form and an
+#: ``[[contributes.extensions]]`` entry named by ``step`` — the forms a
+#: ``declared_items`` walk must enumerate rather than drop.
+NEXT_TABLE_FORM = (
+    'version = 1\nid = "vend"\nname = "v"\napplies_to = "*"\nbindings = []\n'
+    '[contributes.roles.auditor]\ndescription = "audit"\n'
+    '[contributes.workstreams.investigate]\nsource = "workstreams/investigate.md"\n'
+    '[[contributes.extensions]]\npoint = "chairman.check-in"\n'
+    'step = "accountant-review"\norder = 1\n')
 
 
 class UpdatePreviewTests(GitFixture):
@@ -625,16 +638,44 @@ class UpdatePreviewTests(GitFixture):
             check=True, capture_output=True, text=True).stdout.strip()
 
     def commit_trust(self, root: Path, *, tool: str, pack: str, sha256: str,
-                     executable: str = "python3") -> None:
-        """Commit a ref-only ``.otto/trust.toml`` grant, then commit the tree."""
-        (root / ".otto").mkdir(parents=True, exist_ok=True)
-        (root / ".otto" / "trust.toml").write_text(
-            "schema = 1\n\n[[grant]]\n"
-            f'tool = "{tool}"\npack = "{pack}"\norigin = "git"\n'
-            f'sha256 = "{sha256}"\nexecutable = "{executable}"\n', encoding="utf-8")
+                     executable: str = "python3", operations: tuple[str, ...] = (),
+                     ref: str = "origin/main") -> None:
+        """Publish a ref-only ``.otto/trust.toml`` grant at exactly ``ref`` (or refs).
+
+        The grant is built on a throwaway commit from a scratch index, so its
+        bytes live only at the named refs — never in the working tree. The named
+        refs are ``origin/main`` (the default: the ref ``otto tool`` reads),
+        ``HEAD`` (the branch a session is on, so publishing to ``HEAD`` alone
+        models a grant not yet landed on ``main``), or ``"both"`` where a test
+        needs the two readers to see the same grant and only some *other* gate to
+        differ.
+        """
+        body = ("schema = 1\n\n[[grant]]\n"
+                f'tool = "{tool}"\npack = "{pack}"\norigin = "git"\n'
+                f'sha256 = "{sha256}"\nexecutable = "{executable}"\n')
+        if operations:
+            body += "operations = " + json.dumps(list(operations)) + "\n"
         self.git(root, "init", "-q")
-        self.git(root, "add", "-f", ".otto/trust.toml")
-        self.git(root, "commit", "-q", "--allow-empty", "-m", "trust")
+        index = str(root / ".git" / "trust-index")
+        env = dict(os.environ, GIT_INDEX_FILE=index)
+
+        def plumbing(*argv: str) -> str:
+            return subprocess.run(
+                ("git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                 *argv), env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+        blob = subprocess.run(("git", "-C", str(root), "hash-object", "-w", "--stdin"),
+                              input=body, check=True, capture_output=True,
+                              text=True).stdout.strip()
+        plumbing("read-tree", "--empty")
+        plumbing("update-index", "--add", "--cacheinfo", f"100644,{blob},.otto/trust.toml")
+        commit = plumbing("commit-tree", plumbing("write-tree"), "-m", "trust")
+        head = self.git(root, "symbolic-ref", "HEAD")
+        targets = {"origin/main": ["refs/remotes/origin/main"], "HEAD": [head],
+                   "both": [head, "refs/remotes/origin/main"]}.get(ref, [ref])
+        for target in targets:
+            self.git(root, "update-ref", target, commit)
+        Path(index).unlink(missing_ok=True)
 
     def stage_candidate(self, repo: Path, commit: str) -> Path:
         """Stage ``commit``'s bytes under a system temp dir, as a preview fetches them."""
@@ -646,6 +687,21 @@ class UpdatePreviewTests(GitFixture):
         with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
             tree.extractall(stage / "vend", filter="data")
         return stage / "vend"
+
+    def run_otto_tool(self, root: Path):
+        """Run ``reconcile compare`` through the real runner, with a spy ``spawn``.
+
+        Returns ``(status, spawn)`` and executes nothing, so a trust test can
+        prove the preview and :func:`otto.tool_runner.run_tool` reach the same
+        verdict on the same ref.
+        """
+        spawn = mock.Mock(return_value=0)
+        status = tool_runner.run_tool(
+            "reconcile", "compare",
+            declared=tool_runner.ToolDecl(
+                id="reconcile", operations=("compare",), pack="mine"),
+            pack_root=root / ".otto" / "packs" / "mine", workspace=root, spawn=spawn)
+        return status, spawn
 
     def test_the_preview_lists_all_four_things_and_writes_nothing(self):
         repo, first = self.remote(files={"notes.md": "v1\n"})
@@ -673,7 +729,7 @@ class UpdatePreviewTests(GitFixture):
         # 3. the new items the workspace has not selected
         self.assertEqual({(i["kind"], i["id"], i["applies"])
                           for i in plan["unselected_new_items"]},
-                         {("binding", "cost-drivers", False), ("tool", "reconcile", False)})
+                         {("binding", "cost-drivers", False), ("tools", "reconcile", False)})
         # 4. the trust step
         self.assertTrue(plan["trust_step"]["required"])
         self.assertEqual(plan["trust_step"]["path"], ".otto/trust.toml")
@@ -753,8 +809,7 @@ class UpdatePreviewTests(GitFixture):
         # A local pack records no ``sha256``, so a preview that trusted the
         # recording would report a grant for other bytes as if it covered these.
         root = self.workspace()
-        self.pack(root, "mine", extra='[[contributes.tools]]\nid = "reconcile"\n'
-                                     'operations = ["compare"]\n')
+        self.pack(root, "mine", extra=TOOL_RECONCILE)
         self.invoke(root, "add", "mine", "--origin", "local")
         self.commit_trust(root, tool="reconcile", pack="mine", sha256="b" * 64)
         status, out, _ = self.invoke(root, "update", "mine", "--json")
@@ -773,8 +828,7 @@ class UpdatePreviewTests(GitFixture):
 
     def test_a_grant_for_another_pack_is_not_a_grant_for_this_one(self):
         root = self.workspace()
-        self.pack(root, "mine", extra='[[contributes.tools]]\nid = "reconcile"\n'
-                                     'operations = ["compare"]\n')
+        self.pack(root, "mine", extra=TOOL_RECONCILE)
         self.invoke(root, "add", "mine", "--origin", "local")
         # right tool, right digest, wrong pack: run_tool refuses this too
         self.commit_trust(root, tool="reconcile", pack="other",
@@ -803,6 +857,83 @@ class UpdatePreviewTests(GitFixture):
         status, out, _ = self.invoke(root, "update", "vend", "--commit", second, "--json")
         self.assertEqual(status, 0)
         self.assertTrue(json.loads(out)["trust_step"]["granted"])
+
+    def test_table_form_contributions_are_listed_by_their_composer_kind(self):
+        repo, first = self.remote()
+        root = self.workspace()
+        self.invoke(root, "add", "vend", "--origin", "git", "--repo", str(repo),
+                    "--commit", first)
+        second = self.advance(repo, NEXT_TABLE_FORM)
+        status, out, _ = self.invoke(root, "update", "vend", "--commit", second, "--json")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            {(item["kind"], item["id"]) for item in json.loads(out)["unselected_new_items"]},
+            {("roles", "auditor"), ("workstreams", "investigate"),
+             ("extensions", "accountant-review")})
+
+    def test_a_grant_only_on_the_branch_is_not_the_trust_step_done(self):
+        # ``otto tool`` reads the grant at ``origin/main``, so a session's own
+        # unmerged commit is not a grant: the preview must agree and refuse it.
+        root = self.workspace()
+        self.pack(root, "mine", extra=TOOL_RECONCILE)
+        self.invoke(root, "add", "mine", "--origin", "local")
+        self.commit_trust(root, tool="reconcile", pack="mine", ref="HEAD",
+                          sha256=pack_digest(root / ".otto" / "packs" / "mine"))
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        self.assertFalse(json.loads(out)["trust_step"]["granted"])
+        # and the real runner refuses the same run: preview and ``otto tool`` agree
+        with self.assertRaises(tool_runner.ToolRefused):
+            self.run_otto_tool(root)
+
+    def test_a_grant_on_origin_main_is_the_trust_step_done(self):
+        # A grant that landed on ``main`` first is honoured by preview and runner.
+        root = self.workspace()
+        self.pack(root, "mine", extra=TOOL_RECONCILE)
+        self.invoke(root, "add", "mine", "--origin", "local")
+        self.commit_trust(root, tool="reconcile", pack="mine",
+                          sha256=pack_digest(root / ".otto" / "packs" / "mine"))
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        self.assertTrue(json.loads(out)["trust_step"]["granted"])
+        status, spawn = self.run_otto_tool(root)
+        self.assertEqual(status, 0)
+        self.assertTrue(spawn.called)
+
+    def test_a_narrowing_grant_that_omits_a_declared_operation_is_not_granted(self):
+        # ``run_tool`` refuses an operation its grant does not approve; so must
+        # the preview, rather than reading a narrowing grant as the step done.
+        root = self.workspace()
+        self.pack(root, "mine", extra=TOOL_RECONCILE)
+        self.invoke(root, "add", "mine", "--origin", "local")
+        # the same narrowing grant on both refs, so only the operation set can
+        # decide: a preview that ignores it reads the step as done.
+        self.commit_trust(root, tool="reconcile", pack="mine", operations=("other-op",),
+                          sha256=pack_digest(root / ".otto" / "packs" / "mine"), ref="both")
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        step = json.loads(out)["trust_step"]
+        self.assertEqual(step["tools"][0]["operations"], ["compare"])
+        self.assertFalse(step["granted"])
+        with self.assertRaises(tool_runner.ToolRefused):
+            self.run_otto_tool(root)
+
+    def test_a_candidate_with_no_bytes_root_is_a_named_blocker_not_a_crash(self):
+        # A wheel pack has no vendored tree, so a caller may stage a candidate
+        # with no ``bytes_roots`` entry; the preview must name that, not raise.
+        root = self.workspace(BASE + '[[packs]]\nid = "delivery"\norigin = "wheel"\n')
+        stage = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, stage, ignore_errors=True)
+        (stage / "delivery").mkdir()
+        (stage / "delivery" / "pack.toml").write_text(
+            'version = 1\nid = "delivery"\nname = "d"\napplies_to = "*"\nbindings = []\n',
+            encoding="utf-8")
+        selections = load_workspace(root, validate_registrations=False).config.packs
+        plan = plan_update(root, selections, candidate_roots={"delivery": stage / "delivery"},
+                           candidates={"delivery": "0" * 40})
+        self.assertEqual(plan["vendored_diffs"], [])
+        self.assertTrue(any("delivery" in blocker for blocker in plan["blockers"]),
+                        plan["blockers"])
 
     def test_update_refuses_a_non_git_pack_a_floating_ref_and_a_stray_commit(self):
         root = self.workspace()

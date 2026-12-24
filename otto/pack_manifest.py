@@ -48,6 +48,8 @@ __all__ = [
     "pack_digest",
     "diff_pack_trees",
     "declared_items",
+    "contribution_name_key",
+    "contribution_entries",
     "resolve_requires",
     "verify_selection",
     "plan_remove",
@@ -365,24 +367,52 @@ def diff_pack_trees(before: os.PathLike[str] | str,
     return rows
 
 
+def contribution_name_key(kind: str) -> str:
+    """The key that names an entry of ``contributes.<kind>``.
+
+    ``extensions`` are named by their ``step`` (contract §10); every other
+    capability names an array entry by ``id``. This is the composer's own rule
+    (:func:`otto.inventory.compose`), kept here — one layer down — so the update
+    preview and the composer read names the same way rather than each walking
+    the table for itself.
+    """
+    return "step" if kind == "extensions" else "id"
+
+
+def contribution_entries(kind: str, entry: Any) -> list[tuple[Any, Any, Any]]:
+    """Every ``(name, body, where)`` a ``contributes.<kind>`` entry declares.
+
+    The one walker for both contract forms: an **array of tables**
+    (``[[contributes.tools]]``, ``[[contributes.extensions]]``) named by
+    :func:`contribution_name_key`, and a **table keyed by name**
+    (``[contributes.roles.accountant]``). ``name`` is ``None`` when an entry
+    carries no usable name, and ``where`` is the array index or the table key,
+    so a caller can refuse it by position. Declaration order is preserved.
+    """
+    if isinstance(entry, list):
+        key = contribution_name_key(kind)
+        return [(item.get(key), item, index) for index, item in enumerate(entry)]
+    if isinstance(entry, dict):
+        return [(name, body, name) for name, body in entry.items()]
+    return []
+
+
 def declared_items(manifest: PackManifest) -> list[dict[str, str]]:
     """Every selectable item a pack declares, in stable ``(kind, id)`` order.
 
-    Bindings are the top-level ``[[bindings]]``; every other contribution is a
-    ``contributes.<kind>`` array of tables carrying an ``id`` (``checks``,
-    ``tools``, and whatever a later card adds). Data only — an item is
-    *available* to select and is never activated by being listed here.
+    Bindings are the top-level ``[[bindings]]``; every other contribution is read
+    through :func:`contribution_entries`, so the ``kind`` keys and the names are
+    exactly what the composer (:func:`otto.inventory.compose`) activates —
+    ``contributes.roles`` yields kind ``roles``, and an ``[[contributes.extensions]]``
+    entry is named by its ``step``. Data only — an item is *available* to select
+    and is never activated by being listed here.
     """
     items = [{"kind": "binding", "id": declaration.id}
              for declaration in manifest.bindings]
-    for key in sorted(manifest.contributes):
-        entries = manifest.contributes[key]
-        if not isinstance(entries, list):
-            continue
-        kind = key[:-1] if key.endswith("s") else key
-        items.extend({"kind": kind, "id": str(row["id"])}
-                     for row in entries
-                     if isinstance(row, dict) and "id" in row)
+    for kind, entry in manifest.contributes.items():
+        items.extend({"kind": kind, "id": name}
+                     for name, _, _ in contribution_entries(kind, entry)
+                     if isinstance(name, str) and name)
     return sorted(items, key=lambda item: (item["kind"], item["id"]))
 
 

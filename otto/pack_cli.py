@@ -588,9 +588,15 @@ def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=Non
             blockers.append(f"{entry.id}: the candidate bytes declare no valid pack.toml, "
                             "so none of what they would bring can be listed")
         if candidate is not None:
-            vendored_diffs.append({"pack": entry.id, "from": entry.commit,
-                                   "to": candidates.get(entry.id),
-                                   "files": diff_pack_trees(vendor, candidate)})
+            if vendor is None:
+                blockers.append(
+                    f"{entry.id}: the pack has no bytes root on disk (a wheel "
+                    "pack with no vendored tree), so its per-file diff cannot "
+                    "be computed")
+            else:
+                vendored_diffs.append({"pack": entry.id, "from": entry.commit,
+                                       "to": candidates.get(entry.id),
+                                       "files": diff_pack_trees(vendor, candidate)})
         pack_reopened = _reopened_passes(root, entry, candidates)
         reopened.extend(pack_reopened)
         unselected.extend(_unselected_new_items(entry, old_manifest, new_manifest))
@@ -725,9 +731,16 @@ def _unselected_new_items(entry, old_manifest, new_manifest) -> list[dict]:
 
 
 def _trust_grants(root: Path) -> tuple:
-    """``(grants, refusal)`` for ``.otto/trust.toml`` read ref-only (PK-7's reader)."""
+    """``(grants, refusal)`` for ``.otto/trust.toml`` read where ``otto tool`` reads it.
+
+    :func:`otto.tool_runner.run_tool` reads the grant at ``DEFAULT_TRUST_REF``
+    (``origin/main``) relative to the workspace — never at the checkout's
+    ``HEAD`` — so the preview calls the same reader with the same ref: a grant
+    committed only on a session's branch is not one the runner honours, and a
+    grant on ``main`` is honoured by both.
+    """
     try:
-        return tool_runner.load_trust(root, repo=root), None
+        return tool_runner.load_trust(tool_runner.DEFAULT_TRUST_REF, repo=root), None
     except tool_runner.ToolRefused as exc:
         return None, str(exc)
 
@@ -737,9 +750,11 @@ def _trust_step(root: Path, tools: list[dict]) -> dict:
 
     The row is ``granted`` only on exactly what ``otto.tool_runner.run_tool``
     checks before it spawns: a grant naming this tool, for this pack, approving
-    the digest of the bytes the run would hash. Bytes the preview cannot read
-    (a wheel pack with no tree on disk) leave the step ``bound: false`` and so
-    never ``granted`` — the preview never claims a grant it cannot prove.
+    the digest of the bytes the run would hash **and** every operation the pack
+    declares — a narrowing ``operations`` list the runner refuses leaves the row
+    ungranted here too. Bytes the preview cannot read (a wheel pack with no tree
+    on disk) leave the step ``bound: false`` and so never ``granted`` — the
+    preview never claims a grant it cannot prove.
     """
     if not tools:
         return {"path": tool_runner.TRUST_PATH, "required": False, "granted": True,
@@ -751,7 +766,8 @@ def _trust_step(root: Path, tools: list[dict]) -> dict:
         digest = tool.get("sha256")
         bound = digest is not None
         rows.append({**tool, "bound": bound, "granted": bool(
-            bound and grant and grant.pack == tool["pack"] and grant.sha256 == digest)})
+            bound and grant and grant.pack == tool["pack"] and grant.sha256 == digest
+            and all(grant.approves(operation) for operation in tool["operations"]))})
     return {"path": tool_runner.TRUST_PATH, "required": True,
             "granted": all(row["granted"] for row in rows), "tools": rows,
             "detail": "a declared tool runs only under a ref-only .otto/trust.toml "
