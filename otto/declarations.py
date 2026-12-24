@@ -12,7 +12,7 @@ import hashlib
 import inspect
 import re
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
@@ -348,6 +348,27 @@ class Declaration:
     authority: Mapping | None = None
     guards: tuple = ()
     effects: tuple = ()
+    pack: "PackTransition | None" = None
+
+
+@dataclass(frozen=True)
+class PackTransition:
+    """One ``[[contributes.transitions]]`` entry plus the bytes it points at.
+
+    ``path`` is the pack's declaration file (``<id>.toml``, the ordinary
+    declaration grammar), ``display`` the name diagnostics carry, and the
+    ``requires_*`` tuples are the manifest's ``requires.rules`` and
+    ``requires.capabilities``. Nothing here activates a pack: the caller
+    supplies only the transitions of packs the inventory already selected.
+    """
+    pack: str
+    id: str
+    path: Path
+    display: str
+    actor: str
+    guarded: bool = False
+    requires_rules: tuple = ()
+    requires_capabilities: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1169,130 @@ def resolve_declared(workspace: Workspace, name: str):
     return None, f"declaration for {name!r} is malformed"
 
 
+#: Effect builtins that write a row of a record's table. A pack may reach them
+#: only through its one guarded finding-intake transition.
+ROW_WRITERS = frozenset({"set-field", "update-row", "append-row", "tick-row"})
+_PROTECTED_PREFIXES = (".otto/", "otto.toml")
+
+
+def _pack_refusals(decl: Declaration):
+    """Static refusals for a pack transition, yielded as (key, message).
+
+    Runs before any rule is loaded or any effect is built, so a refused pack
+    transition never spawns anything.
+    """
+    pack = decl.pack
+    for i, g in enumerate(decl.guards):
+        if "override" in g:
+            yield (("guards", i, "override"),
+                   f"pack {pack.pack!r} transition {decl.name!r}: a guard override "
+                   "is not available to a pack transition")
+    for i, e in enumerate(decl.effects):
+        builtin = e.get("builtin")
+        if builtin in ROW_WRITERS and not pack.guarded:
+            yield (("effects", i, "builtin"),
+                   f"pack {pack.pack!r} transition {decl.name!r}: direct mutator "
+                   f"{builtin!r} is refused; only a guarded finding-intake "
+                   "transition writes the task table")
+        if builtin == "record-template":
+            ref = (e.get("inputs") or {}).get("path")
+            literal = ref.get("literal") if isinstance(ref, dict) and set(ref) == {"literal"} else None
+            if not isinstance(literal, str):
+                yield (("effects", i, "inputs", "path"),
+                       f"pack {pack.pack!r} transition {decl.name!r}: a pack "
+                       "record-template path must be a literal")
+            else:
+                normal = literal.replace("\\", "/")
+                while normal.startswith("./"):
+                    normal = normal[2:]
+                if any(normal == p.rstrip("/") or normal.startswith(p)
+                       for p in _PROTECTED_PREFIXES):
+                    yield (("effects", i, "inputs", "path"),
+                           f"pack {pack.pack!r} transition {decl.name!r}: config write "
+                           f"to {literal!r} is refused")
+
+
+def _declared_rule_names(decl: Declaration) -> set[str]:
+    names = {decl.state_reader} if decl.state_reader else set()
+    for g in decl.guards:
+        if "rule" in g:
+            names.add(g["rule"])
+        names.update(g.get("satisfied_by", []) or [])
+    names.update(e["rule"] for e in decl.effects if "rule" in e)
+    return names
+
+
+def discover_pack_declarations(transitions, *, existing_names=(), host_capabilities=()):
+    """Parse pack-contributed transitions. Returns (declarations, errors).
+
+    Same module-free structural contract as :func:`discover_declarations`:
+    nothing is loaded or run. Refused here, each at the declaration's own
+    line: a name already declared (by the workspace, a legacy registration
+    or another pack), an actor the declaration's ``[authority]`` does not
+    confine itself to, and a ``requires.capabilities`` entry the host
+    template does not provide. ``transitions`` order is irrelevant: the
+    result sorts by ``(pack, id)``.
+    """
+    host = set(host_capabilities)
+    seen = set(existing_names)
+    declarations: list[Declaration] = []
+    errors: list[LocatedError] = []
+    for pt in sorted(transitions, key=lambda t: (t.pack, t.id)):
+        try:
+            data, smap = read_declaration(pt.path, display_path=pt.display)
+        except LocatedError as exc:
+            errors.append(exc)
+            continue
+        decl, ferrs = _parse_declaration(data, smap, pt.id, pt.display)
+        errors.extend(ferrs)
+        if decl is None:
+            continue
+        decl = replace(decl, pack=pt)
+        if decl.name in seen:
+            errors.append(_err(smap, ("name",),
+                               f"pack {pt.pack!r} transition {decl.name!r} collides with "
+                               "an already declared transition name"))
+            continue
+        local: list[LocatedError] = []
+        roles = list((decl.authority or {}).get("roles") or [])
+        if [_canonical_role_word(r) for r in roles] != [_canonical_role_word(pt.actor)]:
+            local.append(_err(smap, ("authority", "roles") if decl.authority else ("name",),
+                              f"pack {pt.pack!r} transition {decl.name!r}: [authority] roles "
+                              f"must be exactly the manifest actor {pt.actor!r}"))
+        missing = sorted(set(pt.requires_capabilities) - host)
+        if missing:
+            local.append(_err(smap, ("name",),
+                              f"pack {pt.pack!r} transition {decl.name!r}: host template "
+                              f"does not provide requires.capabilities {', '.join(missing)}"))
+        if local:
+            errors.extend(local)
+            continue
+        seen.add(decl.name)
+        declarations.append(decl)
+    return tuple(declarations), tuple(errors)
+
+
+def discover_composed(workspace: Workspace, transitions, *, host_capabilities=()):
+    """Workspace declarations plus the selected packs' transitions.
+
+    A workspace or legacy name always wins a collision; the pack side is the
+    one refused, so a pack can never shadow a workspace transition.
+    """
+    own, own_errors = discover(workspace)
+    names = {d.name for d in own}
+    reg = workspace.config.transitions
+    if reg is not None and reg.register is not None:
+        from .transitions import workspace_registry as _legacy
+        try:
+            names.update(entry.name for entry in _legacy(workspace))
+        except Exception as exc:
+            own_errors = tuple(own_errors) + (workspace.source_map.error(
+                ("transitions", "register"), str(exc)),)
+    packed, pack_errors = discover_pack_declarations(
+        transitions, existing_names=names, host_capabilities=host_capabilities)
+    return (tuple(own) + packed, tuple(own_errors) + pack_errors)
+
+
 def _entry(value):
     if isinstance(value, RuleEntry):
         return value
@@ -1380,6 +1525,21 @@ def validate_declarations(workspace: Workspace, declarations) -> tuple:
         smap = decl.source_map
         def fail(key, msg, _s=smap):
             errors.append(_err(_s, key, msg))
+        if decl.pack is not None:
+            before = len(errors)
+            for key, msg in _pack_refusals(decl):
+                fail(key, msg)
+            known = (set(registry.readers) | set(registry.predicates)
+                     | set(registry.effects) | set(registry.decisions))
+            for nm in decl.pack.requires_rules:
+                if nm not in known:
+                    fail(("name",), f"pack {decl.pack.pack!r} requires.rules names "
+                                    f"unknown rule {nm!r}")
+            for nm in sorted(_declared_rule_names(decl) - set(decl.pack.requires_rules)):
+                fail(("name",), f"pack {decl.pack.pack!r} transition {decl.name!r} "
+                                f"uses rule {nm!r} that requires.rules does not declare")
+            if len(errors) > before:
+                continue
         if decl.state_reader and decl.state_reader not in registry.readers:
             fail(("state", "reader"), f"unknown state reader {decl.state_reader!r}")
         if decl.state_reader and decl.state_reader in registry.readers:
