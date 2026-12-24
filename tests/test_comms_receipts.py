@@ -552,19 +552,56 @@ class CheckinPlanTests(unittest.TestCase):
                             body="progress")
         self.assertEqual(plan.message_id, "checkin:otto-dev:lead:s@2026-12-22T18:00Z")
 
-    def test_a_substantive_body_always_posts_even_when_unchanged(self):
-        prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z")
+    def test_a_changing_slot_and_a_re_worded_body_are_not_a_delta(self):
+        """BC-3: the comparison excludes the changing ``slot`` and the wording."""
+        prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z",
+                              next_at="2026-12-22T19:00Z")
         records = (self._checkin_record("lead", prev),)
-        fields = {"state": "idle", "slot": "s@2026-12-22T18:00Z", "did": 0, "blocked": 0,
-                  "ack": "none", "next": None}
-        silent = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
-                              fields=fields, body="")
-        self.assertFalse(silent.post)
-        self.assertIn("unchanged since", silent.reason)
-        spoken = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T18:00Z",
-                              fields=fields, body="A real note that must not be dropped.")
-        self.assertTrue(spoken.post)
-        self.assertIn("A real note", spoken.body)
+        fields = {"state": "idle", "slot": "s@2026-12-22T21:00Z", "did": 0, "blocked": 0,
+                  "ack": "none", "next": "2026-12-22T22:00Z"}
+        plan = plan_checkin(records, workspace="w", role="lead", slot="s@2026-12-22T21:00Z",
+                            fields=fields, body="The same pass, re-worded; nothing new.")
+        self.assertFalse(plan.post)
+        self.assertEqual(plan.reason, "unchanged since s@2026-12-22T18:00Z")
+        # The receipt still carries the **current** slot, so silence closes it.
+        self.assertIn("slot=s@2026-12-22T21:00Z", plan.line)
+
+    def test_a_declared_delta_posts_even_under_an_otherwise_unchanged_pulse(self):
+        """BC-3: a failure, blocker, acknowledgement, terminal outcome or first wake posts."""
+        prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z",
+                              next_at="2026-12-22T19:00Z")
+        records = (self._checkin_record("lead", prev),)
+        base = {"state": "idle", "slot": "s@2026-12-22T21:00Z", "did": 0, "blocked": 0,
+                "ack": "none", "next": "2026-12-22T22:00Z"}
+        deltas = (
+            ("a new failure", {"state": "failed"}, ""),
+            ("a newly discovered blocker", {"blocked": 1}, "gate: banodoco/otto#932\n"),
+            ("an acknowledgement", {"ack": "7889332493"}, ""),
+            ("a terminal outcome", {"next": None}, ""),
+        )
+        for name, delta, body in deltas:
+            with self.subTest(delta=name):
+                plan = plan_checkin(records, workspace="w", role="lead",
+                                    slot="s@2026-12-22T21:00Z", fields={**base, **delta},
+                                    body=body)
+                self.assertTrue(plan.post, plan.reason)
+        self.assertTrue(plan_checkin((), workspace="w", role="lead", slot="s@2026-12-22T21:00Z",
+                                     fields=base, body="").post)   # a first observation
+
+    def test_the_evidence_identifies_the_blocker_not_only_its_count(self):
+        """BC-3: a re-spaced gate is silent; a different gate of the same count posts."""
+        previous = (self._checkin_record(
+            "lead", render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1,
+                                   next_at="2026-12-22T19:00Z")
+            + "\ngate: banodoco/otto#839"),)
+        fields = {"state": "blocked", "slot": "s@2026-12-22T21:00Z", "did": 0, "blocked": 1,
+                  "ack": "none", "next": "2026-12-22T22:00Z"}
+        same = plan_checkin(previous, workspace="w", role="lead", slot="s@2026-12-22T21:00Z",
+                            fields=fields, body="gate:   Banodoco/Otto#839 \n")
+        self.assertFalse(same.post)
+        moved = plan_checkin(previous, workspace="w", role="lead", slot="s@2026-12-22T21:00Z",
+                             fields=fields, body="gate: banodoco/otto#932\n")
+        self.assertTrue(moved.post, moved.reason)
 
     def test_a_failed_read_is_never_an_empty_one(self):
         # An empty tuple means "no prior line" (post); a caller whose read failed
@@ -627,6 +664,63 @@ class CheckinPlanTests(unittest.TestCase):
         with self.assertRaises(CommsError):
             _check_authored_body(workspace, message("DEEP", "window: w"), "other/repo#9")
         _check_authored_body(workspace, message("DEEP", "window: w"), "banodoco/otto#839")
+
+
+class AuthoredCheckinLintTest(unittest.TestCase):
+    """BC-3: the advisory lint at the shared authored-body seam."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.workspace = SimpleNamespace(
+            config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+
+    def _message(self, kind, body, message_id="m-1"):
+        return BoardMessage(run="r", message_id=message_id, from_role="lead", to_role="lead",
+                            message_type=kind, reply_to=None, body=body)
+
+    def test_a_structurally_invalid_routine_check_in_is_refused_before_any_write(self):
+        from otto.cli import _check_authored_body
+
+        line = render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=2,
+                              next_at="2026-12-22T19:00Z")
+        refusals = {
+            "a blocked count with no gate or ask": line + "\ngate: banodoco/otto#839\n",
+            "a non-integer count": ("check-in: ok | slot=s@2026-12-22T18:00Z | did=2,3 "
+                                    "| blocked=0 | ack=none | next=none"),
+            "one slot claimed twice": line + "\n\n" + line + "\n",
+        }
+        for name, body in refusals.items():
+            with self.subTest(problem=name):
+                with self.assertRaises(ValueError) as raised:
+                    _check_authored_body(self.workspace, self._message("STATUS", body),
+                                         "banodoco/otto#174")
+                self.assertIn("REFUSED: malformed check-in", str(raised.exception))
+
+    def test_a_valid_routine_check_in_carrying_its_evidence_passes(self):
+        from otto.cli import _check_authored_body
+
+        line = render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1,
+                              next_at="2026-12-22T19:00Z")
+        _check_authored_body(self.workspace,
+                             self._message("STATUS", line + "\ngate: banodoco/otto#839\n"),
+                             "banodoco/otto#174")
+
+    def test_every_interrupt_type_and_a_deep_record_is_warned_about_and_posted(self):
+        import contextlib
+        import io
+        from otto.cli import _check_authored_body
+
+        broken = ("check-in: ok | slot=s@2026-12-22T18:00Z | did=2,3 | blocked=0 | "
+                  "ack=none | next=none")
+        for kind in ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED", "TOOL-FAULT",
+                     "NACK", "DEEP"):
+            with self.subTest(kind=kind):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error):
+                    _check_authored_body(self.workspace, self._message(kind, broken),
+                                         "banodoco/otto#839")
+                self.assertIn("check-in lint warning", error.getvalue())
+                self.assertIn("did=2,3", error.getvalue())
 
 
 class ReconcileContentTests(unittest.TestCase):
@@ -795,6 +889,52 @@ class CheckinReaderFailureTests(unittest.TestCase):
         self.assertIn("different body", str(raised.exception))
         # The new, unposted check-in line is never printed as if it had posted.
         self.assertNotIn("check-in:", buffer.getvalue())
+
+    def test_an_unchanged_pulse_with_a_body_writes_nothing_and_prints_its_receipt(self):
+        import contextlib
+        import io
+        from otto import cli
+
+        args = _CheckinArgs(self.root)
+        args.did = 0
+        note = self.root / "note.txt"
+        note.write_text("The same idle pass, re-worded; even the slot moved.\n",
+                        encoding="utf-8")
+        args.body_file = note
+        workspace = load_workspace(self.root)
+        posted = render_checkin(state="ok", slot="s@2026-12-22T18:00Z")
+        record = (BoardMessage(run=args.run, message_id=f"checkin:sample:{args.role}:{args.slot}",
+                               from_role=args.role, to_role="self", message_type="STATUS",
+                               reply_to=None, body=posted), "2026-12-22T01:00:00Z")
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(boards, "read_messages", return_value=(record,)), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                patch.object(boards, "post_message",
+                             side_effect=AssertionError("must not post")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli._comms_check_in(args, workspace, workspace.config.comms), 0)
+        # The receipt prints, carrying the current slot, and nothing was written.
+        self.assertIn(f"slot={args.slot}", out.getvalue())
+        self.assertIn("declares nothing new", err.getvalue())
+
+    def test_a_structurally_invalid_routine_check_in_writes_nothing_and_prints_nothing(self):
+        import contextlib
+        import io
+        from otto import cli
+
+        args = _CheckinArgs(self.root)
+        args.blocked = 1        # a blocked count with no gate/ask evidence line
+        workspace = load_workspace(self.root)
+        out = io.StringIO()
+        with patch.object(boards, "read_messages", return_value=()), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                patch.object(boards, "post_message",
+                             side_effect=AssertionError("must not post")), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(ValueError) as raised:
+                cli._comms_check_in(args, workspace, workspace.config.comms)
+        self.assertIn("REFUSED: malformed check-in", str(raised.exception))
+        self.assertEqual(out.getvalue(), "")
 
     def test_an_identical_replayed_check_in_returns_the_receipt_without_posting(self):
         import contextlib

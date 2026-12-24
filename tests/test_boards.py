@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from otto import boards
+from otto.checkin import render_checkin
 from otto.boards import (
     ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
     FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
@@ -1685,6 +1686,76 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertIn("missing field 'result'", err.getvalue())
         self.assertIn("result: <value>", err.getvalue())
         effect.assert_not_called()
+
+    # BC-3: the advisory check-in lint at the authored seam. Every type the
+    # card names as an interrupt, plus a scheduled DEEP record, is warned about
+    # and still posted; only the routine STATUS check-in is refused.
+    _BC3_EXTRAS = {"RULING": "A recorded ruling.", "ANSWER": "The answer to an ask.",
+                   "NACK": "A refusal.", "TOOL-FAULT": "A machinery fault."}
+    _BC3_WORKSPACE = (
+        'version = 1\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+        '[boards]\ndeep_dive_log = "example/board-repo#1"\n'
+        '[boards.types]\n' + "".join(f'{name} = "{text}"\n'
+                                    for name, text in _BC3_EXTRAS.items()))
+    _BC3_BROKEN = ("check-in: ok | slot=s@2026-12-22T18:00Z | did=2,3 | blocked=0 | "
+                   "ack=none | next=none\n")
+    _BC3_DEEP_FIELDS = ("window: 2026-12-22T00:00Z..2026-12-22T18:00Z\npattern: p\n"
+                        "evidence: e\nchange made: c\nescalation: none\n")
+    _BC3_URL = "https://example.invalid/comment/1"
+
+    def _bc3_post(self, kind, body):
+        from otto.cli import main
+
+        root = Path(self.tmp.name)
+        (root / "otto.toml").write_text(self._BC3_WORKSPACE, encoding="utf-8")
+        message = BoardMessage(run="run-1", message_id="m-1", from_role="author",
+                               to_role="manager", message_type=kind, reply_to=None,
+                               body=body, from_session="auth-1", to_session="mgr-1")
+        path = root / f"{kind}.txt"
+        path.write_text(format_message(message, extra_types=self._BC3_EXTRAS),
+                        encoding="utf-8")
+        with patch("otto.effects.logical_board_comment") as effect, \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            effect.return_value.confirmed_result.return_value = {"url": self._BC3_URL}
+            code = main(["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--actor", "author",
+                         "--actor-session", "auth-1", "--message-file", str(path)])
+        return code, out.getvalue(), err.getvalue(), effect
+
+    def test_bc3_a_routine_check_in_is_refused_before_any_write(self):
+        for body, diagnostic in (
+                (self._BC3_BROKEN, "did=2,3"),
+                (render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1)
+                 + "\n", "blocked=1"),
+                (render_checkin(state="idle", slot="s@2026-12-22T18:00Z") + "\n\n"
+                 + render_checkin(state="idle", slot="s@2026-12-22T18:00Z") + "\n",
+                 "claimed twice")):
+            with self.subTest(diagnostic=diagnostic):
+                code, out, error, effect = self._bc3_post("STATUS", body)
+                self.assertEqual(code, 1)
+                self.assertIn("REFUSED: malformed check-in", error)
+                self.assertIn(diagnostic, error)
+                self.assertEqual(out, "")       # nothing is written, nothing printed
+                effect.assert_not_called()
+
+    def test_bc3_an_urgent_message_whose_lint_fails_is_still_posted(self):
+        for kind in ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED", "TOOL-FAULT",
+                     "NACK", "DEEP"):
+            with self.subTest(kind=kind):
+                body = self._BC3_BROKEN + (self._BC3_DEEP_FIELDS if kind == "DEEP" else "")
+                code, out, error, effect = self._bc3_post(kind, body)
+                self.assertEqual(code, 0)
+                self.assertIn("check-in lint warning", error)
+                self.assertIn(f"{kind} posted anyway", error)
+                self.assertEqual(out, f"created: {self._BC3_URL}\n")
+                effect.assert_called_once()
+
+    def test_bc3_a_structurally_valid_check_in_posts_without_a_warning(self):
+        code, out, error, effect = self._bc3_post(
+            "STATUS", render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1)
+            + "\ngate: banodoco/otto#932\n")
+        self.assertEqual((code, error, out), (0, "", f"created: {self._BC3_URL}\n"))
+        effect.assert_called_once()
 
     # HB-2d (issue #346): GO/RESERVE/RELEASE task: must be a bare row ID.
     _HB2D_TYPES = {
