@@ -13,7 +13,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-
+from otto.adaptations import AdaptationRefused
 from otto.config import load_workspace
 from otto.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
 from otto.inventory import PackSelection, compose
@@ -21,7 +21,7 @@ from otto.pack_manifest import load_pack, pack_digest
 from otto.runtime.brief import parse_board_header
 from otto.runtime.lead_digest import (SUMMARY_KEYS, build_lead_digest,
                                       format_lead_digest_markdown)
-from otto.views import check_registered, load_views, sync, touched
+from otto.views import check_registered, load_views, pack_views, sync, touched
 from test_dispatch_views import ORCH, snapshot, state
 
 README = """# Demo
@@ -99,16 +99,25 @@ class PackViewTests(WorkspaceCase):
         workspace = self.workspace()
         self.assertNotIn("packs", self.names(load_views(workspace)))
         self.assertEqual(self.names(load_views(workspace)),
-                         self.names(load_views(workspace, composed=None)))
+                         self.names(load_views(workspace, inventory=None)))
+
+    def test_the_inventory_seam_is_named_inventory(self):
+        # The seam name is pinned: PR #928 adds ``composed`` (a different,
+        # richer object) to this same signature, so this view's parameter must
+        # not collide with it.
+        import inspect
+        for function in (load_views, pack_views):
+            self.assertIn("inventory", inspect.signature(function).parameters)
+            self.assertNotIn("composed", inspect.signature(function).parameters)
 
     def test_a_markerless_readme_emits_no_pack_view(self):
         workspace = self.workspace(README_NO_MARKER)
-        self.assertNotIn("packs", self.names(load_views(workspace, composed=compose([pack_selection()]))))
+        self.assertNotIn("packs", self.names(load_views(workspace, inventory=compose([pack_selection()]))))
 
     def test_pack_view_renders_the_roster_and_declared_obligations(self):
         workspace = self.workspace()
         inventory = compose([pack_selection()])
-        views, errors = load_views(workspace, composed=inventory)
+        views, errors = load_views(workspace, inventory=inventory)
         self.assertEqual(errors, [])
         pack_view = next(view for view in views if view.name == "packs")
         self.assertEqual(pack_view.region, "block:packs")
@@ -123,7 +132,7 @@ class PackViewTests(WorkspaceCase):
 
     def test_stale_pack_view_fails_generated_views(self):
         workspace = self.workspace()
-        views, errors = load_views(workspace, composed=compose([pack_selection()]))
+        views, errors = load_views(workspace, inventory=compose([pack_selection()]))
         sync(self.root, views)
         self.assertEqual(check_registered(workspace, views, errors), [])
         # A hand-edit inside the generated region is exactly what the check refuses.
@@ -137,7 +146,7 @@ class PackViewTests(WorkspaceCase):
 
     def test_committed_block_is_stable_for_an_unrelated_fact_only_change(self):
         workspace = self.workspace()
-        views, errors = load_views(workspace, composed=compose([pack_selection()]))
+        views, errors = load_views(workspace, inventory=compose([pack_selection()]))
         sync(self.root, views)
         git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
         subprocess.run([*git, "init", "-q"], cwd=self.root, check=True)
@@ -180,10 +189,15 @@ class PackObligationRoutingTests(unittest.TestCase):
         self.assertEqual(len(reopened), 1)
         self.assertEqual(reopened[0].obligation_id, "obligation:reconcile-daily:accountant:daily")
 
-    def test_duplicate_raised_rows_do_not_double_route(self):
+    def test_a_duplicate_schedule_identity_is_refused_by_name(self):
         snap = snapshot()
         due = [raised("reconcile-daily", "accountant"), raised("reconcile-daily", "accountant")]
-        self.assertEqual(len(raise_pack_obligations(snap, due)), 1)
+        with self.assertRaises(AdaptationRefused) as caught:
+            raise_pack_obligations(snap, due)
+        self.assertEqual(caught.exception.code, "duplicate-schedule")
+        # A repeated READ of one row set is not a duplicate: it still routes once.
+        self.assertEqual(len(raise_pack_obligations(snap, due[:1])), 1)
+        self.assertEqual(len(raise_pack_obligations(snap, due[:1])), 1)
 
     def test_refuses_a_stale_view(self):
         stale = replace(snapshot(), identity=replace(
@@ -193,12 +207,16 @@ class PackObligationRoutingTests(unittest.TestCase):
                                                   evidence=(("inventory", "opened"),))])
         self.assertIn("stale-view", str(caught.exception))
 
-    def test_a_moved_digest_under_unknown_inputs_is_not_stale(self):
+    def test_an_input_the_snapshot_does_not_record_is_changed(self):
+        # One change-detector (``adaptations.changed_inputs``): an input absent
+        # from the snapshot's recorded digests counts as changed, so a vanished
+        # fact re-opens the pass rather than silently passing on stale facts.
         snap = replace(snapshot(), identity=replace(
             snapshot().identity, digests={"inventory": "moved"}))
-        entries = raise_pack_obligations(snap, [raised("reconcile-daily", "accountant",
-                                                       evidence=(("other", "opened"),))])
-        self.assertEqual(len(entries), 1)
+        with self.assertRaises(ValueError) as caught:
+            raise_pack_obligations(snap, [raised("reconcile-daily", "accountant",
+                                                 evidence=(("other", "opened"),))])
+        self.assertIn("stale-view", str(caught.exception))
 
     def test_routing_is_unchanged_under_a_contradictory_engine_reminder(self):
         # The snapshot's own engine reminder points a task at the orchestrator.
