@@ -142,6 +142,7 @@ ALLOWLIST = {
     'routing record-outcome': frozenset({'--billing', '--for', '--json', '--observed', '--quota-exhausted', '--reason', '--requested', '--state', '--state-dir'}),
     'routing resume': frozenset({'--json', '--state', '--state-dir'}),
     'routing status': frozenset({'--allocation', '--json', '--project', '--routing', '--state', '--state-dir', '--target', '--workspace'}),
+    'routing switch': frozenset({'--compact', '--dry-run', '--expires', '--json', '--lane', '--no-compact', '--owner', '--project', '--reason', '--route', '--routing', '--session', '--state', '--state-dir', '--to', '--workspace'}),
     'run': frozenset({}),
     'run check-start': frozenset({'--json', '--record'}),
     'run prepare': frozenset({'--authority', '--board', '--custody', '--hold-clearance', '--host', '--json', '--lane', '--manager', '--owner-decision', '--project', '--proof-command', '--proof-owner', '--proof-venue', '--release', '--reservation', '--review-allowance', '--run-start', '--session', '--source', '--task'}),

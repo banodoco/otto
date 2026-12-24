@@ -845,6 +845,33 @@ def _parser() -> argparse.ArgumentParser:
     routing_record.add_argument("--reason", default=None, help="why the rail is paused")
     _routing_args(routing_record, routing=False)
 
+    routing_switch = routing_commands.add_parser(
+        "switch",
+        help="compact a session on its current model, then pin the route to a new one")
+    routing_switch.add_argument("--route", required=True,
+                                help="the logical route to pin (the switch's subject)")
+    routing_switch.add_argument("--project", default=None, metavar="SLUG",
+                                help="narrow the pin to one project")
+    routing_switch.add_argument("--lane", default=None,
+                                help="record the lane this switch serves")
+    routing_switch.add_argument("--owner", default=None,
+                                help="record the owner this switch serves")
+    routing_switch.add_argument("--to", required=True, metavar="MODEL|ROUTE",
+                                help="the target: a rail name, an alias or a model id")
+    routing_switch.add_argument("--session", type=Path, default=None,
+                                help="an OMP session JSONL to compact before pinning")
+    routing_switch.add_argument("--compact", dest="compact", action="store_true",
+                                default=True,
+                                help="compact the session on its current model first (default)")
+    routing_switch.add_argument("--no-compact", dest="compact", action="store_false",
+                                help="pin without compacting the session")
+    routing_switch.add_argument("--reason", default="", help="why this switch exists")
+    routing_switch.add_argument("--expires", default=None, metavar="ISO",
+                                help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_switch.add_argument("--dry-run", action="store_true",
+                                help="report the plan without compacting or pinning")
+    _routing_args(routing_switch)
+
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -4400,7 +4427,97 @@ def _routing_command(args) -> int:
             {"billing": args.billing, "requested_model": args.requested or ""},
             quota_exhausted=args.quota_exhausted, observed_model=args.observed,
             state_path=_routing_state_path(args), reason=args.reason, **extra))
+    if command == "switch":
+        return emit(_routing_switch(args))
     raise ValueError(f"unknown routing command: {command}")
+
+
+def _routing_target_model(routing_runtime, args) -> str:
+    """The concrete model ``--to`` names: an alias/route resolved, else the id.
+
+    The route name an override records stays ``--to`` verbatim (the resolver
+    looks it up), but the provider comparison for a pre-switch compaction must
+    see the concrete id, so ``sonnet`` is compared as ``aws/...sonnet-5-5``.
+    """
+    name = str(args.to).strip()
+    if not name:
+        return name
+    table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
+    if table:
+        if name in table["aliases"]:
+            return table["aliases"][name]
+        binding = table["routes"].get(name)
+        if binding:
+            return binding["model"]
+    return name
+
+
+def _routing_switch(args) -> dict:
+    """`otto routing switch`: compact the session first, then pin the route.
+
+    A model switch on a *resumed* session replays its transcript through the new
+    provider; across providers that can be rejected outright. When ``--session``
+    names a JSONL whose recorded model differs from ``--to``, the session is
+    compacted on its **previous** model before the pin is written, so the target
+    never replays another provider's reasoning signatures.
+
+    The pin is written through the same override writer as `otto routing
+    override` — one durable state format, no second one. The route to pin is
+    ``--route`` (``--project`` narrows it); ``--lane``/``--owner`` are recorded
+    for provenance. ``--dry-run`` reports the plan and writes nothing.
+    """
+    from .runtime import routing as routing_runtime
+
+    reason = args.reason or ""
+    scoped = [f"{key}={value}" for key, value in
+              (("lane", args.lane), ("owner", args.owner)) if value]
+    if scoped:
+        reason = (reason + " " + " ".join(scoped)).strip()
+
+    previous = routing_runtime.last_session_model(args.session) if args.session else None
+    target = _routing_target_model(routing_runtime, args)
+    cross_provider = bool(previous) and not routing_runtime.same_provider(previous, target)
+
+    if args.dry_run:
+        # A dry run decides nothing: report what the switch would do and stop.
+        return {
+            "action": "switch",
+            "dry_run": True,
+            "would_pin": True,
+            "route": args.route,
+            "to": args.to,
+            "target_model": target,
+            "project": args.project,
+            "session": str(args.session) if args.session else None,
+            "previous_model": previous,
+            "cross_provider": cross_provider,
+            "would_compact": bool(args.session and args.compact
+                                  and previous is not None and previous != args.to),
+        }
+
+    from .runtime import allocation as allocation_runtime
+
+    switch = None
+    if args.session and args.compact:
+        switch = routing_runtime.compact_session_before_switch(
+            args.session, previous, target)
+
+    return {
+        "action": "switch",
+        "route": args.route,
+        "to": args.to,
+        "target_model": target,
+        "project": args.project,
+        "session": str(args.session) if args.session else None,
+        "previous_model": previous,
+        "compacted": bool(switch and switch.get("compacted")),
+        "cross_provider": bool(cross_provider or (switch and switch.get("cross_provider"))),
+        "compaction": switch,
+        "pinned": allocation_runtime.set_override(
+            args.route, args.to, until=args.expires, reason=reason,
+            scope=_routing_scope(args), project=args.project,
+            state_path=_routing_state_path(args)),
+    }
 
 
 def _launch_permission_resolver(root, role):
