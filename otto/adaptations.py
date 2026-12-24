@@ -1402,9 +1402,9 @@ def write_queue(root: str | Path, queue: Queue, *,
     Serialized under an exclusive lock and *merged*, so parallel shards and
     parallel processes never conflict and never lose a record:
 
-    * a record a concurrent writer added — one this reader did not see in
-      ``previous`` — is kept, and the **earlier** ``opened_at`` wins, so a
-      racing writer can never move the clock forward;
+    * a record a concurrent writer landed is never lost, and the **earlier**
+      ``opened_at`` always wins — whether or not this reader saw the identity in
+      ``previous`` — so no racing writer can move the clock forward;
     * an identity present in ``previous`` but absent from ``queue`` is *cleared*:
       its caller proved the cause ended, so it leaves the open queue (a decline
       is not here at all — it is a tracked shard, and a queue write cannot drop
@@ -1425,12 +1425,14 @@ def write_queue(root: str | Path, queue: Queue, *,
             merged[identity] = item
         for item in queue.items:
             prior = merged.get(item.identity)
-            if prior is not None and item.identity not in known:
-                clocks = [c for c in (prior.opened_at, item.opened_at) if c]
-                item = replace(item, opened_at=min(clocks) if clocks else "")
             if prior is not None:
-                item = replace(item, escalated=tuple(sorted(
-                    set(item.escalated) | set(prior.escalated))))
+                # The merge is the same for a record this reader saw and one a
+                # racing writer landed: the earlier clock wins, and the union of
+                # the escalated causes is kept.
+                clocks = [c for c in (prior.opened_at, item.opened_at) if c]
+                item = replace(item, opened_at=min(clocks) if clocks else "",
+                               escalated=tuple(sorted(
+                                   set(item.escalated) | set(prior.escalated))))
             merged[item.identity] = item
         _atomic_write(path, render_queue(Queue(tuple(merged.values()))))
     return path
@@ -1608,10 +1610,11 @@ def read_runtime_lease(path: str | Path | None) -> RuntimeLease | None:
 def runtime_lease_readers(path: str | Path | None):
     """The runtime readers a route consults: ``(lease, wake)``, from one store.
 
-    Both readers project the one document (the hold names its ``wake_id``), and
-    the *lease alone* decides whether an owner is being worked, so the two can
-    never disagree about the same record. ``None`` reads no store at all, and a
-    store that cannot be read yields no observation.
+    Both readers project the one document (the hold names its ``wake_id``)
+    through the *same* liveness test, so a lapsed or released hold is neither a
+    holder nor evidence and the two can never disagree about the same record.
+    ``None`` reads no store at all, and a store that cannot be read yields no
+    observation.
     """
     if path is None:
         return None, None
@@ -1619,16 +1622,17 @@ def runtime_lease_readers(path: str | Path | None):
     def current() -> RuntimeLease | None:
         return read_runtime_lease(path)
 
-    def lease(role, scope):
+    def held_by(role) -> RuntimeLease | None:
         held = current()
         return held if held is not None and held.role == role \
             and held.live(time.time()) else None
 
+    def lease(role, scope):
+        return held_by(role)
+
     def wake(role, scope):
-        held = current()
-        if held is None or held.role != role:
-            return None
-        return f"{held.wake_id}@{int(held.acquired_at)}"
+        held = held_by(role)
+        return None if held is None else f"{held.wake_id}@{int(held.acquired_at)}"
 
     return lease, wake
 

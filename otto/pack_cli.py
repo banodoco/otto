@@ -638,9 +638,10 @@ def _raised_obligations(root: Path, selections, config) -> list["adaptations.Que
     but the pack's own revision read from the tree, so an unchanged pack raises
     nothing and a pin move re-opens exactly the passes it should.
 
-    A pass whose shard is ``declined`` contributes nothing: the skip stays
-    visible as its tracked shard and owes no work until :func:`reopen_pass`
-    returns it, and a reopened pass is due again by that act alone.
+    A pass whose shard is ``declined`` or ``superseded`` contributes nothing: the
+    skip stays visible as its tracked shard and owes no work until
+    :func:`reopen_pass` returns it (a reopened pass is due again by that act
+    alone), and a superseded pass is retired, so it owes nothing at all.
 
     The fact, target and declaration inputs a shard also records are compared by
     whichever reader resolves those facts for the workspace (the ``bindings/``
@@ -655,7 +656,7 @@ def _raised_obligations(root: Path, selections, config) -> list["adaptations.Que
             raised.extend(_declared_obligations(entry, manifest))
         revision = _pack_revision(root, entry, config)
         for shard in _recorded_shards(root, entry):
-            if shard.state == "declined":
+            if shard.state in ("declined", "superseded"):
                 continue
             inputs = _recorded_inputs(shard)
             pass_ = adaptations.Pass(shard.pack, shard.semantic, shard.state, inputs)

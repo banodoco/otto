@@ -120,6 +120,22 @@ class ClockTests(TempMixin):
         self.assertEqual(len(stored.items), 1)
         self.assertEqual(stored.items[0].opened_at, T0.isoformat())
 
+    def test_a_writer_that_read_the_record_cannot_move_its_clock_forward(self):
+        # A opens at T0+6h and persists it; B reads that record; C, which read an
+        # empty queue, persists the same identity at T0+1h. B's later write must
+        # keep the *earlier* clock even though B saw the identity in its own read:
+        # a writer that may not raise the clock may not lower it either.
+        A.write_queue(self.root, A.advance_queue(A.Queue(), [item()], now=at(6)),
+                      previous=A.Queue())
+        seen = A.read_queue(self.root)
+        later = A.advance_queue(seen, [item()], now=at(12))
+        A.write_queue(self.root, A.advance_queue(A.Queue(), [item()], now=at(1)),
+                      previous=A.Queue())
+        A.write_queue(self.root, later, previous=seen)
+        stored = A.read_queue(self.root)
+        self.assertEqual([entry.opened_at for entry in stored.items], [at(1).isoformat()])
+        self.assertEqual(stored.items[0].due_at(), at(1) + timedelta(hours=24))
+
     def test_a_clear_removes_the_item_and_a_reopen_starts_a_fresh_clock(self):
         first = A.advance_queue(A.Queue(), [item()], now=T0)
         A.write_queue(self.root, first, previous=A.Queue())
@@ -493,6 +509,22 @@ class RoutingTests(unittest.TestCase):
         self.assertIsNone(unreadable[0]("orchestrator", "workspace:demo"))
         self.assertIsNone(unreadable[1]("orchestrator", "workspace:demo"))
 
+    def test_the_runtime_readers_observe_nothing_for_a_lapsed_or_released_hold(self):
+        """One liveness test for both readers: no hold, no holder and no evidence."""
+        path = Path(tempfile.mkdtemp()) / "leases.json"
+        store = wake.LeaseStore(path)
+        now = time.time()
+        store.acquire(role="orchestrator", session="session-orch-1", account="acct-1",
+                      wake_id="wake-3", now=now - 1000.0, ttl_seconds=900.0)
+        lease, observe = A.runtime_lease_readers(path)
+        self.assertIsNone(lease("orchestrator", "workspace:demo"))
+        self.assertIsNone(observe("orchestrator", "workspace:demo"))
+        # ... and a released hold is nobody's, however recently it was given up.
+        store.release(store.read(), now=now)
+        lease, observe = A.runtime_lease_readers(path)
+        self.assertIsNone(lease("orchestrator", "workspace:demo"))
+        self.assertIsNone(observe("orchestrator", "workspace:demo"))
+
     def test_the_route_scope_contract_matches_the_dispatch_view(self):
         """One scope spelling: this route and the dispatch views agree, by binding."""
         from otto import dispatch_types as Dt
@@ -672,6 +704,18 @@ class CliTests(unittest.TestCase):
         status, out, err = self.invoke("status", "--now", T0.isoformat(), "--json")
         self.assertEqual(self.recorded_ids(out),
                          ["adaptation-due:cost-accounting/cost-drivers"])
+
+    def test_a_superseded_pass_owes_nothing(self):
+        # A retired pass is not work: like a skip it raises no queue record, and
+        # unlike a skip it is not even visible as a decline.
+        A.write_shard(self.root, self.recorded("moved", state="superseded"))
+        status, out, err = self.invoke("status", "--now", T0.isoformat(), "--json")
+        self.assertEqual(status, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(self.recorded_ids(out), [])
+        self.assertEqual(payload["declined"], [])
+        self.assertEqual(len(payload["entries"]), 2)  # the declarations only
+        self.assertIsNone(A.read_queue(self.root).get("cost-accounting", "cost-drivers"))
 
     def test_declining_a_declared_obligation_is_refused(self):
         status, out, err = self.invoke(
