@@ -275,7 +275,8 @@ class FoundationAcceptanceTests(unittest.TestCase):
                     common = [row for row in rows if row["origin"] == "otto"]
                     self.assertEqual({row["id"] for row in common if row["kind"] == "role"},
                                      {"otto:roles/" + role for role in
-                                      ("chairman", "leader", "orchestrator", "manager", "worker")})
+                                      ("chairman", "initiative-lead", "leader", "manager",
+                                       "mr-backstop", "orchestrator", "qualifier", "worker")})
                     for row in common:
                         self.assertEqual(row["package_version"], __version__)
                         self.assertIsNone(row["verified_commit"])
