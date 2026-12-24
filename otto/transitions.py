@@ -114,6 +114,48 @@ def _no_effects(workspace, args):
     return ()
 
 
+#: The delivery package's authored lifecycle declarations, relative to the
+#: package root. One file per generic task-row/board-post transition, in the
+#: ordinary ``otto/declarations.py`` grammar: arguments, bindings, guards and
+#: effects are data composed from named primitives, so no consumer keeps a
+#: Python branch of its own. ``templates/delivery`` is the ``delivery`` pack,
+#: so a delivery-selected workspace resolves the lifecycle from packaged code.
+DELIVERY_LIFECYCLE = "templates/delivery/transitions"
+
+
+def pack_declarations(workspace: Workspace):
+    """The selected delivery pack's declared lifecycle, resolved from packaged code.
+
+    Returns ``(declarations, errors)`` in declaration-path order. Structural
+    only: discovery parses the package's declaration folder, loads no trusted
+    module, runs no callback and writes nothing. A workspace that is not
+    delivery-selected gets ``((), ())`` and keeps whatever it declares itself.
+    """
+    from . import delivery_guards
+    if not delivery_guards.delivery_selected(workspace):
+        return (), ()
+    from .declarations import discover_declarations
+    from .templates import PACKAGE_ROOT
+    return discover_declarations(PACKAGE_ROOT, DELIVERY_LIFECYCLE)
+
+
+def resolve_packed(workspace: Workspace, name: str):
+    """Resolve one lifecycle transition the delivery pack declares, or ``None``.
+
+    A workspace declaration, a legacy registration or another pack always wins:
+    the packaged declaration is offered only for a name nobody else declares,
+    so a pack can never shadow a workspace transition.
+    """
+    declarations, errors = pack_declarations(workspace)
+    if not any(decl.name == name for decl in declarations):
+        return None
+    named = [e for e in errors if e.source.path.endswith(f"/{name}.toml")]
+    if named:
+        return None, "; ".join(str(e) for e in named)
+    decl = next(d for d in declarations if d.name == name)
+    return decl, None
+
+
 @dataclass(frozen=True)
 class Transition:
     name: str
@@ -354,6 +396,11 @@ def workspace_registry(workspace: Workspace, *, composed=None,
     if registration is not None and registration.directory is not None:
         from .declarations import declaration_stems
         stems = declaration_stems(workspace.root, registration.directory)
+        # A packaged lifecycle declaration is a declaration too: a legacy
+        # registration may not silently shadow one, exactly as for a
+        # workspace-authored declaration beside it.
+        packed, _ = pack_declarations(workspace)
+        stems = stems | {decl.name for decl in packed}
         for entry in entries:
             if entry.name in stems:
                 raise workspace.source_map.error(
@@ -476,7 +523,12 @@ def run_transition(workspace: Workspace, transition: Transition,
 
 def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
            composed=None) -> Receipt:
-    """Resolve a named transition and validate its CLI arguments before guards."""
+    """Resolve a named transition and validate its CLI arguments before guards.
+
+    Resolution order is workspace first, packaged code second: an authored
+    declaration or a legacy registration wins, and the delivery package's own
+    declaration answers for a name nobody else declares.
+    """
     registration = workspace.config.transitions
     if registration is not None and registration.directory is not None:
         from .declarations import resolve_declared
@@ -492,6 +544,22 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
     entries = workspace_registry(workspace, composed=composed)
     transition = next((entry for entry in entries if entry.name == name), None)
     if transition is None:
+        # Nobody here declares it: the delivery package answers for the generic
+        # task-row/board-post lifecycle it owns.
+        packed = resolve_packed(workspace, name)
+        if packed is not None:
+            declaration, error = packed
+            if error is not None:
+                raise ValueError(
+                    f"transition {name!r}: declared command cannot be invoked: {error}")
+            # A declaration resolved from packaged code may name a rule the
+            # workspace's own [transitions] rules registry does not supply: the
+            # packaged software rules answer for it, workspace rules first.
+            from .declarations import invoke_declared, packaged_rule_fallback
+            return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
+                                   composed=composed,
+                                   fallback_rules=packaged_rule_fallback(
+                                       workspace, composed=composed))
         available = ", ".join(entry.name for entry in entries) or "none registered"
         raise ValueError(f"unknown transition {name!r}; available: {available}")
     parser = ArgumentParser(prog=f"otto transition {name}",
