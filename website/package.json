@@ -5,7 +5,9 @@
     "test": "node qa/test.mjs",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "standalone": "npm run build && node qa/standalone.mjs",
+    "measure": "node qa/performance.mjs"
   },
   "license": "MIT",
   "type": "module",
@@ -17,5 +19,5 @@
     "playwright": "^1.66.1",
     "vite": "^7.3.8"
   },
-  "private": "true"
+  "private": true
 }

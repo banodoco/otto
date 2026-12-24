@@ -62,3 +62,15 @@ The scroll should behave like a camera moving through one organisation. Hold the
 | Future city | What changes as they learn? | A new route still leads to independent review. An illustrative 42-minute result informs the next choice | Inspect a real Otto example or start from the repository |
 
 The principal design risk is crowding the artwork. Use short annotations attached to the relevant pieces, a single legible paragraph and one primary action per scene. Track which words readers can recover from motion alone.
+
+## Expanded direction
+
+Keep the first implementation available as a separate version. For the more ambitious journey, use a pixel outline to show the missing piece. The agents can fit together to form a square, which pitches into 3D and becomes the foundation for three increasingly capable worlds. Each has a different horizon, light and language of motion. Give the tiny island shared context, the orbital station an observable handoff and the city two busy routes to the same review. Preserve the color identity and simple face of the original blocks even when the skyline dwarfs individual travelers. A first-party 3D render supplies the surfaces. The browser controls the fit, camera projection, assembly, routes, timing, travelers and meetings. The world illustrations can occupy the full frame without requiring a graphics card.
+
+## Fifth scene and scale
+
+The owner called for thousands of contributions to a single world. This changes the ending. One city can show a bottleneck and a decision. A whole planet can show what it would mean to run many teams around one vision. Keep the example's scale honest and give the larger idea its own final beat.
+
+The camera pulls back continuously. Our city remains visible on a globe with 6,816 raised blocks, five new district hubs, three highways and two orbital routes. The model is a visual metaphor. It makes no claim about how many agents Otto runs. The last link to the vision should make the ambition explicit.
+
+Judge the change in life at each stage as closely as the change in resolution. One pair of eyes shares a glance. A courier has somewhere to go. A handoff has to wait. Two agents meet and sign off. A network of districts sends and receives work. The denser the world becomes, the more its background motion should settle into a quiet rhythm around a legible foreground event.
