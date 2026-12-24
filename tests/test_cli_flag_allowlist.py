@@ -128,6 +128,7 @@ ALLOWLIST = {
     'packs ratchet': frozenset({'--floor', '--json'}),
     'packs remove': frozenset({'--json'}),
     'packs show': frozenset({'--json'}),
+    'packs update': frozenset({'--commit', '--json', '--repo'}),
     'permissions': frozenset({}),
     'permissions check': frozenset({'--action', '--actor', '--amount', '--broker-allowlist', '--json', '--platform-allowlist', '--verify-fences'}),
     'permissions digest': frozenset({'--day', '--json', '--store'}),
