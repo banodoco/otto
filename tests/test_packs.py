@@ -749,6 +749,49 @@ class UpdatePreviewTests(GitFixture):
         self.assertTrue(step["required"])
         self.assertFalse(step["granted"])
 
+    def test_a_local_pack_binds_its_own_bytes_too(self):
+        # A local pack records no ``sha256``, so a preview that trusted the
+        # recording would report a grant for other bytes as if it covered these.
+        root = self.workspace()
+        self.pack(root, "mine", extra='[[contributes.tools]]\nid = "reconcile"\n'
+                                     'operations = ["compare"]\n')
+        self.invoke(root, "add", "mine", "--origin", "local")
+        self.commit_trust(root, tool="reconcile", pack="mine", sha256="b" * 64)
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        step = json.loads(out)["trust_step"]
+        self.assertTrue(step["required"])
+        self.assertTrue(step["tools"][0]["bound"])
+        self.assertEqual(step["tools"][0]["sha256"],
+                         pack_digest(root / ".otto" / "packs" / "mine"))
+        self.assertFalse(step["granted"])
+        self.commit_trust(root, tool="reconcile", pack="mine",
+                          sha256=pack_digest(root / ".otto" / "packs" / "mine"))
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        self.assertTrue(json.loads(out)["trust_step"]["granted"])
+
+    def test_a_grant_for_another_pack_is_not_a_grant_for_this_one(self):
+        root = self.workspace()
+        self.pack(root, "mine", extra='[[contributes.tools]]\nid = "reconcile"\n'
+                                     'operations = ["compare"]\n')
+        self.invoke(root, "add", "mine", "--origin", "local")
+        # right tool, right digest, wrong pack: run_tool refuses this too
+        self.commit_trust(root, tool="reconcile", pack="other",
+                          sha256=pack_digest(root / ".otto" / "packs" / "mine"))
+        status, out, _ = self.invoke(root, "update", "mine", "--json")
+        self.assertEqual(status, 0)
+        self.assertFalse(json.loads(out)["trust_step"]["granted"])
+
+    def test_a_repo_without_a_commit_is_refused(self):
+        root = self.workspace()
+        self.pack(root, "mine")
+        self.invoke(root, "add", "mine", "--origin", "local")
+        repo, _ = self.remote()
+        status, _, err = self.invoke(root, "update", "mine", "--repo", str(repo))
+        self.assertEqual(status, 1)
+        self.assertIn("pass --commit too", err)
+
     def test_a_grant_for_the_candidate_bytes_is_the_trust_step_done(self):
         repo, first = self.remote()
         root = self.workspace()

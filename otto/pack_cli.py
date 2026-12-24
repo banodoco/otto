@@ -239,7 +239,13 @@ def _pack_bytes_root(root: Path, selection, config) -> Path:
     if selection.origin == "wheel":
         return Path(__file__).resolve().parent / "packs" / selection.id
     vendor = selection.vendor or config.pack_vendor_path(selection.id)
+
     return root / vendor
+
+
+def _bytes_roots(root: Path, selections, config) -> dict[str, Path]:
+    """Every selection's bytes root, by the one resolver ``otto tool`` uses."""
+    return {entry.id: _pack_bytes_root(root, entry, config) for entry in selections}
 
 
 def _check(root: Path, args) -> int:
@@ -424,13 +430,18 @@ def _update(root: Path, args, config) -> int:
     if args.id is None:
         if args.commit or args.repo:
             raise PackRefused("manifest", "--commit/--repo name one pack: give its id")
-        plan = plan_update(root, selections)
+        plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config))
     else:
         chosen = next((entry for entry in selections if entry.id == args.id), None)
         if chosen is None:
             raise PackRefused("unselected", f"no [[packs]] entry for {args.id!r}")
         if args.commit is None:
-            plan = plan_update(root, selections, only=args.id)
+            if args.repo:
+                raise PackRefused(
+                    "manifest",
+                    f"--repo names the candidate repository for {args.id!r}: pass --commit too")
+            plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
+                               only=args.id)
         else:
             if chosen.origin != "git":
                 holder = ("the Otto release" if chosen.origin == "wheel"
@@ -447,7 +458,7 @@ def _update(root: Path, args, config) -> int:
             stage_parent = Path(tempfile.mkdtemp(prefix="otto-pack-update-"))
             try:
                 stage = _fetch(root, args.id, repo, args.commit, stage_parent=stage_parent)
-                plan = plan_update(root, selections,
+                plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
                                    candidate_roots={args.id: stage / args.id},
                                    candidates={args.id: args.commit})
             finally:
@@ -481,7 +492,8 @@ def _print_update(plan: dict) -> None:
     step = plan["trust_step"]
     if step["required"]:
         for tool in step["tools"]:
-            state = "granted" if tool["granted"] else "NOT granted"
+            state = ("granted" if tool["granted"]
+                     else "NOT granted" if tool["bound"] else "unbound: no bytes to check")
             print(f"  trust step: {step['path']} must grant tool {tool['tool']} "
                   f"({tool['pack']}) - {state}")
     else:
@@ -543,10 +555,11 @@ def _add(root: Path, args, config) -> int:
     return 0
 
 
-def plan_update(root: Path, selections, *, candidate_roots=None, candidates=None,
-                only: str | None = None) -> dict:
+def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=None,
+                candidates=None, only: str | None = None) -> dict:
     """Preview a pin move over the selected packs. Reads only; writes nothing.
 
+    ``bytes_roots`` maps a pack id to where its bytes live (:func:`_pack_bytes_root`);
     ``candidate_roots`` maps a pack id to a staged directory holding the bytes a
     pin move would bring, and ``candidates`` maps a pack id to the revision those
     bytes would pin; a pack absent from ``candidates`` does not move and
@@ -557,7 +570,7 @@ def plan_update(root: Path, selections, *, candidate_roots=None, candidates=None
     trust adapter (:mod:`otto.tool_runner`). ``applies`` is always ``False``:
     the safe update transaction lands with ``PK-4b-core``.
     """
-    candidate_roots = dict(candidate_roots or {})
+    bytes_roots, candidate_roots = dict(bytes_roots or {}), dict(candidate_roots or {})
     candidates = dict(candidates or {})
     packs = [entry for entry in selections if only is None or entry.id == only]
     vendored_diffs: list[dict] = []
@@ -567,10 +580,13 @@ def plan_update(root: Path, selections, *, candidate_roots=None, candidates=None
     blockers: list[str] = []
     tools: list[dict] = []
     for entry in packs:
-        vendor = root / entry.vendor if entry.vendor else None
+        vendor = bytes_roots.get(entry.id) or (root / entry.vendor if entry.vendor else None)
         candidate = candidate_roots.get(entry.id)
         old_manifest = _safe_manifest(vendor)
-        new_manifest = _safe_manifest(candidate) or old_manifest
+        new_manifest = _safe_manifest(candidate) if candidate is not None else old_manifest
+        if candidate is not None and new_manifest is None:
+            blockers.append(f"{entry.id}: the candidate bytes declare no valid pack.toml, "
+                            "so none of what they would bring can be listed")
         if candidate is not None:
             vendored_diffs.append({"pack": entry.id, "from": entry.commit,
                                    "to": candidates.get(entry.id),
@@ -579,10 +595,14 @@ def plan_update(root: Path, selections, *, candidate_roots=None, candidates=None
         reopened.extend(pack_reopened)
         unselected.extend(_unselected_new_items(entry, old_manifest, new_manifest))
         if new_manifest is not None:
-            # The grant binds the pack bytes it approves, so a tool row carries
-            # the digest the candidate would pin: a grant for other bytes is not
-            # a grant for these.
-            digest = pack_digest(candidate) if candidate is not None else entry.sha256
+            # The grant binds the exact bytes ``otto tool`` will hash, so a tool
+            # row carries the digest of the tree a run would use (the staged
+            # candidate when a move is previewed, otherwise the pack's own
+            # vendored, local or in-wheel tree). A grant for other bytes is not a
+            # grant for these, and bytes we cannot read leave the step unbound.
+            bytes_dir = candidate if candidate is not None else vendor
+            digest = (pack_digest(bytes_dir)
+                      if bytes_dir is not None and bytes_dir.is_dir() else None)
             tools.extend({"pack": entry.id, "tool": declaration.id,
                           "operations": list(declaration.operations),
                           "sha256": digest}
@@ -713,7 +733,14 @@ def _trust_grants(root: Path) -> tuple:
 
 
 def _trust_step(root: Path, tools: list[dict]) -> dict:
-    """The trust step a pin move's declared tools need: a ref-only grant, named."""
+    """The trust step a pin move's declared tools need: a ref-only grant, named.
+
+    The row is ``granted`` only on exactly what ``otto.tool_runner.run_tool``
+    checks before it spawns: a grant naming this tool, for this pack, approving
+    the digest of the bytes the run would hash. Bytes the preview cannot read
+    (a wheel pack with no tree on disk) leave the step ``bound: false`` and so
+    never ``granted`` — the preview never claims a grant it cannot prove.
+    """
     if not tools:
         return {"path": tool_runner.TRUST_PATH, "required": False, "granted": True,
                 "tools": [], "detail": "no selected pack declares a tool"}
@@ -722,13 +749,14 @@ def _trust_step(root: Path, tools: list[dict]) -> dict:
     for tool in tools:
         grant = grants.for_tool(tool["tool"]) if grants else None
         digest = tool.get("sha256")
-        # A grant approves exact bytes: naming the tool is not enough.
-        rows.append({**tool, "granted": bool(
-            grant and (digest is None or grant.sha256 == digest))})
+        bound = digest is not None
+        rows.append({**tool, "bound": bound, "granted": bool(
+            bound and grant and grant.pack == tool["pack"] and grant.sha256 == digest)})
     return {"path": tool_runner.TRUST_PATH, "required": True,
             "granted": all(row["granted"] for row in rows), "tools": rows,
             "detail": "a declared tool runs only under a ref-only .otto/trust.toml "
-                      "grant that lands on main first; the preview grants nothing"}
+                      "grant that lands on main first, naming the tool, its pack and "
+                      "the digest of those exact bytes; the preview grants nothing"}
 
 
 def _toml(value) -> str:
