@@ -24,7 +24,7 @@
 
 ## Owner decisions
 
-None new this round. **Pending (raised by `R1.1`):** a disposition of the adoption-proof bundle — produce the throwaway `astrid-dev@8a160af7` / `2nd-RM@6f79e4fb` deletion proof, or record a dated owner disposition deferring those parity rows. P2 is governed by the already-ruled RS0-2 (its declarative scope) and by the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness) for the run; it assumes nothing about RS0-1, RS0-3, RS0-4 or RS0-5. If the convergence surfaces a commit-boundary fork, it is recorded here before the first live write.
+None new this round. **`R1.1` (25 December 2026):** executed — see [`evidence/r1-1.md`](evidence/r1-1.md). **`2nd-RM@b65d700881` parity produced:** its three declared transitions (`complete-ta-task`, `record-attempt`, `record-review-verdict`) resolve and dry-plan/refuse **identically** on otto `v0.5.0@31249c4d` and `main@5910977d`, writing nothing; the `6f79e4fb48` pin is a confirmed mis-pin (`HTTP 422` on `2nd-Renaissance-Man`; it is `banodoco/astrid-marketing`, 2026-12-15). **`astrid-dev@8a160af7` — exact measured blocker:** the seven `*-transition` sections **can** be deleted and rewired onto `pack:delivery` (the throwaway proof copy imports and all seven names resolve from `resolve_packed()` to `templates/delivery/transitions/*.toml`), but **dry-plan parity is not reachable as written**: every one of the seven refuses in the pinned workspace because the pack's `software.lifecycle` reader needs a declared `[dispatch]` binding and a `software_policy` / `software_proofs` workspace-adapter export that `astrid-dev@8a160af7` does not have, and the admitted effect primitives carry no `reply_to`/ref effect for the sections' structured posts and `task-accept` fast-forward. The pin's own engine test also cannot import against `main@5910977d` (`cannot import name '_FENCE' from 'otto.views'`) and stalls after 150 s. **Owner action requested:** record the dated deferral on the release master's `astrid-dev` parity row (framework-side proof unachievable as written; `baseline → adoption` = `astrid-dev@8a160af7` (no `[dispatch]`, no `software_policy` export) → declare `[dispatch]` + export `software_policy`/`software_proofs`, or build the reply/ref primitives). `dev/releases/architecture-consolidation.md` is not edited here (owner sign-off required). P2 is governed by the already-ruled RS0-2 (its declarative scope) and by the [release master](../../releases/architecture-consolidation.md#rulings-and-readiness) for the run; it assumes nothing about RS0-1, RS0-3, RS0-4 or RS0-5. If the convergence surfaces a commit-boundary fork, it is recorded here before the first live write.
 
 ## Source identities
 
@@ -32,7 +32,7 @@ None new this round. **Pending (raised by `R1.1`):** a disposition of the adopti
 | --- | --- |
 | `banodoco/otto` framework | `c2667fc1ec7e` (pin as-of 2026-12-20) |
 | `astrid-dev` (`otto_dev.py`) | `8a160af7` (as-of 2026-12-20) |
-| `2nd-RM` | `6f79e4fb` (as-of 2026-12-20) |
+| `2nd-RM` | `b65d700881182051705ebd770ca7ce25a00f6b67` (2026-12-20 tip; the recorded `6f79e4fb` is a **mis-pin** — `HTTP 422` on `2nd-Renaissance-Man`, it is `banodoco/astrid-marketing` 2026-12-15) |
 
 ## References
 
