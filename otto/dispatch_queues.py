@@ -508,7 +508,6 @@ def raise_pack_obligations(snapshot, raised, *, now=None):
     return tuple(sorted(entries, key=lambda e: (str(e.owner_role), e.scope, e.obligation_id)))
 
 
-
 def role_queue(view, role, scope=None):
     """One role's queue from a built `QueueView` (escalations labelled)."""
     return view.for_role(role, scope)
