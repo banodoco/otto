@@ -1038,9 +1038,9 @@ class GhCliTransportTests(unittest.TestCase):
     def seed(self, **values):
         self.save(dict(self.load(), **values))
 
-    def board_issue(self, number=7):
+    def board_issue(self, number=7, body="board"):
         self.seed(issues=[{"number": number, "id": 10000 + number, "title": "Board",
-                           "body": "board", "labels": [], "comments": 0,
+                           "body": body, "labels": [], "comments": 0,
                            "user": {"login": "fixture-poster"},
                            "html_url": f"https://github.com/{REPO}/issues/{number}",
                            "repository_url": "https://api.github.com/repos/" + REPO}])
@@ -1079,6 +1079,113 @@ class GhCliTransportTests(unittest.TestCase):
         replay = self.run_effects(self.routed_post())
         self.assertEqual(replay.status, "no-op")
         self.assertEqual(len(self.load()["comments"]), 1)
+
+    def test_logical_board_post_refuses_run_disagreeing_with_root_issue_header(self):
+        header_body = (
+            "run: r18-steerable-motion\n"
+            "message_id: root-board-5174\n"
+            "from: release-18-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Canonical board root.\n"
+        )
+        self.board_issue(body=header_body)
+        wrong = self.effects.logical_board_comment(
+            REPO, 7, "ad-hoc note", "message_id: wrong-run-1",
+            run="r19-steerable-motion")
+        receipt = self.run_effects(wrong)
+        self.assertFalse(receipt.ok)
+        self.assertIn("declares run 'r18-steerable-motion'", " ".join(receipt.errors))
+        self.assertEqual(self.load()["comments"], [])
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertIsNone(store.metadata("root", f"{REPO}#7"))
+
+        canonical = self.effects.logical_board_comment(
+            REPO, 7, "canonical claim", "message_id: right-run-1",
+            run="r18-steerable-motion")
+        ok = self.run_effects(canonical)
+        self.assertTrue(ok.ok, ok.errors)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r18-steerable-motion")
+
+    def test_repair_board_root_run_reconciles_conflicting_root_and_preserves_history(self):
+        header_body = (
+            "run: r18-steerable-motion\n"
+            "message_id: root-board-5174\n"
+            "from: release-18-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Canonical board root.\n"
+        )
+        self.board_issue(body=header_body)
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_msg = {"board": "issue-7", "digest": "abc", "issue": 7,
+                     "poster": "fixture-poster", "root": f"{REPO}#7",
+                     "run": "r19-steerable-motion"}
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                   "run": "r19-steerable-motion"}),
+            ("segment", f"{REPO}#7", prior_seg),
+            ("message", "message_id: prior-ad-hoc", prior_msg),
+        )
+        # Before repair, canonical r18 write fails with operation-collision.
+        blocked = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "claim HP-9", "message_id: claim-hp9", run="r18-steerable-motion"))
+        self.assertFalse(blocked.ok)
+        self.assertIn("operation-collision", " ".join(blocked.errors))
+
+        # Dry-run reports the exact repair without modifying SQLite.
+        preview = self.effects.repair_board_root_run(REPO, 7, dry_run=True)
+        self.assertEqual(preview["status"], "would-repair")
+        self.assertFalse(preview["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+
+        # Real repair reconciles ONLY root['run'], preserving segment & message rows.
+        repaired = self.effects.repair_board_root_run(REPO, 7, run="r18-steerable-motion")
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertTrue(repaired["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r18-steerable-motion")
+        self.assertEqual(store.metadata("segment", f"{REPO}#7"), prior_seg)
+        self.assertEqual(store.metadata("message", "message_id: prior-ad-hoc"), prior_msg)
+
+        # Idempotent re-run via CLI is a clean no-op, and canonical claim now succeeds.
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main as otto_main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main(["board", "repair-root", "--repo", REPO, "--issue", "7", "--json"])
+        self.assertEqual(rc, 0)
+        again = json.loads(out.getvalue())
+        self.assertEqual(again["status"], "ok")
+        self.assertFalse(again["changed"])
+        unblocked = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "claim HP-9", "message_id: claim-hp9", run="r18-steerable-motion"))
+        self.assertTrue(unblocked.ok, unblocked.errors)
+
+    def test_repair_board_root_run_refuses_linked_continuation_or_wrong_expected_run(self):
+        header_body = (
+            "run: r18-steerable-motion\n"
+            "message_id: root-board-5174\n"
+            "from: release-18-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Canonical board root.\n"
+        )
+        self.board_issue(body=header_body)
+        store = self.effects._BoardRoutingStore(self.store_path)
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                   "run": "r19-steerable-motion"}),
+            ("segment", f"{REPO}#7", {"floor": 999, "link": {"state": "linked", "successor": 8,
+                                                             "receipt": {"kind": "verified-existing-chain"}},
+                                      "root": f"{REPO}#7"}),
+        )
+        with self.assertRaisesRegex(ValueError, "disagrees with board root"):
+            self.effects.repair_board_root_run(REPO, 7, run="r19-steerable-motion")
+        with self.assertRaisesRegex(ValueError, "continuation link"):
+            self.effects.repair_board_root_run(REPO, 7)
 
     def test_rest_transport_refuses_a_credential_object_from_another_transport(self):
         from otto.send import Credentials, Destination

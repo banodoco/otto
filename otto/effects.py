@@ -1194,6 +1194,47 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     return SendEffect(effect.name, effect.kind, needed, apply, effect.confirmed_result)
 
 
+def _root_declared_run(issue) -> str | None:
+    """Return the canonical `run:` header declared by a root board issue body, if any.
+
+    A root board issue opened with a board header (`run: ...` in its opening
+    key-value block, optionally preceded by a repeated issue title line) owns
+    its canonical run identity. Returning None for non-header issue bodies keeps
+    unheaded fixtures compatible while preventing an ad-hoc comment carrying a
+    different run from poisoning `board_routing`'s `root` row.
+    """
+    from . import boards
+
+    body = issue.get("body") if isinstance(issue, dict) else None
+    if not isinstance(body, str) or not body.strip():
+        return None
+    title = issue.get("title")
+    first, newline, rest = body.partition("\n")
+    if isinstance(title, str) and newline and first.rstrip("\r") == title:
+        body = rest
+    separator = re.search(r"\r?\n\r?\n", body)
+    block = body[:separator.start()] if separator is not None else body
+    lines = [line for line in re.split(r"\r?\n", block) if line.strip()]
+    if not lines:
+        return None
+    found = None
+    for line in lines:
+        key, colon, value = line.partition(":")
+        if not colon or not re.fullmatch(r"[a-z_]+", key):
+            return None
+        if key == "run":
+            if found is not None:
+                return None
+            found = value.strip()
+    if not found or any(c.isspace() for c in found):
+        return None
+    try:
+        boards._validate_header_value("run", found)
+    except Exception:
+        return None
+    return found
+
+
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
         from . import boards
@@ -1287,6 +1328,11 @@ class _BoardRouter:
                                            root_issue=self.root, run=self.run, logical_board=board)
         if boards.continuation_link(segments[0][1].get("body"), "predecessor") is not None:
             raise ValueError("board post requires the configured root, not a continuation segment")
+        declared_run = _root_declared_run(segments[0][1])
+        if declared_run is not None and declared_run != self.run:
+            raise ValueError(
+                f"board root {self.root_key} declares run {declared_run!r}, "
+                f"refusing to bind {self.run!r}")
         if board is None:
             forward = boards.continuation_link(segments[0][1].get("body"), "successor")
             board = forward["board"] if forward is not None else f"issue-{self.root}"
@@ -1553,3 +1599,76 @@ def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
     name = f"board post {router.root_key}: {marker}"
     return SendEffect(name, "change" if reconcile else "post", router.needed, apply,
                       lambda: confirmed)
+
+
+def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
+                          dry_run: bool = False) -> dict:
+    """Reconcile a conflicting local `board_routing` `root` row to the root issue's `run:`.
+
+    Preserves `segment`, prior `message` rows, and `sends` custody records untouched,
+    updating only `("root", "<repo>#<root>")["run"]` when the live GitHub root issue
+    declares a canonical `run:` header and no continuation chain binds the old run.
+    """
+    from . import boards
+
+    repo = _repository_name(repo).lower()
+    if type(root) is not int or root < 1:
+        raise ValueError("GitHub board root issue must be a positive integer")
+    if run is not None:
+        _single_line(run, "board run")
+        if any(c.isspace() for c in run):
+            raise ValueError("continuation board/run identities cannot contain whitespace")
+    if type(dry_run) is not bool:
+        raise ValueError("dry_run must be boolean")
+
+    root_key = boards.segment_key(repo, root)
+    path, poster = board_binding()
+    store = _BoardRoutingStore(path)
+
+    with store.writer():
+        if board_binding() != (path, poster):
+            raise SendError("authorization")
+        creds = board_credentials(Destination("github", _repository(repo)
+                                              + "/" + str(root), poster, poster))
+        api = github_cli_api if board_transport_mode() == "gh" else github_api
+        reader = boards.ConditionalBoardReader(
+            lambda endpoint, etag: boards.FetchResult(200, None, api("GET", endpoint,
+                                                                     credentials=creds)),
+            scope="board-repair", cache_dir=None)
+        issue = reader.get_issue(repo, root)
+        repo_url = issue.get("repository_url")
+        if (not isinstance(repo_url, str)
+                or repo_url.lower() != ("https://api.github.com/repos/" + repo).lower()
+                or "pull_request" in issue
+                or (issue.get("body") is not None and not isinstance(issue["body"], str))):
+            raise ValueError("board issue does not verify its native repository/body")
+        if boards.continuation_link(issue.get("body"), "predecessor") is not None:
+            raise ValueError("board repair requires the configured root, not a continuation segment")
+        declared_run = _root_declared_run(issue)
+        if declared_run is None:
+            raise ValueError(f"board root {root_key} body declares no canonical run header")
+        if run is not None and run != declared_run:
+            raise ValueError(
+                f"requested run {run!r} disagrees with board root {root_key} header {declared_run!r}")
+        segment = store.metadata("segment", root_key)
+        if (boards.continuation_link(issue.get("body"), "successor") is not None
+                or (segment is not None and segment.get("link") is not None)):
+            raise ValueError(
+                f"board root {root_key} has a continuation link; refusing to rewrite root run")
+        binding = store.metadata("root", root_key)
+        if binding is None:
+            return {"status": "absent", "changed": False, "root": root_key,
+                    "declared_run": declared_run, "before": None, "after": None}
+        if binding.get("poster") != poster or not isinstance(binding.get("board"), str):
+            raise SendError("operation-collision")
+        if binding.get("run") == declared_run:
+            return {"status": "ok", "changed": False, "root": root_key,
+                    "declared_run": declared_run, "before": binding, "after": binding}
+        updated = dict(binding, run=declared_run)
+        if dry_run:
+            return {"status": "would-repair", "changed": False, "root": root_key,
+                    "declared_run": declared_run, "before": binding, "after": updated}
+        store.publish(("root", root_key, updated))
+        return {"status": "repaired", "changed": True, "root": root_key,
+                "declared_run": declared_run, "before": binding, "after": updated}
+
