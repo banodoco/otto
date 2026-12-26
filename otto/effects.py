@@ -153,7 +153,15 @@ def _file_effect(root, path, description, transform, *, create=False):
                 return None
             return relative if _publish(target, old, new) else None
 
-    return Effect(f"{description} {relative}", "change", needed, apply)
+    payload = None
+    try:
+        desired = transform(_read(locate()))
+    except Exception:
+        desired = None
+    if isinstance(desired, (bytes, bytearray)):
+        payload = hashlib.sha256(desired).hexdigest()
+
+    return Effect(f"{description} {relative}", "change", needed, apply, payload=payload)
 
 
 def record_revision(path) -> str:

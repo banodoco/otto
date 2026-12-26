@@ -1635,5 +1635,71 @@ class ContinuationEffectsTests(unittest.TestCase):
         self.assertIsNotNone(effect.confirmed_result())
 
 
+class FileEffectCommitIdentityTests(unittest.TestCase):
+    """_file_effect binds its desired content digest as Effect.payload."""
+
+    def test_distinct_file_writes_under_one_transition_do_not_replay(self):
+        from argparse import Namespace
+        from types import SimpleNamespace
+        from otto.effects import span_effect
+        from otto.transitions import Transition, change_identity, plan, run_transition
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / ".git").mkdir()
+            target = root / "inputs.md"
+            target.write_text(
+                "# Inputs\n\n**Lane:** none\n\n<!-- span:ready -->\nold\n<!-- /span:ready -->\n",
+                encoding="utf-8",
+            )
+            workspace = SimpleNamespace(name="example", root=root)
+
+            def make_effects(ws, _args):
+                text = (ws.root / "inputs.md").read_text(encoding="utf-8")
+                lane = next(
+                    line.removeprefix("**Lane:** ").strip()
+                    for line in text.splitlines()
+                    if line.startswith("**Lane:** ")
+                )
+                return (
+                    span_effect(
+                        ws.root,
+                        "inputs.md",
+                        "ready",
+                        lambda _body, lane=lane: f"\ndigest-{lane}\n",
+                        verb="record",
+                    ),
+                )
+
+            transition = Transition(
+                "plan-ready", "record readiness", lambda _parser: None, (), make_effects
+            )
+            args = Namespace(plan="153")
+
+            planned_first = plan(workspace, transition, args)
+            first = run_transition(workspace, transition, args)
+            self.assertEqual(first.status, "applied")
+            self.assertEqual(first.changed, ("inputs.md",))
+            self.assertIn("digest-none", target.read_text(encoding="utf-8"))
+
+            # Replanning the already-applied intent preserves its change_identity.
+            done_first = plan(workspace, transition, args)
+            self.assertEqual(change_identity(planned_first), change_identity(done_first))
+            self.assertEqual(run_transition(workspace, transition, args).status, "no-op")
+
+            # An intervening edit changes the desired file bytes; a second run with
+            # identical arguments must produce a new identity and apply cleanly.
+            target.write_text(
+                target.read_text(encoding="utf-8").replace("**Lane:** none", "**Lane:** alpha"),
+                encoding="utf-8",
+            )
+            planned_second = plan(workspace, transition, args)
+            self.assertNotEqual(change_identity(planned_first), change_identity(planned_second))
+            second = run_transition(workspace, transition, args)
+            self.assertEqual(second.status, "applied")
+            self.assertEqual(second.changed, ("inputs.md",))
+            self.assertIn("digest-alpha", target.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
