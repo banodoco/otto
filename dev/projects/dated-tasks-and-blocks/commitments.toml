@@ -256,6 +256,15 @@ follow_up = "role:manager"
 intent = "proposed"
 
 [[item]]
+# Only an explicit positive decision on this candidate releases the pilot.
+id = "PT-GO"
+kind = "task"
+action = "approval"
+assignee = "role:owner"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
 id = "PT-18"
 kind = "task"
 follow_up = "role:manager"

@@ -10,6 +10,12 @@
 
 **Coordination.** The [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225) recognises this manager for setup. The Lead found no standing allocation for WM-9, WM-10 or Actor Agenda in the public delivery records. Relevant consumer proposals exist outside those records. The manager found no assignee, active reservation or accepted handoff in the inspected consumer PRs. Verify the authors' current custody and any unlisted work before PT-01 closes. The requested coordination checkpoint is 27 December 2026 at 06:15 UTC. This is a follow-up check, not a delivery deadline.
 
+**Planning challenge, 26 December.** Three fresh GPT-6.3 Astra readers at Max effort examined the planning submission in parallel at the owner's request. They covered contract and graph, source fidelity, and parent access. The public baseline combined #974 with #972 and #973 at `c48717d0`. Private source readbacks stay with their owners. No delivery stage was active.
+
+- Kept the explicit PT-GO decision, the corrected dependency path, the narrower writer boundary and the reservation procedure below. The insertion rehearsal must hold whole-block consumers and free unrelated work.
+- Kept reuse of shared evidence, existing adoption instructions and preparation by the responsible holder before a human verdict. Leave unappointed roles unresolved.
+- Kept the historical holds, an explicit return condition, local audience default, and isolated tests for incomplete coverage. Existing time consumers need compatibility proof before any actual shared read.
+
 **Prior art:** The inspected baseline is [Otto 663c01b8](https://github.com/banodoco/otto/commit/663c01b88e1a682fec2a9f0136d771677fbdcc76). [Task rows](../../../otto/templates.py) preserve original outcomes, IDs and dependencies. [Milestones](../../../otto/milestones.py) handle located prerequisites, cycles and date comparisons. [Time snapshots](../../../otto/time_snapshot.py) expose civil days and read scope. [Chunks](../../../otto/chunks.py) check bounded PR admission. A reusable, dated task group with its own entry and completion rules still needs an explicit representation.
 
 **Approach:** Define stable action identity once. Preserve source lifecycle, checkable decisions and actor custody. Keep the existing day feed compatible. Prepare source-local mappings against the accepted fields while the shared reader is built. A central editable copy would duplicate decisions and carry private data into a second permission domain. Changing all task table shapes first would tie migration to simultaneous upgrades.
@@ -20,7 +26,7 @@
 
 **Review rounds:** The owner requested Astra Max at appropriate points. The manager selected RS1, RS2 and R, at most one independent read-only round per stage, subject to the separate human-approved registration and acceptance of this plan. No rounds have been launched. No allowance changes in any other project.
 
-**Run start:** Pending for implementation. Codex is the accountable planning and integration manager under the owner’s setup request. The [Lead board](https://github.com/banodoco/otto/issues/174) is the coordination route. No release, lane, host, review reservation, spending authority, execution grant, deployment, external publication or production migration follows from this record. Record actual authority, placement, responsible sessions and current revisions before dispatch.
+**Run start:** Pending for implementation. The project board, reservation holder and run reference are unbound. Codex is the accountable planning and integration manager under the owner’s setup request. The [Lead board](https://github.com/banodoco/otto/issues/174) is the coordination route. No release, lane, host, review reservation, spending authority, execution grant, deployment, external publication or production migration follows from this record. Record actual authority, placement, responsible sessions and current revisions before dispatch.
 
 ## Existing ownership and waits
 
@@ -43,14 +49,16 @@ No active holder transfers on the strength of a plan. At pickup check current le
 
 Use the [project-specific review profile](review-max.yaml) through the explicit selector in [startup](start.md). The normal workspace route uses default effort. Verify an authorised host can honour Max before reserving. Keep reviewer identity distinct from all authors, check the exact base and candidate and record the actual model and effort. A requested binding alone is insufficient. Report an unavailable or downgraded route and keep the affected stage waiting.
 
-Reserve once per stage. Record each verdict as a distinct, linked ACCEPT or HOLD entry on the same project board in the corresponding Progress cell using the [review procedure](../../../guidance/workstreams/review.md). A HOLD consumes its round. Give each kept finding its own bounded correction and proof. Do not advance with unresolved blockers. Reconcile an uncertain launch before retrying. No new round follows from a new commit or holder. Escalate unresolved findings under the existing authority rules.
+**Reservation.** This project uses the linked-verdict form in [the registration](../../../scripts/review-stops.toml). The legacy [counted-pack ledger](../../../scripts/review_budget.py) does not support this project. At PT-01 record the authorised project board, sole reservation holder and run reference here. Until that is agreed, hold delivery reviews. If a host requires a ledger this project cannot use, escalate to its owner before any launch.
+
+For a board-based run, the confirmed manager is the only writer of reservations. Check prior messages and source progress for the project, stage and candidate. Record one reservation on the bound board with a stable request ID, exact base, candidate, scope, independent reviewer, read-only binding and remaining allowance. Read it back and reconcile any duplicate or uncertain state before launching once. Attach the outcome to that reservation. Record each verdict as a distinct, linked ACCEPT or HOLD entry on the same project board in the corresponding Progress cell using the [review procedure](../../../guidance/workstreams/review.md). A HOLD consumes its round. Give each kept finding its own bounded correction and proof. Do not advance with unresolved blockers. Reconcile an uncertain launch before retrying. No new round follows from a new commit or holder. Escalate unresolved findings under the existing authority rules.
 
 ## Owner decisions
 
 - **Recorded on 26 December 2026.** The owner assigned coordination of the dated-task initiative to Codex and requested setup, a task graph, targeted Astra Max review and notice to the Otto Lead. Preserve current delivery holders pending explicit transfer.
 - **Pending before implementation.** Accept the registration and project boundaries, then place the work or keep it queued. Recommend a bounded integration effort with named consumers and disjoint scopes. Reconcile any overlapping work with the Lead first.
 - **Pending at each source.** Confirm the display zone, actual local holder, source audience and permitted fields. Recommend local-only until each grant is explicit. Never infer a new owner or move a date in the absence of an answer.
-- **Pending before PT-18.** Choose limited live use or continue the passive trial. Recommend one reversible internal handoff after all blocking findings close. No automatic expansion.
+- **PT-GO, pending after R.** Choose limited live use or continue the passive trial. Recommend one reversible internal handoff after all blocking findings close. No automatic expansion.
 
 ## Source identities
 
@@ -58,4 +66,4 @@ The public working baseline is banodoco/otto at 663c01b88e1a682fec2a9f0136d77167
 
 ## References
 
-[Management gap](../../gaps/no-view-across-workspaces.md) · [Task amendments](../../../guidance/workstreams/amend-plan.md) · [Actor agenda](../actor-agenda/tasks.md) · [Handoff request](https://github.com/banodoco/otto/issues/174#issuecomment-8098047206) · [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225)
+[Management gap](../../gaps/no-view-across-workspaces.md) · [Task amendments](../../../guidance/workstreams/amend-plan.md) · [Actor agenda](../actor-agenda/tasks.md) · [Handoff request](https://github.com/banodoco/otto/issues/174#issuecomment-8098047206) · [Consumer coordination update](https://github.com/banodoco/otto/issues/174#issuecomment-8098617372) · [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225)

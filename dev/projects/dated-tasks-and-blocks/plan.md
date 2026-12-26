@@ -40,7 +40,7 @@ Keep project task rows, document evidence and authority at source. Add the commo
 1. Reconcile custody and source revisions. In parallel after the first path is verified, prepare the example, registry checks and the two time consumer proofs. The contract verdict precedes dependent implementation.
 2. Build the reader, queue, edit preview and receipts in disjoint scopes. Compare the prepared local mappings with the accepted contract. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
 3. After audience review, overlap the owner-local walkthrough, full permitted read and disposable edit checks when their respective inputs are ready. Reconcile the two actor views, authorised parent totals and an inserted prerequisite on one combined revision.
-4. Qualify the exact candidate before a separately authorised, reversible pilot. Exercise five working days, prove rollback and decide expansion.
+4. Qualify the exact candidate and record the owner’s PT-GO decision before any reversible pilot. Exercise five working days, prove rollback and decide expansion.
 
 The [task table](tasks.md) owns progress and dependency edges. Do not book release capacity from this estimate. A queued project, accepted plan, running assignment, approved live action and deployed consumer are distinct states.
 

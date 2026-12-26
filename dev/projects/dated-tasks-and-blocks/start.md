@@ -21,7 +21,7 @@ The manager reconciles PT-01 first. Capture current sources, owners, known failu
 | PT-08a · first consumer | Compare the existing WM-9 candidate, change a local date and restore on a disposable copy | Sending unfiltered output to the parent |
 | PT-08b · calendar maintainer | Compare the existing WM-10 candidate on known and unknown read scopes | Shared registration edits or bypass of a failed check |
 
-Prepare PT-02b and PT-03a in parallel from the example. RS1 then releases the reader, verification of the proposed mappings, personal and supervisor views, edit preview and receipt design. Prioritise the first end-to-end read and handoff tests. At peak use up to five disjoint work slots only when authorised and supportable. Keep proof capacity available. This is a demand estimate, never a request to expand a fleet.
+Prepare PT-02b and PT-03a in parallel from the example. RS1 then releases the reader, verification of the proposed mappings, personal and supervisor views, edit preview and receipt design. Prioritise the first end-to-end read and handoff tests. Plan initially for five independent assignments, subject to confirmed capacity. Treat five as an estimate. As prerequisites clear, use every available authorised slot and keep proof capacity available.
 
 For each assignment record exact source, revision, allowed functions or records, exclusions, concrete proof command or readback, known failures, current holder, due check and recipient. Split large rows into independently useful assignments. Reserve one writer per contract. Verify the actual candidate, then reconcile consumers and release its reservation. Record progress in [tasks.md](tasks.md) and decisions in [inputs.md](inputs.md). Keep a board message to the decision or evidence it conveys.
 
@@ -35,9 +35,17 @@ Use a rolling queue. A row can start when its own accepted predecessors, permiss
 | After RS1 | PT-04a, PT-06a, PT-07a and PT-10a unblock the first joined day. Use another available slot for PT-11a or PT-12a | PT-03b, PT-09b fixtures, inventory completion and edit or handoff work can fill openings. The reader writer takes PT-04b next. |
 | After PT-13a | Give the exact synthetic day to RS2 | Keep compatibility, synthetic failure tests, local proof and fixture work moving. Stop real shared reads until audience review and grants. |
 | After RS2 | PT-14a, PT-13b and PT-15b use separate inputs as soon as their own edges clear | PT-09b feeds PT-14b alongside the local walk and full read. PT-16a can proceed on its own handoff proofs. |
-| Integration | PT-16b joins PT-14b, PT-15b and PT-16a on one candidate | PT-17 records that candidate. R and owner go remain mandatory before the limited live pilot. |
+| Integration | PT-16b joins PT-14b, PT-15b and PT-16a on one candidate | PT-17 records that candidate. R and a positive PT-GO on the same candidate remain mandatory before the limited live pilot. |
 
-Keep a single writer for each changing interface and exact source path. Consumers can use agreed fixtures while the provider changes. Hand back a revision, focused result, remaining blocker and next eligible IDs. When the contract changes, retest affected consumers. Avoid parallel edits to the same table. A manager can integrate independent returned patches without taking over their approval rights.
+Keep one writer per changing contract, row, function or inseparable table. For disjoint changes in one file, use isolated branches and agree the landing order. Consumers can use agreed fixtures while the provider changes. Hand back a revision, focused result, remaining blocker and next eligible IDs. When the contract changes, retest affected consumers. Reconcile table changes by stable ID. A manager can integrate independent returned patches without taking over their approval rights.
+
+## Parallel assignments and final checks
+
+Use the [route rubric](../../../guidance/settings.md#default-execution-route) and the project task routes. Give each authorised subagent a named result and proof. Assign N to bounded inventories and readbacks, X to cross-reader or concurrency failures, and S to decisions about identity, graph or audience rules. Escalate a genuinely harder subproblem while keeping unrelated workers productive.
+
+For PT-16b and PT-17, use up to three Astra Max subagents in parallel for read-only evidence on one frozen candidate. One tests graph and date behaviour, one reconciles migration and permissions, and one challenges the handoff and rollback. Use disjoint scopes and source-safe evidence. Give each subagent named expectations and collect reproducible results. Then, under the [current review agreement](inputs.md#astra-max-review-agreement), a fresh independent Astra Max completion reviewer at R issues the single final verdict on that candidate. Do not ask for extra verdicts or change the candidate during R. Escalate unresolved findings.
+
+Before connecting the calendar, give PT-08b one well-scoped record, one legacy source, a denied source and a malformed sibling. Preserve good visible results. Keep unavailable coverage distinct from zero work. Withhold restricted names, counts and paths. Verify that a publishing record has its actual kind. Test management-local work exactly once without reading a generated parent report back into itself.
 
 ## Synthetic example for PT-02a
 
