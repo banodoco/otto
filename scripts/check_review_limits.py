@@ -242,6 +242,32 @@ def manifest_at(base, candidate):
     return load_manifest(read_record(base if present(base, MANIFEST) else candidate, MANIFEST))
 
 
+def record_at(base, candidate, path):
+    """A record read at the base; a candidate supplies it only at first installation.
+
+    A declared pack whose records first appear in the pull request under test --
+    the normal shape when a records PR installs its pack -- has no copy at the
+    base, so the trusted-base read would raise. Mirror ``manifest_at``: read the
+    base whenever the record exists there (the tamper and round guards are
+    unchanged), and fall back to the candidate only while the pack is not yet
+    installed at the base.
+    """
+    return read_record(base if present(base, path) else candidate, path)
+
+
+def pack_at(ref, fallback, root):
+    """The (inputs, tasks) pair read at ``ref``, ``fallback`` at first install.
+
+    ``before`` reads the trusted base and ``after`` the candidate; passing the
+    same ``fallback`` as the candidate for ``before`` is what makes a first
+    installation readable and what keeps an already-installed pack's comparison
+    honest -- the base is the trusted record, and the candidate must differ from
+    it for ``compare`` to see a change.
+    """
+    return tuple(record_at(ref, fallback, root / name)
+                 for name in ("inputs.md", "tasks.md"))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True, help="trusted full base commit SHA")
@@ -264,9 +290,9 @@ def main(argv=None):
             if not spec["stops"]:
                 print(slug, "exempt")
                 continue
-            records = [tuple(read_record(ref, root / name) for name in ("inputs.md", "tasks.md"))
-                       for ref in (args.base, args.candidate)]
-            budget = compare(*records, spec)
+            before = pack_at(args.base, args.candidate, root)
+            after = pack_at(args.candidate, args.candidate, root)
+            budget = compare(before, after, spec)
             print(slug, " ".join(f"{k} {used}/{limit}" for k, (used, limit) in budget.items()))
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             print(f"{slug}: {exc}", file=sys.stderr)

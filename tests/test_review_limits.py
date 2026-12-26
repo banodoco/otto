@@ -1,6 +1,9 @@
 """Regression cases for the declared review stops of every project pack."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -17,6 +20,7 @@ FOUR = {"stops": ("RS1", "R1", "RS2", "R2"), "routes": ("S", "S", "S", "S"), "co
 PENDING = "[ ] rounds used: 0 of 1"
 ACCEPTED = "[x] [ACCEPT](https://github.com/banodoco/otto/issues/132#issuecomment-201) rounds used: 1 of 1"
 ENTRY = "[x] [HOLD](https://github.com/banodoco/otto/issues/91#issuecomment-777)"
+GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 
 
 def pack(project):
@@ -85,6 +89,82 @@ class ReviewLimits(unittest.TestCase):
         self.assertNotIn("shared-github-reads", limits.DECLARATIONS)
         self.assertEqual(compare(pack("shared-github-reads"), pack("shared-github-reads"), FINAL),
                          {"R": (1, 1)})
+
+    def test_main_fails_on_a_tampered_existing_pack_and_passes_a_first_install(self):
+        # ``main`` must compare the candidate against the trusted base. The bug
+        # this guards against called the same ``record_at`` for ``before`` and
+        # ``after``, so the candidate's own copy fed both sides and every
+        # tamper of an already-installed pack compared equal to itself. The
+        # repositories live in a scratch directory, so the checkout under test
+        # is never touched.
+        with tempfile.TemporaryDirectory() as scratch:
+            repo = Path(scratch)
+            self._init_repo(repo)
+            base = self._commit(repo, "base")
+            self.assertEqual(self._guard(repo, base, base), 0)
+            # Tamper: widen an existing pack's review limits in the candidate.
+            self._write_record(repo, "shared-github-reads", "inputs.md",
+                               "**Review rounds:** Two independent final R rounds, one round each")
+            tampered = self._commit(repo, "tamper: widen review limits")
+            self.assertNotEqual(self._guard(repo, base, tampered), 0)
+            # First installation: the pack is declared in review-stops.toml at
+            # the base (the trusted policy amendment lands first) but its
+            # records arrive only in the candidate, so ``before`` must fall back
+            # to the candidate for the missing records instead of refusing.
+            slug = "first-install-fixture"
+            manifest = repo / "scripts/review-stops.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + f'"{slug}" = {{ stops = ["R"], routes = ["N"], counters = false }}\n',
+                encoding="utf-8")
+            declared = self._commit(repo, "policy: declare the first-install fixture")
+            self.assertNotEqual(subprocess.run(
+                ["git", "cat-file", "-e", f"{declared}:dev/projects/{slug}/tasks.md"],
+                capture_output=True, cwd=repo).returncode, 0)
+            self._write_record(repo, slug, "plan.md", "# Plan")
+            self._write_record(repo, slug, "inputs.md",
+                               "**Review rounds:** One independent final R round.")
+            self._write_record(repo, slug, "tasks.md",
+                               "| R Check the joined read path | N | GH-1 | read only | verdict | [ ] |")
+            installed = self._commit(repo, "records: install the first-install fixture")
+            self.assertEqual(self._guard(repo, declared, installed), 0)
+
+    def _init_repo(self, repo):
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "init"],
+                       cwd=repo, check=True)
+        (repo / "scripts").mkdir()
+        # The guard under test is the checkout's own copy; only the manifest and
+        # the records it reads need to exist here.
+        (repo / "scripts/check_review_limits.py").write_bytes(
+            (ROOT / "scripts/check_review_limits.py").read_bytes())
+        (repo / "scripts/review-stops.toml").write_text(
+            '[projects]\n'
+            '"shared-github-reads" = { stops = ["R"], routes = ["N"], counters = false }\n',
+            encoding="utf-8")
+        # A pre-existing pack keeps ``dev/projects`` present at every ref, so
+        # the guard's discovery walk finds a tree to list at the base.
+        self._write_record(repo, "shared-github-reads", "plan.md", "# Plan")
+        self._write_record(repo, "shared-github-reads", "inputs.md",
+                           "**Review rounds:** One independent final R round.")
+        self._write_record(repo, "shared-github-reads", "tasks.md",
+                           "| R Check the joined read path | N | GH-1 | read only | verdict | [ ] |")
+
+    def _write_record(self, repo, slug, name, text):
+        path = repo / "dev/projects" / slug / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def _commit(self, repo, message):
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", *GIT_ID, "commit", "-q", "-m", message], cwd=repo, check=True)
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                              cwd=repo, check=True).stdout.strip()
+
+    def _guard(self, repo, base, candidate):
+        return subprocess.run([sys.executable, "scripts/check_review_limits.py",
+                               "--base", base, "--candidate", candidate],
+                              capture_output=True, text=True, cwd=repo).returncode
 
     def test_undeclared_pack_is_refused_rather_than_skipped(self):
         with self.assertRaises(ValueError):
