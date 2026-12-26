@@ -61,6 +61,7 @@ ALLOWLIST = {
     'board post': frozenset({'--actor', '--actor-session', '--board', '--interrupt', '--issue', '--json', '--message-file', '--project', '--reason', '--reconcile', '--repo', '--run'}),
     'board read': frozenset({'--actionable-type', '--board', '--cache-dir', '--fail-on-unparsed-requests', '--issue', '--json', '--repo', '--run', '--scan', '--tail', '--to', '--to-session', '--trusted-author', '--watermark'}),
     'board repair-root': frozenset({'--dry-run', '--issue', '--json', '--repo', '--run'}),
+    'board reset-reserved': frozenset({'--attempt-id', '--dry-run', '--evidence', '--json', '--operation-id'}),
     'board watch': frozenset({'--actionable-type', '--binding-id', '--board', '--cache-dir', '--capture-watermark', '--generation', '--issue', '--json', '--repo', '--run', '--state-dir', '--to', '--to-session', '--trusted-author', '--watermark'}),
     'board watermark': frozenset({'--board', '--cache-dir', '--issue', '--json', '--repo', '--run'}),
     'broker': frozenset({}),

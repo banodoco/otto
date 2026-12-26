@@ -1187,6 +1187,115 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "continuation link"):
             self.effects.repair_board_root_run(REPO, 7)
 
+    def test_repair_board_root_run_canonicalises_bare_app_poster_to_bot(self):
+        header_body = (
+            "run: release-19\n"
+            "message_id: root-board-5140\n"
+            "from: release-19-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Canonical board root.\n"
+        )
+        self.board_issue(body=header_body)
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 861, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "astrid-worker-c954b8f9",
+                                   "run": "r19-steerable-motion"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        # Canonical [bot] poster dry-run previews both run and poster repair without mutating SQLite.
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        preview = self.effects.repair_board_root_run(REPO, 7, run="release-19", dry_run=True)
+        self.assertEqual(preview["status"], "would-repair")
+        self.assertFalse(preview["changed"])
+        self.assertEqual(preview["before"]["poster"], "astrid-worker-c954b8f9")
+        self.assertEqual(preview["after"]["poster"], "astrid-worker-c954b8f9[bot]")
+        self.assertEqual(preview["after"]["run"], "release-19")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"], "astrid-worker-c954b8f9")
+
+        # Live repair updates root run + poster and preserves segment intact; second dry-run is ok.
+        repaired = self.effects.repair_board_root_run(REPO, 7, run="release-19")
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertTrue(repaired["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"], "astrid-worker-c954b8f9[bot]")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "release-19")
+        self.assertEqual(store.metadata("segment", f"{REPO}#7"), prior_seg)
+        second = self.effects.repair_board_root_run(REPO, 7, run="release-19", dry_run=True)
+        self.assertEqual(second["status"], "ok")
+        self.assertFalse(second["changed"])
+
+        # Poster-only bare -> [bot] canonicalisation (when run already matches) also repairs cleanly.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "astrid-worker-c954b8f9",
+                                             "run": "release-19"}))
+        poster_only = self.effects.repair_board_root_run(REPO, 7, run="release-19")
+        self.assertEqual(poster_only["status"], "repaired")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"], "astrid-worker-c954b8f9[bot]")
+
+        # Fail closed: [bot] -> bare downgrade and foreign posters still raise operation-collision.
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9"
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            self.effects.repair_board_root_run(REPO, 7, run="release-19")
+        os.environ["OTTO_BOARD_POSTER"] = "other-worker[bot]"
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            self.effects.repair_board_root_run(REPO, 7, run="release-19")
+
+    def test_reset_board_reserved_cli_clears_only_orphaned_reserved_row(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main as otto_main
+        from otto.send import Destination, SQLiteStore, SendSpec, content_digest
+
+        store = SQLiteStore(self.store_path)
+        op_id = "<!-- otto:plan:91:task:AG-DRIFT3:holder:agent-green-91-AG-DRIFT3-e1 -->"
+        spec = SendSpec(op_id, REPO, op_id,
+                        Destination("github", ISSUES + "/7/comments",
+                                    "astrid-worker-c954b8f9", "astrid-worker-c954b8f9"),
+                        content_digest(b"claim"), op_id)
+        self.assertTrue(store.claim(spec, "attempt-orphaned-1"))
+
+        # Foreign poster cannot reset.
+        os.environ["OTTO_BOARD_POSTER"] = "other-worker[bot]"
+        with self.assertRaisesRegex(self.effects.SendError, "custody"):
+            self.effects.reset_board_reserved(op_id, "attempt-orphaned-1", evidence="orphan check")
+
+        # Matching canonical [bot] poster previews via --dry-run without mutating SQLite.
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main([
+                "board", "reset-reserved",
+                "--operation-id", op_id,
+                "--attempt-id", "attempt-orphaned-1",
+                "--evidence", "worker exited before transport call",
+                "--dry-run", "--json",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())["status"], "would-reset")
+        self.assertEqual(store.read(op_id).state, "reserved")
+
+        # Live CLI reset clears the orphaned reserved row; re-claim then succeeds.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main([
+                "board", "reset-reserved",
+                "--operation-id", op_id,
+                "--attempt-id", "attempt-orphaned-1",
+                "--evidence", "worker exited before transport call",
+                "--json",
+            ])
+        self.assertEqual(rc, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "reset")
+        self.assertTrue(payload["changed"])
+        self.assertIsNone(store.read(op_id))
+
+        # Attempted row is strictly refused (fail closed).
+        self.assertTrue(store.claim(spec, "attempt-live-2"))
+        store.attempt(spec, "attempt-live-2")
+        with self.assertRaisesRegex(self.effects.SendError, "custody"):
+            self.effects.reset_board_reserved(op_id, "attempt-live-2", evidence="must refuse attempted")
+
     def test_rest_transport_refuses_a_credential_object_from_another_transport(self):
         from otto.send import Credentials, Destination
         destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
