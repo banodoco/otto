@@ -38,9 +38,10 @@ base, tree, scope, projects, selectors and passing test IDs.
    the workspace directory relative to that root (`.` is allowed), a
    repository-relative `test_dir`, and nonempty `tasks` and `project` lists.
    Each entry names a unittest module, class or method, including modules
-   inside packages such as `unit.test_records`. The optional
-   `[by_project]` table maps exact folder names to extra test lists. A
-   multi-project edit takes their union once. The full census rejects
+   inside packages such as `unit.test_records`. Each optional
+   `[[by_project]]` rule lists `projects` (exact folder names) and `tests`.
+   A rule runs once if any of its projects changed. Overlapping rules
+   take the union of their tests. The full census rejects
    stale project folders, missing test directories, stale test names and
    overlapping module or class selectors.
    Include tests that read the live workspace indirectly, including copies

@@ -167,7 +167,8 @@ class ProjectChangesTests(unittest.TestCase):
     def test_project_readers_are_unioned_once_and_checked_against_discovery(self):
         policy = self.policy()
         policy.write_text(policy.read_text() +
-                          '[by_project]\nalpha=["test_shared"]\nbeta=["test_shared","test_beta"]\n')
+                          '[[by_project]]\nprojects=["alpha","beta"]\ntests=["test_shared"]\n'
+                          '[[by_project]]\nprojects=["beta"]\ntests=["test_beta"]\n')
         self.base = self.commit()
         (self.root / "alpha/tasks.md").write_text("edit")
         self.assertEqual(plan(self.base, self.commit()).tests, ("test_sample.Tasks", "test_shared"))
@@ -178,12 +179,25 @@ class ProjectChangesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "test_beta"):
             check_inventory(ids)
         check_inventory([*ids, "test_beta.T.test_a"])
-        policy.write_text(policy.read_text().replace('beta=[', 'typo=['))
+        policy.write_text(policy.read_text().replace('["beta"]', '["typo"]'))
         base = self.commit()
         self.tasks.write_text("edit after typo")
         self.assertEqual(plan(base, self.commit()), Plan())
         with self.assertRaisesRegex(ValueError, "typo"):
             check_inventory([*ids, "test_beta.T.test_a"])
+
+    def test_bad_project_rule_never_narrows_ci(self):
+        policy = self.policy()
+        original = policy.read_text()
+        for index, rule in enumerate(('[by_project]\nalpha=["test_shared"]',
+                                      '[[by_project]]\nprojects=["beta"]',
+                                      '[[by_project]]\nprojects=[]\ntests=["test_shared"]',
+                                      '[[by_project]]\nprojects=["beta"]\ntests=[]',
+                                      '[[by_project]]\nprojects=["beta","beta"]\ntests=["test_shared"]')):
+            policy.write_text(original + rule)
+            base = self.commit()
+            self.tasks.write_text(str(index))
+            self.assertEqual(plan(base, self.commit()), Plan(), rule)
 
     def test_nested_unittest_groups_require_a_real_test_directory(self):
         policy = self.policy()

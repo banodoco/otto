@@ -132,16 +132,29 @@ def _policy(base):
     directory = _relative(policy["test_dir"])
     if not _git("ls-tree", "-d", base, "--", directory).startswith(b"040000 tree "):
         raise ValueError(f"{POLICY}: invalid test directory {directory}")
-    extra = policy.get("by_project", {})
-    if not isinstance(extra, dict) or not all(PROJECT.fullmatch(key) for key in extra):
-        raise ValueError(f"{POLICY}: invalid project names")
-    for group in (policy["tasks"], policy["project"], *extra.values()):
+    rules = policy.get("by_project", [])
+    if not isinstance(rules, list):
+        raise ValueError(f"{POLICY}: expected a list of project rules")
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) != {"projects", "tests"}:
+            raise ValueError(f"{POLICY}: expected projects and tests")
+        folders = rule["projects"]
+        if (not isinstance(folders, list) or not folders or len(set(folders)) != len(folders)
+                or not all(PROJECT.fullmatch(folder) for folder in folders)):
+            raise ValueError(f"{POLICY}: expected distinct project folders")
+    for group in (policy["tasks"], policy["project"], *(rule["tests"] for rule in rules)):
         if (not isinstance(group, list) or not group or len(set(group)) != len(group)
                 or any(not re.fullmatch(r"(?:[a-zA-Z_]\w*\.)*test_\w+(?:\.\w+)*", name, re.ASCII)
                        for name in group)):
             raise ValueError(f"{POLICY}: expected distinct unittest names in each group")
     if set(policy["tasks"]) & set(policy["project"]):
         raise ValueError(f"{POLICY}: project tests must add to the task tests")
+    # A fixture may read several packs. A pack may feed several fixtures.
+    by_project = {}
+    for rule in rules:
+        for folder in rule["projects"]:
+            by_project.setdefault(folder, []).extend(rule["tests"])
+    policy["by_project"] = by_project
     return policy
 
 
@@ -151,8 +164,8 @@ def check_inventory(test_ids, revision="HEAD"):
     base = _resolve(revision)
     policy = _policy(base)
     root, pattern = _project_root(base, policy["workspace"])
-    _require_packs(base, root, pattern, policy.get("by_project", {}))
-    groups = (policy["tasks"], policy["project"], *policy.get("by_project", {}).values())
+    _require_packs(base, root, pattern, policy["by_project"])
+    groups = (policy["tasks"], policy["project"], *policy["by_project"].values())
     names = {name for group in groups for name in group}
     for name in sorted(names):
         if not any(item == name or item.startswith(name + ".") for item in test_ids):
@@ -167,14 +180,14 @@ def plan(base, candidate):
         base = _resolve(base)
         policy = _policy(base)
         scope, projects = classify(base, candidate, policy["workspace"],
-                                   required_projects=policy.get("by_project", {}))
+                                   required_projects=policy["by_project"])
         if scope == "full":
             return Plan()
         tests = list(policy["tasks"])
         if scope == "project":
             tests.extend(policy["project"])
         for project in projects:
-            tests.extend(policy.get("by_project", {}).get(project, ()))
+            tests.extend(policy["by_project"].get(project, ()))
         return Plan(scope, projects, policy["test_dir"], tuple(dict.fromkeys(tests)))
     except INVALID:
         return Plan()
