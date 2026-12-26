@@ -149,4 +149,20 @@ Except for `plan_day`, use a quoted civil date or a timestamp with `Z` or a nume
 
 ## Acceptance rehearsal
 
-Use the example above with a synthetic decision. Before L-1, neither draft is clear. After L-1, L-2 and L-3 can start independently. After L-2 alone the brief can ask for input once its start date arrives, while L-4 still waits. After both drafts, show one review with its deadline. Move the block target and verify the review deadline is unchanged. Insert a new member and verify no other work is delayed. Repeat with a cycle, a revoked source, a stale revision and the same decision twice. No case should grant permission, leak private data or emit duplicate work.
+Use the example above with a synthetic decision. Before L-1, neither draft is clear. After L-1, L-2 and L-3 can start independently. After L-2 alone the brief can ask for input once its start date arrives, while L-4 still waits. After both drafts, show one review with its deadline. Move the block target and verify the review deadline is unchanged.
+
+### Add a required member without stalling unrelated work
+
+Suppose the owner now wants a caption draft in the same review. Make these three changes together before the review starts.
+
+1. Add a task row `L-5 Draft captions` to `tasks.md`. Give it `L-1` as its prerequisite, a draft-only scope and a link to the caption draft as focused proof. Add a matching proposed task with `id = "L-5"` and `kind = "task"` to the companion.
+2. Change the `drafts` block to `members = ["L-2", "L-3", "L-5"]`. Keep `needs = ["drafts"]` on L-4.
+3. Change L-4's canonical `Depends on` cell to `L-2, L-3, L-5` and its proof to a decision on all three versions. An older reader sees only the table and would otherwise release L-4 too early.
+
+L-2, L-3 and L-5 can proceed together after L-1. With only L-2 and L-3 finished, L-4 now waits for L-5. The trailer request still needs only L-2 and its own start date. If L-4 was already accepted, preserve that decision and propose a new review for the changed subject.
+
+### Record a human gate
+
+When the next step requires permission, give the decision its own task ID and `action = "approval"`. Name the exact version, owner, scope and evidence that would release the dependent work. A refusal or deferral can close the conversation while the dependent action remains held. A check mark alone cannot prove a positive decision. Recheck the accepted subject immediately before any effect.
+
+Repeat the rehearsal with a cycle, a revoked source, a stale revision and the same decision twice. No case should grant permission, leak private data or emit duplicate work.
