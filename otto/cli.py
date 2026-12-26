@@ -338,6 +338,19 @@ def _parser() -> argparse.ArgumentParser:
                               help="read back the recorded create only; never start a new send")
     board_ensure.add_argument("--json", action="store_true")
 
+    board_repair_root = board_commands.add_parser(
+        "repair-root",
+        help="reconcile a conflicting local board_routing root row to the root issue's run header",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Preserves segment, "
+                "message, and sends rows intact; refuses if a continuation link exists."))
+    board_repair_root.add_argument("--repo", required=True, help="owner/name of the board repository")
+    board_repair_root.add_argument("--issue", type=int, required=True, help="root board issue number")
+    board_repair_root.add_argument("--run",
+                                   help="optional expected canonical run to verify against the root issue")
+    board_repair_root.add_argument("--dry-run", action="store_true",
+                                   help="inspect and report the planned repair without modifying SQLite")
+    board_repair_root.add_argument("--json", action="store_true")
+
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
     from .health import add_arguments as add_health_arguments
@@ -3187,6 +3200,18 @@ def _board_ensure(args) -> int:
     return 0
 
 
+def _board_repair_root(args) -> int:
+    """Reconcile a conflicting local `board_routing` `root` row against the root issue body."""
+    from .boards import repair_board_root_run
+
+    result = repair_board_root_run(args.repo, args.issue, run=args.run, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(f"{result['status']}: {result['root']} run={result['declared_run']}")
+    return 0
+
+
 def _permissions_command(args) -> int:
     """SP-1: read the workspace's ledger and resolve one ``(actor, action)`` pair.
 
@@ -4856,6 +4881,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _board_post(args)
             if args.board_command == "ensure":
                 return _board_ensure(args)
+            if args.board_command == "repair-root":
+                return _board_repair_root(args)
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
