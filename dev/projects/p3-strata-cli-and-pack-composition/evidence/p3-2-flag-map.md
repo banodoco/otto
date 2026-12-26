@@ -162,6 +162,7 @@ The mechanical allowlist checks the full current parser.
 | `chat next` | — | `--comments`, `--cursor`, `--issue`, `--json`, `--owner-id`, `--repo-id`, `--routes`, `--timeout`, `--wait` | output |
 | `chat take-over` | — | `--coordination`, `--expected-generation`, `--holder`, `--issue`, `--json`, `--operation-id`, `--repo-id`, `--routes` | output |
 | `chat directory` | — | `--assignments`, `--json`, `--liveness`, `--out` | output, path/state |
+| `plan` | `when`, `value` | `--actor`, `--apply`, `--at`, `--audience`, `--block`, `--collection`, `--day`, `--dependencies`, `--due-only`, `--group-by`, `--initiative`, `--item`, `--json`, `--me`, `--org`, `--overdue`, `--priority`, `--project`, `--sort`, `--source`, `--view`, `--week`, `--workspace`, `--zone` | personal and granted planning, local change previews |
 | `today` | — | `--actor`, `--at`, `--day`, `--json`, `--next-actor`, `--source`, `--view`, `--week`, `--zone` | private dated work |
 | `work` | — | — | — |
 | `work calendar` | `feed` | `--at`, `--json`, `--kind`, `--revision`, `--source`, `--stale-days`, `--zone` | private read comparison |

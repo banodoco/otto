@@ -26,14 +26,14 @@ from .dated_source import (
 )
 
 _CONTROLS = {*_DATES, "needs", "members", "action", "hold", "summary", "section", "subject", "priority"}
-_PROTECTED = ("id", "kind", "source", "companion", "intent", "assignee", "next_actor",
+_PROTECTED = ("id", "kind", "initiative", "requested_by", "source", "companion", "intent", "assignee", "next_actor",
               "follow_up", "holder", "generation", "progress", "scope", "proof", "route")
 _LOCK = ".otto-dated-work.lock"
 
 
-def preview(root, paths=None, *, at, zone, change, apply=None):
-    """Validate an edit. To publish, repeat the same call with apply=preview_id."""
-    return _run(root, paths, at, zone, apply, change=change)
+def preview(root, paths=None, *, at, zone, change, apply=None, observed_at=None):
+    """Validate an edit. A trusted host may cap receipts independently of the display clock."""
+    return _run(root, paths, at, zone, apply, change=change, observed_at=observed_at)
 
 
 def record_event(root, paths=None, *, at, zone, item, kind, actor, evidence, event_id,
@@ -379,19 +379,18 @@ def _guards(impact, *, event_ref=None):
             yield "active handoff requires source review"
 
 
-def _prepare(root, fd, paths, at, zone, change, event):
+def _prepare(root, fd, paths, at, zone, change, event, observed_at):
     from .dated_work import evaluate, event_record
 
     old = read_sources(root, paths)
     replay = False
-    observation = at
     if event is not None:
         row = event_record(old, at=at, zone=zone, **event)
         replay = row is None
         reasons = ["event already recorded"] if replay else []
         updates = {}
         if not replay:
-            observation = row["recorded_at"]
+            at = row["recorded_at"]
             path = old["nodes"][event["item"]]["companion"]
             updates[path] = _append(old["files"][path], "event", row)
     else:
@@ -401,8 +400,8 @@ def _prepare(root, fd, paths, at, zone, change, event):
         raise ValueError("selected sources changed during preview")
     if event is None:
         _verify_plan(old, new)
-    before = _index(evaluate(old, at=observation, zone=zone))
-    after = _index(evaluate(new, at=observation, zone=zone)) if new is not old else before
+    before = _index(evaluate(old, at=at, zone=zone, observed_at=observed_at))
+    after = _index(evaluate(new, at=at, zone=zone, observed_at=observed_at)) if new is not old else before
     impact = _impact(old, new, before, after)
     patch = _patch(old["files"], updates)
     # The addressed holder may respond to their own offer. An upstream
@@ -424,10 +423,12 @@ def _prepare(root, fd, paths, at, zone, change, event):
     digest = sha256(json.dumps(token, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = dict(preview_id=digest, can_apply=not reasons, applied=False, replay=replay,
                   reasons=sorted(set(reasons)), private=True, dispatch=False, patch=patch,
-                  observed_at=observation, zone=zone,
+                  observed_at=observed_at or at, zone=zone,
                   revision=old["revision"], before_revision=old["revision"],
                   after_revision=new["revision"], **impact,
                   conflicts=dict(before=_conflicts(old, zone), after=_conflicts(new, zone)))
+    if observed_at is not None:
+        result["at"] = at
     return result, old, updates
 
 
@@ -485,7 +486,7 @@ def _publish(root, root_fd, paths, old, relative, text):
                 pass
 
 
-def _run(root, paths, at, zone, apply, *, change=None, event=None):
+def _run(root, paths, at, zone, apply, *, change=None, event=None, observed_at=None):
     if apply is not None and (not isinstance(apply, str) or not re.fullmatch("[0-9a-f]{64}", apply)):
         raise ValueError("apply requires the retained preview_id")
     if not isinstance(root, (str, os.PathLike)) or not root:
@@ -493,7 +494,7 @@ def _run(root, paths, at, zone, apply, *, change=None, event=None):
     root = Path(root).absolute()
     try:
         with _directory(root) as fd, (_lock(fd, _LOCK) if apply is not None else nullcontext()):
-            result, old, updates = _prepare(root, fd, paths, at, zone, change, event)
+            result, old, updates = _prepare(root, fd, paths, at, zone, change, event, observed_at)
             if apply is None or result["replay"]:
                 return result
             if result["preview_id"] != apply:

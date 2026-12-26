@@ -114,6 +114,8 @@ def _identity(node, results, holder, generation):
         "ref", "kind", "source_subject", "section", "summary", "assignee",
         "next_actor", "follow_up", "subject",
     )}
+    if "requested_by" in node:
+        subject["requested_by"] = node["requested_by"]
     subject.update(action=node.get("action", "work"), holder=holder,
                    generation=generation, inputs={k: results.get(k) for k in node["requires"]})
     return _digest("otto.dated-subject.v1", subject)

@@ -34,6 +34,10 @@ def _flag_inventory(parser, path=()):
 #: verb -> the exact set of flags P3-2 accepts for it.
 ALLOWLIST = {
     '(root)': frozenset({'--root', '--version'}),
+    'plan': frozenset({'--actor', '--apply', '--at', '--audience', '--block', '--collection',
+                       '--day', '--dependencies', '--due-only', '--group-by', '--initiative', '--item',
+                       '--json', '--me', '--org', '--overdue', '--priority', '--project',
+                       '--sort', '--source', '--view', '--week', '--workspace', '--zone'}),
     'today': frozenset({'--actor', '--at', '--day', '--json', '--next-actor', '--source', '--view', '--week', '--zone'}),
     'work': frozenset(),
     'work calendar': frozenset({'--at', '--json', '--kind', '--revision', '--source', '--stale-days', '--zone'}),

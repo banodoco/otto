@@ -12,6 +12,8 @@ Use this when someone wants a task in a project done by a particular time, a dec
 
 For a week across several projects, start with the [weekly planning prompt](../references/plan-week.md). It separates the owner's dated checklist from each lead's queue and keeps decisions in their original records.
 
+On a reader with `otto plan --help`, use `otto plan tomorrow --actor person:owner` with the actual next actor. Repeat `--workspace PATH` for private sources the reader owns. Add `--json` for an agent. Check requested replies, overdue work and coverage before reporting an empty day. Use an approved collection for a different audience.
+
 ## Outcome
 
 The source contains the work and proof. A small adjacent `commitments.toml` names the proposed timing, next actor, follow-up owner and additional dependencies. A reviewer can tell which work is independent, which decision releases it and which effects remain on hold.

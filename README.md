@@ -50,6 +50,11 @@ Licence: MIT.
 
 ## Plan a day or a week
 
+Use [`otto plan tomorrow`](docs/plan.md) for a private checklist across
+workspaces. Set `OTTO_ACTOR=person:owner` to your own identity and add
+`--me`. Agents can add `--json` to the same query. Try the
+[two-workspace example](examples/plan/README.md) with a fixed clock.
+
 For an existing workspace, [map dated tasks, requests and blocks](guidance/workstreams/dated-work.md)
 next to the source records. Read [Plan the week and unblock work](docs/dated-work.md)
 for personal and lead views, dependencies, edit previews and scoped parent reports.
