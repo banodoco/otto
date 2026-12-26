@@ -30,6 +30,7 @@ As of 20 December, the three project proposals below are open PRs. [Review polic
 | Work visibility | [Momentum and stall visibility #634](https://github.com/banodoco/otto/pull/634) and [Actor agenda #630](https://github.com/banodoco/otto/pull/630) | A pulse explains what stopped. The agenda answers who owes the next action. Both read existing work and must agree on evidence and scope. |
 | Operational issues | [Operational issues](../projects/operational-issues/plan.md) | An observed symptom or machinery fault needs a durable identity, an authenticated owner and an append-only history before a pulse or an agenda can reason about it. This pack publishes that projection; it does not consume either. |
 | Controller | [Otto Controller #636](https://github.com/banodoco/otto/pull/636) | Waking a process, handling a replay and stopping a host have consequences beyond the read-only views. Keep host authority with this lane. |
+| Controller | [Stateless role jobs](../projects/stateless-role-jobs/plan.md) | A role that is a job needs admission, fencing and a receipt — the same host authority as a wake, stop or replay, seen from the obligation's side. **Owner-gated:** `RJ-D1` decides whether this stays here, and `RJ-D2` decides whether production placement waits for `P4-4`. |
 
 ## Timeline
 
