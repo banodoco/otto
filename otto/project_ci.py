@@ -20,6 +20,7 @@ import unittest
 
 POLICY = ".github/project-ci.toml"
 PACK = ("plan.md", "inputs.md", "tasks.md")
+PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 INVALID = (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError)
 
 
@@ -78,7 +79,7 @@ def classify(base, candidate, workspace="."):
             file = PurePosixPath(path)
             project = file.parent.name
             if (str(file.parent.parent) != root
-                    or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project)
+                    or not PROJECT.fullmatch(project)
                     or file.name not in PACK):
                 return full
             projects.add(project)
@@ -108,27 +109,51 @@ class Plan:
             test_id == name or test_id.startswith(name + ".") for name in self.tests)
 
 
+def _policy(base):
+    policy = _config(base, POLICY)
+    if (set(policy) - {"by_project"} != {"version", "workspace", "test_dir", "tasks", "project"}
+            or type(policy["version"]) is not int or policy["version"] != 1):
+        raise ValueError(f"{POLICY}: expected a version 1 policy")
+    _relative(policy["test_dir"])
+    extra = policy.get("by_project", {})
+    if not isinstance(extra, dict) or not all(PROJECT.fullmatch(key) for key in extra):
+        raise ValueError(f"{POLICY}: invalid project names")
+    for group in (policy["tasks"], policy["project"], *extra.values()):
+        if (not isinstance(group, list) or not group or len(set(group)) != len(group)
+                or any(not re.fullmatch(r"test_\w+(?:\.\w+)*", name, re.ASCII) for name in group)):
+            raise ValueError(f"{POLICY}: expected distinct unittest names in each group")
+    if set(policy["tasks"]) & set(policy["project"]):
+        raise ValueError(f"{POLICY}: project tests must add to the task tests")
+    return policy
+
+
+def check_inventory(test_ids, revision="HEAD"):
+    """Catch obsolete selectors while the entire suite is already discovered."""
+    test_ids = set(test_ids)
+    policy = _policy(_resolve(revision))
+    groups = (policy["tasks"], policy["project"], *policy.get("by_project", {}).values())
+    names = {name for group in groups for name in group}
+    for name in sorted(names):
+        if not any(item == name or item.startswith(name + ".") for item in test_ids):
+            raise ValueError(f"{POLICY}: no discovered tests for {name}")
+        if any(name.startswith(other + ".") for other in names):
+            raise ValueError(f"{POLICY}: overlapping selectors for {name}")
+
+
 def plan(base, candidate):
     """Use a reviewed, versioned repository policy. Broader edits add tests."""
     try:
         base = _resolve(base)
-        policy = _config(base, POLICY)
-        if (set(policy) != {"version", "workspace", "test_dir", "tasks", "project"}
-                or type(policy["version"]) is not int or policy["version"] != 1):
-            return Plan()
-        directory = _relative(policy["test_dir"])
-        for key in ("tasks", "project"):
-            if not isinstance(policy[key], list) or not policy[key]:
-                return Plan()
-        names = policy["tasks"] + policy["project"]
-        if (any(not re.fullmatch(r"test_\w+(?:\.\w+)*", name, re.ASCII) for name in names)
-                or len(set(names)) != len(names)):
-            return Plan()
+        policy = _policy(base)
         scope, projects = classify(base, candidate, policy["workspace"])
         if scope == "full":
             return Plan()
-        tests = policy["tasks"] if scope == "tasks" else names
-        return Plan(scope, projects, directory, tuple(tests))
+        tests = list(policy["tasks"])
+        if scope == "project":
+            tests.extend(policy["project"])
+        for project in projects:
+            tests.extend(policy.get("by_project", {}).get(project, ()))
+        return Plan(scope, projects, policy["test_dir"], tuple(dict.fromkeys(tests)))
     except INVALID:
         return Plan()
 

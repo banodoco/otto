@@ -126,6 +126,9 @@ def run_census(shards, tests_dir=TESTS_DIR):
     if not ids:
         print("error: no tests discovered under tests/", file=sys.stderr)
         return 1
+    if tests_dir == TESTS_DIR:
+        from otto.project_ci import check_inventory
+        check_inventory(ids)
     buckets = partition(ids, shards)
     covered = [test_id for bucket in buckets for test_id in bucket]
     sizes = [len(bucket) for bucket in buckets]

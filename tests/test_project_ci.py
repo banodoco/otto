@@ -9,7 +9,7 @@ import tempfile
 import textwrap
 import unittest
 
-from otto.project_ci import Plan, classify, plan
+from otto.project_ci import Plan, check_inventory, classify, plan
 from otto.templates import read_task_rows
 
 
@@ -152,6 +152,21 @@ class ProjectChangesTests(unittest.TestCase):
             self.tasks.write_text(str(index))
             self.assertEqual(plan(self.base, self.commit()), Plan(), change)
 
+    def test_project_readers_are_unioned_once_and_checked_against_discovery(self):
+        policy = self.policy()
+        policy.write_text(policy.read_text() +
+                          '[by_project]\nalpha=["test_shared"]\nbeta=["test_shared","test_beta"]\n')
+        self.base = self.commit()
+        (self.root / "alpha/tasks.md").write_text("edit")
+        self.assertEqual(plan(self.base, self.commit()).tests, ("test_sample.Tasks", "test_shared"))
+        self.tasks.write_text("changed")
+        self.assertEqual(plan(self.base, self.commit()).tests,
+                         ("test_sample.Tasks", "test_shared", "test_beta"))
+        ids = ["test_sample.Tasks.test_one", "test_sample.Pack.test_plan", "test_shared.Test.test_a"]
+        with self.assertRaisesRegex(ValueError, "test_beta"):
+            check_inventory(ids)
+        check_inventory([*ids, "test_beta.T.test_a"])
+
     def test_trusted_merge_receipt_and_missed_failure_control(self):
         self.policy()
         self.tasks.write_text("changed")
@@ -202,20 +217,42 @@ class ProjectChangesTests(unittest.TestCase):
             self.assertFalse(Path("report.json").exists())
 
 
+def _selected_packs():
+    projects = ROOT / "dev/projects"
+    names = os.environ.get("OTTO_CI_PROJECTS", "").split()
+    return ([projects / name for name in names] if names
+            else sorted(path.parent for path in projects.glob("*/plan.md")))
+
+
 class ProjectRecordsTests(unittest.TestCase):
     def test_task_tables_have_unique_readable_rows(self):
-        projects = ROOT / "dev/projects"
-        names = os.environ.get("OTTO_CI_PROJECTS", "").split()
-        paths = ([projects / name / "tasks.md" for name in names] if names
-                 else sorted(projects.glob("*/tasks.md")))
-        self.assertTrue(paths)
-        for path in paths:
-            with self.subTest(project=path.parent.name):
-                rows = read_task_rows(path.read_text(encoding="utf-8"))
+        packs = _selected_packs()
+        self.assertTrue(packs)
+        for pack in packs:
+            with self.subTest(project=pack.name):
+                rows = read_task_rows((pack / "tasks.md").read_text(encoding="utf-8"))
                 self.assertTrue(rows, "missing or empty task table")
                 for row in rows:
                     self.assertTrue(row.well_formed and row.task_id, f"invalid row {row.line}")
                 self.assertEqual(len({row.task_id for row in rows}), len(rows), "duplicate task ID")
+
+
+class ProjectPackTests(unittest.TestCase):
+    def test_project_sources_and_identity(self):
+        from otto.config import load_workspace
+        from otto.records import read_record
+        workspace = load_workspace(ROOT / "dev", validate_registrations=False)
+        kind = next(kind for kind in workspace.config.record_kinds if kind.name == "project")
+        packs = _selected_packs()
+        self.assertTrue(packs)
+        for pack in packs:
+            with self.subTest(project=pack.name):
+                path = (pack / "plan.md").relative_to(workspace.root).as_posix()
+                record, = read_record(workspace, kind, path).records
+                self.assertEqual(record.ref.id, pack.name)
+                self.assertTrue(record.title and record.status)
+                self.assertTrue((pack / "inputs.md").read_text(encoding="utf-8").strip(),
+                                "empty project inputs")
 
 
 class ProjectWorkflowTests(unittest.TestCase):

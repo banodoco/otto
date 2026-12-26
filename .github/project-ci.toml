@@ -5,15 +5,20 @@ workspace = "dev"
 test_dir = "tests"
 tasks = [
     "test_project_ci.ProjectRecordsTests",
-    "test_review_budget",
     "test_review_limits",
-    "test_task_rows",
-    "test_sw_r1_1_lifecycle_reader.CanonicalRowTests",
     "test_delivery_qualification.QualificationTests.test_dev_workspace_passes_its_declared_shapes",
 ]
 project = [
-    "test_records",
-    "test_records_generic",
-    "test_delivery_navigation",
+    "test_project_ci.ProjectPackTests",
     "test_delivery_qualification.QualificationTests.test_dev_delivery_registry_selects_packaged_guards",
 ]
+
+# These tests use specific real project records as fixtures.
+[by_project]
+comms-lines-and-cli = ["test_task_rows"]
+agent-hosts-and-boards = ["test_review_budget"]
+declared-transitions = ["test_review_budget"]
+task-dispatch-and-flow = ["test_review_budget"]
+declared-workspace-shapes = ["test_review_budget"]
+organisation-templates = ["test_review_budget"]
+software-development-template = ["test_review_budget", "test_sw_r1_1_lifecycle_reader.CanonicalRowTests"]
