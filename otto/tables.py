@@ -355,10 +355,13 @@ def _build_rows(ref, source, table, canonical, heading, scope_location,
         if markdown_heading_anchors(live[index]):
             context = None
             continue
-        if index not in consumed and context is not False and _cells(live[index]) is not None:
+        if (index not in consumed and context is not False
+                and live[index].lstrip().startswith("|")
+                and _cells(live[index]) is not None):
             # A prose break ends selected-table contiguity; a continuation
             # of an omitted table stays attributed to that omitted table
-            # until a heading resets context.
+            # until a heading resets context. Prose lines with inline pipes
+            # (for example union types or CLI choices) do not start with '|'.
             raise LocatedError(
                 SourceLocation(canonical, index + 1),
                 f"orphan table row in {canonical} (scope {scope_text}, "

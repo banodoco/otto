@@ -184,6 +184,20 @@ class LocatedTableTests(unittest.TestCase):
         self.assertIn("orphan table row", str(caught.exception))
         self.assertIn("plans/107-example/plan.md:3", str(caught.exception))
 
+    def test_prose_with_pipes_in_detail_section_is_not_an_orphan_table_row(self):
+        text = ("## Tasks\n"
+                "\n"
+                "| Task | Holder | State |\n"
+                "| --- | --- | --- |\n"
+                "| A-1 | POM | open |\n"
+                "\n"
+                "## Detail\n"
+                "\n"
+                "- Schema: `{variant_of: str | dict, primary: \"preserve\" | \"promote\"}`\n"
+                "- CLI: `generate image|video|audio` with `--at SECONDS|end`\n")
+        located = select(text, key_column="Task")
+        self.assertEqual([row.key for row in located.rows], ["A-1"])
+
     def test_unkeyed_counts_preserved_and_empty_count_retains_provenance(self):
         text = ("| Task | Holder | State |\n"
                 "| --- | --- | --- |\n"
