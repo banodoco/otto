@@ -4,9 +4,13 @@
 
 **Active internal integration.** See the [current run](inputs.md#current-run) and [progress table](tasks.md). This brief describes the original assignments. Recheck the affected source, holder and proof before extending them.
 
+## Verified candidate
+
+The [Lead confirmed the independent merges](https://github.com/banodoco/otto/issues/174#issuecomment-8100286461). [Registration](https://github.com/banodoco/otto/pull/972), [insertion example](https://github.com/banodoco/otto/pull/976) and [weekly prompt](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/references/plan-week.md) are on main. The manager retargeted [the records](https://github.com/banodoco/otto/pull/973) to main. Use the [current result and exact base](https://github.com/banodoco/otto/issues/977#issuecomment-8100346665) and [reproduction checklist](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/docs/dated-work-proof.md). The instructions below retain the original scope.
+
 ## Authoring is open
 
-Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) at the linked revision even on older pins. Reconcile one source at a time. All three source-local proposals have landed with no promotion to confirmed commitments. The mappings stay local. Keep status, authority and every prerequisite needed for execution in the canonical records. RS1 clarified the contract. The existing proposal identities, dates and expanded edges have been compared. Do not start a parallel tracker.
+Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/references/dated-work.md) at the linked revision even on older pins. Reconcile one source at a time. All three source-local proposals have landed with no promotion to confirmed commitments. The mappings stay local. Keep status, authority and every prerequisite needed for execution in the canonical records. RS1 clarified the contract. The existing proposal identities, dates and expanded edges have been compared. Do not start a parallel tracker.
 
 The [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225) confirms coordination. By 27 December at 06:15 UTC, check human review of #972 and reconcile custody of the existing time proposals. Reuse those changes where they pass. Verify the registered base before retargeting #973. No private branch address or source data belongs on a public board.
 

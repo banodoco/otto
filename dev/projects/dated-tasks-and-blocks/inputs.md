@@ -36,6 +36,12 @@
 
 **Pilot scope.** The owner asked for immediate execution without invented waiting periods. Use five explicit working-day cases on a controlled clock for repeatable comparison and report them as simulated. Distinguish the limited reversible local read from any live observation. The manager may bind the owner’s standing direction only to that reviewed, local scope. Hold any broader effect for a separate subject-specific decision. No other workspace joins implicitly.
 
+### Qualification on 26 December 2026
+
+The [Lead confirmed the registration and follow-ups](https://github.com/banodoco/otto/issues/174#issuecomment-8100286461). [PT-17 and the single R reservation](https://github.com/banodoco/otto/issues/977#issuecomment-8100346665) bind the exact base `7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5` and candidate `4d241c14afaf5cae372d08f310085d5a39a309eb` to the [public evidence index](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/docs/dated-work-proof.md). The source passed a two-role rehearsal. The isolated installation passed the day, week, insertion and replay checks. Source owners retain permission and custody. Their selected records are proposals. Two original workspace checks were green. One older management catalogue has a separate recovery path. No assumption about a live installation follows.
+
+Three disjoint technical lanes rechecked the frozen candidate. Source and portfolio coverage passed 22 checks. Timing, presentation and insertion passed seven. Recovery and the simulated week passed eleven. The manager ran the full focused suite and compared the [single return after inserting two checks](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/tests/test_dated_roundtrip.py) with the work queues. The recovery lane verified that an interrupted acknowledgement was not duplicated. R is the only completion verdict. A reservation consumes no additional stage.
+
 ## Existing ownership and waits
 
 | Interface | Reuse and outstanding dependency |

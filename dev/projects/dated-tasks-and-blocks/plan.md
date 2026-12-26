@@ -13,7 +13,7 @@
 
 **Owner:** Codex (dated-tasks-manager), accountable for project coordination and integration. POM sponsors the work.
 
-**Estimate:** 30–45 person-days. Allow three to four staffed weeks at peak parallelism, subject to owner decisions, review turnaround and prerequisite availability.
+**Estimate:** The original estimate was 30–45 person-days. The bounded delivery reached integrated local qualification on 26 December 2026. A wider rollout has no agreed date.
 
 **Waiting on:** The [runtime change](https://github.com/banodoco/otto/pull/979) is in qualification. Integration and reversible local proof can proceed alongside independent repository reviews. See the [run record](inputs.md#current-run).
 
@@ -35,7 +35,7 @@ Keep project task rows, document evidence and authority at source. Add the commo
 
 ## Sequence and readiness
 
-**Open now.** Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) to author proposals. Each of the first three workspaces can reconcile its own migration independently. This project's [companion file](commitments.toml) maps the same IDs as its task table. No authoring change consumes a review round or starts a run.
+**Open now.** [Plan a week](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/references/plan-week.md) with the existing records. See the [candidate command guide](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/docs/dated-work.md) and [qualification checklist](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/docs/dated-work-proof.md). Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/7d2cf8d8decb5d3cb2e7f1f886dfe6915e2b6ca5/guidance/references/dated-work.md) to author proposals. Each of the first three workspaces can reconcile its own migration independently. This project's [companion file](commitments.toml) maps the same IDs as its task table. No authoring change consumes a review round or starts a run.
 
 1. Reconcile custody and source revisions. In parallel after the first path is verified, prepare the example, registry checks and the two time consumer proofs. The contract verdict precedes dependent implementation.
 2. Build the reader, queue, edit preview and receipts in disjoint scopes. Compare the prepared local mappings with the accepted contract. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
