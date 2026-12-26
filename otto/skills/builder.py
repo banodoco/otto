@@ -408,6 +408,24 @@ def _repo_link(config: SkillConfig, source: str) -> str:
     return config.repo_link
 
 
+def _is_migrable_inherited_repo_link(target: str) -> bool:
+    """Whether ``target`` is a prior Otto resource root that ``build`` may retarget.
+
+    Inherited skill packages point ``repo`` at an absolute installed or editable
+    Otto resource root (``.../site-packages/otto/_assets`` or a source checkout
+    containing ``guidance/``). Switching between editable checkouts and pinned
+    wheels moves that root; ``build_packages`` may retarget an already-owned
+    inherited package from a prior Otto root, while refusing arbitrary foreign
+    directories or relative paths.
+    """
+    if not os.path.isabs(target):
+        return False
+    path = Path(target)
+    if path.exists():
+        return (path / "guidance").is_dir()
+    return path.name == "otto" or (path.name == "_assets" and path.parent.name == "otto")
+
+
 @dataclass(frozen=True)
 class _Ownership:
     """One composed layer's generated-package identity (PK-5b).
@@ -438,7 +456,8 @@ def _owned_by_layer(source: str, package: Path, layer: _Ownership) -> bool:
 
 
 def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = False,
-                        layers: tuple[_Ownership, ...] | None = None) -> None:
+                        layers: tuple[_Ownership, ...] | None = None,
+                        allow_inherited_repo_migration: bool = False) -> None:
     if package.is_symlink() or not package.is_dir():
         raise ValueError(f"package must be a real directory: {package}")
     marker = package / config.marker
@@ -473,7 +492,14 @@ def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = Fal
     # Even obsolete packages must retain an owned, canonical repo entry.
     # Check every member of every package before retiring any stale package.
     link = package / "repo"
-    if not link.is_symlink() or os.readlink(link) != _repo_link(config, source):
+    expected_link = _repo_link(config, source)
+    if not link.is_symlink():
+        raise ValueError(f"{package}: expected canonical repo link")
+    actual_link = os.readlink(link)
+    if actual_link != expected_link and not (
+            allow_inherited_repo_migration
+            and _inherited_marker(source)
+            and _is_migrable_inherited_repo_link(actual_link)):
         raise ValueError(f"{package}: expected canonical repo link")
 
 
@@ -516,13 +542,22 @@ def _build_output(output: Path, expected: dict[str, tuple[str, str]], config: Sk
     # A foreign package must not leave an earlier owned package half-retired.
     existing = {item.name: item for item in output.iterdir()}
     for name, package in sorted(existing.items()):
-        _assert_package_dir(package, config, stale=name not in expected, layers=layers)
+        _assert_package_dir(package, config, stale=name not in expected, layers=layers,
+                            allow_inherited_repo_migration=True)
     for name, (content, source) in expected.items():
         package = output / name
         if package.exists() or package.is_symlink():
-            _assert_package_dir(package, config, layers=layers)
+            _assert_package_dir(package, config, layers=layers,
+                                allow_inherited_repo_migration=True)
             if _inherited_marker((package / config.marker).read_text(encoding="utf-8")) != _inherited_marker(source):
                 raise ValueError(f"{name}: refusing a change of package origin")
+            if _inherited_marker(source):
+                link = package / "repo"
+                expected_link = _repo_link(config, source)
+                if os.readlink(link) != expected_link:
+                    link.unlink()
+                    link.symlink_to(expected_link, target_is_directory=True)
+                    actions.append(f"repo {name}")
         else:
             package.mkdir()
             (package / config.marker).write_text(source, encoding="utf-8")
@@ -674,7 +709,8 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
         initial_identity = ((initial_stat.st_dev, initial_stat.st_ino) if initial_stat else None)
         existing = {item.name: item for item in output.iterdir()} if output.exists() else {}
         for name, package in sorted(existing.items()):
-            _assert_package_dir(package, config, stale=name not in expected, layers=layers)
+            _assert_package_dir(package, config, stale=name not in expected, layers=layers,
+                                allow_inherited_repo_migration=True)
         for name, (content, source) in expected.items():
             package = existing.get(name)
             if package is None:
@@ -716,7 +752,8 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
             if current_identity != initial_identity:
                 raise RuntimeError("skill output changed during build; retry")
             for name, package in sorted(existing.items()):
-                _assert_package_dir(package, config, stale=name not in expected, layers=layers)
+                _assert_package_dir(package, config, stale=name not in expected, layers=layers,
+                                    allow_inherited_repo_migration=True)
             # Initial publication creates an empty owned directory without
             # replacing an existing path; subsequent publication exchanges it.
             created = False

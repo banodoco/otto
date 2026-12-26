@@ -530,5 +530,84 @@ class InheritedWheelTests(unittest.TestCase):
             self.assertEqual(list(destination.iterdir()), [])
 
 
+class InheritedRepoLinkMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="otto-inherited-repo-link-")
+        self.addCleanup(self.temp.cleanup)
+        self.scratch = Path(self.temp.name).resolve()
+        self.workspace = self.scratch / "workspace"
+        local_fixture(self.workspace)
+        self.config = load_skill_config(self.workspace)
+
+    def test_build_migrates_inherited_repo_link_from_prior_otto_checkout_or_wheel(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        expected_target = os.readlink(link)
+
+        prior_checkout = self.scratch / "prior-checkout"
+        (prior_checkout / "guidance").mkdir(parents=True)
+        link.unlink()
+        link.symlink_to(prior_checkout, target_is_directory=True)
+
+        errors = check_packages(self.workspace, self.config)
+        self.assertTrue(any("expected canonical repo link" in error for error in errors), errors)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("repo otto-stand-up", actions)
+        self.assertEqual(os.readlink(link), expected_target)
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_migrates_inherited_repo_link_when_prior_wheel_root_deleted(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        expected_target = os.readlink(link)
+
+        deleted_wheel_root = self.scratch / "old-venv" / "lib" / "python3.12" / "site-packages" / "otto" / "_assets"
+        link.unlink()
+        link.symlink_to(deleted_wheel_root, target_is_directory=True)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("repo otto-stand-up", actions)
+        self.assertEqual(os.readlink(link), expected_target)
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_retires_stale_inherited_package_with_prior_otto_repo_link(self):
+        build_packages(self.workspace, self.config)
+        stale_package = self.workspace / ".generated" / "skills" / "otto-obsolete"
+        stale_package.mkdir()
+        (stale_package / self.config.marker).write_text(
+            "otto:guidance/workstreams/obsolete.md\n"
+            "version: 0.6.0\n"
+            "sha256: " + "0" * 64 + "\n",
+            encoding="utf-8",
+        )
+        (stale_package / "SKILL.md").write_text("# Obsolete\n", encoding="utf-8")
+        prior_checkout = self.scratch / "prior-checkout"
+        (prior_checkout / "guidance").mkdir(parents=True)
+        (stale_package / "repo").symlink_to(prior_checkout, target_is_directory=True)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("retired otto-obsolete", actions)
+        self.assertFalse(stale_package.exists())
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_refuses_foreign_inherited_repo_link_without_mutation(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        foreign_existing = self.scratch / "foreign-dir"
+        foreign_existing.mkdir()
+
+        for target in (foreign_existing, self.scratch / "foreign-missing", Path("../foreign-rel")):
+            with self.subTest(target=str(target)):
+                link.unlink()
+                link.symlink_to(target, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "expected canonical repo link"):
+                    build_packages(self.workspace, self.config)
+                self.assertEqual(os.readlink(link), str(target))
+
+
 if __name__ == "__main__":
     unittest.main()
