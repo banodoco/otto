@@ -493,6 +493,14 @@ def continuation_link(body, field: str):
 
 # --- Write transport ------------------------------------------------------
 
+def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
+                          dry_run: bool = False) -> dict:
+    """Check or repair a root binding through the same writer as board posts."""
+    from .effects import repair_board_root_run as repair
+
+    return repair(repo, root, run=run, dry_run=dry_run)
+
+
 def post_message(repository: str, issue: int, message: BoardMessage, *,
                  run: str, actor: str, actor_session: str,
                  extra_types: Mapping[str, str] | None = None,
