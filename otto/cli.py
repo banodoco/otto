@@ -37,7 +37,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="otto",
         description="An importable framework for Markdown-first organisations.",
         epilog=(
-            "Commands: new, settings, upgrade, list, check, views generate, skills build, "
+            "Commands: today, work, new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
             "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture, packs check."
@@ -46,6 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
+    from .dated_cli import add_commands as add_dated_commands
+    add_dated_commands(commands)
 
     new = commands.add_parser("new", help="create a starter workspace, or a project pack inside one")
     new.add_argument("directory", type=Path,
@@ -4775,6 +4777,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
         exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
+        if args.command in ("today", "work"):
+            from .dated_cli import run as run_dated
+            return run_dated(args)
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
                 return _new_project(args)

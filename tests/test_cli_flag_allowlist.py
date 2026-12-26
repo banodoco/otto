@@ -34,6 +34,14 @@ def _flag_inventory(parser, path=()):
 #: verb -> the exact set of flags P3-2 accepts for it.
 ALLOWLIST = {
     '(root)': frozenset({'--root', '--version'}),
+    'today': frozenset({'--actor', '--at', '--day', '--json', '--source', '--view', '--week', '--zone'}),
+    'work': frozenset(),
+    'work calendar': frozenset({'--at', '--json', '--kind', '--revision', '--source', '--stale-days', '--zone'}),
+    'work edit': frozenset({'--apply', '--at', '--json', '--source', '--zone'}),
+    'work insert': frozenset({'--at', '--json', '--source', '--zone'}),
+    'work event': frozenset({'--actor', '--apply', '--at', '--event-id', '--evidence', '--json',
+                            '--offer', '--recorded-at', '--source', '--subject', '--zone'}),
+    'work portfolio': frozenset({'--at', '--audience', '--day', '--json', '--week', '--zone'}),
     'adherence': frozenset({'--artifact-windows', '--json', '--lane', '--now', '--record', '--window-seconds', '--windows'}),
     'agent-test': frozenset({}),
     'agent-test checkout': frozenset({'--artifact-boundary', '--blinded', '--no-prior-artifacts'}),

@@ -1,0 +1,47 @@
+schema = "otto.commitments.v1"
+workspace = "studio"
+record = "project:launch"
+source = "projects/launch/tasks.md"
+
+[[item]]
+id = "B"
+kind = "block"
+summary = "Poster and invitation ready for one review"
+needs = ["studio::document:brief::A"]
+members = ["V", "C"]
+follow_up = "role:producer"
+target = "2027-01-11T14:30:00Z"
+intent = "proposed"
+
+[[item]]
+id = "V"
+kind = "task"
+assignee = "agent:design"
+follow_up = "role:producer"
+target = "2027-01-11T14:00:00Z"
+intent = "proposed"
+
+[[item]]
+id = "C"
+kind = "task"
+assignee = "agent:writing"
+follow_up = "role:producer"
+target = "2027-01-11T13:00:00Z"
+intent = "proposed"
+
+[[item]]
+id = "D"
+kind = "task"
+action = "review"
+assignee = "person:owner"
+follow_up = "role:producer"
+needs = ["B"]
+deadline = "2027-01-11T16:00:00Z"
+intent = "proposed"
+
+[[item]]
+id = "E"
+kind = "task"
+assignee = "role:editor"
+follow_up = "role:producer"
+intent = "proposed"
