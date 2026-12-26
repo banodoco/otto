@@ -75,6 +75,7 @@
 # pattern as #621).
 "actor-agenda" = { stops = [] }
 "momentum-and-stall-visibility" = { stops = [] }
+"project-state-and-handoffs" = { stops = [] }
 "otto-controller" = { stops = [] }
 "verifiable-envelopes-and-otto-dev-adoption" = { stops = [] }
 
