@@ -26,8 +26,9 @@ from .markdown import markdown_heading_anchors
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
+LOWEST_PRIORITY = 5
 _HEADER = {"schema", "workspace", "record", "source", "item"}
-_COMMON = {"id", "kind", "intent", "needs", "hold", "follow_up", *TIMES}
+_COMMON = {"id", "kind", "intent", "needs", "hold", "follow_up", "priority", *TIMES}
 _ACTION = _COMMON | {"assignee", "next_actor", "action", "subject", "holder", "generation"}
 _FIELDS = {"task": _ACTION, "request": _ACTION | {"section", "summary"},
            "block": _COMMON | {"summary", "members"}}
@@ -299,8 +300,16 @@ def _task_inventory(visible, source):
     return tasks
 
 
+def _check_priority(entry, location):
+    if "priority" in entry:
+        value = entry["priority"]
+        _require(type(value) is int and 1 <= value <= LOWEST_PRIORITY,
+                 f"{location}: priority must be an integer from 1 to {LOWEST_PRIORITY}")
+
+
 def _items(data, companion, body):
     workspace, record, source = data["workspace"], data["record"], data["source"]
+    _check_priority(data, record)
     visible = _visible(body)
     tasks = _task_inventory(visible, source)
     task_ids = set(tasks)
@@ -312,6 +321,7 @@ def _items(data, companion, body):
                  f"unknown kind or fields for {kind}")
         key = _id(item.get("id"))
         ref = _qualified(workspace, record, key)
+        _check_priority(item, ref)
         intent = item.get("intent", "proposed")
         _require(intent in ("proposed", "confirmed"), f"{ref}: invalid intent")
         for field in ("assignee", "next_actor", "follow_up"):
@@ -338,6 +348,11 @@ def _items(data, companion, body):
                     members=_refs(item, "members", workspace, record),
                     starts=[item["not_before"]] if "not_before" in item else [],
                     inherited_holds=[])
+        # Only the owning record supplies a default. Blocks can overlap.
+        if "priority" in item:
+            node["priority_source"] = "item"
+        elif "priority" in data:
+            node.update(priority=data["priority"], priority_source="record")
         if kind == "task":
             _require(key in tasks, f"{ref}: missing or duplicate task row")
             _task(tasks.pop(key), workspace, record, node, task_ids)
@@ -467,7 +482,7 @@ def _bundle(fd, paths, overrides):
         _require(path.name == "commitments.toml", "expected a commitments.toml path")
         try:
             data = tomllib.loads(capture(path))
-            _require(_HEADER <= data.keys() <= _HEADER | {"event", "zone"}
+            _require(_HEADER <= data.keys() <= _HEADER | {"event", "zone", "priority"}
                      and data["schema"] == SCHEMA, "invalid header or schema")
             _require(data["workspace"] == workspace, "workspace mismatch")
             record = _record(data["record"])

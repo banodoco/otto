@@ -117,6 +117,7 @@ Use one UTF-8 `commitments.toml` beside each selected Markdown source, one selec
 | --- | --- |
 | `schema`, `workspace` | Use `otto.commitments.v1` and the exact local `[workspace].name` from `otto.toml`. Resolve a workspace name to one trusted root. |
 | `record`, `source` | Use the stable typed record, such as `project:launch`, `piece:trailer` or a durable local `document:portfolio` alias. Use a workspace-relative Markdown path with forward slashes. Reject escapes and ambiguous aliases. |
+| `priority` | Optional integer from 1 (highest) to 5 on compatible readers. Set it in the header for a record default or inside a task, request or block to override it in either direction. Remove the override to inherit again. A block never passes its priority to members. Priority orders a private list after hard deadlines and leaves readiness unchanged. |
 | `id` | Unique within the record. Use ASCII letters and digits with single internal hyphens or dots. Preserve case. An actor, date or heading can change without changing this ID. Never reuse a retired key. |
 | `kind = "task"` | Match every ID in the selected table exactly once. The table owns the outcome, route, prerequisites, scope, proof and progress. Preserve completed and superseded rows. |
 | `kind = "request"` | Supply a short actionable `summary` and `section` matching exactly one live second-level heading without the `## ` prefix. Multiple requests can share that section. Record decisions and evidence in the source. |

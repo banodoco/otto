@@ -13,7 +13,7 @@ from .core.task_text import _tables
 from .dated_source import TIMES, _id, _require, _text, _visible, read_sources
 
 _FIELDS = {"companion", "block", "after", "tasks", "before"}
-_SCHEDULE = {"id", "follow_up", "intent", "hold", *TIMES}
+_SCHEDULE = {"id", "follow_up", "intent", "hold", "priority", *TIMES}
 _COLUMNS = {"outcome", "route", "scope", "proof"}
 _ALLOWED = _SCHEDULE | _COLUMNS | {"assignee", "next_actor", "action", "needs", "subject"}
 

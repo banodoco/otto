@@ -30,7 +30,8 @@ source line. A structural release in a proposal is hypothetical.
 | For this question | Choose |
 | --- | --- |
 | What needs attention on this day, including overdue and waiting items? | `--view day --day 2027-01-11 --zone Europe/London` |
-| What can this person handle? | `--actor person:owner --view ready` |
+| Which ready actions need this person next? | `--next-actor person:owner --view ready` |
+| Which proposals and open requests need this person next? | `--next-actor person:owner --view chairman` |
 | Which human asks should the coordinator consolidate? | `--view chairman` |
 | Who follows a missed check or pickup? | `--view lead --actor role:producer` |
 | What is blocked or lacks a date? | Run `--view waiting` and `--view unscheduled` |
@@ -166,3 +167,51 @@ Refresh after a source changes or a grant is withdrawn. Resolve a decision
 at its owning source. Use the [calendar comparison](dated-calendar.md) for
 existing timed outcomes, and the [implementation contract](dated-work-contract.md)
 for exact admission and recovery semantics.
+
+## Optional priority in a private view
+
+The reader accepts a default on the owning record and an optional value on each item.
+For example, the following companion proposes a P1 review within a P3 brief.
+
+```toml
+schema = "otto.commitments.v1"
+workspace = "studio"
+record = "document:brief"
+source = "documents/brief.md"
+priority = 3
+
+[[item]]
+id = "review"
+kind = "request"
+section = "Choose the opening"
+summary = "Compare both playable versions and choose one."
+action = "review"
+assignee = "role:producer"
+next_actor = "person:owner"
+follow_up = "role:producer"
+priority = 1
+intent = "proposed"
+```
+
+Use integers from 1 (highest) to 5. A task, request or block can raise or
+lower its record's priority. A block never passes its priority to members.
+Use `work edit` with `"set":{"priority":null}` to remove an item override and
+inherit again. Review a record default change or removal as a source patch.
+Only items without overrides follow that change.
+
+`--next-actor` matches `next_actor`, falling back to `assignee`. Use `--actor`
+instead to include work the person holds, or to match `follow_up` in the
+lead view. A review with its own evidence or prerequisites can use a separate
+request. Check the state and prerequisites before acting on a proposal.
+
+Private JSON rows show `priority` and `priority_source` (`item` or `record`)
+only when ranked. Overdue work and earlier deadlines retain precedence.
+Within equal deadlines, or when deadlines are absent, priority precedes
+the number of immediate releases and the target. Unranked rows sort with P5.
+Text output groups this order by section or day.
+
+Changing rank preserves receipts, eligibility, timing and execution limits.
+It changes the source revision, so any portfolio grant needs a refresh.
+Neither rank nor its origin is a grantable field. Keep private preferences
+in a private proposal. Older strict readers reject `priority`, so check
+reader compatibility before adding it.

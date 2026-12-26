@@ -35,7 +35,9 @@ def add_commands(commands):
     today = commands.add_parser("today", help="show private dated work, decisions and dependencies")
     _clock(today)
     _day(today)
-    today.add_argument("--actor", help="typed next actor, holder, or accountable holder in lead view")
+    who = today.add_mutually_exclusive_group()
+    who.add_argument("--actor", help="typed next actor, holder, or accountable holder in lead view")
+    who.add_argument("--next-actor", help="only work whose next step belongs to this typed actor")
     today.add_argument("--view", choices=_VIEWS, default="all", help="narrow the private list")
 
     work = commands.add_parser("work", help="edit dated work or read an authorised portfolio")
@@ -188,8 +190,9 @@ def _when(row, field):
 
 def _priority(row):
     return ("overdue" not in row["date_flags"], _when(row, "deadline"),
-            -len(row.get("releases", ())), _when(row, "target"), row.get("ref", ""),
-            row.get("workspace", ""), row["id"])
+            row.get("priority", dated_source.LOWEST_PRIORITY),
+            -len(row.get("releases", ())), _when(row, "target"),
+            row.get("ref", ""), row.get("workspace", ""), row["id"])
 
 
 def _week(view, first, display):
@@ -232,12 +235,14 @@ def _week(view, first, display):
 def _report(args, at, display):
     if args.command == "today":
         from .dated_work import snapshot
-        if args.actor:
-            dated_source.actor(args.actor)
+        if args.actor is not None or args.next_actor is not None:
+            dated_source.actor(args.actor if args.actor is not None else args.next_actor)
         report = snapshot(args.root, args.source, at=at, zone=args.zone,
                           observed_at=datetime.now(timezone.utc).isoformat())
         report["view"] = args.view
-        report["items"] = [i for i in report["items"] if _select(i, args.view, args.actor)]
+        report["items"] = [i for i in report["items"]
+                           if (args.next_actor is None or i["actor"] == args.next_actor)
+                           and _select(i, args.view, args.actor)]
     else:
         from .dated_portfolio import portfolio
         report = portfolio(args.manifest, at=at, zone=args.zone, audience=args.audience)
@@ -247,9 +252,17 @@ def _report(args, at, display):
     return report
 
 
+def _planning_details(item):
+    details = _date_details(item)
+    if "priority" in item:
+        origin = " from record" if item["priority_source"] == "record" else ""
+        details.insert(0, f"P{item['priority']}{origin}")
+    return details
+
+
 def _line(item):
     key = item.get("ref") or item["workspace"] + "::" + item["id"]
-    details = _date_details(item)
+    details = _planning_details(item)
     details.extend(flag.replace("_", " ") for flag in item["date_flags"] if flag != "today")
     line = f"- [{item['state']}] {item['summary']}  ·  {key}"
     if details:
@@ -362,8 +375,8 @@ def _print_edit(report):
                 print(f"  {label.capitalize()} · absent")
                 continue
             needs = ", ".join(item["requires"]) or "none"
-            dates = " · ".join(_date_details(item)) or "undated"
-            print(f"  {label.capitalize()} · {item['state']} · requires {needs} · {dates}")
+            details = " · ".join(_planning_details(item)) or "undated"
+            print(f"  {label.capitalize()} · {item['state']} · requires {needs} · {details}")
     for label in ("newly_blocked", "newly_unblocked", "newly_ready", "invalidated", "affected_holders"):
         if report[label]:
             print(label.replace("_", " ").capitalize(), " · ", ", ".join(report[label]))
