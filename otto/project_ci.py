@@ -20,7 +20,7 @@ import unittest
 
 POLICY = ".github/project-ci.toml"
 PACK = ("plan.md", "inputs.md", "tasks.md")
-PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
+PROJECT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 INVALID = (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError)
 
 
@@ -47,15 +47,19 @@ def _config(base, path):
 def _project_root(base, workspace):
     prefix = "" if workspace == "." else _relative(workspace) + "/"
     config = _config(base, prefix + "otto.toml")
+    # Accept only known layouts. Do not execute adapter code or a
+    # workspace-supplied regular expression to authorize omissions.
+    identity = config.get("ids", {}).get("project", {}).get("policy", "slug")
+    pattern = {"slug": PROJECT, "NN-slug": re.compile(r"[0-9]{2,}-[a-z0-9]+(?:-[a-z0-9]+)*")}[identity]
     # Native [kinds.project] and adapter-backed [[record_kinds]].
     kind = config.get("kinds", {}).get("project")
     adapters = [k for k in config.get("record_kinds", []) if k["name"] == "project"]
-    if kind is not None and not adapters:
-        return prefix + _relative(kind["folder"])
+    if kind is not None and not adapters and "files" not in kind:
+        return prefix + _relative(kind["folder"]), pattern
     if kind is None and len(adapters) == 1:
         adapter = adapters[0]
         if adapter.get("pack") is True and adapter["files"] == ["*/plan.md"]:
-            return prefix + _relative(config["paths"][adapter["root"]])
+            return prefix + _relative(config["paths"][adapter["root"]]), pattern
     raise ValueError("unsupported project layout")
 
 
@@ -64,7 +68,7 @@ def classify(base, candidate, workspace="."):
     full = ("full", ())
     try:
         base, candidate = _resolve(base), _resolve(candidate)
-        root = _project_root(base, workspace)
+        root, pattern = _project_root(base, workspace)
         raw = _git("diff", "--raw", "-z", "--no-renames", "--no-ext-diff",
                    "--no-textconv", "--ignore-submodules=none", base, candidate, "--")
         fields = raw.decode().split("\0")
@@ -79,7 +83,7 @@ def classify(base, candidate, workspace="."):
             file = PurePosixPath(path)
             project = file.parent.name
             if (str(file.parent.parent) != root
-                    or not PROJECT.fullmatch(project)
+                    or not pattern.fullmatch(project)
                     or file.name not in PACK):
                 return full
             projects.add(project)
@@ -296,8 +300,10 @@ def run(root, args):
                 or (args.scope is not None and args.scope != selection.scope)
                 or (args.projects is not None and args.projects != " ".join(selection.projects))):
             raise ValueError("focused checkout disagrees with the trusted project plan")
+        if _git("diff", "--no-ext-diff", "--name-only", "-z", head, "--"):
+            raise ValueError("focused checks require a clean tracked checkout")
         passed = run_tests(selection)
-        if head != _resolve("HEAD"):
+        if head != _resolve("HEAD") or _git("diff", "--no-ext-diff", "--name-only", "-z", head, "--"):
             raise ValueError("checkout changed during project validation")
         receipt = dict(version=1, base=base, commit=head, tree=tree, **asdict(selection), passed=passed)
         if args.receipt:

@@ -97,6 +97,13 @@ class ProjectChangesTests(unittest.TestCase):
         self.tasks.write_text("after")
         self.assertEqual(self.scope(), ("tasks", ("beta",)))
 
+    def test_unknown_or_mismatched_identity_policy_requires_full(self):
+        for policy in ("NN-slug", "regex", "other"):
+            self.config.write_text(f'[kinds.project]\nfolder="work/briefs"\n[ids.project]\npolicy="{policy}"\n')
+            self.base = self.commit()
+            self.tasks.write_text(policy)
+            self.assertEqual(self.scope(), FULL)
+
 
     def policy(self):
         dest = Path(".github/project-ci.toml")
@@ -182,6 +189,9 @@ class ProjectChangesTests(unittest.TestCase):
             self.assertNotEqual(self.cli("plan", "--github", **{**env, **update}).returncode, 0)
         for option, value in [("--tree", head), ("--scope", "project"), ("--projects", "alpha")]:
             self.assertNotEqual(self.cli("run", option, value).returncode, 0)
+        self.tasks.write_text("uncommitted")
+        self.assertIn("clean tracked checkout", self.cli("run").stderr)
+        self.git("restore", str(self.tasks))
         proc = self.cli("run", "--projects", "beta", "--tree", tree, "--scope", "tasks",
                         "--receipt", "report.json")
         self.assertEqual(proc.returncode, 0, proc.stderr)
