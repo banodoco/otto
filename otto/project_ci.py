@@ -47,23 +47,38 @@ def _config(base, path):
 def _project_root(base, workspace):
     prefix = "" if workspace == "." else _relative(workspace) + "/"
     config = _config(base, prefix + "otto.toml")
-    # Accept only known layouts. Do not execute adapter code or a
-    # workspace-supplied regular expression to authorize omissions.
-    identity = config.get("ids", {}).get("project", {}).get("policy", "slug")
-    pattern = {"slug": PROJECT, "NN-slug": re.compile(r"[0-9]{2,}-[a-z0-9]+(?:-[a-z0-9]+)*")}[identity]
-    # Native [kinds.project] and adapter-backed [[record_kinds]].
-    kind = config.get("kinds", {}).get("project")
-    adapters = [k for k in config.get("record_kinds", []) if k["name"] == "project"]
-    if kind is not None and not adapters and "files" not in kind:
-        return prefix + _relative(kind["folder"]), pattern
-    if kind is None and len(adapters) == 1:
-        adapter = adapters[0]
-        if adapter.get("pack") is True and adapter["files"] == ["*/plan.md"]:
-            return prefix + _relative(config["paths"][adapter["root"]]), pattern
-    raise ValueError("unsupported project layout")
+    # Mirror the two declaration forms without loading candidate adapters.
+    # Compact kinds default a folder to a pack with a parent-derived ID.
+    if "kinds" in config:
+        kind = config["kinds"]["project"]
+        if ("record_kinds" in config or "ids" in config or "files" in kind
+                or kind.get("pack", True) is not True):
+            raise ValueError("unsupported compact project layout")
+        folder, identity = kind["folder"], kind.get("id", {})
+    else:
+        kind, = [k for k in config["record_kinds"] if k["name"] == "project"]
+        if kind.get("pack") is not True or kind["files"] != ["*/plan.md"]:
+            raise ValueError("unsupported project layout")
+        folder, identity = config["paths"][kind["root"]], config.get("ids", {}).get("project", {})
+    reader = kind.get("reader", "headers")
+    source = "adapter" if reader == "adapter" else "parent"
+    if (reader not in ("headers", "frontmatter", "adapter")
+            or identity.get("source", source) != source or "pattern" in identity):
+        raise ValueError("unsupported project identity")
+    # Never use a workspace-supplied regex to authorize omissions.
+    patterns = {"slug": PROJECT, "NN-slug": re.compile(r"[0-9]{2,}-[a-z0-9]+(?:-[a-z0-9]+)*")}
+    return prefix + _relative(folder), patterns[identity.get("policy", "slug")]
 
 
-def classify(base, candidate, workspace="."):
+def _require_packs(base, root, pattern, projects):
+    entries = _git("ls-tree", "-r", "-z", base, "--", root).decode().split("\0")
+    regular = {row.split("\t", 1)[1] for row in entries if row.startswith("100644 blob ")}
+    for name in projects:
+        if not pattern.fullmatch(name) or not all(f"{root}/{name}/{leaf}" in regular for leaf in PACK):
+            raise ValueError(f"{POLICY}: unknown or incomplete project {name}")
+
+
+def classify(base, candidate, workspace=".", *, required_projects=()):
     """Return (scope, sorted folder names). Any uncertainty takes full CI."""
     full = ("full", ())
     try:
@@ -91,11 +106,7 @@ def classify(base, candidate, workspace="."):
                 scope = "project"
         # A matching file name alone does not establish a project. With only
         # 100644 modifications above, this also proves the candidate shape.
-        packs = {f"{root}/{name}/{leaf}" for name in projects for leaf in PACK}
-        entries = _git("ls-tree", "-r", "-z", base, "--", root).decode().split("\0")
-        regular = {row.split("\t", 1)[1] for row in entries if row.startswith("100644 blob ")}
-        if not packs <= regular:
-            return full
+        _require_packs(base, root, pattern, projects.union(required_projects))
         return scope, tuple(sorted(projects))
     except INVALID:
         return full
@@ -118,13 +129,16 @@ def _policy(base):
     if (set(policy) - {"by_project"} != {"version", "workspace", "test_dir", "tasks", "project"}
             or type(policy["version"]) is not int or policy["version"] != 1):
         raise ValueError(f"{POLICY}: expected a version 1 policy")
-    _relative(policy["test_dir"])
+    directory = _relative(policy["test_dir"])
+    if not _git("ls-tree", "-d", base, "--", directory).startswith(b"040000 tree "):
+        raise ValueError(f"{POLICY}: invalid test directory {directory}")
     extra = policy.get("by_project", {})
     if not isinstance(extra, dict) or not all(PROJECT.fullmatch(key) for key in extra):
         raise ValueError(f"{POLICY}: invalid project names")
     for group in (policy["tasks"], policy["project"], *extra.values()):
         if (not isinstance(group, list) or not group or len(set(group)) != len(group)
-                or any(not re.fullmatch(r"test_\w+(?:\.\w+)*", name, re.ASCII) for name in group)):
+                or any(not re.fullmatch(r"(?:[a-zA-Z_]\w*\.)*test_\w+(?:\.\w+)*", name, re.ASCII)
+                       for name in group)):
             raise ValueError(f"{POLICY}: expected distinct unittest names in each group")
     if set(policy["tasks"]) & set(policy["project"]):
         raise ValueError(f"{POLICY}: project tests must add to the task tests")
@@ -134,7 +148,10 @@ def _policy(base):
 def check_inventory(test_ids, revision="HEAD"):
     """Catch obsolete selectors while the entire suite is already discovered."""
     test_ids = set(test_ids)
-    policy = _policy(_resolve(revision))
+    base = _resolve(revision)
+    policy = _policy(base)
+    root, pattern = _project_root(base, policy["workspace"])
+    _require_packs(base, root, pattern, policy.get("by_project", {}))
     groups = (policy["tasks"], policy["project"], *policy.get("by_project", {}).values())
     names = {name for group in groups for name in group}
     for name in sorted(names):
@@ -149,7 +166,8 @@ def plan(base, candidate):
     try:
         base = _resolve(base)
         policy = _policy(base)
-        scope, projects = classify(base, candidate, policy["workspace"])
+        scope, projects = classify(base, candidate, policy["workspace"],
+                                   required_projects=policy.get("by_project", {}))
         if scope == "full":
             return Plan()
         tests = list(policy["tasks"])

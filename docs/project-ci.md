@@ -37,10 +37,12 @@ base, tree, scope, projects, selectors and passing test IDs.
 1. Place a reviewed `.github/project-ci.toml` at the Git root. Use version 1,
    the workspace directory relative to that root (`.` is allowed), a
    repository-relative `test_dir`, and nonempty `tasks` and `project` lists.
-   Each entry names a unittest module, class or method. The optional
+   Each entry names a unittest module, class or method, including modules
+   inside packages such as `unit.test_records`. The optional
    `[by_project]` table maps exact folder names to extra test lists. A
    multi-project edit takes their union once. The full census rejects
-   stale test names and overlapping module or class selectors.
+   stale project folders, missing test directories, stale test names and
+   overlapping module or class selectors.
    Include tests that read the live workspace indirectly, including copies
    made by fixtures. Keep cross-project and publication checks independent.
 2. Run [the standalone planner](../otto/project_ci.py) with Python 3.11+

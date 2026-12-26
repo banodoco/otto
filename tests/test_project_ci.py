@@ -98,12 +98,17 @@ class ProjectChangesTests(unittest.TestCase):
         self.assertEqual(self.scope(), ("tasks", ("beta",)))
 
     def test_unknown_or_mismatched_identity_policy_requires_full(self):
-        for policy in ("NN-slug", "regex", "other"):
-            self.config.write_text(f'[kinds.project]\nfolder="work/briefs"\n[ids.project]\npolicy="{policy}"\n')
+        for extra in ('pack=false', 'id.source="stem"', 'id.policy="NN-slug"',
+                      'id.policy="regex"', 'id.policy="other"', '[ids.project]\npolicy="slug"'):
+            self.config.write_text(f'[kinds.project]\nfolder="work/briefs"\n{extra}\n')
             self.base = self.commit()
-            self.tasks.write_text(policy)
-            self.assertEqual(self.scope(), FULL)
-
+            self.tasks.write_text(extra)
+            self.assertEqual(self.scope(), FULL, extra)
+        self.config.write_text('[kinds.project]\nfolder="work/briefs"\n'
+                               '[kinds.project.id]\npolicy="slug"\nsource="parent"\n')
+        self.base = self.commit()
+        self.tasks.write_text("valid compact project")
+        self.assertEqual(self.scope(), ("tasks", ("beta",)))
 
     def policy(self):
         dest = Path(".github/project-ci.toml")
@@ -173,6 +178,31 @@ class ProjectChangesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "test_beta"):
             check_inventory(ids)
         check_inventory([*ids, "test_beta.T.test_a"])
+        policy.write_text(policy.read_text().replace('beta=[', 'typo=['))
+        base = self.commit()
+        self.tasks.write_text("edit after typo")
+        self.assertEqual(plan(base, self.commit()), Plan())
+        with self.assertRaisesRegex(ValueError, "typo"):
+            check_inventory([*ids, "test_beta.T.test_a"])
+
+    def test_nested_unittest_groups_require_a_real_test_directory(self):
+        policy = self.policy()
+        policy.write_text(policy.read_text().replace("test_sample.", "unit.test_sample."))
+        Path("scripts/unit").mkdir()
+        Path("scripts/unit/__init__.py").touch()
+        Path("scripts/test_sample.py").rename("scripts/unit/test_sample.py")
+        base = self.commit()
+        self.tasks.write_text("changed")
+        head = self.commit()
+        self.assertEqual(plan(base, head).tests, ("unit.test_sample.Tasks",))
+        checked = self.cli("run")
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        policy.write_text(policy.read_text().replace('test_dir = "scripts"', 'test_dir = "absent"'))
+        base = self.commit()
+        self.tasks.write_text("again")
+        self.assertEqual(plan(base, self.commit()), Plan())
+        with self.assertRaisesRegex(ValueError, "invalid test directory"):
+            check_inventory([])
 
     def test_trusted_merge_receipt_and_missed_failure_control(self):
         self.policy()
