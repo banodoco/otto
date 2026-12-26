@@ -6,6 +6,10 @@
 
 **Scope decision:** On 26 December 2026 the owner asked Codex to prepare and manage this project, organise parallel delivery, inform the Otto Lead and place Astra Max checks at consequential points. The owner selected the first three workspace roles and deferred wider adoption. The request covers project setup and execution readiness. It does not start implementation or a live run.
 
+**Authoring decision, 26 December 2026.** The owner then requested immediate preparation of the first three source migrations and a shared Otto workstream so contributors can specify new work while development proceeds. Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) from [#974](https://github.com/banodoco/otto/pull/974). Review source-local proposals independently. Keep every item proposed until reconciled with the source. RS1 decides durable semantics before dependent implementation. No rollout, new appointment or execution permission follows.
+
+**Coordination.** The [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225) recognises this manager for setup. The Lead found no standing allocation for WM-9, WM-10 or Actor Agenda in the public delivery records. Relevant consumer proposals exist outside those records. The manager found no assignee, active reservation or accepted handoff in the inspected consumer PRs. Verify the authors' current custody and any unlisted work before PT-01 closes. The requested coordination checkpoint is 27 December 2026 at 06:15 UTC. This is a follow-up check, not a delivery deadline.
+
 **Prior art:** The inspected baseline is [Otto 663c01b8](https://github.com/banodoco/otto/commit/663c01b88e1a682fec2a9f0136d771677fbdcc76). [Task rows](../../../otto/templates.py) preserve original outcomes, IDs and dependencies. [Milestones](../../../otto/milestones.py) handle located prerequisites, cycles and date comparisons. [Time snapshots](../../../otto/time_snapshot.py) expose civil days and read scope. [Chunks](../../../otto/chunks.py) check bounded PR admission. A reusable, dated task group with its own entry and completion rules still needs an explicit representation.
 
 **Approach:** Define stable action identity once. Preserve source lifecycle, checkable decisions and actor custody. Keep the existing day feed compatible. Prepare source-local mappings against the accepted fields while the shared reader is built. A central editable copy would duplicate decisions and carry private data into a second permission domain. Changing all task table shapes first would tie migration to simultaneous upgrades.
@@ -16,13 +20,13 @@
 
 **Review rounds:** The owner requested Astra Max at appropriate points. The manager selected RS1, RS2 and R, at most one independent read-only round per stage, subject to the separate human-approved registration and acceptance of this plan. No rounds have been launched. No allowance changes in any other project.
 
-**Run start:** Pending. Codex is the accountable planning and integration manager under the owner’s setup request. The [Lead board](https://github.com/banodoco/otto/issues/174) is the coordination route. No release, lane, host, review reservation, spending authority, execution grant, deployment, external publication or production migration follows from this record. Record actual authority, placement, responsible sessions and current revisions before dispatch.
+**Run start:** Pending for implementation. Codex is the accountable planning and integration manager under the owner’s setup request. The [Lead board](https://github.com/banodoco/otto/issues/174) is the coordination route. No release, lane, host, review reservation, spending authority, execution grant, deployment, external publication or production migration follows from this record. Record actual authority, placement, responsible sessions and current revisions before dispatch.
 
 ## Existing ownership and waits
 
 | Interface | Reuse and outstanding dependency |
 | --- | --- |
-| [Workspace management](../workspace-management/tasks.md) | [The post-RS1 ruling](https://github.com/banodoco/otto/issues/176#issuecomment-7976058211) cleared WM-9 and WM-10. Return evidence to their current holders. Preserve their review history. WM-2/3 cover history and day reconciliation. Require WM-5 before resolving a live cross-workspace edge. Preserve WM-4/6/7, R and WM-8 separately. |
+| [Workspace management](../workspace-management/tasks.md) | [The post-RS1 ruling](https://github.com/banodoco/otto/issues/176#issuecomment-7976058211) cleared WM-9 and WM-10. Reconcile existing consumer work with its authors and route evidence to confirmed holders. Preserve their review history. WM-2/3 cover history and day reconciliation. Require WM-5 before resolving a live cross-workspace edge. Preserve WM-4/6/7, R and WM-8 separately. |
 | [Membership proposal](https://github.com/banodoco/otto/issues/174#issuecomment-8017535187) | Leave #913 and #914 disposition with the owner and Lead. Keep any accepted WM-11 after WM-10. A flat permitted list remains usable meanwhile. A fixture cannot claim a registered parent. |
 | [Actor agenda](../actor-agenda/tasks.md) and [Momentum](../momentum-and-stall-visibility/tasks.md) | Confirm AG-1 identity, AG-2 visibility, AG-3 and AG-H authority, and AG-5 non-software coverage with their owners. Use existing movement evidence where available. Queued work has no presumed allocation. |
 | [Dispatch](../task-dispatch-and-flow/tasks.md) and [P2](../p2-decision-and-commit-boundary/tasks.md) | Reuse the TD-3 holder, TD-4 progress and TD-6b queue boundaries. Confirm the accepted commit interface and grants. Reconcile [#919](https://github.com/banodoco/otto/issues/174#issuecomment-8021475835) and [#934](https://github.com/banodoco/otto/issues/174#issuecomment-8063103946) with the Lead. Neither proposal is assumed landed. |
@@ -44,7 +48,7 @@ Reserve once per stage. Record each verdict as a distinct, linked ACCEPT or HOLD
 ## Owner decisions
 
 - **Recorded on 26 December 2026.** The owner assigned coordination of the dated-task initiative to Codex and requested setup, a task graph, targeted Astra Max review and notice to the Otto Lead. Preserve current delivery holders pending explicit transfer.
-- **Pending before start.** Accept the registration and project boundaries, then place the work or keep it queued. Recommend a bounded integration effort with named consumers and disjoint scopes. Reconcile any overlapping work with the Lead first.
+- **Pending before implementation.** Accept the registration and project boundaries, then place the work or keep it queued. Recommend a bounded integration effort with named consumers and disjoint scopes. Reconcile any overlapping work with the Lead first.
 - **Pending at each source.** Confirm the display zone, actual local holder, source audience and permitted fields. Recommend local-only until each grant is explicit. Never infer a new owner or move a date in the absence of an answer.
 - **Pending before PT-18.** Choose limited live use or continue the passive trial. Recommend one reversible internal handoff after all blocking findings close. No automatic expansion.
 
@@ -54,4 +58,4 @@ The public working baseline is banodoco/otto at 663c01b88e1a682fec2a9f0136d77167
 
 ## References
 
-[Management gap](../../gaps/no-view-across-workspaces.md) · [Task amendments](../../../guidance/workstreams/amend-plan.md) · [Actor agenda](../actor-agenda/tasks.md) · [Current Lead coordination](https://github.com/banodoco/otto/issues/174#issuecomment-8097419089)
+[Management gap](../../gaps/no-view-across-workspaces.md) · [Task amendments](../../../guidance/workstreams/amend-plan.md) · [Actor agenda](../actor-agenda/tasks.md) · [Handoff request](https://github.com/banodoco/otto/issues/174#issuecomment-8098047206) · [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225)

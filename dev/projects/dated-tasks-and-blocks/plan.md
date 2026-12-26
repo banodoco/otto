@@ -15,7 +15,7 @@
 
 **Estimate:** 30–45 person-days. Allow three to four staffed weeks at peak parallelism, subject to owner decisions, review turnaround and prerequisite availability.
 
-**Waiting on:** Registration and plan acceptance, Lead reconciliation of shared work, actual run authority and verification of the Astra Max route.
+**Waiting on:** Human review of [#972](https://github.com/banodoco/otto/pull/972), plan acceptance, confirmation of consumer custody, run authority and verification of the Astra Max route. The Lead acknowledged coordination.
 
 [Decisions and reviews](inputs.md) · [Task graph](tasks.md) · [First assignments and acceptance example](start.md)
 
@@ -35,9 +35,11 @@ Keep project task rows, document evidence and authority at source. Add the commo
 
 ## Sequence and readiness
 
+**Open now.** Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) to author proposals. Each of the first three workspaces can reconcile its own migration independently. This project's [companion file](commitments.toml) maps the same IDs as its task table. No authoring change consumes a review round or starts a run.
+
 1. Reconcile custody and source revisions. In parallel after the first path is verified, prepare the example, registry checks and the two time consumer proofs. The contract verdict precedes dependent implementation.
-2. Build the reader, queue, edit preview, receipts and local mappings in disjoint scopes. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
-3. Exercise the permitted first day while completing the inventory and the full graph. Reconcile the two actor views, authorised parent totals and an inserted prerequisite on one combined revision.
+2. Build the reader, queue, edit preview and receipts in disjoint scopes. Compare the prepared local mappings with the accepted contract. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
+3. After audience review, overlap the owner-local walkthrough, full permitted read and disposable edit checks when their respective inputs are ready. Reconcile the two actor views, authorised parent totals and an inserted prerequisite on one combined revision.
 4. Qualify the exact candidate before a separately authorised, reversible pilot. Exercise five working days, prove rollback and decide expansion.
 
 The [task table](tasks.md) owns progress and dependency edges. Do not book release capacity from this estimate. A queued project, accepted plan, running assignment, approved live action and deployed consumer are distinct states.

@@ -4,6 +4,12 @@
 
 **Queued.** This brief prepares the first assignments. Confirm the accepted plan, actual source revisions, capacity, permission and run record before starting them.
 
+## Authoring is open
+
+Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) at the linked revision even on older pins. Reconcile one source at a time. Drafts are ready for source review in all three pilots. The mappings stay local. Keep status, authority and every prerequisite needed for execution in the canonical records. If RS1 changes the contract, convert the proposals together and compare stable keys, dates and expanded edges. Do not start a parallel tracker.
+
+The [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225) confirms coordination. By 27 December at 06:15 UTC, check human review of #972 and reconcile custody of the existing time proposals. Reuse those changes where they pass. Verify the registered base before retargeting #973. No private branch address or source data belongs on a public board.
+
 ## First assignments
 
 The manager reconciles PT-01 first. Capture current sources, owners, known failures, the run and actor bindings, proof path, landing order, authorised limit and escalation route. Check the first assignment’s return path before opening the parallel queue. Do not assign new work to a holder from an earlier run without confirmation.
@@ -12,12 +18,26 @@ The manager reconciles PT-01 first. Capture current sources, owners, known failu
 | --- | --- | --- |
 | PT-02a · contract owner | Synthetic example and expected action IDs, time ordering and dependency edges | Production source edits or migration |
 | PT-05 · registry maintainer | Reconciliation of source identities, custody and management-local actions | Publishing private metadata or changing permissions |
-| PT-08a · first consumer | WM-9 local date change and restore on a disposable copy | Sending unfiltered output to the parent |
-| PT-08b · calendar maintainer | WM-10 fixture coverage for known and unknown read scopes | Shared registration edits or bypass of a failed check |
+| PT-08a · first consumer | Compare the existing WM-9 candidate, change a local date and restore on a disposable copy | Sending unfiltered output to the parent |
+| PT-08b · calendar maintainer | Compare the existing WM-10 candidate on known and unknown read scopes | Shared registration edits or bypass of a failed check |
 
-Prepare PT-02b and PT-03a in parallel from the example. RS1 then releases the reader, source mappings, personal and supervisor views, edit preview and receipt design. Prioritise the first end-to-end read and handoff tests. At peak use up to five disjoint work slots only when authorised and supportable. Keep proof capacity available. This is a demand estimate, never a request to expand a fleet.
+Prepare PT-02b and PT-03a in parallel from the example. RS1 then releases the reader, verification of the proposed mappings, personal and supervisor views, edit preview and receipt design. Prioritise the first end-to-end read and handoff tests. At peak use up to five disjoint work slots only when authorised and supportable. Keep proof capacity available. This is a demand estimate, never a request to expand a fleet.
 
 For each assignment record exact source, revision, allowed functions or records, exclusions, concrete proof command or readback, known failures, current holder, due check and recipient. Split large rows into independently useful assignments. Reserve one writer per contract. Verify the actual candidate, then reconcile consumers and release its reservation. Record progress in [tasks.md](tasks.md) and decisions in [inputs.md](inputs.md). Keep a board message to the decision or evidence it conveys.
+
+## Keep independent results moving
+
+Use a rolling queue. A row can start when its own accepted predecessors, permission and writer are available. No row waits for an entire batch by default. Give priority to a result that unlocks the first joined day or the next review. Keep a second choice for any slot waiting on someone else's decision.
+
+| Opportunity | First work to pull | What can continue independently |
+| --- | --- | --- |
+| After PT-01 | PT-02a, PT-05, PT-08a and PT-08b in four separate scopes | PT-02b and PT-03a split immediately after the example. PT-09a needs only the registry result. |
+| After RS1 | PT-04a, PT-06a, PT-07a and PT-10a unblock the first joined day. Use another available slot for PT-11a or PT-12a | PT-03b, PT-09b fixtures, inventory completion and edit or handoff work can fill openings. The reader writer takes PT-04b next. |
+| After PT-13a | Give the exact synthetic day to RS2 | Keep compatibility, synthetic failure tests, local proof and fixture work moving. Stop real shared reads until audience review and grants. |
+| After RS2 | PT-14a, PT-13b and PT-15b use separate inputs as soon as their own edges clear | PT-09b feeds PT-14b alongside the local walk and full read. PT-16a can proceed on its own handoff proofs. |
+| Integration | PT-16b joins PT-14b, PT-15b and PT-16a on one candidate | PT-17 records that candidate. R and owner go remain mandatory before the limited live pilot. |
+
+Keep a single writer for each changing interface and exact source path. Consumers can use agreed fixtures while the provider changes. Hand back a revision, focused result, remaining blocker and next eligible IDs. When the contract changes, retest affected consumers. Avoid parallel edits to the same table. A manager can integrate independent returned patches without taking over their approval rights.
 
 ## Synthetic example for PT-02a
 
