@@ -1,0 +1,65 @@
+# Dated tasks and blocks
+
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-dated-tasks-and-blocks; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
+<!-- block:delivery-links:end -->
+
+**Project:** Dated tasks and blocks
+
+**Goal:** Give a person and an agent the same dated, editable dependency graph and let a permitted parent see which actions will move work forward.
+
+**Status:** queued
+
+**Owner:** Codex (dated-tasks-manager), accountable for project coordination and integration. POM sponsors the work.
+
+**Estimate:** 30–45 person-days. Allow three to four staffed weeks at peak parallelism, subject to owner decisions, review turnaround and prerequisite availability.
+
+**Waiting on:** Registration and plan acceptance, Lead reconciliation of shared work, actual run authority and verification of the Astra Max route.
+
+[Decisions and reviews](inputs.md) · [Task graph](tasks.md) · [First assignments and acceptance example](start.md)
+
+## Outcome and scope
+
+Open a day, see the work that needs you, answer at its source and see which people or agents can now proceed. Each request shows the exact subject, timing, evidence, immediate releases, responsible holder and person who will follow up. A contributor can insert a required check or a reusable group of tasks, preview the consequences and change a date without silently moving another commitment.
+
+The local Lead or Producer follows unaccepted assignments, missed checks and missing proof. The Chairman carries permitted owner decisions through the existing digest. A private action can stay local to its owner. An answer closes one ask. The subsequent assignment, acknowledgement and verified result remain independently visible.
+
+The first pilot covers a management workspace with its own local work, a publishing workspace and a private project workspace. Keep all source names, permissions, actual task mappings and private evidence in the owning workspaces. Public examples use synthetic data. Later adoption is a separate decision.
+
+## Existing work and decision
+
+Keep project task rows, document evidence and authority at source. Add the common dated action and block rules once in Otto. A workspace must be able to use them on its own. A management workspace reads scoped results. It must not need to execute consumer code or maintain a second editable copy of progress.
+
+[Workspace management](../workspace-management/tasks.md) retains the time producer, consumer proofs, day history, registration and reference work. [Actor agenda](../actor-agenda/tasks.md) owns actor visibility and discharge. [Task dispatch and flow](../task-dispatch-and-flow/tasks.md) owns assignment and receipt semantics. This project owns the dated graph, its use by those interfaces and the three-source acceptance case. The [evidence record](inputs.md) names the outstanding joins and prior holds.
+
+## Sequence and readiness
+
+1. Reconcile custody and source revisions. In parallel after the first path is verified, prepare the example, registry checks and the two time consumer proofs. The contract verdict precedes dependent implementation.
+2. Build the reader, queue, edit preview, receipts and local mappings in disjoint scopes. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
+3. Exercise the permitted first day while completing the inventory and the full graph. Reconcile the two actor views, authorised parent totals and an inserted prerequisite on one combined revision.
+4. Qualify the exact candidate before a separately authorised, reversible pilot. Exercise five working days, prove rollback and decide expansion.
+
+The [task table](tasks.md) owns progress and dependency edges. Do not book release capacity from this estimate. A queued project, accepted plan, running assignment, approved live action and deployed consumer are distinct states.
+
+## Interfaces and handoff
+
+- **Authoring.** Preserve the six-column task table. Draft schedule and assignment metadata beside the selected record in `commitments.toml`. Reference an existing task or a named request in a document. Keep stable IDs on reschedule. New insertions get fresh IDs. A document heading locates an action and cannot confer approval.
+- **Graph.** A block may require other tasks or blocks before any member starts. Its completion requires accepted results from all required members. An edge to one member can release work earlier. Validate the expanded graph. A superseded or cancelled prerequisite needs a recorded replacement decision.
+- **Time.** Distinguish planned day, earliest start, target, deadline and follow-up. Preserve source civil days and offset-aware instants. Use an explicit as-of time and display zone. Record observed and entered times separately. Unknown time stays unset.
+- **Views.** Preserve the day-level `otto.time.v1` exchange. The action view carries qualified references, dependencies, revision, observation time, audience, freshness, timing and permitted evidence. The same source and clock must yield the same list and graph. Mark missing, stale, restricted, partial, incompatible and genuinely empty sources distinctly.
+- **Edits.** Propose and preview changes first. Recheck source revision, authority and current holder at commit. A retry must be harmless. A direct answer at source counts once. Keep any disputed handoff stopped while independent work continues.
+- **Parent reporting.** Start with explicit sharing. Optional confirmed membership is distinct from registration and does not widen permissions. Count each visible action once and exclude the parent summary from its own inputs.
+
+## Completion
+
+A single decision releases two eligible assignments. Each is acknowledged by the correct holder. The first result leaves the return review waiting. The second accepted result produces one review. An inserted gate, changed candidate or reopened prerequisite changes the queue and permitted report consistently. A stale writer, a duplicate event and a revoked audience produce no unauthorised effect.
+
+Require source-backed, redacted results for all three pilot roots, including limitations, five days of reconciliation and a reversible adoption decision. This does not close [the wider management gap](../../gaps/no-view-across-workspaces.md) or authorise additional migrations.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:no-view-across-workspaces | primary |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

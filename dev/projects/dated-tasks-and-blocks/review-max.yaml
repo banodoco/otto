@@ -1,0 +1,17 @@
+# Explicit opt-in for review stages in this project only. This file is
+# never the workspace default. Check effective host support before use.
+name: dated-tasks-astra-max
+default_route: review
+defaults_by_role:
+  reviewer: review
+  completion_reviewer: review
+aliases:
+  astra: aws/us.openai.gpt-6.3-astra
+routes:
+  review:
+    model: astra
+    effort: max
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Independent Astra Max verdicts on RS1, RS2 and R for dated tasks and blocks

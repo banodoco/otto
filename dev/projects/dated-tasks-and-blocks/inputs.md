@@ -1,0 +1,57 @@
+# Inputs — Dated tasks and blocks
+
+[Plan](plan.md) · [Tasks](tasks.md) · [Startup and example](start.md)
+
+## Planning evidence
+
+**Scope decision:** On 26 December 2026 the owner asked Codex to prepare and manage this project, organise parallel delivery, inform the Otto Lead and place Astra Max checks at consequential points. The owner selected the first three workspace roles and deferred wider adoption. The request covers project setup and execution readiness. It does not start implementation or a live run.
+
+**Prior art:** The inspected baseline is [Otto 663c01b8](https://github.com/banodoco/otto/commit/663c01b88e1a682fec2a9f0136d771677fbdcc76). [Task rows](../../../otto/templates.py) preserve original outcomes, IDs and dependencies. [Milestones](../../../otto/milestones.py) handle located prerequisites, cycles and date comparisons. [Time snapshots](../../../otto/time_snapshot.py) expose civil days and read scope. [Chunks](../../../otto/chunks.py) check bounded PR admission. A reusable, dated task group with its own entry and completion rules still needs an explicit representation.
+
+**Approach:** Define stable action identity once. Preserve source lifecycle, checkable decisions and actor custody. Keep the existing day feed compatible. Prepare source-local mappings against the accepted fields while the shared reader is built. A central editable copy would duplicate decisions and carry private data into a second permission domain. Changing all task table shapes first would tie migration to simultaneous upgrades.
+
+**Challenge:** A calendar can report a review as ready while the source task still depends on a superseded row. A feed can omit work because a piece has no publication row. A supplemental gate can be invisible to an older dispatcher. Treat contradictory evidence as waiting or unknown, prove both record shapes and keep affected execution passive until every admission path honours the effective graph. Challenge the smallest shared contract with the [synthetic cases](start.md) at RS1. No verdict is claimed.
+
+**Proof and limits:** Use reproducible public fixtures. The existing producer and consumer paths need proof against their actual revisions. Test strict current scope alongside legacy scope unknown, missing and stale inputs, edits under concurrent changes, private audience revocation, retries, replacement holders and rollback. A local comparison, synthetic fixture or checker pass alone cannot establish adoption.
+
+**Review rounds:** The owner requested Astra Max at appropriate points. The manager selected RS1, RS2 and R, at most one independent read-only round per stage, subject to the separate human-approved registration and acceptance of this plan. No rounds have been launched. No allowance changes in any other project.
+
+**Run start:** Pending. Codex is the accountable planning and integration manager under the owner’s setup request. The [Lead board](https://github.com/banodoco/otto/issues/174) is the coordination route. No release, lane, host, review reservation, spending authority, execution grant, deployment, external publication or production migration follows from this record. Record actual authority, placement, responsible sessions and current revisions before dispatch.
+
+## Existing ownership and waits
+
+| Interface | Reuse and outstanding dependency |
+| --- | --- |
+| [Workspace management](../workspace-management/tasks.md) | [The post-RS1 ruling](https://github.com/banodoco/otto/issues/176#issuecomment-7976058211) cleared WM-9 and WM-10. Return evidence to their current holders. Preserve their review history. WM-2/3 cover history and day reconciliation. Require WM-5 before resolving a live cross-workspace edge. Preserve WM-4/6/7, R and WM-8 separately. |
+| [Membership proposal](https://github.com/banodoco/otto/issues/174#issuecomment-8017535187) | Leave #913 and #914 disposition with the owner and Lead. Keep any accepted WM-11 after WM-10. A flat permitted list remains usable meanwhile. A fixture cannot claim a registered parent. |
+| [Actor agenda](../actor-agenda/tasks.md) and [Momentum](../momentum-and-stall-visibility/tasks.md) | Confirm AG-1 identity, AG-2 visibility, AG-3 and AG-H authority, and AG-5 non-software coverage with their owners. Use existing movement evidence where available. Queued work has no presumed allocation. |
+| [Dispatch](../task-dispatch-and-flow/tasks.md) and [P2](../p2-decision-and-commit-boundary/tasks.md) | Reuse the TD-3 holder, TD-4 progress and TD-6b queue boundaries. Confirm the accepted commit interface and grants. Reconcile [#919](https://github.com/banodoco/otto/issues/174#issuecomment-8021475835) and [#934](https://github.com/banodoco/otto/issues/174#issuecomment-8063103946) with the Lead. Neither proposal is assumed landed. |
+
+No active holder transfers on the strength of a plan. At pickup check current leases, base branches and outstanding evidence. Secure an explicit handoff before replacing a holder. Keep private branch addresses, personal content and host permissions with the relevant local maintainers.
+
+## Astra Max review agreement
+
+| Stage | Candidate and challenge | Why it blocks the next work |
+| --- | --- | --- |
+| RS1 | Exact design, examples and migration rules from PT-02a/b and PT-03a. Try a nested block cycle, rejected predecessor, changed document heading, clock boundary and legacy dispatcher. | An identity or join mistake would propagate into every reader, edit and imported record. Dependent implementation waits. |
+| RS2 | Exact synthetic day, audience rules and actual reader revisions from PT-13a. Try a denied source, hidden title, counts, evidence paths, replay and revoked access. | A local preview can be correct while a shared report discloses data. Real cross-source readback waits. |
+| R | The combined candidate and proof index from PT-17. Verify permissions, stale revision refusal, handoff after interruption, one returned decision and independent rollback. | A changed gate or duplicated action can reach a live holder. Pilot admission waits for disposition and separate owner authority. |
+
+Use the [project-specific review profile](review-max.yaml) through the explicit selector in [startup](start.md). The normal workspace route uses default effort. Verify an authorised host can honour Max before reserving. Keep reviewer identity distinct from all authors, check the exact base and candidate and record the actual model and effort. A requested binding alone is insufficient. Report an unavailable or downgraded route and keep the affected stage waiting.
+
+Reserve once per stage. Record each verdict as a distinct, linked ACCEPT or HOLD entry on the same project board in the corresponding Progress cell using the [review procedure](../../../guidance/workstreams/review.md). A HOLD consumes its round. Give each kept finding its own bounded correction and proof. Do not advance with unresolved blockers. Reconcile an uncertain launch before retrying. No new round follows from a new commit or holder. Escalate unresolved findings under the existing authority rules.
+
+## Owner decisions
+
+- **Recorded on 26 December 2026.** The owner assigned coordination of the dated-task initiative to Codex and requested setup, a task graph, targeted Astra Max review and notice to the Otto Lead. Preserve current delivery holders pending explicit transfer.
+- **Pending before start.** Accept the registration and project boundaries, then place the work or keep it queued. Recommend a bounded integration effort with named consumers and disjoint scopes. Reconcile any overlapping work with the Lead first.
+- **Pending at each source.** Confirm the display zone, actual local holder, source audience and permitted fields. Recommend local-only until each grant is explicit. Never infer a new owner or move a date in the absence of an answer.
+- **Pending before PT-18.** Choose limited live use or continue the passive trial. Recommend one reversible internal handoff after all blocking findings close. No automatic expansion.
+
+## Source identities
+
+The public working baseline is banodoco/otto at 663c01b88e1a682fec2a9f0136d771677fbdcc76. The development workspace declares v0.5.0 at 31249c4d46c88c55825c4fba2be005d4b02bbcd2. Record current producer, consumer, profile and proof identities again at pickup. Never use a default branch name as evidence for a specific candidate.
+
+## References
+
+[Management gap](../../gaps/no-view-across-workspaces.md) · [Task amendments](../../../guidance/workstreams/amend-plan.md) · [Actor agenda](../actor-agenda/tasks.md) · [Current Lead coordination](https://github.com/banodoco/otto/issues/174#issuecomment-8097419089)
