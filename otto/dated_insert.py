@@ -63,26 +63,36 @@ def _validate(spec):
 
 
 def _local_predecessors(local, after):
-    """Expand existing blocks to their terminal task IDs for table-only readers."""
+    """Return local task gates and whether the table needs a separate hold."""
     by_ref = {node["ref"]: node for node in local.values()}
     pending = []
     for key in after:
-        _require(key in local, "after must name local tasks or blocks")
+        _require(key in local and local[key]["kind"] in ("task", "block"),
+                 "after must name local tasks or blocks")
         pending.append(local[key]["ref"])
     tasks, seen = [], set()
+    held = False
     while pending:
         ref = pending.pop()
         if ref in seen:
             continue
         seen.add(ref)
         node = by_ref.get(ref)
-        _require(node and node["kind"] in ("task", "block"),
-                 "table cannot express a request or outside dependency, keep it on hold at source")
+        if not node or node["kind"] == "request":
+            # A nested block can require a decision from another record.
+            held = True
+            continue
+        if node.get("hold") or node["inherited_holds"] or node["starts"]:
+            held = True
         if node["kind"] == "task":
             tasks.append(node["id"])
+            if any(k not in by_ref or by_ref[k]["kind"] != "task" for k in node["requires"]):
+                held = True
         else:
-            pending.extend(node["members"])
-    return sorted(tasks)
+            # Include entry conditions and inherited gates, not just members.
+            pending.extend(node["requires"])
+    _require(tasks, "table cannot express these predecessors, keep the work on hold at source")
+    return sorted(tasks), held
 
 
 def _extend_row(line, column, additions):
@@ -106,7 +116,7 @@ def _replacements(bundle, spec, names):
     _require(local, "expected a selected companion")
     block_id = spec["block"]["id"]
     _require(not (local.keys() & {block_id, *names.values()}), "use a fresh block ID and task IDs")
-    deps = _local_predecessors(local, spec["after"])
+    deps, entry_hold = _local_predecessors(local, spec["after"])
     successors = spec["before"]
     history = {event["ref"] for event in bundle["events"]}
     for key in successors:
@@ -149,7 +159,7 @@ def _replacements(bundle, spec, names):
         companion = dated_edit._append(companion, "item", fields)
         # A legacy table can enforce task IDs only. Keep new non-table
         # admission conditions explicit even on a reviewed source patch.
-        held = any("hold" in item or "not_before" in item for item in (block, fields))
+        held = entry_hold or any("hold" in item or "not_before" in item for item in (block, fields))
         row = {header[0]: f"{key} {recipe['outcome']}", "Route": recipe["route"],
                "Depends on": ", ".join(deps + internal), "Scope": recipe["scope"],
                "Focused proof": recipe["proof"],

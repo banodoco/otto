@@ -9,6 +9,21 @@ All six items are proposals. The workspace stays local and outside dispatch.
 You can rehearse this example by reading the files. No installation, accounts,
 appointments or real decisions are needed.
 
+## Try the reader
+
+Run this from the repository root with Python 3.11 or later.
+
+~~~sh
+python3 -B -m otto.cli --root examples/dated-work today --at 2027-01-11T09:00:00Z --zone UTC
+python3 -B -m otto.cli --root examples/dated-work today --week 2027-01-11 --view chairman --json
+python3 -B -m otto.cli --root examples/dated-work work insert @examples/dated-work/insert.json --json
+~~~
+
+Both reads are private. The last command prints a proposal patch. Compare it
+with [the recipe](insert.json). D needs the full print check and E needs only
+the copy check. The [command guide](../../docs/dated-work.md) explains how
+to update a date, record a decision and check which work it releases.
+
 ## Follow the work
 
 | ID | Proposed time in UTC | What changes |

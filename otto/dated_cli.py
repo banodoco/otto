@@ -1,13 +1,13 @@
 """Dated work commands. Print from one private or audience-filtered projection."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import dated_source
-from .dated_work import DATES
+from .dated_work import DATES, civil_instant
 
 _VIEWS = ("all", "day", "ready", "waiting", "later", "unscheduled", "proposed",
           "done", "lead", "chairman")
@@ -83,7 +83,11 @@ def _civil(value):
 
 
 def _begin(day, display):
-    return datetime.combine(day, time.min, display).isoformat()
+    start = civil_instant(day, display, "not_before")
+    # Historical IANA offsets can include seconds, outside the input grammar.
+    if start.utcoffset().total_seconds() % 60:
+        start = start.astimezone(timezone.utc)
+    return start.isoformat()
 
 
 def _clock_args(args):
@@ -91,14 +95,35 @@ def _clock_args(args):
         display = ZoneInfo(args.zone)
     except (ZoneInfoNotFoundError, ValueError):
         raise ValueError("expected an IANA display zone") from None
-    at = args.at or datetime.now(timezone.utc).isoformat(timespec="seconds")
-    if getattr(args, "day", None):
-        if args.at:
+    at = args.at if args.at is not None else datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if getattr(args, "day", None) is not None:
+        if args.at is not None:
             raise ValueError("choose either --day or --at")
         at = _begin(_civil(args.day), display)
-    if getattr(args, "week", None):
+    if getattr(args, "week", None) is not None:
         _civil(args.week)
     return at, display
+
+
+def _dates(row):
+    """Include effective block starts without copying them onto the source item."""
+    for field in DATES:
+        if field in row:
+            yield field, row[field]
+        if field == "not_before":
+            for start in row.get("starts", ()):
+                if start != row.get(field):
+                    yield field, start
+
+
+def _date_details(row):
+    details = []
+    for field, stamp in _dates(row):
+        prefix = "inherited " if row.get(field) != stamp else ""
+        details.append(f"{prefix}{field} {stamp}")
+    if details and row.get("source_zone"):
+        details.append(row["source_zone"])
+    return details
 
 
 def _select(row, view, actor):
@@ -116,7 +141,7 @@ def _select(row, view, actor):
     if view == "day":
         return not row["completed"] and bool(_DUE.intersection(row["date_flags"]))
     if view == "unscheduled":
-        return not row["completed"] and not any(k in row for k in DATES)
+        return not row["completed"] and not any(_dates(row))
     if view == "waiting":
         return state in _WAITING or bool(row["blocking"])
     if view == "later":
@@ -140,30 +165,41 @@ def _section(row):
         return "Later"
     if _DUE.intersection(row["date_flags"]):
         return "Today and overdue"
-    return "Later" if any(k in row for k in DATES) else "Unscheduled"
+    return "Later" if any(_dates(row)) else "Unscheduled"
 
 
-def _when(row, field, display):
-    """Comparable absolute timing for sorting. Display approved values verbatim."""
+def _stamp(row, field, value):
+    """Keep plan days and projected civil labels without a granted zone literal."""
+    stamp = dated_source.parse_date(value)
+    if type(stamp) is date and field != "plan_day" and row.get("source_zone"):
+        return civil_instant(stamp, ZoneInfo(row["source_zone"]), field)
+    return stamp
+
+
+def _when(row, field):
+    """Order resolved instants first, then civil labels, then missing dates."""
     if field not in row:
-        return float("inf")
-    when = dated_source.parse_date(row[field])
+        return (2,)
+    when = _stamp(row, field, row[field])
     if type(when) is date:
-        tz = display if field == "plan_day" else ZoneInfo(row.get("source_zone") or display.key)
-        when = datetime.combine(when, time.max if field in ("deadline", "target") else time.min, tz)
-    return when.timestamp()
+        return (1, when)
+    return (0, when.astimezone(timezone.utc))
 
 
-def _priority(row, display):
-    return ("overdue" not in row["date_flags"], _when(row, "deadline", display),
-            -len(row.get("releases", ())), _when(row, "target", display), row.get("ref", ""),
+def _priority(row):
+    return ("overdue" not in row["date_flags"], _when(row, "deadline"),
+            -len(row.get("releases", ())), _when(row, "target"), row.get("ref", ""),
             row.get("workspace", ""), row["id"])
 
 
 def _week(view, first, display):
     """Index the same items by each actual date, with a single canonical task."""
     try:
-        days = [(first + timedelta(days=n)).isoformat() for n in range(7)]
+        days = []
+        for n in range(7):
+            day = first + timedelta(days=n)
+            _begin(day, display)  # Reject a skipped display day, even for an empty list.
+            days.append(day.isoformat())
     except OverflowError:
         raise ValueError("week outside supported date range") from None
     calendar = {day: [] for day in days}
@@ -173,13 +209,13 @@ def _week(view, first, display):
             continue
         key = row.get("ref") or row["workspace"] + "::" + row["id"]
         by_day = {}
-        for field in DATES:
-            if field not in row:
-                continue
-            stamp = dated_source.parse_date(row[field])
-            if isinstance(stamp, datetime):
+        for field, value in _dates(row):
+            stamp = _stamp(row, field, value)
+            if type(stamp) is not date:
                 stamp = stamp.astimezone(display).date()
-            by_day.setdefault(stamp.isoformat(), []).append(field)
+            fields = by_day.setdefault(stamp.isoformat(), [])
+            if field not in fields:
+                fields.append(field)
         if not by_day:
             undated.append(key)
         elif any(day < days[0] and set(fields).intersection(("deadline", "target", "check_at"))
@@ -205,7 +241,7 @@ def _report(args, at, display):
     else:
         from .dated_portfolio import portfolio
         report = portfolio(args.manifest, at=at, zone=args.zone, audience=args.audience)
-    report["items"].sort(key=lambda row: _priority(row, display))
+    report["items"].sort(key=_priority)
     if args.week:
         report["week"] = _week(report, _civil(args.week), display)
     return report
@@ -213,17 +249,16 @@ def _report(args, at, display):
 
 def _line(item):
     key = item.get("ref") or item["workspace"] + "::" + item["id"]
-    details = [f"{k} {item[k]}" for k in DATES if k in item]
-    if item.get("source_zone"):
-        details.append(item["source_zone"])
+    details = _date_details(item)
     details.extend(flag.replace("_", " ") for flag in item["date_flags"] if flag != "today")
     line = f"- [{item['state']}] {item['summary']}  ·  {key}"
     if details:
         line += "\n  " + "  ·  ".join(details)
     if "ref" not in item:
         return line
+    holder = f"holder {item['holder']} (generation {item['generation']})" if item.get("holder") else ""
     line += "\n  " + "  ·  ".join(filter(None, (
-        item.get("actor"), "follow up " + item["follow_up"] if item.get("follow_up") else "",
+        item.get("actor"), holder, "follow up " + item["follow_up"] if item.get("follow_up") else "",
         item["source"] + (f"#{item['line']}" if item.get("line") else ""),
     )))
     if item["blocking"]:
@@ -319,7 +354,17 @@ def _print_edit(report):
         print("Preview only · repeat the same command with --apply " + report["preview_id"])
     else:
         print("Proposal patch only · " + " · ".join(report["reasons"]))
-    for label in ("newly_blocked", "newly_ready", "invalidated", "affected_holders"):
+    for change in report["changed"]:
+        print("Changed", change["ref"])
+        for label in ("before", "after"):
+            item = change[label]
+            if item is None:
+                print(f"  {label.capitalize()} · absent")
+                continue
+            needs = ", ".join(item["requires"]) or "none"
+            dates = " · ".join(_date_details(item)) or "undated"
+            print(f"  {label.capitalize()} · {item['state']} · requires {needs} · {dates}")
+    for label in ("newly_blocked", "newly_unblocked", "newly_ready", "invalidated", "affected_holders"):
         if report[label]:
             print(label.replace("_", " ").capitalize(), " · ", ", ".join(report[label]))
     for label in ("critical_path", "conflicts"):

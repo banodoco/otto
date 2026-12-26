@@ -7,7 +7,7 @@ A reviewed patch is the only output for wider source changes.
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from difflib import unified_diff
 from hashlib import sha256
 import json
@@ -234,6 +234,8 @@ def _critical_path(bundle):
 
 def _conflicts(bundle, display):
     """Warnings only. Hard start/deadline contradictions fail source validation."""
+    from .dated_work import civil_instant
+
     def bound(value, zone, end=False):
         if not value:
             return None
@@ -241,7 +243,7 @@ def _conflicts(bundle, display):
         if isinstance(parsed, datetime):
             return parsed.astimezone(timezone.utc)
         if zone:
-            local = datetime.combine(parsed, time.max if end else time.min, tzinfo=ZoneInfo(zone))
+            local = civil_instant(parsed, ZoneInfo(zone), "deadline" if end else "not_before")
             return local.astimezone(timezone.utc)
         return None
 
@@ -316,17 +318,22 @@ def _impact(old, new, before, after):
                 coverage=dict(before=_coverage(old), after=_coverage(new)))
 
 
-def _guards(impact):
+def _guards(impact, *, event_ref=None):
     """Don't silently disturb in-flight assignments or lift source restrictions."""
     for change in impact["changed"]:
         old, new = change["before"], change["after"]
-        if not old or not new:
+        if not old or not new or change["ref"] == event_ref:
             continue
         if ((old.get("hold") and old.get("hold") != new.get("hold")) or
                 set(old["inherited_holds"]) - set(new["inherited_holds"])):
             yield "an existing hold requires source review"
         if (old["intent"] == "confirmed" and old.get("action", "work") != new.get("action", "work")):
             yield "a confirmed action change requires source review"
+        if (new["kind"] == "task" and new["completed"] and not new["history"]
+                and old["fingerprint"] != new["fingerprint"]):
+            yield "binding checked source proof to a different result requires source review"
+        if set(old["stale_events"]) - set(new["stale_events"]):
+            yield "reinstating historical evidence requires source review"
         if (old.get("receipt") in {"offer", "acknowledge"} or old.get("pending_events")) and any(
                 old.get(k) != new.get(k) for k in
                 (*_DATES, "fingerprint", "requires", "members", "state", "starts",
@@ -360,10 +367,11 @@ def _prepare(root, fd, paths, at, zone, change, event):
     after = _index(evaluate(new, at=observation, zone=zone)) if new is not old else before
     impact = _impact(old, new, before, after)
     patch = _patch(old["files"], updates)
-    if event is None:
-        reasons.extend(_guards(impact))
-        if not patch:
-            reasons.append("no change")
+    # The addressed holder may respond to their own offer. An upstream
+    # receipt cannot silently withdraw another holder's active assignment.
+    reasons.extend(_guards(impact, event_ref=event["item"] if event else None))
+    if event is None and not patch:
+        reasons.append("no change")
     complete = _complete(fd, old)
     if not complete:
         reasons.append("applying requires all local companions to check custody and event IDs")

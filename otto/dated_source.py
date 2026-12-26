@@ -19,7 +19,7 @@ import tomllib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .core.task_text import (
-    NAME, TASK_ID, _has_evidence_link, _tables, _task_table, live_lines, read_task_rows,
+    NAME, TASK_ID, _TASK_HEADERS, _cells, _has_evidence_link, _tables, live_lines, read_task_rows,
 )
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
@@ -38,8 +38,13 @@ _SKIP = {"__pycache__", "node_modules", "vendor", "venv", "site-packages", "targ
          "dist", "build"}
 _NEGATIVE = re.compile(
     r"\b(?:hold|held|rejected|refused|superseded|cancelled|canceled|declined|blocked|deferred|"
-    r"incomplete|withdrawn|reopened|invalidated|denied)\b",
+    r"incomplete|withdrawn|reopened|invalidated|denied|revoked|rescinded|reverted|"
+    r"fail(?:ed|ing|ure)?|not(?: yet)? (?:approved|accepted|completed?|done|passed))\b",
     re.IGNORECASE)
+_PENDING = re.compile(r"\b(?:pending|awaiting|unfinished|unverified|unapproved|tbd|wip|in progress)\b",
+                      re.IGNORECASE)
+_TASK_COLUMNS = {"Route", "Depends on", "Scope", "Focused proof", "Progress"}
+_TASK_WIDTH = 1 + len(_TASK_COLUMNS)
 
 
 def _require(ok, message):
@@ -225,9 +230,13 @@ def _task(row, workspace, record, node, task_ids):
     _require(row.outcome, f"line {row.line}: empty task outcome")
     progress = row.progress
     checked = progress.startswith("[x]")
-    negative = bool(_NEGATIVE.search(re.sub(r"\]\([^)]*\)", "]", progress)))
+    # A proof URL may contain a status word. Read the label and surrounding
+    # evidence text, never the path, when deciding whether the proof is usable.
+    label = re.sub(r"\]\([^)]*\)", "]", progress)
+    negative = bool(_NEGATIVE.search(label))
     ambiguous = (not re.match(r"^\[[ x]\](?:\s|$)", progress)
-                 or (checked and (negative or not _has_evidence_link(progress))))
+                 or (checked and (negative or _PENDING.search(label)
+                                  or not _has_evidence_link(progress))))
     needs = set(node["needs"])
     if row.depends_on not in ("", "-", "—"):
         for entry in row.depends_on.split(","):
@@ -254,34 +263,38 @@ def _binding(item):
 
 
 def _task_inventory(visible, source):
-    # read_task_rows intentionally tolerates partial headers in legacy reports.
-    # Here a missing or duplicated column could conceal an execution gate.
-    headers, consumed = {}, set()
+    # The legacy report reader considers any Progress column a potential task
+    # table. A document can also have Timed outcomes with its own Progress.
+    # Select exact task headers without changing that shared reader's defaults.
+    headers, consumed, selected = {}, set(), set()
     for header, line, rows in _tables(visible):
-        headers[line] = _task_table(header, None)
+        headers[line] = header[0] in _TASK_HEADERS or _TASK_COLUMNS.issubset(header)
         if headers[line]:
-            _require(len(header) == len(set(header)) == 6 and header[0] and set(header[1:]) ==
-                     {"Route", "Depends on", "Scope", "Focused proof", "Progress"},
-                     f"{source}: incomplete or ambiguous task header")
+            _require(header[0] in _TASK_HEADERS and len(header) == _TASK_WIDTH
+                     and set(header[1:]) == _TASK_COLUMNS,
+                     f"{source}:{line}: incomplete or ambiguous task header")
+            selected.add(header)
         consumed.add(line + 1)  # separator
         consumed.update(n for n, _ in rows)
 
     # The shared reader checks header-to-row blank lines with _table_break.
     tasks = {}
-    for row in read_task_rows(visible, path=source):
-        _require(row.well_formed and row.task_id and row.task_id not in tasks,
-                 f"{source}:{row.line}: malformed or duplicate task row")
-        tasks[row.task_id] = row
+    for header in sorted(selected):
+        for row in read_task_rows(visible, header, path=source):
+            _require(row.well_formed and row.task_id and row.task_id not in tasks,
+                     f"{source}:{row.line}: malformed or duplicate task row")
+            tasks[row.task_id] = row
     # Also refuse orphan rows before a task table or beyond a break in its
     # body. An unrelated table owns its continuations up to the next heading.
-    if any(headers.values()):
+    if selected:
         in_tasks = None
         for line, value in enumerate(live_lines(visible), 1):
             if line in headers:
                 in_tasks = headers[line]
             elif markdown_heading_anchors(value):
                 in_tasks = None
-            elif line not in consumed and in_tasks is not False and value.lstrip().startswith("|"):
+            elif (line not in consumed and in_tasks is not False
+                  and (value.lstrip().startswith("|") or len(_cells(value) or ()) == _TASK_WIDTH)):
                 raise LocatedError(SourceLocation(source, line), f"orphan table row in {source}")
     return tasks
 
@@ -398,7 +411,10 @@ def _expand(nodes, workspace, zone):
         entries[key] = set(node["needs"])
         members = set(node["members"])
         _require(not (entries[key] & members), f"{key}: member is also a prerequisite")
-        _require(members <= nodes.keys(), f"{key}: block members must be local")
+        # A member must retain its gates even when its companion is selected
+        # alone. Cross-record dependencies remain available through needs.
+        _require(all(m in nodes and nodes[m]["companion"] == node["companion"] for m in members),
+                 f"{key}: block members must be local to the same companion")
         graph[key] = entries[key] | members
         for ref in graph[key]:
             if ref.startswith(workspace + "::"):

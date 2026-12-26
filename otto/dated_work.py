@@ -5,7 +5,7 @@ writes source changes.  No component here imports a workspace or calls a host.
 """
 
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 import hashlib
 import json
 import re
@@ -18,7 +18,8 @@ DATES = ("plan_day", "not_before", "target", "deadline", "check_at")
 _DECISIONS = ("input", "review", "approval")
 _REPLIES = ("acknowledge", "refuse")
 _MISSING_VERSION = re.compile(
-    r"(?i)(?:^|[/#:@\s])(?:head|latest|current|tbd|unknown|pending|unversioned|main|master)(?:$|[/#:@\s])"
+    r"(?i)(?<![a-z0-9])(?:head|latest|current|tbd|unknown|pending|unversioned|main|master)"
+    r"(?![a-z0-9])|refs/(?:heads|remotes)/|@\{"
 )
 
 
@@ -43,6 +44,22 @@ def _local(instant, zone):
         raise ValueError("time outside the supported local range") from None
 
 
+def civil_instant(value, zone, field):
+    """Resolve a civil promise at the first or last instant of its source day."""
+    end = field in ("deadline", "target")
+    wall = datetime.combine(value, time.max if end else time.min, zone)
+    # A midnight transition may repeat or skip the nominal boundary. Validate
+    # both offsets by round trip. A skipped day has no valid interpretation.
+    try:
+        instants = [wall.replace(fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+    except OverflowError:
+        raise ValueError("time outside the supported UTC range") from None
+    valid = [i for i in instants if _local(i, zone).date() == value]
+    if not valid:
+        raise ValueError("civil date does not exist in this timezone")
+    return _local((max if end else min)(valid), zone)
+
+
 def _timing(node, now, display):
     """Compare instants in UTC. Civil promises expire in their source zone."""
     flags = []
@@ -55,24 +72,20 @@ def _timing(node, now, display):
         value = dated_source.parse_date(node[field])
         if isinstance(value, datetime):
             when = _utc(node[field])
-            today = _local(when, display).date() == day
-            clock = now
         elif node.get("source_zone"):
-            source = _zone(node["source_zone"])
-            today = value == _local(now, source).date()
-            clock, when = _local(now, source).date(), value
+            when = civil_instant(value, _zone(node["source_zone"]), field).astimezone(timezone.utc)
         else:
             flags.append("unresolved_time")
             continue
-        if today:
+        if _local(when, display).date() == day:
             flags.append("today")
-        if field == "deadline" and when < clock:
+        if field == "deadline" and when < now:
             flags.append("overdue")
-        if field == "target" and when < clock:
+        if field == "target" and when < now:
             flags.append("missed_target")
-        if field == "check_at" and when <= clock:
+        if field == "check_at" and when <= now:
             flags.append("check_due")
-        if field == "not_before" and when > clock:
+        if field == "not_before" and when > now:
             flags.append("starts_later")
     return list(dict.fromkeys(flags))
 
@@ -120,6 +133,17 @@ def _needs_version(node):
             (action in ("review", "approval") and not node["requires"]))
 
 
+def _missing_result(node):
+    return node["checked"] and _needs_version(node) and not _versioned(node)
+
+
+def _proof_subject(node, subject):
+    """Bind a work result to the exact checked evidence, never a pickup or a verdict."""
+    if node["kind"] == "task" and node["checked"] and node.get("action", "work") == "work":
+        return _digest("otto.dated-proof.v1", subject, node["progress"])
+    return subject
+
+
 def _is_done(node, receipt, reopened):
     """Never infer acceptance from the text of a tick or a date."""
     if node["kind"] == "block":
@@ -152,7 +176,7 @@ def _verify_event(node, event, holder, status, offer_id, *, closed):
     if event.get("offer") is not None:
         raise ValueError("only a pickup response uses an offer id")
     if kind == "reopen":
-        if not closed and not status and not node["checked"]:
+        if not closed and not status:
             raise ValueError("no response or completed work to reopen")
         return
     if closed or status in ("complete", "accept", "decline", "refuse"):
@@ -184,27 +208,54 @@ def _receipts(node, events, now, holder, generation, identity, after):
     occurrence = node["ref"]
     subject = _digest(identity, occurrence)
     status = offer = last = previous = recorded = None
-    stale, history, pending = [], [], []
+    stale_count, history, pending = 0, [], []
+    prior_generation, prior_holder = 0, None
     for event in events:
         received = _utc(event["recorded_at"])
         occurred = _utc(event["at"])
         if previous is not None and (occurred < previous or received < recorded):
             raise ValueError("out-of-order event history")
         previous, recorded = occurred, received
+        # A partial restore of the appointment must not resurrect an earlier
+        # holder's receipts. Check the whole retained history, including pending
+        # receipts, before discarding anything as stale.
+        n, who = event["generation"], event["holder"]
+        if (n < prior_generation or (n == prior_generation and who != prior_holder)
+                or generation is not None and (n > generation or n == generation and who != holder)):
+            raise ValueError(f"{node['ref']}: holder replacement needs a newer generation")
+        prior_generation, prior_holder = n, who
         if received > now:
             pending.append(event["id"])
             continue
         history.append(event["id"])
-        if (subject != event["subject"] or event["holder"] != holder
-                or event["generation"] != generation):
-            stale.append(event["id"])
+        proof = _proof_subject(node, subject)
+        if event["kind"] == "complete" and node["kind"] == "task":
+            matches = node["checked"] and event["subject"] == proof
+        else:
+            # A pickup or verdict can precede the source check.
+            matches = event["subject"] in (subject, proof)
+        if not matches or who != holder or n != generation:
+            # A newer response on a different version supersedes the earlier
+            # chain. Restoring old bytes cannot make an earlier verdict current.
+            stale_count = len(history)
+            status = offer = last = None
+            if event["kind"] == "reopen":
+                # The unique occurrence survives clearing and restoring the
+                # preceding proof. Pickups accepted after it stay attached.
+                occurrence = event["id"]
+                subject = _digest(identity, occurrence)
+            else:
+                occurrence = node["ref"]
+                subject = _digest(identity, occurrence, "after", event["id"])
             continue
         if after and occurred < after:
             raise ValueError("receipt predates its prerequisite evidence")
-        # A check may subsequently be removed. Its receipt remains historical,
-        # but cannot establish completion until the source agrees again.
-        before = dict(node, checked=True) if event["kind"] == "complete" else node
-        _verify_event(before, event, holder, status, offer, closed=False)
+        # Initially checked independent tasks can be reopened before the
+        # source checkbox is cleared. Never re-test that past check as of now.
+        source_reopen = (event["kind"] == "reopen" and len(history) == 1
+                         and node["kind"] == "task" and not node["requires"]
+                         and node.get("action", "work") == "work")
+        _verify_event(node, event, holder, status, offer, closed=source_reopen)
         last = event
         status = event["kind"]
         if status == "reopen":
@@ -213,8 +264,12 @@ def _receipts(node, events, now, holder, generation, identity, after):
             status = offer = None
         elif status == "offer":
             offer = event["id"]
+    # A checked, independent result without any receipts can only reopen.
+    # Keep that reopen independent of the checkbox it will clear.
+    if node["requires"] or history:
+        subject = _proof_subject(node, subject)
     return dict(occurrence=occurrence, fingerprint=subject, history=history,
-                stale_events=stale, pending_events=pending, receipt=status, event=last,
+                stale_events=history[:stale_count], pending_events=pending, receipt=status, event=last,
                 offer=offer)
 
 
@@ -222,7 +277,7 @@ def _classify(row):
     """Return one primary state, retaining all wait reasons in the report."""
     reasons = row["reasons"]
     held = bool(row.get("hold") or row["inherited_holds"] or row.get("source_held"))
-    unknown = bool(row["ambiguous"] or row["unresolved"] or "unresolved_time" in row["date_flags"])
+    unknown = bool(row["ambiguous"] or row["unresolved"])
     if row.get("hold"):
         reasons.append(row["hold"])
     reasons.extend(row["inherited_holds"])
@@ -245,6 +300,14 @@ def _classify(row):
         return "held"
     if unknown:
         return "unknown"
+    status = row["receipt"]
+    # Dates constrain outstanding work. Rescheduling cannot revoke a valid
+    # result or change its identity. Retain the timing flags for inspection.
+    if (not row["blocking"] and (row["kind"] == "block" or row["holder"])
+            and _is_done(row, status, bool(row["history"]))):
+        return "done"
+    if "unresolved_time" in row["date_flags"]:
+        return "unknown"
     if row["blocking"]:
         return "waiting"
     if "starts_later" in row["date_flags"]:
@@ -252,19 +315,16 @@ def _classify(row):
     if row["kind"] != "block" and not row["holder"]:
         reasons.append("no confirmed holder for this appointment")
         return "unknown"
-    status = row["receipt"]
     if status in ("decline", "refuse"):
         reasons.append("follow-up required")
         return "declined" if status == "decline" else "refused"
-    if _is_done(row, status, bool(row["history"])):
-        return "done"
     if status in ("accept", "complete"):
         reasons.append("reconcile the current checked source proof")
         return "waiting"
     if status in ("offer", "acknowledge"):
         reasons.append("awaiting pickup" if status == "offer" else "in progress")
         return "offered" if status == "offer" else "acknowledged"
-    if row["checked"] and _needs_version(row) and not _versioned(row):
+    if _missing_result(row):
         reasons.append("immutable result version required")
         return "unknown"
     if row["checked"] and row.get("action") in _DECISIONS:
@@ -318,7 +378,7 @@ def _releases(item, rows):
         key = frontier.pop()
         row = rows[key]
         if (key in satisfied or not row["blocking"] or not satisfied.issuperset(row["blocking"])
-                or row["ambiguous"] or row.get("hold") or row["inherited_holds"]
+                or row["ambiguous"] or _missing_result(row) or row.get("hold") or row["inherited_holds"]
                 or (row["intent"] == "confirmed" and row.get("source_held"))
                 or any(f in row["date_flags"] for f in ("unresolved_time", "starts_later"))):
             continue
@@ -387,17 +447,20 @@ def event_record(bundle, *, item, kind, actor, evidence, event_id, subject, at, 
         if event["ref"] == item and (_utc(event["recorded_at"]) > _utc(recorded_at)
                                      or _utc(event["at"]) > _utc(at)):
             raise ValueError("out-of-order event")
-    view = evaluate(bundle, at=at, zone=zone)
-    row = next(r for r in view["items"] if r["ref"] == item)
-    if subject != row["fingerprint"]:
-        raise ValueError("stale decision subject or holder")
-    if (row["intent"] != "confirmed" or row["kind"] == "block" or not row["holder"]
-            or row["state"] in ("held", "later", "proposed", "unknown") or row["blocking"]):
-        raise ValueError("this item is held, unresolved, unconfirmed or waiting")
-    event = dict(id=event_id, item=row["id"], kind=kind, actor=actor, evidence=evidence,
-                 holder=row["holder"], generation=row["generation"], subject=subject, at=at,
-                 recorded_at=recorded_at)
-    if offer is not None:
-        event["offer"] = offer
-    _verify_event(row, event, row["holder"], row["receipt"], row["offer"], closed=row["completed"])
+    # A decision valid when made can already be stale when the operator logs
+    # it. In particular a prerequisite may have reopened in the meantime.
+    for instant in dict.fromkeys((at, recorded_at)):
+        view = evaluate(bundle, at=instant, zone=zone)
+        row = next(r for r in view["items"] if r["ref"] == item)
+        if subject != row["fingerprint"]:
+            raise ValueError("stale decision subject or holder")
+        if (row["intent"] != "confirmed" or row["kind"] == "block" or not row["holder"]
+                or row["state"] in ("held", "later", "proposed", "unknown") or row["blocking"]):
+            raise ValueError("this item is held, unresolved, unconfirmed or waiting")
+        event = dict(id=event_id, item=row["id"], kind=kind, actor=actor, evidence=evidence,
+                     holder=row["holder"], generation=row["generation"], subject=subject, at=at,
+                     recorded_at=recorded_at)
+        if offer is not None:
+            event["offer"] = offer
+        _verify_event(row, event, row["holder"], row["receipt"], row["offer"], closed=row["completed"])
     return event

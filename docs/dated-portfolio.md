@@ -120,6 +120,11 @@ index. The CLI always checks grants against the current clock. Changing
   `target`, `deadline`, `not_before` and `check_at`. An explicit `item = []`
   shares nothing. No wildcard or fallback title exists. Choose neutral labels
   without private content. A label is displayed exactly as approved.
+- A civil deadline, target, start or check also needs `source_zone` in that
+  item's approved fields to resolve its time. Grant it only if the IANA zone
+  may be visible with that civil date. Without it the day label is retained
+  and time flags say `unresolved_time`. An instant with an explicit offset
+  and a literal `plan_day` need no source zone. A zone alone is never exported.
 - Rows sort by public workspace alias and ID. Flags use only approved dates.
   A withheld start can leave an item waiting without revealing when it opens.
   The view contains no dependency graph, raw paths, receipts, actor names,

@@ -4,7 +4,7 @@ description: End state and interim file format for dated tasks, document request
 
 # Dated work across projects
 
-**Authoring proposal v1.** People and agents can [contribute work now](../workstreams/dated-work.md). The files are reviewable inputs. Existing Otto pins still read the canonical records. The daily view, scheduling checks, cross-workspace resolution and handoff behaviour below are acceptance criteria for the future reader. They are not active features. If the reviewed schema changes, convert the proposals together and compare identities, dates and edges before adoption.
+**Authoring format v1.** People and agents can [contribute work now](../workstreams/dated-work.md). Older Otto pins still read the canonical records. When `otto today --help` and `otto work --help` are available, use the local reader to check dates, dependencies, private decisions and permitted parent views. Keep cross-workspace prerequisites unresolved until a trusted resolver is available. The commands do not dispatch work. If the schema changes, compare identities, dates and edges before adoption.
 
 ## What a working day should look like
 
@@ -120,15 +120,22 @@ Use one UTF-8 `commitments.toml` beside each selected Markdown source, one selec
 | `id` | Unique within the record. Use ASCII letters and digits with single internal hyphens or dots. Preserve case. An actor, date or heading can change without changing this ID. Never reuse a retired key. |
 | `kind = "task"` | Match every ID in the selected table exactly once. The table owns the outcome, route, prerequisites, scope, proof and progress. Preserve completed and superseded rows. |
 | `kind = "request"` | Supply a short actionable `summary` and `section` matching exactly one live second-level heading without the `## ` prefix. Multiple requests can share that section. Record decisions and evidence in the source. |
-| `kind = "block"` | Give a `summary` and a nonempty `members` list. All named tasks, requests or nested blocks must complete. There is no implicit ordering, performer or extra assignment. |
+| `kind = "block"` | Give a `summary` and a nonempty `members` list. Keep members in the same companion so a selected record always includes the block’s entry gates. All named tasks, requests or nested blocks must complete. There is no implicit ordering, performer or extra assignment. |
 | `intent` | Default to `proposed`. Use `confirmed` only after source acceptance of scope, roles and dates. Confirmation conveys no dispatch, publication, spend or access rights. |
 | `action` | For tasks and requests use `work` (default), `input`, `review` or `approval`. A review does not grant approval. |
 | `assignee`, `next_actor`, `follow_up` | Performer, optional different actor who owes the next step, and accountable holder. Use `person:…`, `agent:…` or `role:…` with lowercase slugs. A confirmed task or request needs an assignee and follow-up. A confirmed block needs follow-up only. Resolve roles against real appointments. |
 | `needs` | Additional required IDs. Union with comma-separated source prerequisites. Use local IDs within a record and `workspace::record::id` elsewhere. Select referenced records in the same workspace. Cross-workspace links remain unknown pending verified identity, permission and freshness. |
 
+### Source evidence and custody
+
+- Leave `intent = "proposed"` until the source accepts the exact change. A `hold` gives a reason to wait. Keep the equivalent restriction in the original records and delivery process.
+- Bind an appointed agent or role to a typed `holder` and a positive integer `generation` together. Increase the generation on replacement, including a return to a former holder. A person defaults to their own identity at generation 1.
+- Use `subject` to name the exact result version on work items or the artifact being reviewed. Preserve evidence in the source. Record actual answers only against the current fingerprint with `otto work event`. A checked decision needs affirmative evidence for the same version. Leave a request's question intact when recording its answer.
+- Review `otto today --json` for the selected revisions, holders, upstream results and remaining blockers. Local input digests differ from Git commits. Never share that private report with another audience.
+
 ### Dates
 
-Quote every value. Leave unknown fields out. Preserve tentative windows, recurrence, publication slots, recorded timestamps and actual completion in their original records. Do not turn a relative horizon, `TBD` or an observation date into a deadline.
+Quote every date. Set a source `zone` such as `"Europe/London"` above the first item when civil boundaries are agreed. Keep it consistent across selected records. Civil start, check and due boundaries stay unresolved without that zone. Leave unknown fields out. Preserve tentative windows, recurrence, publication slots, recorded timestamps and actual completion in their original records. Do not turn a relative horizon, `TBD` or an observation date into a deadline.
 
 | Field | Meaning |
 | --- | --- |

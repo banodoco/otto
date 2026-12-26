@@ -169,6 +169,29 @@ class Portfolio(unittest.TestCase):
         self.assertEqual(row["date_flags"], ["check_due"])
         self.assertNotIn("not_before", row)
 
+    def test_civil_dates_cannot_probe_a_withheld_source_zone(self):
+        entry = self.add()
+        path = self.base / entry["root"] / COMPANION
+        original = path.read_text().replace('deadline = "2027-01-11T08:00:00Z"',
+                                            'deadline = "2027-01-11"')
+        for zone in ("Pacific/Kiritimati", "America/Los_Angeles"):
+            write(path, original.replace('zone = "UTC"', f'zone = "{zone}"'))
+            self.grant(entry)
+            for instant in ("2027-01-11T09:59:59Z", "2027-01-11T10:00:00Z"):
+                result = self.read(at=instant)
+                self.assert_private(result)
+                row, = result["items"]
+                self.assertEqual(row["date_flags"], ["unresolved_time"])
+                self.assertEqual(row["deadline"], "2027-01-11")
+            self.grant(entry, rules=[rule(entry["workspace"],
+                                          fields=["state", "deadline", "source_zone"])])
+            row, = self.read(at="2027-01-11T10:00:00Z")["items"]
+            self.assertEqual(row["source_zone"], zone)
+            self.assertEqual("overdue" in row["date_flags"], zone == "Pacific/Kiritimati")
+        self.grant(entry, rules=[rule(entry["workspace"], fields=["state", "source_zone"])])
+        self.assertTrue(self.read()["partial"])
+        self.assertEqual(self.read()["items"], [])
+
     def test_synthetic_join_two_changes_and_revert(self):
         self.add("sealed-personal", "desk")
         self.add("sealed-publisher", "press")

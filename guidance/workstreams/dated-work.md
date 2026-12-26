@@ -8,7 +8,7 @@ parent: otto:workstreams/plan
 
 ## When to use
 
-Use this when someone wants a task in a project done by a particular time, a decision from a person, or several pieces of work to proceed together. You can write proposals now, including while the reader is being built. Start with the [end state and copyable examples](../references/dated-work.md).
+Use this when someone wants a task in a project done by a particular time, a decision from a person, or several pieces of work to proceed together. You can write proposals even on a pin without the local reader. Start with the [end state and copyable examples](../references/dated-work.md).
 
 ## Outcome
 
@@ -26,6 +26,15 @@ Read the governing principles, local template or document, accepted decisions, e
 4. **Rehearse the change.** Compare old and proposed predecessors, downstream tasks and dates. Follow [insertion and rescheduling](../references/dated-work.md#insertion-and-rescheduling). Keep every binding execution gate visible in the canonical records. On older pins the companion file has no effect on dispatch. If the source cannot express a required hold, keep the affected work out of the runnable queue.
 5. **Check and share a small diff.** Run the workspace's normal checks. With Python 3.11 or later run `python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' path/to/commitments.toml` for TOML syntax. Neither check proves the proposed graph. Manually reconcile IDs, heading matches, actor identities, dates, source permissions and the expanded graph. Show one blocked and one independent path where applicable. Use synthetic examples outside the source audience.
 6. **Hand off.** Ask the accountable holder to reconcile the exact revision and open choices. Send human decisions through the designated coordinator and agent follow-up to the responsible lead. Record acceptance or deferral in the existing source. Do not treat a proposal, a date or a passing check as a run request.
+
+## Read and revise with the local commands
+
+Use these commands when the selected installation offers `otto today` and `otto work`. From the workspace root, supply the agreed zone and dates.
+
+- `otto today --week 2027-01-11 --zone UTC --view chairman` lists the human asks in the fictional week. Use `--view lead` for follow-up and `--actor person:owner` for one actor. Read the full unfiltered `--json` view before assuming coverage.
+- `otto work edit --help` and `otto work insert --help` describe the proposal inputs. Preview the exact change, read every affected holder and preserve the original source gates. Insertions produce a patch for source review.
+- Use `otto work event --help` for a local answer, pickup, refusal, evidence or reopen. Retain the same event ID on retry. Inspect the new graph at the source before handing work back to a lead.
+- A parent view uses `otto work portfolio` and current source grants for its named audience. Treat partial coverage as unknown. The private source graph must stay local.
 
 ## Completion
 

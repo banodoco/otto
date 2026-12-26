@@ -48,6 +48,14 @@ Run `otto --help` for the other commands. See the [contract](docs/contract.md) f
 
 Licence: MIT.
 
+## Plan a day or a week
+
+For an existing workspace, [map dated tasks, requests and blocks](guidance/workstreams/dated-work.md)
+next to the source records. Read [Plan the week and unblock work](docs/dated-work.md)
+for personal and lead views, dependencies, edit previews and scoped parent reports.
+Try `python3 -B -m otto.cli --root examples/dated-work today --week 2027-01-11 --zone UTC`
+from this checkout. The fictional example stays outside dispatch.
+
 ## Generated delivery links
 
 Start with `otto new my-team --template software`. A release's `has-lane` rows and a lane's `includes-project` rows are the source of membership. Write the reasons, handoff conditions and owner decisions in the surrounding prose. Run `otto views generate` and `otto check` in the workspace after changing records. Generation uses the record paths, so a continuing lane can link to several releases without moving.

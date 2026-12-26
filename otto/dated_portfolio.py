@@ -132,7 +132,9 @@ def _grant(root, entry, registry, now):
         _require(isinstance(label, str) and 0 < len(label) <= 160 and label == label.strip()
                  and label.isprintable() and not any(c in label for c in "/\\<>[]`@:#*"))
         fields = set(_unique(rule["fields"]))
-        _require({"state"} <= fields <= {"state", *_DATES})
+        _require({"state"} <= fields <= {"state", "source_zone", *_DATES})
+        if "source_zone" in fields:
+            _require(fields.intersection(("deadline", "target", "check_at", "not_before")))
     return grant
 
 
@@ -162,12 +164,15 @@ def _project(root, entry, registry, *, at, zone, now):
         dates = {key: row[key] for key in _DATES if key in rule["fields"] and key in row}
         # A visible outcome may have private timing. Recompute flags rather
         # than copying the flags, inherited starts or ranking of the full row.
-        flags = date_flags(dict(dates, source_zone=row.get("source_zone")),
-                           at=at, zone=zone) if dates else []
+        # A civil day can expose the private UTC offset through its flag
+        # transitions. Resolve those boundaries only with a separate grant.
+        if ("source_zone" in rule["fields"] and row.get("source_zone")
+                and any(k != "plan_day" and len(v) == 10 for k, v in dates.items())):
+            dates["source_zone"] = row["source_zone"]
+        flags = date_flags(dates, at=at, zone=zone) if dates else []
         state = row["state"]
         if state == "later":
-            visible = dict(dates, source_zone=row.get("source_zone"))
-            if "starts_later" not in date_flags(visible, at=trusted, zone="UTC"):
+            if "starts_later" not in date_flags(dates, at=trusted, zone="UTC"):
                 state = "waiting"
         permitted.append(dict(workspace=grant["alias"], id=rule["id"], summary=rule["summary"],
                               state=state, date_flags=flags, **dates))
