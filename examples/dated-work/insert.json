@@ -1,0 +1,31 @@
+{
+  "companion": "projects/launch/commitments.toml",
+  "block": {
+    "id": "print",
+    "summary": "Invitation checked for print",
+    "follow_up": "role:producer",
+    "target": "2027-01-11T15:00:00Z"
+  },
+  "after": ["C"],
+  "tasks": [
+    {
+      "id": "art",
+      "outcome": "Check the invitation layout",
+      "route": "N",
+      "scope": "Invitation margins only",
+      "proof": "Link the marked proof of this invitation version",
+      "assignee": "agent:design",
+      "follow_up": "role:producer"
+    },
+    {
+      "id": "copy",
+      "outcome": "Check the invitation text",
+      "route": "N",
+      "scope": "Invitation spelling only",
+      "proof": "Link the corrected text version",
+      "assignee": "agent:writing",
+      "follow_up": "role:producer"
+    }
+  ],
+  "before": {"D": "*", "E": "copy"}
+}

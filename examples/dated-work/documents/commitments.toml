@@ -1,0 +1,15 @@
+schema = "otto.commitments.v1"
+workspace = "studio"
+record = "document:brief"
+source = "documents/brief.md"
+
+[[item]]
+id = "A"
+kind = "request"
+section = "Choose the opening"
+summary = "Choose Moonrise or Footsteps for brief revision 1"
+action = "input"
+assignee = "person:owner"
+follow_up = "role:producer"
+deadline = "2027-01-11T10:00:00Z"
+intent = "proposed"

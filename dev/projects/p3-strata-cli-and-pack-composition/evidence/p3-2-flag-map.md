@@ -162,6 +162,13 @@ The mechanical allowlist checks the full current parser.
 | `chat next` | — | `--comments`, `--cursor`, `--issue`, `--json`, `--owner-id`, `--repo-id`, `--routes`, `--timeout`, `--wait` | output |
 | `chat take-over` | — | `--coordination`, `--expected-generation`, `--holder`, `--issue`, `--json`, `--operation-id`, `--repo-id`, `--routes` | output |
 | `chat directory` | — | `--assignments`, `--json`, `--liveness`, `--out` | output, path/state |
+| `today` | — | `--actor`, `--at`, `--day`, `--json`, `--source`, `--view`, `--week`, `--zone` | private dated work |
+| `work` | — | — | — |
+| `work calendar` | `feed` | `--at`, `--json`, `--kind`, `--revision`, `--source`, `--stale-days`, `--zone` | private read comparison |
+| `work edit` | `change` | `--apply`, `--at`, `--json`, `--source`, `--zone` | local preview and apply |
+| `work insert` | `change` | `--at`, `--json`, `--source`, `--zone` | source proposal |
+| `work event` | `item`, `kind` | `--actor`, `--apply`, `--at`, `--event-id`, `--evidence`, `--json`, `--offer`, `--recorded-at`, `--source`, `--subject`, `--zone` | attributed local evidence |
+| `work portfolio` | `manifest` | `--at`, `--audience`, `--day`, `--json`, `--week`, `--zone` | audience-filtered read |
 
 ## Collapse the synonym clusters (the owner-ordered rename plan)
 

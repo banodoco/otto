@@ -28,13 +28,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
+from .core.calendar_text import STATUSES as STATUSES
 from .ids import LocatedError, RecordRef
 from .lifecycle import CATEGORIES
 from .markdown import read_text
 from .tables import LocatedRow, resolve_document, select_table
 from .views import View, chronological_key
-
-STATUSES = ("ready", "waiting", "blocked", "cancelled", "done")
 
 _UNSET_KEY = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
 _PREREQUISITE_SPLIT = re.compile(r"[,;]")

@@ -19,6 +19,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from .core.task_text import LINK
 from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
@@ -82,9 +83,6 @@ class CheckPolicy:
 
 def _finding(message, template, **fields):
     return message if template is None else template.format(message=message, **fields)
-
-
-LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)')
 
 
 def read(root: Path, path: Path) -> str:
