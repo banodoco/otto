@@ -152,6 +152,19 @@ class Portfolio(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.read(audience="crew")
 
+    def test_private_priority_requires_fresh_grant_and_stays_private(self):
+        entry = self.add()
+        before = self.read()
+        path = self.base / entry["root"] / COMPANION
+        write(path, "priority = 4\n" + path.read_text().replace('id = "A"', 'id = "A"\npriority = 1'))
+        self.assertTrue(self.read()["partial"])
+        self.grant(entry)
+        self.assertEqual(self.read(), before)
+        for field in ("priority", "priority_source"):
+            self.grant(entry, rules=[rule(entry["workspace"], fields=("state", field))])
+            self.assertTrue(self.read()["partial"])
+            self.assertEqual(self.read()["items"], [])
+
     def test_withheld_dates_do_not_contribute_flags_or_ordering(self):
         entry = self.add()
         self.grant(entry, rules=[rule("sealed-home", fields=["state"])])

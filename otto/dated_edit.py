@@ -25,7 +25,7 @@ from .dated_source import (
     parse_date, read_sources,
 )
 
-_CONTROLS = {*_DATES, "needs", "members", "action", "hold", "summary", "section", "subject"}
+_CONTROLS = {*_DATES, "needs", "members", "action", "hold", "summary", "section", "subject", "priority"}
 _PROTECTED = ("id", "kind", "source", "companion", "intent", "assignee", "next_actor",
               "follow_up", "holder", "generation", "progress", "scope", "proof", "route")
 _LOCK = ".otto-dated-work.lock"
@@ -115,7 +115,8 @@ def _set_fields(text, item, fields):
                 changes.append((start, stop, trailing if "#" in trailing else ""))
                 del row[key]
                 continue
-            if row[key] != value:
+            # JSON true and 1.0 compare equal to 1 but are invalid priorities.
+            if row[key] != value or type(row[key]) is not type(value):
                 changes.append((left, right, _literal(value)))
         elif value is None:
             raise ValueError(f"cannot remove absent field {key}")
@@ -315,7 +316,8 @@ def _conflicts(bundle, display):
 def _index(view):
     # A decision receipt's evidence stays at the source. Carry only the state
     # needed to review this edit, with no second tracker of source progress.
-    fields = (*_DATES, "kind", "line", "source", "summary", "section", "action", "intent",
+    fields = (*_DATES, "priority", "priority_source", "kind", "line", "source", "summary",
+              "section", "action", "intent",
               "subject", "source_zone", "starts", "needs", "members", "requires", "hold",
               "inherited_holds", "source_held", "state", "blocking", "reasons", "releases",
               "successors", "actor", "assignee", "next_actor", "holder", "generation",
