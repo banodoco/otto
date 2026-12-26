@@ -759,6 +759,34 @@ def declared_tables(workspace):
 
 
 class MarkdownScanTests(unittest.TestCase):
+    def test_registry_reuses_matching_text_and_reads_an_edit_immediately(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "start.md"
+            source.write_text("[link](start.md)")
+            for name in (".git", ".generated", "tools/skills"):
+                folder = root / name
+                folder.mkdir(parents=True)
+                (folder / "hidden.md").write_text("[dead](absent.md)")
+            self.assertEqual(checks._markdown_paths(root, root / "tools/skills"), [Path("start.md")])
+
+            def exercise(context):
+                self.assertEqual(checks.local_links(root, Path("start.md")), [])
+                self.assertEqual(checks._link_anchors(context, excluded=root / "tools/skills"), [])
+                source.write_text("[link](other.md)")
+                self.assertIn("missing link target", checks.local_links(root, Path("start.md"))[0])
+                (root / "other.md").write_text("now present")
+                self.assertEqual(checks.local_links(root, Path("start.md")), [])
+                return []
+
+            with patch.object(checks, "_scan_links", wraps=checks._scan_links) as scan:
+                check = checks.Check("live", "always", "test edits", exercise)
+                self.assertEqual(checks.run_registry(checks.Context(root), [check]), 0)
+                self.assertEqual(scan.call_count, 2)
+                checks.local_links(root, Path("start.md"))
+                self.assertEqual(scan.call_count, 3)
+
     def test_link_batch_matches_one_file_at_a_time_and_checks_git_once(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:

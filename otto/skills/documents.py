@@ -6,7 +6,10 @@ This source reader intentionally has no knowledge of legacy SKILL.md packages.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -102,7 +105,7 @@ class AgentDocument:
     def extends_id(self) -> str | None:
         return self.extension_chain[0] if self.extension_chain else None
 
-    @property
+    @cached_property
     def canonical_id(self) -> str:
         return self.origin + ":" + self.relative.with_suffix("").as_posix()
 
@@ -498,8 +501,37 @@ def _pack_documents(pack, config: SkillConfig, activated) -> tuple[AgentDocument
         or (document.relative.parts[0], document.relative.stem) in declared)
 
 
+_snapshot = ContextVar("guidance_snapshot", default=None)
+
+
+@contextmanager
+def document_snapshot():
+    """Share one guidance inventory across a read-only batch of renderers.
+
+    Only wrap comparisons of the same stable inputs. Exit before publishing
+    or refreshing files. Pack compositions keep their own validation cycle.
+    """
+    token = _snapshot.set({})
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
 def discover_documents(root: Path, config: SkillConfig, *, composed=None,
                        include_replaced: bool = False) -> tuple[AgentDocument, ...]:
+    """Read the selected guidance, sharing only within an explicit snapshot."""
+    snapshot = _snapshot.get()
+    if snapshot is None or composed is not None:
+        return _discover_documents(root, config, composed=composed, include_replaced=include_replaced)
+    key = (Path(root).resolve(), config, package_resource_root(), include_replaced)
+    if key not in snapshot:
+        snapshot[key] = _discover_documents(root, config, include_replaced=include_replaced)
+    return snapshot[key]
+
+
+def _discover_documents(root: Path, config: SkillConfig, *, composed=None,
+                        include_replaced: bool = False) -> tuple[AgentDocument, ...]:
     """Resolve the one composed inventory, then validate the selected graph.
 
     The origins are the wheel base, then each selected pack (``composed``), then

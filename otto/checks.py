@@ -8,6 +8,7 @@ call of its own. Running the out-of-process tool that produces a result is the
 granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
 the ratchet state live in :mod:`otto.pack_manifest`.
 """
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import cache
@@ -102,10 +103,25 @@ def _blank(match):
     return re.sub(r"[^\n]", " ", match.group())
 
 
+_link_scans = ContextVar("link_scans", default=None)
+
+
 def _live_links(root, path):
     text = read(root, path)
     if "](" not in text:
         return
+    # Links, anchors and workspace adapters can visit the same document.
+    # Cache only the parse, by exact text, never file or target existence.
+    scans = _link_scans.get()
+    if scans is None:
+        yield from _scan_links(text)
+    else:
+        if text not in scans:
+            scans[text] = tuple(_scan_links(text))
+        yield from scans[text]
+
+
+def _scan_links(text):
     # Keep offsets and line breaks while ignoring the same fences as the
     # compatibility checks, then inline code spans, which are masked only
     # after fenced blocks so fences are already gone.
@@ -222,10 +238,20 @@ def _gitignored_targets(root: Path, existing) -> set:
     return ignored
 
 def _markdown_paths(root, excluded=None):
-    return sorted(p.relative_to(root) for p in root.rglob("*.md")
-                  if ".git" not in p.relative_to(root).parts
-                  and ".generated" not in p.relative_to(root).parts
-                  and (excluded is None or not p.is_relative_to(excluded)))
+    # Prune generated and Git trees before traversing them. A checkout can
+    # contain thousands of generated files and a complete Git history.
+    paths = []
+    for directory, folders, files in os.walk(root):
+        here = Path(directory)
+        if excluded is not None and here.is_relative_to(excluded):
+            folders.clear()
+            continue
+        folders[:] = [name for name in folders if name not in (".git", ".generated")
+                      and here / name != excluded]
+        relative = here.relative_to(root)
+        paths.extend(relative / name for name in (*folders, *files) if name.endswith(".md")
+                     and here / name != excluded)
+    return sorted(paths)
 
 
 def _source_paths(root, excluded, policy):
@@ -2959,11 +2985,15 @@ def _messages(context, entry, *, ordered=False):
 
 def run_registry(context, registry, *, ordered=False):
     failed = False
-    for entry in registry:
-        if _applicable(context, entry):
-            for message in _messages(context, entry, ordered=ordered):
-                print(f"ERROR {entry.id}: {message}")
-                failed = True
+    token = _link_scans.set({})
+    try:
+        for entry in registry:
+            if _applicable(context, entry):
+                for message in _messages(context, entry, ordered=ordered):
+                    print(f"ERROR {entry.id}: {message}")
+                    failed = True
+    finally:
+        _link_scans.reset(token)
     return int(failed)
 
 

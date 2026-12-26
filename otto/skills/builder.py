@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 from contextlib import contextmanager
+from functools import lru_cache
 import re
 import shutil
 import tempfile
@@ -143,7 +144,8 @@ def _active_lines(lines: list[str]) -> list[bool]:
     return result
 
 
-def _real_anchors(text: str) -> set[str]:
+@lru_cache(maxsize=128)
+def _real_anchors(text: str) -> frozenset[str]:
     """Use shared GitHub slug rules without accepting headings in fences."""
     lines = text.splitlines(keepends=True)
     active = _active_lines(lines)
@@ -151,7 +153,7 @@ def _real_anchors(text: str) -> set[str]:
         line if keep else ("\n" if line.endswith("\n") else "")
         for line, keep in zip(lines, active)
     )
-    return {anchor for _, _, anchor in markdown_heading_anchors(visible)}
+    return frozenset(anchor for _, _, anchor in markdown_heading_anchors(visible))
 
 
 def _ref_key(label: str) -> str:
