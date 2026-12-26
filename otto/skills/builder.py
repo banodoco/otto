@@ -327,7 +327,8 @@ def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False,
 
 
 def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None = None,
-                 inventory: tuple[AgentDocument, ...] | None = None, composed=None) -> str:
+                 inventory: tuple[AgentDocument, ...] | None = None, composed=None,
+                 use_index=None) -> str:
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
     if doc.kind in {"role", "workstream"}:
@@ -343,7 +344,8 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
             doc = documents._lookup(inventory, doc.canonical_id)
         if not doc.active or not doc.skill:
             raise ValueError(f"{doc.canonical_id}: not a selected skill")
-        content = render_guidance(doc, inventory, root, config, portable=False, composed=composed)
+        content = render_guidance(doc, inventory, root, config, portable=False, composed=composed,
+                                  use_index=use_index)
     else:
         content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
     header = ""
@@ -374,14 +376,21 @@ def expected_packages(root: Path, config: SkillConfig, *,
     # Generate skills only for the chosen operating model: an inherited role or
     # workstream without a selection stays available for inspection, not active.
     active = tuple(doc for doc in inventory if doc.active)
+    use_index = None
     for doc in active:
         if doc.skill:
+            # Reverse links depend on the complete inventory, not on this
+            # workstream. Rebuild once per invocation so edits stay visible.
+            if doc.kind == "workstream" and not doc.replaced_by and use_index is None:
+                from otto.workstreams import guidance_uses
+                use_index = guidance_uses(root, config, inventory, composed=composed)
             source = doc.source_path + "\n"
             if doc.origin == "otto":
                 source = (f"otto:{doc.source_path}\nversion: {doc.package_version}\n"
                           f"sha256: {doc.content_sha256}\n")
             result[doc.skill_name] = (
-                render_skill(doc, root, config=config, inventory=inventory, composed=composed),
+                render_skill(doc, root, config=config, inventory=inventory, composed=composed,
+                             use_index=use_index),
                 source,
             )
     return dict(sorted(result.items()))

@@ -756,3 +756,41 @@ def declared_tables(workspace):
                 name="x", header=("A",), owner_kind="piece",
                 columns=(FieldBinding("A", type="text"),),
                 relations=(checks.RowRelation("A", "rel", "role"),))
+
+
+class MarkdownScanTests(unittest.TestCase):
+    def test_link_batch_matches_one_file_at_a_time_and_checks_git_once(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            (root / ".gitignore").write_text("private.md\n")
+            (root / "private.md").write_text("hidden")
+            paths = [Path("one.md"), Path("two.md")]
+            for path in paths:
+                (root / path).write_text("[a](private.md) [b](missing.md)\n[c](private.md)")
+            expected = [error for path in paths for error in checks.local_links(root, path, located=True)]
+            self.assertEqual(len(expected), 6)
+            with patch.object(checks, "_gitignored_targets", wraps=checks._gitignored_targets) as query:
+                actual = checks.local_links_batch(root, iter([*paths, Path("gone.md")]), located=True)
+                self.assertEqual(actual, expected + ["gone.md: missing Markdown source"])
+                query.assert_called_once()
+
+    def test_links_keep_original_locations_and_anchor_cache_is_per_check(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "source.md").write_text(
+                "`[hidden](a.md)`\n\n[one](a.md#yes) [two](a.md#yes)\n"
+                "```\n[hidden](a.md)\n```\n[three](a.md#yes)\n")
+            target = root / "a.md"
+            target.write_text("# Yes\n")
+            self.assertEqual(list(checks._live_links(root, Path("source.md"))),
+                             [(3, "a.md#yes"), (3, "a.md#yes"), (7, "a.md#yes")])
+            with patch.object(checks, "markdown_heading_anchors",
+                              wraps=checks.markdown_heading_anchors) as parse:
+                self.assertEqual(checks._link_anchors(checks.Context(root)), [])
+                self.assertEqual(parse.call_count, 1)
+                target.write_text("# No\n")
+                self.assertEqual(len(checks._link_anchors(checks.Context(root))), 3)
+                self.assertEqual(parse.call_count, 2)
