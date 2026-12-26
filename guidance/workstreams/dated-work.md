@@ -10,6 +10,8 @@ parent: otto:workstreams/plan
 
 Use this when someone wants a task in a project done by a particular time, a decision from a person, or several pieces of work to proceed together. You can write proposals now, including while the reader is being built. Start with the [end state and copyable examples](../references/dated-work.md).
 
+For a week across several projects, start with the [weekly planning prompt](../references/plan-week.md). It separates the owner's dated checklist from each lead's queue and keeps decisions in their original records.
+
 ## Outcome
 
 The source contains the work and proof. A small adjacent `commitments.toml` names the proposed timing, next actor, follow-up owner and additional dependencies. A reviewer can tell which work is independent, which decision releases it and which effects remain on hold.
