@@ -1659,16 +1659,64 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
         if binding is None:
             return {"status": "absent", "changed": False, "root": root_key,
                     "declared_run": declared_run, "before": None, "after": None}
-        if binding.get("poster") != poster or not isinstance(binding.get("board"), str):
+        if not isinstance(binding.get("board"), str):
             raise SendError("operation-collision")
-        if binding.get("run") == declared_run:
+        stored_poster = binding.get("poster")
+        can_canonicalise_bot_poster = (
+            isinstance(stored_poster, str)
+            and poster.endswith("[bot]")
+            and stored_poster.lower() == poster[:-5]
+        )
+        if stored_poster != poster and not can_canonicalise_bot_poster:
+            raise SendError("operation-collision")
+        if binding.get("run") == declared_run and stored_poster == poster:
             return {"status": "ok", "changed": False, "root": root_key,
                     "declared_run": declared_run, "before": binding, "after": binding}
-        updated = dict(binding, run=declared_run)
+        updated = dict(binding, run=declared_run, poster=poster)
         if dry_run:
             return {"status": "would-repair", "changed": False, "root": root_key,
                     "declared_run": declared_run, "before": binding, "after": updated}
         store.publish(("root", root_key, updated))
         return {"status": "repaired", "changed": True, "root": root_key,
                 "declared_run": declared_run, "before": binding, "after": updated}
+
+
+def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
+                         dry_run: bool = False) -> dict:
+    """Explicitly clear one orphaned pre-attempt `reserved` row in the board send store.
+
+    Fail-closed: requires `OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER`, refuses any
+    missing, non-`reserved`, confirmed, attempt-mismatched, or foreign-poster row so an
+    `attempted` or `confirmed` fence can never be cleared.
+    """
+    from .send import _public
+
+    if type(dry_run) is not bool:
+        raise ValueError("dry_run must be boolean")
+    _public(operation_id)
+    _public(attempt_id)
+    _public(evidence)
+    path, poster = board_binding()
+    store = SQLiteStore(path)
+    row = store.read(operation_id)
+    if (row is None or row.state != "reserved" or row.attempt_id != attempt_id
+            or row.confirmation is not None):
+        raise SendError("custody")
+    row_poster = row.spec.destination.poster.lower()
+    owns_poster = (
+        row_poster == poster
+        or (poster.endswith("[bot]") and row_poster == poster[:-5])
+    )
+    if not owns_poster:
+        raise SendError("custody")
+    if dry_run:
+        return {"status": "would-reset", "changed": False,
+                "operation_id": operation_id, "attempt_id": attempt_id,
+                "previous_state": row.state}
+    if board_binding() != (path, poster):
+        raise SendError("authorization")
+    cleared = store.reset_reserved(operation_id, attempt_id, evidence=evidence)
+    return {"status": "reset", "changed": True,
+            "operation_id": operation_id, "attempt_id": attempt_id,
+            "previous_state": cleared.state}
 

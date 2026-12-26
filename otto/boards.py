@@ -501,6 +501,14 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
     return repair(repo, root, run=run, dry_run=dry_run)
 
 
+def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
+                         dry_run: bool = False) -> dict:
+    """Explicitly clear one orphaned pre-attempt `reserved` row in the send store."""
+    from .effects import reset_board_reserved as reset
+
+    return reset(operation_id, attempt_id, evidence=evidence, dry_run=dry_run)
+
+
 def post_message(repository: str, issue: int, message: BoardMessage, *,
                  run: str, actor: str, actor_session: str,
                  extra_types: Mapping[str, str] | None = None,

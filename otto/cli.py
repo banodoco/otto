@@ -344,7 +344,7 @@ def _parser() -> argparse.ArgumentParser:
 
     board_repair_root = board_commands.add_parser(
         "repair-root",
-        help="reconcile a conflicting local board_routing root row to the root issue's run header",
+        help="reconcile a conflicting local board_routing root row to the root issue's run header and canonical [bot] poster",
         epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Preserves segment, "
                 "message, and sends rows intact; refuses if a continuation link exists."))
     board_repair_root.add_argument("--repo", required=True, help="owner/name of the board repository")
@@ -354,6 +354,21 @@ def _parser() -> argparse.ArgumentParser:
     board_repair_root.add_argument("--dry-run", action="store_true",
                                    help="inspect and report the planned repair without modifying SQLite")
     board_repair_root.add_argument("--json", action="store_true")
+
+    board_reset_reserved = board_commands.add_parser(
+        "reset-reserved",
+        help="clear one orphaned pre-attempt reserved row in the board send store",
+        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Fail-closed: refuses "
+                "missing, non-reserved, confirmed, attempt-mismatched, or foreign-poster rows."))
+    board_reset_reserved.add_argument("--operation-id", required=True,
+                                      help="exact operation_id of the orphaned reserved row")
+    board_reset_reserved.add_argument("--attempt-id", required=True,
+                                      help="exact attempt_id recorded on the reserved row")
+    board_reset_reserved.add_argument("--evidence", required=True,
+                                      help="operator evidence explaining why the reservation is orphaned")
+    board_reset_reserved.add_argument("--dry-run", action="store_true",
+                                      help="verify custody preconditions without modifying SQLite")
+    board_reset_reserved.add_argument("--json", action="store_true")
 
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
@@ -3216,6 +3231,23 @@ def _board_repair_root(args) -> int:
     return 0
 
 
+def _board_reset_reserved(args) -> int:
+    """Clear one orphaned pre-attempt `reserved` row in the shared board send store."""
+    from .boards import reset_board_reserved
+
+    result = reset_board_reserved(
+        args.operation_id,
+        args.attempt_id,
+        evidence=args.evidence,
+        dry_run=args.dry_run,
+    )
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(f"{result['status']}: {result['operation_id']} attempt={result['attempt_id']}")
+    return 0
+
+
 def _permissions_command(args) -> int:
     """SP-1: read the workspace's ledger and resolve one ``(actor, action)`` pair.
 
@@ -4893,6 +4925,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _board_ensure(args)
             if args.board_command == "repair-root":
                 return _board_repair_root(args)
+            if args.board_command == "reset-reserved":
+                return _board_reset_reserved(args)
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
