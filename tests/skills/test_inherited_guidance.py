@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import venv
 
@@ -31,7 +32,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
-    "references/environments/github-requests",
+    "references/environments/github-requests", "references/dated-work",
     "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
     "references/hosts/codex-cloud", "references/hosts/omp",
     "roles/chairman", "roles/initiative-lead", "roles/leader", "roles/manager",
@@ -40,7 +41,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
-    "workstreams/plan", "workstreams/amend-plan", "workstreams/sense-check",
+    "workstreams/plan", "workstreams/amend-plan", "workstreams/dated-work", "workstreams/sense-check",
     "workstreams/battle-test",
     "workstreams/battle-test/harvest",
     "workstreams/battle-test/trace",
@@ -81,7 +82,7 @@ PACKAGE_SKILLS = {
     "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager",
     "otto-mr-backstop", "otto-orchestrator", "otto-qualifier", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
-    "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
+    "otto-merge", "otto-plan", "otto-amend-plan", "otto-dated-work", "otto-queue-sweep",
     "otto-battle-test",
     "otto-sense-check",
     "otto-declare-a-command", "otto-farm-worker-tasks",
@@ -204,6 +205,28 @@ class RealPackageTests(unittest.TestCase):
             matches = search_workstreams(self.root, self.config, role=role, query="amend")
             ids = [row.canonical_id for row in matches.workstreams]
             self.assertEqual(ids.count(amendment.canonical_id), 1)
+
+    def test_dated_work_is_discoverable_and_examples_match_the_table(self):
+        docs = {doc.canonical_id: doc for doc in discover_documents(self.root, self.config)}
+        stream = docs["otto:workstreams/dated-work"]
+        self.assertEqual(stream.parent_id, "otto:workstreams/plan")
+        self.assertEqual(stream.skill_name, "otto-dated-work")
+        for role in ("leader", "worker"):
+            result = search_workstreams(self.root, self.config, role=role, query="dated")
+            self.assertIn(stream.canonical_id, {row.canonical_id for row in result.workstreams})
+        body = docs["otto:references/dated-work"].body
+        project, brief = [tomllib.loads(part.split("```", 1)[0])
+                          for part in body.split("```toml\n")[1:]]
+        for record in (project, brief):
+            self.assertEqual(record["schema"], "otto.commitments.v1")
+            self.assertTrue(all(item["intent"] == "proposed" for item in record["item"]))
+        rows = body.split("~~~md\n", 1)[1].split("~~~", 1)[0].splitlines()[2:]
+        items = {item["id"]: item for item in project["item"]}
+        self.assertEqual([row.split()[1] for row in rows],
+                         [key for key, item in items.items() if item["kind"] == "task"])
+        self.assertEqual(items["drafts"]["members"], ["L-2", "L-3"])
+        self.assertEqual(items["L-4"]["needs"], ["drafts"])
+        self.assertEqual(brief["item"][0]["needs"], ["studio::project:launch::L-2"])
 
     def test_exact_default_inventory_role_selection_and_publication(self):
         before = snapshot(self.root)
