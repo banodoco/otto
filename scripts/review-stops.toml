@@ -185,3 +185,8 @@
 # each carries route `review`. A HOLD requires remediation before progression
 # and no stop may be reset or replaced once consumed.
 "stateless-role-jobs" = { stops = ["RS1", "RS2"], routes = ["review", "review"], counters = false }
+
+# Dated tasks and blocks. Owner requested targeted Astra Max reviews on
+# 26 December 2026. One round each on the contract, audience boundary
+# and integrated candidate. Registration alone starts no work.
+"dated-tasks-and-blocks" = { stops = ["RS1", "RS2", "R"], routes = ["review", "review", "review"], counters = false }

@@ -32,7 +32,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
-    "references/environments/github-requests", "references/dated-work",
+    "references/environments/github-requests", "references/dated-work", "references/plan-week",
     "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
     "references/hosts/codex-cloud", "references/hosts/omp",
     "roles/chairman", "roles/initiative-lead", "roles/leader", "roles/manager",
@@ -214,6 +214,11 @@ class RealPackageTests(unittest.TestCase):
         for role in ("leader", "worker"):
             result = search_workstreams(self.root, self.config, role=role, query="dated")
             self.assertIn(stream.canonical_id, {row.canonical_id for row in result.workstreams})
+        self.assertIn("../references/plan-week.md", stream.body)
+        weekly = docs["otto:references/plan-week"]
+        self.assertIn("../workstreams/dated-work.md", weekly.body)
+        self.assertIn("plan_day", weekly.body)
+        self.assertIn("follow-up owner", weekly.body)
         body = docs["otto:references/dated-work"].body
         project, brief = [tomllib.loads(part.split("```", 1)[0])
                           for part in body.split("```toml\n")[1:]]
