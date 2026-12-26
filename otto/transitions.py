@@ -1125,18 +1125,22 @@ class CommitJournal:
         self.complete_many((key,), identity, receipt)
 
     def complete_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
-                      receipt: dict) -> None:
+                      receipt: dict,
+                      revisions: "dict[str, int] | None" = None) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
-        revision = int(receipt["revision"])
+        default_revision = int(receipt["revision"])
         with self._write() as db:
             for key in keys:
+                key_id = self._key_id(key)
+                revision = (int(revisions[key_id]) if revisions is not None
+                            else default_revision)
                 # The reservation wrote exactly one pending row per key at its
-                # new revision; state plus revision name it without ambiguity
-                # when an earlier revision shares the identity.
+                # own new revision; state plus per-key revision name it without
+                # ambiguity when an earlier revision shares the identity.
                 changed = db.execute(
                     "UPDATE commits SET state='applied', receipt=?"
                     " WHERE key=? AND identity=? AND revision=? AND state='pending'",
-                    (encoded, self._key_id(key), identity, revision)).rowcount
+                    (encoded, key_id, identity, revision)).rowcount
                 if changed != 1:
                     raise Refused("commit-state",
                                   f"commit {identity} is not pending; inspect before retry")
@@ -1146,14 +1150,18 @@ class CommitJournal:
         self.record_partial_many((key,), identity, receipt)
 
     def record_partial_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
-                            receipt: dict) -> None:
+                            receipt: dict,
+                            revisions: "dict[str, int] | None" = None) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
-        revision = int(receipt["revision"])
+        default_revision = int(receipt["revision"])
         with self._write() as db:
             for key in keys:
+                key_id = self._key_id(key)
+                revision = (int(revisions[key_id]) if revisions is not None
+                            else default_revision)
                 db.execute("UPDATE commits SET receipt=?"
                            " WHERE key=? AND identity=? AND revision=?",
-                           (encoded, self._key_id(key), identity, revision))
+                           (encoded, key_id, identity, revision))
 
 
 # -- the commit and its receipt -----------------------------------------------
@@ -1475,18 +1483,20 @@ def apply(change_set: ChangeSet, authority: Authority, expected_revision: int, *
         # An interrupt cannot be turned into a silent partial state: the ledger
         # keeps this identity's pending fence up so a retry refuses.
         journal.record_partial_many(keys, identity, {"revision": revision,
-                                   "committed": committed, "posted": posted})
+                                   "committed": committed, "posted": posted},
+                                   revisions=payload)
         raise
 
     if errors:
         journal.record_partial_many(keys, identity, {"revision": revision,
-                                   "committed": committed, "posted": posted})
+                                   "committed": committed, "posted": posted},
+                                   revisions=payload)
         return CommitResult(identity, transition, revision,
                             committed=tuple(committed), posted=tuple(posted),
                             skipped=change_set.satisfied, errors=tuple(errors))
 
     receipt = {"revision": revision, "committed": committed, "posted": posted,
                "skipped": list(change_set.satisfied)}
-    journal.complete_many(keys, identity, receipt)
+    journal.complete_many(keys, identity, receipt, revisions=payload)
     return CommitResult(identity, transition, revision, committed=tuple(committed),
                         posted=tuple(posted), skipped=change_set.satisfied)

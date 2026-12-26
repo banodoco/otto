@@ -163,7 +163,8 @@ def _file_effect(root, path, description, transform, *, create=False,
         intended = transform(_read(locate()))
     except Exception:
         intended = None
-    payload = None if intended is None else hashlib.sha256(intended).hexdigest()
+    payload = (hashlib.sha256(intended).hexdigest()
+               if isinstance(intended, (bytes, bytearray)) else None)
 
     # ``target`` is bound only when the caller names the record's home: the
     # effect never invents one, so an effect built without a workspace keeps

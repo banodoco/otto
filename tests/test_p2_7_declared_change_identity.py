@@ -416,5 +416,112 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
 
 
+class MultiKeyCommitRevisionTests(unittest.TestCase):
+    """Per-key revisions in ``complete_many`` / ``record_partial_many`` (F1) and N1."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name).resolve()
+        self.journal = self.root / "commit.db"
+
+    def test_multi_key_commit_completes_when_secondary_key_revision_differs_from_primary(self):
+        """Primary ``key_a`` (rev 1 -> 2) + fresh secondary ``key_b`` (rev 0 -> 1) both apply."""
+        from otto.application import (Authority, AuthorityMap, CommitJournal,
+                                      ResourceGrant, ResourceKey, apply,
+                                      change_identity)
+        from otto.transitions import ChangeSet, Effect
+
+        key_a = ResourceKey("example", "tasks.md")
+        key_b = ResourceKey("example", "board#61")
+        grants = AuthorityMap([
+            (key_a, ResourceGrant("lead", "lead")),
+            (key_b, ResourceGrant("lead", "lead")),
+        ])
+        authority = Authority(key_a, "lead", "granted", "lead", 0, grants)
+
+        # Advance primary key_a alone to revision 1.
+        first_effect = Effect("seed-a", "change", lambda: True, lambda: "a1",
+                              target=key_a.as_tuple(), payload="seed")
+        first = apply(ChangeSet("seed", (first_effect,), (), pending=("seed-a",)),
+                      authority, 0, journal=self.journal)
+        self.assertTrue(first.ok, first.to_dict())
+        self.assertEqual(CommitJournal(self.journal).revision(key_a), 1)
+        self.assertEqual(CommitJournal(self.journal).revision(key_b), 0)
+
+        # Now commit across primary key_a (1 -> 2) and fresh secondary key_b (0 -> 1).
+        eff_a = Effect("write-a", "change", lambda: True, lambda: "a2",
+                       target=key_a.as_tuple(), payload="a2")
+        eff_b = Effect("post-b", "post", lambda: True, lambda: "b1",
+                       target=key_b.as_tuple(), payload="b1")
+        change = ChangeSet("close", (eff_a, eff_b), (), pending=("write-a", "post-b"))
+        second = apply(change, authority, 1, journal=self.journal)
+        self.assertTrue(second.ok, second.to_dict())
+        self.assertEqual(second.status, "committed")
+        self.assertEqual(second.revision, 2)
+        self.assertEqual(second.committed, ("a2",))
+        self.assertEqual(second.posted, ("b1",))
+
+        journal = CommitJournal(self.journal)
+        ident = change_identity(change)
+        rec_a = journal.commit(ident, key_a)
+        rec_b = journal.commit(ident, key_b)
+        self.assertEqual(rec_a["state"], "applied")
+        self.assertEqual(rec_a["revision"], 2)
+        self.assertEqual(rec_b["state"], "applied")
+        self.assertEqual(rec_b["revision"], 1)
+
+    def test_multi_key_partial_commit_records_receipt_on_divergent_secondary_key(self):
+        """A failed multi-key commit persists partial receipts at each key's own revision."""
+        from otto.application import (Authority, AuthorityMap, CommitJournal,
+                                      ResourceGrant, ResourceKey, apply,
+                                      change_identity)
+        from otto.transitions import ChangeSet, Effect
+
+        key_a = ResourceKey("example", "tasks.md")
+        key_b = ResourceKey("example", "board#61")
+        grants = AuthorityMap([
+            (key_a, ResourceGrant("lead", "lead")),
+            (key_b, ResourceGrant("lead", "lead")),
+        ])
+        authority = Authority(key_a, "lead", "granted", "lead", 0, grants)
+
+        seed = Effect("seed-a", "change", lambda: True, lambda: "a1",
+                      target=key_a.as_tuple(), payload="seed")
+        self.assertTrue(apply(ChangeSet("seed", (seed,), (), pending=("seed-a",)),
+                              authority, 0, journal=self.journal).ok)
+
+        def fail_b():
+            raise RuntimeError("boom")
+
+        eff_a = Effect("write-a", "change", lambda: True, lambda: "a2",
+                       target=key_a.as_tuple(), payload="a2")
+        eff_b = Effect("post-b", "post", lambda: True, fail_b,
+                       target=key_b.as_tuple(), payload="b1")
+        change = ChangeSet("close", (eff_a, eff_b), (), pending=("write-a", "post-b"))
+        failed = apply(change, authority, 1, journal=self.journal)
+        self.assertFalse(failed.ok)
+        self.assertTrue(failed.errors)
+
+        journal = CommitJournal(self.journal)
+        ident = change_identity(change)
+        rec_a = journal.commit(ident, key_a)
+        rec_b = journal.commit(ident, key_b)
+        self.assertEqual(rec_a["state"], "pending")
+        self.assertEqual(rec_a["revision"], 2)
+        self.assertEqual(rec_a["receipt"]["committed"], ["a2"])
+        self.assertEqual(rec_b["state"], "pending")
+        self.assertEqual(rec_b["revision"], 1)
+        self.assertEqual(rec_b["receipt"]["committed"], ["a2"])
+
+    def test_file_effect_non_bytes_transform_does_not_raise_type_error(self):
+        """A transform returning non-bytes leaves ``Effect.payload`` as ``None`` (N1)."""
+        from otto.effects import _file_effect
+
+        (self.root / "note.md").write_text("hello\n", encoding="utf-8")
+        effect = _file_effect(self.root, "note.md", "record", lambda old: "not-bytes")
+        self.assertIsNone(effect.payload)
+
+
 if __name__ == "__main__":
     unittest.main()
