@@ -1,7 +1,7 @@
 // The bridge is built in world space. A cell of the opening puzzle now
 // measures one whole span. The camera tracks the delivery across the joint.
 import { clamp, mix, ramp } from './motion.js'
-import { hourglass } from './ascent.js'
+import { folio } from './folio.js'
 const { cos, sin, PI, abs } = Math
 
 function gradient(c, a, b, colors) {
@@ -40,8 +40,7 @@ function lens(w, h, t, rail) {
   const over = rail ? ramp(t, 0.617, 0.718) : 0
   const enter = 1 - ramp(t, 0.12, 0.32)
   const horizon =
-    h * (0.579 + 0.12 * enter - 0.102 * departure) +
-    Math.min(h, w) * 0.016 * sin(PI * ramp(t, 0.444, 0.502))
+    h * (0.579 + 0.12 * enter - 0.102 * departure) + Math.min(h, w) * 0.016 * sin(PI * ramp(t, 0.444, 0.502))
   const size = Math.min(w * 0.168, h * 0.142) * (1 - 0.52 * enter - 0.68 * departure)
   const tilt = 0.197 + 0.35 * enter + 0.91 * departure - 0.094 * sin(PI * ramp(t, 0.44, 0.667))
   const yaw = 0.68 * enter + 0.15 - 0.34 * advance + 0.418 * departure
@@ -127,8 +126,7 @@ function facade(i) {
     }
     glow(x + 4, y, 2, h, hue, 11)
     glow(x + w * 0.68, y, 2, h, hue, 8)
-    for (let j = 0; j < 3; j++)
-      glow(x - 2, y + j * 6, w + 4, j === 0 ? 4 : 1, j === 0 ? '#ffe9c9' : hue, 11)
+    for (let j = 0; j < 3; j++) glow(x - 2, y + j * 6, w + 4, j === 0 ? 4 : 1, j === 0 ? '#ffe9c9' : hue, 11)
   }
   glow(110, 24, 2, 195, '#ffb890')
   glow(107, 19, 7, 9, '#ff878c', 18)
@@ -219,7 +217,7 @@ function district(c, w, h, cam, t, time) {
   }
 }
 
-function span(c, cam, t, time, up) {
+function span(c, cam, t, up) {
   const { project: P, size, eyeX, eyeY } = cam
   const fall = clamp((t - 0.302) / 0.142)
   const bounce = sin(PI * ramp(t, 0.444, 0.472)) * 0.07
@@ -279,12 +277,7 @@ function span(c, cam, t, time, up) {
         ),
       )
       for (let j = 1; j < 5; j++)
-        beam(
-          [side, y - h * 0.09, b + (j * d) / 5],
-          [side, y - h * 0.93, b + (j * d) / 5],
-          0.018,
-          '#0e13397d',
-        )
+        beam([side, y - h * 0.09, b + (j * d) / 5], [side, y - h * 0.93, b + (j * d) / 5], 0.018, '#0e13397d')
       beam([side, y - h * 0.09, b], [side, y - h * 0.09, f], 0.034, mint ? '#9cfbe1' : '#a097d8')
       beam([side, y - h * 0.89, b], [side, y - h * 0.89, f], 0.015, mint ? '#69fdf0' : '#ed8561')
     }
@@ -381,8 +374,7 @@ function span(c, cam, t, time, up) {
         const x = d * n * 3
         block(x, -0.97, 0, 0.77, 11, 1.14)
         front(x - 0.265, -1, 0.572, 0.53, 10, indigo)
-        for (const i of [-1, 1])
-          beam([x + i * 0.299, -1, 0.58], [x + i * 0.299, -11, 0.58], 0.037, '#60dfff')
+        for (const i of [-1, 1]) beam([x + i * 0.299, -1, 0.58], [x + i * 0.299, -11, 0.58], 0.037, '#60dfff')
         for (let j = 0; j < 4; j++) {
           const y = -1.24 - j * 1.11
           front(x - 0.32, y, 0.578, 0.64, 0.082, '#080d2c')
@@ -451,8 +443,7 @@ function span(c, cam, t, time, up) {
   }
   cell(0, height - 1, true, false)
   for (const x of [-1, 1, 0]) cell(x, height, true, x === 0)
-  for (const z of [0.48, -0.48])
-    beam([-1.49, height + 0.005, z], [1.49, height + 0.005, z], 0.032, '#fff6bb')
+  for (const z of [0.48, -0.48]) beam([-1.49, height + 0.005, z], [1.49, height + 0.005, z], 0.032, '#fff6bb')
   const road = (a, b, y, z, on) => {
     if (a === b) return
     beam([a, y, z], [b, y, z], 0.104, '#0c112d')
@@ -510,7 +501,7 @@ function span(c, cam, t, time, up) {
 
 // An occupied tower on the foreground rim passes inches from the lens.
 // Use its edge to reveal street level with no double-exposed characters.
-function support(c, w, h, pos, wide) {
+function support(c, h, pos, wide) {
   c.save()
   c.transform(1, 0, -0.132, 1, pos + 0.066 * h, 0)
   c.scale(wide, wide)
@@ -588,10 +579,10 @@ export function prepareSky(sky, w, h) {
   return sunset
 }
 
-export function crossing(c, t, time, sky, sheet, agent, backup, approved = false, rail = null) {
+export function crossing(c, t, time, sky, sheet, agent, rail = null) {
   const { width: w, height: h } = c.canvas
   const cam = lens(w, h, t, rail)
-  const { project: P, size, advance } = cam
+  const { advance } = cam
   c.clearRect(0, 0, w, h)
   const { wide, pos } = pillar(w, h, t)
   c.save()
@@ -630,11 +621,34 @@ export function crossing(c, t, time, sky, sheet, agent, backup, approved = false
     district(c, w, h, cam, t, time)
     c.restore()
   }
+  traffic(c, w, h, cam, t, time, sheet, agent, up)
+  const shade = gradient(c, [0, 0], [0, h], ['#02051b97', '#110f3300', '#0b091b00', '#0a062400', '#06061cdc'])
+  c.fillStyle = shade
+  c.globalAlpha *= 1 - up
+  c.fillRect(0, 0, w, Math.ceil(h * 0.25))
+  c.fillRect(0, Math.floor(h * 0.75), w, Math.ceil(h * 0.25))
+  c.restore()
+  if (t < 0.225) support(c, h, pos, wide)
+}
+
+function traffic(c, w, h, cam, t, time, sheet, agent, up) {
+  const { project: P, size } = cam
   c.globalAlpha = 1 - ramp(t, 0.708, 0.767)
-  const { power } = span(c, cam, t, time, up)
-  const progress = 0.168 * ramp(t, 0.45, 0.501) + 0.832 * ramp(t, 0.511, 0.677)
+  const { power } = span(c, cam, t, up)
+  // Keep the new span clear while the two friends compare the
+  // drawing with the crossing. Set both pairs of feet on the deck.
   const from = mix(2.12, 3, clamp((w / h - 0.55) * 1.8))
-  const x = mix(from, -3.85, progress)
+  const meet = ramp(t, 0.466, 0.552)
+  const onward = ramp(t, 0.607, 0.708)
+  const receive = ramp(t, 0.525, 0.585)
+  const study = ramp(t, 0.515, 0.549) * (1 - ramp(t, 0.56, 0.58))
+  const jump = sin(PI * ramp(t, 0.476, 0.548))
+  const x = mix(mix(from, -0.244, meet), -3.85, onward)
+  // They exchange the plan before leaving for opposite banks. Sunny
+  // takes the high path, Rose passes under him on the way to his side.
+  const sunnyX = mix(mix(-from, -1.647, ramp(t, 0.47, 0.534)), 3.85, onward)
+  const vault = clamp((t - 0.594) / 0.084)
+  const leap = 4 * vault * (1 - vault)
   function traveler(i, u, v, s, alpha = 1, face = null) {
     const [x, y] = P(u, v, 0.045)
     const k = P(u, v + s, 0.045)
@@ -650,89 +664,92 @@ export function crossing(c, t, time, sky, sheet, agent, backup, approved = false
     light(c, [0, 0], a * 1.65, '#080a2ca1')
     c.restore()
     light(c, [x, y], a * 1.4, i === 4 ? '#ff8b79a0' : '#ffce87ac')
-    agent(c, sheet, i, x, y - a * 1.18, a, 1, face)
+    c.translate(x, y)
+    c.rotate(face?.lean || 0)
+    agent(c, sheet, i, 0, -a * 1.18, a, 1, face)
     c.restore()
   }
   if (power > 0.01) {
     // Each group joins at its own speed from outside the frame.
     for (let i = 0; i < 12; i++) {
       const lane = i % 2 ? 1 : -1
-      const phase = ramp(t, 0.501, 0.654)
-      const u =
-        7.6 + Math.floor(i * 0.5) * 0.81 - 6.73 * phase + 0.33 * phase * sin(i * 1.8 + time * 0.0035)
+      const phase = ramp(t, 0.586, 0.692)
+      const u = 7.6 + Math.floor(i * 0.5) * 0.81 - 6.73 * phase + 0.33 * phase * sin(i * 1.8 + time * 0.0035)
       if (u < 7) traveler((i + 2) % 6, u * lane, 0.04, 0.131)
     }
   }
   // Two quick, staggered looks across the gap echo the first landing.
   const doubt = (u) => ramp(u, 0.253, 0.294) * (1 - ramp(u, 0.322, 0.376))
   const wary = doubt(t - 0.015)
-  traveler(
-    backup ? 1 : 3,
-    mix(-from, -6.27, ramp(t, 0.521, 0.703)),
-    0.01 + 0.12 * sin(PI * ramp(t, 0.425, 0.506)),
-    0.336,
-    1,
-    {
-      x: 0.44 + 0.56 * wary,
-      y: 0.95 * (1 - wary) * (1 - ramp(t, 0.36, 0.46)),
-      blink: 0.62 * wary + sin(PI * ramp(t, 0.42, 0.465)),
-      smile: ramp(t, 0.48, 0.512) * (1 - ramp(t, 0.555, 0.603)),
-    },
-  )
+  if (t < 0.726)
+    traveler(
+      1,
+      sunnyX,
+      0.01 + 0.13 * sin(PI * ramp(t, 0.481, 0.535)) + 0.067 * sin(PI * ramp(t, 0.567, 0.59)) + 1.039 * leap,
+      0.336,
+      1,
+      {
+        x: 0.44 + 0.56 * wary,
+        y: 0.95 * (1 - wary) * (1 - ramp(t, 0.36, 0.46)) - 0.906 * study,
+        lean: 0.177 * study + 0.21 * leap * (1 - 2 * vault),
+        blink: 0.62 * wary + sin(PI * ramp(t, 0.42, 0.465)),
+        smile: ramp(t, 0.554, 0.578) * (1 - ramp(t, 0.626, 0.657)),
+      },
+    )
   // Once the deck has taken on the curve of the highway, planet.js
   // continues this one journey at the very same location and scale.
   if (t < 0.726) {
     c.globalAlpha = 1
-    traveler(4, x, 0.027 + 0.022 * sin(time * 0.005) + 0.29 * sin(PI * ramp(t, 0.503, 0.564)), 0.446, 1, {
+    traveler(4, x, 0.027 + 0.022 * sin(time * 0.005) + 0.282 * jump, 0.446, 1, {
       x: -0.44 - 0.56 * doubt(t),
-      y: (1 - doubt(t)) * (1 - ramp(t, 0.388, 0.493)),
+      y: (1 - doubt(t)) * (1 - ramp(t, 0.388, 0.493)) - 0.917 * study - 0.975 * leap,
+      lean: -0.128 * study,
       blink: 0.62 * doubt(t) + sin(PI * ramp(t, 0.437, 0.461)),
-      smile: ramp(t, 0.501, 0.552) * (1 - ramp(t, 0.596, 0.64)),
+      smile: ramp(t, 0.557, 0.581) * (1 - ramp(t, 0.636, 0.656)),
     })
   }
-  if (t < 0.574) {
-    // When the visitor tried the backup, one courier carries the
-    // independent sign-off out of the plaza and over this bridge.
-    const [u, v] = P(x, 0.033, 0.045)
-    const a = abs(P(x, 0.48, 0.045)[1] - v)
-    const markY = v - a * (3.28 + 0.09 * sin(time / 290)) - 0.29 * size * sin(PI * ramp(t, 0.503, 0.564))
+  if (t < 0.612) {
+    // The drawing from the island is the plan for this crossing.
+    const u = mix(x, sunnyX, receive)
+    const [pageX, base] = P(u, 0.033, 0.045)
+    const a = abs(P(u, 0.48, 0.045)[1] - base)
+    const pageY =
+      base - a * (3.28 + 0.09 * sin(time / 290) - 0.49 * receive) - 0.282 * size * jump - 0.91 * size * leap
+    const scale = a * (1 + 0.099 * study)
     c.save()
-    c.globalAlpha *= ramp(t, 0.17, 0.248) * (1 - ramp(t, 0.465, 0.574))
-    c.translate(u, markY)
-    c.scale(a, a)
-    if (!approved) {
-      // The untried route carries the request, still awaiting a review.
-      hourglass(c, 0, 0, 1.174, 0.88, 0.1 * sin(time / 430))
-    } else {
-      c.lineCap = 'round'
-      c.lineJoin = 'round'
-      light(c, [0, 0], 0.95, '#54ffcfad')
-      c.fillStyle = '#061d34'
-      c.strokeStyle = '#7dffda'
-      c.lineWidth = 0.043
-      c.beginPath()
-      c.arc(0, 0, 0.392, 0, 2 * PI)
-      c.fill()
-      c.stroke()
-      c.beginPath()
-      c.lineWidth = 0.091
-      c.moveTo(-0.18, 0.001)
-      c.lineTo(-0.047, 0.139)
-      c.lineTo(0.196, -0.139)
-      c.stroke()
-    }
+    c.globalAlpha *= ramp(t, 0.159, 0.229) * (1 - ramp(t, 0.587, 0.612))
+    c.translate(pageX, pageY)
+    c.scale(scale, scale)
+    folio(c, 0, 0, 1.365, 0.218, 'blueprint', -0.065 + 0.149 * receive, -0.127)
     c.restore()
   }
-  const shade = gradient(
-    c,
+}
+
+// Give the last illustration a foreground when the viewer has opted
+// out of camera moves. Use the actual crossing, just after the catch.
+export function crossingStill(ctx, sheet, agent) {
+  const art = document.createElement('canvas')
+  const w = (art.width = 1024),
+    h = (art.height = 546)
+  const c = art.getContext('2d')
+  const t = 0.567
+  light(c, [0.466 * w, 0.461 * h], 0.198 * w, '#060626df')
+  light(c, [0.523 * w, 0.484 * h], 0.157 * w, '#090927cf')
+  traffic(c, w, h, lens(w, h, t, null), t, 475, sheet, agent, 1)
+  c.globalCompositeOperation = 'destination-in'
+  const fade = c.createLinearGradient(0, 0, w, 0)
+  for (const [x, a] of [
     [0, 0],
-    [0, h],
-    ['#02051b97', '#110f3300', '#0b091b00', '#0a062400', '#06061cdc'],
-  )
-  c.fillStyle = shade
-  c.globalAlpha *= 1 - up
-  c.fillRect(0, 0, w, Math.ceil(h * 0.25))
-  c.fillRect(0, Math.floor(h * 0.75), w, Math.ceil(h * 0.25))
-  c.restore()
-  if (t < 0.225) support(c, w, h, pos, wide)
+    [0.12, 0.87],
+    [0.31, 1],
+    [0.69, 1],
+    [0.88, 0.87],
+    [1, 0],
+  ])
+    fade.addColorStop(x, 'rgba(0,0,0,' + a + ')')
+  c.fillStyle = fade
+  c.fillRect(0, 0, w, h)
+  const width = 13.12
+  const height = (width * h) / w
+  ctx.drawImage(art, 6 - width / 2, 9.43 - 0.579 * height, width, height)
 }

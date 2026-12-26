@@ -1,23 +1,25 @@
 // Exercise a real transition and the reduced-motion interaction path in other engines.
 // Point URL at a local server or at a file: URL for the standalone document.
-import { firefox, webkit } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 
 const source = process.env.URL || 'http://127.0.0.1:3030/'
 const out = process.env.OUT || 'artifacts/engines'
-const engines = { webkit, firefox }
+const engines = { webkit, firefox, chromium }
 await mkdir(out, { recursive: true })
 for (const name of (process.env.ENGINES || 'webkit,firefox').split(',')) {
-  const browser = await engines[name].launch()
+  const browser = await engines[name].launch(
+    name === 'chromium' ? { executablePath: process.env.CHROMIUM } : {},
+  )
   try {
     console.log(name, browser.version())
     for (const phone of [false, true]) {
       const viewport = phone ? { width: 390, height: 844 } : { width: 1366, height: 768 }
       const page = await browser.newPage({
         viewport,
-        ...(name === 'webkit' ? { isMobile: phone } : {}),
+        ...(name !== 'firefox' ? { isMobile: phone } : {}),
         hasTouch: phone,
         reducedMotion: phone ? 'reduce' : 'no-preference',
       })
@@ -67,35 +69,39 @@ for (const name of (process.env.ENGINES || 'webkit,firefox').split(',')) {
         await rest(1)
         await activate('.drop')
         await rest(2)
-        await activate('[data-example="records"]')
-        await page.locator('dialog').waitFor()
+        await activate('.directory-trigger')
+        const menu = page.locator('#workspaces')
+        await menu.waitFor()
+        assert.equal(await menu.locator('a').count(), 7)
+        assert.match(await menu.innerText(), /private/i)
+        await shot('menu')
         await activate('.close')
-        await page.locator('dialog').waitFor({ state: 'hidden' })
+        await menu.waitFor({ state: 'hidden' })
         await activate('.rail [href="#work"]')
         await rest(3)
         await activate('.scroll')
         await rest(4)
-        await activate('#trial')
-        await page.getByRole('button', { name: 'See the record' }).waitFor()
-        assert.match(await page.locator('#decision').innerText(), /42/)
-        await activate('#trial')
-        await page.locator('dialog').waitFor()
-        await page.keyboard.press('Escape')
-        await page.locator('dialog').waitFor({ state: 'hidden' })
         await activate('.rail [href="#world"]')
         if (!phone) {
           await page.locator('#voyage').waitFor()
           await page.waitForFunction(
-            () => +document.querySelector('.stage').style.getPropertyValue('--across') > 0.39,
+            () => +document.querySelector('.rail').style.getPropertyValue('--across') > 0.39,
           )
           await shot('road')
         }
         await rest(5)
-        if (!phone) await activate('.signal')
+        await activate('.signal')
+        assert.match(await page.locator('#now').textContent(), /adopted the review guide/)
+        if (phone) await shot('adoption')
+        await activate('.story-link')
+        await menu.waitFor()
+        await shot('end-menu')
+        await page.keyboard.press('Escape')
+        await menu.waitFor({ state: 'hidden' })
         await activate('.brand')
         await rest(1)
         assert.deepEqual(errors, [])
-        console.log(label, 'all levels, dialogs, trial and return passed')
+        console.log(label, 'all levels, both menu triggers and return passed')
       } catch (e) {
         console.error(
           label,

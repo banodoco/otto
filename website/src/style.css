@@ -1,5 +1,12 @@
-@import '@fontsource/jersey-10/latin-400.css';
 @import '@fontsource/ibm-plex-mono/latin-500.css';
+/* The tile lettering is much narrower than a system monospace. Deliver
+   it with the first pose so a slow font request cannot cover the cast. */
+@font-face {
+  font-family: 'Jersey 10';
+  font-style: normal;
+  font-weight: 400;
+  src: url('@fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2?inline') format('woff2');
+}
 @font-face {
   font-family: 'Inter Variable';
   font-weight: 100 900;
@@ -19,8 +26,9 @@
   --mono: 'IBM Plex Mono', monospace;
   --pad: clamp(24px, 5vw, 106px);
   --step: 100svh;
-  --ascent: 162svh;
-  --passage: 220svh;
+  --ascent: 140svh;
+  --review: 122svh;
+  --passage: 182svh;
   /* The shot fills the changing viewport. Keep the chapter distances
      stable while a mobile browser hides or reveals its toolbars. */
   --frame: 100svh;
@@ -95,6 +103,17 @@ main {
 .anchors #intent {
   height: var(--ascent);
 }
+.anchors #work {
+  height: var(--review);
+}
+/* Without the in-between animation a single short swipe should
+   change the scene, including on the way up to the planet. */
+main.stills {
+  --step: clamp(240px, 52svh, 420px);
+  --review: var(--step);
+  --ascent: var(--step);
+  --passage: var(--step);
+}
 .anchors #vision {
   height: var(--passage);
 }
@@ -102,7 +121,7 @@ main {
   height: var(--frame);
 }
 main {
-  height: calc(2 * var(--step) + var(--ascent) + var(--passage) + var(--frame));
+  height: calc(var(--step) + var(--ascent) + var(--review) + var(--passage) + var(--frame));
 }
 .stage {
   position: sticky;
@@ -131,24 +150,71 @@ main {
   background: #08091a;
 }
 #night {
+  will-change: opacity;
   image-rendering: pixelated;
 }
+/* The first frame travels with the style sheet. The canvas takes
+   its place in a single paint, even if the script arrives late. */
+.stage[data-staging][data-level='1'] #night {
+  background: center / 100% 100% no-repeat url('./first/sky.webp?inline');
+}
+@media (orientation: portrait) {
+  .stage[data-staging][data-level='1'] #night {
+    background-image: url('./first/portrait.webp?inline');
+  }
+}
+.stage[data-staging][data-level='1'] #cast {
+  background: 50% 81.37% / 100% auto no-repeat url('./first/team.webp?inline');
+}
+/* Keep the stack planted on short tablets while the jump is constrained. */
+@media (orientation: portrait) and (min-aspect-ratio: 11/20),
+  (orientation: landscape) and (max-height: 500px) {
+  .stage[data-staging][data-level='1'] #cast {
+    background-size: 90% auto;
+  }
+}
+.stage[data-staging]:not([data-level='1']) figure::before {
+  content: '';
+  position: absolute;
+  width: 100%;
+  aspect-ratio: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: url('/art/overview.webp') no-repeat 0 0 / 322.58% auto;
+  pointer-events: none;
+}
+.stage[data-staging][data-level='3'] figure::before {
+  background-position: 44.93% 0;
+}
+.stage[data-staging][data-level='4'] figure::before {
+  background-position: 100% 0;
+  background-size: 277.78% auto;
+}
+.stage[data-staging][data-level='5'] figure::before {
+  background-position: 0 100%;
+  background-size: 250% auto;
+}
+button:disabled {
+  cursor: progress;
+  opacity: 0.63;
+}
 .world {
-  will-change: opacity, transform;
   background-position: 66% 57%;
   background-size: cover;
   opacity: 0;
 }
 div.world:nth-of-type(1) {
-  background-image: var(--landscape, none), radial-gradient(at 86% 30%, #ffca80, #87509d 48%, #242046);
+  background-image: var(--landscape, radial-gradient(at 86% 30%, #ffca80, #87509d 48%, #242046));
 }
 div.world:nth-of-type(2) {
-  background-image: var(--landscape, none), radial-gradient(at 83% 75%, #4fa6f3, #19326a 49%, #08091a);
+  background-image: var(--landscape, radial-gradient(at 83% 75%, #4fa6f3, #19326a 49%, #08091a));
 }
 div.world:nth-of-type(3) {
-  background-image: var(--landscape, none), radial-gradient(at 88% 40%, #f9ad93, #503a76 37%, #09091f);
+  background-image: var(--landscape, radial-gradient(at 88% 40%, #f9ad93, #503a76 37%, #09091f));
 }
 .shade {
+  will-change: opacity;
   background:
     linear-gradient(180deg, #04051abd, transparent 23%, transparent 71%, #04051ae0),
     linear-gradient(90deg, rgba(4, 7, 23, 0.91), rgba(4, 7, 23, 0.78) 28%, transparent 68%);
@@ -172,7 +238,7 @@ header {
   height: auto;
 }
 header nav,
-header nav a {
+header nav :is(a, button) {
   display: flex;
   align-items: center;
 }
@@ -192,7 +258,7 @@ header nav {
   inset: -110% -46%;
   background: radial-gradient(ellipse closest-side, #090921ab 27%, #09092186 52%, transparent);
 }
-header nav a {
+header nav :is(a, button) {
   gap: 8px;
   min-height: 44px;
 }
@@ -420,7 +486,7 @@ footer {
   height: 16px;
 }
 @media (hover: hover) {
-  header a:hover,
+  header :is(button, a):hover,
   .scroll:hover,
   .story-link:hover {
     color: var(--accent);
@@ -453,7 +519,7 @@ footer {
     gap: 17px;
     font-size: 14px;
   }
-  header nav a {
+  header nav :is(a, button) {
     gap: 5px;
     min-height: 38px;
   }
@@ -536,86 +602,8 @@ footer {
 section[inert] {
   display: none;
 }
-dialog {
-  width: min(94vw, 596px);
-  max-width: 94vw;
-  max-height: 88svh;
-  border: 1px solid #494867;
-  background: linear-gradient(145deg, #191a37, #090b1f);
-  color: #fff;
-  padding: clamp(23px, 4vw, 42px);
-  border-radius: 16px;
-  box-shadow: 0 12px 90px #030317d9;
-}
-dialog::backdrop {
-  background: #04051bd9;
-  backdrop-filter: blur(6px);
-}
-html:has(dialog[open]) {
-  overflow: hidden;
-}
-dialog .close {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  top: 15px;
-  right: 15px;
-  width: 34px;
-  height: 34px;
-  font-size: 16px;
-}
-dialog h2 {
-  font:
-    670 clamp(24px, 4vw, 34px) / 1.1 'Inter Variable',
-    sans-serif;
-  letter-spacing: -0.04em;
-  margin: 15px 0 24px;
-  text-wrap: balance;
-}
-.example-kicker,
-dt {
-  font: 500 14px/1.5 var(--mono);
-  color: var(--accent);
-}
-.example-kicker {
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 12px;
-}
-dl {
-  margin: 0 0 20px;
-}
-dt {
-  padding: 13px 0 5px;
-  border-top: 1px solid #fff2;
-}
-dd {
-  margin: 0 0 13px;
-  font-size: clamp(15px, 1.8svh, 17px);
-  line-height: 1.55;
-  color: #dedff2;
-  letter-spacing: -0.014em;
-}
-dialog a {
-  font-weight: 550;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  padding: 4px 0;
-}
-dialog a:hover {
-  color: var(--accent);
-}
-dialog svg {
-  width: 16px;
-  height: 16px;
-}
 /* Each generation keeps the same measures as the display face gains resolution. */
-.stage[data-level='2'] .action {
-  clip-path: none;
-  border-radius: 6px;
-}
+.reading .action,
 .stage:is([data-level='3'], [data-level='4'], [data-level='5']) .action {
   clip-path: none;
   box-shadow: none;
@@ -708,7 +696,7 @@ footer {
   section {
     gap: 7px;
   }
-  .stage h2 br {
+  html:not(.reading) .stage h2 br {
     display: none;
   }
   h2 {
@@ -733,7 +721,7 @@ footer {
     gap: 14px;
     font-size: 13px;
   }
-  header nav a {
+  header nav :is(a, button) {
     min-height: 32px;
   }
   .repo {
@@ -860,48 +848,6 @@ h2:focus {
   }
 }
 
-/* The excerpt is the control. Keep the illustration uninterrupted. */
-.stage .action.excerpt {
-  color: #f2f0ff;
-  background: transparent;
-  text-align: left;
-  border: 0;
-  padding: 0.08em 0 0.12em 1.04em;
-  border-left: 2px solid #6bf6c989;
-  border-radius: 0;
-  box-shadow: none;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.45em;
-  max-width: 21.6em;
-  line-height: 1.48;
-  font-weight: 450;
-  letter-spacing: -0.017em;
-  transition: border-color 0.2s;
-}
-.excerpt small {
-  display: flex;
-  gap: 0.77em;
-  align-items: center;
-  font: 500 clamp(12px, 0.97vw, 17px) / 1.2 var(--mono);
-  letter-spacing: 0.03em;
-  color: var(--accent);
-}
-.excerpt svg {
-  width: 1.55em;
-  height: 1.55em;
-  transition: translate 0.2s;
-}
-.stage .action.excerpt:is(:hover, :focus-visible) {
-  border-color: var(--accent);
-  transform: none;
-}
-.excerpt:is(:hover, :focus-visible) svg {
-  translate: 25% 0;
-}
-.stage .action.excerpt:focus-visible {
-  outline: 2px solid var(--accent);
-}
 .drop {
   display: none;
   position: absolute;
@@ -911,7 +857,17 @@ h2:focus {
   width: 40%;
   border-radius: 6px;
 }
-.stage[data-level='1']:not(.shuffled) .drop {
+.relay {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 34%;
+  width: 32%;
+  height: 36%;
+  border-radius: 6px;
+}
+.stage[data-level='1']:not(.shuffled) .drop,
+.stage[data-level='1'].shuffled:not(.paused) .relay {
   display: block;
 }
 #voyage {
@@ -922,80 +878,6 @@ h2:focus {
   z-index: 2;
   pointer-events: none;
 }
-#trial[aria-disabled] {
-  cursor: progress;
-}
-#decision {
-  position: relative;
-  isolation: isolate;
-  color: #efefff;
-  text-align: left;
-  font-size: clamp(14px, 1.3vw, 23px);
-  line-height: 1.41;
-}
-#decision::before {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  z-index: -1;
-  inset: -82% -49%;
-  background: radial-gradient(ellipse closest-side, #04051a78 16%, transparent);
-}
-#decision:empty {
-  display: none;
-}
-#decision strong {
-  color: var(--accent);
-  font-weight: 650;
-}
-.addition {
-  color: var(--accent);
-}
-.addition > span {
-  font-family: var(--mono);
-}
-#trial {
-  z-index: 1;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-@media (max-width: 740px) {
-  #decision {
-    font-size: clamp(12px, 3.8vw, 15px);
-  }
-  [aria-labelledby='vision-title'] .end {
-    gap: 12px;
-  }
-}
-@media (orientation: landscape) and (max-width: 800px) {
-  #decision {
-    font-size: 12px;
-  }
-  [aria-labelledby='vision-title'] .end {
-    gap: 9px;
-  }
-}
-@media (orientation: portrait) {
-  .stage .action.excerpt {
-    padding: 0;
-    align-items: center;
-    text-align: center;
-    border: 0;
-    gap: 0.31em;
-    max-width: min(23em, 84vw);
-  }
-  .excerpt small {
-    font-size: 12px;
-  }
-}
-@media (max-height: 700px) {
-  .stage .action.excerpt {
-    font-size: clamp(12px, 2.1svh, 15px);
-  }
-  .excerpt small {
-    font-size: 11px;
-  }
-}
 @media (orientation: landscape) and (max-height: 313px) {
   .stage .level {
     display: none;
@@ -1004,11 +886,7 @@ h2:focus {
   section {
     gap: 5px;
   }
-  .stage .action.excerpt {
-    line-height: 1.33;
-    padding-left: 0.62em;
-  }
-  .action:not(.excerpt) {
+  .action {
     gap: 6px;
     padding: 0.7em 0.85em;
     white-space: nowrap;
@@ -1067,20 +945,6 @@ h2:focus {
   transition: none !important;
 }
 
-dialog {
-  padding: 0;
-  overflow: hidden;
-}
-#example {
-  max-height: min(87svh, calc(100svh - 52px));
-  overflow-y: auto;
-  padding: clamp(23px, 4vw, 42px);
-  overscroll-behavior: contain;
-}
-dialog .close {
-  z-index: 1;
-  background: #161631;
-}
 .brand,
 .story-link {
   display: inline-flex;
@@ -1137,17 +1001,6 @@ dialog .close {
     width: 40px;
     height: 40px;
   }
-  dialog .close {
-    top: 11px;
-    right: 11px;
-  }
-  .example-kicker {
-    padding-right: 34px;
-  }
-  dialog h2 {
-    max-width: 93%;
-    line-height: 1.16;
-  }
 }
 @media (max-width: 360px) {
   footer .scroll {
@@ -1168,8 +1021,16 @@ dialog .close {
   transform: translate(-50%, -50%);
   border-radius: 50%;
 }
-.stage[data-level='5']:not(.paused, .crossing) .signal {
+.stage[data-level='5']:not(.crossing) .signal {
   display: block;
+}
+.stage.illustrated .signal {
+  width: 77.76%;
+  top: calc(50% - 6.8cqw);
+}
+.signal:focus-visible {
+  outline: 2px solid #afffe5;
+  outline-offset: max(4px, 2cqw);
 }
 
 /* Preserve a quiet line behind the navigation on the ride to street level. */
@@ -1182,4 +1043,341 @@ dialog .close {
   height: clamp(90px, 18svh, 200px);
   opacity: var(--street, 0);
   background: linear-gradient(to bottom, #080a21c7, transparent);
+}
+
+/* A single native disclosure keeps real repositories in reach of every scene. */
+.directory-trigger svg {
+  width: 0.94em;
+  height: 0.94em;
+}
+body:has(#workspaces:popover-open) .directory-trigger {
+  color: var(--accent);
+}
+body:has(#workspaces:popover-open) .directory-trigger svg {
+  transform: rotate(180deg);
+}
+#workspaces {
+  --inset: clamp(14px, 2.4vw, 22px);
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(94vw, 394px);
+  max-height: calc(100dvh - 24px);
+  color: #fafaff;
+  border: 1px solid #ffffff36;
+  background: linear-gradient(135deg, #1b1d3a 0%, #101128 58%, #0b0c1e);
+  padding: 8px;
+  border-radius: 20px;
+  box-shadow:
+    0 32px 80px #040415aa,
+    0 3px 15px #02031462,
+    inset 0 1px 0 #ffffff17;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* Let the first tap outside the menu dismiss it. The scene and its
+   links stay behind this transparent surface until the next tap. */
+body:has(#workspaces:popover-open)::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+#workspaces::backdrop {
+  background: #07071b55;
+}
+#workspaces .directory-title,
+#workspaces a,
+#workspaces small,
+.otto-links,
+.marketing {
+  display: flex;
+  align-items: center;
+}
+.directory-title {
+  color: var(--accent);
+  font: 500 12px/1.5 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  padding: 6px 6px 6px var(--inset);
+  justify-content: space-between;
+}
+#workspaces .close {
+  border: none;
+  background: #ffffff0f;
+  width: 36px;
+  height: 36px;
+}
+#workspaces .close svg {
+  width: 18px;
+  height: 18px;
+}
+#workspaces a {
+  font-size: clamp(15px, 3.8vw, 17px);
+  font-weight: 570;
+  letter-spacing: -0.02em;
+  padding: 6px var(--inset);
+  min-height: 58px;
+  border-radius: 12px;
+  gap: clamp(9px, 2.35vw, 16px);
+  outline-offset: -3px;
+  white-space: nowrap;
+}
+#workspaces .mini {
+  width: 30px;
+  height: 25px;
+  flex: none;
+}
+#workspaces .out {
+  height: 0.98em;
+  width: 0.98em;
+  color: #b7bbd9;
+  margin-left: auto;
+}
+#workspaces small {
+  gap: 4px;
+  color: #dbdbea;
+  letter-spacing: -0.02em;
+  font-size: 12px;
+  font-weight: 450;
+}
+#workspaces .marketing svg:first-child {
+  width: 13px;
+  height: 13px;
+}
+.marketing {
+  padding-left: calc(var(--inset) + 35px);
+  gap: 2px;
+  margin-top: -15px;
+}
+.otto-links {
+  justify-content: space-between;
+}
+#workspaces .otto-links .workspace .out {
+  margin-left: -0.24em;
+  width: 0.81em;
+  height: 0.81em;
+}
+#workspaces .marketing a,
+#workspaces .evidence {
+  font-size: 13px;
+  min-height: 40px;
+  padding: 6px;
+  gap: 4px;
+  color: #d3d5eb;
+}
+#workspaces .evidence {
+  padding-right: var(--inset);
+}
+#workspaces .templates {
+  margin-top: 12px;
+  position: relative;
+}
+#workspaces .templates::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  inset-inline: var(--inset);
+  height: 1px;
+  background: #ffffff29;
+}
+#workspaces a:is(:hover, :focus-visible),
+#workspaces button:hover {
+  color: white;
+  background-color: #ffffff11;
+}
+#workspaces a:is(:hover, :focus-visible) .out {
+  color: var(--accent);
+}
+@media (max-width: 530px) {
+  header .repo {
+    border: 0;
+    background: none;
+    padding: 0;
+    min-width: 30px;
+    justify-content: center;
+  }
+  .repo span {
+    display: none;
+  }
+  header .repo svg:first-child {
+    width: 24px;
+    height: 24px;
+    margin-right: 0;
+  }
+}
+@media (max-width: 375px) {
+  .brand svg {
+    width: 62px;
+  }
+  header nav {
+    gap: 11px;
+    font-size: 13px;
+  }
+  .end {
+    gap: 9px;
+  }
+  .story-link {
+    font-size: 12px;
+  }
+  #workspaces .marketing {
+    padding-left: 21px;
+  }
+  #workspaces .marketing a {
+    font-size: 12px;
+  }
+  #workspaces a {
+    min-height: 53px;
+    padding-inline: 10px;
+  }
+  #workspaces .mini {
+    width: 25px;
+  }
+}
+
+.copy code {
+  font:
+    500 0.9em 'IBM Plex Mono',
+    monospace;
+  color: inherit;
+}
+
+.stage:is([data-level='4'], [data-level='5']) p {
+  text-wrap: balance;
+}
+
+.copy q {
+  color: #fff;
+  display: block;
+  font-weight: 580;
+}
+@media (max-height: 530px), (max-width: 348px) {
+  .copy q {
+    display: inline;
+  }
+}
+
+/* The same headings and links form a short illustrated page when the
+   renderer is unavailable. The live page loads none of these five poses. */
+html:not(.reading) .stage[data-staging][data-level='1'] section ~ section {
+  display: none;
+}
+.reading main,
+.reading .stage,
+.reading .content,
+.reading .copy {
+  position: relative;
+  display: block;
+  height: auto;
+}
+.reading header {
+  position: relative;
+  inset: auto;
+  padding: clamp(20px, 3vw, 40px) var(--pad) 0;
+}
+.reading .content {
+  width: min(86%, 1150px);
+}
+.reading :is(.anchors, .sky, .level, footer, figure, #shuffle-button) {
+  display: none;
+}
+.reading section {
+  --art: url('/art/read-team.webp');
+  --wash: #35285d;
+  counter-increment: chapter;
+  min-height: min(47vw, 640px);
+  padding: 48px 52% 48px 0;
+  gap: 20px;
+  justify-content: center;
+  align-items: start;
+  text-align: left;
+}
+.reading section::before {
+  content: 'Level 0' counter(chapter);
+  color: var(--accent);
+  font: 500 13px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+}
+.illustration {
+  display: none;
+}
+.reading .illustration {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 45%;
+  width: 59%;
+  background:
+    var(--art) center / contain no-repeat,
+    radial-gradient(closest-side, var(--wash), transparent);
+}
+.reading section:nth-of-type(2) {
+  --art: url('/art/read-intent.webp');
+  --wash: #573851;
+}
+.reading section:nth-of-type(3) {
+  --art: url('/art/read-work.webp');
+  --wash: #192e60;
+}
+.reading section:nth-of-type(4) {
+  --art: url('/art/read-vision.webp');
+  --wash: #4c2850;
+}
+.reading section:nth-of-type(5) {
+  --art: url('/art/read-world.webp');
+  --wash: #1b3663;
+}
+.reading h2 {
+  font-size: min(8.7vw, 114px);
+  text-wrap: balance;
+}
+.reading section:nth-of-type(n + 3) h2 {
+  font:
+    700 min(6.1vw, 76px) / 1 'Space Grotesk',
+    sans-serif;
+  letter-spacing: -0.065em;
+}
+.reading section:nth-of-type(n + 4) h2 {
+  font-family: 'Inter Variable', sans-serif;
+  font-weight: 650;
+}
+.reading p {
+  font-size: clamp(16px, 1.64vw, 21px);
+}
+.reading #workspaces {
+  inset: 0;
+  margin: auto;
+}
+@supports not selector(:popover-open) {
+  .reading button[popovertarget] {
+    display: none;
+  }
+  .reading #workspaces {
+    position: static;
+    margin-block: 28px;
+    max-height: none;
+  }
+}
+@media (max-width: 780px) {
+  .reading .content {
+    width: min(92%, 460px);
+  }
+  .reading section {
+    align-items: center;
+    padding: 50px 0 0;
+    text-align: center;
+    gap: 16px;
+  }
+  .reading h2 {
+    font-size: min(16vw, 84px);
+  }
+  .reading section:nth-of-type(n + 3) h2 {
+    font-size: min(11.9vw, 54px);
+  }
+  .reading .illustration {
+    position: static;
+    width: 106%;
+    aspect-ratio: 1;
+  }
 }

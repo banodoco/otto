@@ -1,38 +1,12 @@
 // Pass the original agreement through the changes of scenery.
-import { aim, agent, parcel, halo, shadow, trail, twinkle } from './actors.js'
-import { mix, ramp, clamp } from './motion.js'
+import { folio } from './folio.js'
+import { exchange } from './timing.js'
+import { aim, agent, halo, shadow, twinkle } from './actors.js'
+import { gathering } from './gathering.js'
+import { mix, ramp } from './motion.js'
 const pi = Math.PI
 
-// One clock for the toss, the catch and the glances that follow it.
-export function delivery(time) {
-  const t = time % 5950
-  const take = ramp(t, 407, 1020)
-  const walk = ramp(t, 972, 2730)
-  const toss = ramp(t, 2620, 3330)
-  const home = ramp(t, 3840, 5180)
-  const stride = Math.abs(Math.sin(walk * pi * 4))
-  const duck = Math.sin(pi * ramp(t, 219, 535)) + 0.74 * Math.sin(pi * ramp(t, 2510, 2780))
-  const x = mix(5.21 - 0.742 * take + 2.724 * walk, 5.21, home)
-  const y =
-    mix(
-      6.94 - 1.383 * take + 0.374 * walk - 0.579 * Math.sin(take * pi) - 0.148 * stride + 0.127 * duck,
-      6.94,
-      home,
-    ) -
-    0.568 * Math.sin(home * pi)
-  const size = 0.64 - 0.094 * (take - home)
-  // After the catch, Orange tosses it back for the next run. The two
-  // endpoints meet continuously if a visitor watches a second delivery.
-  const back = ramp(t, 4540, 5920)
-  const a = mix(mix(x, 9.12, toss), 5.21, back)
-  const b =
-    mix(mix(y - 0.936, 4.995, toss) - 0.92 * Math.sin(toss * pi), 6.004, back) - 1.75 * Math.sin(pi * back)
-  const sand = 0.11 + 0.599 * walk - 0.599 * back
-  return { x, y, size, a, b, t, sand }
-}
-
-export function meadow(c, time, sheet, waterTime = time, thrust = 0) {
-  // Falling water, catches on the stream, and a messenger crossing the bridge.
+export function meadow(c, waterTime, thrust = 0) {
   c.save()
   for (let i = 0; i < 24; i++) {
     const t = (waterTime / 950 + i * 0.413) % 1
@@ -40,71 +14,7 @@ export function meadow(c, time, sheet, waterTime = time, thrust = 0) {
     c.fillStyle = 'rgba(236,255,255,' + 0.8 * (1 - t) + ')'
     c.fillRect(x, 7.68 + 3.46 * t * t, 0.023, 0.02 + 0.24 * t)
   }
-  const { a, b, t } = delivery(time)
-  if (t > 3260 && t < 3760) {
-    const burst = ramp(t, 3260, 3760)
-    for (let i = 0; i < 5; i++) {
-      const angle = (i * 2 * pi) / 5 - 1.6
-      twinkle(
-        c,
-        a + Math.cos(angle) * burst * 0.82,
-        b + Math.sin(angle) * burst * 0.67,
-        0.049 * (1 - burst),
-        '#fff8c2',
-      )
-    }
-  }
   c.restore()
-}
-
-export function hourglass(c, x, y, size, cycle, rotation = 0) {
-  c.save()
-  c.translate(x, y)
-  c.scale(size, size)
-  c.rotate(rotation)
-  halo(c, 0, 0, 0.81, '#ffb03db0')
-  c.lineJoin = 'round'
-  c.fillStyle = '#2a1c36'
-  c.strokeStyle = '#ffcb5c'
-  c.lineWidth = 0.057
-  c.beginPath()
-  c.moveTo(-0.23, -0.29)
-  c.lineTo(0.23, -0.29)
-  c.lineTo(0.23, -0.18)
-  c.lineTo(0.07, 0)
-  c.lineTo(0.23, 0.18)
-  c.lineTo(0.23, 0.29)
-  c.lineTo(-0.23, 0.29)
-  c.lineTo(-0.23, 0.18)
-  c.lineTo(-0.07, 0)
-  c.lineTo(-0.23, -0.18)
-  c.closePath()
-  c.fill()
-  c.stroke()
-  c.clip()
-  c.fillStyle = '#fff5a9'
-  const f = ramp(cycle, 0, 0.8)
-  c.fillRect(-0.2, -0.25 * (1 - f), 0.4, 0.25 * (1 - f))
-  c.fillRect(-0.2, 0.25 * (1 - f), 0.4, 0.25 * f)
-  c.fillRect(-0.017, 0, 0.034, 0.25)
-  c.restore()
-}
-
-export function agreement(c, p, age, trialTime) {
-  const turn = ramp(p, 2.118, 2.793)
-  const trial = trialTime === undefined ? 0 : trialTime
-  const toPlaza = ramp(trial, 360, 1820) * turn
-  const done = ramp(trial, 1710, 1945) * turn
-  const cycle = (age % 3600) / 3600
-  const x = mix(7.7, 8.16, turn) - 2.16 * toPlaza - 0.457 * Math.sin(pi * turn) ** 0.75
-  const y =
-    mix(2.1, 5.03, turn) + 0.63 * Math.sin(pi * turn) + 0.24 * toPlaza - 0.221 * Math.sin(pi * toPlaza)
-  const bob = 0.045 * Math.sin(age * 0.004)
-  const visible = (1 - ramp(p, 3, 3.102)) * (1 - done)
-  if (visible < 0.003) return
-  const twist = pi * ramp(cycle, 0.84, 1) * (1 - turn)
-  const sand = mix(cycle, 0.88 - 0.27 * toPlaza, turn)
-  hourglass(c, x, y + bob, (1.119 - 0.21 * turn) * visible, sand, twist)
 }
 
 function launch(c, p, time, lift) {
@@ -220,11 +130,10 @@ function terraces(c, t, time, atlas, sheet) {
         0.98,
       )
     if (slot >= 0) {
-      const power =
-        ramp(t, 0.187 + slot * 0.045, 0.261 + slot * 0.043) * (1 - ramp(t, leave, leave + 0.041))
+      const power = ramp(t, 0.187 + slot * 0.045, 0.261 + slot * 0.043) * (1 - ramp(t, leave, leave + 0.041))
       c.globalAlpha *= power
-      halo(c, ...lamp, 0.476 + 0.59 * fraction, '#ffb351ce')
-      twinkle(c, ...lamp, 0.082 + 0.043 * fraction, '#fff4c4')
+      halo(c, ...lamp, 0.343 + 0.411 * fraction, '#ffb351ce')
+      twinkle(c, ...lamp, 0.064 + 0.024 * fraction, '#fff4c4')
     }
     c.restore()
   }
@@ -250,22 +159,29 @@ function cloudEdge(c, top) {
   }
   c.restore()
 }
-function courier(c, from, to, f, amplitude) {
-  if (f <= 0) return
-  const trace = (t) => [mix(from[0], to[0], t), mix(from[1], to[1], t) - amplitude * Math.sin(t * pi)]
-  const [x, y] = trace(f)
-  if (f < 1) {
-    const glow = Math.sin(pi * f)
-    for (let i = 0; i < 15; i++) {
-      const u = Math.max(0, f - i * 0.012)
-      const [a, b] = trace(u)
-      c.fillStyle = i > 6 ? '#ffbf6a' : '#ffe6c1'
-      const d = (1 - i / 15) * 0.07 * glow
-      c.fillRect(a - d, b - d, d * 2, d * 2)
-    }
-    trail(c, x, y, 0.107 * glow, '#ffab60')
-  }
-  parcel(c, x, y, 0.452 + 0.101 * Math.sin(f * pi), ramp(f, 0.014, 0.243), 0.427 * Math.sin(pi * 2 * f))
+// Keep the plan in view through the change of medium. The fold
+// becomes a gold corner in Rose's hands, then a change to review.
+function carry(c, t, hx, hy, home, rose, deck, clock) {
+  if (t <= 0.376 || t >= 0.982) return
+  const get = ramp(t, 0.389, 0.576)
+  const fly = ramp(t, 0.639, 0.884)
+  const open = ramp(t, 0.704, 0.923)
+  const set = ramp(t, 0.842, 0.953)
+  const request = exchange(clock)
+  const x = mix(mix(hx, rose[0] + rose[2] * 1.348, get) + 0.795 * Math.sin(pi * get), request.x, set)
+  const y = mix(mix(hy - 3.682 * home, rose[1] - rose[2] * 0.633, get), deck + request.y - 6, set)
+  const v = y - 0.471 * Math.sin(pi * get) - 0.317 * Math.sin(pi * fly)
+  const fade = ramp(t, 0.376, 0.422) * (1 - ramp(t, 0.926, 0.982))
+  c.save()
+  c.globalAlpha *= fade
+  const size = mix(0.664, request.w, open)
+  halo(c, x, v, 1.027, '#ffc549af')
+  halo(c, x, v, 0.461, '#ffec96cb')
+  // The gold corner unfolds around the right edge, held next to Rose
+  // as she moves between the decks. The page face is projected in 3D.
+  folio(c, x, v, size, 0.182 + 1.092 * (1 - open), 'code', 0.108 - 0.601 * (1 - open), -0.109)
+  if (open < 1) twinkle(c, x + 0.173, v - 0.189, 0.123 * (1 - open), '#fffedf')
+  c.restore()
 }
 export function ascent(c, t, time, age, plinths, sheets, stages, atlas, faceFor, station, clock, top) {
   const bob = 0.05 * Math.sin(time / 1670)
@@ -281,7 +197,9 @@ export function ascent(c, t, time, age, plinths, sheets, stages, atlas, faceFor,
   c.translate(-6, -6)
   c.globalAlpha *= 1 - ramp(t, 0.611, 0.843)
   if (plinths[0]) c.drawImage(plinths[0], 0, 0, 12, 12)
-  meadow(c, age, sheets[0], time, ramp(t, 0.35, 0.611))
+  meadow(c, time, ramp(t, 0.35, 0.611))
+  const transfer = ramp(t, 0.378, 0.463)
+  gathering(c, time, age, null, 1, t, 1 - transfer)
   c.restore()
   // Decelerate to meet the team just above home, then follow the deck.
   const arrive = ramp(t, 0.33, 0.593)
@@ -299,16 +217,17 @@ export function ascent(c, t, time, age, plinths, sheets, stages, atlas, faceFor,
     c.translate(6, deck)
     c.scale(stationSize, stationSize)
     c.translate(-6, -6)
-    c.globalAlpha = ramp(t, 0.344, 0.575)
     launch(c, ramp(t, 0.343, 0.958), time, thrust)
     if (plinths[1]) c.drawImage(plinths[1], 0, 0, 12, 12)
     c.restore()
   }
+  c.save()
+  let rose
+  c.globalAlpha = transfer
   // The little cast has the same six destinations. Follow each leap from
   // a receding island all the way to its berth on the approaching deck.
   for (const i of [0, 2, 1, 5, 4, 3]) {
-    const { x: rx, y: ry, size: rs } = delivery(age)
-    const [x, y, s] = i === 4 ? [rx, ry, rs] : stages[0][i],
+    const [x, y, s] = stages[0][i],
       [u, v, q] = stages[1][i]
     const lag = [0, 0.078, 0.067, 0.135, 0.142, 0.137][i]
     const f = ramp(t, 0.504 + lag, 0.731 + lag)
@@ -320,11 +239,7 @@ export function ascent(c, t, time, age, plinths, sheets, stages, atlas, faceFor,
     const size = mix(s * home, q * stationSize, f)
     const stage = f > 0.538 ? 1 : 0
     const drift = 0.06 * Math.sin(time / 600 + i * 1.76)
-    const jump = clamp(((age % 5950) - 3200) / 495)
-    const bounce =
-      (i === 5 ? Math.sin(jump * pi) * 1.95 : Math.max(0, Math.sin(time / 900 + i * 3.47)) ** 23) *
-      (i === 0 ? 0.34 : 0.17)
-    const dy = (i === 4 ? 0 : bounce) * (1 - pull) + drift * f
+    const dy = drift * f
     if (hop > 0.06) halo(c, a, b, hop * 1.23, '#67faff77')
     if (contact > 0) {
       c.save()
@@ -333,34 +248,20 @@ export function ascent(c, t, time, age, plinths, sheets, stages, atlas, faceFor,
       c.restore()
     }
     shadow(c, a, b + size, size * (1 - hop))
-    let face = faceFor(i, a, b, stage ? clock : time, age, stage, null)
+    let face = faceFor(i, a, b, stage ? clock : time, stage, null)
     if (t > 0.29 && t < 0.725) face = aim(a, b, 6, 2)
     agent(c, sheets[stage], i, a, b - dy, size, 1, face)
-  }
-  // These lights split from the settlements visible just before launch.
-  // Arrive in the same queue slots as the next chapter.
-  const settle = ramp(t, 0.907, 0.995)
-  c.save()
-  c.globalAlpha *= 1 - settle
-  for (let i = 0; i < 3; i++) {
-    const g = ramp(t, launchTime[i], 0.804 + 0.054 * i)
-    const origin = village([2, 0, 1][i], launchTime[i], time)
-    courier(c, origin.lamp, [7.456 - 0.663 * i, 4.647 + 0.437 * i], g, [0.691, 1.56, 2.286][i])
+    if (i === 4) rose = [a, b - dy, size]
   }
   c.restore()
+  carry(c, t, hx, hy, home, rose, deck, clock)
+  const settle = ramp(t, 0.926, 0.982)
   if (settle) {
     c.save()
     c.translate(0, deck - 6)
     c.globalAlpha = settle
-    station(c, clock, sheets[1])
+    station(c, clock)
     c.restore()
   }
-  const { a, b, sand } = delivery(age)
-  const pass = ramp(t, 0.044, 0.436),
-    land = ramp(t, 0.459, 0.882)
-  const u = mix(mix(a, 6.39, pass), 7.7, land) + 2.036 * Math.sin(pi * land)
-  const v = mix(mix(b - 0.162, 3.54, pass), 2.03 + bob, land) + 0.178 * Math.sin(land * pi)
-  const size = 0.993 + 0.38 * pass - 0.254 * land
-  hourglass(c, u, v, size, mix(sand, (clock % 3600) / 3600, land))
   cloudEdge(c, top)
 }

@@ -53,14 +53,14 @@ const wide = await sheet(
   'otto',
   [
     [2.26, 'The wrong turn'],
-    [8.91, 'A perfect fit'],
-    [12.23, 'First delivery'],
-    [15.43, 'Outlying islands'],
-    [19.15, 'The queue'],
-    [28.64, 'A second route'],
-    [32.99, 'Another gap'],
-    [34.66, 'The crossing'],
-    [39.57, 'A familiar face'],
+    [8.71, 'A perfect fit'],
+    [13.32, 'The shared plan'],
+    [16.4, 'Outlying islands'],
+    [19.1, 'A review request'],
+    [20.95, 'The proposed change'],
+    [27.6, 'Repairing the link'],
+    [37.94, 'Both can cross'],
+    [42.69, 'A familiar face'],
   ],
   960,
 )
@@ -68,17 +68,16 @@ const narrow = await sheet(
   'otto-mobile',
   [
     [1.01, 'Team'],
-    [9.92, 'Intent'],
-    [20.16, 'Work'],
-    [25.18, 'Choice'],
-    [36.08, 'Arrival'],
-    [41.68, 'Orbit'],
+    [11.77, 'Intent'],
+    [21.37, 'Review'],
+    [32.98, 'Reuse'],
+    [36.93, 'The bridge'],
+    [48.16, 'Adoption'],
   ],
   456,
 )
 const browser = await chromium.launch({
-  executablePath:
-    process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
 })
 try {
   const page = await browser.newPage({ viewport: { width: 1544, height: 1040 }, deviceScaleFactor: 2 })
@@ -99,7 +98,7 @@ try {
     figcaption{padding:10px 0 0;letter-spacing:-.02em}
     footer{margin-top:42px;padding-top:32px;border-top:1px solid #303344;display:grid;grid-template-columns:repeat(6,1fr);gap:20px}
     footer figcaption{font-size:16px}
-  </style><body><header>${logo}<div>Motion study &nbsp; / &nbsp; 00:44</div></header>
+  </style><body><header>${logo}<div>Motion study &nbsp; / &nbsp; 00:51</div></header>
    <h1>From six pieces to a world<i>.</i></h1>
    <section>${wide}</section><footer>${narrow}</footer></body></html>`)
   await page.evaluate(async () => {

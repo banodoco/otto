@@ -1,6 +1,7 @@
 // The road seen at street level is the amber curve on the globe. Work in
 // 12-unit coordinates throughout the flight, including the final banking turn.
 import { mix, clamp, ramp } from './motion.js'
+import { districts } from './districts.js'
 import { agent, halo, trail } from './actors.js'
 import pieces from './pieces.json'
 
@@ -133,11 +134,11 @@ for (const side of [-1, 1]) {
   lights.push({ side, windows, anchor: [cx, 0.176, px(4.05)] })
 }
 function recognition(c, planet, t) {
-  if (t < 0 || t >= 2960) return
+  if (t < 0 || t >= 3290) return
   const smile = ramp(t, 1120, 1260)
   for (const { side, windows, anchor } of lights) {
     const time = t - side * 32
-    const present = ramp(time, 0, 480) * (1 - ramp(time, 1800, 2750))
+    const present = ramp(time, 0, 480) * (1 - ramp(time, 2150, 3060))
     if (present < 0.001) continue
     c.save()
     c.globalAlpha = present
@@ -147,7 +148,7 @@ function recognition(c, planet, t) {
     halo(c, x, y, 1 + smile * 0.18, '#50ffdc63')
     for (const { point, d, j, straight, grin } of windows) {
       const on = ramp(time, 130 + j * 17 + 138 * d, 333 + j * 17 + 138 * d)
-      const off = 1 - ramp(time, 1810 + 13 * j + 204 * d, 2500 + 13 * j + 204 * d)
+      const off = 1 - ramp(time, 2150 + 13 * j + 204 * d, 2830 + 13 * j + 204 * d)
       const level = on * off * mix(Number(straight), Number(grin), smile)
       if (!level) continue
       const [x, y] = planet.project(point)
@@ -170,12 +171,14 @@ function illumination(paint) {
   return (ctx) => {
     if (!image) {
       image = document.createElement('canvas')
-      image.width = image.height = 504
+      // Half a unit of bleed holds the sun's outer halo on the left.
+      image.width = image.height = 13 * 42
       const layer = image.getContext('2d')
       layer.scale(42, 42)
+      layer.translate(0.5, 0.5)
       paint(layer)
     }
-    ctx.drawImage(image, 0, 0, 12, 12)
+    ctx.drawImage(image, -0.5, -0.5, 13, 13)
   }
 }
 const limb = illumination((c) => {
@@ -212,16 +215,93 @@ const sunlight = illumination((c) => {
   halo(c, 2.6, 2.02, 0.37, '#ffeada98')
 })
 
+// The moment Rose reaches Sunny, the other banks begin to light.
+// Project the dusk with the architecture so the color front never
+// slides over a stationary district during a pause or reverse scroll.
+const wakeOrder = [1, 0, 3, 2, 5, 4]
+const dawn = (t, i) => ramp(t, 0.769 + 0.0237 * wakeOrder[i], 0.862 + 0.0237 * wakeOrder[i])
+function awaken(c, hubs, t) {
+  if (t >= 0.983) return
+  c.save()
+  c.beginPath()
+  c.arc(6, 6, 5.189, 0, pi * 2)
+  c.clip()
+  for (let i = 0; i < hubs.length; i++) {
+    const [x, y] = hubs[i]
+    const lit = dawn(t, i)
+    if (i === 1 || lit >= 1) continue
+    c.globalAlpha = 1 - lit
+    const dusk = c.createRadialGradient(x, y, 0.49, x, y, 3.478)
+    dusk.addColorStop(0, '#030620df')
+    dusk.addColorStop(0.439, '#0a0d2fbb')
+    dusk.addColorStop(1, '#130d4300')
+    c.fillStyle = dusk
+    c.fillRect(x - 3.49, y - 3.49, 6.98, 6.98)
+  }
+  c.restore()
+}
+// Two distant crews fit a beam of the same kind after the first
+// crossing. Both points follow the tangents of the curved highways.
+function joint(c, [x, y], [u, v], drop, light, offset = 1, show = 0) {
+  if (drop <= 0 && !show) return
+  c.save()
+  c.translate(x, y)
+  c.rotate(Math.atan2(v - y, u - x))
+  if (show) {
+    c.scale(1 + show * 0.413, 1 + show * 0.413)
+    c.save()
+    c.globalAlpha *= show
+    c.fillStyle = '#061335'
+    c.fillRect(-0.354, -0.133, 0.708, 0.266)
+    c.fillRect(-0.134, 0.05, 0.268, 0.216)
+    for (const dir of [-1, 1]) {
+      c.fillStyle = drop < 0.93 ? '#ffe09b' : '#9affea'
+      c.fillRect(0.31 * dir - 0.017, -0.094, 0.034, 0.188)
+    }
+    c.restore()
+  }
+  const approach = 1 - drop
+  const distance = approach * 0.811 * offset
+  c.globalAlpha *= ramp(drop, 0, 0.29)
+  c.fillStyle = '#061335'
+  c.fillRect(-0.285, -0.091, 0.57, 0.181)
+  c.fillRect(-0.097, -0.193, 0.194, 0.271)
+  c.translate(0, -distance)
+  c.rotate(-0.43 * approach)
+  const size = 1 + 0.64 * approach
+  c.scale(size, size)
+  const flash = Math.max(light, Math.sin(drop * pi))
+  halo(c, 0, 0, 0.477 + 0.46 * flash, flash > 0.11 ? '#73ffdebf' : '#7ffbda66')
+  c.fillStyle = '#073344'
+  c.fillRect(-0.304, -0.096, 0.608, 0.192)
+  c.fillRect(-0.094, -0.126, 0.188, 0.343)
+  c.fillStyle = flash > 0.9 ? '#dbfff9' : '#66f8c5'
+  c.fillRect(-0.285, -0.082, 0.57, 0.16)
+  c.fillRect(-0.078, 0.033, 0.156, 0.165)
+  c.fillStyle = '#f7ffcc'
+  c.fillRect(-0.28, -0.076, 0.56, 0.035)
+  c.fillStyle = '#214058'
+  c.fillRect(-0.051, -0.032, 0.029, 0.067)
+  c.fillRect(0.024, -0.032, 0.029, 0.067)
+  c.restore()
+}
+
 export class Planet {
   constructor() {
     this.routes = curves.map((pts) => pts.map(() => [0, 0]))
     this.answers = capitals.map(() => -10000)
+    this.shared = capitals.map(() => null)
+    this.latest = -1
+    this.hoverAt = 0
     this.hover = -1
+    this.receding = -1
     this.next = 0
     this.x = this.y = 0
     this.t = 0
   }
-  update(t, time, pointer, paused) {
+  update(t, time, pointer, paused, still = false) {
+    this.paused = paused
+    this.still = still
     if (this.entered === undefined || this.t < 0.641) this.entered = time
     if (this.t < 0.735) this.welcome = undefined
     if (!paused && t > 0.986 && this.welcome === undefined && this.atlas) this.welcome = time
@@ -262,26 +342,83 @@ export class Planet {
       return out
     })
     this.hubs = capitals.map(([x, y, z]) => point([x, y, px(z)]))
+    // Take the upper street in the orange district. The foreground
+    // illustration of the completed crossing occupies the lower one.
+    if (still) {
+      this.hubs[5][0] += 0.39
+      this.hubs[5][1] -= 1.18
+    }
     this.center = point([0, -0.637, 5.321])
     for (let i = 0; i < curves.length; i++) {
       const route = this.routes[i]
       for (let j = 0; j < route.length; j++) point(curves[i][j], route[j])
     }
     this.join = this.routes[0][seam]
-    if (paused) return
-    const focus =
-      pointer && t > 0.977
-        ? this.hubs.findIndex(([x, y]) => Math.hypot(x - pointer[0], y - pointer[1]) < 0.95)
-        : -1
-    if (focus !== this.hover && focus >= 0) this.send(focus)
-    this.hover = focus
+    // A paused frame remains a photograph. Keyboard focus and a
+    // deliberate adoption are the only reasons to recompose it.
+    if (paused && !still && !this.choosing && !this.focusChange) return
+    this.focusChange = false
+    const inside = !paused && pointer && Math.hypot(pointer[0] - 6, pointer[1] - 6) < 5.4
+    const focus = t <= 0.977 ? -1 : this.choosing ? this.next : inside ? this.nearest(pointer) : -1
+    if (focus !== this.hover) {
+      this.receding = this.hover
+      this.previousAttention = this.attention(this.hover)
+      this.hoverAt = time
+      if (focus >= 0 && time - this.answers[focus] > 570) this.answers[focus] = time
+      this.hover = focus
+    }
   }
-  // Input starts its own return trip. A second touch can't steal a messenger.
-  send(i, deliberate = false) {
-    if (deliberate && this.time - this.welcome > 3000) this.welcome = this.time + 195
-    if (i === undefined) i = this.hover >= 0 ? this.hover : this.next
+  attention(i) {
+    if (i < 0) return 0
+    const dt = this.time - this.hoverAt
+    if (i === this.hover) return this.choosing || this.paused ? 1 : ramp(dt, 49, 298)
+    if (i === this.receding && !this.paused) return this.previousAttention * (1 - ramp(dt, 0, 234))
+    return 0
+  }
+  nearest([u, v]) {
+    // The reduced-motion illustration also makes room for the bridge.
+    // Invert its framing so taps still land on the visible districts.
+    if (this.still) {
+      u = 6 + (u - 6) / 0.864
+      v /= 0.864
+    }
+    let best = Infinity,
+      chosen = this.next
+    this.hubs?.forEach(([x, y], i) => {
+      const d = (x - u) ** 2 + (y - v) ** 2
+      if (d < best) {
+        best = d
+        chosen = i
+      }
+    })
+    return chosen
+  }
+  // Focus the district at the end of one spoke. Looking and moving
+  // around the circumference must never adopt the guide.
+  choose(step = 0, preview = true) {
+    const order = [0, 2, 4, 5, 3, 1]
+    this.next = order[(order.indexOf(this.next) + step + 6) % 6]
+    this.focusChange = true
+    this.choosing = preview
+    return pieces[this.next].name
+  }
+  since(i) {
+    const adoption = this.shared[i]
+    if (!adoption || this.still || adoption.instant) return 10000
+    return Math.max(0, this.time - adoption.at)
+  }
+  send(i = this.next) {
     this.next = (i + 1) % 6
-    if (this.time - this.answers[i] > 570) this.answers[i] = this.time
+    this.answers[i] = this.time
+    const first = !this.shared[i]
+    this.shared[i] = { at: this.time, instant: this.paused, preview: this.preview || 0 }
+    this.latest = i
+    // Only a deliberate selection changes a team's route. Reuniting
+    // all six brings back the little grin from the very first team.
+    const count = this.shared.filter(Boolean).length
+    if (!this.paused && first && count === 6) this.welcome = this.time + 5150
+    if (count < 6) while (this.shared[this.next]) this.next = (this.next + 1) % 6
+    return { district: pieces[i].name, count }
   }
   // Position a bridge cell along the same curved road. The unit normal
   // gives the width of the deck on the way out of the street.
@@ -309,12 +446,12 @@ export class Planet {
     const dy = (m[5] * m[0] - m[4] * m[1]) / det
     const side = planet.width / 4
     // At rest let the common transform carry the drift until one of
-    // the outermost layers would shift by about a quarter of a pixel.
+    // the outermost layers would shift by about half a source pixel.
     // The highway, visitors and responses still follow every frame.
     if (
       this.atlas === planet &&
       this.t >= 0.98 &&
-      Math.max(Math.abs(this.lastX - dx), Math.abs(this.lastY - dy)) * side < 0.82
+      Math.max(Math.abs(this.lastX - dx), Math.abs(this.lastY - dy)) * side < 1.48
     )
       return this.tiles.canvas
     this.lastX = dx
@@ -381,6 +518,7 @@ export class Planet {
     c.globalCompositeOperation = 'lighter'
     sunlight(c)
     c.restore()
+    awaken(c, this.hubs, this.t)
     if (this.welcome !== undefined && this.t > 0.958) recognition(c, this, time - this.welcome)
     this.highways(c, sheet)
     const [x, y] = this.center
@@ -396,6 +534,9 @@ export class Planet {
       path.moveTo(...route[36])
       for (let j = 37; j <= 370; j += 2) path.lineTo(...route[j])
       const color = highways[i]
+      const power = i === 0 ? 1 : dawn(t, i === 1 ? 0 : 2)
+      c.save()
+      c.globalAlpha *= 0.369 + 0.631 * power
       c.save()
       c.translate(0.019, 0.046)
       trace(c, path, '#0b092cc7', size + 0.071)
@@ -432,8 +573,23 @@ export class Planet {
         halo(c, 0.023, -0.097, 0.083, color + 'b5')
         c.restore()
       }
+      c.restore()
+      const place = i === 1 ? 122 : 285
+      if (i !== 0) {
+        const from = i === 1 ? 0.812 : 0.866
+        const send = this.since(i === 1 ? 0 : 4)
+        joint(
+          c,
+          route[place],
+          route[place + 2],
+          ramp(t, from, from + 0.086),
+          sin(ramp(send, 600, 1490) * pi),
+          i === 1 ? -1 : 1,
+        )
+      }
+      if (t <= 0.716 || !power) continue
       c.save()
-      c.globalAlpha *= ramp(t, 0.716, 0.875)
+      c.globalAlpha *= ramp(t, 0.716, 0.875) * power
       for (let n = 0; n < 16; n++) {
         const f = (time / (13500 + 1390 * i) + n * 0.067) % 1
         const k = 36 + (i === 0 ? 1 - f : f) * 333
@@ -461,25 +617,29 @@ export class Planet {
       // A street cell measures .166 of a world unit along this road.
       // Continue exactly from the last traveler drawn in crossing.js.
       const flight = ramp(t, 0.726, 0.827)
-      const n = mix(seam + 4.9 * 3.85, 316, flight),
-        p = new Path2D()
-      const [x, y] = this.rail((seam - n) / 4.9, 0.045)
-      const s = 0.166 * 0.446 * 0.81 * (1 + 0.87 * flight)
-      c.save()
-      c.globalAlpha *= 1 - ramp(t, 0.869, 0.907)
-      if (flight > 0) {
-        const length = flight * 19
-        for (let i = n - length; i <= n; i += 1) p.lineTo(...at(route, i))
-        trace(c, p, '#ffd96678', 0.091)
-        trace(c, p, '#fff6b8', 0.033)
-        trail(c, x, y, 0.078 * flight, '#fff5b0')
+      for (const dir of [1, -1]) {
+        const rose = dir === 1
+        const destination = rose ? 316 : 203
+        const n = mix(seam + dir * 4.9 * 3.85, destination, flight)
+        const [x, y] = this.rail((seam - n) / 4.9, 0.045)
+        const s = 0.166 * (rose ? 0.446 : 0.336) * 0.81 * (1 + 0.87 * flight)
+        c.save()
+        c.globalAlpha *= 1 - ramp(t, 0.869, 0.907)
+        if (flight > 0) {
+          const p = new Path2D()
+          const length = flight * 19
+          for (let d = 0; d <= length; d++) p.lineTo(...at(route, n - dir * d))
+          trace(c, p, rose ? '#ffd96678' : '#ff82987e', 0.091)
+          trace(c, p, rose ? '#fff6b8' : '#ffd9df', 0.033)
+          trail(c, x, y, 0.078 * flight, rose ? '#fff5b0' : '#ffd9df')
+        }
+        agent(c, sheet, rose ? 4 : 1, x, y - s * 1.18, s, 1, {
+          x: -dir * 0.86 * (1 - flight),
+          y: -flight,
+          smile: ramp(t, 0.835, 0.855),
+        })
+        c.restore()
       }
-      agent(c, sheet, 4, x, y - s * 1.18, s, 1, {
-        x: -0.86 * (1 - flight),
-        y: -flight,
-        smile: ramp(t, 0.835, 0.855),
-      })
-      c.restore()
     }
   }
   // Draw a visor in a tangent plane on the roof of a district. The same
@@ -519,36 +679,40 @@ export class Planet {
   front(c, sheet) {
     const { age, time, patrol, t, center } = this
     // The amber wave reaches the nearest neighbor first and branches.
-    const source = [center[0], center[1] + 0.3]
     const replyOrder = [1, 0, 2, 4, 5, 3]
     const beat = wrap(age - 1800, 3900) / 3900
     const auto = age < 1800 ? -1 : replyOrder[Math.floor((age - 1800) / 3900) % 6]
     for (const [i, [x, y]] of this.hubs.entries()) {
-      const order = [1, 0, 2, 4, 3, 5][i]
-      const ready = ramp(t, 0.784 + 0.021 * order, 0.88 + 0.021 * order)
+      const ready = dawn(t, i)
       if (!ready) continue
       const color = stateColor[i],
         click = time - this.answers[i]
       const ping = ramp(click, 0, 96) * (1 - ramp(click, 156, 650))
       const a = i === auto ? ramp(beat, 0.323, 0.407) * (1 - ramp(beat, 0.46, 0.59)) : 0
       const enter = sin(pi * ready)
-      const glow = Math.max(enter, a, ping)
+      const ordered = this.since(i)
+      const delivered = this.shared[i]
+      const attention = this.hover === i && t > 0.986
+      const look = attention ? (this.paused ? 1 : ramp(click, 0, 186)) : 0
+      const arrive = sin(pi * ramp(ordered, 3610, 4490))
+      const glow = Math.max(enter, a, ping, arrive)
+      // Each route leaves from its own point on the edge of the
+      // central island. No spokes crossing over its inhabitants.
+      const bearing = Math.atan2(2.013 * (y - center[1]), x - center[0])
+      const source = [center[0] + 1.162 * Math.cos(bearing), center[1] + 0.552 * Math.sin(bearing)]
       const bend = [
-        [-0.36, -0.89],
-        [-0.27, -1.23],
-        [0.55, -0.84],
-        [-0.74, 0.51],
-        [0.89, 0.32],
-        [0.52, 0.62],
+        [-0.68, -0.29],
+        [-0.23, -0.76],
+        [0.77, -0.17],
+        [-0.23, 0.76],
+        [0.41, 0.79],
+        [0.55, 0.28],
       ][i]
       const u = (source[0] + x) * 0.5 + bend[0],
         v = (source[1] + y) * 0.5 + bend[1]
       function pathAt(f) {
         const d = 1 - f
-        return [
-          source[0] * d * d + 2 * u * d * f + x * f * f,
-          source[1] * d * d + 2 * v * d * f + y * f * f,
-        ]
+        return [source[0] * d * d + 2 * u * d * f + x * f * f, source[1] * d * d + 2 * v * d * f + y * f * f]
       }
       c.save()
       c.globalAlpha *= ready
@@ -556,18 +720,61 @@ export class Planet {
       path.moveTo(...source)
       path.quadraticCurveTo(u, v, x, y)
       trace(c, path, color + '55', 0.028)
-      const f = wrap(time / 5450 + i * 0.467, 1),
-        p = pathAt(i % 2 ? f : 1 - f)
-      agent(c, sheet, i, p[0], p[1] - 0.042, 0.093, sin(f * pi))
+      if (attention) {
+        trace(c, path, color + '32', 0.155 * look)
+        trace(c, path, color + 'ca', 0.052 * look)
+      }
+      if (delivered && t > 0.921) {
+        // A copy of the crossing stays on this route. The others
+        // continue working as before until the visitor chooses them.
+        const level = ramp(t, 0.921, 0.997)
+        const built = ramp(ordered, 218, 1226)
+        c.save()
+        c.globalAlpha *= level
+        if (built > 0) {
+          const a = pathAt(built)
+          const line = new Path2D()
+          line.moveTo(...source)
+          line.quadraticCurveTo(mix(source[0], u, built), mix(source[1], v, built), ...a)
+          const settle = ramp(ordered, 1840, 3490) * (1 - look)
+          trace(c, line, '#0c183d9a', 0.146 - 0.051 * settle)
+          trace(c, line, '#51ffc891', 0.078 - 0.034 * settle)
+          trace(c, line, '#e1fff6b8', 0.027 - 0.019 * settle)
+          const light = wrap(time / 2771 + i * 0.141, 1)
+          if (light < built) trail(c, ...pathAt(light), 0.048, '#fffada')
+        }
+        // Face up along the local tangent even on westbound roads.
+        const pivot = pathAt(0.664)
+        const tangent = pathAt(0.724)
+        const east = tangent[0] > pivot[0]
+        const drop = ramp(ordered, 1200, 1620)
+        const show = ramp(ordered, 640, 1100) * (1 - ramp(ordered, 2380, 3160))
+        joint(c, pivot, east ? tangent : pathAt(0.604), drop, arrive, 1, show)
+        c.restore()
+      }
+      // Once the guide has arrived there is regular traffic on the route.
+      // Other crews still move in their original directions.
+      if (ordered > 1510) {
+        const f = wrap(time / 5450 + i * 0.467, 1),
+          p = pathAt(delivered || i % 2 ? f : 1 - f)
+        agent(c, sheet, i, p[0], p[1] - 0.042, 0.093, sin(f * pi) * ramp(ordered, 1510, 1870))
+      }
       if (i === auto && beat < 0.87) {
         const k = ramp(beat, 0.054, 0.394) - ramp(beat, 0.47, 0.87)
         trail(c, ...pathAt(k), 0.111, beat > 0.41 ? color : '#63ffd0')
       }
-      if (click >= 0 && click < 1350) {
+      if (ordered > 1490 && click >= 0 && click < 1350) {
         const k = ramp(click, 0, 1350)
         trail(c, ...pathAt(1 - k), 0.103, color)
       }
       halo(c, x, y, 0.75 + glow * 0.52, color + (glow > 0.2 ? '63' : '23'))
+      if (arrive > 0.004 || (i !== 1 && enter > 0.004) || (look > 0.004 && ordered > 1440)) {
+        const face = Math.max(arrive, enter)
+        c.save()
+        c.globalAlpha *= Math.max(face, look)
+        this.salute(c, i, face, look)
+        c.restore()
+      }
       // Make light spread through a cluster rather than flashing the sphere.
       c.globalCompositeOperation = 'lighter'
       for (const [n, point] of windows[i].entries()) {
@@ -595,6 +802,7 @@ export class Planet {
       c.globalAlpha *= patrol
       orbit(c, time, sheet, true)
       c.restore()
+      districts(c, sheet, this)
     }
   }
 }

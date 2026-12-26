@@ -278,14 +278,43 @@ for i in range(40):
         face(c, (x, y - w, z), (x + 0.2, d - w, z), (x + 0.2, d + w, z), (x, y + w, z))
     for u in range(2):
         face("fff3ab", *rect(x + 0.1, y + uni(-0.27, 0.27), 0.08, 0.085, 0.064))
-for i in range(10):
-    x = -1.39 + i * 0.23
-    z = 0.083 + 0.12 * sin(pi * i / 9)
-    box(x, -0.61, z, 0.223, 0.89, 0.095, "8d4038", "ffa753")
-    if i in (1, 5, 8):
-        for side in [-0.44, 0.44]:
-            column(x, side - 0.61, z - 0.1, 0.066, 0.46, "803f33", "ffc56b", 6)
-            column(x, side - 0.61, z + 0.19, 0.071, 0.07, "f8db93")
+# The old bridge holds a socket for the file. The floor is shared by
+# the first six actors, on the same axis as the freestanding highway.
+for i in range(12):
+    x = -1.27 + i * 0.226
+    z = 0.083 + 0.109 * sin(pi * i / 11)
+    box(x, -0.17, z, 0.219, 1.15, 0.095, "8d4038", "ffa753")
+    if i in (0, 11):
+        for side in [-0.59, 0.59]:
+            column(x, side - 0.17, z - 0.1, 0.072, 0.46, "803f33", "ffc56b", 6)
+            column(x, side - 0.17, z + 0.19, 0.081, 0.07, "f8db93")
+
+# A many-sided stone foundation, with brass inlay and a beam of sunlight.
+for z, radius, height, paint, top in [
+    (0.025, 1.061, 0.154, "703a34", "dd8235"),
+    (0.179, 0.990, 0.095, "c97527", "ffeb99"),
+    (0.274, 0.901, 0.144, "775139", "ffad38"),
+    (0.418, 0.979, 0.068, "d88b2f", "ffe98f"),
+    (0.486, 0.841, 0.064, "faad21", "b76628"),
+    (0.550, 0.689, 0.043, "ffca42", "fffbbb"),
+]:
+    column(0, 0, z, radius, height, paint, top, 12, 1, pi / 12)
+
+for j in range(12):
+    a0 = tau*j/12
+    x, y = 0.898*cos(a0), 0.898*sin(a0)
+    column(x, y, 0.227, 0.056, 0.226, "ffdc56", "fffebb", 5)
+
+# The six clearings are given separate approaches to the bridge.
+for x, y in [(-3.33, .54), (-2.47, -2.54), (.292, -3.1), (2.53,-1.62), (3.40,1.15), (1.121,3.54)]:
+    for t in (0.392, 0.529, 0.674, 0.81):
+        u, v = x * t, y * t
+        if abs(u-river(v)) < .925:
+            continue
+        column(u, v, .03, .154+t*.035, .063, "bd8e42", "ffdb70", 8)
+    if abs(x-river(y)) > .728:
+        column(x, y, .001, .721, .018, "70c43a", "c4df5e", 10)
+        column(x, y, .019, .620, .012, "8abf43", "8ccc42", 10)
 
 
 def pine(x, y, z, h):
@@ -334,34 +363,34 @@ for x, y, h in [
     (-3.34, 2, 1.76),
     (-3.47, 1.23, 1.08),
     (-1.85, 3.53, 0.95),
-    (1.85, 3.55, 1.3),
-    (2.86, 3.13, 2.26),
-    (3.36, 2.26, 1.58),
-    (3.21, 1.44, 0.95),
-    (-3.43, -2.05, 1.72),
-    (-3.3, -3.11, 1.09),
-    (3.52, -2.31, 0.86),
-    (3.34, -3.15, 1.45),
-    (2.55, -3.47, 0.83),
+    (-3.50, 0.68, 0.661),
+    (2.53, 3.46, 1.44),
+    (3.13, 3.19, 2.45),
+    (3.53, 2.82, 1.047),
+    (-3.70, -1.36, 1.034),
+    (-3.52, -2.72, 0.51),
+    (3.57, -1.99, 1.06),
+    (3.40, -2.65, 0.63),
+    (2.68, -3.47, 0.53),
 ]:
     if not dry:
         pine(x, y, 0, h)
     else:
         pick(range(3))
 for x, y, s in [
-    (-2.58, -3.37, 1),
+    (-2.53, -3.59, .93),
     (-2.16, -3.53, 0.64),
     (1.78, -3.54, 0.9),
     (1.42, -3.36, 0.62),
-    (3.35, 0.8, 0.86),
-    (-3.25, 0.25, 1.1),
-    (2.89, -1.44, 0.82),
+    (3.71, -.67, .67),
+    (-3.68, -.42, .69),
+    (2.48, -3.02, .72),
 ]:
     shroom(x, y, s)
 for j in range(215):
     x = uni(-3.78, 3.78)
     y = uni(-3.8, 3.82)
-    if abs(y - trail(x)) < 0.5 or abs(x - river(y)) < 0.8:
+    if x*x+y*y < 1.36 or abs(y - trail(x)) < 0.5 or abs(x - river(y)) < 0.8:
         continue
     for k in range(3):
         dx = uni(-0.12, 0.12)

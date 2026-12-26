@@ -6,10 +6,9 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 const mobile = process.env.PHONE === '1'
-const ratio = mobile ? 2 : 1.5
+const ratio = process.env.FAST ? 1 : mobile ? 2 : 1.5
 const browser = await chromium.launch({
-  executablePath:
-    process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
   // The headless compositor captures its own scale even when page
   // emulation reports a higher DPR. Keep the two in step, without
   // resizing or clipping the document between frames.
@@ -17,8 +16,8 @@ const browser = await chromium.launch({
 })
 const dir = process.env.OUT || 'artifacts/film'
 const output = path.join(dir, mobile ? 'otto-mobile.mp4' : 'otto.mp4')
-const fps = 30
-const length = Number(process.env.SECONDS_TO_RENDER || 44)
+const fps = Number(process.env.FPS || (process.env.FAST ? 12 : 30))
+const length = Number(process.env.SECONDS_TO_RENDER || 51)
 await mkdir(dir, { recursive: true })
 const enc = spawn(
   'ffmpeg',
@@ -63,6 +62,7 @@ const enc = spawn(
   { stdio: ['pipe', 'ignore', 'inherit'] },
 )
 const end = once(enc, 'close')
+let code
 try {
   const size = mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }
   const page = await browser.newPage({
@@ -78,6 +78,8 @@ try {
   await page.clock.pauseAt(new Date(base.getTime() + 1000))
   await page.goto(process.env.URL || 'http://localhost:3030/', { waitUntil: 'networkidle' })
   await page.evaluate(() => document.fonts.ready)
+  if (process.env.BLIND)
+    await page.addStyleTag({ content: '.copy,header,footer{visibility:hidden!important}' })
   const cdp = await page.context().newCDPSession(page)
   const snap = async () => {
     const result = await cdp.send('Page.captureScreenshot', {
@@ -109,23 +111,38 @@ try {
         }
         if (!mobile && at(4920)) figure.dispatchEvent(new PointerEvent('pointerleave'))
         if (!mobile && at(5200)) document.querySelector('#shuffle-button').click()
+        // Once the world has greeted you, send the guide to one
+        // district. The same interaction is available on touch screens.
+        if ((!mobile && at(43990)) || at(44750)) {
+          const { x, y, width, height } = figure.getBoundingClientRect()
+          const button = figure.querySelector('.signal')
+          if (!button.offsetWidth) throw new Error('The district controls have not appeared')
+          button.dispatchEvent(
+            new MouseEvent(at(44750) ? 'click' : 'pointermove', {
+              bubbles: true,
+              detail: 1,
+              clientX: x + width * (mobile ? 0.79 : 0.189),
+              clientY: y + height / 2 + width * (mobile ? 0.212 : -0.084),
+            }),
+          )
+        }
+        if (at(49270)) figure.dispatchEvent(new PointerEvent('pointerleave'))
         const smooth = (n) => {
           const f = Math.min(1, Math.max(0, n))
           return f * f * (3 - 2 * f)
         }
-        if (at(26240)) document.querySelector('#trial').click()
-        const shot = Math.min(1, Math.max(0, (ms - 30560) / 7330))
+        const shot = Math.min(1, Math.max(0, (ms - 33650) / 7910))
         const passage = shot * 0.7 + 0.3 * smooth(shot)
         const [a, b, c, d, e] = [...document.querySelectorAll('.anchors div')].map((el) => el.offsetTop)
         // Phone viewers see the original gap close directly. The extra
-        // beat on the island shows the courier returning to the team.
-        const opening = mobile ? (ms - 4990) / 3710 : (ms - 7140) / 3030
+        // beat on the island gives the last arrival time to take a bow.
+        const first = mobile ? 4880 : 7270
+        const lock = mobile ? 6580 : 8530
+        const opening =
+          0.477 * smooth((ms - first) / (lock - first)) + 0.523 * smooth((ms - lock - 310) / 1860)
         const target =
-          (b - a) * smooth(opening) +
-          (c - b) * smooth((ms - 13920) / 3460) +
-          (d - c) * smooth((ms - 21120) / 2440)
+          (b - a) * opening + (c - b) * smooth((ms - 14810) / 3800) + (d - c) * smooth((ms - 22710) / 3500)
         const y = Math.round(target + passage * (e - d))
-        if (at(39520)) document.querySelector('.signal').click()
         if (y !== scrollY) {
           scrollTo(0, y)
           dispatchEvent(new Event('scroll'))
@@ -148,6 +165,6 @@ try {
 } finally {
   enc.stdin.end()
   await browser.close()
-  const [code] = await end
-  if (code) throw new Error('ffmpeg returned ' + code)
+  code = (await end)[0]
 }
+if (code) throw new Error('ffmpeg returned ' + code)

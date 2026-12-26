@@ -154,17 +154,7 @@ export function agent(c, img, i, x, y, size, opacity = 1, face = null) {
     c.imageSmoothingEnabled = true
     const w = img.width / 3,
       h = img.height / 2
-    c.drawImage(
-      img,
-      (i % 3) * w,
-      i < 3 ? 0 : h,
-      w,
-      h,
-      x - 2 * size,
-      y - 1.597 * size,
-      4 * size,
-      3.194 * size,
-    )
+    c.drawImage(img, (i % 3) * w, i < 3 ? 0 : h, w, h, x - 2 * size, y - 1.597 * size, 4 * size, 3.194 * size)
     c.translate(x, y)
     c.scale(size, size)
     eyes(c, img.stageNumber ?? 1, i, face)
@@ -176,75 +166,6 @@ export function shadow(c, x, y, s) {
   c.translate(x, y)
   c.scale(1, 0.34)
   halo(c, 0, 0, s * 1.6, '#110e2ace')
-  c.restore()
-}
-
-// A request is cargo. Only the agents who carry it have eyes.
-export function parcel(c, x, y, size, opacity = 1, tilt = 0) {
-  if (size <= 0 || opacity <= 0) return
-  c.save()
-  c.globalAlpha *= opacity
-  c.translate(x, y)
-  c.scale(size, size)
-  c.rotate(tilt)
-  const facet = (color, points) => {
-    c.beginPath()
-    for (const [x, y] of points) c.lineTo(x, y)
-    c.closePath()
-    c.fillStyle = color
-    c.fill()
-  }
-  halo(c, 0, 0.22, 1.58, '#100d36f2')
-  facet('#201639', [
-    [-0.644, -0.328],
-    [0.276, -0.701],
-    [0.673, -0.425],
-    [0.673, 0.436],
-    [-0.293, 0.705],
-    [-0.644, 0.446],
-  ])
-  facet('#ffbcb0', [
-    [-0.573, -0.305],
-    [0.254, -0.611],
-    [0.592, -0.405],
-    [-0.274, -0.123],
-  ])
-  facet('#ac385a', [
-    [-0.573, -0.305],
-    [-0.264, -0.119],
-    [-0.264, 0.613],
-    [-0.573, 0.412],
-  ])
-  facet('#fb5e7f', [
-    [-0.268, -0.13],
-    [0.59, -0.41],
-    [0.59, 0.377],
-    [-0.268, 0.607],
-  ])
-  facet('#ff8390', [
-    [-0.211, -0.096],
-    [0.546, -0.337],
-    [0.546, 0.238],
-    [-0.211, 0.447],
-  ])
-  facet('#fff3bc', [
-    [-0.254, -0.419],
-    [-0.066, -0.49],
-    [0.265, -0.297],
-    [0.079, -0.235],
-  ])
-  facet('#ffe5a7', [
-    [0.074, -0.241],
-    [0.269, -0.303],
-    [0.269, 0.012],
-    [0.074, 0.063],
-  ])
-  facet('#992950', [
-    [-0.127, 0.277],
-    [0.306, 0.147],
-    [0.306, 0.238],
-    [-0.127, 0.364],
-  ])
   c.restore()
 }
 

@@ -72,22 +72,46 @@ function slot(c, x, y, s, time) {
   c.restore()
 }
 
-function chart(c, points, index) {
+// Messages share the same 90° turns as the chart. The outer
+// branches run second on the way out and first on the way back.
+function chart(c, points, index, time, focus, request) {
   c.save()
-  c.strokeStyle = '#beb8ef'
-  c.lineWidth = 0.052
-  c.setLineDash([0.14, 0.12])
-  c.beginPath()
+  const sending = request >= 0 && request < 1780
   for (const [a, b] of branches[index]) {
     const [x, y] = points[a],
       [u, v] = points[b]
+    const h = (y + v) / 2
+    const respond = b === focus || a === focus
+    const returning = sending ? request >= 897 : b === focus
+    const start = returning ? (a === 0 ? 1321 : 899) : a === 0 ? 0 : 424
+    const phase = sending ? (request - start) / 425 : (time % 1360) / 1360
+    const moving = (sending || respond) && phase > 0 && phase < 1
+    const color = pieces[returning ? b : a].color
+    c.setLineDash([0.14, 0.12])
+    c.strokeStyle = moving ? color : '#beb8ef'
+    c.lineWidth = moving ? 0.084 : 0.052
+    c.beginPath()
     c.moveTo(x, y)
-    c.lineTo(x, (y + v) / 2)
-    c.lineTo(u, (y + v) / 2)
+    c.lineTo(x, h)
+    c.lineTo(u, h)
     c.lineTo(u, v)
+    c.stroke()
+    if (!moving) continue
+    const t = returning ? 1 - phase : phase
+    const step = mix(x, u, ramp(t, 0.253, 0.753))
+    const depth = t < 0.5 ? mix(y, h, ramp(t, 0, 0.253)) : mix(h, v, ramp(t, 0.753, 1))
+    halo(c, step, depth, 0.433, color + 'bc')
+    c.fillStyle = color
+    c.fillRect(step - 0.118, depth - 0.118, 0.236, 0.236)
+    c.fillStyle = '#fffee8'
+    c.fillRect(step - 0.067, depth - 0.067, 0.134, 0.134)
   }
-  c.stroke()
   c.restore()
+}
+function answer(index, i, age) {
+  const first = branches[index].some(([parent, child]) => parent === 0 && i === child)
+  const wait = !i ? 1652 : first ? 347 : 757
+  return Math.sin(pi * ramp(age, wait, wait + 329))
 }
 
 // Pitch an actual solid slab from face-on to the island's 32° camera.
@@ -128,7 +152,7 @@ function slab(c, tilt, edge, p) {
   c.transform(a, b * d, -b, a * d, 0, 0)
 }
 
-export function assembly(c, points, index, p, time, shuffle, gazes, beat, ready, ceiling) {
+export function assembly(c, points, index, p, time, shuffle, gazes, beat, ready, ceiling, request = -1) {
   const close = ramp(p, 0, 0.235)
   const drop = clamp((p - 0.235) / 0.195)
   const lock = clamp((p - 0.43) / 0.125)
@@ -177,7 +201,14 @@ export function assembly(c, points, index, p, time, shuffle, gazes, beat, ready,
     if (index) {
       c.save()
       c.globalAlpha *= 1 - close
-      chart(c, pos, index)
+      chart(
+        c,
+        pos,
+        index,
+        time,
+        gazes.findIndex((g) => g[3] > 0.035),
+        request,
+      )
       c.restore()
     }
     if (!index || close > 0.3) {
@@ -207,6 +238,11 @@ export function assembly(c, points, index, p, time, shuffle, gazes, beat, ready,
     const [x, y, s, r] = pos[i]
     if (close < 0.97) halo(c, x, y, 2.25 * s, pieces[i].color + (i ? '2b' : '48'))
     const gaze = [...gazes[i]]
+    if (index && request >= 0 && request < 2000) {
+      const reply = answer(index, i, request)
+      gaze[2] = Math.max(gaze[2], 0.113 * reply)
+      if (reply > 0.01) halo(c, x, y, 1.81 * s, pieces[i].color + '66')
+    }
     const follow = ramp(p, 0, 0.14)
     if (i && ready && !gaze[4]) {
       gaze[0] = (7.5 - x) * 0.24

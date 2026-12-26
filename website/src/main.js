@@ -1,7 +1,7 @@
-import { Cast } from './cast.js'
+import { Cast, streetCoversFrame } from './cast.js'
 import { clamp, ramp, mix } from './motion.js'
 import { paintNight, paintGalaxy } from './night.js'
-import { openExample } from './example.js'
+import { setupDirectory } from './directory.js'
 
 const $ = (s) => document.querySelector(s)
 const all = (s) => [...document.querySelectorAll(s)]
@@ -12,18 +12,21 @@ const backgrounds = all('.world'),
   sections = all('section'),
   copy = $('.copy')
 const cue = $('.scroll')
-const shade = $('.shade')
+const shade = $('.shade'),
+  sky = $('.sky'),
+  rail = $('.rail')
 const levels = all('.rail a'),
   anchors = all('.anchors div')
 const reduce = matchMedia('(prefers-reduced-motion: reduce)')
 const pause = $('#pause')
 let paused = reduce.matches,
+  chapterStill = paused,
   active = -1,
   stops = [],
   elapsed = 0,
   lastTime = 0,
+  interval = 16.7,
   deadline = 16100,
-  trialStart,
   req = 0
 let position = 0,
   progress = 0,
@@ -36,7 +39,7 @@ let position = 0,
 
 // The downloadable document supplies an inline asset map. Hosted versions
 // load each texture only when the corresponding scene comes within reach.
-const asset = (name) => window.OTTO_ART?.[name] || '/art/' + name + '.webp'
+const asset = (name) => window.OTTO_ART?.[name] || new URL('art/' + name + '.webp', document.baseURI).href
 const loaded = new Set()
 // Choose one atlas resolution per visit, including when a phone is rotated.
 const displayWidth = $('figure').getBoundingClientRect().width
@@ -77,10 +80,21 @@ function setBackground(i) {
     return
   }
   const suffix = innerWidth <= 740 ? '-small' : ''
-  backgrounds[i].style.setProperty(
-    '--landscape',
-    'url(' + asset(['valley', 'outpost', 'city'][i] + suffix) + ')',
-  )
+  // Paint a simple gradient while the landscape travels. Release it
+  // once the opaque image is ready so it never moves under the scene.
+  const background = backgrounds[i]
+  const name = ['valley', 'outpost', 'city'][i] + suffix
+  if (background.dataset.texture === name) return
+  background.dataset.texture = name
+  const image = new Image()
+  image.onload = () => {
+    if (background.dataset.texture === name)
+      background.style.setProperty('--landscape', 'url(' + image.src + ')')
+  }
+  image.onerror = () => {
+    if (background.dataset.texture === name) delete background.dataset.texture
+  }
+  image.src = asset(name)
 }
 // Keep each decoded texture resident through the shot. Decode a blob
 // once where supported. Image.decode also works in the offline edition.
@@ -191,15 +205,8 @@ function renderLevel(l) {
   })
   $('#now').textContent = levels[l].getAttribute('aria-label')
   $('.level span').textContent = 'Level 0' + (l + 1)
-  $('figcaption').textContent = [
-    'Six block agents can form different teams. The mint piece fits the last gap in a square.',
-    'The square becomes an island. An agent carries work across a bridge toward a shared goal.',
-    'The same team staffs a station. Work passes from the author to a crowded review queue.',
-    trialStart === undefined
-      ? 'A city of agents waits for a decision on the backup route.'
-      : 'The backup reviewer meets the request at the plaza.',
-    'The city is one district on a planet made of thousands of blocks. Teams exchange work across the world.',
-  ][l]
+  const caption = sections[l].querySelector('.illustration').getAttribute('aria-label')
+  $('figcaption').textContent = caption + (l === 4 ? ' Choose which teams adopt the review guide.' : '')
   if (l === 0) {
     deadline = elapsed + 16100
     stage.classList.toggle('shuffled', !!cast.layout)
@@ -234,11 +241,13 @@ function naturalStop(p) {
   if (p > 1.246 && p < 1.46) return 1.362
   // The crossing has room for several short swipes. Let each one
   // reveal a new pose. On the way back favor the road under the globe.
-  if (p > 3.13 && p < (backwards ? 3.886 : 3.783)) {
+  if (p > 3.181 && p < (backwards ? 3.858 : 3.709)) {
     if (p < 3.248) return 3.235
     if (p < 3.407) return 3.311
-    if (p < 3.508) return 3.476
-    if (p < 3.652) return 3.565
+    // Once the span lands, let both travelers meet. Stopping at
+    // impact leaves them waiting on opposite banks indefinitely.
+    if (p < 3.441) return 3.476
+    if (p < 3.652 || !backwards) return 3.565
     return 3.797
   }
   return Math.round(p)
@@ -246,13 +255,31 @@ function naturalStop(p) {
 function cameraSpeed(p, to) {
   if (p < 1) return p > 0.555 && p < 0.98 ? 0.000517 : 0.00103
   if (p < 2 && to < 2.34) return 0.000528
-  if (Math.max(p, to) > 3 && Math.min(p, to) >= 2.93) return 0.000398
-  if (p >= 2 && p < 3 && to < 3.19) return 0.000623
+  if (Math.max(p, to) > 3 && Math.min(p, to) >= 2.93) {
+    if (to > p && elapsed - cast.cityStart < 3100 && p < 3.072)
+      return mix(0.000459, 0.000105, ramp(p, 2.94, 3) * (1 - ramp(p, 3.057, 3.072)))
+    // When the thumb jumps a whole chapter, give the two travelers
+    // a moment to inspect their work before flying out to orbit.
+    const together = to > p ? ramp(p, 3.414, 3.491) * (1 - ramp(p, 3.601, 3.673)) : 0
+    return mix(0.000459, 0.000182, together)
+  }
+  if (p >= 2 && p < 3 && to < 3.19) {
+    if (to > p && p < 2.284 && elapsed - cast.stationStart < 3300) return 0.000398
+    return 0.000623
+  }
   return 0.0012
 }
 const gestureSlop = 0.042
+let pausedOffset
 
-function sync() {
+function sync(event) {
+  // Resizing the scroll track itself sends one synthetic scroll event.
+  // Keep the frame the visitor chose until their next deliberate input.
+  if (pausedOffset !== undefined) {
+    const same = Math.abs(pausedOffset - scrollY) < 1
+    pausedOffset = undefined
+    if (paused && same && event?.type === 'scroll') return
+  }
   const last = sections.length - 1
   let i = 0
   while (i < last - 1 && scrollY >= stops[i + 1]) i++
@@ -264,12 +291,14 @@ function sync() {
 
   clearTimeout(settleTimer)
   if (paused || previousDraw === -1) {
+    // Pause freezes the shot in front of you. Once you navigate, show
+    // the frame that best explains each feature, regardless of uptime.
+    if (paused && progress !== level) chapterStill = true
     progress = target = level
     scenery()
   } else {
     const base = Math.floor(next)
-    const fractional =
-      base === 3 ? clamp((next - base - 0.036) / 0.928) : clamp((next - base - 0.075) / 0.85)
+    const fractional = base === 3 ? clamp((next - base - 0.036) / 0.928) : clamp((next - base - 0.075) / 0.85)
     let desired = base + fractional
     if (resting) {
       // A settled camera can be ahead of the thumb. A slight wheel
@@ -297,7 +326,7 @@ function sync() {
         if (!still) resting = { from: next, pose: target }
       } else resting = undefined
       const settled = target > 3 && target < 3.91 ? 3 : Math.round(target)
-      if (!modal.open && location.hash && levels[settled].hash !== location.hash)
+      if ((location.hash || settled !== 0) && levels[settled].hash !== location.hash)
         history.replaceState(null, '', levels[settled].hash)
       schedule()
     },
@@ -310,6 +339,11 @@ function scenery() {
   if (level !== active) renderLevel(level)
   const flying = ramp(progress, 1.149, 1.935)
   const ride = ramp(progress, 3.008, 3.095) * (1 - ramp(progress, 3.948, 3.996))
+  // Backdrops overlap only during their cross-fade. Once the street
+  // fills the frame, its own skyline covers even the far stars.
+  const covered = streetCoversFrame(progress)
+  if (sky.hidden !== covered) sky.hidden = covered
+  night.style.visibility = progress >= 0.85 ? 'hidden' : 'visible'
   backgrounds.forEach((el, i) => {
     const f =
       i === 0
@@ -320,25 +354,31 @@ function scenery() {
             ? ramp(progress, 3.45, 3.64)
             : ramp(progress, i + 0.17, i + 0.81)
     el.style.opacity = f
-    el.style.visibility = f === 0 || progress > i + 1.86 ? 'hidden' : 'visible'
+    const hidden = f === 0 || progress >= [1.86, 2.81, 3.64, Infinity][i]
+    el.style.visibility = hidden ? 'hidden' : 'visible'
+    if (hidden) return
     if (i === 0 && flying > 0)
       el.style.transform = 'translateY(' + 18 * flying + '%) scale(' + (1 + 0.36 * flying) + ')'
     else if (i === 1 && flying < 1)
-      el.style.transform =
-        'translateY(' + -14 * (1 - flying) + '%) scale(' + (1 + 0.31 * (1 - flying)) + ')'
+      el.style.transform = 'translateY(' + -14 * (1 - flying) + '%) scale(' + (1 + 0.31 * (1 - flying)) + ')'
     else el.style.transform = f > 0 && f < 1 ? 'scale(' + (1 + 0.125 * (1 - f)) + ')' : 'none'
   })
   stage.style.setProperty('--street', String(ride))
   stage.classList.toggle('crossing', progress > 3.01 && progress < 3.978)
-  stage.style.setProperty('--across', String(ramp(progress, 3.012, 3.929)))
+  stage.classList.toggle('illustrated', chapterStill && level === 4)
+  rail.style.setProperty('--across', String(ramp(progress, 3.012, 3.929)))
   copy.style.opacity = 1 - ride
   copy.style.visibility = ride === 1 ? 'hidden' : 'visible'
   if (copy.inert !== ride > 0.35) copy.inert = ride > 0.35
   const next = progress > 3.918 ? 0 : Math.min(4, level + 1)
-  if (cue.hash !== levels[next].hash) {
+  if (previousDraw === -1 || cue.hash !== levels[next].hash) {
     cue.querySelector('span').textContent = next ? 'Scroll' : 'Back to top'
     cue.setAttribute('href', levels[next].hash)
     cue.classList.toggle('up', !next)
+    cue.setAttribute(
+      'aria-label',
+      next ? 'Scroll to ' + levels[next].getAttribute('aria-label') : 'Back to top',
+    )
   }
   if (focusLevel === level && !copy.inert) {
     const title = sections[level].firstElementChild
@@ -348,32 +388,10 @@ function scenery() {
   shade.style.opacity = ramp(progress, 0.44, 0.85) * (1 - ride)
 }
 
-function startTrial() {
-  if (stage.classList.contains('tried')) {
-    openExample('result', $('#trial'))
-    return
-  }
-  if (trialStart !== undefined) return
-  trialStart = elapsed
-  cast.trialTime = 0
-  $('#decision').textContent = 'Backup called.'
-  $('#trial').textContent = 'In review…'
-  $('#trial').setAttribute('aria-disabled', 'true')
-  schedule()
-}
-function finishTrial() {
-  stage.classList.add('tried')
-  $('#decision').innerHTML = 'Fix reviewed in<br><strong>42&nbsp;minutes</strong>.'
-  if (active === 3)
-    $('figcaption').textContent = 'The backup reviewer meets the request at the plaza and signs off.'
-  $('#trial').innerHTML = 'See the record <svg><use href="#next"/></svg>'
-  $('#trial').removeAttribute('aria-disabled')
-}
-$('#trial').onclick = startTrial
-const modal = $('dialog')
+setupDirectory()
 function draw(now) {
   req = 0
-  if (document.hidden || modal.open) {
+  if (document.hidden) {
     lastTime = 0
     return
   }
@@ -386,10 +404,15 @@ function draw(now) {
       position < 0.06 &&
       progress === 0 &&
       elapsed > deadline &&
-      !$('.drop').matches(':focus, :hover')
+      !$('.drop').matches(':focus, :hover') &&
+      !$('.relay').matches(':focus, :hover')
     )
-      shuffle()
+      shuffle(true)
     if (progress !== target) {
+      // Measure during camera movement only. Pick one resolution for
+      // the entire crossing so motion never resizes the street mid-shot.
+      if (dt > 0 && dt < 180) interval += 0.085 * (dt - interval)
+      if (progress < 2.77 || progress > 3.97) cast.lightweight = interval > 32
       const diff = target - progress
       const speed = cameraSpeed(progress, target) * (1 + Math.max(0, Math.abs(diff) - 0.68) * 2.1)
       progress += Math.sign(diff) * Math.min(speed * dt, Math.abs(diff) * (1 - Math.exp(-dt / 65)))
@@ -401,12 +424,14 @@ function draw(now) {
     }
     schedule()
   }
-  if (trialStart !== undefined) {
-    if (!paused) cast.trialTime = Math.max(cast.trialTime, elapsed - trialStart)
-    else if (!stage.classList.contains('tried')) cast.trialTime = 2530
-    if (!stage.classList.contains('tried') && cast.trialTime >= 1970) finishTrial()
+  cast.draw(progress, elapsed, paused, chapterStill)
+  if (previousDraw === -1) {
+    $('#shuffle-button').disabled = false
+    pause.disabled = false
   }
-  cast.draw(progress, elapsed, paused)
+  if (stage.hasAttribute('data-staging') && (!active || cast.plinths[active - 1])) {
+    stage.removeAttribute('data-staging')
+  }
   previousDraw = now
 }
 function schedule() {
@@ -430,25 +455,32 @@ function resize() {
   cast.resize()
   sync()
 }
-function shuffle() {
+function shuffle(automatic = false) {
   if (position > 0.06) scrollTo({ top: 0, behavior: paused ? 'instant' : 'smooth' })
-  deadline = elapsed + (cast.layout === 2 ? 16100 : 3800)
+  deadline = automatic ? elapsed + (cast.layout === 2 ? 16100 : 3800) : Infinity
   cast.shuffle(elapsed, paused)
   stage.classList.toggle('shuffled', !!cast.layout)
   schedule()
 }
 function motion(value) {
   paused = value
+  const track = stage.parentElement
+  if (track.classList.contains('stills') !== paused) {
+    track.classList.toggle('stills', paused)
+    stops = anchors.map((el) => el.offsetTop)
+    scrollTo({ top: offset(position), behavior: 'instant' })
+    pausedOffset = scrollY
+  }
   if (!paused) {
+    chapterStill = false
     extras()
-    if (loaded.has(0) && !cast.extras.bedrock)
-      texture('bedrock', cast.extras, 'bedrock', '').catch(() => {})
+    if (loaded.has(0) && !cast.extras.bedrock) texture('bedrock', cast.extras, 'bedrock', '').catch(() => {})
     if (loaded.has(1) && !cast.extras.neighbors)
       texture('neighbors', cast.extras, 'neighbors', '').catch(() => {})
-    if (trialStart !== undefined) trialStart = elapsed - cast.trialTime
   }
   lastTime = 0
   stage.classList.toggle('paused', paused)
+  stage.classList.toggle('illustrated', chapterStill && active === 4)
   pause.title = paused ? 'Play animation' : 'Pause animation'
   pause.setAttribute('aria-label', pause.title)
   pause.querySelector('path').setAttribute('d', paused ? 'M5 2l13 8L5 18Z' : 'M4 3h4v14H4zm8 0h4v14h-4z')
@@ -466,9 +498,7 @@ reduce.addEventListener('change', () => {
   motion(reduce.matches)
   if (reduce.matches) sync()
 })
-$('#shuffle-button').onclick = shuffle
-all('.inspect').forEach((button) => (button.onclick = () => openExample(button.dataset.example, button)))
-$('dialog').addEventListener('close', schedule)
+$('#shuffle-button').onclick = () => shuffle()
 all('a[href^="#"]').forEach((link) =>
   link.addEventListener('click', (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
@@ -476,6 +506,8 @@ all('a[href^="#"]').forEach((link) =>
     const id = link.hash
     const index = anchors.indexOf($(id))
     resting = undefined
+    // The first link may be followed before the scroll settles.
+    if (!location.hash && active > 0) history.replaceState(null, '', levels[active].hash)
     if (location.hash !== id) history.pushState(null, '', id)
     focusLevel = e.detail === 0 ? index : -1
     if (!copy.inert && index === active && focusLevel >= 0) {
@@ -488,21 +520,40 @@ all('a[href^="#"]').forEach((link) =>
     if (paused) sync()
   }),
 )
-$('.signal').onclick = (e) => {
-  if (e.detail === 0) cast.globe.send(undefined, true)
-  else {
-    cast.look(e.clientX, e.clientY)
-    let selected = 0,
-      nearest = Infinity
-    cast.globe.hubs?.forEach(([x, y], i) => {
-      const distance = Math.hypot(x - cast.pointer[0], y - cast.pointer[1])
-      if (distance < nearest) {
-        nearest = distance
-        selected = i
-      }
-    })
-    cast.globe.send(selected, true)
-  }
+const signal = $('.signal')
+const label = signal.getAttribute('aria-label')
+function recipient(step, preview = true) {
+  const district = cast.globe.choose(step, preview)
+  signal.setAttribute('aria-label', 'Share the review guide with ' + district)
+  schedule()
+  return district
+}
+signal.onfocus = () => {
+  if (signal.matches(':focus-visible')) recipient()
+}
+signal.onblur = signal.onpointerdown = () => {
+  cast.globe.choosing = false
+  cast.globe.focusChange = true
+  signal.setAttribute('aria-label', label)
+  schedule()
+}
+signal.onkeydown = (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+  e.preventDefault()
+  const name = recipient(e.key === 'ArrowRight' ? 1 : -1)
+  $('#now').textContent = name + ' selected.'
+}
+signal.onclick = (e) => {
+  if (e.detail) cast.look(e.clientX, e.clientY)
+  const { district, count } = cast.globe.send(e.detail ? cast.globe.nearest(cast.pointer) : undefined)
+  if (!e.detail) recipient(0, false)
+  $('#now').textContent = district + ' adopted the review guide. ' + count + ' of 6 districts connected.'
+  schedule()
+}
+$('.relay').onclick = () => {
+  cast.sendRequest(elapsed)
+  deadline = Infinity
+  $('#now').textContent = 'Mint sent a request through the team.'
   schedule()
 }
 const drop = $('.drop')
@@ -519,8 +570,29 @@ figure.addEventListener('pointermove', (e) => {
 figure.addEventListener('pointerleave', () => cast.look(null))
 addEventListener('keydown', (e) => {
   if (e.key === 'Tab') focusLevel = -1
-  if (paused && !modal.open && ['Home', 'End', 'PageDown', 'PageUp'].includes(e.key))
-    requestAnimationFrame(sync)
+  if (e.defaultPrevented || e.target.closest?.('#workspaces')) return
+  if (!paused) {
+    // From street level one page turn should always land on a chapter,
+    // including directly after a pause has resized the scroll track.
+    if (
+      progress > 3.106 &&
+      progress < 3.929 &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      (e.key === 'PageDown' || e.key === 'PageUp')
+    ) {
+      e.preventDefault()
+      levels[e.key === 'PageDown' ? 4 : 3].click()
+    }
+    return
+  }
+  const space = e.key === ' ' && e.target.matches?.('body, h1, h2')
+  if ((space || ['PageDown', 'PageUp'].includes(e.key)) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault()
+    const reverse = space ? e.shiftKey : e.key === 'PageUp'
+    levels[Math.max(0, Math.min(active + (reverse ? -1 : 1), levels.length - 1))].click()
+  } else if (['Home', 'End'].includes(e.key)) requestAnimationFrame(sync)
 })
 addEventListener(
   'pointerdown',
@@ -538,7 +610,24 @@ for (const el of [$('#cast'), $('#voyage')])
     resize()
   })
 new ResizeObserver(resize).observe(figure)
-const deepLink = levels.findIndex((link) => link.hash === location.hash)
+// Restoring a portrait pixel offset in landscape can skip a whole
+// chapter. History entries identify the scene, independent of geometry.
+history.scrollRestoration = 'manual'
+const linkedLevel = () =>
+  Math.max(
+    0,
+    levels.findIndex((link) => link.hash === location.hash),
+  )
+addEventListener('popstate', () => {
+  clearTimeout(settleTimer)
+  const next = linkedLevel()
+  focusLevel = -1
+  resting = undefined
+  scrollTo({ top: anchors[next].offsetTop, behavior: 'instant' })
+  sync()
+})
+stage.parentElement.classList.toggle('stills', paused)
+const deepLink = linkedLevel()
 overview().catch(() => {}) // The primary renders also work independently.
 if (deepLink > 0) scrollTo({ top: anchors[deepLink].offsetTop, behavior: 'instant' })
 resize()

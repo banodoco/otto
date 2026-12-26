@@ -3,13 +3,11 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 const browser = await chromium.launch({
-  executablePath:
-    process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
+  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
 })
 const dir = process.env.OUT || 'artifacts/recordings'
 await mkdir(dir, { recursive: true })
-const views =
-  process.env.VIEW === 'phone' ? [true] : process.env.VIEW === 'desktop' ? [false] : [false, true]
+const views = process.env.VIEW === 'phone' ? [true] : process.env.VIEW === 'desktop' ? [false] : [false, true]
 for (const mobile of views) {
   const size = mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }
   const name = mobile ? 'phone' : 'desktop'
@@ -37,7 +35,9 @@ for (const mobile of views) {
   }
   if (!mobile) {
     await page.locator('#shuffle-button').click()
-    await hold(1800)
+    await hold(980)
+    await page.locator('.relay').click()
+    await hold(2230)
   }
   async function scroll(n, duration) {
     await page.evaluate(
@@ -58,24 +58,35 @@ for (const mobile of views) {
     )
   }
   for (const n of [1, 2, 3, 4]) {
-    await scroll(n, n === 4 ? 6150 : n === 2 ? 3670 : n === 1 ? 2530 : 2180)
+    await scroll(n, [0, 3180, 3670, 3100, 7480][n])
     if (n === 4)
       await page.waitForFunction(
         () =>
           document.querySelector('.stage').dataset.level === '5' &&
           getComputedStyle(document.querySelector('.copy')).opacity > 0.99,
       )
-    await hold(n === 4 ? 4600 : 2870)
-    if (n === 3 && !process.env.SKIP_TRIAL) {
-      await page.locator('#trial').click()
-      await hold(3320)
-    }
-    if (!mobile && n !== 4) {
-      const selector = n === 3 && !process.env.SKIP_TRIAL ? '#trial' : 'section:not([inert]) .inspect'
-      await page.locator(selector).click()
-      await hold(2790)
-      await page.keyboard.press('Escape')
-      await hold(600)
+    await hold([0, 5020, 6090, 8840, 2980][n])
+    if (n === 4) {
+      const globe = await page.locator('figure').boundingBox()
+      for (const [u, v] of [
+        [0.77, 0.712],
+        [0.193, 0.403],
+      ]) {
+        const x = globe.x + globe.width * u
+        const y = globe.y + globe.height * 0.5 + globe.width * (v - 0.5)
+        if (mobile) await page.touchscreen.tap(x, y)
+        else {
+          await page.mouse.move(x, y, { steps: 10 })
+          await hold(265)
+          await page.mouse.click(x, y)
+        }
+        await hold(5440)
+      }
+      await page.locator('.story-link').click()
+      await hold(3900)
+      if (mobile) await page.locator('#workspaces .close').tap()
+      else await page.keyboard.press('Escape')
+      await hold(720)
     }
   }
   await scroll(2, 3590)

@@ -20,8 +20,10 @@ export function paintNight(canvas, width, height) {
   glow.addColorStop(1, '#4822d000')
   put(0, 0, w, h, glow)
   const clear = (x, y) => {
-    if (y < 0.12) return width <= 740 || x < 0.17 || x > 0.73
-    if (width <= height) return y < 0.47 && (width < 380 || (x > 0.07 && x < 0.93))
+    // The resource links take a larger share of a tablet's top row.
+    if (y < 0.12) return width <= 740 || x < 0.17 || x > Math.min(0.73, 0.905 - 303 / width)
+    // On short phones the headline and caption use almost the full row.
+    if (width <= height) return y < 0.47 && (width < 380 || height <= 730 || (x > 0.07 && x < 0.93))
     if (width <= 740) return x < 0.5 && y < 0.75
     return x > 0.077 && x < 0.434 && y > 0.19 && y < 0.75
   }
@@ -70,7 +72,7 @@ export function paintNight(canvas, width, height) {
       last
     for (let x = 0; x < w; x++) {
       noise = noise * 0.88 + rand() * 1.7 - 0.85
-      let y = Math.round(h * profile(line, x / w) + noise)
+      const y = Math.round(h * profile(line, x / w) + noise)
       put(x, y, 1, h, c)
       if (!last || last >= y) {
         put(x, y, 1, 1 + rand() * 2, top)
@@ -168,7 +170,8 @@ export function paintGalaxy(canvas, width, height) {
   c.fillStyle = '#06071a'
   c.fillRect(0, 0, w, h)
   c.globalCompositeOperation = 'lighter'
-  const mobile = h > w
+  const mobile = h >= w
+  const stacked = !mobile && height >= 570 && width >= 800
   const x = w * 0.5,
     y = h * (mobile ? 0.7 : 0.36),
     dia = Math.min(w, h)
@@ -189,8 +192,10 @@ export function paintGalaxy(canvas, width, height) {
     const u = rand() * w,
       v = rand() * h
     const size = 0.47 + rand() ** 5 * 1.52
-    c.globalAlpha =
-      (0.28 + rand() * 0.67) * ((mobile && v < h * 0.38) || (!mobile && u < w * 0.4) ? 0.27 : 1)
+    const quiet = mobile
+      ? v < h * 0.46 || v > h - 88 * scale
+      : v < h * 0.14 || (stacked ? v > h * 0.59 && Math.abs(u - x) < w * 0.37 : u < w * 0.51)
+    c.globalAlpha = (0.28 + rand() * 0.67) * (quiet ? 0.17 : 1)
     if (size > 1.8) glow(u, v, 8, '#5581ffb0')
     c.fillStyle = i % 8 === 1 ? '#ffc478' : '#b8d8ff'
     c.fillRect(u, v, size, size)
