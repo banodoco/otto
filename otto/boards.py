@@ -250,6 +250,7 @@ ACTIVITY_MESSAGE_TYPE = "STATUS"
 FAULT_MESSAGE_TYPE = "TOOL-FAULT"
 FAULT_KEY_FIELD = "fault_key"
 EXPECT_MESSAGE_TYPE = "DECISION"
+EXPECT_MESSAGE_TYPES = ("DECISION", "RULING")
 EXPECT_FIELD = "expect"
 _FAULT_KEY_HEX = re.compile(r"[0-9a-f]{64}")
 
@@ -351,9 +352,9 @@ def _validate_header(header, extra_types):
             raise BoardFormatError(
                 f"invalid board header field {FAULT_KEY_FIELD!r}: "
                 "expected a sha256 hex digest")
-    if EXPECT_FIELD in header and header["type"] != EXPECT_MESSAGE_TYPE:
+    if EXPECT_FIELD in header and header["type"] not in EXPECT_MESSAGE_TYPES:
         raise BoardFormatError(
-            f"{EXPECT_FIELD} is only valid on a {EXPECT_MESSAGE_TYPE} message")
+            f"{EXPECT_FIELD} is only valid on a {' or '.join(EXPECT_MESSAGE_TYPES)} message")
     generation = header.get("generation")
     if generation is not None and not _GENERATION_DIGITS.fullmatch(generation):
         raise BoardFormatError(

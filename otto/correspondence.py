@@ -213,7 +213,7 @@ def _verified(item):
 
 def _handoff_note(message_session, session):
     """A named session restriction is displayed, never silently retargeted."""
-    if message_session is None:
+    if message_session is None or message_session == "all":
         return None
     if session is None:
         # The ask names an exact session but the reader is unbound: surface the

@@ -1129,7 +1129,9 @@ def _slot_occurrences(member, settings, now):
 
 
 def _actor_matches(message, role, session):
-    if message is None or message.from_role != role:
+    if message is None:
+        return False
+    if role is not None and message.from_role != role:
         return False
     return session is None or message.from_session == session
 
@@ -1348,8 +1350,9 @@ def _answered_by(observations, ask, settings):
             continue
         if message.run != ask.message.run:
             continue
-        if not _actor_matches(message, ask.message.to_role,
-                              ask.message.to_session):
+        expected_role = None if ask.message.to_role == "all" else ask.message.to_role
+        expected_session = None if ask.message.to_session == "all" else ask.message.to_session
+        if not _actor_matches(message, expected_role, expected_session):
             continue
         if message.to_role != ask.message.from_role:
             continue
