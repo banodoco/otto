@@ -9,13 +9,13 @@
 
 **Goal:** Give a person and an agent the same dated, editable dependency graph and let a permitted parent see which actions will move work forward.
 
-**Status:** queued
+**Status:** active
 
 **Owner:** Codex (dated-tasks-manager), accountable for project coordination and integration. POM sponsors the work.
 
 **Estimate:** 30–45 person-days. Allow three to four staffed weeks at peak parallelism, subject to owner decisions, review turnaround and prerequisite availability.
 
-**Waiting on:** Human review of [#972](https://github.com/banodoco/otto/pull/972), plan acceptance, confirmation of consumer custody, run authority and verification of the Astra Max route. The Lead acknowledged coordination.
+**Waiting on:** The [runtime change](https://github.com/banodoco/otto/pull/979) is in qualification. Integration and reversible local proof can proceed alongside independent repository reviews. See the [run record](inputs.md#current-run).
 
 [Decisions and reviews](inputs.md) · [Task graph](tasks.md) · [First assignments and acceptance example](start.md)
 
@@ -40,7 +40,7 @@ Keep project task rows, document evidence and authority at source. Add the commo
 1. Reconcile custody and source revisions. In parallel after the first path is verified, prepare the example, registry checks and the two time consumer proofs. The contract verdict precedes dependent implementation.
 2. Build the reader, queue, edit preview and receipts in disjoint scopes. Compare the prepared local mappings with the accepted contract. Integrate the minimum synthetic day early. Prove the audience boundary before exposing any live pilot records to another reader.
 3. After audience review, overlap the owner-local walkthrough, full permitted read and disposable edit checks when their respective inputs are ready. Reconcile the two actor views, authorised parent totals and an inserted prerequisite on one combined revision.
-4. Qualify the exact candidate and record the owner’s PT-GO decision before any reversible pilot. Exercise five working days, prove rollback and decide expansion.
+4. Qualify the exact candidate and record the owner’s PT-GO decision before any reversible pilot. Exercise five distinct working-day scenarios on a controlled clock, prove rollback and keep adoption bounded. Record any later live observation separately.
 
 The [task table](tasks.md) owns progress and dependency edges. Do not book release capacity from this estimate. A queued project, accepted plan, running assignment, approved live action and deployed consumer are distinct states.
 
@@ -57,7 +57,7 @@ The [task table](tasks.md) owns progress and dependency edges. Do not book relea
 
 A single decision releases two eligible assignments. Each is acknowledged by the correct holder. The first result leaves the return review waiting. The second accepted result produces one review. An inserted gate, changed candidate or reopened prerequisite changes the queue and permitted report consistently. A stale writer, a duplicate event and a revoked audience produce no unauthorised effect.
 
-Require source-backed, redacted results for all three pilot roots, including limitations, five days of reconciliation and a reversible adoption decision. This does not close [the wider management gap](../../gaps/no-view-across-workspaces.md) or authorise additional migrations.
+Require source-backed, redacted results for all three pilot roots, including limitations, five explicitly dated reconciliation cases and a reversible adoption decision. This does not close [the wider management gap](../../gaps/no-view-across-workspaces.md) or authorise additional migrations.
 
 ## Relationships
 

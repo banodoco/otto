@@ -2,11 +2,11 @@
 
 [Plan](plan.md) · [Task graph](tasks.md) · [Authority and review limits](inputs.md)
 
-**Queued.** This brief prepares the first assignments. Confirm the accepted plan, actual source revisions, capacity, permission and run record before starting them.
+**Active internal integration.** See the [current run](inputs.md#current-run) and [progress table](tasks.md). This brief describes the original assignments. Recheck the affected source, holder and proof before extending them.
 
 ## Authoring is open
 
-Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) at the linked revision even on older pins. Reconcile one source at a time. Drafts are ready for source review in all three pilots. The mappings stay local. Keep status, authority and every prerequisite needed for execution in the canonical records. If RS1 changes the contract, convert the proposals together and compare stable keys, dates and expanded edges. Do not start a parallel tracker.
+Use the [shared contribution procedure](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/workstreams/dated-work.md) and [end state and format](https://github.com/banodoco/otto/blob/4b9f4d21360857df8ea3b0a3920ac87a8c79ae49/guidance/references/dated-work.md) at the linked revision even on older pins. Reconcile one source at a time. All three source-local proposals have landed with no promotion to confirmed commitments. The mappings stay local. Keep status, authority and every prerequisite needed for execution in the canonical records. RS1 clarified the contract. The existing proposal identities, dates and expanded edges have been compared. Do not start a parallel tracker.
 
 The [Lead acknowledgement](https://github.com/banodoco/otto/issues/174#issuecomment-8098189225) confirms coordination. By 27 December at 06:15 UTC, check human review of #972 and reconcile custody of the existing time proposals. Reuse those changes where they pass. Verify the registered base before retargeting #973. No private branch address or source data belongs on a public board.
 

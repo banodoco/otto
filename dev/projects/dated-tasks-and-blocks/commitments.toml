@@ -49,6 +49,36 @@ follow_up = "role:manager"
 intent = "proposed"
 
 [[item]]
+id = "RS1.1"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.2"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.3"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.4"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.5"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
 id = "PT-03b"
 kind = "task"
 follow_up = "role:manager"
@@ -164,6 +194,18 @@ id = "RS2"
 kind = "task"
 action = "review"
 assignee = "role:reviewer"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS2.1"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS2.2"
+kind = "task"
 follow_up = "role:manager"
 intent = "proposed"
 
