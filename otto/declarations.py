@@ -10,9 +10,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import inspect
+import json
 import re
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
@@ -22,7 +23,9 @@ from .config import DeclarationSourceMap, Workspace, _path_reason, read_declarat
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .templates import _tables, _task_cell
-from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
+from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
+                          OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
+                          workspace_authority, workspace_journal)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -348,6 +351,27 @@ class Declaration:
     authority: Mapping | None = None
     guards: tuple = ()
     effects: tuple = ()
+    pack: "PackTransition | None" = None
+
+
+@dataclass(frozen=True)
+class PackTransition:
+    """One ``[[contributes.transitions]]`` entry plus the bytes it points at.
+
+    ``path`` is the pack's declaration file (``<id>.toml``, the ordinary
+    declaration grammar), ``display`` the name diagnostics carry, and the
+    ``requires_*`` tuples are the manifest's ``requires.rules`` and
+    ``requires.capabilities``. Nothing here activates a pack: the caller
+    supplies only the transitions of packs the inventory already selected.
+    """
+    pack: str
+    id: str
+    path: Path
+    display: str
+    actor: str
+    guarded: bool = False
+    requires_rules: tuple = ()
+    requires_capabilities: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1172,130 @@ def resolve_declared(workspace: Workspace, name: str):
     return None, f"declaration for {name!r} is malformed"
 
 
+#: Effect builtins that write a row of a record's table. A pack may reach them
+#: only through its one guarded finding-intake transition.
+ROW_WRITERS = frozenset({"set-field", "update-row", "append-row", "tick-row"})
+_PROTECTED_PREFIXES = (".otto/", "otto.toml")
+
+
+def _pack_refusals(decl: Declaration):
+    """Static refusals for a pack transition, yielded as (key, message).
+
+    Runs before any rule is loaded or any effect is built, so a refused pack
+    transition never spawns anything.
+    """
+    pack = decl.pack
+    for i, g in enumerate(decl.guards):
+        if "override" in g:
+            yield (("guards", i, "override"),
+                   f"pack {pack.pack!r} transition {decl.name!r}: a guard override "
+                   "is not available to a pack transition")
+    for i, e in enumerate(decl.effects):
+        builtin = e.get("builtin")
+        if builtin in ROW_WRITERS and not pack.guarded:
+            yield (("effects", i, "builtin"),
+                   f"pack {pack.pack!r} transition {decl.name!r}: direct mutator "
+                   f"{builtin!r} is refused; only a guarded finding-intake "
+                   "transition writes the task table")
+        if builtin == "record-template":
+            ref = (e.get("inputs") or {}).get("path")
+            literal = ref.get("literal") if isinstance(ref, dict) and set(ref) == {"literal"} else None
+            if not isinstance(literal, str):
+                yield (("effects", i, "inputs", "path"),
+                       f"pack {pack.pack!r} transition {decl.name!r}: a pack "
+                       "record-template path must be a literal")
+            else:
+                normal = literal.replace("\\", "/")
+                while normal.startswith("./"):
+                    normal = normal[2:]
+                if any(normal == p.rstrip("/") or normal.startswith(p)
+                       for p in _PROTECTED_PREFIXES):
+                    yield (("effects", i, "inputs", "path"),
+                           f"pack {pack.pack!r} transition {decl.name!r}: config write "
+                           f"to {literal!r} is refused")
+
+
+def _declared_rule_names(decl: Declaration) -> set[str]:
+    names = {decl.state_reader} if decl.state_reader else set()
+    for g in decl.guards:
+        if "rule" in g:
+            names.add(g["rule"])
+        names.update(g.get("satisfied_by", []) or [])
+    names.update(e["rule"] for e in decl.effects if "rule" in e)
+    return names
+
+
+def discover_pack_declarations(transitions, *, existing_names=(), host_capabilities=()):
+    """Parse pack-contributed transitions. Returns (declarations, errors).
+
+    Same module-free structural contract as :func:`discover_declarations`:
+    nothing is loaded or run. Refused here, each at the declaration's own
+    line: a name already declared (by the workspace, a legacy registration
+    or another pack), an actor the declaration's ``[authority]`` does not
+    confine itself to, and a ``requires.capabilities`` entry the host
+    template does not provide. ``transitions`` order is irrelevant: the
+    result sorts by ``(pack, id)``.
+    """
+    host = set(host_capabilities)
+    seen = set(existing_names)
+    declarations: list[Declaration] = []
+    errors: list[LocatedError] = []
+    for pt in sorted(transitions, key=lambda t: (t.pack, t.id)):
+        try:
+            data, smap = read_declaration(pt.path, display_path=pt.display)
+        except LocatedError as exc:
+            errors.append(exc)
+            continue
+        decl, ferrs = _parse_declaration(data, smap, pt.id, pt.display)
+        errors.extend(ferrs)
+        if decl is None:
+            continue
+        decl = replace(decl, pack=pt)
+        if decl.name in seen:
+            errors.append(_err(smap, ("name",),
+                               f"pack {pt.pack!r} transition {decl.name!r} collides with "
+                               "an already declared transition name"))
+            continue
+        local: list[LocatedError] = []
+        roles = list((decl.authority or {}).get("roles") or [])
+        if [_canonical_role_word(r) for r in roles] != [_canonical_role_word(pt.actor)]:
+            local.append(_err(smap, ("authority", "roles") if decl.authority else ("name",),
+                              f"pack {pt.pack!r} transition {decl.name!r}: [authority] roles "
+                              f"must be exactly the manifest actor {pt.actor!r}"))
+        missing = sorted(set(pt.requires_capabilities) - host)
+        if missing:
+            local.append(_err(smap, ("name",),
+                              f"pack {pt.pack!r} transition {decl.name!r}: host template "
+                              f"does not provide requires.capabilities {', '.join(missing)}"))
+        if local:
+            errors.extend(local)
+            continue
+        seen.add(decl.name)
+        declarations.append(decl)
+    return tuple(declarations), tuple(errors)
+
+
+def discover_composed(workspace: Workspace, transitions, *, host_capabilities=()):
+    """Workspace declarations plus the selected packs' transitions.
+
+    A workspace or legacy name always wins a collision; the pack side is the
+    one refused, so a pack can never shadow a workspace transition.
+    """
+    own, own_errors = discover(workspace)
+    names = {d.name for d in own}
+    reg = workspace.config.transitions
+    if reg is not None and reg.register is not None:
+        from .transitions import workspace_registry as _legacy
+        try:
+            names.update(entry.name for entry in _legacy(workspace))
+        except Exception as exc:
+            own_errors = tuple(own_errors) + (workspace.source_map.error(
+                ("transitions", "register"), str(exc)),)
+    packed, pack_errors = discover_pack_declarations(
+        transitions, existing_names=names, host_capabilities=host_capabilities)
+    return (tuple(own) + packed, tuple(own_errors) + pack_errors)
+
+
 def _entry(value):
     if isinstance(value, RuleEntry):
         return value
@@ -1201,6 +1349,15 @@ SOFTWARE_DISPATCH_EXPORT = "software_dispatch_rules"
 #: the packaged factory keeps ``boards.default_board_reader()``.
 SOFTWARE_BOARD_READER_EXPORT = "software_board_reader"
 
+#: The delivery lifecycle's declarations. ``software.lifecycle`` reads the
+#: policy export for its own allowlist (task-close, review-start, review-verdict,
+#: project-complete); the engine composes the same channel for the rest of the
+#: lifecycle, which reads the same trusted facts.
+LIFECYCLE_COMMANDS = frozenset({
+    "task-claim", "task-release", "task-close", "task-accept",
+    "review-start", "review-verdict", "submit",
+})
+
 
 def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
     """The workspace adapter's optional ``[dispatch]`` port registry, or empty."""
@@ -1234,7 +1391,8 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
+def _packaged_software_rules(workspace: Workspace, composed=None, *,
+                             dispatch: RuleRegistry | None = None) -> RuleRegistry:
     """The packaged software rules factory: `software.lifecycle` needs no adapter.
 
     Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
@@ -1248,29 +1406,110 @@ def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
 
     A workspace that declares ``[dispatch]`` supplies its domain ports through
     the optional ``software_dispatch_rules`` adapter export (mirroring
-    ``[transitions].rules``); the packaged factory only composes them.
+    ``[transitions].rules``); the packaged factory only composes them. A
+    caller may pass the ``[dispatch]`` machinery already composed as
+    ``dispatch``; the packaged lifecycle reader is then bound to that
+    registry's snapshot instead of a second composition.
     """
-    from .software_lifecycle import software_lifecycle_reader
+    from .software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
 
-    dispatch = RuleRegistry()
-    if workspace.config.dispatch is not None:
-        from .dispatch_commands import bind_command_rules, register_command_decisions
-        from .dispatch_ports import bind_dispatch_rules
-        supplied = _adapter_dispatch_registry(workspace)
-        dispatch = bind_command_rules(
-            bind_dispatch_rules(workspace, register_command_decisions(supplied),
-                                hb_reader=_adapter_board_reader(workspace)))
+    if dispatch is None:
+        dispatch = RuleRegistry()
+        if workspace.config.dispatch is not None:
+            from .dispatch_commands import bind_command_rules, register_command_decisions
+            from .dispatch_ports import bind_dispatch_rules
+            supplied = _adapter_dispatch_registry(workspace)
+            dispatch = bind_command_rules(
+                bind_dispatch_rules(workspace, register_command_decisions(supplied),
+                                    hb_reader=_adapter_board_reader(workspace)))
     snapshot = dispatch.readers.get("dispatch.snapshot")
     readers = dict(dispatch.readers)
     readers["software.lifecycle"] = RuleEntry(
-        software_lifecycle_reader(workspace, snapshot.func if snapshot else None),
+        _trusted_lifecycle_state(
+            workspace, snapshot.func if snapshot else None,
+            software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
+                                      composed=composed)),
         source="packaged:software")
     return RuleRegistry(readers, dict(dispatch.predicates),
                         dict(dispatch.effects), dict(dispatch.decisions))
 
 
+def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
+    """Compose the workspace's trusted ``software_policy`` for the whole lifecycle.
+
+    ``software.lifecycle`` reads that one trusted channel for its own
+    policy-command allowlist; the delivery lifecycle's other declarations
+    (``task-accept``, ``task-claim``, ``task-release``, ``submit``) also read the
+    trusted ``head`` and ``board.repository``/``board.number`` it supplies, and
+    had no source for them on the packaged path. The engine composes the same
+    channel for every lifecycle command and stays fail-closed: with no export, no
+    snapshot or an unreadable one it fabricates nothing, so a declaration that
+    needs trusted state refuses on the absent value rather than passing.
+    """
+    from .software_lifecycle import POLICY_EXPORT
+    module = getattr(workspace, "_module", None)
+    export = getattr(module, POLICY_EXPORT, None) if module is not None else None
+    if not callable(export):
+        return base
+
+    def session_for(invocation):
+        # The export's ``session`` is the TD one when the workspace composes a
+        # ``[dispatch]`` snapshot and ``None`` otherwise; an export that needs a
+        # session it did not get raises, and the read above fails closed.
+        if snapshot_reader is None:
+            return None
+        from .dispatch_commands import (CapacityStore, CommandInputs, Session,
+                                        command_port)
+        value = snapshot_reader(invocation)
+        ports = value.values["dispatch_ports"]
+        inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
+        store = command_port(ports, invocation, "command_store", CapacityStore)
+        return Session(invocation, value.values["snapshot"], ports, inputs, store)
+
+    def reader(invocation):
+        state = base(invocation)
+        if not isinstance(state, StateRead) or invocation.command not in LIFECYCLE_COMMANDS:
+            return state
+        try:
+            mapping = export(invocation, session_for(invocation))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            return state
+        if not isinstance(mapping, Mapping):
+            return state
+        return StateRead({**dict(mapping), **dict(state.values)}, state.findings)
+    return reader
+
+
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
                                    "software": _packaged_software_rules})
+
+
+def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegistry:
+    """Packaged rules filling the names a workspace's own ``[transitions] rules`` omits.
+
+    Offered only for a declaration resolved from packaged code, and always
+    merged *beneath* the workspace's own registry: a workspace rule wins, and a
+    workspace-authored declaration naming an unknown rule is still refused. A
+    workspace whose registry already composed its ``[dispatch]`` machinery
+    supplies that side, so the packaged ``software.lifecycle`` reader is bound
+    over the snapshot it resolved.
+    """
+    try:
+        dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
+    except Exception:
+        dispatch = None
+    return _packaged_software_rules(workspace, composed, dispatch=dispatch)
+
+
+def _merge_registries(primary: RuleRegistry, fallback: RuleRegistry | None) -> RuleRegistry:
+    """``primary``, with ``fallback`` supplying only the names ``primary`` omits."""
+    if fallback is None:
+        return primary
+    return RuleRegistry(
+        {**dict(fallback.readers), **dict(primary.readers)},
+        {**dict(fallback.predicates), **dict(primary.predicates)},
+        {**dict(fallback.effects), **dict(primary.effects)},
+        {**dict(fallback.decisions), **dict(primary.decisions)})
 
 
 def rule_factory(workspace: Workspace) -> Callable:
@@ -1294,13 +1533,14 @@ def rule_factory(workspace: Workspace) -> Callable:
     return factory
 
 
-def load_rule_registry(workspace: Workspace) -> RuleRegistry:
+def load_rule_registry(workspace: Workspace, *, composed=None) -> RuleRegistry:
     reg = workspace.config.transitions
     if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
     factory = rule_factory(workspace)
     try:
-        result = factory(workspace)
+        result = (factory(workspace, composed=composed)
+                  if factory is _packaged_software_rules else factory(workspace))
     except Exception as exc:
         raise workspace.source_map.error(
             ("transitions", "rules"), f"cannot load transition rules: {exc}") from exc
@@ -1366,12 +1606,18 @@ def _result_refs(value, key=()):
             yield from _result_refs(child, key + (index,))
 
 
-def validate_declarations(workspace: Workspace, declarations) -> tuple:
-    """Registry/collision validation. Loads trusted factories, runs no rule."""
+def validate_declarations(workspace: Workspace, declarations, *,
+                          fallback_rules: RuleRegistry | None = None) -> tuple:
+    """Registry/collision validation. Loads trusted factories, runs no rule.
+
+    ``fallback_rules`` (``packaged_rule_fallback``) only fills names the
+    workspace's own ``[transitions] rules`` registry omits, never overriding
+    one, so a workspace-authored declaration naming an unknown rule is refused.
+    """
     errors: list[LocatedError] = []
     reg = workspace.config.transitions
     try:
-        registry = load_rule_registry(workspace)
+        registry = _merge_registries(load_rule_registry(workspace), fallback_rules)
     except LocatedError as exc:
         return (exc,)
     check_ids = None
@@ -1380,6 +1626,21 @@ def validate_declarations(workspace: Workspace, declarations) -> tuple:
         smap = decl.source_map
         def fail(key, msg, _s=smap):
             errors.append(_err(_s, key, msg))
+        if decl.pack is not None:
+            before = len(errors)
+            for key, msg in _pack_refusals(decl):
+                fail(key, msg)
+            known = (set(registry.readers) | set(registry.predicates)
+                     | set(registry.effects) | set(registry.decisions))
+            for nm in decl.pack.requires_rules:
+                if nm not in known:
+                    fail(("name",), f"pack {decl.pack.pack!r} requires.rules names "
+                                    f"unknown rule {nm!r}")
+            for nm in sorted(_declared_rule_names(decl) - set(decl.pack.requires_rules)):
+                fail(("name",), f"pack {decl.pack.pack!r} transition {decl.name!r} "
+                                f"uses rule {nm!r} that requires.rules does not declare")
+            if len(errors) > before:
+                continue
         if decl.state_reader and decl.state_reader not in registry.readers:
             fail(("state", "reader"), f"unknown state reader {decl.state_reader!r}")
         if decl.state_reader and decl.state_reader in registry.readers:
@@ -1806,6 +2067,23 @@ def _parse_declared_args(decl: Declaration, argv, dry_run=False):
     return values, bool(dry_run or ns.dry_run)
 
 
+class EveryValue(tuple):
+    """A guard's required values, **all** of which must hold (equality).
+
+    ``values = [{arg = "head"}, {state = "head"}]`` names the requested and the
+    independently verified head: the recorded field must equal *both*, not fall
+    in either one, so a mismatch refuses rather than passing on membership. A
+    value that does not resolve (an absent ``state.head``) is retained as
+    :data:`_MISSING`, which no recorded field can equal, so absent trusted state
+    fails closed. A ``values = {literal = [...]}`` list stays an ordinary
+    membership set, since it names alternatives rather than evidence to bind.
+    """
+
+
+def _is_candidate_refs(ref) -> bool:
+    return bool(ref) and all(isinstance(x, dict) and len(x) == 1 for x in ref)
+
+
 def _resolve_inputs(inputs, env):
     out = {}
     for key, ref in (inputs or {}).items():
@@ -1815,8 +2093,11 @@ def _resolve_inputs(inputs, env):
         elif isinstance(ref, dict):
             val = _resolve_map(ref, env)
         elif isinstance(ref, list):
-            val = [_resolve(x, env) if isinstance(x, dict) and len(x) == 1 else x
-                   for x in ref]
+            resolved = [_resolve(x, env) if isinstance(x, dict) and len(x) == 1 else x
+                        for x in ref]
+            # A list of refs names values the field must all equal; a bare list
+            # of literals is a membership set (and is written as ``{literal=…}``).
+            val = EveryValue(resolved) if _is_candidate_refs(ref) else resolved
         else:
             val = ref
         if val is not _MISSING:
@@ -1829,17 +2110,25 @@ def _finding_text(finding):
 
 
 def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
-                    dry_run=False) -> Receipt:
-    """Run one declared command through the fixed contract order."""
+                    dry_run=False, composed=None,
+                    fallback_rules: RuleRegistry | None = None) -> Receipt:
+    """Run one declared command through the fixed contract order.
+
+    ``composed`` is the invoking command's one pack composition (PK-5b).
+    ``fallback_rules`` is the packaged registry offered beneath the workspace's
+    own for a declaration resolved from packaged code; see
+    :func:`validate_declarations`.
+    """
     from .checks import Context as CheckContext
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
-    reg_errors = validate_declarations(workspace, (decl,))
+    reg_errors = validate_declarations(workspace, (decl,), fallback_rules=fallback_rules)
     # Filter to this declaration's own names/collisions or otto.toml rules errors.
     own = [e for e in reg_errors]
     if own:
         return Receipt(decl.name, is_dry, errors=tuple(str(e) for e in own))
-    registry = load_rule_registry(workspace)
+    registry = _merge_registries(load_rule_registry(workspace, composed=composed),
+                                 fallback_rules)
     try:
         batch = load_records(workspace)
         records = batch.records
@@ -1977,7 +2266,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 return CheckContext(workspace.root, _map.get("base"),
                                     Path(event) if isinstance(event, str) else event,
                                     Path(body) if isinstance(body, str) else body)
-            guard_obj = Guard.from_check(guard["check"], context=_factory)
+            guard_obj = Guard.from_check(guard["check"], context=_factory,
+                                         composed=composed)
             try:
                 messages = guard_obj.run(workspace, argparse.Namespace())
             except Exception as exc:
@@ -2062,102 +2352,251 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
                        planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped),
                        overridden=tuple(overridden))
-    # Apply in declared order; record sub-effects follow their producer.
+    # Apply in declared order through the one commit authority (``apply`` in
+    # the engine): it resolves the journal, fences every affected key, checks
+    # the authority and revision, and invokes each item exactly once. This
+    # module supplies only the per-item step -- its effects, their
+    # confirmations and the record sub-effect that follows its producer.
     changed: list[str] = []
     posted: list[str] = []
     skipped: list[str] = []
     results: dict[str, dict] = {}
     outcomes: dict[str, _Outcome] = {}
     env["results"] = results
-    for item in prepared:
-        for req in item["spec"].get("requires") or []:
-            if outcomes.get(req) not in (_Outcome.VERIFIED, _Outcome.CONFIRMED):
-                errors.append(f"{item['id']}: required effect {req!r} did not complete")
-        for ref, _ in _result_refs(item["spec"].get("inputs")):
-            if _resolve(ref, env) is _MISSING:
-                errors.append(f"{item['id']}: confirmed result {ref['result']!r} unavailable")
-        if errors:
-            break
-        outcome = _Outcome.VERIFIED if item["effects"] else _Outcome.UNNEEDED
-        confirmed = None
-        for eff in item["effects"]:
-            # Earlier writes can make an initially current target stale or vice versa.
-            try:
-                needed = _effect_needed(eff)
-                got = eff.apply() if needed else None
-            except Exception as exc:
-                errors.append(f"{eff.name}: application failed; inspect its target before retry "
-                              f"(it may have changed): {exc}")
-                break
-            if got is None:
-                skipped.append(eff.name)
-            elif not isinstance(got, str) or not got.strip():
-                errors.append(f"{eff.name}: effect must return a nonempty receipt item or None")
-                break
-            vals = _confirmed_values(eff, item["result_fields"])
-            if vals:
-                confirmed = vals
-            elif callable(getattr(eff, "confirmed_result", None)):
-                # Reconciliation can be a change. It still needs confirmation.
-                outcome = _Outcome.INCOMPLETE
-                if got is not None:
-                    errors.append(f"{eff.name}: outbound operation returned no confirmed result")
-                break
-            elif eff.kind == "post":
-                # Legacy posts report receipts but expose no confirmed values.
-                outcome = _Outcome.INCOMPLETE
-            elif needed and got is None and outcome is _Outcome.VERIFIED:
-                # A bare no-op is weaker than a probe verifying the target.
-                outcome = _Outcome.UNNEEDED
-            if got is not None:
-                (changed if eff.kind == "change" else posted).append(got)
-        if errors:
-            break
-        # A tuple publishes completion and results only if every member finished.
-        if outcome is _Outcome.VERIFIED and confirmed:
-            outcome = _Outcome.CONFIRMED
-            results[item["id"]] = confirmed
-        outcomes[item["id"]] = outcome
-        # Record confirmed result into its target binding.
-        if "record" in item["spec"]:
-            rec = item["spec"]["record"]
-            resolved_values = {}
-            missing_ref = False
-            for fname, fref in (rec.get("values") or {}).items():
-                fval = _resolve(fref, env)
-                if fval is _MISSING:
-                    missing_ref = True
-                else:
-                    resolved_values[fname] = fval
-            if missing_ref or outcome is not _Outcome.CONFIRMED:
-                errors.append(f"{item['id']}.record: confirmed result could not be resolved; "
-                              "inspect the producer outcome before retry")
-                break
-            target = handles.get(rec.get("target"))
-            try:
-                record_effects = _record_effects(workspace, target, resolved_values,
-                                                 f"{item['id']}.record")
-            except Exception as exc:
-                errors.append(f"{item['id']}.record: cannot record result: {exc}")
-                break
-            rec_failed = False
-            for reff in record_effects:
-                try:
-                    if not reff.needed():
-                        continue
-                    got = reff.apply()
-                except Exception as exc:
-                    errors.append(f"{item['id']}.record: application failed: {exc}")
-                    rec_failed = True
-                    break
-                if got is not None:
-                    (changed if reff.kind == "change" else posted).append(got)
-            if rec_failed:
-                break
-            outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
+
+    def _step(item):
+        def run():
+            for req in item["spec"].get("requires") or []:
+                if outcomes.get(req) not in (_Outcome.VERIFIED, _Outcome.CONFIRMED):
+                    errors.append(f"{item['id']}: required effect {req!r} did not complete")
+            for ref, _ in _result_refs(item["spec"].get("inputs")):
+                if _resolve(ref, env) is _MISSING:
+                    errors.append(f"{item['id']}: confirmed result {ref['result']!r} unavailable")
+            if errors:
+                raise _StepFailure
+            return _run_effects(item, workspace, handles, env, changed, posted, skipped,
+                                results, outcomes, errors)
+        return run
+
+    change_set = ChangeSet(
+        decl.name,
+        tuple(Effect(item["id"], "change", lambda: True, _step(item),
+                     **_declared_binding(item, workspace))
+              for item in prepared),
+        _argument_items(args),
+        pending=tuple(item["id"] for item in prepared))
+    authority = workspace_authority(workspace, change_set)
+    journal = workspace_journal(workspace)
+    result = apply(change_set, authority, journal.revision(authority.key),
+                   journal=journal)
+    if result.findings:
+        all_findings = tuple(findings + list(result.findings))
+        return Receipt(decl.name, is_dry, tuple(checked),
+                       tuple(_finding_text(f) for f in result.findings),
+                       findings=all_findings, overridden=tuple(overridden))
     return Receipt(decl.name, False, tuple(checked), changed=tuple(changed),
                    posted=tuple(posted), skipped=tuple(skipped),
-                   errors=tuple(errors), overridden=tuple(overridden))
+                   errors=tuple(errors) or tuple(result.errors),
+                   overridden=tuple(overridden))
+
+
+class _StepFailure(Exception):
+    """One declaration effect item failed; the commit authority stops there."""
+
+
+def _declared_binding(item, workspace) -> dict:
+    """The canonical ``target``/``payload`` one prepared item commits.
+
+    ``transitions.change_identity`` names an intent by its transition, its
+    resolved arguments and each bound effect's canonical ``target`` and
+    ``payload`` content -- never by a label alone. A declaration's effects are
+    built by name and carry neither, so, exactly as the registered runner
+    passes its plan's bound effects through, this reuses a real effect's
+    ``target``/``payload`` where an effect binds one and otherwise derives the
+    resource the resolved inputs name (a record/row edit or a board post) and a
+    content identity over those inputs. Two distinct invocations of one
+    declaration are therefore two intents, while a genuine replay of one intent
+    keeps one identity and still reconciles under the durable journal.
+    """
+    effects = item["effects"]
+    payload = next((eff.payload for eff in effects if eff.payload is not None), None)
+    if payload is None:
+        payload = _content_identity(item["bound"])
+    target = next((eff.target for eff in effects if eff.target is not None), None)
+    if target is None:
+        target = _declared_target(item["bound"], workspace)
+    binding = {"payload": payload}
+    if target is not None:
+        binding["target"] = target
+    return binding
+
+
+def _content_identity(bound) -> str:
+    """A deterministic content identity over one item's resolved inputs.
+
+    Only the intent's own data is hashed: a bound record/row names its resource
+    by path, kind and key, never by its current bytes, so replanning one
+    unchanged intent still yields the same identity after it was applied.
+    """
+    encoded = json.dumps(_canonical_content(bound), sort_keys=True,
+                         separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _canonical_content(value):
+    """Resolved input data as a stable, JSON-able content identity."""
+    if value is _MISSING:
+        return {"unresolved": True}
+    if isinstance(value, RecordHandle):
+        return {"record": value.source_path, "kind": str(value.ref.kind),
+                "id": str(value.ref.id)}
+    if isinstance(value, RowHandle):
+        return {"row": value.path, "key": [str(part) for part in value.key],
+                "columns": [str(column) for column in value.key_columns],
+                "section": value.section, "mode": value.key_mode}
+    if isinstance(value, Mapping):
+        return {str(name): _canonical_content(child) for name, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical_content(child) for child in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return f"{type(value).__name__}:{value}"
+
+
+def _declared_target(bound, workspace):
+    """The canonical resource key one item's resolved inputs commit, or ``None``.
+
+    Names the record or row an item edits (``record-md-v1``) or the board post
+    it addresses (``board-post-v1``). ``None`` leaves the commit on its own key,
+    exactly as a plan whose effects bind no target does.
+    """
+    home = getattr(workspace, "name", None) or "workspace"
+    for value in _walk_inputs(bound):
+        if isinstance(value, RowHandle):
+            return _resource_key(home, value.path, value.section or "",
+                                 AuthorityMap.RECORD_SCHEMA)
+        if isinstance(value, RecordHandle):
+            return _resource_key(home, value.source_path, "",
+                                 AuthorityMap.RECORD_SCHEMA)
+    repo = bound.get("repo") if isinstance(bound, Mapping) else None
+    if isinstance(repo, str) and repo:
+        number = bound.get("number")
+        label = repo if number is None else f"{repo}#{number}"
+        return _resource_key(home, label, "", AuthorityMap.POST_SCHEMA)
+    return None
+
+
+def _walk_inputs(value):
+    """Every resolved input beneath ``value``, in a deterministic order."""
+    yield value
+    if isinstance(value, Mapping):
+        for child in value.values():
+            yield from _walk_inputs(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _walk_inputs(child)
+
+
+def _resource_key(home, resource, span, schema):
+    """One canonical ``(workspace, resource, span, schema)`` tuple, or ``None``.
+
+    A resolved input is workspace-authored data, so its path is admitted only
+    when it is a canonical resource for the key grammar; anything else leaves
+    the commit on its own key rather than refusing an edit the declaration
+    could make.
+    """
+    try:
+        return ResourceKey(home, resource, span, schema).as_tuple()
+    except ValueError:
+        return None
+
+
+def _run_effects(item, workspace, handles, env, changed, posted, skipped, results,
+                 outcomes, errors):
+    """Apply one prepared item's effects, their confirmation and its record.
+
+    Returns the item id, a nonempty receipt item, and raises
+    :class:`_StepFailure` when the item did not complete, so the commit
+    authority stops at the first failing item rather than continuing.
+    """
+    outcome = _Outcome.VERIFIED if item["effects"] else _Outcome.UNNEEDED
+    confirmed = None
+    for eff in item["effects"]:
+        # Earlier writes can make an initially current target stale or vice versa.
+        try:
+            needed = _effect_needed(eff)
+            got = eff.apply() if needed else None
+        except Exception as exc:
+            errors.append(f"{eff.name}: application failed; inspect its target before retry "
+                          f"(it may have changed): {exc}")
+            break
+        if got is None:
+            skipped.append(eff.name)
+        elif not isinstance(got, str) or not got.strip():
+            errors.append(f"{eff.name}: effect must return a nonempty receipt item or None")
+            break
+        vals = _confirmed_values(eff, item["result_fields"])
+        if vals:
+            confirmed = vals
+        elif callable(getattr(eff, "confirmed_result", None)):
+            # Reconciliation can be a change. It still needs confirmation.
+            outcome = _Outcome.INCOMPLETE
+            if got is not None:
+                errors.append(f"{eff.name}: outbound operation returned no confirmed result")
+            break
+        elif eff.kind == "post":
+            # Legacy posts report receipts but expose no confirmed values.
+            outcome = _Outcome.INCOMPLETE
+        elif needed and got is None and outcome is _Outcome.VERIFIED:
+            # A bare no-op is weaker than a probe verifying the target.
+            outcome = _Outcome.UNNEEDED
+        if got is not None:
+            (changed if eff.kind == "change" else posted).append(got)
+    if errors:
+        raise _StepFailure
+    # A tuple publishes completion and results only if every member finished.
+    if outcome is _Outcome.VERIFIED and confirmed:
+        outcome = _Outcome.CONFIRMED
+        results[item["id"]] = confirmed
+    outcomes[item["id"]] = outcome
+    # Record confirmed result into its target binding.
+    if "record" in item["spec"]:
+        rec = item["spec"]["record"]
+        resolved_values = {}
+        missing_ref = False
+        for fname, fref in (rec.get("values") or {}).items():
+            fval = _resolve(fref, env)
+            if fval is _MISSING:
+                missing_ref = True
+            else:
+                resolved_values[fname] = fval
+        if missing_ref or outcome is not _Outcome.CONFIRMED:
+            errors.append(f"{item['id']}.record: confirmed result could not be resolved; "
+                          "inspect the producer outcome before retry")
+            raise _StepFailure
+        target = handles.get(rec.get("target"))
+        try:
+            record_effects = _record_effects(workspace, target, resolved_values,
+                                             f"{item['id']}.record")
+        except Exception as exc:
+            errors.append(f"{item['id']}.record: cannot record result: {exc}")
+            raise _StepFailure
+        rec_failed = False
+        for reff in record_effects:
+            try:
+                if not reff.needed():
+                    continue
+                got = reff.apply()
+            except Exception as exc:
+                errors.append(f"{item['id']}.record: application failed: {exc}")
+                rec_failed = True
+                break
+            if got is not None:
+                (changed if reff.kind == "change" else posted).append(got)
+        if rec_failed:
+            raise _StepFailure
+        outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
+    return str(item["id"])
 
 
 def _record_effects(workspace, target, values, description):

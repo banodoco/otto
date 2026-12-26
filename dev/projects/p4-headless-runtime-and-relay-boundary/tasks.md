@@ -18,6 +18,8 @@ Adopted from Astra's five-point checklist ("a rehearsal is not a migration"). P4
 4. **Full failure drills.** The crash/restart, drain-and-fence, stale-generation rejection, lost-reply reconciliation and reversal drills pass end-to-end on the migrated stack, not on a fixture.
 5. **72-hour Mac-asleep dry run.** With the owner's Mac **asleep for 72 hours**, the migrated stack keeps the schedule without a missed slot or a duplicate launch.
 
+**Authorization (Astra Q5/Q6 — owner-sequenced start).** `P4-1` (evidence-only SCC & ownership inventory, `path:line` backedges, zero production code) is **authorized to start immediately, in parallel with `P3-2..P3-5`**, subject to a **refresh at the `P3 R` landing SHA**; `P4-2` onward stays **strictly gated on `P3 R`**, and `RS0-1` (versioned protocol boundary, no wholesale absorption) is **preserved**.
+
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
 | P4-1 Freeze the post-P3 runtime/host residual baseline — **inventory every authority writer, its schema and its SCC** (the coordination document, the wake lease, the dedication lease, the runtime store/authority and the chat wiring), not just the cycle count | N | — | `dev/projects/p4-headless-runtime-and-relay-boundary/evidence/` only | Ledger resolves every backedge to a `path:line` from Dossier B §B1 **and** every independent durable authority to its source, its schema and its SCC; the measured post-P3 residuals are named | [ ] |

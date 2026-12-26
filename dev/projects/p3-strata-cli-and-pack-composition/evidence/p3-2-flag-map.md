@@ -8,9 +8,11 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-**Verbs:** 140 (root included; 135 at the slice base plus SP-1's three `permissions`
-verb paths and PK-3's two `packs` verb paths, added to the inventory below and to the
-mechanical allowlist test in the same change). **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
+**Verbs:** 145 (root included; 135 at the slice base plus SP-1's three `permissions`
+verb paths, PK-3's two `packs` verb paths, PK-8's one `packs ratchet` verb path,
+PK-10's one `packs update` verb path and PK-11b's three `packs` verb paths, added to
+the inventory below and to the mechanical allowlist test in the same change).
+**Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
 ## Per-verb inventory
 
@@ -51,7 +53,12 @@ mechanical allowlist test in the same change). **Base:** `043c6da4dc726eef43df7d
 | `calibrate ec2` | — | `--arms`, `--budget-minutes`, `--campaign-id`, `--collect`, `--corpus-ref`, `--dry-run`, `--host-name`, `--judge-model`, `--live`, `--max-job-minutes`, `--mode`, `--repeat`, `--repo-ref`, `--reserve-minutes`, `--size`, `--state-dir`, `--tasks`, `--tools`, `--workspace` | path/state |
 | `calibrate capture` | — | `--base`, `--brief`, `--brief-file`, `--clean-config`, `--context`, `--hard-stuff`, `--hidden`, `--id`, `--kind`, `--no-verify`, `--out-dir`, `--overlay`, `--pin`, `--reference`, `--repo`, `--route`, `--rubric-summary`, `--visible`, `--watch-outs`, `--writable` | — |
 | `packs` | — | — | — |
-| `packs check` | `path` | `--json` | output |
+| `packs check` | `path` | `--external-start`, `--external-submission`, `--json`, `--run-batches` | output; the three governed blind-review flags are refused by name (PK-8) |
+| `packs ratchet` | `pack`, `check` | `--floor`, `--json`, `--owner-approval` | output; lowering the ratchet needs `--owner-approval` (PK-8) |
+| `packs update` | `id` | `--commit`, `--json`, `--repo` | output, path/state; preview only (`--commit`/`--repo` fetch a candidate off-tree) (PK-10) |
+| `packs status` | — | `--json`, `--lease-store`, `--now` | output, path/state; refreshes and routes the durable adaptation queue (PK-11b) |
+| `packs decline` | `id`, `pass_id` | `--authority`, `--json` | output; writes the one legal skip as a visible `declined` shard (PK-11b) |
+| `packs reopen` | `id`, `pass_id` | `--json` | output; returns a declined pass to `selected` (PK-11b) |
 | `check` | — | `--base`, `--body-file`, `--event` | — |
 | `impact` | — | `--base`, `--candidate`, `--full`, `--groups` | — |
 | `gh` | — | — | — |

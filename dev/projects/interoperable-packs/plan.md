@@ -5,6 +5,8 @@
 [Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Pack integration](../../releases/extensions/briefs/pack-integration.md) (active)
 <!-- block:delivery-links:end -->
 
+**Formal contract:** [contract.md](contract.md) — the `pack.toml` v1 schema, `[[packs]]` selection, the three decisions (install, select, execute), the `.otto/` tracked-versus-gitignored split, version-stamped overrides, the tracked provenance shards, the provider and adapt protocols, Facts v1 and intent spans, the declared ordered extension point, and the thin `Inventory` protocol with its fixture contract, fixed at `PK-1` and gated by `RS1`. This plan cites that contract; it does not restate it.
+
 **Declarative contribution shapes (Stream B).** A pack may declaratively contribute **role vocabulary, line names, message types (existing `@body-fields` grammar) and suggested intake labels** — **shapes only**. It may **not** carry concrete live assignments, authority, executable behaviour or wake ownership, and a name collision is a **refusal**. The shapes are resolved by the composed readers (`PK-5b`), which never grant a permission from vocabulary alone.
 
 **Project:** Interoperable packs and Semantic PRs
@@ -62,7 +64,7 @@ Declare schedule identity, responsible role, procedure, period, time zone and re
 
 Use a synthetic Hub with two projects. Adding the pack without selection changes nothing. Selecting it must produce one role, one Chairman step and one obligation per due period. Reject missing capabilities, name collisions, absent role bindings and duplicate schedule identities. Test repeat wakes, missed periods and a pin upgrade. Deselecting stops future obligations, removes only owned changes and retains evidence and open investigations. The [collector](../cost-accounting/tools/README.md) supplies the example shape. Use fixtures throughout, with no dependency on live collection or CA-9 completion.
 
-Boundaries: no registry, no outside download and no wildcard selection; commits only, never rebase or force-push; no second release engine; and Astrid's runtime creative plugin stays a separate concept (`product pack`). **`PK-2` is rebaselined against the merged `P1` and template work** — repairs already satisfied are pruned, while `PK-9b`, `PK-11a`/`PK-11b`, `PK-12` and the overlapping-pack witnesses are retained — so no card is patched around.
+Boundaries: no registry, no outside download and no wildcard selection; commits only, never rebase or force-push; no second release engine; and Astrid's runtime creative plugin stays a separate concept (`product pack`). **`PK-2` is rebaselined against the merged `P1` and template work** — repairs already satisfied are pruned, while `PK-9b`, `PK-11a`/`PK-11b`, `PK-12` and the overlapping-pack witnesses are retained — so no card is patched around. **Rebaseline outcome** ([PR #944](https://github.com/banodoco/otto/pull/944)): the duplicate-`relation_kinds` refusal, the anchor-keyed heading digests and the structural TOML editor for `[[packs]]` are **pruned** — already merged by `OT-8` and #893 — and the editor's value vocabulary is **retained and fixed** so it reaches the `repo`/`vendor` values `PK-4a` (#908) put in the live `[[packs]]` schema; `PK-9b`, `PK-11a`/`PK-11b`, `PK-12` and the overlapping-pack witnesses stay with their own cards.
 
 ## The stack: base pack, stacked packs and the workspace
 

@@ -1,6 +1,6 @@
 # Inputs — Interoperable packs and Semantic PRs
 
-[Plan](plan.md) · [Tasks](tasks.md)
+[Plan](plan.md) · [Tasks](tasks.md) · [Contract](contract.md)
 
 ## Planning evidence
 

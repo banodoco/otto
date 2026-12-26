@@ -2,13 +2,21 @@
 
 A workspace declares, once, **what each role may do without asking**. The ledger
 lives at ``.otto/permissions.toml`` and is read only from a trusted source - a
-git checkout resolved to **one immutable commit** (``origin/main`` when the
-checkout has it, else its ``HEAD``) or an explicit git ref such as
+git checkout resolved to **one immutable commit** or an explicit git ref such as
 ``origin/main`` - never from the dirty working tree a session is editing, which
 could widen its own authority mid-run. Both paths read the committed blob with
 ``git show <commit>:<path>``, so the bytes and the reported commit always agree.
 It is the second instance of the pattern :mod:`otto.policies` already proves for
 branch policy: an input that cannot be trusted is refused, never defaulted.
+
+The trusted identity is one fact, never a ref name a session can move. A
+checkout that already has ``origin/main`` reads **that** branch, and an enrolment
+its protected branch does not carry is **refused**, never silently fallen back to
+the checkout's own ``HEAD``. A host or broker may additionally attest the exact
+commit with a **pin** (``--trusted-commit`` on this module's CLI, the environment
+variable :data:`TRUSTED_COMMIT_ENV` on ``otto permissions``): the pinned commit
+is read immutably, and a local ``origin/main`` that has moved away from it is
+refused rather than trusted.
 
 ``.otto/permissions.toml`` is the **role-action** ledger only; a workspace's
 **pack admission** stays in ``.otto/trust.toml``. The two boundaries share this
@@ -84,6 +92,8 @@ from .core.documents import matches as _matches
 
 DEFAULT_PERMISSIONS_PATH = ".otto/permissions.toml"
 DEFAULT_PERMISSIONS_REF = "origin/main"
+#: The host/broker-verified commit pin a trusted host attests for the ledger.
+TRUSTED_COMMIT_ENV = "OTTO_TRUSTED_PERMISSIONS_COMMIT"
 #: The pack-admission boundary; role actions never live here.
 TRUST_PATH = ".otto/trust.toml"
 PERMISSIONS_KEY = "permissions"
@@ -151,6 +161,7 @@ ACTION_SET = frozenset(ACTIONS)
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _HASH = re.compile(r"[0-9a-f]{64}")
+_COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 _RULE_FIELDS = {"id", "actor", "action", "decision", "notify",
                 "expires", "ceiling", "supersedes", "supersedes_hash", "revision"}
 _TOP_FIELDS = {"schema", "default", "rules"}
@@ -622,42 +633,80 @@ def _read_local(root, path):
             f"trusted permission ledger cannot be read at {target}: {exc}") from exc
 
 
-def _trusted_ref(root, blob):
-    """The protected default branch this checkout trusts, else its ``HEAD``.
+def _commit_for(root, rev):
+    """The immutable commit ``rev`` names, or ``None`` when it names none."""
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet",
+                             f"{rev}^{{commit}}"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() if not result.returncode else None
 
-    ``origin/main`` is preferred only when its tree **actually carries** the
-    declared ``blob``. A workspace that enrols a ledger in the change under test
-    has not landed it on ``origin/main`` yet, so preferring the branch blindly
-    would refuse every such change as a missing ledger; the checkout's own
-    ``HEAD`` - the commit the author is on - is the trusted source in that case.
-    The working tree is still never consulted: either way the blob is read with
-    ``git show <commit>:<blob>``.
 
-    Returns ``None`` when the work tree carries **no commit at all** - a freshly
-    ``git init``-ed checkout with an unborn ``HEAD`` - so the caller reads the
-    declared file directly: there is no committed source to protect and no dirty
-    tree a session could widen from.
+def _carries(root, commit, blob):
+    """Whether ``commit`` actually carries ``blob`` in its tree."""
+    result = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{commit}:{blob}"],
+                            capture_output=True, text=True, check=False)
+    return result.returncode == 0
+
+
+def trusted_commit_pin(value=None):
+    """The host/broker-verified commit pin, from the argument or the environment.
+
+    A pin is an **immutable commit id**, never a ref name a session can move: it
+    is the identity a trusted host or broker attests for the ledger, so a
+    checkout reads the exact commit it was told to trust rather than the ref its
+    own ``origin/main`` now names. ``None`` (or an empty value) means no pin was
+    supplied; a value that is not a commit id is refused, never guessed at.
     """
-    for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
-        try:
-            commit = _git(root, "rev-parse", "--verify", "--quiet",
-                          f"{candidate}^{{commit}}").strip()
-        except PermissionError:
-            continue
-        try:
-            _git(root, "cat-file", "-e", f"{commit}:{blob}")
-        except PermissionError:
-            continue
-        return candidate
-    # Neither ref carries the blob. Distinguish the two cases the caller must
-    # treat differently: a ``HEAD`` that resolves is still the trusted commit to
-    # refuse *against* (an enrolment not yet committed), while a work tree with
-    # no commit has nothing to refuse against.
-    try:
-        _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-    except PermissionError:
+    if value is None:
+        value = os.environ.get(TRUSTED_COMMIT_ENV)
+    if value is None:
         return None
-    return "HEAD"
+    value = str(value).strip()
+    if not value:
+        return None
+    if not _COMMIT_ID.fullmatch(value):
+        raise PermissionError(
+            f"the trusted commit pin must be an immutable commit id: {value!r}")
+    return value
+
+
+def _resolve_commit(root, blob, pinned):
+    """``(commit, where)`` - the one immutable commit this ledger is read from.
+
+    A checkout that already has ``origin/main`` reads **that** protected branch
+    and never silently falls back to its own ``HEAD``: an enrolment the branch
+    does not carry is refused, naming the branch, rather than read from the ref
+    the session is standing on. A **pin** (:func:`trusted_commit_pin`) is the
+    identity a trusted host or broker attests: it reads that exact commit and
+    refuses a local ``origin/main`` that has moved away from it.
+
+    Returns ``(None, "")`` when the work tree carries **no commit at all** - a
+    freshly ``git init``-ed checkout with an unborn ``HEAD`` - so the caller
+    reads the declared file directly: there is no committed source to protect
+    and no dirty tree a session could widen from.
+    """
+    protected = _commit_for(root, DEFAULT_PERMISSIONS_REF)
+    if pinned is not None:
+        commit = _commit_for(root, pinned)
+        if commit is None:
+            raise PermissionError(
+                f"the pinned trusted commit {pinned!r} names no commit in this checkout")
+        if protected is not None and protected != commit:
+            raise PermissionError(
+                f"refused: {DEFAULT_PERMISSIONS_REF} resolves to {protected}, not the "
+                f"pinned trusted commit {commit}; a moved local ref is never trusted")
+        return commit, f"{pinned}:{blob}"
+    if protected is not None:
+        if not _carries(root, protected, blob):
+            raise PermissionError(
+                f"trusted permission ledger is missing at "
+                f"{DEFAULT_PERMISSIONS_REF}:{blob}")
+        return protected, f"{DEFAULT_PERMISSIONS_REF}:{blob}"
+    head = _commit_for(root, "HEAD")
+    if head is None:
+        return None, ""
+    if not _carries(root, head, blob):
+        raise PermissionError(f"trusted permission ledger is missing at HEAD:{blob}")
+    return head, f"HEAD:{blob}"
 
 
 def _show_blob(root, commit, blob, *, where):
@@ -672,7 +721,8 @@ def _show_blob(root, commit, blob, *, where):
         raise
 
 
-def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
+def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH,
+                            trusted_commit=None):
     """Return ``(text, commit)`` read from a trusted checkout or git ref.
 
     ``source`` is a trusted checkout root (read from its protected default
@@ -680,10 +730,14 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
     ``origin/main`` (read relative to ``repo``). Either way the commit is
     resolved **once** and the blob read at that immutable commit with ``git
     show``: the working tree is never consulted, so a session that edits the
-    ledger - or moves the local ref its checkout calls ``origin/main`` - still
-    resolves the committed answer, and a caller can pin the returned commit.
+    ledger still resolves the committed answer. A checkout that already has
+    ``origin/main`` is never silently fallen back to its own ``HEAD``, and an
+    optional ``trusted_commit`` pin - the commit a trusted host or broker attests
+    - is read immutably, refusing a local ``origin/main`` that has moved away
+    from it rather than trusting the ref name.
     """
     path = permissions_path(path)
+    pinned = trusted_commit_pin(trusted_commit)
     root = _as_root(source)
     if root is not None:
         if not _work_tree(root):
@@ -696,22 +750,33 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
             return _read_local(root, path), ""
         _, prefix = _checkout(root)
         blob = f"{prefix}{path}"
-        ref = _trusted_ref(root, blob)
-        if ref is None:
+        commit, where = _resolve_commit(root, blob, pinned)
+        if commit is None:
             # The work tree has no commit at all (``git init`` and nothing
             # else), so there is no protected branch and no committed blob to
             # refuse against; the declared file is read directly, exactly as for
             # an installed workspace, and a missing one is still refused.
             return _read_local(root, path), ""
-        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
-        return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
+        return _show_blob(root, commit, blob, where=where), commit
     ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
     if base is None:
         raise PermissionError(
             f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
     _, prefix = _checkout(base)
-    commit = _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    commit = _commit_for(base, ref)
+    if commit is None:
+        raise PermissionError(f"cannot read trusted permission ledger at {ref!r}: no such ref")
+    if pinned is not None:
+        pin = _commit_for(base, pinned)
+        if pin is None:
+            raise PermissionError(
+                f"the pinned trusted commit {pinned!r} names no commit in {base}")
+        if pin != commit:
+            raise PermissionError(
+                f"refused: {ref} resolves to {commit}, not the pinned trusted commit "
+                f"{pin}; a moved local ref is never trusted")
+        commit = pin
     blob = f"{prefix}{path}"
     return _show_blob(base, commit, blob, where=f"{ref}:{blob}"), commit
 
@@ -735,19 +800,22 @@ def parse_source(text) -> PermissionLedger:
     return parse_permissions(data, source_text=text)
 
 
-def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
+def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH, trusted_commit=None):
     """Parse the ledger read from the trusted checkout or ref."""
-    text, ledger_commit = read_source_permissions(source, repo=repo, path=path)
+    text, ledger_commit = read_source_permissions(source, repo=repo, path=path,
+                                                  trusted_commit=trusted_commit)
     return parse_source(text), ledger_commit
 
 
-def load_workspace_permissions(root, *, declaration=None, ref=None):
+def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_commit=None):
     """Resolve a workspace's ledger: packaged defaults, or its enrolled file.
 
     ``declaration`` is the parsed workspace declaration (a mapping with an
     optional top-level ``permissions`` key). An **unenrolled** workspace - one
     with no such key - resolves the packaged defaults. An **enrolled** workspace
     whose declared ledger is missing, malformed or unreadable is refused.
+    ``trusted_commit`` is the optional host/broker-verified pin the read is bound
+    to (:func:`trusted_commit_pin`).
     """
     root = Path(root)
     if declaration is None:
@@ -756,8 +824,8 @@ def load_workspace_permissions(root, *, declaration=None, ref=None):
     if enrolled is None:
         return packaged_permissions(), None
     if ref is not None:
-        return load_permissions(ref, repo=root, path=enrolled)
-    text, commit = read_source_permissions(root, path=enrolled)
+        return load_permissions(ref, repo=root, path=enrolled, trusted_commit=trusted_commit)
+    text, commit = read_source_permissions(root, path=enrolled, trusted_commit=trusted_commit)
     return parse_source(text), commit
 
 
@@ -1503,16 +1571,26 @@ def _touches_owner_only(ledger, request):
     return False
 
 
-def _check_owner_write(ledger, request, approval, *, at, approval_store):
-    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+def verify_owner_approval(approval, *, action, scope, revision, at,
+                          approval_store=None):
+    """S1: verify one independently authenticated owner approval for one act.
+
+    The **one home** of the owner-approval rules. ``mutate`` calls this for a
+    ledger write; the packs-ratchet check calls it for a floor change, so an
+    approval is honoured only when the ledger's own owner-check would accept it:
+    broker ``custody`` names the same human the record claims, the approval is
+    live at the trusted instant ``at``, its ``action``/``scope``/``revision`` bind
+    it to exactly this act (``revision`` being the exact head SHA for a ratchet
+    lowering, D-1), and its single-use ``token`` is not already spent.
+    """
     if approval is None:
         raise PermissionError(
-            "refused (owner): an owner_only write needs an independently authenticated "
+            "refused (owner): an owner_only act needs an independently authenticated "
             "human approval; a bare shared GitHub login never authenticates one")
     if not approval.custody:
         raise PermissionError(
             "refused (owner): broker custody is not verified; a shared GitHub login "
-            "alone never authenticates an owner_only write (S1)")
+            "alone never authenticates an owner_only act (S1)")
     if approval.custody != approval.owner:
         raise PermissionError(
             f"refused (owner): broker custody names {approval.custody!r}, but the "
@@ -1520,22 +1598,79 @@ def _check_owner_write(ledger, request, approval, *, at, approval_store):
     if not approval.live(at):
         raise PermissionError(
             f"refused (owner): the approval expired at {approval.expires.isoformat()}")
-    if approval.action != request.action:
+    if approval.action != action:
         raise PermissionError(
             f"refused (owner): the approval is bound to action {approval.action!r}, "
-            f"not {request.action!r}")
-    if approval.scope != request.rule_id:
+            f"not {action!r}")
+    if approval.scope != scope:
         raise PermissionError(
             f"refused (owner): the approval is bound to scope {approval.scope!r}, "
-            f"not {request.rule_id!r}")
-    if approval.revision != request.policy_revision:
+            f"not {scope!r}")
+    if approval.revision != revision:
         raise PermissionError(
             f"refused (owner): the approval is bound to policy revision "
-            f"{approval.revision!r}, not {request.policy_revision!r}")
+            f"{approval.revision!r}, not {revision!r}")
     if approval_store is not None and approval.token in approval_store.spent():
         raise PermissionError(
             f"refused (owner): the approval token {approval.token!r} has already been "
             "spent (single-use replay guard)")
+
+
+#: The out-of-band channel a host/broker attests a verified ratchet approval on.
+#: The **host's obligation**: point it at a record the host produced (or a
+#: location the pull request cannot write). A record that resolves inside the
+#: workspace root is the pull request's own bytes and is refused (B1), so a
+#: repository-relative path — the shape the neighbouring ``--approval-file``
+#: surface takes — re-opens the spoof by misconfiguration. The record is a JSON
+#: :class:`Approval` bound to the exact action, scope and head SHA.
+RATCHET_APPROVAL_ENV = "OTTO_TRUSTED_RATCHET_APPROVAL"
+
+
+def head_revision(root) -> str:
+    """The exact commit a checkout stands on (the D-1 head binding), or ``""``."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
+                                text=True, capture_output=True, check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def verified_ratchet_approval(root, *, action, scope):
+    """The broker-verified owner approval for exactly this scoped act, or ``None``.
+
+    The one home for the out-of-band ratchet channel, read by **both** the
+    ``packs-ratchet`` check and the ``otto packs ratchet`` verb so the two can
+    never drift: a floor change is written or honoured only when a record the
+    host attests on ``OTTO_TRUSTED_RATCHET_APPROVAL`` passes
+    :func:`verify_owner_approval` against the exact ``action``, ``scope`` and
+    head SHA. A missing channel, a record that resolves inside the workspace, an
+    unreadable record or a failed binding is a plain refusal, never a fallback.
+    """
+    path = os.environ.get(RATCHET_APPROVAL_ENV)
+    if not path:
+        return None
+    try:
+        record_path = Path(path).resolve()
+        workspace = Path(root).resolve()
+        if record_path == workspace or workspace in record_path.parents:
+            return None  # inside the tree is the pull request's own bytes, not a host attestation
+        record = Approval.from_dict(
+            json.loads(record_path.read_text(encoding="utf-8")))
+        verify_owner_approval(
+            record, action=action, scope=scope, revision=head_revision(workspace),
+            at=datetime.now(timezone.utc),
+            approval_store=ApprovalStore(workspace / DEFAULT_APPROVAL_STORE))
+    except (OSError, ValueError):
+        return None
+    return record
+
+
+def _check_owner_write(ledger, request, approval, *, at, approval_store):
+    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+    verify_owner_approval(approval, action=request.action, scope=request.rule_id,
+                          revision=request.policy_revision, at=at,
+                          approval_store=approval_store)
 
 
 def _check_chairman_write(ledger, request, *, at):
@@ -1588,7 +1723,14 @@ def _check_chairman_write(ledger, request, *, at):
 
 
 def _check_bounded_write(ledger, request, *, by, at):
-    """A worker/orchestrator/lead write: never above its own rank, never wider."""
+    """A worker/orchestrator/lead write: never above its own rank, never wider.
+
+    A mutation may only ever **narrow** the writer's own effective authority (the
+    plan's invariant). A ``revoke`` of a restrictive rule is refused - matching
+    :func:`_check_chairman_write`, which never lets the Chairman revoke one - and
+    any ``revoke`` that would leave the writer a wider answer than it holds at the
+    trusted base is refused too, so a write can widen authority by no route.
+    """
     if request.kind == "revoke":
         target = ledger._by_id().get(request.rule_id)
         if target is None:
@@ -1597,6 +1739,21 @@ def _check_bounded_write(ledger, request, *, by, at):
             raise PermissionError(
                 f"refused ({by}): may not revoke a rule written for the higher role "
                 f"{target.actor!r}")
+        if target.decision in (DENY, OWNER_ONLY):
+            raise PermissionError(
+                f"refused ({by}): may not revoke the restrictive rule "
+                f"{request.rule_id!r} ({target.decision})")
+        kept = PermissionLedger(ledger.default,
+                                tuple(rule for rule in ledger.rules if rule.id != target.id))
+        for action in _matched_actions(target.action):
+            before = ledger.resolve(by, action, at=at)
+            after = kept.resolve(by, action, at=at)
+            if PRECEDENCE[after.decision] < PRECEDENCE[before.decision]:
+                raise PermissionError(
+                    f"refused ({by}): revoking {request.rule_id!r} would widen {by}'s "
+                    f"own effective authority for {action!r} "
+                    f"({before.decision!r} -> {after.decision!r}); a write may only "
+                    "ever narrow")
         return
     proposed = _rule_from_request(ledger, request)
     if proposed.actor != ANY and RANK[proposed.actor] > RANK[by]:
@@ -1848,6 +2005,8 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("--source", default=DEFAULT_PERMISSIONS_REF)
     show.add_argument("--repo")
     show.add_argument("--path", default=DEFAULT_PERMISSIONS_PATH)
+    show.add_argument("--trusted-commit",
+                      help="the host/broker-verified commit this read is pinned to")
     show.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="resolve one (actor, action) pair")
     check.add_argument("--actor", required=True)
@@ -1856,6 +2015,8 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--source", default=DEFAULT_PERMISSIONS_REF)
     check.add_argument("--repo")
     check.add_argument("--path", default=DEFAULT_PERMISSIONS_PATH)
+    check.add_argument("--trusted-commit",
+                       help="the host/broker-verified commit this read is pinned to")
     check.add_argument("--json", action="store_true")
     return parser
 
@@ -1864,7 +2025,8 @@ def main(argv=None) -> int:
     """Entry point: print the ledger or one verdict, exit 0 on ``go``/``show``."""
     args = _parser().parse_args(argv)
     try:
-        ledger, commit = load_permissions(args.source, repo=args.repo, path=args.path)
+        ledger, commit = load_permissions(args.source, repo=args.repo, path=args.path,
+                                          trusted_commit=args.trusted_commit)
     except PermissionError as exc:
         print(str(exc), file=sys.stderr)
         return 2

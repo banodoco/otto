@@ -5,9 +5,12 @@ locked ``hosts.json`` store, keyed by the transport's ``message_id`` **and** the
 binding generation, authenticated by the addressed role **and** session.  A
 replayed ``ack`` after a ``resolve`` reloads ``resolved`` and never regresses it;
 a resolution written under generation ``N`` is not inherited by ``N+1``; and a
-local-only close of an unanswered ``REQUEST`` is refused.  The inbox renders
-capped, action-needed first, with the named ``STALE_INTERRUPT_AFTER`` cutoff, a
-distinct unreadable-board line and one raw URL escape hatch.
+local-only close of an unanswered ``REQUEST`` is refused **however** its
+``reply_to`` is spelled -- the posted answer is the board's own record, so
+deleting the local cache mid-run reopens no answered request and conceals no
+open one.  The inbox renders capped, action-needed first, with the named
+``STALE_INTERRUPT_AFTER`` cutoff, a distinct unreadable-board line and one raw
+URL escape hatch.
 """
 from __future__ import annotations
 
@@ -19,8 +22,10 @@ from pathlib import Path
 from otto.boards import BoardMessage
 from otto.comms_inbox import (
     ACKNOWLEDGED, INBOX_LIMIT, RESOLVED, STALE_INTERRUPT_AFTER, UNREAD,
-    InboxError, InboxRow, acknowledge, lifecycle_key, project_inbox, read_row,
-    render_inbox, resolve)
+    DiscoveredIssue, InboxError, InboxRow, IntakeError, LifecycleRow,
+    acknowledge, discover_intake, lifecycle_key, project_inbox, read_row,
+    render_inbox, resolve, resolve_intake)
+from otto.config import IntakeSelector, load_workspace
 from otto.hosts.base import BindingStore
 from otto.runtime.brief import render_brief
 from otto.wake import TriggerComment, TurnOneBrief
@@ -85,6 +90,17 @@ class LifecycleTest(unittest.TestCase):
                      session="s-1", note="closed", reply_to="answer-5",
                      answered_request=True)
         self.assertEqual(ok.state, RESOLVED)
+
+    def test_a_reply_to_is_no_substitute_for_the_posted_answer(self):
+        # CL-3a: spelling *a* ``reply_to`` does not close a request the caller
+        # has not read an answer for -- the posted answer is the board's own
+        # record, and a local field never stands in for it.
+        with self.assertRaises(InboxError) as raised:
+            resolve(self.store, message_id="m-7", generation=1, role="lead",
+                    session="s-1", note="closing", reply_to="answer-7",
+                    answered_request=False)
+        self.assertIn("local-only close", str(raised.exception))
+        self.assertEqual(read_row(self.store, "m-7", 1).state, UNREAD)
 
     def test_bad_generation_is_refused(self):
         with self.assertRaises(InboxError):
@@ -199,6 +215,43 @@ class ProjectInboxTest(unittest.TestCase):
                           session="s-1", generation=1), [])
 
 
+class DurableBoardRecordTest(unittest.TestCase):
+    """CL-3a: the local store is a cache -- the board keeps the resolution.
+
+    ``hosts.json`` is rebuilt on demand from the comments it was derived from,
+    so deleting it mid-run reopens nothing the board answers and conceals
+    nothing the board leaves open."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_dir = Path(self.tmp.name)
+
+    def _msg(self, mid, *, mtype="REQUEST", frm="lead", to_role="orchestrator",
+             reply_to=None):
+        return BoardMessage(run="r-1", message_id=mid, from_role=frm, to_role=to_role,
+                            message_type=mtype, reply_to=reply_to, body="x")
+
+    def _stream(self, *messages):
+        return tuple((message, "2026-01-01T00:00:00Z") for message in messages)
+
+    def test_deleting_the_store_reopens_no_answered_request_and_hides_no_ask(self):
+        stream = self._stream(self._msg("ask-1"),
+                              self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"),
+                              self._msg("ask-2"))
+        store = BindingStore(self.state_dir)
+        resolve(store, message_id="ask-1", generation=1, role="orchestrator",
+                session="s-1", note="closed", reply_to="answer-1")
+        self.assertEqual(read_row(store, "ask-1", 1).state, RESOLVED)
+        # Mid-run the whole cache disappears.
+        store.path.unlink()
+        rebuilt = BindingStore(self.state_dir)
+        rows = {row.message_id: row.state for row in project_inbox(
+            stream, rebuilt, role="orchestrator", session="s-1", generation=1)}
+        self.assertNotIn("ask-1", rows)          # the board's answer still closes it
+        self.assertEqual(rows["ask-2"], UNREAD)  # and the open ask is not concealed
+
+
 class RenderSurfaceTest(unittest.TestCase):
     """The one block, rendered into both the brief envelope and the wake seam."""
 
@@ -234,6 +287,160 @@ class RenderSurfaceTest(unittest.TestCase):
         self.assertEqual(brief.to_dict()["inbox"], block)
         self.assertLess(text.index("--- turn-1 inbox ---"),
                         text.index("--- who you can message ---"))
+
+
+class IntakeDiscoveryTest(unittest.TestCase):
+    """CL-5: the assignment ``intake`` table is a read-only discovery selector.
+
+    A row names a repository and one label; discovery resolves the immutable
+    ``repo_id`` and keeps only the matching observed issues. It is a query, never
+    a subscription: it writes no store, moves no lifecycle row and confers no
+    wake or approval, so the transport, its cursor and its ACK stay with the
+    controller.
+    """
+
+    BASE = '''version = 1
+
+[workspace]
+name = "sample"
+skill_namespace = "sample-"
+
+[[role.orchestrator.lines]]
+name = "lead"
+to = "self"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+'''
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.store = BindingStore(self.root)
+
+    def issue(self, repo_id, number, labels=("intake",), repo="banodoco/otto"):
+        return DiscoveredIssue(repo_id=repo_id, repo=repo, number=number,
+                               labels=tuple(labels))
+
+    def workspace(self, repo):
+        (self.root / "otto.toml").write_text(
+            self.BASE + '\n[bindings.boards-hosts-orchestrator]\n'
+            'role = "orchestrator"\nboard = "banodoco/otto#176"\n'
+            f'intake = [{{ repo = "{repo}", label = "intake" }}]\n',
+            encoding="utf-8")
+        return load_workspace(self.root)
+
+    # -- acceptance -------------------------------------------------------- #
+
+    def test_label_filtering_selects_only_matching_issues(self):
+        selectors = (IntakeSelector("banodoco/otto", "intake"),)
+        issues = [self.issue(99, 1, ("intake", "plan")),
+                  self.issue(99, 2, ("plan",)),
+                  self.issue(99, 3, ("Intake",)),
+                  self.issue(99, 4, ())]
+        self.assertEqual([row.number for row in
+                          discover_intake(selectors, issues,
+                                          repositories={"banodoco/otto": 99})],
+                         [1])
+
+    def test_a_wrong_repo_issue_is_isolated_by_the_immutable_repo_id(self):
+        # A fork, a mirror or a rename can carry the very same ``owner/name``;
+        # identity is the immutable ``repo_id``, so the other repository's #1 is
+        # isolated rather than admitted on a shared name.
+        selectors = (IntakeSelector("banodoco/otto", "intake"),)
+        issues = [self.issue(99, 1), self.issue(100, 2)]
+        self.assertEqual([row.number for row in
+                          discover_intake(selectors, issues,
+                                          repositories={"banodoco/otto": 99})],
+                         [1])
+        # With no directory entry the name alone selects nothing: the selector
+        # is refused rather than matched by name.
+        for directory in ({}, {"other/thing": 99}):
+            with self.subTest(directory=directory):
+                with self.assertRaises(IntakeError):
+                    discover_intake(selectors, issues, repositories=directory)
+
+    def test_a_reassignment_re_targets_the_selector(self):
+        observed = [self.issue(99, 1), self.issue(101, 2, repo="banodoco/relay")]
+        directory = {"banodoco/otto": 99, "banodoco/relay": 101}
+        before = self.workspace("banodoco/otto").config.comms.intake_selectors()
+        after = self.workspace("banodoco/relay").config.comms.intake_selectors()
+        self.assertEqual([row.number for row in
+                          discover_intake(before, observed, repositories=directory)],
+                         [1])
+        self.assertEqual([row.number for row in
+                          discover_intake(after, observed, repositories=directory)],
+                         [2])
+        # The same applies when the directory moves the name to the id the
+        # repository now carries: the resolved identity is what selects.
+        moved = self.issue(500, 3)
+        self.assertEqual([row.number for row in
+                          discover_intake(before, observed + [moved],
+                                          repositories={"banodoco/otto": 500})],
+                         [3])
+
+    def test_a_duplicate_intake_row_is_deduplicated(self):
+        row = IntakeSelector("banodoco/otto", "intake")
+        issues = [self.issue(99, 1), self.issue(99, 2, ("plan",))]
+        self.assertEqual([item.number for item in
+                          discover_intake((row, row, row), issues,
+                                          repositories={"banodoco/otto": 99})],
+                         [1])
+        # Two rows of the same repository and different labels both select, and
+        # an issue carrying both is still discovered once.
+        both = (row, IntakeSelector("banodoco/otto", "plan"))
+        self.assertEqual([item.number for item in
+                          discover_intake(both, issues,
+                                          repositories={"banodoco/otto": 99})],
+                         [1, 2])
+
+    def test_the_selector_never_wakes_and_never_approves(self):
+        # A lifecycle row is live in the one store this module sanctions; the
+        # discovery read must leave it -- and the store -- exactly as it found it.
+        acknowledge(self.store, message_id="m-1", generation=1, role="lead",
+                    session="s-1")
+        before = dict(self.store.data)
+        selectors = (IntakeSelector("banodoco/otto", "approve"),)
+        issues = [self.issue(99, 1, ("approve",))]
+        discovered = discover_intake(selectors, issues,
+                                     repositories={"banodoco/otto": 99})
+        # Discovery is a pure query: the same answer, no state consulted.
+        self.assertEqual(discovered,
+                         discover_intake(selectors, issues,
+                                         repositories={"banodoco/otto": 99}))
+        self.assertEqual([row.number for row in discovered], [1])
+        # Nothing was written: no cursor, no ACK, no lifecycle move, no approval.
+        self.assertEqual(dict(self.store.data), before)
+        self.assertEqual(read_row(self.store, "m-1", 1).state, ACKNOWLEDGED)
+        # A discovered issue is discovery facts only -- never a lifecycle or
+        # inbox row, so it carries no state and no wake decision.
+        self.assertNotIsInstance(discovered[0], (InboxRow, LifecycleRow))
+        self.assertEqual(discovered[0].labels, ("approve",))
+
+    def test_an_observed_issue_without_an_immutable_identity_is_refused(self):
+        selectors = (IntakeSelector("banodoco/otto", "intake"),)
+        for issue in ({"repo": "banodoco/otto", "number": 1, "labels": ["intake"]},
+                      {"repo_id": 0, "repo": "banodoco/otto", "number": 1},
+                      {"repo_id": 99, "repo": "banodoco/otto"},
+                      {"repo_id": 99, "repo": "otto", "number": 1},
+                      {"repo_id": 99, "repo": "banodoco/otto", "number": 1,
+                       "labels": "intake"}):
+            with self.subTest(issue=issue):
+                with self.assertRaises(IntakeError):
+                    discover_intake(selectors, [issue],
+                                    repositories={"banodoco/otto": 99})
+
+    def test_a_mapping_observation_resolves_the_same_way(self):
+        selectors = (IntakeSelector("banodoco/otto", "intake"),)
+        observed = {"repo_id": 99, "repo": "banodoco/otto", "number": 7,
+                    "labels": ["intake"]}
+        self.assertEqual(discover_intake(selectors, [observed],
+                                         repositories={"banodoco/otto": 99}),
+                         [self.issue(99, 7)])
+        self.assertEqual(resolve_intake(selectors[0],
+                                        repositories={"banodoco/otto": 99}), 99)
 
 
 if __name__ == "__main__":

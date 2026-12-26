@@ -45,6 +45,49 @@ _DEFAULT_PATHS = {
     "templates": "templates",
 }
 _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
+#: ``.otto/`` is one reserved namespace (pack contract §4): no declared path or
+#: record kind may resolve at or under it. It is refused by resolved location,
+#: not by key name, because ``_RESERVED_PATHS`` names the *keys* a ``[paths]``
+#: table may carry without a record kind.
+RESERVED_NAMESPACE = ".otto"
+PACK_ORIGINS = ("wheel", "git", "local")
+_PACK_KEYS = {
+    "wheel": frozenset({"id", "origin", "select"}),
+    "git": frozenset({"id", "origin", "select", "repo", "commit", "vendor", "sha256"}),
+    "local": frozenset({"id", "origin", "select", "path"}),
+}
+_PACK_REQUIRED = {"wheel": ("id", "origin"),
+                  "git": ("id", "origin", "repo", "commit", "vendor", "sha256"),
+                  "local": ("id", "origin", "path")}
+_FLOATING_REF_KEYS = frozenset({"branch", "tag", "ref", "head", "rev", "version"})
+_EXACT_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def pack_vendor_path(pack_id: str) -> str:
+    """The one workspace-relative home of a vendored or local pack's bytes."""
+    return f"{RESERVED_NAMESPACE}/packs/{pack_id}"
+
+
+@dataclass(frozen=True)
+class PackSelection:
+    """One ``[[packs]]`` entry over the three origins (pack contract §3).
+
+    ``select`` names the data explicitly activated; an empty ``select`` makes
+    the pack available but contributes nothing. ``vendor`` is the workspace-
+    relative directory holding a ``git`` or ``local`` pack's bytes (``None`` for
+    ``wheel``, whose bytes are pinned by Otto's own release). This layer only
+    declares and validates their shape; :func:`otto.inventory.resolve_pack` and
+    :func:`otto.inventory.compose_workspace` resolve and compose them.
+    """
+    id: str
+    origin: str
+    select: tuple[str, ...] = ()
+    repo: str | None = None
+    commit: str | None = None
+    sha256: str | None = None
+    vendor: str | None = None
+
 
 # Runtime declaration (C8). A workspace declares *what* runtime it needs and an
 # operator declares *where* work runs; nothing here names a cloud account, ARN,
@@ -529,13 +572,19 @@ _ANSWER_PURPOSES = frozenset({"ask", "coordinate", "approve"})
 #: an abstract line.
 COMMS_LINE_KEYS = frozenset({"name", "to", "purpose", "tier", "when",
                              "reply_within", "interrupt_kinds"})
+#: The keys one ``intake`` row may carry — exactly two, a repository and a label.
+#: A row is a read-only *query*, never ingestion authority: no transport, cursor,
+#: ACK, wake owner or approval may be declared here, because those stay with the
+#: controller (``CT-3``/``CT-7``, see plan §Out of scope), and the closed set is
+#: how that refusal is enforced.
+COMMS_INTAKE_KEYS = frozenset({"repo", "label"})
 #: The complete field set one assignment binding may carry — exactly what the
 #: generated relay/wake projection reads.
 COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_id",
                                 "generation", "session", "timezone", "due_minutes",
                                 "trusted", "wake", "governs",
                                 "scope", "resource_policy", "check_in",
-                                "reports_to", "repo_id"})
+                                "reports_to", "repo_id", "intake"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
@@ -551,6 +600,26 @@ class CommsLine:
     when: str
     reply_within: str | None = None
     interrupt_kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class IntakeSelector:
+    """One assignment's read-only discovery selector (CL-5).
+
+    ``repo`` names a repository as ``owner/name`` and ``label`` the one label an
+    issue must carry to be discovered.  A selector is a *query*, never a
+    subscription: it holds no cursor, no ACK, no wake owner and no approval, and
+    resolving the immutable ``repo_id`` it names is the whole of its power, so an
+    assignment's issues become discoverable without a second poller or inbox.
+    """
+
+    repo: str
+    label: str
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """The declared identity an identical row is deduplicated by."""
+        return (self.repo, self.label)
 
 
 @dataclass(frozen=True)
@@ -584,6 +653,9 @@ class CommsBinding:
     #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
     #: bind to ``#12`` in another.
     repo_id: int | None = None
+    #: CL-5: this assignment's read-only discovery selectors.  Empty for an
+    #: assignment that declares none, so such a binding discovers nothing.
+    intake: tuple[IntakeSelector, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -599,6 +671,24 @@ class CommsConfig:
         default_factory=lambda: MappingProxyType({}))
     bindings: Mapping[str, CommsBinding] = field(
         default_factory=lambda: MappingProxyType({}))
+
+    def intake_selectors(self, assignment: str | None = None) -> tuple[IntakeSelector, ...]:
+        """Every declared discovery selector, in assignment then declared order.
+
+        The selectors are read off the bindings and never cached, so reassigning
+        an assignment re-targets discovery with no stale target left behind, and
+        a row declared twice — in one assignment or across two — is deduplicated
+        and selects its issues once.  ``assignment`` restricts the read to one
+        assignment; ``None`` reads them all.
+        """
+        rows: list[IntakeSelector] = []
+        for name, binding in self.bindings.items():
+            if assignment is not None and name != assignment:
+                continue
+            for selector in binding.intake:
+                if selector not in rows:
+                    rows.append(selector)
+        return tuple(rows)
 
 
 @dataclass(frozen=True)
@@ -650,6 +740,9 @@ class WorkspaceConfig:
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
+    # The workspace's one pack selection (``[[packs]]``, PK-4a), in declared
+    # order; order is never meaning, composition sorts by ``(kind, id)``.
+    packs: tuple[PackSelection, ...] = ()
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -1600,6 +1693,10 @@ class WorkspaceReader:
             key = ("paths", name)
             output = name == "skills_output"
             path = self.path(value, key, output=output, allow_dot=not output)
+            if (path == self.root / RESERVED_NAMESPACE
+                    or path.is_relative_to(self.root / RESERVED_NAMESPACE)):
+                self.fail(key, f"path reserved: {RESERVED_NAMESPACE}/ is the pack namespace, "
+                               f"and {self.label(key)} may not resolve under it")
             resolved[name] = path
             authored[name] = self.root / value
             _directory(self.root, path,
@@ -1802,7 +1899,7 @@ class WorkspaceReader:
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
             "runtime", "orchestration", "repos", "role", "bindings", "contribution",
-            "permissions"},
+            "permissions", "packs"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1920,7 +2017,8 @@ class WorkspaceReader:
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None,
-                                 permissions=self.permissions_declaration(data.get("permissions")))
+                                 permissions=self.permissions_declaration(data.get("permissions")),
+                                 packs=self.packs_declaration(data.get("packs")))
         return config, authored, adapter_path
 
     def permissions_declaration(self, raw) -> str | None:
@@ -1980,6 +2078,77 @@ class WorkspaceReader:
                 self.fail(location, f"duplicate repository {ref!r}")
             refs.append(ref)
         return RepositoryRegistry(tuple(refs))
+
+    def packs_declaration(self, raw) -> tuple[PackSelection, ...]:
+        """Read the optional ``[[packs]]`` selection (pack contract §3).
+
+        The one closed selection key. A floating ref (``branch``, ``tag``,
+        ``HEAD``) or a non-exact commit, a malformed digest, a wildcard in
+        ``select`` and a duplicate id are each refused at their own line. This
+        parse is pure: it reads no pack bytes — ``otto.pack_manifest`` verifies
+        the vendored tree against the recorded ``sha256``.
+        """
+        key = ("packs",)
+        if raw is None:
+            return ()
+        if not isinstance(raw, list):
+            self.fail(key, "packs must be an array of [[packs]] tables")
+        selections: list[PackSelection] = []
+        for index, entry in enumerate(raw):
+            where = key + (index,)
+            if isinstance(entry, Mapping):
+                for name in entry:
+                    if isinstance(name, str) and name.lower() in _FLOATING_REF_KEYS:
+                        self.fail(where + (name,),
+                                  f"floating ref {name!r} refused: pin an exact commit")
+            origin = entry.get("origin") if isinstance(entry, Mapping) else None
+            if origin is not None and origin not in PACK_ORIGINS:
+                self.fail(where + ("origin",),
+                          f"unknown pack origin {origin!r}; expected one of {', '.join(PACK_ORIGINS)}")
+            if origin is None and isinstance(entry, Mapping) and "origin" in entry:
+                self.fail(where + ("origin",), "origin must be a string")
+            if origin is None:
+                self.table(entry, where, set().union(*_PACK_KEYS.values()), ("id", "origin"))
+            body = self.table(entry, where, _PACK_KEYS[origin], _PACK_REQUIRED[origin])
+            pack_id = self.string(body["id"], where + ("id",))
+            if not _NAME.fullmatch(pack_id):
+                self.fail(where + ("id",),
+                          f"invalid pack id {pack_id!r}; expected lowercase kebab-case")
+            if any(existing.id == pack_id for existing in selections):
+                self.fail(where + ("id",), f"duplicate pack {pack_id!r}")
+            select = ()
+            if "select" in body:
+                select = self.strings(body["select"], where + ("select",), nonempty=False)
+                for name in select:
+                    if not _NAME.fullmatch(name):
+                        self.fail(where + ("select",),
+                                  f"select entry {name!r} must name one contribution; "
+                                  "wildcards and implicit activation are refused")
+                if len(set(select)) != len(select):
+                    self.fail(where + ("select",), "duplicate select entry")
+            fields: dict = {}
+            if origin == "git":
+                fields["repo"] = self.string(body["repo"], where + ("repo",))
+                commit = self.string(body["commit"], where + ("commit",))
+                if not _EXACT_COMMIT.fullmatch(commit):
+                    self.fail(where + ("commit",),
+                              f"commit {commit!r} is not an exact commit "
+                              "(40 or 64 lowercase hex); a ref or abbreviation is refused")
+                fields["commit"] = commit
+                digest = self.string(body["sha256"], where + ("sha256",))
+                if not _SHA256.fullmatch(digest):
+                    self.fail(where + ("sha256",),
+                              "bad digest: sha256 must be 64 lowercase hex characters")
+                fields["sha256"] = digest
+            if origin in ("git", "local"):
+                vendor_key = "vendor" if origin == "git" else "path"
+                vendor = self.string(body[vendor_key], where + (vendor_key,))
+                if vendor.rstrip("/") != pack_vendor_path(pack_id):
+                    self.fail(where + (vendor_key,),
+                              f"{origin} pack {pack_id!r} must live at {pack_vendor_path(pack_id)}")
+                fields["vendor"] = vendor.rstrip("/")
+            selections.append(PackSelection(pack_id, origin, select, **fields))
+        return tuple(selections)
 
     def runtime_declaration(self, raw) -> RuntimeConfig:
         """Read the optional declarative ``[runtime]`` block.
@@ -2066,8 +2235,12 @@ class WorkspaceReader:
         missing or empty ``when``, a missing or zero ``reply_within`` on a
         ``standard`` line that expects an answer, an unknown or empty
         ``interrupt_kinds``, ``wake_owner`` on a line, a duplicate line name, and
-        an unknown or missing ``purpose``. A workspace that declares neither
-        table keeps today's behaviour exactly.
+        an unknown or missing ``purpose``. A binding's ``intake`` rows (CL-5,
+        ``{repo, label}``) are read here too, refusing a malformed repository
+        ref, an empty, padded or multi-line label, a missing key, and any third
+        key — so no transport, cursor, ACK, wake owner or approval can be
+        declared beside the two discovery fields. A workspace that declares
+        neither table keeps today's behaviour exactly.
         """
 
         from .boards import INTERRUPT_TYPES
@@ -2193,7 +2366,9 @@ class WorkspaceReader:
                                        location + ("reports_to",))
                 if "reports_to" in body else None,
                 repo_id=self._comms_repo_id(body.get("repo_id"),
-                                            location + ("repo_id",)))
+                                            location + ("repo_id",)),
+                intake=self._comms_intake(body.get("intake"),
+                                          location + ("intake",)))
         bound = {binding.role for binding in bindings.values()}
         for abstract, declared in lines.items():
             if declared and abstract not in bound:
@@ -2216,6 +2391,38 @@ class WorkspaceReader:
         if type(raw) is not int or raw < 1:
             self.fail(key, f"{self.label(key)} must be a positive repository id")
         return raw
+
+    def _comms_intake(self, raw, key) -> tuple[IntakeSelector, ...]:
+        """Read one assignment's ``intake = [{repo, label}]`` discovery selector.
+
+        A row is a *query*, never ingestion authority: it names a repository as
+        ``owner/name`` and one label, and nothing else — the closed key set is
+        what refuses a transport, cursor, ACK, wake owner or approval declared
+        beside them (see plan §Out of scope).  The name is resolved to its
+        immutable ``repo_id`` before anything is selected, never trusted alone,
+        and identical rows are deduplicated in declared order so a row declared
+        twice selects its issues once.  A malformed repository ref, an empty,
+        padded or multi-line label, and a missing key are refused here, at
+        instantiation, never at discovery time.
+        """
+        if raw is None:
+            return ()
+        rows: list[IntakeSelector] = []
+        for index, entry in enumerate(self.tables(raw, key)):
+            where = key + (index,)
+            table = self.table(entry, where, COMMS_INTAKE_KEYS, ("repo", "label"))
+            repo = self.string(table["repo"], where + ("repo",))
+            if not REF_PATTERN.fullmatch(repo):
+                self.fail(where + ("repo",),
+                          f"invalid repository ref {repo!r}; expected owner/name")
+            label = self.string(table["label"], where + ("label",))
+            if label != label.strip() or any(char in label for char in "\r\n"):
+                self.fail(where + ("label",),
+                          f"{self.label(where + ('label',))} must be one unpadded line")
+            selector = IntakeSelector(repo, label)
+            if selector not in rows:
+                rows.append(selector)
+        return tuple(rows)
 
     def _comms_wake_owner(self, raw, key, owners):
         if raw is None:
@@ -2518,6 +2725,13 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     return config.skills
 
 
+#: A value :func:`set_declaration_value` may splice: one bare TOML literal token
+#: with every character a pin, digest, tag, vendor path or ``owner/repo`` URL
+#: actually carries (``/`` and ``:``), and none of the characters that would
+#: change the line's meaning (quote, whitespace, ``#``, ``=``, brackets).
+_SETTABLE_LITERAL = re.compile(r"[A-Za-z0-9._:/@+-]+")
+
+
 def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath,
                           value: str, *, current: str | None = None) -> str:
     """Rewrite exactly one standalone string value, addressed by its key path.
@@ -2525,7 +2739,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     The editor is structural: the line comes from the declaration's own source
     map, so the same call reaches a dotted table key (``("organisation",
     "version")``) and a value inside an array-of-tables entry (``("packs", 0,
-    "ref")``), and every other byte of the document is returned unchanged. The
+    "commit")``), and every other byte of the document is returned unchanged. The
     call is refused at its own line, never spliced in, when the located line is
     not a standalone single- or double-quoted string, when its literal does not
     equal ``current``, or when ``value`` is not a bare TOML literal token.
@@ -2536,7 +2750,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     match = re.fullmatch(rf"([ \t]*{re.escape(str(key))}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
                          r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
     if (not match or (current is not None and match[3] != current)
-            or not re.fullmatch(r"[a-zA-Z0-9._-]+", value)):
+            or not _SETTABLE_LITERAL.fullmatch(value)):
         label = ".".join(str(part) for part in path if not isinstance(part, int))
         raise source.error(path, f"upgrade needs a standalone {label} string")
     lines[index] = match[1] + match[2] + value + match[2] + match[4]

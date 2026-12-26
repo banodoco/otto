@@ -1,9 +1,20 @@
-"""Registry contract and runner for repository checks."""
+"""Registry contract and runner for repository checks.
+
+Beyond the fixed built-in registry, this module hosts the **pack-check engine**
+(PK-8): ``assert_backend`` / ``provider_call`` / ``for_each`` declarations and
+the ``direction="raise"`` ratchet are evaluated **purely** against a recorded
+result document, so ``otto check`` reads committed facts offline and makes no
+call of its own. Running the out-of-process tool that produces a result is the
+granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
+the ratchet state live in :mod:`otto.pack_manifest`.
+"""
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Literal, Mapping
 import argparse
 import json
+import os
 import posixpath
 import re
 from urllib.parse import unquote
@@ -11,6 +22,9 @@ from urllib.parse import unquote
 from .core.documents import matches as _matches, FENCE as _FENCE
 from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
+from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
+                            RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
+                            ratchet_state, refused_review_operation)
 
 
 @dataclass(frozen=True)
@@ -570,7 +584,7 @@ def skill_config(workspace):
     return workspace.skill_config
 
 
-def _skill_findings(workspace, *, allow_missing_output=False):
+def _skill_findings(workspace, *, allow_missing_output=False, composed=None):
     from .skills.builder import check_packages
     config = skill_config(workspace)
     if allow_missing_output:
@@ -580,11 +594,11 @@ def _skill_findings(workspace, *, allow_missing_output=False):
         from .skills.builder import _output_root, expected_packages
         try:
             if not _output_root(workspace.root, config).exists():
-                expected_packages(workspace.root, config)
+                expected_packages(workspace.root, config, composed=composed)
                 return []
         except (OSError, UnicodeError, ValueError) as exc:
             return [str(exc)]
-    errors = check_packages(workspace.root, config)
+    errors = check_packages(workspace.root, config, composed=composed)
     # The engine identifies the package and the affected file in these two
     # drift diagnostics. Attach that real path, never an invented line.
     located = []
@@ -2194,7 +2208,402 @@ def _permissions_findings(workspace):
     return []
 
 
+def _packs_current_findings(workspace):
+    """PK-4a: every ``[[packs]]`` entry's bytes are the bytes it records.
+
+    A ``git`` pack's vendored tree must hash to the recorded ``sha256``; a
+    ``local`` pack must be present and valid; a symlink or escape is refused.
+    A workspace that selects no pack passes, and nothing is fetched or spawned.
+    """
+    from .pack_manifest import verify_selection
+
+    return [f"{refusal.detail} [{refusal.code}]"
+            for selection in workspace.config.packs
+            for refusal in verify_selection(workspace.root, selection)]
+
+
+# --------------------------------------------------------------------------- #
+# PK-8: pack checks — ``assert_backend``, ``provider_call``, ``for_each`` and
+# the ``direction="raise"`` ratchet.
+# --------------------------------------------------------------------------- #
+#
+# A pack declares its assertions as inert data (``[[contributes.checks]]``,
+# :mod:`otto.pack_manifest`); running the out-of-process tool that produces a
+# result is the granted path (:mod:`otto.tool_runner`, PK-7) and never happens
+# here. This engine is *pure*: it evaluates a **recorded result document**
+# against a floor and a ratchet, so ``otto check`` reads committed facts
+# offline and makes no call of its own (plan invariant 3). Every closed surface
+# fails closed — a forbidden operation, a timed-out call, non-JSON output, a
+# below-floor score and a lowered ratchet each surface as a finding.
+
+
+#: Where a governed route records one check's result document.
+RESULTS_DIR = ".otto/checks"
+
+
+#: The finding codes this engine raises.
+BELOW_FLOOR = "below-floor"
+BAD_RESULT = "bad-result"
+TIMEOUT = "timeout"
+MISSING_BACKEND = "missing-backend"
+BAD_BOOTSTRAP = "bad-bootstrap"
+
+#: The one CI bootstrap action that installs the isolated, verified offline tool
+#: bundle (plan, "Robustness repairs"). A pack's tools run from the pinned
+#: bundle, **not** from an ad-hoc ``uvx --isolated`` fetch, so a bootstrap that
+#: omits this action, or reaches for ``uvx --isolated``, is refused by name.
+CI_BOOTSTRAP_ACTION = "astral-sh/setup-uv"
+CI_BOOTSTRAP_FORBIDDEN = "uvx --isolated"
+
+
+def parse_result(text: str) -> tuple[dict | None, list[str]]:
+    """Parse one recorded result document; non-JSON output fails closed."""
+    try:
+        data = json.loads(text or "null")
+    except (ValueError, TypeError) as exc:
+        return None, [f"result is not valid JSON [{BAD_RESULT}]: {exc}"]
+    if not isinstance(data, dict):
+        return None, [f"result is not a JSON object [{BAD_RESULT}]"]
+    return data, []
+
+
+def check_ci_bootstrap(text: str) -> list[str]:
+    """Assert a pack's CI bootstrap installs the offline tool bundle.
+
+    The bootstrap must declare :data:`CI_BOOTSTRAP_ACTION` (``astral-sh/setup-uv``)
+    and must not reach for :data:`CI_BOOTSTRAP_FORBIDDEN` (``uvx --isolated``),
+    which would fetch a tool outside the verified bundle. A missing action or a
+    forbidden fetch is refused by name; empty text fails closed.
+    """
+    if not text.strip():
+        return [f"CI bootstrap is empty [{BAD_BOOTSTRAP}]"]
+    if CI_BOOTSTRAP_ACTION not in text:
+        return [f"CI bootstrap must install the offline tool bundle with "
+                f"{CI_BOOTSTRAP_ACTION!r} [{BAD_BOOTSTRAP}]"]
+    if CI_BOOTSTRAP_FORBIDDEN in text:
+        return [f"CI bootstrap must not fetch a tool with {CI_BOOTSTRAP_FORBIDDEN!r}; "
+                f"use the verified offline bundle [{BAD_BOOTSTRAP}]"]
+    return []
+
+
+def evaluate_check(decl, data: Mapping, *, baseline: float | None = None,
+                   approval: str | None = None) -> list[str]:
+    """Evaluate one declared pack check against its parsed result document.
+
+    ``decl`` is an :class:`otto.pack_manifest.CheckDecl`. A forbidden operation
+    is refused before anything is read; a recorded ``timed_out`` fails closed; a
+    ``score`` below the declared ``floor`` is a below-floor finding; and a
+    ``direction="raise"`` ratchet refuses a score under its recorded baseline
+    unless an owner approval is named.
+    """
+    label = f"{decl.pack}.{decl.id}" if decl.pack else decl.id
+    refusal = refused_review_operation(decl.operation)
+    if refusal is not None:
+        return [f"{label}: {refusal}"]
+    if data.get("timed_out"):
+        return [f"{label}: provider call timed out [{TIMEOUT}]"]
+    if decl.kind == "assert_backend":
+        backend = data.get("backend")
+        if not backend:
+            return [f"{label}: no backend named in the result [{MISSING_BACKEND}]"]
+        if decl.operation and str(backend) != decl.operation:
+            return [f"{label}: backend {backend!r} is not the declared "
+                    f"{decl.operation!r} [{MISSING_BACKEND}]"]
+        if "bootstrap" in data:
+            bootstrap = [f"{label}: {message}"
+                         for message in check_ci_bootstrap(str(data["bootstrap"]))]
+            if bootstrap:
+                return bootstrap
+    score = data.get("score")
+    if score is None:
+        return []
+    if not isinstance(score, (int, float)) or isinstance(score, bool):
+        return [f"{label}: score is not a number [{BAD_RESULT}]: {score!r}"]
+    score = float(score)
+    if decl.floor is not None and score < decl.floor:
+        return [f"{label}: objective_score {score:g} is below the floor "
+                f"{decl.floor:g} [{BELOW_FLOOR}]"]
+    if decl.direction == "raise" and baseline is not None and score < baseline:
+        covered = getattr(approval, "covers", None)
+        if not (callable(covered) and covered(baseline, score)):
+            return [f"{label}: objective_score {score:g} lowers the ratchet from "
+                    f"{baseline:g}; a bound owner approval naming "
+                    f"{decl.pack}.{decl.id} {baseline:g}->{score:g} is required "
+                    f"[{OWNER_APPROVAL_REQUIRED}]"]
+    return []
+
+
+def evaluate_document(decl, text: str, *, baseline: float | None = None,
+                      approval=None) -> list[str]:
+    """Parse and evaluate one recorded result document (bad JSON fails closed)."""
+    label = f"{decl.pack}.{decl.id}" if decl.pack else decl.id
+    refusal = refused_review_operation(decl.operation)
+    if refusal is not None:
+        return [f"{label}: {refusal}"]
+    data, findings = parse_result(text)
+    if data is None:
+        return [f"{label}: {message}" for message in findings]
+    return evaluate_check(decl, data, baseline=baseline, approval=approval)
+
+
+def select_results(decl, results: Mapping[str, str], *,
+                   changed: "set[str] | None" = None) -> tuple[str, ...]:
+    """The result keys one ``for_each`` check evaluates, changed-only when set."""
+    matched = [path for path in sorted(results)
+               if any(_matches(Path(path), pattern) for pattern in decl.for_each)]
+    if decl.only_changed and changed is not None:
+        matched = [path for path in matched if posixpath.normpath(path) in changed
+                   or path in changed]
+    return tuple(matched)
+
+
+def evaluate_for_each(decl, documents: Mapping[str, str], *,
+                      baseline: float | None = None, approval=None,
+                      changed: "set[str] | None" = None) -> list[str]:
+    """Evaluate a ``for_each`` check once per matched, changed document.
+
+    The check's one ratchet ``baseline`` (and its bound ``approval``) applies to
+    every matched file; ``only_changed`` keeps only the paths in ``changed``.
+    """
+    findings = []
+    for key in select_results(decl, documents, changed=changed):
+        findings.extend(f"{key}: {message}" for message in evaluate_document(
+            decl, documents[key], baseline=baseline, approval=approval))
+    return findings
+
+
+@dataclass(frozen=True)
+class CandidateRounds:
+    """The governed allowance; only Otto's review lifecycle may move it."""
+
+    total: int
+    spent: int = 0
+
+    @property
+    def remaining(self) -> int:
+        return self.total - self.spent
+
+    def spend(self) -> "CandidateRounds":
+        return replace(self, spent=self.spent + 1)
+
+    def clear(self) -> "CandidateRounds":
+        return replace(self, total=0, spent=0)
+
+
+@dataclass(frozen=True)
+class ScoreImport:
+    """One validated scoring import: evidence, never an Otto verdict."""
+
+    data: tuple[dict, ...]
+    findings: tuple[str, ...]
+
+
+def import_scores(document: str, *, rounds: CandidateRounds | None = None
+                  ) -> tuple[ScoreImport, CandidateRounds | None]:
+    """Import a scoring document **purely**.
+
+    Importing evidence never spends or clears a candidate round: the ``rounds``
+    object is returned untouched, and only ``review-start``/``review-verdict``
+    may move it. Non-JSON, or JSON that is not an array of objects, fails closed.
+    """
+    try:
+        data = json.loads(document or "[]")
+    except (ValueError, TypeError) as exc:
+        return ScoreImport((), (f"scoring import is not valid JSON [{BAD_RESULT}]: {exc}",)), rounds
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        return ScoreImport((), (f"scoring import is not a JSON array of objects "
+                                f"[{BAD_RESULT}]",)), rounds
+    return ScoreImport(tuple(data), ()), rounds
+
+
+def _pack_bytes_root(root: Path, selection) -> Path:
+    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
+    if selection.origin == "wheel":
+        return Path(__file__).resolve().parent / "packs" / selection.id
+    return root / (selection.vendor or f".otto/packs/{selection.id}")
+
+
+
+def recorded_results(root: Path, pack: str) -> dict[str, str]:
+    """Every recorded result document for one pack, keyed by check id."""
+    directory = root / RESULTS_DIR / pack
+    documents: dict[str, str] = {}
+    if not directory.is_dir():
+        return documents
+    for path in sorted(directory.glob("*.json")):
+        try:
+            documents[path.stem] = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return documents
+
+
+def _base_ratchet(root: Path, base: str) -> dict[str, float]:
+    """The pack floors as they stand at ``base``, read through the engine seam.
+
+    A hand-edited ``.otto/ratchet.toml`` in the same pull request must not lower
+    a floor, so the recorded baseline is taken from the committed ref (the same
+    discipline PK-7 applies to ``.otto/trust.toml``); the working tree is only
+    consulted when there is no base.
+    """
+    if not base:
+        return {}
+    from . import templates
+    from .pack_manifest import parse_ratchet_state
+
+    try:
+        text = templates._git(root, "show", f"{base}:{RATCHET_PATH}")
+    except (OSError, ValueError):
+        return {}
+    state, _ = parse_ratchet_state(text)
+    return {f"{pack}.{check}": floor
+            for pack, floors in state.items() for check, floor in floors.items()}
+
+
+def _changed_paths(root: Path, base: str) -> "set[str] | None":
+    """The paths changed against ``base``, or ``None`` when there is no base."""
+    if not base:
+        return None
+    from . import templates
+
+    try:
+        diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
+    except (OSError, ValueError):
+        return None
+    return {line.strip() for line in diff.splitlines() if line.strip()}
+
+
+def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-8: evaluate every **selected** pack's declared checks against its results.
+
+    A workspace that selects no pack, or whose packs record no result document,
+    passes; nothing is fetched or spawned. A recorded result is evaluated purely,
+    so a below-floor score, bad JSON, a timeout and a floor change all surface
+    here without a call. Selection narrows activation (``[[packs]].select``), a
+    hand-edit that lowers **or removes** a floor is caught against the base ref,
+    and a ``for_each`` check fans out over its own recorded per-file directory.
+    """
+    from . import permissions
+    from .pack_manifest import declared_checks, load_pack
+
+    root = workspace.root
+    state, findings = ratchet_state(root)
+    base_floors = _base_ratchet(root, base or "")
+    changed = None
+    for selection in workspace.config.packs:
+        pack_root = _pack_bytes_root(root, selection)
+        try:
+            manifest = load_pack(pack_root)
+        except (OSError, ValueError):
+            continue  # ``packs-current`` reports a bad or unvendored pack
+        selected = set(selection.select or ())
+        for decl in declared_checks(manifest.contributes, pack=manifest.id):
+            if selected and decl.id not in selected:
+                continue  # unselected data contributes nothing (contract §3)
+            committed = base_floors.get(f"{manifest.id}.{decl.id}")
+            tree = state.get(manifest.id, {}).get(decl.id)
+            baseline = committed if committed is not None else tree
+            # D-1/D-2: the only gate that may honour a floor change is the
+            # trusted approval verifier - a record the host attests out of band
+            # and binds to this exact change and head SHA. Free text in the pull
+            # request's own tree is never consulted. A floor recorded at the base
+            # may be lowered but never silently removed: a deletion would erase
+            # the ratchet and hand the next change a free floor, so it is the
+            # same floor change and needs the same approval.
+            approval = _RatchetApprovalGate(root, manifest.id, decl.id)
+            if committed is not None:
+                if tree is None:
+                    if not approval.covers_removal(committed):
+                        findings.append(
+                            f"{manifest.id}.{decl.id}: {RATCHET_PATH} removes the "
+                            f"committed floor {committed:g} in this change; a floor may "
+                            f"be lowered only through a broker-verified owner approval "
+                            f"binding head {permissions.head_revision(root) or 'HEAD'} "
+                            f"[{OWNER_APPROVAL_REQUIRED}]")
+                elif tree < committed and not approval.covers(committed, tree):
+                    findings.append(
+                        f"{manifest.id}.{decl.id}: {RATCHET_PATH} lowers the ratchet "
+                        f"from {committed:g} to {tree:g} in this change; no "
+                        f"broker-verified owner approval binds it to head "
+                        f"{permissions.head_revision(root) or 'HEAD'} "
+                        f"[{OWNER_APPROVAL_REQUIRED}]")
+            if decl.for_each:
+                per_file = _result_documents(root, manifest.id, decl.id)
+                if not per_file:
+                    continue
+                if changed is None and base:
+                    changed = _changed_paths(root, base)
+                findings.extend(evaluate_for_each(
+                    decl, per_file, baseline=baseline, approval=approval,
+                    changed=changed if decl.only_changed else None))
+                continue
+            document = recorded_results(root, manifest.id).get(decl.id)
+            if document is None:
+                continue
+            findings.extend(evaluate_document(
+                decl, document, baseline=baseline, approval=approval))
+    return findings
+
+
+@dataclass(frozen=True)
+class _RatchetApprovalGate:
+    """D-1: the only gate that may honour a floor change for one ``pack.check``.
+
+    Built for **exactly** one ``(pack, check)``; ``covers``/``covers_removal``
+    ask the **distinct trusted approval verifier** for that pair, so a gate built
+    for A never covers B. The verifier is
+    :func:`otto.permissions.verified_ratchet_approval`: it reads a record
+    out-of-band from the host/broker-attested file named by
+    ``OTTO_TRUSTED_RATCHET_APPROVAL`` and checks it through
+    :func:`otto.permissions.verify_owner_approval` against action
+    ``pack.ratchet``, the exact ``pack.check`` scope, the **exact head SHA**,
+    broker ``custody`` and a single-use ``token``. No approval read from the pull
+    request's own tree is consulted, so free text in ``.otto/ratchet.toml`` can
+    never move a floor.
+    """
+
+    root: Path
+    pack: str
+    check: str
+
+    def covers(self, current: float, proposed: float) -> bool:
+        """Whether a verified approval covers lowering this floor exactly."""
+        return self._verified(ratchet_scope(self.pack, self.check, current, proposed))
+
+    def covers_removal(self, current: float) -> bool:
+        """Whether a verified approval covers removing this floor outright."""
+        return self._verified(ratchet_removal_scope(self.pack, self.check, current))
+
+    def _verified(self, scope: str):
+        from . import permissions
+
+        return permissions.verified_ratchet_approval(
+            self.root, action=RATCHET_APPROVAL_ACTION, scope=scope)
+
+
+def _result_documents(root: Path, pack: str, check_id: str) -> dict[str, str]:
+    """Per-file documents for one ``for_each`` check, keyed by **source** path.
+
+    The recorder writes ``<source path>.json``; the key strips that suffix so a
+    declaration may name the natural source glob (``src/**/*.py``).
+    """
+    directory = root / RESULTS_DIR / pack / check_id
+    documents: dict[str, str] = {}
+    if not directory.is_dir():
+        return documents
+    for path in sorted(directory.rglob("*.json")):
+        try:
+            key = path.relative_to(directory).with_suffix("").as_posix()
+            documents[key] = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return documents
+
+
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                       composed=None,
                        _check_delivery_clashes=True, declared_tables=(),
                        grandfather_boundary=None):
     """Assemble the fixed checks and local registrations around one workspace.
@@ -2294,7 +2703,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         current = records()
         if current is None:
             return list(record_errors) if include_prerequisite_errors else []
-        return check_pack_shape(workspace, current, base=context.base)
+        return check_pack_shape(workspace, current, base=context.base, composed=composed)
 
     def relations(context):
         graph()
@@ -2305,7 +2714,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         if current is None:
             return record_errors + graph_errors if include_prerequisite_errors else []
         return check_pipeline_conformance(
-            workspace, schema=schema, batch=batch, index=current)
+            workspace, schema=schema, batch=batch, index=current, composed=composed)
 
     def markdown_links(context):
         errors = []
@@ -2332,7 +2741,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     view_error = None
     declared_views, preflight = (), []
     try:
-        declared_views, preflight = views.load_views(workspace)
+        declared_views, preflight = views.load_views(workspace, composed=composed)
     except ValueError as exc:
         if listing:
             raise
@@ -2460,7 +2869,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
               PIPELINE_CONFORMANCE.description, conformance),
         Check("skill-packages-current", "always", "Check generated skill packages",
-              lambda context: _skill_findings(workspace,
+              lambda context: _skill_findings(
+                  workspace, composed=composed,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
         Check("shrinkage", "pr",
@@ -2473,6 +2883,12 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("permissions-ledger", "always",
               "Check the workspace standing-permission ledger (SP-1)",
               lambda context: _permissions_findings(workspace)),
+        Check("packs-current", "always",
+              "Check every [[packs]] entry's bytes match what it records (PK-4a)",
+              lambda context: _packs_current_findings(workspace)),
+        Check("packs-ratchet", "always",
+              "Check selected packs' declared checks and the objective_score ratchet (PK-8)",
+              lambda context: _packs_ratchet_findings(workspace, context.base)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",
@@ -2488,7 +2904,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
                                        if entry.id not in local_ids)
-    common = delivery_guards.register_checks(workspace)
+    common = delivery_guards.register_checks(workspace, composed=composed)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
@@ -2497,7 +2913,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
-        transitions.workspace_registry(workspace, _check_ids={entry.id for entry in entries})
+        transitions.workspace_registry(workspace, composed=composed,
+                                       _check_ids={entry.id for entry in entries})
     return entries
 
 

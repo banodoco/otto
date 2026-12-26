@@ -2,7 +2,7 @@
 
 Dry-run here is the runner's probe-only path (``needed()`` with no
 ``apply()``); refusal cases assert the target bytes are unchanged. Board
-effects use a fake transport patched at ``otto.effects._api``; no
+effects use a fake transport patched at ``otto.effects.github_api``; no
 credentials or network are involved.
 """
 from pathlib import Path

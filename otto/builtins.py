@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from . import effects as fx
-from .declarations import (RecordHandle, RowHandle, _MISSING, _actor,
+from .declarations import (EveryValue, RecordHandle, RowHandle, _MISSING, _actor,
                            _allowed, _canonical_role_word, _field_value,
                            _find_tables)
 from .effects import _cell_value
@@ -334,7 +334,16 @@ def guard(name, bound, source, actor=None, root=None):
         if actual is _MISSING or actual is None:
             return [Gate("field-missing",
                          f"field {bound['field']!r} is missing", source)]
-        if str(actual) not in [str(v) for v in bound["values"]]:
+        values = bound["values"]
+        if isinstance(values, EveryValue):
+            # Every named value must hold: the requested and the verified head
+            # (say) must both equal the recorded field, never either alone.
+            if not values or not all(str(actual) == str(v) for v in values):
+                return [Gate("field-in-denied",
+                             f"field {bound['field']!r} value {actual!r} does not "
+                             f"match every required value", source)]
+            return []
+        if str(actual) not in [str(v) for v in values]:
             return [Gate("field-in-denied",
                          f"field {bound['field']!r} value {actual!r} is not allowed",
                          source)]
@@ -479,8 +488,14 @@ def board_issue(repo, title, body, marker, labels=()):
                            labels=tuple(labels or ()))
 
 
-def board_comment(repo, number, body, marker):
-    return fx.comment_issue(str(repo), int(number), str(body), str(marker))
+def board_comment(repo, number, body, marker, run=None, logical_board=None):
+    repo, number = str(repo), int(number)
+    body, marker = str(body), str(marker)
+    if run is None:
+        return fx.comment_issue(repo, number, body, marker)
+    return fx.logical_board_comment(repo, number, body, marker, run=str(run),
+                                    logical_board=None if logical_board is None
+                                    else str(logical_board))
 
 
 def record_result(root, target, values, description="record"):
@@ -688,7 +703,8 @@ def effect_for(name, *, root, workspace=None, bound, source="", list_join=None):
                             bound["marker"], labels=bound.get("labels") or ())]
     if name == "board-comment":
         return [board_comment(bound["repo"], bound["number"], bound["body"],
-                              bound["marker"])]
+                              bound["marker"], bound.get("run"),
+                              bound.get("logical_board"))]
     if name == "refresh-views":
         if workspace is None:
             raise ValueError("refresh-views requires a workspace")

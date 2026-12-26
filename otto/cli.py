@@ -7,8 +7,8 @@ import sys
 import subprocess
 import re
 import json
-
 from . import __version__, agent_tests, checks, exits, transitions, views
+from .pack_cli import compose_workspace
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -135,6 +135,13 @@ def _parser() -> argparse.ArgumentParser:
     packs = commands.add_parser("packs", help="inspect and validate packs")
     from . import pack_cli
     pack_cli.add_arguments(packs)
+    tool = commands.add_parser(
+        "tool", help="run one declared pack tool in isolation",
+        description="Run one operation of a tool a selected pack declares, out "
+                    "of process, under the ref-only .otto/trust.toml grant and "
+                    "its tamper-before-execution byte check. Nothing runs that "
+                    "the grant does not name.")
+    pack_cli.add_tool_arguments(tool)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -422,7 +429,13 @@ def _parser() -> argparse.ArgumentParser:
         help="post one role's check-in line; silent only when nothing changed",
         epilog=("Prints the parseable 'check-in:' line at column one only after a "
                 "confirmed post, a confirmed replay or a deliberate silent decision; "
-                "a failed post prints nothing and closes nothing."))
+                "a failed post prints nothing and closes nothing. Evidence rides "
+                "below the line as 'did-ref:', 'gate:' and 'ask:' lines in "
+                "--body-file; a blocked count needs one such line per blocked item. "
+                "The comparison is semantic: a pulse that moved nothing is silent "
+                "even when only its slot and its wording changed, while a new "
+                "failure, blocker, acknowledgement, first observation or terminal "
+                "outcome posts."))
     comms_check_in.add_argument("--slot", required=True, help="the obligation this answers")
     comms_check_in.add_argument("--state", required=True,
                                 help="ok | idle | blocked | failed")
@@ -487,8 +500,10 @@ def _parser() -> argparse.ArgumentParser:
     permissions_show.add_argument("--json", action="store_true")
     permissions_check = permissions_commands.add_parser(
         "check", help="resolve one (actor, action) pair: the outcome word, rule and flag")
-    permissions_check.add_argument("--actor", required=True)
-    permissions_check.add_argument("--action", required=True)
+    # SP-3.1: ``--actor``/``--action`` are needed only to resolve one pair, so a
+    # bare ``check --verify-fences`` works; the pair is insisted on below.
+    permissions_check.add_argument("--actor")
+    permissions_check.add_argument("--action")
     permissions_check.add_argument("--amount", type=int,
                                    help="the act's magnitude, compared with a rule's ceiling")
     permissions_check.add_argument("--verify-fences", dest="verify_fences", action="store_true",
@@ -1990,7 +2005,8 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
 
 def _upgrade_obligations(workspace, repo, protected):
     """Check selected destinations and replacements without loading adapters."""
-    from .skills.builder import _assert_package_dir, _output_root, expected_packages
+    from .skills.builder import (_assert_package_dir, _output_root, _ownership_layers,
+                                 expected_packages)
     from .skills.documents import discover_documents
     from .templates import COMMON, vision_summary_view
 
@@ -2018,18 +2034,22 @@ def _upgrade_obligations(workspace, repo, protected):
     replacements, refresh = {}, {}
     output = _output_root(workspace.root, config)
     if config.replacements or workspace.config.organisation:
+        # One composition per command, threaded to every reader it runs (PK-5b):
+        # a pack-owned generated package is expected under its own layer, so an
+        # un-composed upgrade would read a valid pack skill as stale and refuse it.
+        composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
         agent = workspace.root / config.source_root
         require_visible(agent)
         for path in agent.rglob("*.md"):
             require_visible(path)
         if config.replacements:
-            for doc in discover_documents(workspace.root, config):
+            for doc in discover_documents(workspace.root, config, composed=composed):
                 if doc.replaces:
                     replacements[doc.replaces] = {"target": doc.canonical_id, "sha256": doc.content_sha256}
         # Skills are a separate local build, never a second inherited source.
         # Check ownership even for ignored outputs and show the expected delta.
         require_visible(output)
-        expected = expected_packages(workspace.root, config)
+        expected = expected_packages(workspace.root, config, composed=composed)
         actual = {p.name for p in output.iterdir()} if output.exists() else set()
         for name in sorted(actual | expected.keys()):
             directory = output / name
@@ -2037,7 +2057,8 @@ def _upgrade_obligations(workspace, repo, protected):
             for leaf in ("SKILL.md", config.marker):
                 require_visible(directory / leaf)
             if name in actual:
-                _assert_package_dir(directory, config, stale=name not in expected)
+                _assert_package_dir(directory, config, stale=name not in expected,
+                                    layers=_ownership_layers(config, composed))
             for leaf, content in zip(("SKILL.md", config.marker), expected.get(name, (None, None))):
                 path = directory / leaf
                 before = _setup_observe(path)
@@ -2273,8 +2294,12 @@ def _new_project(args) -> int:
     template = args.template or "standard"
     from .delivery_navigation import enabled, refresh_after_creation
     workspace = load_workspace(root)
+    # One composition for this command, so a pack-declared template resolves
+    # exactly as ``otto check`` resolves it (PK-5b).
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     navigation = enabled(workspace.root)
-    target = create_project(workspace, args.slug, template=template, title=args.title)
+    target = create_project(workspace, args.slug, template=template, title=args.title,
+                            composed=composed)
     print(f"Created project {args.slug} from the {template} template: {target}")
     if navigation:
         # The pack now exists. A projection failure is recoverable and must
@@ -2389,21 +2414,25 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
             print(f"Created {target}")
         return int(result["status"] != "applied")
 
-def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                        composed=None):
     """Assemble the checks shared by CLI discovery, full runs and guard selection.
 
     Add the runner's always-check for opted-in workspaces, without duplicating
     a workspace's own agent-tests registration. Selected guards can opt in to
-    prerequisite diagnostics without changing the full-run default.
+    prerequisite diagnostics without changing the full-run default. ``composed``
+    is the command's one pack composition (PK-5b), threaded to the checks that
+    read guidance or pipelines.
     """
     entries = checks.workspace_registry(
         workspace, listing=listing,
-        include_prerequisite_errors=include_prerequisite_errors)
+        include_prerequisite_errors=include_prerequisite_errors, composed=composed)
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
-                                 lambda context: agent_tests.validate(context.root)),)
+                                 lambda context: agent_tests.validate(context.root,
+                                                                     composed=composed)),)
     if (workspace.config.transitions is not None
             and workspace.config.transitions.directory is not None
             and not any(entry.id == "declared-transitions" for entry in entries)):
@@ -2710,14 +2739,21 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
 
 
 def _dispatch(args, workspace) -> int:
+    # One composition per command, threaded to every reader it runs (PK-5b).
+    # With no ``[[packs]]`` selected the composed layer list is exactly the
+    # wheel-plus-workspace pair, so the output is byte-identical to the
+    # two-root readers.
+    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
     if args.command == "transition":
-        receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
+        receipt = transitions.invoke(workspace, args.name, args.arguments,
+                                     dry_run=args.dry_run, composed=composed)
         print(receipt.render(), end="")
         return int(not receipt.ok)
     if args.command == "list":
-        return checks.list_registry(_workspace_registry(workspace, listing=True))
+        return checks.list_registry(_workspace_registry(workspace, listing=True,
+                                                        composed=composed))
     if args.command == "check":
-        entries = _workspace_registry(workspace)
+        entries = _workspace_registry(workspace, composed=composed)
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
@@ -2726,7 +2762,7 @@ def _dispatch(args, workspace) -> int:
         # outcome snapshot across generated source regions before projections.
         findings = provider.findings() if provider is not None else []
         try:
-            declared, errors = views.load_views(workspace)
+            declared, errors = views.load_views(workspace, composed=composed)
             if errors:
                 for message in checks._ordered(findings):
                     print(f"ERROR declared-tables: {message}")
@@ -2754,33 +2790,33 @@ def _dispatch(args, workspace) -> int:
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
-            errors = checks._skill_findings(workspace)
+            errors = checks._skill_findings(workspace, composed=composed)
             for message in errors:
                 print(message)
             return int(bool(errors))
         if args.subcommand == "build":
-            actions = build_packages(workspace.root, config)
+            actions = build_packages(workspace.root, config, composed=composed)
         else:
             actions = install_packages(workspace.root, config, args.destination,
-                                       dry_run=args.dry_run)
+                                       dry_run=args.dry_run, composed=composed)
         for action in actions:
             print(action)
         return 0
     if args.command == "pipeline":
-        output = (list_pipelines(workspace) if args.subcommand == "list"
-                  else show_pipeline(workspace, args.pipeline, args.record))
+        output = (list_pipelines(workspace, composed=composed) if args.subcommand == "list"
+                  else show_pipeline(workspace, args.pipeline, args.record, composed=composed))
         print(output, end="")
         return 0
     raise AssertionError("unhandled command")
 
 
-def _guidance(args) -> int:
+def _guidance(args, composed=None) -> int:
     from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from .skills.builder import _real_anchors
     from .workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
-    inventory = discover_documents(args.root, config, include_replaced=True)
+    inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
     if args.guidance_command == "list":
         records = [document_provenance(doc) for doc in inventory]
         if args.json:
@@ -2817,7 +2853,7 @@ def _guidance(args) -> int:
         allowed = target.suffix.lower() == ".md"
         if target.suffix == ".toml":
             # Only follow declaration backlinks, never arbitrary TOML files.
-            uses = guidance_uses(args.root, config, inventory)
+            uses = guidance_uses(args.root, config, inventory, composed=composed)
             allowed = any(use.source == identity for rows in uses.values() for use in rows)
         if not target.is_file() or not allowed:
             raise ValueError(f"guidance show needs a Markdown resource or linked declaration: {identity}")
@@ -2838,7 +2874,7 @@ def _guidance(args) -> int:
     doc = _lookup(inventory, identity)
     # Keep the authored source separate from generated navigation.
     original = doc.source_text
-    body = render_guidance(doc, inventory, args.root, config, portable=True)
+    body = render_guidance(doc, inventory, args.root, config, portable=True, composed=composed)
     if separator and fragment not in _real_anchors(body):
         raise ValueError(f"missing heading in {args.identity}")
     if args.json:
@@ -3037,14 +3073,34 @@ def _tail_view(result, tail: int):
     return messages, proposed
 
 
-def _check_authored_body(workspace, message, target: str) -> None:
-    """Refuse a malformed authored body **before** any write.
+def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
+                         observe=None) -> tuple[str, ...]:
+    """Refuse a malformed authored body **before** any write, and evaluate its gates.
 
-    Two checks, both on human-authored bodies only: a ``DEEP`` record must go to
-    the workspace's one declared Deep Dive log, and an authored ``REQUEST``
-    body's ``FLOW:`` lines must be well-formed. Neither check runs inside
+    Four checks, all on human-authored bodies only: a ``DEEP`` record must go to
+    the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
+    ``FLOW:`` lines must be well-formed, an authored check-in body must be
+    structurally sound (:func:`otto.comms.lint_authored_checkin` — a malformed
+    line, a ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one
+    slot claimed twice in one message), and the gate facts **already recorded**
+    on the role's prior board record (BC-4a, ``gate_facts``) are evaluated at
+    posting time through ``otto.comms``'s one shared predicate.
+
+    The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
+    line — is refused before any write, while every other type, each interrupt
+    type and a scheduled ``DEEP`` included, is **warned about on stderr and still
+    posted**: the advisory lint can never hide an emergency and weakens no
+    pre-existing mandatory check. None of the checks runs inside
     ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
-    ``FLOW`` value or reuse a type are never rewritten or refused.
+    ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
+    refused.
+
+    The gate evaluation is **not** a refusal and is **not** an authority over the
+    write: it returns the honest verdict lines (``cleared`` / ``pending`` /
+    ``unknown``) for the caller to report, derived from the recorded gate rather
+    than from a refusal. A ``cleared`` gate makes the next action *due* without
+    proving the downstream task complete, and an API failure, a missing page or
+    insufficient permission is ``unknown`` — never ``cleared``.
     """
     from . import comms as comms_module
 
@@ -3053,6 +3109,15 @@ def _check_authored_body(workspace, message, target: str) -> None:
     problems = comms_module.lint_authored_request(message.message_type, message.body)
     if problems:
         raise ValueError("REFUSED: malformed FLOW line — " + "; ".join(problems))
+    problems = comms_module.lint_authored_checkin(message.body)
+    if problems:
+        if message.message_type == comms_module.ROUTINE_TYPE:
+            raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
+        print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
+              + "; ".join(problems), file=sys.stderr)
+    if not gate_facts:
+        return ()
+    return comms_module.gate_report(gate_facts, observe=observe)
 
 
 def _board_post(args) -> int:
@@ -3135,8 +3200,15 @@ def _permissions_command(args) -> int:
     workspace = load_workspace(args.root, validate_registrations=False)
     declaration = ({"permissions": workspace.config.permissions}
                    if workspace.config.permissions else None)
-    ledger, commit = permissions_module.load_workspace_permissions(
-        workspace.root, declaration=declaration)
+    try:
+        # SP-3.1: a host/broker-verified commit pin (``OTTO_TRUSTED_PERMISSIONS_COMMIT``)
+        # binds the read to the exact commit the host attests.
+        pinned = permissions_module.trusted_commit_pin()
+        ledger, commit = permissions_module.load_workspace_permissions(
+            workspace.root, declaration=declaration, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     if args.permissions_command == "show":
         if args.json:
@@ -3159,6 +3231,12 @@ def _permissions_command(args) -> int:
         return _permissions_write(workspace, args)
     if getattr(args, "verify_fences", False):
         return _permissions_verify_fences(workspace, ledger, args)
+
+    if not args.actor or not args.action:
+        print("otto permissions check needs --actor and --action to resolve one pair, "
+              "or --verify-fences to check the declared fences against the live sources",
+              file=sys.stderr)
+        return 2
 
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
@@ -3183,9 +3261,19 @@ def _permissions_write(workspace, args) -> int:
                 if workspace.config.permissions else None)
     path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
     try:
+        pinned = permissions_module.trusted_commit_pin()
+    except permissions_module.PermissionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
         source_text, commit = permissions_module.read_source_permissions(
-            workspace.root, path=path)
-    except permissions_module.PermissionError:
+            workspace.root, path=path, trusted_commit=pinned)
+    except permissions_module.PermissionError as exc:
+        if pinned is not None:
+            # A pinned read that cannot be honoured is a refusal, never a
+            # fallback: the host attested a commit this checkout cannot honour.
+            print(str(exc), file=sys.stderr)
+            return 2
         # An unenrolled workspace with no committed ledger yet: the proposal is
         # authored from the packaged defaults, still with no committed source to widen.
         source_text, commit = permissions_module.render_ledger(
@@ -3197,8 +3285,11 @@ def _permissions_write(workspace, args) -> int:
             kind=args.permissions_command, rule_id=args.rule,
             actor=getattr(args, "actor", None) or permissions_module.ANY,
             action=getattr(args, "action", None) or "*",
-            decision=args.decision,
-            notify=args.notify or permissions_module.SILENT,
+            # ``revoke`` declares neither flag (its subparser carries only
+            # ``--rule`` and the shared mutation flags), so they are read
+            # defensively rather than assumed present.
+            decision=getattr(args, "decision", None),
+            notify=getattr(args, "notify", None) or permissions_module.SILENT,
             expires=expires, ceiling=getattr(args, "ceiling", None),
             supersedes=getattr(args, "supersedes", None),
             revision=getattr(args, "revision", None), policy_revision=commit)
@@ -3501,7 +3592,8 @@ def _comms_lifecycle(args, config):
     store = BindingStore(args.state_dir)
     if args.comms_command == "resolve":
         reply_to = getattr(args, "reply_to", None)
-        answered = found.message_type != "REQUEST" or _answer_posted(args, reply_to)
+        answered = (found.message_type != "REQUEST"
+                    or _answer_posted(args, reply_to, ask_id=found.message_id))
         row = resolve(store, message_id=args.message_id, generation=generation,
                       role=binding.role, session=args.session, note=args.note,
                       reply_to=reply_to, answered_request=answered)
@@ -3654,16 +3746,53 @@ class _RecordProbe:
         self.repo, self.issue, self.run, self.root = repo, issue, run, root
 
 
+def _gate_observer():
+    """One reader of a recorded gate's authoritative state, or an honest ``unknown``.
+
+    ``otto.gh.read`` fetches the prerequisite's own page at posting time (never a
+    cache, a fixture or a guess); the page is normalized by
+    :func:`otto.comms.gate_observation`. Any failure -- a missing page,
+    insufficient permission or an API error -- is returned as an error
+    observation, so the verdict is ``unknown`` and is **never** ``cleared``.
+    """
+
+    def observe(reference):
+        from . import gh
+        from .comms import gate_observation
+
+        try:
+            payload = gh.read(
+                f"/repos/{reference.repository}/issues/{reference.number}")
+        except Exception as exc:  # a failed read is unknown, never a cached answer
+            return gate_observation(None, error=f"{type(exc).__name__}: {exc}")
+        return gate_observation(payload)
+
+    return observe
+
+
 def _comms_check_in(args, workspace, config) -> int:
     """Post one role's check-in line (CL-4), printing it only on a settled outcome.
 
     The line prints at column one **only** after a confirmed post, a confirmed
     replay, or a deliberate silent decision. A failed post prints nothing and
     closes nothing, so a reader never mistakes a failed write for a closed slot.
+
+    Suppression is **semantic** (BC-3): a pulse whose declared fields and
+    ``did-ref:``/``gate:``/``ask:`` evidence add nothing is silent even when only
+    its ``slot`` and its wording changed, and the receipt it prints still carries
+    the **current** slot. A structurally invalid routine check-in (a count that is
+    not a nonnegative integer, ``blocked=N`` with no N gate/ask evidence lines, one
+    slot claimed twice) is refused by ``_check_authored_body`` before any write.
+
+    The gate facts **already recorded** on the role's prior record (BC-4a) are
+    evaluated at posting time through ``otto.comms``'s one shared predicate and
+    reported beside the line, on both the posted and the silent path: a silent
+    pulse never hides a cleared gate. A ``cleared`` gate makes the next action
+    *due* without proving the downstream task complete.
     """
     from .boards import BoardMessage, post_message
 
-    from .comms import plan_checkin, reconcile_posted
+    from .comms import gate_report, plan_checkin, reconcile_posted
 
     fields = {"state": args.state, "slot": args.slot, "did": args.did,
               "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
@@ -3676,16 +3805,32 @@ def _comms_check_in(args, workspace, config) -> int:
     records = _comms_records(args)
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
+    # The reader is built only when a gate was recorded, so a check-in with no
+    # gate facts never touches the provider.
+    observe = _gate_observer() if plan.gate_facts else None
+
+    def report(gate_lines):
+        for line in gate_lines:
+            print(line)
+
     if not plan.post:
-        # A deliberate silent decision: the line still prints, so silence closes
-        # the slot without a board write.
+        # A deliberate silent decision: the line still prints -- with the current
+        # slot -- so silence closes the slot without a board write. Suppression is
+        # semantic (BC-3), so a supplied body that declares no delta is not
+        # written; say so rather than let an author believe it posted. The gate
+        # verdict still prints: silence never hides a cleared gate.
         print(plan.line)
+        report(gate_report(plan.gate_facts, observe=observe))
+        if body.strip():
+            print(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
+                  "new and was not posted", file=sys.stderr)
         return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
         from_session=args.actor_session, to_session=None)
-    _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+    gate_lines = _check_authored_body(workspace, message, f"{args.repo}#{args.issue}",
+                                      gate_facts=plan.gate_facts, observe=observe)
     # A record already carrying this deterministic id is reconciled by
     # *content*: an identical body is an idempotent replay (receipt, no post),
     # a different body is a conflict refused before any write, so a changed
@@ -3701,6 +3846,7 @@ def _comms_check_in(args, workspace, config) -> int:
         print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         print(plan.line)
+        report(gate_lines)
         return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
                           actor_session=args.actor_session,
@@ -3712,30 +3858,39 @@ def _comms_check_in(args, workspace, config) -> int:
     if not result:
         raise ValueError("comms check-in has no verified provider result; reconcile before retry")
     print(plan.line)
+    report(gate_lines)
     if args.json:
         print(json.dumps({"message_id": plan.message_id, "url": result["url"],
                           "created": created is not None}, sort_keys=True))
     return 0
 
 
-def _answer_posted(args, reply_to):
-    """Whether ``reply_to`` names a **resolution** comment posted on the board.
+def _answer_posted(args, reply_to, *, ask_id=None):
+    """Whether ``reply_to`` names the posted comment that answers the ask ``ask_id``.
 
     The linked comment must both exist and carry a resolution type
     (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
     ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
     ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
     answers the ask -- so admitting it here would let the very chatter the ask
-    waits through close the ask and disable its silence escalation. This mirrors
-    :func:`otto.comms.build_ask_index`, so ``comms resolve`` and ``--for-ask``
-    agree on exactly what "answered" means."""
+    waits through close the ask and disable its silence escalation. ``ask_id``
+    names the ``REQUEST`` being resolved: the linked comment must itself link
+    that ask, so a resolution that answers an unrelated ask is never admitted as
+    this one's answer. ``ask_id`` is ``None`` only for a caller with no ask in
+    hand, which asks the weaker question -- whether ``reply_to`` names a posted
+    resolution at all. This mirrors :func:`otto.comms.build_ask_index`, so
+    ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
     from .comms import RESOLUTION_MESSAGE_TYPES
 
-    return any(message.message_id == reply_to
-               and getattr(message, "message_type", None) in RESOLUTION_MESSAGE_TYPES
-               for message, _ in _comms_records(args))
+    for message, _ in _comms_records(args):
+        if message.message_id != reply_to:
+            continue
+        if getattr(message, "message_type", None) not in RESOLUTION_MESSAGE_TYPES:
+            return False
+        return ask_id is None or getattr(message, "reply_to", None) == ask_id
+    return False
 
 
 def _comms_scope(config, binding):
@@ -3767,8 +3922,9 @@ def _comms_records(args):
     workspace = (load_workspace(root, validate_registrations=False)
                  if root is not None and (root / "otto.toml").is_file() else None)
     extra_types = workspace.config.board_type_extensions if workspace else None
-    return read_messages(default_board_reader(), repository=args.repo,
-                         root_issue=args.issue, run=args.run, extra_types=extra_types)
+    return read_messages(default_board_reader(repository=args.repo, cwd=root),
+                         repository=args.repo, root_issue=args.issue,
+                         run=args.run, extra_types=extra_types)
 
 
 def _comms_posted_at(args, message_id):
@@ -3815,7 +3971,11 @@ def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
     from . import boards
 
-    reader = boards.default_board_reader(cache_dir=args.cache_dir)
+    reader = boards.default_board_reader(
+        cache_dir=args.cache_dir,
+        repository=getattr(args, "repo", None),
+        cwd=getattr(args, "root", None),
+    )
     if args.board_command == "watermark":
         marks = boards.capture_watermark(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
@@ -4642,25 +4802,38 @@ def main(argv: list[str] | None = None) -> int:
                 print("no otto.toml found", file=sys.stderr)
                 return 0
         if args.command == "agent-test":
-            return agent_tests.run(args.root, args)
+            return agent_tests.run(args.root, args,
+                                   composed=compose_workspace(
+                                       load_workspace(args.root, validate_registrations=False),
+                                       package_root=PACKAGE_ROOT))
         if args.command == "calibrate":
             from .calibration import cli as calibration_cli
             return calibration_cli.run(args)
         if args.command == "guidance":
-            return _guidance(args)
+            return _guidance(args, compose_workspace(
+                load_workspace(args.root, validate_registrations=False),
+                package_root=PACKAGE_ROOT))
         if args.command == "workstreams":
-            result = search_workstreams(args.root, load_skill_config(args.root),
+            workspace = load_workspace(args.root, validate_registrations=False)
+            result = search_workstreams(args.root, workspace.skill_config,
                                         role=args.role, query=args.search,
                                         all_roles=args.all_roles, shared_only=args.shared,
-                                        include_shared=not args.no_shared)
+                                        include_shared=not args.no_shared,
+                                        composed=compose_workspace(workspace,
+                                                                   package_root=PACKAGE_ROOT))
             print(render_workstreams(result, args.format), end="")
             return 0
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "packs":
+            from . import config as workspace_config
             from .pack_cli import run as packs_run
-            return packs_run(args.root, args)
+            return packs_run(args.root, args, workspace_config)
+        if args.command == "tool":
+            from . import config as workspace_config
+            from .pack_cli import run_tool as tool_run
+            return tool_run(args.root, args, workspace_config)
         if args.command == "gh":
             return _gh(args)
         if args.command == "graph":
@@ -4676,7 +4849,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run":
             from .runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)
-            return run_command(workspace, args)
+            return run_command(workspace, args,
+                               composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
         if args.command == "board":
             if args.board_command == "post":
                 return _board_post(args)

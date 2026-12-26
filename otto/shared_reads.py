@@ -466,6 +466,7 @@ class SharedBoardReceiver:
 
 def shared_board_reader(coordinator: SharedReadCoordinator, *,
                         cache_dir=None, scope: str | None = None,
+                        repository: str | None = None, cwd=None,
                         ) -> ConditionalBoardReader:
     """The production `gh`-backed reader, sharing and ordering its fetches.
 
@@ -475,4 +476,5 @@ def shared_board_reader(coordinator: SharedReadCoordinator, *,
     """
     from .boards import default_board_reader
     return default_board_reader(cache_dir=cache_dir, scope=scope,
-                                coordinator=coordinator)
+                                coordinator=coordinator,
+                                repository=repository, cwd=cwd)

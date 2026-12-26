@@ -780,7 +780,8 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
 
 
 def workstream_index_views(root: Path, config, *, marker_prefix: str | None = None,
-                           required: bool = False) -> tuple[tuple[View, ...], list[str]]:
+                           required: bool = False,
+                           composed=None) -> tuple[tuple[View, ...], list[str]]:
     """Use one selector for role sections and the existing PR #53 indexes.
 
     Only authored targets in this workspace are ever written. Installed roles
@@ -815,7 +816,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         if not legacy_on and not any(contains(text, region)
                                      for text in texts.values() for region in modern):
             return (), []
-        documents = discover_documents(root, config)
+        documents = discover_documents(root, config, composed=composed)
         roles = tuple(doc for doc in documents if doc.kind == "role"
                       and doc.root == root and doc.source_root == config.source_root)
         shared_folders = (Path("workstreams"), Path("shared/workstreams"))
@@ -829,7 +830,8 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                     return quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
                 # A workspace cannot link by a host-specific installed path.
                 return quote(doc.canonical_id, safe=":/-._~")
-            sections = role_sections(role, discover_documents(root, config), link=link, root=root)
+            sections = role_sections(role, discover_documents(root, config, composed=composed),
+                                     link=link, root=root)
             content = sections[region] or ("None." if region in modern else "")
             return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
@@ -1346,6 +1348,73 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
     return text[:body_start] + generated + text[body_end:]
 
 
+def _pack_rows(inventory, dispatch) -> list[str]:
+    """The obligation rows: routed owners when a snapshot is supplied, else declared."""
+    if dispatch is not None:
+        return [f"- {_now_label(entry.obligation_id)} → {_now_label(entry.owner_role)} "
+                f"({_now_label(entry.action)})"
+                for entry in sorted(dispatch.entries,
+                                    key=lambda e: (str(e.owner_role), e.scope, e.obligation_id))]
+    return [f"- {_now_label(c.id)} (from {_now_label(c.pack)})"
+            for c in inventory.contributions("obligations")]
+
+
+def _render_packs(workspace, root: Path, inventory, dispatch=None) -> str:
+    """Render the ``block:packs`` Now region from the composed inventory.
+
+    Pure: the roster comes from the composed :class:`otto.inventory.Inventory`
+    (PK-5a) and the obligation rows from the dispatch snapshot. No fact
+    participates, so an unrelated fact-only change leaves the committed block
+    byte-identical.
+    """
+    if root.resolve() != workspace.root:
+        raise ValueError("packs view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = block_regions(text, "README.md")
+    if ("block", "packs") not in regions:
+        raise ValueError("README.md: restore the packs block marker pair")
+    _, body_start, body_end, _ = regions[("block", "packs")]
+
+    roster = [f"- {_now_label(pack.id)} ({pack.origin}, v{_now_label(pack.version)})"
+              for pack in inventory.packs()]
+    rows = _pack_rows(inventory, dispatch)
+    refusals = [f"- {_now_label(r.code)}: {_now_label(r.detail)}" for r in inventory.refusals()]
+    generated = (
+        "\n### Packs\n\n"
+        + ("\n".join(roster) if roster else "None selected.")
+        + "\n\n### Obligations\n\n"
+        + ("\n".join(rows) if rows else "None due.")
+        + ("\n\n### Refusals\n\n" + "\n".join(refusals) if refusals else "")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
+def pack_views(workspace, *, inventory=None, dispatch=None) -> tuple[View, ...]:
+    """The pure pack views: one ``block:packs`` Now region per workspace.
+
+    ``inventory`` is an already-composed :class:`otto.inventory.Inventory`
+    (PK-5a) or ``None`` while nothing is composed. ``None`` — and a workspace
+    without the ``block:packs`` marker pair — emits no view at all, so the
+    no-pack path stays byte-identical to the registry before packs existed.
+    ``dispatch`` is the built queue snapshot (``dispatch_queues.QueueView``) so
+    each due obligation shows its one routed owner.
+    """
+    if inventory is None:
+        return ()
+    readme = workspace.root / "README.md"
+    if readme.is_symlink() or not readme.is_file():
+        return ()
+    live = _blank_fences(readme.read_text(encoding="utf-8"))
+    blocks = {hit.group(1, 2) for hit in BLOCK_MARKER.finditer(live)}
+    if ("block", "packs") not in blocks:
+        return ()
+    return (View("packs", ("otto.toml", "the composed pack inventory"),
+                 "README.md",
+                 lambda root: _render_packs(workspace, root, inventory, dispatch),
+                 region="block:packs"),)
+
+
 def _builtin_views(workspace) -> tuple[View, ...]:
     """A README now marker opts in; existing workspaces need no config change.
 
@@ -1372,8 +1441,17 @@ def _builtin_views(workspace) -> tuple[View, ...]:
     return tuple(views)
 
 
-def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
-    """Resolve built-in views and the declared trusted adapter factory."""
+def load_views(workspace, *, composed=None, inventory=None,
+               dispatch=None) -> tuple[tuple[View, ...], list[str]]:
+    """Resolve built-in views and the declared trusted adapter factory.
+
+    ``composed`` is the caller's one pack composition (PK-5b), threaded to the
+    index views that read guidance; without it those readers take the
+    wheel-plus-workspace path. ``inventory`` is an already-composed
+    :class:`otto.inventory.Inventory` and ``dispatch`` its built queue
+    snapshot; both default to ``None`` so a workspace with no pack selection
+    keeps today's registry byte for byte.
+    """
     registration = workspace.config.views
     provider = getattr(workspace, "_declared_provider", None)
 
@@ -1383,11 +1461,13 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
 
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
-        marker_prefix=registration.marker_prefix if registration else None)
+        marker_prefix=registration.marker_prefix if registration else None,
+        composed=composed)
     from .templates import vision_summary_view
     from .delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
-                + delivery_views(workspace))
+                + delivery_views(workspace)
+                + pack_views(workspace, inventory=inventory, dispatch=dispatch))
     if registration is None:
         return bind(builtins), index_errors
     declaration = ("views", "register")

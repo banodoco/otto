@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from otto.boards import BoardMessage
+from otto.checkin import is_unchanged, parse_evidence, parse_pulse, render_checkin
 from otto.health import session_activity_findings
 from otto.health import health_settings, board_health, load_fixture
 from otto.hosts.worker_health import (Child, HealthState, Observation, RoleWait,
@@ -343,6 +344,36 @@ class AnswerPostedResolutionTest(unittest.TestCase):
         from otto import cli
         self._patch_records(_Msg("ask-1"))
         self.assertFalse(cli._answer_posted(None, "missing"))
+
+
+class AuthoredCheckinEvidenceTest(unittest.TestCase):
+    """BC-3: a handled ask is a delta, and the evidence adds no second reader."""
+
+    def _pulse(self, *, ack="none", blocked=0, evidence=""):
+        return (render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=0, blocked=blocked,
+                              ack=ack, next_at="2026-12-22T19:00Z")
+                + "\nWRONG: none\n" + evidence + "\n")
+
+    def test_the_one_check_in_reader_reads_the_evidence_lines(self):
+        body = self._pulse(blocked=1, evidence="ask: 7889332493")
+        self.assertEqual(parse_evidence(body)["ask"], ["7889332493"])
+        self.assertEqual(parse_pulse(body)["blockers"], ("7889332493",))
+
+    def test_a_pulse_that_handled_an_ask_is_never_silent(self):
+        previous = parse_pulse(self._pulse())
+        self.assertTrue(is_unchanged(previous, parse_pulse(self._pulse())))
+        self.assertFalse(is_unchanged(previous, parse_pulse(self._pulse(ack="7889332493"))))
+        named = parse_pulse(self._pulse(blocked=1, evidence="ask: 7889332493"))
+        self.assertFalse(is_unchanged(previous, named))
+
+    def test_a_check_in_is_never_read_as_an_ask_by_the_one_outstanding_view(self):
+        # The evidence lines add no second reader: OC-3's index still reads one
+        # record per message, and an ``ask:`` line never resolves or opens one.
+        records = _records(_Msg("checkin-1", mtype="STATUS", reply_to=None,
+                                body=self._pulse(blocked=1, evidence="ask: 7889332493")))
+        index = build_ask_index(records)
+        self.assertEqual(list(index), ["checkin-1"])
+        self.assertFalse(index["checkin-1"].answered)
 
 
 class DueAtDerivationTest(unittest.TestCase):

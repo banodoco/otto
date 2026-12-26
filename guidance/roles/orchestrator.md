@@ -70,6 +70,17 @@ Take the path that matches the request:
 
 **Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
 
+At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the lane's orchestrator:
+
+- **RIGHT** — which cards actually moved since the last check-in, each with the receipt (commit, PR or board id) that proves it; a card id alone is not movement.
+- **WRONG** — the **oldest stall** in the lane: the named card, its holder, how long it has been stuck, and the cause.
+- **NOW** — the one **dispatch or repair** you performed this pass (a manager started, a card re-briefed, a dispatcher unjammed), with its receipt.
+- **LAST** — the **previous card's outcome** — landed, returned for rework, or carried — with the evidence, so the next reader sees whether your last dispatch worked, followed by one [closed-loop carry-over line](../workstreams/check-in.md#closed-loop-carry-over) per open loop.
+
+**Carry your open unblock loops hourly.** Every unblock an orchestrator launches — a re-briefed card, a restarted manager, a re-planned dispatch — is carried in `LAST` **hourly**, in the fixed [closed-loop format](../workstreams/check-in.md#closed-loop-carry-over), until its `expect` artifact exists. The orchestrator is the launcher, so the loop is the orchestrator's even when the acting holder is a worker or a manager; a loop that stops being reported counts as `DROPPED`.
+
+**No per-orchestrator Opus Deep Dives.** The `22 Dec` per-lane Opus dive pattern is **retired**: an orchestrator runs **no Deep Dive of its own**. The lane's fresh-eyes pass is the **Release Lead's `6h` dive**, and the orchestrator's obligation is the hourly loop carry plus the Fast Pulse — one dive per lane would spend a frontier session per lane per cycle for a level the Release Lead's dive already covers ([cadence](../settings.md#check-in-cadence)).
+
 **Posture and tooling.** `N` is the cheap, fast model for clear work; `X`, `S` and reviews use the frontier model and delegate reading, mechanical edits and checks down to cheap `N` subagents ([route families](../settings.md#route-model-families), [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief)). Read a board by [cursor](../workstreams/boards.md#read-by-cursor), newest-first; never poll a single oldest comment per request, which hides every message after the first. Post a structured request or ruling ([format](../workstreams/boards.md#message-format)) only on a real state change; a routine pass needs only the STATUS the check-in rules require.
 
 ## `TOOL-FAULT` routing

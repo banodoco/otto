@@ -30,8 +30,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import release_graph
@@ -57,6 +60,10 @@ __all__ = [
     "ordering",
     "release_graph_gate",
     "publish",
+    "GateResolution",
+    "resolve_gate",
+    "gate_problems",
+    "available_gates",
 ]
 
 # On-disk schema version for the frozen manifest document.
@@ -326,25 +333,110 @@ def release_graph_gate(manifest: Mapping, graph: Mapping, *, local: Mapping | No
             for problem in resolution["problems"]]
 
 
-def _installed(name: str) -> Gate | None:
-    """The gate ``name`` exports from the module that owns its proof."""
+@dataclass(frozen=True)
+class GateResolution:
+    """One gate name's resolution: its implementation, or why it is absent.
+
+    ``status`` is ``installed`` (``gate`` is the callable), or one of the three
+    non-installed cases: ``unselected`` (explicit nonselection — the only case a
+    caller may skip), ``missing`` (selected, but no module implements it) and
+    ``broken`` (selected and present, but exporting no callable gate). A
+    present-but-broken proof is never a silent pass.
+    """
+    name: str
+    status: str
+    gate: Gate | None = None
+    detail: str = ""
+
+    @property
+    def installed(self) -> bool:
+        return self.status == "installed"
+
+    @property
+    def may_skip(self) -> bool:
+        return self.status == "unselected"
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "status": self.status, "detail": self.detail}
+
+
+def available_gates() -> tuple[str, ...]:
+    """The gate names this deployment can resolve: the graph gate and providers."""
+    return (GRAPH_GATE, *sorted(PROVIDER_MODULES))
+
+
+def resolve_gate(name: str, *, selected: bool = True) -> GateResolution:
+    """Resolve one gate name to its implementation, distinguishing three cases.
+
+    Only ``selected=False`` — explicit nonselection — may be skipped. A selected
+    gate is resolved to a callable, or refused as ``missing`` (its module is not
+    installed) or ``broken`` (its module is present but exports no callable
+    gate). The two are kept apart precisely so an ``ImportError`` can never
+    silently drop a required gate.
+    """
+    if not selected:
+        return GateResolution(name, "unselected")
     module_name = PROVIDER_MODULES.get(name)
     if module_name is None:
-        return None
+        return GateResolution(name, "missing",
+                              detail=f"no provider module is registered for {name!r}")
+    present = module_name in sys.modules
+    if not present:
+        try:
+            present = importlib.util.find_spec(module_name) is not None
+        except (ImportError, ValueError):
+            present = False
+    if not present:
+        return GateResolution(name, "missing",
+                              detail=f"provider module {module_name!r} is not installed")
     try:
         module = importlib.import_module(module_name)
-    except ImportError:
-        return None
+    except Exception as exc:
+        return GateResolution(name, "broken",
+                              detail=f"provider module {module_name!r} failed to import: {exc}")
     gate = getattr(module, PROVIDER_ATTRIBUTE, None)
-    return gate if callable(gate) else None
+    if not callable(gate):
+        return GateResolution(name, "broken",
+                              detail=f"provider module {module_name!r} exports no callable "
+                                     f"{PROVIDER_ATTRIBUTE!r}")
+    return GateResolution(name, "installed", gate=gate)
 
 
-def _default_gate(name: str, local: Mapping | None) -> Gate | None:
+def gate_problems(name: str, manifest: Mapping, graph: Mapping, *,
+                  gate: Gate | None = None, selected: bool = True,
+                  resolution: "GateResolution | None" = None) -> tuple[dict, list[str]]:
+    """Run one *already resolved* gate; return ``(verdict, problems)``.
+
+    A caller that resolved the gate itself passes its :class:`GateResolution`,
+    so the module is never imported twice for one publication: the case and its
+    diagnostic are retained from the one resolution, never recomputed (a
+    provider that raised ``ImportError`` once can never read as installed on a
+    second attempt). An explicitly unselected gate is skipped — the only case a
+    caller may skip — and a selected gate with no installed implementation
+    refuses visibly with the manifest-declared message, before any write.
+    """
+    if resolution is None:
+        resolution = (GateResolution(name, "installed", gate=gate) if callable(gate)
+                      else resolve_gate(name, selected=selected))
+    if resolution.status == "unselected":
+        return ({"name": name, "ok": True, "case": "unselected",
+                 "skipped": True, "problems": []}, [])
+    if not resolution.installed:
+        problem = (f"gate {name!r} is declared by the manifest but no "
+                   f"implementation is installed")
+        return ({"name": name, "ok": False, "case": resolution.status,
+                 "problems": [problem]}, [problem])
+    found = [str(problem) for problem in resolution.gate(manifest, graph)]
+    return {"name": name, "ok": not found, "case": "installed", "problems": found}, found
+
+
+def resolve_selected(name: str, local: Mapping | None) -> GateResolution:
+    """Resolve one declared gate **once**: the graph gate built here, else a provider."""
     if name == GRAPH_GATE:
         def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
             return release_graph_gate(manifest, graph, local=local)
-        return gate
-    return _installed(name)
+        return GateResolution(name, "installed", gate=gate)
+    return resolve_gate(name)
 
 
 def _approval_problems(manifest: Mapping, approval: object) -> list[str]:
@@ -400,15 +492,17 @@ def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
 
     overrides = dict(gates or {})
     verdicts = []
+    # Every gate the manifest declares is selected and resolved exactly once: a
+    # caller-supplied gate is already installed, and a provider module is
+    # imported once for this publication. The one resolution's case and
+    # diagnostic are retained, so a provider that fails its first import can
+    # never read as installed on a second attempt and lose the refusal.
     for name in manifest["gates"]:
-        gate = overrides.get(name) or _default_gate(name, local)
-        if gate is None:
-            verdicts.append({"name": name, "ok": False,
-                             "problems": [f"gate {name!r} is declared by the manifest "
-                                          f"but no implementation is installed"]})
-            continue
-        found = [str(problem) for problem in gate(manifest, graph)]
-        verdicts.append({"name": name, "ok": not found, "problems": found})
+        override = overrides.get(name)
+        resolution = (GateResolution(name, "installed", gate=override)
+                      if callable(override) else resolve_selected(name, local))
+        verdict, _found = gate_problems(name, manifest, graph, resolution=resolution)
+        verdicts.append(verdict)
 
     approval_problems = _approval_problems(manifest, approval)
     for verdict in verdicts:

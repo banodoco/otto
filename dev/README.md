@@ -21,6 +21,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Organisation templates](projects/organisation-templates/plan.md)
 - [Organisational communication](projects/organisational-communication/plan.md)
 - [Otto Hub Chat](projects/otto-hub-chat/plan.md)
+- [Decision and commit boundary](projects/p2-decision-and-commit-boundary/plan.md)
 - [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
 - [Standing permissions](projects/standing-permissions/plan.md)

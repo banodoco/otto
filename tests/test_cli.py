@@ -6,11 +6,15 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from skills.empty_package import empty_package
 
-from otto import __version__
+from otto import __version__, boards
+from otto.boards import BoardMessage
 from otto.cli import main
+from otto.comms_inbox import RESOLVED, UNREAD, read_row
+from otto.hosts.base import BindingStore
 
 
 class CliTests(unittest.TestCase):
@@ -99,6 +103,8 @@ class CliTests(unittest.TestCase):
             "model-routing always Check the workspace routing table\n"
             "allocation-valid always Check the workspace allocation sidecar\n"
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
+            "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
+            "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             ""))
@@ -161,6 +167,8 @@ class CliTests(unittest.TestCase):
             "model-routing always Check the workspace routing table\n"
             "allocation-valid always Check the workspace allocation sidecar\n"
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
+            "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
+            "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             "",
@@ -333,6 +341,281 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(stderr, "")
                 for child in children:
                     self.assertIn(child, stdout)
+
+
+class CommsResolveLinkTests(unittest.TestCase):
+    """CL-3a: an answer must be linked to the exact ask it answers.
+
+    ``comms resolve`` closes a ``REQUEST`` only against the posted comment that
+    links *that* ask: a ``--reply-to`` that does not exist, names a
+    non-resolution, or answers an unrelated ask is refused, and the refusal
+    writes no local row. ``hosts.json`` stays a cache -- deleting it mid-run
+    reopens nothing the board answers and conceals nothing it leaves open.
+    """
+
+    CONFIG = '''version = 1
+
+[workspace]
+name = "comms"
+skill_namespace = "comms-"
+
+[[role.orchestrator.lines]]
+name = "lead"
+to = "self"
+purpose = "ask"
+tier = "standard"
+when = "when you need a decision"
+reply_within = "3h"
+
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+session = "s-orch"
+generation = 1
+'''
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        self.state = self.root / "state"
+
+    def invoke(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def board(self, *messages):
+        """Serve ``messages`` as the whole board for one invocation."""
+        records = tuple((message, "2026-01-01T00:00:00Z") for message in messages)
+        for patcher in (patch.object(boards, "read_messages", return_value=records),
+                        patch.object(boards, "default_board_reader",
+                                     return_value=object())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _msg(self, mid, *, mtype="REQUEST", reply_to=None, to_role="orchestrator"):
+        return BoardMessage(run="r-1", message_id=mid, from_role="lead",
+                            to_role=to_role, message_type=mtype, reply_to=reply_to,
+                            body="x")
+
+    def resolve(self, ask_id, *extra):
+        return self.invoke("comms", "resolve", ask_id, "--repo", "banodoco/otto",
+                           "--issue", "176", "--run", "r-1", "--session", "s-orch",
+                           "--state-dir", str(self.state), "--note", "done", *extra)
+
+    def row_state(self, ask_id):
+        return read_row(BindingStore(self.state), ask_id, 1).state
+
+    def test_the_posted_answer_that_links_the_ask_closes_it(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn(RESOLVED, stdout)
+        self.assertEqual(self.row_state("ask-1"), RESOLVED)
+
+    def test_a_reply_id_that_does_not_exist_is_refused(self):
+        self.board(self._msg("ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_reply_that_answers_an_unrelated_ask_is_refused(self):
+        self.board(self._msg("ask-1"), self._msg("ask-2"),
+                   self._msg("answer-2", mtype="DECISION", reply_to="ask-2"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-2")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_non_resolution_reply_is_refused(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("note-1", mtype="NOTE", reply_to="ask-1"))
+        status, stdout, stderr = self.resolve("ask-1", "--reply-to", "note-1")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertIn("local-only close", stderr)
+        self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_a_resolve_of_an_unanswered_request_without_a_linked_answer_is_refused(self):
+        # Once with no answer on the board at all, once with one the caller does
+        # not name: the link is required, never merely present.
+        for messages in ((self._msg("ask-1"),),
+                         (self._msg("ask-1"),
+                          self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"))):
+            with self.subTest(messages=len(messages)):
+                self.board(*messages)
+                status, stdout, stderr = self.resolve("ask-1")
+                self.assertEqual((status, stdout), (1, ""))
+                self.assertIn("local-only close", stderr)
+                self.assertEqual(self.row_state("ask-1"), UNREAD)
+
+    def test_deleting_the_store_mid_run_rebuilds_the_lifecycle_from_the_board(self):
+        self.board(self._msg("ask-1"),
+                   self._msg("answer-1", mtype="ANSWER", reply_to="ask-1"),
+                   self._msg("ask-2"))
+        status, _stdout, stderr = self.resolve("ask-1", "--reply-to", "answer-1")
+        self.assertEqual((status, stderr), (0, ""))
+        (self.state / "hosts.json").unlink()
+        status, stdout, stderr = self.invoke(
+            "comms", "inbox", "--repo", "banodoco/otto", "--issue", "176",
+            "--run", "r-1", "--role", "orchestrator", "--session", "s-orch",
+            "--state-dir", str(self.state))
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn("ask-2", stdout)      # an open ask is never concealed
+        self.assertNotIn("ask-1", stdout)   # nor is an answered one reopened
+
+
+class AuthoredGateFactsTests(unittest.TestCase):
+    """BC-4a: the previously recorded gate is evaluated at the authored seam.
+
+    The evaluation is wired into ``_check_authored_body``, beside ``otto.comms``'s
+    check-in planning; it is never a refusal and never a second authority over the
+    write. A cleared gate makes the next action due -- reported even on a silent
+    pulse, so no post (and no refusal) is required for the obligation to exist.
+    """
+
+    CONFIG = '''version = 1
+
+[workspace]
+name = "comms"
+skill_namespace = "comms-"
+
+[[role.orchestrator.lines]]
+name = "lead"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "status reports"
+
+[bindings.orch]
+role = "orchestrator"
+board = "banodoco/otto#176"
+session = "s-orch"
+generation = 1
+'''
+
+    def setUp(self):
+        from types import SimpleNamespace
+
+        self.workspace = SimpleNamespace(
+            config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+
+    def _message(self, body):
+        return BoardMessage(run="run-1", message_id="m-1", from_role="lead",
+                            to_role="lead", message_type="STATUS", reply_to=None, body=body)
+
+    def _prior(self):
+        from otto.comms import render_checkin
+
+        return (render_checkin(state="blocked", slot="s0", blocked=1,
+                               next_at="2026-12-23T00:00Z") + "\ngate: banodoco/otto#935\n")
+
+    def test_a_cleared_gate_is_reported_through_the_seam(self):
+        from otto.cli import _check_authored_body
+
+        calls = []
+
+        def observe(reference):
+            calls.append(reference.reference)
+            return {"state": "closed", "pull_request": {"merged_at": "2026-12-22T17:03:11Z"}}
+
+        report = _check_authored_body(
+            self.workspace, self._message(self._prior()), "banodoco/otto#174",
+            gate_facts=("banodoco/otto#935",), observe=observe)
+        self.assertEqual(calls, ["banodoco/otto#935"])
+        self.assertEqual(report, (
+            "gate banodoco/otto#935: cleared — merged (2026-12-22T17:03:11Z); "
+            "evidence banodoco/otto#935; the next action is due",))
+
+    def test_the_seam_adds_no_gate_report_without_recorded_facts(self):
+        from otto.cli import _check_authored_body
+
+        self.assertEqual(
+            _check_authored_body(self.workspace, self._message(self._prior()),
+                                 "banodoco/otto#174"),
+            ())
+
+    def test_the_live_reader_reads_the_prerequisite_page_and_normalizes_it(self):
+        from otto.cli import _gate_observer
+        from otto.comms import parse_gate_reference
+
+        seen = {}
+
+        def fake_read(endpoint, **kwargs):
+            seen["endpoint"] = endpoint
+            return {"state": "closed", "pull_request": {"merged_at": "2026-12-22T17:03:11Z"}}
+
+        with patch("otto.gh.read", side_effect=fake_read):
+            observed = _gate_observer()(parse_gate_reference("banodoco/otto#935"))
+        self.assertEqual(seen["endpoint"], "/repos/banodoco/otto/issues/935")
+        self.assertTrue(observed.merged)
+        self.assertEqual(observed.merged_at, "2026-12-22T17:03:11Z")
+
+    def test_the_live_reader_renders_unknown_on_a_failed_read(self):
+        from otto.cli import _gate_observer
+        from otto.comms import evaluate_gate, parse_gate_reference
+
+        failures = {"api error": RuntimeError("gh api GET ... failed (exit 1)"),
+                    "missing page": ValueError("gh api GET ... failed (exit 1)"),
+                    "insufficient permission": PermissionError("Resource not accessible")}
+        for name, failure in failures.items():
+            with self.subTest(case=name):
+                with patch("otto.gh.read", side_effect=failure):
+                    observed = _gate_observer()(parse_gate_reference("banodoco/otto#935"))
+                verdict = evaluate_gate("banodoco/otto#935", observed)
+                self.assertEqual(verdict.verdict, "unknown")
+                self.assertFalse(verdict.cleared)
+
+    def test_a_silent_pulse_still_reports_a_cleared_gate(self):
+        """The obligation exists from the recorded gate: no post, no refusal."""
+        from otto.comms import render_checkin
+
+        prior = self._prior()
+        records = ((BoardMessage(run="r-1", message_id="checkin:comms:orchestrator:s0",
+                                 from_role="orchestrator", to_role="orchestrator",
+                                 message_type="STATUS", reply_to=None, body=prior),
+                    "2026-12-22T18:00:00Z"),)
+        body = self.root / "body.txt"
+        body.write_text("gate: banodoco/otto#935\n", encoding="utf-8")
+        with patch.object(boards, "read_messages", return_value=records), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                patch("otto.gh.read", return_value={
+                    "state": "closed",
+                    "pull_request": {"merged_at": "2026-12-22T17:03:11Z"}}) as read:
+            status, stdout, stderr = self.invoke(
+                "comms", "check-in", "--slot", "s@2026-12-22T21:00Z", "--state", "blocked",
+                "--did", "0", "--blocked", "1", "--ack", "none",
+                "--next", "2026-12-23T00:00Z", "--role", "orchestrator",
+                "--to", "orchestrator", "--repo", "banodoco/otto", "--issue", "176",
+                "--run", "r-1", "--actor", "orchestrator", "--actor-session", "s-orch",
+                "--body-file", str(body))
+        self.assertEqual(status, 0)
+        self.assertIn("slot=s@2026-12-22T21:00Z", stdout)
+        self.assertIn("gate banodoco/otto#935: cleared — merged (2026-12-22T17:03:11Z)", stdout)
+        self.assertIn("the next action is due", stdout)
+        self.assertNotIn("POSTED", stdout)
+        self.assertIn("declares nothing new and was not posted", stderr)
+        read.assert_called_once_with("/repos/banodoco/otto/issues/935")
+
+    def invoke(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, stdout.getvalue(), stderr.getvalue()
 
 
 if __name__ == "__main__":

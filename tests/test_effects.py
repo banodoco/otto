@@ -409,7 +409,88 @@ class FileEffectsTests(unittest.TestCase):
             self.effects.update_table_row(
                 self.root, "tasks.md", HEADER, "A-1", {"Route": "S"},
                 section="  ", task_id=True)
+        for bad_kwargs in (dict(match="any"), dict(match=""), dict(match=None),
+                           dict(heading_level=0), dict(heading_level=7),
+                           dict(heading_level=True), dict(heading_level="3")):
+            with self.subTest(bad_kwargs=bad_kwargs), self.assertRaises(ValueError):
+                self.effects.update_table_row(
+                    self.root, "tasks.md", HEADER, "A-1", {"Route": "S"},
+                    task_id=True, **bad_kwargs)
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_multi_table_match_all_and_heading_level_3(self):
+        phase1 = ("| Task / outcome | Route | Progress |\n"
+                  "| --- | --- | --- |\n"
+                  "| **P1-1** First | N | [ ] pending |\n")
+        phase2 = ("| Task / outcome | Route | Progress |\n"
+                  "| --- | --- | --- |\n"
+                  "| **P2-1** Second | N | [ ] pending |\n")
+        archive = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **P2-1** Old copy | N | [x] archived |\n")
+        doc = ("## Task index\n\n### Phase 1\n\n" + phase1
+               + "\n### Phase 2\n\n" + phase2)
+        self.path.write_text(doc, encoding="utf-8")
+
+        # Default match="one" still refuses multiple same-header tables.
+        default_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(default_effect).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
+
+        # match="all" updates the unique row in Phase 2 and replays cleanly.
+        all_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True, match="all")
+        self.assertEqual(all_effect.apply(), "tasks.md")
+        expected = doc.replace(
+            "| **P2-1** Second | N | [ ] pending |",
+            "| **P2-1** Second | N | [x] done |")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+        self.assertFalse(all_effect.needed())
+        self.assertIsNone(all_effect.apply())
+
+        # tick_table_row supports match="all" too.
+        tick = self.effects.tick_table_row(
+            self.root, "tasks.md", HEADER, "P1-1", task_id=True, match="all")
+        self.assertEqual(tick.apply(), "tasks.md")
+        self.assertIn("| **P1-1** First | N | [x] pending |",
+                      self.path.read_text(encoding="utf-8"))
+
+        # section + match="all" isolates ## Task index from ## Archive,
+        # while whole-document match="all" still refuses duplicate keys.
+        with_archive = doc + "\n## Archive\n\n" + archive
+        self.path.write_text(with_archive, encoding="utf-8")
+        dup_effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True, match="all")
+        self.assertFalse(self.run_effects(dup_effect).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), with_archive)
+
+        scoped_all = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] done"}, task_id=True,
+            section="Task index", match="all")
+        self.assertEqual(scoped_all.apply(), "tasks.md")
+        updated = self.path.read_text(encoding="utf-8")
+        self.assertIn("| **P2-1** Second | N | [x] done |", updated)
+        self.assertIn("| **P2-1** Old copy | N | [x] archived |", updated)
+
+        # heading_level=3 scopes directly to ### Phase 2 even when ### Phase 1
+        # shares the same key.
+        same_key_doc = ("## Task index\n\n### Phase 1\n\n" + phase2
+                        + "\n### Phase 2\n\n" + phase2)
+        self.path.write_text(same_key_doc, encoding="utf-8")
+        level3 = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "P2-1",
+            {"Progress": "[x] phase2"}, task_id=True,
+            section="Phase 2", heading_level=3)
+        self.assertEqual(level3.apply(), "tasks.md")
+        updated3 = self.path.read_text(encoding="utf-8")
+        self.assertEqual(updated3.count("[x] phase2"), 1)
+        self.assertGreater(updated3.index("[x] phase2"),
+                           updated3.index("### Phase 2"))
 
 
 class RestEffectsTests(unittest.TestCase):
@@ -706,7 +787,7 @@ class RestEffectsTests(unittest.TestCase):
 class RestInstallationTokenTests(unittest.TestCase):
     """A raw GitHub App installation token (``ghs_``) cannot read ``/user``.
 
-    ``_board_credentials`` must then prove read access to the exact target
+    ``board_credentials`` must then prove read access to the exact target
     repository instead — never fall through on a matched login — while poster
     identity stays fail-closed on the posted item's author.
     """
@@ -799,7 +880,7 @@ class RestInstallationTokenTests(unittest.TestCase):
         transport = self.effects._BoardTransport(REPO, COMMENTS, {"body": "message"}, MARK, issues=False)
         spec = SimpleNamespace(operation_id="op", binding_digest="digest",
                                destination=Destination("github", COMMENTS, self.POSTER, self.POSTER))
-        with patch.object(self.effects, "_api", lambda *args, **kwargs: posted):
+        with patch.object(self.effects, "github_api", lambda *args, **kwargs: posted):
             with self.assertRaisesRegex(SendError, "^confirmation"):
                 transport.send(spec, "attempt", b"{}", Credentials(spec.destination),
                                follow_redirects=False)
@@ -819,11 +900,11 @@ class RestInstallationTokenTests(unittest.TestCase):
         path = self.store_path.resolve()
         for poster in ("fixture-poster", "foo-bar", "a1", self.POSTER):
             with self.subTest(poster=poster), patch.dict(os.environ, {"OTTO_BOARD_POSTER": poster}):
-                self.assertEqual(self.effects._board_binding(), (path, poster.lower()))
+                self.assertEqual(self.effects.board_binding(), (path, poster.lower()))
         for poster in ("[bot]", "foo[other]", "foo[bot]bar", "foo[]", "foo[bot", "foo bar", ""):
             with self.subTest(poster=poster), patch.dict(os.environ, {"OTTO_BOARD_POSTER": poster}):
                 with self.assertRaises(ValueError):
-                    self.effects._board_binding()
+                    self.effects.board_binding()
 
 
 class FakeGhResult:
@@ -1004,7 +1085,7 @@ class GhCliTransportTests(unittest.TestCase):
         destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
                                   "fixture-poster")
         with self.assertRaisesRegex(ValueError, "^credentials"):
-            self.effects._api("GET", "/repos/" + REPO, credentials=Credentials(destination))
+            self.effects.github_api("GET", "/repos/" + REPO, credentials=Credentials(destination))
         self.assertEqual(self.load()["calls"], [])
 
     def test_preflight_probes_the_target_repository_and_never_user(self):
@@ -1084,7 +1165,7 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual(self.load()["issues"][0]["body"], "multiline\nbody\n\n" + MARK)
         self.assertEqual(effect.confirmed_result()["number"], "900")
         target = "/repos/" + REPO + "/issues/900"
-        creds = self.effects._gh_board_credentials(self.effects.Destination(
+        creds = self.effects.gh_board_credentials(self.effects.Destination(
             "github", target + "/comments", "fixture-poster", "fixture-poster"))
         self.effects._board_edit_issue(target, "linked", creds)
         self.assertEqual(self.load()["issues"][0]["body"], "linked")
@@ -1092,17 +1173,17 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual(edit[3:6], ["900", "--repo", REPO])
 
     def test_mode_keeps_raw_tokens_on_the_rest_path(self):
-        self.assertEqual(self.effects._board_transport_mode(), "gh")
+        self.assertEqual(self.effects.board_transport_mode(), "gh")
         with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "", "GH_TOKEN": "raw-token"}):
-            self.assertEqual(self.effects._board_transport_mode(), "rest")
+            self.assertEqual(self.effects.board_transport_mode(), "rest")
         with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "",
                                      "GITHUB_TOKEN": "raw-token"}):
-            self.assertEqual(self.effects._board_transport_mode(), "rest")
+            self.assertEqual(self.effects.board_transport_mode(), "rest")
         with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "rest"}):
-            self.assertEqual(self.effects._board_transport_mode(), "rest")
+            self.assertEqual(self.effects.board_transport_mode(), "rest")
         with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "sqlite"}):
             with self.assertRaises(ValueError):
-                self.effects._board_transport_mode()
+                self.effects.board_transport_mode()
 
     def test_a_hostile_body_stays_data_and_never_becomes_arguments(self):
         self.board_issue()
@@ -1261,7 +1342,7 @@ class ContinuationEffectsTests(unittest.TestCase):
             store = self.effects._BoardRoutingStore(self.store_path)
             link = store.metadata("segment", f"{REPO}#{predecessor}")["link"]
             self.assertEqual(link["state"], "attempted")
-            receipt = store.read(self.effects._successor_marker(REPO, predecessor))
+            receipt = store.read(self.boards.successor_marker(REPO, predecessor))
             self.assertEqual(receipt.state, "confirmed")
             self.assertEqual(receipt.confirmation.provider_id, str(link["successor"]))
             self.assertEqual(link["receipt"]["provider_id"], str(link["successor"]))
@@ -1284,7 +1365,7 @@ class ContinuationEffectsTests(unittest.TestCase):
         route = store.metadata("message", "message_id: " + message.message_id)
         self.assertEqual(route["issue"], number)
         if number != 7:
-            back = self.boards._continuation_link(self.issues[number]["body"], "predecessor")
+            back = self.boards.continuation_link(self.issues[number]["body"], "predecessor")
             link = store.metadata("segment", f"{REPO}#{back['issue']}")["link"]
             self.assertEqual(link["state"], "linked")
             self.assertEqual(link["successor"], number)
@@ -1321,11 +1402,11 @@ class ContinuationEffectsTests(unittest.TestCase):
 
     def reader(self):
         # New credential/reader instance through the same provider boundary.
-        creds = self.effects._board_credentials(self.effects.Destination(
+        creds = self.effects.board_credentials(self.effects.Destination(
             "github", ISSUES + "/7", "fixture-poster", "fixture-poster"))
         return self.boards.ConditionalBoardReader(
             lambda endpoint, etag: self.boards.FetchResult(
-                200, None, self.effects._api("GET", endpoint, credentials=creds)),
+                200, None, self.effects.github_api("GET", endpoint, credentials=creds)),
             scope="fixture", cache_dir=None)
 
     def test_capacity_successor_readback_restart_and_old_message_replay(self):
@@ -1351,9 +1432,45 @@ class ContinuationEffectsTests(unittest.TestCase):
         self.assertIsNone(replay)
         self.assertIn("/issues/7#issuecomment-", confirmed["url"])
         self.assertEqual(self.counts(), (1, 4, 1))
+        refusal = self.effects.comment_issue(REPO, 7, "raw", "raw-new")
         with self.assertRaisesRegex(ValueError, "managed board segment"):
-            self.effects.comment_issue(REPO, 7, "raw", "raw-new").apply()
+            refusal.needed()
         self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_board_comment_routes_a_managed_segment_to_the_logical_writer(self):
+        # A native board-comment write to an enrolled segment is refused, but
+        # the same builtin dispatches through the logical writer when a run is
+        # bound, so a new transition marker on a declared board still lands.
+        from otto import builtins
+        self.post("one")
+        self.assertIsNotNone(
+            self.effects._BoardRoutingStore(self.store_path).metadata("segment", f"{REPO}#7"))
+        body = self.boards.format_message(self.message("rt2"))
+        comments = len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")])
+        with self.assertRaisesRegex(ValueError, "managed board segment"):
+            builtins.board_comment(REPO, 7, body, "message_id: rt2").needed()
+        self.assertEqual(
+            len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")]), comments)
+        routed = builtins.board_comment(REPO, 7, body, "message_id: rt2",
+                                        run="run-1", logical_board="logical-1")
+        self.assertTrue(routed.needed())
+        result = routed.apply()
+        self.assertEqual(result, self.comments[7][-1]["html_url"])
+        self.assertEqual(self.comments[7][-1]["body"], body)
+        self.assertEqual(
+            len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/comments")]),
+            comments + 1)
+
+    def test_board_comment_needs_a_run_to_route_through_the_logical_writer(self):
+        # Without a run the builtin stays native: a non-positive root is refused
+        # by the logical writer's own argument check, so the native path proves
+        # the run gate by never reaching _BoardRouter.
+        from otto import builtins
+        native = builtins.board_comment(REPO, 7, "Act\n\nmessage_id: gate", "message_id: gate")
+        self.assertTrue(native.needed())
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            builtins.board_comment(REPO, 0, "Act\n\nmessage_id: gate", "message_id: gate",
+                                   run="run-1", logical_board="logical-1").needed()
 
     def test_concurrent_rollover_and_duplicate_message_single_winner(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -1385,7 +1502,7 @@ class ContinuationEffectsTests(unittest.TestCase):
             first.apply()
         self.assertIsNone(first.confirmed_result())
         self.assertEqual(self.counts(), (1, 0, 0))
-        self.assertIsNone(self.boards._continuation_link(self.issues[7]["body"], "successor"))
+        self.assertIsNone(self.boards.continuation_link(self.issues[7]["body"], "successor"))
         self.lose_patch = True  # remote assignment succeeds; reply is lost
         result, confirmed = self.post("cross")
         self.assertIn("/issues/8#issuecomment-", result)
@@ -1504,6 +1621,18 @@ class ContinuationEffectsTests(unittest.TestCase):
             self.post(identity)
         self.assertEqual([len(self.comments[n]) for n in (7, 8)], [3, 1])
         self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_board_post_accepts_mixed_case_repository_url(self):
+        mixed_repo = "Example/Scratch"
+        self.issues[7]["repository_url"] = "https://api.github.com/repos/" + mixed_repo
+        self.issues[7]["html_url"] = f"https://github.com/{mixed_repo}/issues/7"
+        effect = self.boards.post_message(
+            mixed_repo, 7, self.message("mixed-case"), run="run-1",
+            actor="worker", actor_session="worker-session", logical_board="logical-1")
+        self.assertTrue(effect.needed())
+        result = effect.apply()
+        self.assertIn("/issues/7#issuecomment-", result)
+        self.assertIsNotNone(effect.confirmed_result())
 
 
 if __name__ == "__main__":

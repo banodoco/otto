@@ -1,8 +1,10 @@
 """TP-5: the shared reader and task-contract diagnostics."""
 from collections import Counter
+from pathlib import Path
 import unittest
 
-from otto.templates import TaskRow, read_task_rows, _task_contract_errors
+from otto.ids import LocatedError, SourceLocation
+from otto.templates import TaskRow, _cells, read_task_rows, _task_contract_errors
 
 
 HEADER = "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
@@ -93,3 +95,67 @@ class TaskRowTests(unittest.TestCase):
             "tasks.md:3: task contract: task row must have the same number of cells as its header",
             "tasks.md:4: task contract: task row must start with a valid task ID",
         ])
+
+
+class FalseEmptyTableTests(unittest.TestCase):
+    """The blank line under a separator must refuse, never read as an empty table."""
+
+    def test_blank_line_under_the_separator_refuses_instead_of_reading_empty(self):
+        # Red control: before the fix this exact text read as () -- _tables ends
+        # the row run at the blank line, so FIRST and SECOND were both lost.
+        text = HEADER + RULE + "\n" + FIRST + SECOND
+        with self.assertRaises(LocatedError) as caught:
+            read_task_rows(text)
+        self.assertEqual(caught.exception.source, SourceLocation("tasks.md", 4))
+        self.assertEqual(
+            str(caught.exception),
+            "tasks.md:4: orphan table row in tasks.md: the header at line 1 is "
+            "separated from its rows by a blank line, which would silently read "
+            "as an empty table; remove the blank line")
+
+    def test_a_second_table_header_under_the_blank_line_is_not_refused(self):
+        text = HEADER + RULE + "\n| Task | State |\n| --- | --- |\n| **A-1** standing | Open |\n"
+        self.assertEqual(read_task_rows(text),
+                         (TaskRow("A-1", "standing", "", "", "", "", "", 6, True),))
+
+    def test_a_genuinely_empty_table_or_prose_after_the_blank_line_is_not_refused(self):
+        self.assertEqual(read_task_rows(HEADER + RULE), ())
+        self.assertEqual(read_task_rows(HEADER + RULE + "\nNot a table.\n"), ())
+
+    def test_unescaped_literal_pipes_are_surfaced_as_malformed(self):
+        row = ("| BC-4a **Gate facts.** Return exactly `pending | cleared | unknown` "
+               "with authoritative evidence. | X | BC-3 | Scope | Proof | [ ] |\n")
+        self.assertEqual(len(_cells(row)), 8)
+        text = HEADER + RULE + row
+        self.assertEqual([(r.task_id, r.well_formed) for r in read_task_rows(text)],
+                         [("BC-4a", False)])
+        self.assertEqual(diagnostics(text), [
+            "tasks.md:3: task contract: task row must have the same number of cells as its header"])
+
+    def test_a_pipe_free_cell_keeps_the_row_well_formed(self):
+        row = ("| BC-4a **Gate facts.** Return exactly `pending, cleared, unknown` "
+               "with authoritative evidence. | X | BC-3 | Scope | Proof | [ ] |\n")
+        self.assertEqual(len(_cells(row)), 6)
+        rows = read_task_rows(HEADER + RULE + row)
+        self.assertEqual([(r.task_id, r.well_formed) for r in rows], [("BC-4a", True)])
+        self.assertIn("`pending, cleared, unknown`", rows[0].outcome)
+
+    def test_the_comms_lines_task_table_reads_every_row_well_formed(self):
+        path = (Path(__file__).resolve().parents[1]
+                / "dev/projects/comms-lines-and-cli/tasks.md")
+        text = path.read_text(encoding="utf-8")
+        rows = read_task_rows(text)
+        self.assertEqual([row.task_id for row in rows], [
+            "BC-0", "BC-2", "BC-2.1", "BC-3", "BC-4a", "BC-5", "CL-1", "CL-2",
+            "CL-3", "CL-4a", "CL-3a", "CL-5", "CL-4b", "R"])
+        self.assertTrue(all(row.well_formed for row in rows))
+        gate = next(row for row in rows if row.task_id == "BC-4a")
+        self.assertIn("`pending, cleared, unknown`", gate.outcome)
+        # The tasks table's Depends on column names rows in this file only, so
+        # the pack stays green under the strict task-contract check.
+        ids = {row.task_id for row in rows}
+        for row in rows:
+            for dependency in row.depends_on.replace("—", "").split(","):
+                if dependency.strip():
+                    self.assertIn(dependency.strip(), ids)
+        self.assertEqual(diagnostics(text), [])

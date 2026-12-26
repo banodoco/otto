@@ -58,6 +58,10 @@ message once, to one addressee; follow [boards](boards.md#message-format) for id
 and replay. Use [check-in](check-in.md#report-by-role) for continuing versus milestone
 reporting.
 
+The one contract, stated once in [check-in](check-in.md#the-reporting-contract) and repeated verbatim:
+
+**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+
 ## Record decisions
 
 Keep the current ruling in its canonical plan or brief; a board message points to the ruling and exact evidence, rather than becoming a second progress record. Read a changed ruling at its source. If the owner is unavailable, the [decisions ledger procedure](owner-unavailable.md) records provisional choices without authorizing blocked work. Use [hand over](hand-over.md) to transfer custody.

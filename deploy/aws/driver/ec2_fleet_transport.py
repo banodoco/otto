@@ -51,6 +51,39 @@ PROMPT_LIMIT_BYTES = 3000
 MIN_MINUTES = 10
 MAX_MINUTES = 120
 
+#: The fraction of an outer lease a worker-side job must keep in reserve for its
+#: own finalization (flush the session, upload ``$OMP_OUT``, report a terminal
+#: status). Astra §1: the inner deadline is derived from the **actual outer
+#: lease, including setup time**, and reserving a fixed ten minutes breaks a
+#: ten-minute job — so the reserve is a fraction with a cap.
+INNER_RESERVE_FRACTION = 0.15
+
+#: The largest reserve, in seconds, the inner-deadline derivation will hold
+#: back: ``min(INNER_MAX_RESERVE_SECONDS, 15% of the lease)``, so a 10-minute
+#: job reserves 90s and never 600s.
+INNER_MAX_RESERVE_SECONDS = 600
+
+#: The workspaces a ``ready`` probe may report on: the operator home or the
+#: astrid checkout. A host that predates workspace-aware readiness answers
+#: ``UNKNOWN`` for either without requiring a Lambda or CloudFormation change.
+READINESS_WORKSPACES = ("home", "astrid")
+
+#: The workspace-readiness verdicts. ``READY`` and ``NOT_READY`` are evidence a
+#: host supplied; ``UNKNOWN`` is the honest answer when no evidence is
+#: available (a legacy host, an unprovisioned workspace, an older function).
+READINESS_STATES = ("READY", "NOT_READY", "UNKNOWN")
+
+#: A readiness verdict normalised from a host's reply, however it spells it. The
+#: first token that matches a known state wins, so ``READY``, ``ready`` and
+#: ``workspace-ready`` all read as ``READY``.
+_READINESS_TOKENS = {
+    "ready": "READY",
+    "not_ready": "NOT_READY",
+    "notready": "NOT_READY",
+    "not-ready": "NOT_READY",
+    "unknown": "UNKNOWN",
+}
+
 #: The bounded extension window, in minutes, an ``extend`` call may request.
 MAX_EXTEND_MINUTES = 480
 
@@ -407,6 +440,98 @@ def _bounded_extend_minutes(value: Any) -> int:
     return value
 
 
+def compute_inner_job_timeout(lease_minutes: int, requested_timeout: float | None = None) -> float:
+    """The inner job deadline (seconds), derived from the **outer** lease (Astra §1).
+
+    The outer lease covers setup time as well as the job, so a worker-side
+    deadline that equals the lease leaves nothing for finalization and a job is
+    killed mid-upload. The inner deadline holds back a reserve of
+    ``min(INNER_MAX_RESERVE_SECONDS, INNER_RESERVE_FRACTION * lease_seconds)`` —
+    ``90`` seconds of a 10-minute lease, never a fixed ``600`` — and is
+    ``lease_seconds - reserve``.
+
+    ``requested_timeout`` is an explicit worker-side budget; when it is shorter
+    than the derived deadline it wins, so a caller can always ask for less (but
+    never quietly for more than the lease allows).
+    """
+
+    if isinstance(lease_minutes, bool) or not isinstance(lease_minutes, int):
+        raise ValidationError("lease_minutes must be an integer", field="lease_minutes")
+    if not MIN_MINUTES <= lease_minutes <= MAX_MINUTES:
+        raise ValidationError(
+            f"lease_minutes must be between {MIN_MINUTES} and {MAX_MINUTES}",
+            field="lease_minutes",
+        )
+    lease_seconds = float(lease_minutes) * 60.0
+    reserve = min(float(INNER_MAX_RESERVE_SECONDS), lease_seconds * INNER_RESERVE_FRACTION)
+    derived = lease_seconds - reserve
+    if requested_timeout is None:
+        return derived
+    if isinstance(requested_timeout, bool) or not isinstance(requested_timeout, (int, float)):
+        raise ValidationError("requested_timeout must be a number of seconds",
+                              field="requested_timeout")
+    if requested_timeout <= 0:
+        raise ValidationError("requested_timeout must be positive", field="requested_timeout")
+    return min(derived, float(requested_timeout))
+
+
+def workspace_readiness(instance_id: str, workspace: str, reply: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A workspace-aware readiness verdict from one host's ``ready`` reply.
+
+    The transport ``ready`` probe is unchanged: this reads whatever evidential
+    fields the host supplied — ``workspace``, ``workspaces``, ``readiness`` or a
+    top-level ``ready`` — and reports ``READY`` / ``NOT_READY`` / ``UNKNOWN``.
+    A **legacy host** that predates workspace-aware probing supplies none of
+    them and answers ``UNKNOWN`` honestly, so no Lambda or CloudFormation
+    redeploy is required to start reporting.
+    """
+
+    instance = _instance_id(instance_id)
+    name = _choice(workspace, READINESS_WORKSPACES, "workspace")
+    result: dict[str, Any] = {"instance_id": instance, "workspace": name, "state": "UNKNOWN"}
+    if not isinstance(reply, Mapping):
+        return result
+    raw: Any = None
+    known = reply.get("workspaces")
+    if isinstance(known, Mapping):
+        # A host that reports per-workspace evidence: this workspace's entry is
+        # the evidence, and a missing entry is no evidence at all.
+        raw = known.get(name)
+    elif reply.get("workspace") in (None, name) and "readiness" in reply:
+        # A host that reports one workspace's readiness directly. A bare
+        # top-level ``ready`` is *transport* readiness — whether the host can
+        # take a job at all — and is never workspace evidence.
+        raw = reply.get("readiness")
+    state = _readiness_state(raw)
+    if state is not None:
+        result["state"] = state
+        if isinstance(raw, Mapping):
+            for key in ("detail", "stage", "reason"):
+                if key in raw:
+                    result[key] = raw[key]
+        elif isinstance(raw, str) and raw.strip() and raw.strip().lower() not in _READINESS_TOKENS:
+            result["detail"] = raw.strip()
+    return result
+
+
+def _readiness_state(raw: Any) -> str | None:
+    """Normalise a host's readiness evidence to a known state, or ``None``."""
+
+    if isinstance(raw, bool):
+        return "READY" if raw else "NOT_READY"
+    if isinstance(raw, Mapping):
+        raw = raw.get("state", raw.get("status"))
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    token = raw.strip().lower().replace(" ", "_")
+    if token in _READINESS_TOKENS:
+        return _READINESS_TOKENS[token]
+    for part in re.split(r"[^a-z]+", token):
+        if part in _READINESS_TOKENS:
+            return _READINESS_TOKENS[part]
+    return None
+
+
 def _job_id(value: Any) -> str:
     if value is None:
         return uuid.uuid4().hex
@@ -697,9 +822,30 @@ class Ec2FleetTransport:
         return self._call("status", instance_id=_instance_id(instance_id))
 
     def ready(self, instance_id: str) -> Mapping[str, Any]:
-        """Report whether one host is reachable and idle enough for a job."""
+        """Report whether one host is reachable and idle enough for a job.
+
+        This is **transport readiness** and is unchanged: whether the host can
+        take a job at all. Workspace readiness (is the *astrid* checkout
+        present and current on this host?) is a separate probe — see
+        :meth:`ready_workspace` — and never narrows this one.
+        """
 
         return self._call("ready", instance_id=_instance_id(instance_id))
+
+    def ready_workspace(self, instance_id: str, workspace: str) -> dict[str, Any]:
+        """Report one host's readiness for ``workspace`` (``home`` or ``astrid``).
+
+        The transport ``ready`` probe is called unchanged; its reply is read for
+        whatever workspace evidence the host supplies and normalised to
+        ``READY`` / ``NOT_READY`` / ``UNKNOWN``. A legacy host supplies none and
+        reports ``UNKNOWN`` — no Lambda or CloudFormation redeploy is required
+        to start reporting, and an unavailable workspace is never reported as
+        ready.
+        """
+
+        name = _choice(workspace, READINESS_WORKSPACES, "workspace")
+        reply = self.ready(instance_id)
+        return workspace_readiness(instance_id, name, reply)
 
     # -- job operations ----------------------------------------------------
     def submit_job(
@@ -827,6 +973,8 @@ __all__ = [
     "Ec2FleetTransport",
     "FleetError",
     "FleetRefused",
+    "INNER_MAX_RESERVE_SECONDS",
+    "INNER_RESERVE_FRACTION",
     "INSTANCE_ID_PATTERN",
     "INSTANCE_TYPES",
     "Invocation",
@@ -839,6 +987,8 @@ __all__ = [
     "OWNER_PATTERN",
     "PAYLOAD_FILE_MODE",
     "PROMPT_LIMIT_BYTES",
+    "READINESS_STATES",
+    "READINESS_WORKSPACES",
     "RESUME_JOB_HEADER",
     "RetryPolicy",
     "SESSION_PROVIDERS",
@@ -850,6 +1000,8 @@ __all__ = [
     "build_invocation",
     "canonical_payload",
     "codex_models",
+    "compute_inner_job_timeout",
     "detect_aws_bin",
     "session_provider",
+    "workspace_readiness",
 ]

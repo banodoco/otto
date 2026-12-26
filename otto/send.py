@@ -11,6 +11,11 @@ The transport is trusted adapter code: it sends exactly the supplied bytes
 follows redirects itself, and verifies the actual provider identity, target
 and content before constructing a Confirmation. A list miss is not proof.
 No provider, consent policy, credential retrieval or clock is built into Otto.
+
+The typed port carries a payload and an operation identity produced by the
+calling codec — for boards that is ``otto.boards`` (its canonical envelope
+and ``message_marker``) as the first-party codec behind the Commit contract.
+This module never parses or formats a provider's message grammar itself.
 """
 from __future__ import annotations
 
@@ -296,6 +301,35 @@ class SQLiteStore:
     def release(self, spec, attempt_id):
         self._advance(spec, attempt_id, "reserved", "ready")
 
+    def reset_reserved(self, operation_id: str, attempt_id: str, *, evidence: str) -> SendRecord:
+        """Explicitly clear one orphaned pre-attempt reservation.
+
+        A row in ``reserved`` state with ``confirmation IS NULL`` was committed
+        strictly before ``attempt()`` and before any transport call. Refuses
+        any missing, non-reserved, confirmed or attempt-mismatched row so an
+        ``attempted`` or ``confirmed`` fence can never be cleared.
+        """
+        _public(operation_id)
+        _public(attempt_id)
+        _public(evidence)
+        with self._write() as db:
+            row = self._row(db, operation_id)
+            if (row is None or row[1] != "reserved" or row[2] != attempt_id
+                    or row[3] is not None):
+                raise SendError("custody")
+            count = db.execute(
+                "DELETE FROM sends "
+                "WHERE operation_id=? AND state='reserved' AND attempt_id=? "
+                "AND confirmation IS NULL",
+                (operation_id, attempt_id),
+            ).rowcount
+            if count != 1:
+                raise SendError("custody")
+        binding, state, row_attempt, _result, row_evidence = row
+        fields = json.loads(binding)
+        fields["destination"] = Destination(**fields["destination"])
+        return SendRecord(SendSpec(**fields), state, row_attempt, None, row_evidence)
+
     def attempt(self, spec, attempt_id):
         self._advance(spec, attempt_id, "reserved", "attempted")
 
@@ -507,7 +541,7 @@ def safe_send(spec: SendSpec, payload: bytes, *, store: Store, transport: Transp
             _authorize(authorize_send, spec, payload)
             creds = _credentials(credentials, spec.destination)
             _authorize(authorize_send, spec, payload)
-        except SendError:
+        except BaseException:
             # No transport call has been made, so releasing this reservation
             # is safe. If release fails, retain uncertain custody.
             _call("store", store.release, spec, attempt_id)

@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from otto import boards
+from otto.checkin import render_checkin
 from otto.boards import (
     ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
     FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
@@ -338,6 +339,23 @@ class BoardReadWatchTests(unittest.TestCase):
                          "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
                          "--cache-dir", str(cache or self.cache), *args])
         return code, out.getvalue(), err.getvalue()
+
+    def test_get_issue_accepts_mixed_case_repository_url_and_rejects_mismatch(self):
+        mixed = {
+            "number": 1,
+            "comments": 0,
+            "body": "",
+            "repository_url": "https://api.github.com/repos/PeterOmallet/2nd-Renaissance-Man",
+        }
+        reader = self.reader(lambda endpoint, etag: FetchResult(200, '"e1"', mixed), scope="mixed")
+        self.assertEqual(reader.get_issue("peteromallet/2nd-renaissance-man", 1)["number"], 1)
+
+        for bad_url in ("https://api.github.com/repos/other/repo", 123, None):
+            bad = dict(mixed, repository_url=bad_url)
+            bad_reader = self.reader(lambda endpoint, etag, payload=bad: FetchResult(200, None, payload),
+                                     scope=f"bad-{bad_url}")
+            with self.assertRaisesRegex(BoardReadError, "returned a malformed issue"):
+                bad_reader.get_issue("peteromallet/2nd-renaissance-man", 1)
 
     def test_cursor_watermark_and_proposed_scan(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
@@ -1118,6 +1136,68 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertTrue(scope.startswith("ctx-"))
         self.assertEqual(run.calls, [])
 
+    def test_broker_gh_scope_forwards_workspace_cwd_and_broker_timeout(self):
+        import subprocess
+        seen = []
+
+        def fake_run(command, **kwargs):
+            seen.append((list(command), kwargs))
+            if command[1:3] == ["auth", "token"]:
+                return subprocess.CompletedProcess(command, 4, stdout="", stderr="no raw token")
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps({"total_count": 1, "repositories": []}), stderr="")
+
+        self.cache.mkdir(parents=True, exist_ok=True)
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            scope = boards.board_credential_scope(cwd=self.cache)
+        self.assertEqual(scope, "ctx-gh-cli")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1][0], ["gh", "api", "--hostname", "github.com",
+                                      "/installation/repositories"])
+        self.assertEqual(seen[1][1].get("cwd"), str(self.cache))
+        self.assertGreaterEqual(seen[1][1].get("timeout", 0), 45)
+
+    def test_broker_gh_scope_retries_with_repository_when_outside_git_checkout(self):
+        import subprocess
+        calls = []
+
+        def fake_run(command, **_kwargs):
+            calls.append(list(command))
+            if command[1:3] == ["auth", "token"]:
+                return subprocess.CompletedProcess(command, 4, stdout="", stderr="no raw token")
+            if command[1:3] == ["-R", "banodoco/otto"]:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=json.dumps({"total_count": 1, "repositories": []}), stderr="")
+            return subprocess.CompletedProcess(
+                command, 1, stdout="", stderr="fatal: not a git repository")
+
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            scope = boards.board_credential_scope(repository="banodoco/otto")
+        self.assertEqual(scope, "ctx-gh-cli")
+        self.assertEqual(calls[1:], [
+            ["gh", "api", "--hostname", "github.com", "/installation/repositories"],
+            ["gh", "-R", "banodoco/otto", "api", "--hostname", "github.com",
+             "/installation/repositories"],
+        ])
+
+    def test_broker_gh_scope_rejects_malformed_repository_and_fails_closed(self):
+        import subprocess
+        calls = []
+
+        def fake_run(command, **_kwargs):
+            calls.append(list(command))
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr="refused")
+
+        with patch.dict(boards.os.environ, {}, clear=True), \
+                patch.object(boards.subprocess, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(BoardReadError, "credential context"):
+                boards.board_credential_scope(repository="--bad repo")
+        self.assertEqual(calls[1:], [
+            ["gh", "api", "--hostname", "github.com", "/installation/repositories"],
+        ])
+
     def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
         from otto.cli import main
         from otto.config import load_workspace
@@ -1685,6 +1765,76 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertIn("missing field 'result'", err.getvalue())
         self.assertIn("result: <value>", err.getvalue())
         effect.assert_not_called()
+
+    # BC-3: the advisory check-in lint at the authored seam. Every type the
+    # card names as an interrupt, plus a scheduled DEEP record, is warned about
+    # and still posted; only the routine STATUS check-in is refused.
+    _BC3_EXTRAS = {"RULING": "A recorded ruling.", "ANSWER": "The answer to an ask.",
+                   "NACK": "A refusal.", "TOOL-FAULT": "A machinery fault."}
+    _BC3_WORKSPACE = (
+        'version = 1\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+        '[boards]\ndeep_dive_log = "example/board-repo#1"\n'
+        '[boards.types]\n' + "".join(f'{name} = "{text}"\n'
+                                    for name, text in _BC3_EXTRAS.items()))
+    _BC3_BROKEN = ("check-in: ok | slot=s@2026-12-22T18:00Z | did=2,3 | blocked=0 | "
+                   "ack=none | next=none\n")
+    _BC3_DEEP_FIELDS = ("window: 2026-12-22T00:00Z..2026-12-22T18:00Z\npattern: p\n"
+                        "evidence: e\nchange made: c\nescalation: none\n")
+    _BC3_URL = "https://example.invalid/comment/1"
+
+    def _bc3_post(self, kind, body):
+        from otto.cli import main
+
+        root = Path(self.tmp.name)
+        (root / "otto.toml").write_text(self._BC3_WORKSPACE, encoding="utf-8")
+        message = BoardMessage(run="run-1", message_id="m-1", from_role="author",
+                               to_role="manager", message_type=kind, reply_to=None,
+                               body=body, from_session="auth-1", to_session="mgr-1")
+        path = root / f"{kind}.txt"
+        path.write_text(format_message(message, extra_types=self._BC3_EXTRAS),
+                        encoding="utf-8")
+        with patch("otto.effects.logical_board_comment") as effect, \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            effect.return_value.confirmed_result.return_value = {"url": self._BC3_URL}
+            code = main(["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--actor", "author",
+                         "--actor-session", "auth-1", "--message-file", str(path)])
+        return code, out.getvalue(), err.getvalue(), effect
+
+    def test_bc3_a_routine_check_in_is_refused_before_any_write(self):
+        for body, diagnostic in (
+                (self._BC3_BROKEN, "did=2,3"),
+                (render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1)
+                 + "\n", "blocked=1"),
+                (render_checkin(state="idle", slot="s@2026-12-22T18:00Z") + "\n\n"
+                 + render_checkin(state="idle", slot="s@2026-12-22T18:00Z") + "\n",
+                 "claimed twice")):
+            with self.subTest(diagnostic=diagnostic):
+                code, out, error, effect = self._bc3_post("STATUS", body)
+                self.assertEqual(code, 1)
+                self.assertIn("REFUSED: malformed check-in", error)
+                self.assertIn(diagnostic, error)
+                self.assertEqual(out, "")       # nothing is written, nothing printed
+                effect.assert_not_called()
+
+    def test_bc3_an_urgent_message_whose_lint_fails_is_still_posted(self):
+        for kind in ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED", "TOOL-FAULT",
+                     "NACK", "DEEP"):
+            with self.subTest(kind=kind):
+                body = self._BC3_BROKEN + (self._BC3_DEEP_FIELDS if kind == "DEEP" else "")
+                code, out, error, effect = self._bc3_post(kind, body)
+                self.assertEqual(code, 0)
+                self.assertIn("check-in lint warning", error)
+                self.assertIn(f"{kind} posted anyway", error)
+                self.assertEqual(out, f"created: {self._BC3_URL}\n")
+                effect.assert_called_once()
+
+    def test_bc3_a_structurally_valid_check_in_posts_without_a_warning(self):
+        code, out, error, effect = self._bc3_post(
+            "STATUS", render_checkin(state="blocked", slot="s@2026-12-22T18:00Z", blocked=1)
+            + "\ngate: banodoco/otto#932\n")
+        self.assertEqual((code, error, out), (0, "", f"created: {self._BC3_URL}\n"))
+        effect.assert_called_once()
 
     # HB-2d (issue #346): GO/RESERVE/RELEASE task: must be a bare row ID.
     _HB2D_TYPES = {

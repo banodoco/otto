@@ -31,11 +31,13 @@ call site) is tracked in the card; this module exports the seams it consumes.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_flow_lines,
-                      parse_checkin, render_checkin, render_dive_brief as render_dive_brief)
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_checkin,
+                      lint_flow_lines, parse_evidence, parse_pulse, render_checkin,
+                      render_dive_brief as render_dive_brief)
 from .correspondence import CorrespondenceError as CorrespondenceError
 from .correspondence import resolve_declared_line
 
@@ -499,6 +501,11 @@ DEEP_TYPE = "DEEP"
 #: linted for ``FLOW:`` lines (a typed dispatch payload that merely mentions
 #: ``FLOW`` is a value, not an authored prompt).
 REQUEST_TYPE = "REQUEST"
+#: The board type a **routine** check-in carries: the terminal ``STATUS`` line.
+#: Only its structural problems are refused at the authored seam; every other
+#: type -- each interrupt type and a scheduled ``DEEP`` -- is warned about and
+#: still posted, so the advisory lint can never hide an emergency.
+ROUTINE_TYPE = "STATUS"
 
 
 def require_log_home(kind: str, target: str, log: str | None) -> None:
@@ -533,6 +540,251 @@ def lint_authored_request(kind: str, body: str) -> list[str]:
     return lint_flow_lines(body) if kind == REQUEST_TYPE else []
 
 
+def lint_authored_checkin(body: str) -> list[str]:
+    """Structural problems in an **authored** check-in body, or an empty list.
+
+    The check-in lint (:func:`otto.checkin.lint_checkin`) lives in the same
+    stratum as this module, so the authored-write seams reach it here rather
+    than importing a pack from above their own layer. Like
+    :func:`lint_authored_request`, it only inspects; the caller decides what a
+    problem means for its message type (a routine ``STATUS`` refuses, an
+    interrupt warns).
+    """
+    return lint_checkin(body)
+
+
+# --------------------------------------------------------------------------- #
+# BC-4a -- gate facts from the one shared predicate contract.
+#
+# A ``gate:`` evidence line (``otto.checkin.parse_evidence``) records the
+# **prerequisite** a role is waiting on, repository-qualified
+# (``banodoco/otto#935``). At posting time that recorded gate is evaluated
+# against the provider's authoritative state and reported with an honest
+# three-way verdict:
+#
+# * ``cleared`` -- a **merged** prerequisite, carrying its authoritative merge
+#   time and its repository-qualified evidence. It removes the justification for
+#   waiting, so the next action is ``due``; it never claims the downstream task
+#   complete.
+# * ``pending`` -- open, or **closed but not merged** (a merge is the one thing
+#   that clears a gate).
+# * ``unknown`` -- an API failure, a missing page or insufficient permission.
+#   There is no fallback to a cached or guessed answer, so ``unknown`` is never
+#   reported as ``cleared``.
+#
+# The evaluation reads only the gate facts *already recorded* on the role's
+# prior board record (``recorded_gates_for``), so a refused post is never
+# required for the obligation to exist. Asks are read through
+# ``otto.correspondence.outstanding`` -- the one correspondence reader -- and
+# this module adds no second outstanding view, request scanner or ledger.
+# --------------------------------------------------------------------------- #
+
+GATE_PENDING = "pending"
+GATE_CLEARED = "cleared"
+GATE_UNKNOWN = "unknown"
+GATE_VERDICTS = (GATE_PENDING, GATE_CLEARED, GATE_UNKNOWN)
+
+#: ``owner/repo#number`` -- the repository-qualified prerequisite a ``gate:``
+#: line records. ``number`` is GitHub's own positive integer.
+GATE_REFERENCE = re.compile(
+    r"^([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*)#([1-9][0-9]*)$")
+
+
+@dataclass(frozen=True)
+class GateReference:
+    """One repository-qualified prerequisite, parsed from a ``gate:`` line."""
+
+    repository: str
+    number: int
+
+    @property
+    def reference(self) -> str:
+        return f"{self.repository}#{self.number}"
+
+
+def parse_gate_reference(value) -> GateReference | None:
+    """Parse ``owner/repo#number`` into a :class:`GateReference` (``None`` otherwise)."""
+    if isinstance(value, GateReference):
+        return value
+    match = GATE_REFERENCE.match(str(value or "").strip())
+    if match is None:
+        return None
+    return GateReference(repository=match.group(1), number=int(match.group(2)))
+
+
+@dataclass(frozen=True)
+class GateObservation:
+    """The authoritative observation of one prerequisite at evaluation time.
+
+    ``found`` is ``False`` when the provider has no such page; ``merged``,
+    ``state`` and ``merged_at`` come from the provider's own payload; ``error``
+    names a read that could not complete (an API failure, a missing page or
+    insufficient permission). An observation that is not ``found``, or that
+    carries an ``error``, is ``unknown`` and can never be ``cleared``.
+    """
+
+    found: bool = True
+    merged: bool = False
+    state: str = "open"
+    merged_at: str | None = None
+    error: str | None = None
+
+
+def gate_observation(payload=None, *, error: str | None = None) -> GateObservation:
+    """Normalize one provider read into a :class:`GateObservation`.
+
+    ``payload`` is the provider's own page JSON -- a pull request (``merged`` /
+    ``merged_at``) or an issue carrying a ``pull_request`` sub-object -- an
+    already built :class:`GateObservation`, ``None`` for a missing page, or an
+    exception for a read that could not complete. Anything unrecognised is
+    ``unknown`` rather than guessed, so a malformed read is never mistaken for a
+    merge.
+    """
+    if isinstance(payload, GateObservation):
+        return payload
+    if error is not None:
+        return GateObservation(found=False, error=error)
+    if payload is None:
+        return GateObservation(found=False, error="missing page")
+    if isinstance(payload, BaseException):
+        return GateObservation(found=False, error=f"{type(payload).__name__}: {payload}")
+    if not isinstance(payload, Mapping):
+        return GateObservation(
+            found=False, error=f"unreadable provider payload ({type(payload).__name__})")
+    pull = payload.get("pull_request")
+    merged_at = payload.get("merged_at") or payload.get("mergedAt")
+    if isinstance(pull, Mapping):
+        merged_at = merged_at or pull.get("merged_at") or pull.get("mergedAt")
+    merged_at = str(merged_at) if merged_at else None
+    merged = bool(payload.get("merged")) or merged_at is not None
+    state = str(payload.get("state") or ("closed" if merged else "open")).strip().lower()
+    return GateObservation(found=True, merged=merged, state=state or "open",
+                           merged_at=merged_at)
+
+
+@dataclass(frozen=True)
+class GateVerdict:
+    """One prerequisite's honest three-way verdict at evaluation time."""
+
+    reference: str
+    verdict: str                    # pending | cleared | unknown
+    merged_at: str | None = None    # the authoritative merge time, when cleared
+    evidence: str | None = None     # the repository-qualified evidence, when cleared
+    reason: str | None = None       # why pending or unknown
+
+    @property
+    def cleared(self) -> bool:
+        """Whether the prerequisite is **merged** -- the one thing that clears a gate."""
+        return self.verdict == GATE_CLEARED
+
+    @property
+    def due(self) -> bool:
+        """A cleared gate removes the justification for waiting, so the next action is due.
+
+        It never proves the downstream task complete.
+        """
+        return self.cleared
+
+    def to_dict(self) -> dict:
+        return {"reference": self.reference, "verdict": self.verdict,
+                "merged_at": self.merged_at, "evidence": self.evidence,
+                "reason": self.reason, "due": self.due}
+
+    def render(self) -> str:
+        """The one honest report line for this verdict."""
+        if self.verdict == GATE_CLEARED:
+            merged = self.merged_at or "merge time not reported"
+            return (f"gate {self.reference}: cleared — merged ({merged}); "
+                    f"evidence {self.evidence}; the next action is due")
+        if self.verdict == GATE_PENDING:
+            return f"gate {self.reference}: pending — {self.reason}"
+        return f"gate {self.reference}: unknown — {self.reason}; not cleared"
+
+
+def evaluate_gate(reference, observation) -> GateVerdict:
+    """The honest three-way verdict for one prerequisite, at evaluation time.
+
+    A **merged** prerequisite is ``cleared`` and carries its authoritative merge
+    time and its repository-qualified evidence (the reference itself). A
+    **closed-but-unmerged** -- or still open -- prerequisite is ``pending``. An
+    API failure, a missing page or insufficient permission is ``unknown`` and is
+    **never** ``cleared``.
+    """
+    parsed = parse_gate_reference(reference)
+    label = parsed.reference if parsed is not None else str(reference)
+    observed = gate_observation(observation)
+    if observed.error:
+        return GateVerdict(label, GATE_UNKNOWN, reason=observed.error)
+    if not observed.found:
+        return GateVerdict(label, GATE_UNKNOWN, reason="missing page")
+    if observed.merged:
+        return GateVerdict(label, GATE_CLEARED, merged_at=observed.merged_at,
+                           evidence=label)
+    if observed.state == "closed":
+        return GateVerdict(label, GATE_PENDING, reason="closed but not merged")
+    return GateVerdict(label, GATE_PENDING,
+                       reason=f"{observed.state or 'open'}; not merged")
+
+
+def evaluate_recorded_gates(facts, *, observe=None) -> tuple[GateVerdict, ...]:
+    """Evaluate the gate facts **already recorded** on a prior board record.
+
+    ``facts`` are raw ``gate:`` values in written order (``recorded_gates_for``);
+    ``observe`` is the caller's one reader of a prerequisite's authoritative
+    state, ``parse_gate_reference(value) -> observation``. A reader that raises,
+    or a caller with no reader at all, yields ``unknown`` -- never ``cleared`` --
+    so nothing is cached or guessed and the obligation is derived from the
+    recorded gate rather than from a refusal.
+    """
+    verdicts = []
+    for value in facts or ():
+        parsed = parse_gate_reference(value)
+        if parsed is None:
+            verdicts.append(GateVerdict(str(value), GATE_UNKNOWN,
+                                        reason="not a repository-qualified prerequisite"))
+            continue
+        if observe is None:
+            verdicts.append(GateVerdict(parsed.reference, GATE_UNKNOWN,
+                                        reason="no reader configured"))
+            continue
+        try:
+            observed = observe(parsed)
+        except Exception as exc:  # a failed read is unknown, never a cached answer
+            verdicts.append(GateVerdict(parsed.reference, GATE_UNKNOWN,
+                                        reason=f"{type(exc).__name__}: {exc}"))
+            continue
+        verdicts.append(evaluate_gate(parsed, observed))
+    return tuple(verdicts)
+
+
+def render_gate_report(verdicts) -> tuple[str, ...]:
+    """The honest report lines for a set of gate verdicts (empty when none)."""
+    return tuple(verdict.render() for verdict in verdicts or ())
+
+
+def gate_report(facts, *, observe=None) -> tuple[str, ...]:
+    """Evaluate recorded gate facts and render their honest verdict lines."""
+    return render_gate_report(evaluate_recorded_gates(facts, observe=observe))
+
+
+def recorded_gate_facts(text) -> tuple[str, ...]:
+    """The ``gate:`` facts one body records, in written order (never inferred)."""
+    return tuple(parse_evidence(text)["gate"])
+
+
+def recorded_gates_for(records, *, role: str) -> tuple[str, ...]:
+    """The gate facts already recorded on ``role``'s most recent check-in.
+
+    The obligation is read from the record that is **already on the board**, so
+    no refused post is required for it to exist; an absent prior line records no
+    gate and evaluates to nothing rather than to a guess.
+    """
+    message = _previous_checkin_record(records, role)
+    if message is None:
+        return ()
+    return recorded_gate_facts(getattr(message, "body", "") or "")
+
+
 @dataclass(frozen=True)
 class CheckinPlan:
     """A check-in line and the post it closes, resolved before any network call."""
@@ -542,6 +794,9 @@ class CheckinPlan:
     body: str
     message_id: str
     reason: str | None = None
+    #: The gate facts already recorded on the role's prior record (BC-4a); the
+    #: caller evaluates them at posting time through the one shared predicate.
+    gate_facts: tuple[str, ...] = ()
 
 
 def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
@@ -557,18 +812,31 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     ``records`` is the recipient-unfiltered board read (``otto.boards.read_messages``);
     the role's previous ``check-in:`` line is found among the records it authored.
     A read that **failed** must be raised by the caller, never passed here as an
-    empty tuple: an empty tuple means "no prior line", which posts. A supplied
-    substantive ``body`` is **never** suppressed -- it always posts, whatever the
-    count comparison says; only a bodyless pulse with nothing changed is silent.
+    empty tuple: an empty tuple means "no prior line", which posts.
+
+    ``body`` is the authored prose and its ``did-ref:``/``gate:``/``ask:`` evidence
+    below the line, and the decision is **semantic** (BC-3): the pulse posts when
+    it declares a delta -- a non-zero ``did``, an ``ack``, a different ``state``,
+    ``blocked`` count or normalized blocker identity, no prior line, or a finished
+    promise -- and stays silent when the only thing that moved is the ``slot`` or
+    the wording. A silent pulse still returns its line, so silence closes the slot
+    and the receipt carries the current slot.
+
+    The plan also carries the gate facts **already recorded** on the role's prior
+    record (``gate_facts``, BC-4a). The caller evaluates them at posting time
+    through the one shared predicate (:func:`evaluate_recorded_gates`), so the
+    obligation is derived from the recorded gate rather than from a refusal.
     """
     line_name = f"checkin:{workspace}:{role}:{slot}"
     line = render_checkin_line(fields)
-    current = parse_checkin(line) or fields
+    composed = line if not body else f"{line}\n\n{body}"
+    current = parse_pulse(composed) or fields
     previous = _previous_checkin(records, role)
-    post = bool(str(body or "").strip()) or not is_unchanged(previous, current)
+    post = not is_unchanged(previous, current)
     reason = None if post else f"unchanged since {previous.get('slot')}"
-    return CheckinPlan(post=post, line=line, body=line if not body else f"{line}\n\n{body}",
-                       message_id=line_name, reason=reason)
+    return CheckinPlan(post=post, line=line, body=composed,
+                       message_id=line_name, reason=reason,
+                       gate_facts=recorded_gates_for(records, role=role))
 
 
 def render_checkin_line(fields: dict) -> str:
@@ -580,15 +848,29 @@ def render_checkin_line(fields: dict) -> str:
         next_at=fields.get("next"))
 
 
-def _previous_checkin(records, role: str) -> dict | None:
-    """The role's most recent ``check-in:`` line among the parsed board records."""
+def _previous_checkin_record(records, role: str):
+    """The role's most recent ``check-in:``-bearing board record, or ``None``.
+
+    The record itself is returned (not only its fields) so callers can read the
+    evidence lines beneath the line -- the pulse comparison reads the blocker
+    identities, and the gate evaluation reads the recorded ``gate:`` facts.
+    """
     for message, _created_at in records:
         if getattr(message, "from_role", None) != role:
             continue
-        parsed = parse_checkin(getattr(message, "body", "") or "")
-        if parsed:
-            return parsed
+        if parse_pulse(getattr(message, "body", "") or ""):
+            return message
     return None
+
+
+def _previous_checkin(records, role: str) -> dict | None:
+    """The role's most recent ``check-in:`` line among the parsed board records.
+
+    The pulse is read with its evidence, so the comparison sees the previous
+    blocker identities rather than only the previous count.
+    """
+    message = _previous_checkin_record(records, role)
+    return None if message is None else parse_pulse(getattr(message, "body", "") or "")
 
 
 @dataclass(frozen=True)

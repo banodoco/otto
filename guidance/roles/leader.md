@@ -49,6 +49,16 @@ Report tested changes, decisions and blocks.
 
 **Qualifier delegation is one line: dispatch shards in parallel.** When a qualification audit covers more than one shard, the Release Lead dispatches the shard workers **in parallel** and returns **one** `ACCEPT`/`HOLD` verdict over them all — never a serial walk that reports shard one, then shard two, then shard three. A serial verdict is a finding in its own right, not a slower acceptable path: the `#5722` class of stall was exactly a Qualifier auditing shards one after another while the release waited on the last one alone. The Lead names the shard workers and the single verdict in the same ruling; the delegation needs no receipt machinery beyond that one instruction line.
 
+## Release Lead liveness and replacement routing
+
+**The Initiative Lead never shadow-manages lanes inside a release — and it owns keeping each Release Lead alive.** Those are two halves of one mandate, not a tension. Staying out of a release's decisions is *why* the Initiative Lead is the right actor to notice that the release has gone quiet: it holds the only seat with cross-release visibility that carries no single-release call.
+
+At each check-in and at every `12h` Deep Dive, the Initiative Lead reads the liveness of every Release Lead under its initiative — its board's last post, its host and wake binding, the work queued on it — and acts on a stall:
+
+- **Nudge once.** If a Release Lead has been silent for **≥1 full cadence cycle** (its `6h` Deep Dive missed once) with open asks or queued work, post **one** `type: REQUEST` on that Release Lead's board with a concrete reply-by deadline and the exact decision or movement wanted. One nudge, addressed to the role, never a stream of them.
+- **Escalate a dead Release Lead once.** If the Release Lead stays silent past that reply-by, or its host or wake binding is broken, the Initiative Lead raises **one** `vacancy / re-host` `REQUEST` to the **Chairman** — naming the Release Lead's board, host ID, last post timestamp, and the work queued behind it. The Initiative Lead has no fleet IAM and **never re-hosts the Release Lead directly**.
+- **Track to claim.** The Initiative Lead tracks recovery until a replacement Release Lead has claimed the board and reported its first movement, then hands the release back to its own Lead. It never absorbs the stalled Release Lead's single-release decisions while the seat is vacant — the vacancy is escalated, not filled by the layer above.
+
 ## Scope
 
 One `Lead` role covers every delivery lead; only the scope changes. An **Initiative Lead** is the title of a Lead at workspace scope: where one release is active it is that workspace's Lead, with no layer added; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. Its operating rules — the bounded programme sweep and its intake cap, the daily programme zoom-out, the anti-shadow-PM timeout, the two-proposal owner queue with its "do nothing" option, and its workspace-neutral model triggers — are [Programme triage](../workstreams/programme-triage.md). A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
@@ -90,6 +100,21 @@ At each check-in boundary, pull **one cross-lane digest** over the agreed window
 - **Escalate only genuine scope, spend or publication decisions** to the owner, each with your recommendation ([authority and permission](../operating-contract.md#authority-and-permission)).
 
 - **Leave routine supervision to the lane orchestrators.** Nudge one through its own board; the digest names who acts next, it does not replace them.
+
+At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the Lead:
+
+- **RIGHT** — which **product or qualification** stage moved since the last check-in, with the receipt that proves it (merged PR, gate passed, intake row landed).
+- **WRONG** — the **critical path** item: the single thing the release's next stage waits on, its owner and its cause.
+- **NOW** — the one **ruling, `FEED`/`DRAIN` prompt or redirect** you issued this pass, with its receipt.
+- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates, followed by one [closed-loop carry-over line](../workstreams/check-in.md#closed-loop-carry-over) per open loop.
+
+### Own every approved PR until merged
+
+An **approved pull request is owned work, not a finished one.** From the moment a PR is approved it belongs to the Lead that owns its release, and it stays owned until it is **merged** — never abandoned as "not 100%-green". **Cancelled CI is not a failed PR:** a cancelled check run is infrastructure, not a verdict, so it is re-run, split, or landed through the four-condition path, and it is never a reason to leave an approved PR sitting. A PR approved and then parked with no recorded reason is an open loop on the Lead, carried hourly in `LAST` until its `expect` artifact (the merge) exists.
+
+**The `blocked` count must equal your open `WRONG` items.** The machine line's `blocked=<n>` is arithmetic, not prose: it is the count of items currently under `WRONG`. A `WRONG` line with `blocked=0` — or a `blocked` count with no matching `WRONG` item — is inconsistent and reads as a false liveness claim, exactly the class where a stalled item is listed as the critical path while the line reports nothing blocked.
+
+**Deep dives carry the loops.** The **Release Lead owns the `6h` Deep Dive** and the **Initiative Lead owns the `12h` Deep Dive**, each as its own scheduled top-level session, and each dive **carries the open loops hourly** until their `expect` artifacts exist ([cadence](../settings.md#check-in-cadence)). There are **no per-orchestrator dives** — a Lead's dive covers the level below it in one pass, never one dive per lane.
 
 ## Standby Lead
 
