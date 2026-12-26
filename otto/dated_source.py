@@ -26,8 +26,9 @@ from .markdown import markdown_heading_anchors
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
-_HEADER = {"schema", "workspace", "record", "source", "item"}
-_COMMON = {"id", "kind", "intent", "needs", "hold", "follow_up", *TIMES}
+_HEADER = {"schema", "workspace", "record", "source"}
+_TIMING = {"intent", "follow_up", *TIMES}
+_COMMON = {"id", "kind", "needs", "hold", *_TIMING}
 _ACTION = _COMMON | {"assignee", "next_actor", "action", "subject", "holder", "generation"}
 _FIELDS = {"task": _ACTION, "request": _ACTION | {"section", "summary"},
            "block": _COMMON | {"summary", "members"}}
@@ -299,19 +300,37 @@ def _task_inventory(visible, source):
     return tasks
 
 
-def _items(data, companion, body):
-    workspace, record, source = data["workspace"], data["record"], data["source"]
-    visible = _visible(body)
-    tasks = _task_inventory(visible, source)
-    task_ids = set(tasks)
+def _entries(data):
+    # Only the owning record can supply this identity. It is never a work ID
+    # that another item, block or event can name.
+    if "timing" in data:
+        timing = data["timing"]
+        _require(isinstance(timing, dict) and timing.keys() <= _TIMING,
+                 "expected a timing table with only dates, intent and follow_up")
+        yield dict(timing, kind="record", id=data["record"], summary=data["record"])
+    if "item" not in data:
+        return
     _require(isinstance(data["item"], list) and data["item"], "empty or invalid item list")
     for item in data["item"]:
         _require(isinstance(item, dict), "expected item table")
         kind = _text(item.get("kind"), "kind")
         _require(kind in _FIELDS and item.keys() <= _FIELDS[kind],
                  f"unknown kind or fields for {kind}")
-        key = _id(item.get("id"))
-        ref = _qualified(workspace, record, key)
+        yield item
+
+
+def _items(data, companion, body):
+    workspace, record, source = data["workspace"], data["record"], data["source"]
+    visible = _visible(body)
+    tasks = _task_inventory(visible, source)
+    task_ids = set(tasks)
+    for item in _entries(data):
+        kind = item["kind"]
+        if kind == "record":
+            ref = f"{workspace}::{record}"
+        else:
+            key = _id(item.get("id"))
+            ref = _qualified(workspace, record, key)
         intent = item.get("intent", "proposed")
         _require(intent in ("proposed", "confirmed"), f"{ref}: invalid intent")
         for field in ("assignee", "next_actor", "follow_up"):
@@ -319,7 +338,7 @@ def _items(data, companion, body):
                 actor(item[field])
         _binding(item)
         if intent == "confirmed":
-            _require("follow_up" in item and (kind == "block" or "assignee" in item),
+            _require("follow_up" in item and (kind in ("block", "record") or "assignee" in item),
                      f"{ref}: confirmed item needs accountable roles")
         _require(item.get("action", "work") in ("work", "input", "review", "approval"),
                  f"{ref}: invalid action")
@@ -347,7 +366,8 @@ def _items(data, companion, body):
                 node["line"], node["source_subject"] = _section(
                     body, visible, _text(item.get("section"), "section"))
             else:
-                _require(node["members"], f"{ref}: expected nonempty members")
+                if kind == "block":
+                    _require(node["members"], f"{ref}: expected nonempty members")
                 node["source_subject"] = _digest(title)
         yield ref, node
     _require(not tasks, f"{source}: incomplete task inventory")
@@ -361,7 +381,7 @@ def _events(data, nodes):
                  "missing or unknown event fields")
         _id(event["id"])
         ref = _qualified(data["workspace"], data["record"], _id(event["item"]))
-        _require(ref in nodes and nodes[ref]["kind"] != "block", "unknown event item")
+        _require(ref in nodes and nodes[ref]["kind"] in ("task", "request"), "unknown event item")
         kind = _text(event["kind"], "event kind")
         _require(kind in _EVENTS, "invalid event kind")
         _require(("offer" in event) == (kind in ("acknowledge", "refuse")),
@@ -467,7 +487,8 @@ def _bundle(fd, paths, overrides):
         _require(path.name == "commitments.toml", "expected a commitments.toml path")
         try:
             data = tomllib.loads(capture(path))
-            _require(_HEADER <= data.keys() <= _HEADER | {"event", "zone"}
+            _require(_HEADER <= data.keys() <= _HEADER | {"event", "zone", "item", "timing"}
+                     and ("item" in data or "timing" in data)
                      and data["schema"] == SCHEMA, "invalid header or schema")
             _require(data["workspace"] == workspace, "workspace mismatch")
             record = _record(data["record"])

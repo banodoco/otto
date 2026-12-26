@@ -40,6 +40,12 @@ schema = "otto.commitments.v1"
 workspace = "studio"
 record = "project:launch"
 source = "projects/launch/tasks.md"
+zone = "Europe/London"
+
+[timing]
+intent = "proposed"
+follow_up = "role:producer"
+deadline = "2027-01-15T17:00:00+00:00"
 
 [[item]]
 id = "L-1"
@@ -87,6 +93,8 @@ check_at = "2027-01-14T10:00:00Z"
 intent = "proposed"
 ```
 
+The whole launch is due Friday at 17:00. The review task L-4 has its own Thursday deadline. Reschedule one by its own key. The other date stays put.
+
 After the brief is chosen, both drafts can proceed concurrently. A reviewer needs the entire block. A document can depend on only the visuals. For example, put this beside a brief with a single `## Next action` heading. Select both sources for review.
 
 ```toml
@@ -117,6 +125,7 @@ Use one UTF-8 `commitments.toml` beside each selected Markdown source, one selec
 | --- | --- |
 | `schema`, `workspace` | Use `otto.commitments.v1` and the exact local `[workspace].name` from `otto.toml`. Resolve a workspace name to one trusted root. |
 | `record`, `source` | Use the stable typed record, such as `project:launch`, `piece:trailer` or a durable local `document:portfolio` alias. Use a workspace-relative Markdown path with forward slashes. Reject escapes and ambiguous aliases. |
+| `[timing]` | Optional timing for the whole project, piece or document. Use only the five date fields below, `intent` and `follow_up`. The key is `workspace::record`. Confirmed timing requires a follow-up owner. |
 | `id` | Unique within the record. Use ASCII letters and digits with single internal hyphens or dots. Preserve case. An actor, date or heading can change without changing this ID. Never reuse a retired key. |
 | `kind = "task"` | Match every ID in the selected table exactly once. The table owns the outcome, route, prerequisites, scope, proof and progress. Preserve completed and superseded rows. |
 | `kind = "request"` | Supply a short actionable `summary` and `section` matching exactly one live second-level heading without the `## ` prefix. Multiple requests can share that section. Record decisions and evidence in the source. |
@@ -125,6 +134,13 @@ Use one UTF-8 `commitments.toml` beside each selected Markdown source, one selec
 | `action` | For tasks and requests use `work` (default), `input`, `review` or `approval`. A review does not grant approval. |
 | `assignee`, `next_actor`, `follow_up` | Performer, optional different actor who owes the next step, and accountable holder. Use `person:…`, `agent:…` or `role:…` with lowercase slugs. A confirmed task or request needs an assignee and follow-up. A confirmed block needs follow-up only. Resolve roles against real appointments. |
 | `needs` | Additional required IDs. Union with comma-separated source prerequisites. Use local IDs within a record and `workspace::record::id` elsewhere. Select referenced records in the same workspace. Cross-workspace links remain unknown pending verified identity, permission and freshness. |
+
+### Which date belongs where
+
+- If the whole launch must ship by Friday, put the deadline in `[timing]` on `studio::project:launch`. This also works for a plan or document without any tasks. Omit `[[item]]` when there are no items. Keep every task mapped if the selected source has a task table.
+- If the owner must review both drafts by Thursday, use `studio::project:launch::L-4`. Give the drafts their own times. To hold a group until a particular instant, put `not_before` on the block.
+- A record date describes the overall schedule. It never grants a task, adds a dependency or moves another date. Use the existing source policy and task or block gates for execution constraints. A parent needs a separate explicit grant for the record key and each visible field.
+- Set header fields such as `zone` before opening a table. Older dated-work readers reject a table they do not recognise. Verify support in an isolated reader before adopting `[timing]`. Companions that omit it retain their existing item keys and output.
 
 ### Source evidence and custody
 
@@ -135,7 +151,7 @@ Use one UTF-8 `commitments.toml` beside each selected Markdown source, one selec
 
 ### Dates
 
-Quote every date. Set a source `zone` such as `"Europe/London"` above the first item when civil boundaries are agreed. Keep it consistent across selected records. Civil start, check and due boundaries stay unresolved without that zone. Leave unknown fields out. Preserve tentative windows, recurrence, publication slots, recorded timestamps and actual completion in their original records. Do not turn a relative horizon, `TBD` or an observation date into a deadline.
+Quote every date. Set a source `zone` such as `"Europe/London"` above the first table when civil boundaries are agreed. Keep it consistent across selected records. Civil start, check and due boundaries stay unresolved without that zone. Leave unknown fields out. Preserve tentative windows, recurrence, publication slots, recorded timestamps and actual completion in their original records. Do not turn a relative horizon, `TBD` or an observation date into a deadline.
 
 | Field | Meaning |
 | --- | --- |

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import dated_source
 
 
-DATES = ("plan_day", "not_before", "target", "deadline", "check_at")
+DATES = dated_source.TIMES
 _DECISIONS = ("input", "review", "approval")
 _REPLIES = ("acknowledge", "refuse")
 _MISSING_VERSION = re.compile(
@@ -341,10 +341,24 @@ def _project(node, events, now, display, results, times, cutoff):
     row.update(actor=actor, holder=holder, generation=generation, reasons=[], successors=[],
                releases=[], handoff=None, blocking=[k for k in node["requires"] if k not in results],
                unresolved=[k for k in node["requires"] if not k.startswith(key.split("::")[0] + "::")])
+    row["date_flags"] = flags = _timing(node, now, display)
+    if node["kind"] == "record":
+        # Owning records have dates, but no occurrence, action or result. A
+        # project deadline cannot complete a task or invalidate a decision.
+        if events:
+            raise ValueError("record timing cannot receive events")
+        if "unresolved_time" in flags:
+            row["reasons"].append("source timezone required")
+        if row["intent"] == "proposed":
+            row["reasons"].append("proposal only")
+        row.update(state="record" if row["intent"] == "confirmed" else "proposed",
+                   eligible=False, completed=False, occurrence=None, fingerprint=None,
+                   history=[], stale_events=[], pending_events=[], receipt=None, event=None,
+                   offer=None)
+        return row
     after = max((times[k] for k in node["requires"] if k in times), default=None)
     identity = _identity(node, results, holder, generation)
     row.update(_receipts(node, events, cutoff, holder, generation, identity, after))
-    row["date_flags"] = flags = _timing(node, now, display)
     for start in node["starts"]:
         if start != node.get("not_before"):
             inherited = _timing(dict(not_before=start, source_zone=node.get("source_zone")), now, display)
@@ -367,7 +381,7 @@ def _project(node, events, now, display, results, times, cutoff):
 
 def _releases(item, rows):
     """One change may finish several joins. Never count them as extra actions."""
-    if item["completed"] or item["kind"] == "block" or item["state"] not in (
+    if item["completed"] or item["kind"] in ("block", "record") or item["state"] not in (
         "ready", "proposed", "acknowledged", "offered"
     ):
         return []
@@ -430,6 +444,8 @@ def event_record(bundle, *, item, kind, actor, evidence, event_id, subject, at, 
     recorded_at = recorded_at or at
     if not isinstance(item, str) or item not in bundle["nodes"]:
         raise ValueError("select an existing qualified item")
+    if bundle["nodes"][item]["kind"] == "record":
+        raise ValueError("record timing cannot receive events")
     dated_source.actor(actor)
     if not (isinstance(evidence, str) and evidence and evidence.isprintable()
             and evidence == evidence.strip()):

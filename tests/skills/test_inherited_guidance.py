@@ -218,6 +218,8 @@ class RealPackageTests(unittest.TestCase):
         weekly = docs["otto:references/plan-week"]
         self.assertIn("../workstreams/dated-work.md", weekly.body)
         self.assertIn("plan_day", weekly.body)
+        self.assertIn("[timing]", weekly.body)
+        self.assertIn("[timing]", stream.body)
         self.assertIn("follow-up owner", weekly.body)
         body = docs["otto:references/dated-work"].body
         project, brief = [tomllib.loads(part.split("```", 1)[0])
@@ -229,6 +231,9 @@ class RealPackageTests(unittest.TestCase):
         items = {item["id"]: item for item in project["item"]}
         self.assertEqual([row.split()[1] for row in rows],
                          [key for key, item in items.items() if item["kind"] == "task"])
+        self.assertEqual(project["timing"], {"intent": "proposed", "follow_up": "role:producer",
+                                             "deadline": "2027-01-15T17:00:00+00:00"})
+        self.assertEqual(items["L-4"]["deadline"], "2027-01-14T14:00:00+00:00")
         self.assertEqual(items["drafts"]["members"], ["L-2", "L-3"])
         self.assertEqual(items["L-4"]["needs"], ["drafts"])
         self.assertEqual(brief["item"][0]["needs"], ["studio::project:launch::L-2"])

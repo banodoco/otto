@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Decision record](inputs.md) · [First assignments and acceptance example](start.md)
 
-**Task ids:** PT-01 through PT-19, split into the 33 original delivery rows and seven corrective rows below, plus the owner decision PT-GO and the three reviews RS1, RS2 and R. Each split row is a separately provable result. No parent row duplicates its progress.
+**Task ids:** PT-01 through PT-19, split into the 33 original delivery rows and seven corrective rows below, plus the owner decision PT-GO and the three reviews RS1, RS2 and R. Each split row is a separately provable result. No parent row duplicates its progress. PT-20a through PT-20d cover the subsequent [project timestamp change](inputs.md#project-timestamps-after-the-pilot).
 
 **Original critical path:** With equal durations, one initial longest chain was PT-01 → PT-02a → PT-02b → RS1 → PT-04a → PT-04b → PT-10b → PT-13b → PT-14b → PT-16b → PT-17 → R → PT-GO → PT-18 → PT-19. PT-03a runs alongside PT-02b. The synthetic day and RS2 can become limiting, as can edits, handoff proof, unavailable interfaces or real review latency. The two consumed HOLD verdicts now have explicit corrective paths. Each finding uses the original design or read as its input. Subsequent work joins all corrected outputs, since the negative verdict itself cannot discharge a task. Recompute from remaining durations at each handoff.
 
@@ -54,6 +54,10 @@
 | PT-GO Decide whether to admit the pilot | N | R | Owner, exact reviewed candidate, limited scope, rollback and end condition | Link an explicit go for the exact revision and scope. Deferral, refusal or a changed candidate keeps PT-18 held | [x] [limited manager action](https://github.com/banodoco/otto/issues/977#issuecomment-8100438961) |
 | PT-18 Conduct a limited pilot only with owner go | N | R, PT-GO | One reversible internal action and five explicit date scenarios | Reconcile a five-day fixture independently from any elapsed live observation. Prove rollback, no private disclosure and no unintended dispatch | [x] [local change and rollback](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723) |
 | PT-19 Decide expansion or hold | N | PT-18 | Owner, adoption evidence and remaining gaps | Record a dated decision, exclusions and support owner. No additional workspace activates implicitly | [x] [three sources only](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723) |
+| PT-20a Give the owning record a clock | S | PT-19 | Source schema, identity and validation | Accept an independent date with or without a task table. Reject invented task identities, edges and events | [x] [source tests](../../../tests/test_record_timing_source.py) |
+| PT-20b Edit a record independently | X | PT-19 | Targeted dates and conflict reports | Reject stale edits, preserve task evidence and flag work later than the project deadline | [x] [edit tests](../../../tests/test_record_timing_edit.py) |
+| PT-20c Read the record with exact permissions | S | PT-19 | Week, day and permitted parent reads | Keep offsets and typed identities. Never widen a grant from a task to its owner | [x] [reader tests](../../../tests/test_record_timing_consumers.py) |
+| PT-20d Prove the combined schedule | X | PT-20a, PT-20b, PT-20c | Source, graph and shared guidance | Move the project during a handoff, insert a timed block and preserve the results of completed work | [x] [integration tests](../../../tests/test_record_timing_work.py) |
 
 ## Assignment notes
 

@@ -8,6 +8,7 @@ and their dispositions. This page contains only synthetic data.
 ~~~sh
 git rev-parse HEAD 'HEAD^{tree}'
 python3 -B -m unittest discover -s tests -p 'test_dated*.py'
+python3 -B -m unittest discover -s tests -p 'test_record_timing*.py'
 python3 -B -m unittest discover -s tests -p test_strata_dag.py
 python3 -B -m unittest discover -s tests -p test_cli_flag_allowlist.py
 python3 -B -m unittest discover -s tests -p test_task_rows.py
@@ -23,6 +24,7 @@ git diff --check
 | Boundary | Reproducible check | Expected result |
 | --- | --- | --- |
 | Identity and admission | [Source cases](../tests/test_dated_source.py) and [inventory cases](../tests/test_dated_inventory_edges.py) | A project maps every row. A brief can also have timed outcomes. Broken headers, orphaned rows, remote members and cycles fail. Prose waits and rejected proof never release the next action. |
+| Project timing | [Source](../tests/test_record_timing_source.py), [work](../tests/test_record_timing_work.py), [edits](../tests/test_record_timing_edit.py) and [consumers](../tests/test_record_timing_consumers.py) | A project, its task and a new block retain independent timestamps. Moving the project preserves receipts and handoffs. Parent visibility needs a separate grant. |
 | Human and agent views | [CLI](../tests/test_dated_cli.py) and [presentation](../tests/test_dated_presentation_edges.py) | The same key and effective gates drive both outputs. A source day crossing a display boundary and a block start use the same instant in a day and week. |
 | Input, fan-out and return | [Receipt tests](../tests/test_dated_work.py) and [reviewed patch rehearsal](../tests/test_dated_roundtrip.py) | A releases C and V together. A required print check changes both role views and the eligible set. One member releases E. Both trigger a single review D. Reopening the other member preserves E. |
 | Writer and interruption | [Edit](../tests/test_dated_edit.py), [insertion](../tests/test_dated_insert.py) and [recovery](../tests/test_dated_recovery_edges.py) | A stale token or an incompatible holder fails before writing. Retrying an accepted event has one effect. An obsolete proof cannot complete a later version. A reviewed insertion changes both files together in the disposable copy. |

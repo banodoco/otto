@@ -48,6 +48,14 @@ Three disjoint technical lanes rechecked the frozen candidate. Source and portfo
 
 The private workspace compatibility checks used each source's existing rules and separate dated-work reader. An older catalogue was matched and upgraded in an isolated rehearsal only. The owner-facing week, proposed dates and source history remain private. Any later deployment needs its own accepted configuration and reviewed changes. Retire a local reader by returning to the earlier installation and preserving source receipts. Withdraw a grant at its source, then verify the next authorised read omits it.
 
+## Project timestamps after the pilot
+
+On 26 December 2026 the owner clarified that a project needs its own precise timestamps alongside its tasks. The previous pilot already supported tasks, requests and blocks. A record-level milestone in the calendar carried only a civil day. The manager split this follow-up into three parallel changes and one integration check. The previous three verdicts remain attached only to their original candidates.
+
+The companion now uses a proposed `[timing]` table for this project's own schedule. The manager chose 20:00 UTC on 26 December as the target for preparing the follow-up candidate. PT-01 retains its separate coordination check. Neither date grants a start or sets a live delivery deadline. No task inherits the project date.
+
+For the reproducible proof run `python3 -B -m unittest discover -s tests -p 'test_record_timing*.py'` from the repository root. Read `python3 -B -m otto.cli --root dev today --week 2026-12-21 --zone UTC --json` to compare `otto-dev::project:dated-tasks-and-blocks` and `otto-dev::project:dated-tasks-and-blocks::PT-01`. The project is a non-executable record. The original task, source evidence and all prior dependencies retain their identities. The [qualification checks](../../../docs/dated-work-proof.md) include source, editing, exact audience grants, a live-shaped handoff and a new group with its own dates.
+
 ## Existing ownership and waits
 
 | Interface | Reuse and outstanding dependency |
