@@ -5,6 +5,13 @@ workspace = "otto-dev"
 record = "project:dated-tasks-and-blocks"
 source = "projects/dated-tasks-and-blocks/tasks.md"
 
+# Manager's proposed readiness target for the project timing follow-up.
+[timing]
+plan_day = "2026-12-26"
+target = "2026-12-26T20:00:00Z"
+follow_up = "role:manager"
+intent = "proposed"
+
 [[item]]
 id = "PT-01"
 kind = "task"
@@ -317,5 +324,29 @@ id = "PT-19"
 kind = "task"
 action = "approval"
 assignee = "role:owner"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-20a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-20b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-20c"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-20d"
+kind = "task"
 follow_up = "role:manager"
 intent = "proposed"

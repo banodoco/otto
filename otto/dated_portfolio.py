@@ -23,7 +23,7 @@ _GRANT = {"schema", "workspace", "audience", "alias", "revision", "observed_at",
           "expires_at", "paths", "item"}
 _DATES = ("plan_day", "not_before", "target", "deadline", "check_at")
 _STATES = {"done", "held", "unknown", "waiting", "proposed", "later", "ready", "offered",
-           "acknowledged", "refused", "declined", "block"}
+           "acknowledged", "refused", "declined", "block", "record"}
 _UNAVAILABLE = (ValueError, KeyError, TypeError, OSError, OverflowError, RecursionError)
 
 

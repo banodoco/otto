@@ -1,7 +1,7 @@
 """Preview changes to local dated work. Never schedule, dispatch or publish.
 
 Writers cooperate through one workspace lock, even when they edit different
-companions. Events and single-item edits use the same read/preview/CAS path.
+companions. Events, record timing and item edits use the same read/preview/CAS path.
 A reviewed patch is the only output for wider source changes.
 """
 from __future__ import annotations
@@ -59,7 +59,8 @@ def _append(text, table, row):
             not isinstance(k, str) or not re.fullmatch("[a-z_]+", k) for k in row):
         raise ValueError(f"invalid {table} fields")
     newline = "\r\n" if "\r\n" in text else "\n"
-    body = [f"[[{table}]]", *(f"{k} = {_literal(row[k])}" for k in sorted(row))]
+    header = "[timing]" if table == "timing" else f"[[{table}]]"
+    body = [header, *(f"{k} = {_literal(row[k])}" for k in sorted(row))]
     return text + (newline if text.endswith("\n") else newline * 2) + newline.join(body) + newline
 
 
@@ -81,16 +82,24 @@ def _span(text, start):
 
 
 def _set_fields(text, item, fields):
-    """Splice values by parsed TOML paths, then verify the exact semantic delta."""
+    """Edit one [[item]], or the owning [timing] table when item is None."""
     if not isinstance(fields, dict) or not fields or set(fields) - _CONTROLS:
         raise ValueError("set requires planning fields only, never identity or assignment")
+    if item is None and set(fields).difference(_DATES):
+        raise ValueError("record timing accepts date fields only")
     doc, lines = parse_declaration(text, "commitments.toml")
-    index = next(i for i, row in enumerate(doc["item"]) if row["id"] == item)
-    row = doc["item"][index]
-    branch = ("item", index)
+    if item is None:
+        if "timing" not in doc:
+            if None in fields.values():
+                raise ValueError("cannot remove an absent timing field")
+            return _append(text, "timing", fields)
+        row, branch = doc["timing"], ("timing",)
+    else:
+        index = next(i for i, row in enumerate(doc["item"]) if row["id"] == item)
+        row, branch = doc["item"][index], ("item", index)
     offsets = [0, *(m.end() for m in re.finditer("\n", text))]
     header = offsets[lines.line(branch) - 1]
-    if not text[header:].lstrip(" \t").startswith("[["):
+    if not text[header:].lstrip(" \t").startswith("[" if item is None else "[["):
         raise ValueError("use a proposal patch for inline TOML tables")
     newline = "\r\n" if "\r\n" in text else "\n"
     changes, additions = [], []
@@ -114,8 +123,12 @@ def _set_fields(text, item, fields):
             additions.append(f"{key} = {_literal(value)}{newline}")
         row[key] = value
     if additions:
-        start = text.index("\n", header) + 1
-        changes.append((start, start, "".join(additions)))
+        start = text.find("\n", header) + 1
+        if start:
+            changes.append((start, start, "".join(additions)))
+        else:
+            # An empty [timing] table can end at its header without a newline.
+            changes.append((len(text), len(text), newline + "".join(additions).removesuffix(newline)))
     for left, right, value in sorted(changes, reverse=True):
         text = text[:left] + value + text[right:]
     if tomllib.loads(text) != doc:
@@ -143,18 +156,28 @@ def _changes(bundle, change):
     if set(change) not in ({"ref", "set"}, {"ref", "set", "actor"}):
         raise ValueError("expected ref/set with optional actor, companion/add or replace")
     ref = change["ref"]
-    if not isinstance(ref, str) or ref not in nodes:
-        raise ValueError("expected a selected qualified item ref")
-    node = nodes[ref]
     if "actor" in change:
         _actor(change["actor"])
+    if not isinstance(ref, str):
+        raise ValueError("expected a selected qualified item or record ref")
+    if ref not in nodes:
+        # A first [timing] proposal has no accountable role yet. An actor
+        # named on a task or supplied by the caller cannot confer that role.
+        for node in nodes.values():
+            if ref == f"{bundle['workspace']}::{node['record']}":
+                path = node["companion"]
+                return {path: _set_fields(files[path], None, change["set"])}, [
+                    "first record timing requires a reviewed patch"]
+        raise ValueError("expected a selected qualified item or record ref")
+    node = nodes[ref]
     if node.get("follow_up") and "actor" in change and change["actor"] != node["follow_up"]:
         raise ValueError("only the current follow_up may apply a targeted edit")
     reasons = []
     if not node.get("follow_up") or not change.get("actor"):
         reasons.append("no matching follow_up supplied")
     path = node["companion"]
-    return {path: _set_fields(files[path], node["id"], change["set"])}, reasons
+    item = None if node["kind"] == "record" else node["id"]
+    return {path: _set_fields(files[path], item, change["set"])}, reasons
 
 
 def _outside_mapping(bundle, path):
@@ -220,6 +243,8 @@ def _critical_path(bundle):
     """Longest structural chain in the selected graph, independent of durations."""
     lengths, previous = {}, {}
     for ref in bundle["order"]:
+        if bundle["nodes"][ref]["kind"] == "record":
+            continue
         known = (k for k in bundle["nodes"][ref]["requires"] if k in lengths)
         parent = max(known, key=lengths.get, default=None)
         previous[ref] = parent
@@ -247,6 +272,10 @@ def _conflicts(bundle, display):
             return local.astimezone(timezone.utc)
         return None
 
+    # A record deadline is a warning boundary for this companion only. It
+    # neither shifts its children's dates nor creates a dependency edge.
+    deadlines = {n["companion"]: (key, bound(n["deadline"], n["source_zone"], True))
+                 for key, n in bundle["nodes"].items() if n["kind"] == "record" and "deadline" in n}
     conflicts, dates, earliest = [], {}, {}
     for ref in bundle["order"]:
         n = bundle["nodes"][ref]
@@ -260,10 +289,17 @@ def _conflicts(bundle, display):
         if not zone and any(len(x) == 10 for x in [
                 *n["starts"], *(n[k] for k in ("deadline", "target", "check_at") if k in n)]):
             conflicts.append(dict(ref=ref, reason="unresolved source time zone"))
-        for field, stamp in (("target", target), ("check_at", bound(n.get("check_at"), zone)),
-                             ("plan_day", bound(n.get("plan_day"), display))):
+        schedule = (("target", target), ("check_at", bound(n.get("check_at"), zone)),
+                    ("plan_day", bound(n.get("plan_day"), display)))
+        for field, stamp in schedule:
             if due and stamp and stamp > due:
                 conflicts.append(dict(ref=ref, reason=f"{field} after deadline"))
+        if n["kind"] != "record" and n["companion"] in deadlines:
+            record, limit = deadlines[n["companion"]]
+            start = max((s for s in starts if s is not None), default=None)
+            for field, stamp in (*schedule, ("not_before", start), ("deadline", due)):
+                if limit and stamp and stamp > limit:
+                    conflicts.append(dict(ref=ref, record=record, reason=f"{field} after record deadline"))
         if target and any(start and start > target for start in starts):
             conflicts.append(dict(ref=ref, reason="earliest start after target"))
         for key in n["requires"]:

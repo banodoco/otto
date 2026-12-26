@@ -53,6 +53,23 @@ inputs have a content digest, separate from a Git commit. Verify the
 workspace's own status, local permissions, source policy and lifecycle
 before acting. A queued project, an active claim or a source hold still binds.
 
+## Give a project and a task different deadlines
+
+The example already has a deadline on the review task D. Preview a separate Friday deadline for the launch itself, then compare it with a change to the review alone.
+
+~~~sh
+python3 -B -m otto.cli --root examples/dated-work work edit \
+  '{"ref":"studio::project:launch","set":{"deadline":"2027-01-15T17:00:00Z"}}' \
+  --at 2027-01-11T09:00:00Z --zone UTC --json
+python3 -B -m otto.cli --root examples/dated-work work edit \
+  '{"ref":"studio::project:launch::D","actor":"role:producer","set":{"deadline":"2027-01-12T10:00:00-05:00"}}' \
+  --at 2027-01-11T09:00:00Z --zone UTC --json
+~~~
+
+The first preview adds a proposed `[timing]` table to the existing `commitments.toml`. Review it at source and name an accountable `follow_up` there before using targeted writes. The [full example](../guidance/references/dated-work.md#examples) shows where it goes. The second preview changes only D. Both leave the source untouched.
+
+A record appears under `workspace::record` in the week and day data. Use `kind = "record"` to distinguish these dates from assignments. Confirmed record timing has state `record`. It never counts as a ready task. A later child date can trigger a warning during an edit. No child is moved automatically.
+
 ## Add work once
 
 1. Read the source principles and decisions. Name the smallest output that can
@@ -73,7 +90,7 @@ before acting. A queued project, an active claim or a source hold still binds.
 4. Distinguish a day reserved for attention (`plan_day`), an earliest start
    (`not_before`), a desired finish (`target`), a promise (`deadline`)
    and a follow-up (`check_at`). Quote dates and instants in TOML. Set
-   `zone = "Europe/London"` before the first item for civil boundaries or
+   `zone = "Europe/London"` before the first table for civil boundaries or
    provide an instant with an explicit UTC offset. Civil starts and checks
    begin the source day. Civil deadlines and targets run through its end.
    A plan day stays on its written date. Missing source zones leave civil

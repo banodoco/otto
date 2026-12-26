@@ -71,8 +71,12 @@ def _selection(view, revision):
                  "invalid dated item")
         owner = sources.get(row["companion"])
         _require(owner and owner == row.get("record"), "item outside declared coverage")
-        key = dated_source._id(row.get("id"))
-        ref = f"{workspace}::{owner}::{key}"
+        if row.get("kind") == "record":
+            _require(row.get("id") == owner, "inconsistent dated identity")
+            ref = f"{workspace}::{owner}"
+        else:
+            key = dated_source._id(row.get("id"))
+            ref = f"{workspace}::{owner}::{key}"
         _require(ref == row.get("ref") and ref not in seen, "inconsistent dated identity")
         seen.add(ref)
         covered.add(owner)

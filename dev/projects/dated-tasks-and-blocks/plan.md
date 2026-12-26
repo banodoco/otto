@@ -23,6 +23,8 @@
 
 [Final review accepted the local candidate](https://github.com/banodoco/otto/issues/977#issuecomment-8100425599). The [pilot](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723) exercised a reversible manager edit and reproduced five working days on a simulated clock. The three sources retain their original release rules and owner decisions. The installed reader can prepare a private week now. Cross-workspace execution, additional sources and package deployment remain separate work.
 
+The [post-pilot change](inputs.md#project-timestamps-after-the-pilot) adds a separate clock to the whole project. Use the [current source format](../../../guidance/references/dated-work.md) with a reader that supports `[timing]`. The pilot links below retain their original revisions.
+
 ## Outcome and scope
 
 Open a day, see the work that needs you, answer at its source and see which people or agents can now proceed. Each request shows the exact subject, timing, evidence, immediate releases, responsible holder and person who will follow up. A contributor can insert a required check or a reusable group of tasks, preview the consequences and change a date without silently moving another commitment.
