@@ -904,9 +904,15 @@ class CommitJournal:
         "CREATE TABLE IF NOT EXISTS keys ("
         " key TEXT PRIMARY KEY, revision INTEGER NOT NULL,"
         " holder TEXT, generation INTEGER)",
+        # One intent is one ``(key, identity)`` at the *revision it was planned
+        # against*: the revision is part of the primary key so re-issuing the
+        # same content identity on top of a newer base (an ``A -> B -> A``
+        # write-back) is a fresh commit, not a false replay of the earlier one.
+        # A genuine retry names the same revision and still reconciles.
         "CREATE TABLE IF NOT EXISTS commits ("
         " identity TEXT NOT NULL, key TEXT NOT NULL, revision INTEGER NOT NULL,"
-        " state TEXT NOT NULL, receipt TEXT, PRIMARY KEY (key, identity))",
+        " state TEXT NOT NULL, receipt TEXT,"
+        " PRIMARY KEY (key, identity, revision))",
     )
 
     def __init__(self, path: PathLike | None = None):
@@ -954,13 +960,16 @@ class CommitJournal:
 
     @staticmethod
     def _scope_commits_by_key(db) -> None:
-        """Rebuild a ledger whose ``commits`` were unique by identity alone."""
+        """Rebuild a ledger whose ``commits`` predate the ``(key, identity, revision)`` key."""
         primary = {row[1] for row in db.execute("PRAGMA table_info(commits)") if row[5]}
-        if primary == {"key", "identity"}:
+        if primary == {"key", "identity", "revision"}:
             return
         db.execute("ALTER TABLE commits RENAME TO commits_unscoped")
         db.execute(CommitJournal._SCHEMA[1])
-        db.execute("INSERT INTO commits(identity, key, revision, state, receipt)"
+        # A re-scoped legacy row keeps its recorded revision; a duplicate
+        # ``(key, identity, revision)`` would collapse, but the old key never
+        # admitted one.
+        db.execute("INSERT OR REPLACE INTO commits(identity, key, revision, state, receipt)"
                    " SELECT identity, key, revision, state, receipt FROM commits_unscoped")
         db.execute("DROP TABLE commits_unscoped")
 
@@ -977,6 +986,24 @@ class CommitJournal:
     def _key_id(key: ResourceKey) -> str:
         return json.dumps(list(key.as_tuple()), separators=(",", ":"))
 
+    @staticmethod
+    def _prior_commit(db, key_id: str, identity: str, expected_revision: int):
+        """The row naming *this* intent's own commit at ``expected_revision``.
+
+        A retry re-presents the plan it was made from, so its reservation is
+        recorded at ``expected_revision`` (a replan after the commit) or
+        ``expected_revision + 1`` (the same plan retried, its acknowledgement
+        lost). A commit of the same content identity at any *other* revision is
+        a different intent on a different base -- an ``A -> B -> A`` write-back,
+        never a false replay of the earlier ``A`` -- and is left to the fresh
+        reservation below.
+        """
+        return db.execute(
+            "SELECT revision, state, receipt FROM commits"
+            " WHERE key=? AND identity=? AND revision IN (?, ?)"
+            " ORDER BY revision DESC LIMIT 1",
+            (key_id, identity, expected_revision, expected_revision + 1)).fetchone()
+
     def revision(self, key: ResourceKey) -> int:
         db, owned = self._read()
         if db is None:
@@ -990,18 +1017,19 @@ class CommitJournal:
         return 0 if row is None else int(row[0])
 
     def commit(self, identity: str, key: ResourceKey | None = None) -> dict | None:
-        """The record of ``identity`` on ``key`` (newest across keys when omitted)."""
+        """The record of ``identity`` on ``key`` (its newest revision when omitted)."""
         db, owned = self._read()
         if db is None:
             return None
         try:
             if key is None:
                 row = db.execute("SELECT key, revision, state, receipt FROM commits"
-                                 " WHERE identity=? ORDER BY rowid DESC",
+                                 " WHERE identity=? ORDER BY revision DESC, rowid DESC",
                                  (identity,)).fetchone()
             else:
                 row = db.execute("SELECT key, revision, state, receipt FROM commits"
-                                 " WHERE key=? AND identity=?",
+                                 " WHERE key=? AND identity=?"
+                                 " ORDER BY revision DESC, rowid DESC",
                                  (self._key_id(key), identity)).fetchone()
         finally:
             if owned:
@@ -1024,9 +1052,7 @@ class CommitJournal:
         """
         key_id = self._key_id(key)
         with self._write() as db:
-            prior = db.execute("SELECT revision, state, receipt FROM commits"
-                               " WHERE key=? AND identity=?",
-                               (key_id, identity)).fetchone()
+            prior = self._prior_commit(db, key_id, identity, expected_revision)
             if prior is not None:
                 if prior[1] == "applied":
                     return "replayed", (json.loads(prior[2]) if prior[2] else None)
@@ -1064,9 +1090,7 @@ class CommitJournal:
         primary_id = self._key_id(primary)
         ids = [self._key_id(key) for key in keys]
         with self._write() as db:
-            prior = db.execute("SELECT revision, state, receipt FROM commits"
-                               " WHERE key=? AND identity=?",
-                               (primary_id, identity)).fetchone()
+            prior = self._prior_commit(db, primary_id, identity, expected_revision)
             if prior is not None:
                 if prior[1] == "applied":
                     return "replayed", (json.loads(prior[2]) if prior[2] else None)
@@ -1103,12 +1127,16 @@ class CommitJournal:
     def complete_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
                       receipt: dict) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+        revision = int(receipt["revision"])
         with self._write() as db:
             for key in keys:
+                # The reservation wrote exactly one pending row per key at its
+                # new revision; state plus revision name it without ambiguity
+                # when an earlier revision shares the identity.
                 changed = db.execute(
                     "UPDATE commits SET state='applied', receipt=?"
-                    " WHERE key=? AND identity=? AND state='pending'",
-                    (encoded, self._key_id(key), identity)).rowcount
+                    " WHERE key=? AND identity=? AND revision=? AND state='pending'",
+                    (encoded, self._key_id(key), identity, revision)).rowcount
                 if changed != 1:
                     raise Refused("commit-state",
                                   f"commit {identity} is not pending; inspect before retry")
@@ -1120,10 +1148,12 @@ class CommitJournal:
     def record_partial_many(self, keys: "tuple[ResourceKey, ...]", identity: str,
                             receipt: dict) -> None:
         encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+        revision = int(receipt["revision"])
         with self._write() as db:
             for key in keys:
-                db.execute("UPDATE commits SET receipt=? WHERE key=? AND identity=?",
-                           (encoded, self._key_id(key), identity))
+                db.execute("UPDATE commits SET receipt=?"
+                           " WHERE key=? AND identity=? AND revision=?",
+                           (encoded, self._key_id(key), identity, revision))
 
 
 # -- the commit and its receipt -----------------------------------------------

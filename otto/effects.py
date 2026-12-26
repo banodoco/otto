@@ -34,7 +34,7 @@ import tempfile
 from .ids import RecordRef, SourceLocation
 from .tables import select_table
 from .templates import TASK_ID
-from .transitions import Effect
+from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
                    SendSpec, SQLiteStore, content_digest, safe_send)
 
@@ -125,7 +125,8 @@ def _publish(path, old, new):
             temporary.unlink(missing_ok=True)
 
 
-def _file_effect(root, path, description, transform, *, create=False):
+def _file_effect(root, path, description, transform, *, create=False,
+                 workspace=None, span="", schema="record-md-v1"):
     # Anchor the root now so a later cwd change cannot redirect a bound effect.
     root = Path(root).resolve(strict=True)
     _, relative = _target(root, path)
@@ -153,7 +154,30 @@ def _file_effect(root, path, description, transform, *, create=False):
                 return None
             return relative if _publish(target, old, new) else None
 
-    return Effect(f"{description} {relative}", "change", needed, apply)
+    # The durable change identity of a file effect names the exact content it
+    # intends to write -- never its label alone. A file write with a new payload
+    # is therefore a new intent (``change_identity`` folds ``payload`` in),
+    # while an unchanged replan of the same bytes keeps its identity and
+    # reconciles under the durable journal.
+    try:
+        intended = transform(_read(locate()))
+    except Exception:
+        intended = None
+    payload = None if intended is None else hashlib.sha256(intended).hexdigest()
+
+    # ``target`` is bound only when the caller names the record's home: the
+    # effect never invents one, so an effect built without a workspace keeps
+    # committing on its commit's own key exactly as before. ``workspace`` names
+    # the home so distinct workspaces never share a slot (see ``ResourceKey``).
+    target_key = None
+    if workspace is not None:
+        try:
+            target_key = ResourceKey(workspace, relative, span, schema).as_tuple()
+        except ValueError:
+            target_key = None
+
+    return Effect(f"{description} {relative}", "change", needed, apply,
+                  target=target_key, payload=payload)
 
 
 def record_revision(path) -> str:
