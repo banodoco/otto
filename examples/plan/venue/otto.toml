@@ -1,0 +1,12 @@
+version = 1
+
+[workspace]
+name = "venue"
+skill_namespace = "venue-"
+
+[kinds.document]
+name = "documents"
+files = ["documents/*.md"]
+
+[check_policies.skill-packages-current]
+allow_missing_output = true

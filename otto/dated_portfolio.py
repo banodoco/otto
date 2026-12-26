@@ -22,6 +22,8 @@ _SOURCE = {"workspace", "root", "grant_sha256"}
 _GRANT = {"schema", "workspace", "audience", "alias", "revision", "observed_at",
           "expires_at", "paths", "item"}
 _DATES = ("plan_day", "not_before", "target", "deadline", "check_at")
+_GROUPS = ("initiative", "project", "block")
+_PLAN_FIELDS = ("kind", "priority")
 _STATES = {"done", "held", "unknown", "waiting", "proposed", "later", "ready", "offered",
            "acknowledged", "refused", "declined", "block", "record"}
 _UNAVAILABLE = (ValueError, KeyError, TypeError, OSError, OverflowError, RecursionError)
@@ -102,7 +104,9 @@ def _grant(root, entry, registry, now):
     audience = registry["audience"]
     grant = tomllib.loads(_grant_text(root, audience, entry))
     _fields(grant, _GRANT, {"actor"})
-    _require(grant["schema"] == "otto.dated-grant.v1" and grant["audience"] == audience
+    # An invalid v1 rule must never start sharing data after a reader upgrade.
+    planning = grant["schema"] == "otto.dated-grant.v2"
+    _require((planning or grant["schema"] == "otto.dated-grant.v1") and grant["audience"] == audience
              and grant["workspace"] == entry["workspace"]
              and grant.get("actor") == registry.get("actor"))
     _name(grant["alias"])
@@ -120,9 +124,15 @@ def _grant(root, entry, registry, now):
         _require(relative.name == "commitments.toml"
                  and not any((home / relative).is_relative_to(child) for child in nested))
     _require(isinstance(grant["item"], list))
+    allowed = {"state", "source_zone", *_DATES}
+    if planning:
+        allowed.update(_PLAN_FIELDS)
     refs, aliases = set(), set()
     for rule in grant["item"]:
-        _fields(rule, {"ref", "id", "summary", "fields"})
+        _fields(rule, {"ref", "id", "summary", "fields"}, _GROUPS if planning else ())
+        for key in _GROUPS:
+            if key in rule:
+                _name(rule[key])
         ref, alias = rule["ref"], _name(rule["id"])
         _require(isinstance(ref, str) and ref.startswith(entry["workspace"] + "::")
                  and "*" not in ref and ref not in refs and alias not in aliases)
@@ -132,7 +142,7 @@ def _grant(root, entry, registry, now):
         _require(isinstance(label, str) and 0 < len(label) <= 160 and label == label.strip()
                  and label.isprintable() and not any(c in label for c in "/\\<>[]`@:#*"))
         fields = set(_unique(rule["fields"]))
-        _require({"state"} <= fields <= {"state", "source_zone", *_DATES})
+        _require({"state"} <= fields <= allowed)
         if "source_zone" in fields:
             _require(fields.intersection(("deadline", "target", "check_at", "not_before")))
     return grant
@@ -174,8 +184,12 @@ def _project(root, entry, registry, *, at, zone, now):
         if state == "later":
             if "starts_later" not in date_flags(dates, at=trusted, zone="UTC"):
                 state = "waiting"
+        # Groups are public labels supplied by the grant, never inferred
+        # from a source key or membership. Rank does not expose its origin.
+        groups = {key: rule[key] for key in _GROUPS if key in rule}
+        plan = {key: row[key] for key in _PLAN_FIELDS if key in rule["fields"] and key in row}
         permitted.append(dict(workspace=grant["alias"], id=rule["id"], summary=rule["summary"],
-                              state=state, date_flags=flags, **dates))
+                              state=state, date_flags=flags, **dates, **groups, **plan))
     return permitted
 
 
@@ -223,11 +237,12 @@ def _collect(manifest, text, registry, *, now, at, zone):
     return items, partial
 
 
-def portfolio(manifest, *, at, zone, audience, observed_at=None):
+def portfolio(manifest, *, at, zone, audience, observed_at=None, actor=None):
     """Project granted rows for a trusted clock and audience, without caching.
 
     The trusted host may supply observed_at for a fixed observation. Never
     accept that clock from a viewer. The requested at selects the display day.
+    A requested actor must already be bound by the registry and its grants.
     Invalid registries and calls fail. Individual source refusals have only
     one observable signal, the generic partial flag.
     """
@@ -238,6 +253,8 @@ def portfolio(manifest, *, at, zone, audience, observed_at=None):
         path = Path(manifest).absolute()
         text = _control(path)
         registry = _registry(text, audience)
+        if actor is not None:
+            _require(source.actor(actor) == registry.get("actor"))
         items, partial = _collect(path, text, registry, at=at, zone=zone, now=now)
         return dict(schema=SCHEMA, audience=audience, at=at, zone=zone, day=day,
                     observed_at=now.astimezone(timezone.utc).isoformat(),

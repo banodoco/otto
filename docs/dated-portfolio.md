@@ -97,6 +97,46 @@ Add `--json` for structured output or `--week 2027-01-11` for a seven-day
 index. The CLI always checks grants against the current clock. Changing
 `--at` or `--day` cannot activate the fixed example grant outside its window.
 
+## Plan tomorrow across a collection
+
+The existing registry also works with `otto plan`. To share planning details,
+the source owner can change the **grant** schema above to
+`otto.dated-grant.v2`, keep the registry at `otto.dated-registry.v1` and
+replace the example item with this one.
+
+~~~toml
+[[item]]
+ref = "studio::document:brief::A"
+id = "opening"
+summary = "Choose an opening"
+initiative = "winter"
+project = "edition"
+block = "proofs"
+fields = ["state", "deadline", "kind", "priority"]
+~~~
+
+The three grouping labels are optional public aliases in lowercase kebab
+case. They group visible rows without granting access to related work.
+`kind` distinguishes tasks, requests, blocks and whole records. `priority`
+shares the effective rank when set, without its origin. Each field needs
+explicit approval per item.
+Existing v1 grants keep their original scope. Older readers omit v2 sources
+and report partial coverage.
+
+Use the reviewed source revision and current approval window. Recompute
+the grant digest in step 3 after any edit. With a matching actor already
+bound in the registry and grants, try this from the registry directory.
+
+~~~sh
+otto plan tomorrow --collection registry.toml --audience owner \
+  --actor person:owner --zone UTC --org desk --project edition --sort priority
+~~~
+
+Add `--json` for an agent. The actor must match the registry exactly.
+Filters use only granted values. A deadline without a shared kind may
+belong to a whole project or block. Check `partial` before treating an
+empty result as evidence of a clear day.
+
 ## Extend the selection safely
 
 - Each additional `[[source]]` names a unique local workspace, a unique

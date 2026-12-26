@@ -31,7 +31,7 @@ _HEADER = {"schema", "workspace", "record", "source"}
 _TIMING = {"intent", "follow_up", *TIMES}
 _COMMON = {"id", "kind", "needs", "hold", "priority", *_TIMING}
 _ACTION = _COMMON | {"assignee", "next_actor", "action", "subject", "holder", "generation"}
-_FIELDS = {"task": _ACTION, "request": _ACTION | {"section", "summary"},
+_FIELDS = {"task": _ACTION, "request": _ACTION | {"section", "summary", "requested_by"},
            "block": _COMMON | {"summary", "members"}}
 _EVENT = {"id", "item", "kind", "actor", "subject", "at", "evidence", "holder",
           "generation", "recorded_at"}
@@ -330,6 +330,8 @@ def _entries(data):
 def _items(data, companion, body):
     workspace, record, source = data["workspace"], data["record"], data["source"]
     _check_priority(data, record)
+    if "initiative" in data:
+        _require(NAME.fullmatch(_text(data["initiative"], "initiative")), "invalid initiative")
     visible = _visible(body)
     tasks = _task_inventory(visible, source)
     task_ids = set(tasks)
@@ -346,6 +348,10 @@ def _items(data, companion, body):
         for field in ("assignee", "next_actor", "follow_up"):
             if field in item:
                 actor(item[field])
+        if "requested_by" in item:
+            actor(item["requested_by"])
+            _require({"assignee", "deadline", "subject"} <= item.keys(),
+                     f"{ref}: a reply request needs an assignee, deadline and source subject")
         _binding(item)
         if intent == "confirmed":
             _require("follow_up" in item and (kind in ("block", "record") or "assignee" in item),
@@ -367,6 +373,8 @@ def _items(data, companion, body):
                     members=_refs(item, "members", workspace, record),
                     starts=[item["not_before"]] if "not_before" in item else [],
                     inherited_holds=[])
+        if "initiative" in data:
+            node["initiative"] = data["initiative"]
         # Only the owning record supplies a default. Blocks can overlap.
         if "priority" in item:
             node["priority_source"] = "item"
@@ -502,7 +510,8 @@ def _bundle(fd, paths, overrides):
         _require(path.name == "commitments.toml", "expected a commitments.toml path")
         try:
             data = tomllib.loads(capture(path))
-            _require(_HEADER <= data.keys() <= _HEADER | {"event", "zone", "item", "timing", "priority"}
+            _require(_HEADER <= data.keys() <= _HEADER | {
+                         "event", "zone", "item", "timing", "priority", "initiative"}
                      and ("item" in data or "timing" in data)
                      and data["schema"] == SCHEMA, "invalid header or schema")
             _require(data["workspace"] == workspace, "workspace mismatch")

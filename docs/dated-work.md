@@ -1,5 +1,10 @@
 # Plan the week and unblock work
 
+For a combined checklist, use [Plan tomorrow](plan.md). It distinguishes
+accepted deadlines, requested replies, check-ins, targets and proposals.
+The [night market](../examples/plan/README.md) shows the same day for an
+owner, an agent and a lead in two workspaces.
+
 Start with the [six-item studio example](../examples/dated-work/README.md).
 One person chooses an opening. Two agents can then draft at the same time.
 A translator needs only the invitation. The owner reviews both drafts together.

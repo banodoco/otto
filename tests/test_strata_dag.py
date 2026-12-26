@@ -160,7 +160,8 @@ FLAT_MODULES = {
     "workspace": "config records repos relationships tables pipelines permissions policies",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
-               "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work"),
+               "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
+               "plan plan_dates plan_changes"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
@@ -179,7 +180,7 @@ FLAT_MODULES = {
     # may only import ``application``/``bootstrap``, and ``application`` is the
     # public use case over the engine — the same seam ``otto packs check`` will
     # keep when P3-2 converts ``otto/cli.py`` into ``otto/cli/``.
-    "application": "pack_cli tool_runner dated_cli",
+    "application": "pack_cli tool_runner dated_cli plan_cli plan_text",
     # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 
