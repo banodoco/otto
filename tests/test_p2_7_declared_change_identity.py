@@ -16,6 +16,13 @@ declaration fixture and the shipped ``pack:delivery`` lifecycle declarations
 driven through the same ``transitions.invoke`` seam ``otto transition`` uses --
 must each apply and mutate their own target, while a genuine replay of one
 intent still reconciles without applying twice.
+
+``_file_effect`` likewise binds each file write's ``payload`` (its content
+identity) and the journal scopes a commit to the revision it was planned
+against, so ``plan-ready``-style file effects are content-sensitive: a changed
+Run start block writes, an ``A -> B -> A -> B`` write-back is never suppressed
+as a false replay of an earlier ``A``, and a true no-op (the same bytes already
+on disk) stays a clean no-op.
 """
 import json
 import os
@@ -63,6 +70,7 @@ ADAPTER = '''\
 from pathlib import Path
 
 from otto.declarations import RuleEntry, RuleRegistry
+from otto.effects import _file_effect
 from otto.transitions import Effect
 
 
@@ -82,8 +90,22 @@ def append_line(ctx, bound):
     return Effect("append-line", "change", needed, apply)
 
 
+def write_run_block(ctx, bound):
+    """Rewrite inputs.md's Run start block with the bound text.
+
+    A bound file effect: its durable identity names the exact content it
+    intends to write (``_file_effect`` binds ``payload``), so re-running with
+    new text is a new intent and an ``A -> B -> A -> B`` write-back applies
+    each time rather than replaying an earlier write of the same bytes.
+    """
+    content = ("# inputs\\n\\n## Run start\\n" + str(bound.get("text")) + "\\n").encode("utf-8")
+    return _file_effect(ctx.root, "inputs.md", "record",
+                        lambda old: content, create=True)
+
+
 def register_rules(workspace):
-    return RuleRegistry(effects={"test.append-line": RuleEntry(append_line)})
+    return RuleRegistry(effects={"test.append-line": RuleEntry(append_line),
+                                 "test.write-run-block": RuleEntry(write_run_block)})
 '''
 
 SET_NOTE = '''version = 1
@@ -126,6 +148,23 @@ rule = "test.append-line"
 inputs = { text = { arg = "text" } }
 '''
 
+PLAN_READY = '''version = 1
+name = "plan-ready"
+description = "Record the Run start block"
+arguments = [
+  { name = "text", type = "string", position = 1, required = true },
+]
+[authority]
+actor = { literal = "manager" }
+allowed = { literal = ["manager"] }
+roles = ["manager"]
+source = "transitions/plan-ready.toml#authority"
+[[effects]]
+id = "run-block"
+rule = "test.write-run-block"
+inputs = { text = { arg = "text" } }
+'''
+
 
 class GitBackedDeclarationTests(unittest.TestCase):
     """A declaration over a git-backed root commits through the durable ledger."""
@@ -143,6 +182,7 @@ class GitBackedDeclarationTests(unittest.TestCase):
         (self.root / "adapter.py").write_text(ADAPTER, encoding="utf-8")
         (self.root / "transitions/set-note.toml").write_text(SET_NOTE, encoding="utf-8")
         (self.root / "transitions/log-line.toml").write_text(LOG_LINE, encoding="utf-8")
+        (self.root / "transitions/plan-ready.toml").write_text(PLAN_READY, encoding="utf-8")
         self.workspace = load_workspace(self.root)
         self.assertTrue((self.root / ".git").is_dir())
 
@@ -177,6 +217,46 @@ class GitBackedDeclarationTests(unittest.TestCase):
         distinct = self.run_declared("log-line", ["two"])
         self.assertEqual(distinct.status, "applied", distinct.render())
         self.assertEqual(self.applied(), ["one", "two"])
+
+    def inputs(self):
+        return (self.root / "inputs.md").read_text(encoding="utf-8")
+
+    def test_a_file_effect_with_changed_content_writes_the_new_content(self):
+        """A repeat ``plan-ready`` with a new Run start block is a new intent."""
+        first = self.run_declared("plan-ready", ["first"])
+        self.assertEqual(first.status, "applied", first.render())
+        self.assertIn("## Run start\nfirst\n", self.inputs())
+        second = self.run_declared("plan-ready", ["second"])
+        self.assertEqual(second.status, "applied", second.render())
+        self.assertEqual(tuple(second.changed), ("inputs.md",))
+        self.assertIn("## Run start\nsecond\n", self.inputs())
+
+    def test_a_write_back_a_b_a_b_is_not_falsely_suppressed_as_a_replay(self):
+        """``A -> B -> A -> B`` writes each time; the first ``A`` never replays.
+
+        A content payload alone still replays a write-back whose earlier bytes
+        sit in the ledger; the journal scopes a commit to the revision it was
+        planned against, so each change on a new base is a fresh commit.
+        """
+        seen = []
+        for text in ("A", "B", "A", "B"):
+            receipt = self.run_declared("plan-ready", [text])
+            self.assertEqual(receipt.status, "applied",
+                             f"{text}: {receipt.render()}")
+            self.assertEqual(tuple(receipt.changed), ("inputs.md",))
+            seen.append(self.inputs())
+        self.assertIn("## Run start\nA\n", seen[2])
+        self.assertTrue(self.inputs().endswith("## Run start\nB\n"), self.inputs())
+
+    def test_a_true_no_op_stays_a_no_op(self):
+        """Re-running with the exact content already on disk changes nothing."""
+        first = self.run_declared("plan-ready", ["steady"])
+        self.assertEqual(first.status, "applied", first.render())
+        before = self.inputs()
+        again = self.run_declared("plan-ready", ["steady"])
+        self.assertEqual(again.status, "no-op", again.render())
+        self.assertEqual(tuple(again.changed), ())
+        self.assertEqual(self.inputs(), before)
 
 
 # -- the shipped pack:delivery lifecycle declarations --------------------------
@@ -334,6 +414,113 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         self.assertEqual(tuple(second.changed), ("projects/alpha/tasks.md",))
         self.assertEqual(self.progress("A-1"), "[x] claimed A-1")
         self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
+
+
+class MultiKeyCommitRevisionTests(unittest.TestCase):
+    """Per-key revisions in ``complete_many`` / ``record_partial_many`` (F1) and N1."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name).resolve()
+        self.journal = self.root / "commit.db"
+
+    def test_multi_key_commit_completes_when_secondary_key_revision_differs_from_primary(self):
+        """Primary ``key_a`` (rev 1 -> 2) + fresh secondary ``key_b`` (rev 0 -> 1) both apply."""
+        from otto.application import (Authority, AuthorityMap, CommitJournal,
+                                      ResourceGrant, ResourceKey, apply,
+                                      change_identity)
+        from otto.transitions import ChangeSet, Effect
+
+        key_a = ResourceKey("example", "tasks.md")
+        key_b = ResourceKey("example", "board#61")
+        grants = AuthorityMap([
+            (key_a, ResourceGrant("lead", "lead")),
+            (key_b, ResourceGrant("lead", "lead")),
+        ])
+        authority = Authority(key_a, "lead", "granted", "lead", 0, grants)
+
+        # Advance primary key_a alone to revision 1.
+        first_effect = Effect("seed-a", "change", lambda: True, lambda: "a1",
+                              target=key_a.as_tuple(), payload="seed")
+        first = apply(ChangeSet("seed", (first_effect,), (), pending=("seed-a",)),
+                      authority, 0, journal=self.journal)
+        self.assertTrue(first.ok, first.to_dict())
+        self.assertEqual(CommitJournal(self.journal).revision(key_a), 1)
+        self.assertEqual(CommitJournal(self.journal).revision(key_b), 0)
+
+        # Now commit across primary key_a (1 -> 2) and fresh secondary key_b (0 -> 1).
+        eff_a = Effect("write-a", "change", lambda: True, lambda: "a2",
+                       target=key_a.as_tuple(), payload="a2")
+        eff_b = Effect("post-b", "post", lambda: True, lambda: "b1",
+                       target=key_b.as_tuple(), payload="b1")
+        change = ChangeSet("close", (eff_a, eff_b), (), pending=("write-a", "post-b"))
+        second = apply(change, authority, 1, journal=self.journal)
+        self.assertTrue(second.ok, second.to_dict())
+        self.assertEqual(second.status, "committed")
+        self.assertEqual(second.revision, 2)
+        self.assertEqual(second.committed, ("a2",))
+        self.assertEqual(second.posted, ("b1",))
+
+        journal = CommitJournal(self.journal)
+        ident = change_identity(change)
+        rec_a = journal.commit(ident, key_a)
+        rec_b = journal.commit(ident, key_b)
+        self.assertEqual(rec_a["state"], "applied")
+        self.assertEqual(rec_a["revision"], 2)
+        self.assertEqual(rec_b["state"], "applied")
+        self.assertEqual(rec_b["revision"], 1)
+
+    def test_multi_key_partial_commit_records_receipt_on_divergent_secondary_key(self):
+        """A failed multi-key commit persists partial receipts at each key's own revision."""
+        from otto.application import (Authority, AuthorityMap, CommitJournal,
+                                      ResourceGrant, ResourceKey, apply,
+                                      change_identity)
+        from otto.transitions import ChangeSet, Effect
+
+        key_a = ResourceKey("example", "tasks.md")
+        key_b = ResourceKey("example", "board#61")
+        grants = AuthorityMap([
+            (key_a, ResourceGrant("lead", "lead")),
+            (key_b, ResourceGrant("lead", "lead")),
+        ])
+        authority = Authority(key_a, "lead", "granted", "lead", 0, grants)
+
+        seed = Effect("seed-a", "change", lambda: True, lambda: "a1",
+                      target=key_a.as_tuple(), payload="seed")
+        self.assertTrue(apply(ChangeSet("seed", (seed,), (), pending=("seed-a",)),
+                              authority, 0, journal=self.journal).ok)
+
+        def fail_b():
+            raise RuntimeError("boom")
+
+        eff_a = Effect("write-a", "change", lambda: True, lambda: "a2",
+                       target=key_a.as_tuple(), payload="a2")
+        eff_b = Effect("post-b", "post", lambda: True, fail_b,
+                       target=key_b.as_tuple(), payload="b1")
+        change = ChangeSet("close", (eff_a, eff_b), (), pending=("write-a", "post-b"))
+        failed = apply(change, authority, 1, journal=self.journal)
+        self.assertFalse(failed.ok)
+        self.assertTrue(failed.errors)
+
+        journal = CommitJournal(self.journal)
+        ident = change_identity(change)
+        rec_a = journal.commit(ident, key_a)
+        rec_b = journal.commit(ident, key_b)
+        self.assertEqual(rec_a["state"], "pending")
+        self.assertEqual(rec_a["revision"], 2)
+        self.assertEqual(rec_a["receipt"]["committed"], ["a2"])
+        self.assertEqual(rec_b["state"], "pending")
+        self.assertEqual(rec_b["revision"], 1)
+        self.assertEqual(rec_b["receipt"]["committed"], ["a2"])
+
+    def test_file_effect_non_bytes_transform_does_not_raise_type_error(self):
+        """A transform returning non-bytes leaves ``Effect.payload`` as ``None`` (N1)."""
+        from otto.effects import _file_effect
+
+        (self.root / "note.md").write_text("hello\n", encoding="utf-8")
+        effect = _file_effect(self.root, "note.md", "record", lambda old: "not-bytes")
+        self.assertIsNone(effect.payload)
 
 
 if __name__ == "__main__":
