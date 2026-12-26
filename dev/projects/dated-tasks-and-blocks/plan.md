@@ -9,15 +9,19 @@
 
 **Goal:** Give a person and an agent the same dated, editable dependency graph and let a permitted parent see which actions will move work forward.
 
-**Status:** active
+**Status:** done
 
 **Owner:** Codex (dated-tasks-manager), accountable for project coordination and integration. POM sponsors the work.
 
 **Estimate:** The original estimate was 30–45 person-days. The bounded delivery reached integrated local qualification on 26 December 2026. A wider rollout has no agreed date.
 
-**Waiting on:** The [runtime change](https://github.com/banodoco/otto/pull/979) is in qualification. Integration and reversible local proof can proceed alongside independent repository reviews. See the [run record](inputs.md#current-run).
+**Waiting on:** None for the bounded local pilot. The [runtime](https://github.com/banodoco/otto/pull/979) and this project record have separate repository reviews. Broader adoption remains deferred under the [pilot decision](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723).
 
 [Decisions and reviews](inputs.md) · [Task graph](tasks.md) · [First assignments and acceptance example](start.md)
+
+## Result on 26 December 2026
+
+[Final review accepted the local candidate](https://github.com/banodoco/otto/issues/977#issuecomment-8100425599). The [pilot](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723) exercised a reversible manager edit and reproduced five working days on a simulated clock. The three sources retain their original release rules and owner decisions. The installed reader can prepare a private week now. Cross-workspace execution, additional sources and package deployment remain separate work.
 
 ## Outcome and scope
 
@@ -49,7 +53,7 @@ The [task table](tasks.md) owns progress and dependency edges. Do not book relea
 - **Authoring.** Preserve the six-column task table. Draft schedule and assignment metadata beside the selected record in `commitments.toml`. Reference an existing task or a named request in a document. Keep stable IDs on reschedule. New insertions get fresh IDs. A document heading locates an action and cannot confer approval.
 - **Graph.** A block may require other tasks or blocks before any member starts. Its completion requires accepted results from all required members. An edge to one member can release work earlier. Validate the expanded graph. A superseded or cancelled prerequisite needs a recorded replacement decision.
 - **Time.** Distinguish planned day, earliest start, target, deadline and follow-up. Preserve source civil days and offset-aware instants. Use an explicit as-of time and display zone. Record observed and entered times separately. Unknown time stays unset.
-- **Views.** Preserve the day-level `otto.time.v1` exchange. The action view carries qualified references, dependencies, revision, observation time, audience, freshness, timing and permitted evidence. The same source and clock must yield the same list and graph. Mark missing, stale, restricted, partial, incompatible and genuinely empty sources distinctly.
+- **Views.** Preserve the day-level `otto.time.v1` exchange. The action view carries qualified references, dependencies, revision, observation time, audience, freshness, timing and permitted evidence. The same source and clock must yield the same list and graph. Distinguish missing, stale, restricted, incompatible and empty sources locally. For a restricted parent, expose only approved fields and a generic indication of partial coverage.
 - **Edits.** Propose and preview changes first. Recheck source revision, authority and current holder at commit. A retry must be harmless. A direct answer at source counts once. Keep any disputed handoff stopped while independent work continues.
 - **Parent reporting.** Start with explicit sharing. Optional confirmed membership is distinct from registration and does not widen permissions. Count each visible action once and exclude the parent summary from its own inputs.
 

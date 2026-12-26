@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Task graph](tasks.md) · [Authority and review limits](inputs.md)
 
-**Active internal integration.** See the [current run](inputs.md#current-run) and [progress table](tasks.md). This brief describes the original assignments. Recheck the affected source, holder and proof before extending them.
+**Bounded local run complete.** [Final review](https://github.com/banodoco/otto/issues/977#issuecomment-8100425599) · [reversible pilot and limits](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723). See the [current run](inputs.md#current-run) and [progress table](tasks.md). This brief describes the original assignments. Recheck the affected source, holder and proof before extending them.
 
 ## Verified candidate
 

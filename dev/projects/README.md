@@ -19,7 +19,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Complete the inherited workspace foundation](complete-workspace-foundation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Shared contribution automation](contribution-automation/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Unified Cost Accounting and Reconciliation](cost-accounting/plan.md) (queued) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Cost accounting](../releases/extensions/briefs/accounting.md) (draft) |
-| [Dated tasks and blocks](dated-tasks-and-blocks/plan.md) (active) | No lane declared |
+| [Dated tasks and blocks](dated-tasks-and-blocks/plan.md) (done) | No lane declared |
 | [Declarative workspace modelling](declarative-workspace-modelling/plan.md) (cancelled) | No lane declared |
 | [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |

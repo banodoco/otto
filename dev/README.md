@@ -14,7 +14,6 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
 - [Comms lines and CLI](projects/comms-lines-and-cli/plan.md)
-- [Dated tasks and blocks](projects/dated-tasks-and-blocks/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
 - [Interoperable packs and Semantic PRs](projects/interoperable-packs/plan.md)

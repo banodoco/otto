@@ -42,6 +42,12 @@ The [Lead confirmed the registration and follow-ups](https://github.com/banodoco
 
 Three disjoint technical lanes rechecked the frozen candidate. Source and portfolio coverage passed 22 checks. Timing, presentation and insertion passed seven. Recovery and the simulated week passed eleven. The manager ran the full focused suite and compared the [single return after inserting two checks](https://github.com/banodoco/otto/blob/4d241c14afaf5cae372d08f310085d5a39a309eb/tests/test_dated_roundtrip.py) with the work queues. The recovery lane verified that an interrupted acknowledgement was not duplicated. R is the only completion verdict. A reservation consumes no additional stage.
 
+### Completion and rollback
+
+[The one R verdict](https://github.com/banodoco/otto/issues/977#issuecomment-8100425599) accepted the local scope on `4d241c14afaf5cae372d08f310085d5a39a309eb`. All three reviews are consumed. The manager used the [bounded authority](https://github.com/banodoco/otto/issues/977#issuecomment-8100438961) to move PT-18 to the current attention day and restore it using two compare-and-swap previews. The day and Lead views agreed. Original bytes, dates and dependency state were restored without dispatch. See [the input revisions, five simulated working-day checks and scope limit](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723). The simulated checks are independent of elapsed calendar time. No person’s answer or private assignment was inferred.
+
+The private workspace compatibility checks used each source's existing rules and separate dated-work reader. An older catalogue was matched and upgraded in an isolated rehearsal only. The owner-facing week, proposed dates and source history remain private. Any later deployment needs its own accepted configuration and reviewed changes. Retire a local reader by returning to the earlier installation and preserving source receipts. Withdraw a grant at its source, then verify the next authorised read omits it.
+
 ## Existing ownership and waits
 
 | Interface | Reuse and outstanding dependency |
@@ -72,7 +78,7 @@ For a board-based run, the confirmed manager is the only writer of reservations.
 - **Recorded on 26 December 2026.** The owner assigned coordination of the dated-task initiative to Codex and requested setup, a task graph, targeted Astra Max review and notice to the Otto Lead. Preserve current delivery holders pending explicit transfer.
 - **Start granted.** The owner authorised end-to-end delivery. The linked registration follows its own repository rules. Implementation and verification remain separate from any deployment.
 - **Pending at each source.** Confirm the display zone, actual local holder, source audience and permitted fields. Recommend local-only until each grant is explicit. Never infer a new owner or move a date in the absence of an answer.
-- **PT-GO, pending after R.** Choose limited live use or continue the passive trial. Recommend one reversible internal handoff after all blocking findings close. No automatic expansion.
+- **PT-GO and PT-19.** After [R](https://github.com/banodoco/otto/issues/977#issuecomment-8100425599), the manager applied standing end-to-end authority to [one local action](https://github.com/banodoco/otto/issues/977#issuecomment-8100438961) on the accepted revision. [The result and expansion decision](https://github.com/banodoco/otto/issues/977#issuecomment-8100465723) keep the initial three sources only. The manager owns support. Additional appointments and workspace adoption stay with their source owners.
 
 ## Source identities
 
