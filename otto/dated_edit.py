@@ -19,7 +19,7 @@ import stat
 import tomllib
 from zoneinfo import ZoneInfo
 
-from .config import parse_declaration
+from .core.declaration_text import parse_declaration
 from .dated_source import (
     TIMES as _DATES, _directory, _discover, _path, _read, _visible, actor as _actor, instant,
     parse_date, read_sources,

@@ -11,10 +11,9 @@ import re
 from zoneinfo import ZoneInfo
 
 from . import dated_source
+from .core.calendar_text import STATUSES, day, period_bounds
+from .core.task_text import NAME
 from .ids import RecordRef
-from .milestones import STATUSES
-from .templates import NAME
-from .time_snapshot import day, period_bounds
 
 SCHEMA = "otto.dated-calendar.v1"
 _SCOPE = {"kinds", "stale_days"}

@@ -121,6 +121,19 @@ class PublicExample(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete task inventory"):
             read_sources(EXAMPLE, overrides={PLAN: text(PLAN).rsplit("[[item]]", 1)[0]})
 
+    def test_detached_rows_cannot_disappear_from_an_otherwise_complete_inventory(self):
+        table = text(TASKS)
+        orphan = "| X Extra check | N | V | Poster | Link a proof | [ ] |\n"
+        notes = "\n| Key | Detail |\n| --- | --- |\n| note | Later |\n\n| note | More |\n"
+        for broken in (orphan + "\n" + table, table + "\n" + orphan,
+                       table + "Intervening prose\n" + orphan, table + notes + "## More\n" + orphan):
+            with self.subTest(table=broken), self.assertRaisesRegex(ValueError, "orphan table row"):
+                read_sources(EXAMPLE, overrides={TASKS: broken})
+        # A non-task table keeps its own continuations. Fenced rows are examples.
+        extra = notes + "\n## Notes\n~~~\n" + orphan + "~~~\nUse one | or the other.\n"
+        selected = read_sources(EXAMPLE, overrides={TASKS: table + extra})
+        self.assertEqual(selected["nodes"], read_sources(EXAMPLE)["nodes"])
+
     def test_live_section_matches_and_content_boundaries(self):
         def request(body):
             return read_sources(EXAMPLE, [ASKS], overrides={BRIEF: body})["nodes"][CHOICE]

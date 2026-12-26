@@ -14,7 +14,7 @@ import tomllib
 from zoneinfo import ZoneInfo
 
 from . import dated_source as source
-from .templates import NAME
+from .dated_source import NAME
 
 SCHEMA = "otto.dated-portfolio.v1"
 _REGISTRY = {"schema", "audience", "max_age_seconds", "source"}

@@ -18,11 +18,11 @@ import stat
 import tomllib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .ids import RecordRef, SourceLocation
-from .records import live_lines
-from .tables import select_table
-from .templates import (NAME, TASK_ID, _has_evidence_link, _tables, _task_table,
-                        read_task_rows)
+from .core.task_text import (
+    NAME, TASK_ID, _has_evidence_link, _tables, _task_table, live_lines, read_task_rows,
+)
+from .ids import LocatedError, RecordRef, SourceLocation
+from .markdown import markdown_heading_anchors
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
@@ -253,29 +253,43 @@ def _binding(item):
         _require(type(n) is int and n > 0, "generation must be a positive integer")
 
 
-def _task_inventory(visible, record, source):
+def _task_inventory(visible, source):
     # read_task_rows intentionally tolerates partial headers in legacy reports.
     # Here a missing or duplicated column could conceal an execution gate.
-    headers = {header for header, _, _ in _tables(visible) if _task_table(header, None)}
-    for header in sorted(headers):
-        _require(len(header) == len(set(header)) == 6 and header[0] and set(header[1:]) ==
-                 {"Route", "Depends on", "Scope", "Focused proof", "Progress"},
-                 f"{source}: incomplete or ambiguous task header")
-        # Reuse the located reader's orphan-row check across table breaks.
-        select_table(visible, owner=RecordRef.parse(record), owner_source=SourceLocation(source, 1),
-                     table="tasks", header=header, match="all", layout="omit")
+    headers, consumed = {}, set()
+    for header, line, rows in _tables(visible):
+        headers[line] = _task_table(header, None)
+        if headers[line]:
+            _require(len(header) == len(set(header)) == 6 and header[0] and set(header[1:]) ==
+                     {"Route", "Depends on", "Scope", "Focused proof", "Progress"},
+                     f"{source}: incomplete or ambiguous task header")
+        consumed.add(line + 1)  # separator
+        consumed.update(n for n, _ in rows)
+
+    # The shared reader checks header-to-row blank lines with _table_break.
     tasks = {}
     for row in read_task_rows(visible, path=source):
         _require(row.well_formed and row.task_id and row.task_id not in tasks,
                  f"{source}:{row.line}: malformed or duplicate task row")
         tasks[row.task_id] = row
+    # Also refuse orphan rows before a task table or beyond a break in its
+    # body. An unrelated table owns its continuations up to the next heading.
+    if any(headers.values()):
+        in_tasks = None
+        for line, value in enumerate(live_lines(visible), 1):
+            if line in headers:
+                in_tasks = headers[line]
+            elif markdown_heading_anchors(value):
+                in_tasks = None
+            elif line not in consumed and in_tasks is not False and value.lstrip().startswith("|"):
+                raise LocatedError(SourceLocation(source, line), f"orphan table row in {source}")
     return tasks
 
 
 def _items(data, companion, body):
     workspace, record, source = data["workspace"], data["record"], data["source"]
     visible = _visible(body)
-    tasks = _task_inventory(visible, record, source)
+    tasks = _task_inventory(visible, source)
     task_ids = set(tasks)
     _require(isinstance(data["item"], list) and data["item"], "empty or invalid item list")
     for item in data["item"]:

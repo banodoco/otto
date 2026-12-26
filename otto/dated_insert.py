@@ -9,8 +9,8 @@ from __future__ import annotations
 import tomllib
 
 from . import dated_edit
+from .core.task_text import _tables
 from .dated_source import TIMES, _id, _require, _text, _visible, read_sources
-from .templates import _tables
 
 _FIELDS = {"companion", "block", "after", "tasks", "before"}
 _SCHEDULE = {"id", "follow_up", "intent", "hold", *TIMES}
