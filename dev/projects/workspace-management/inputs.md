@@ -22,6 +22,17 @@
 
 The [reader](../../../otto/time_snapshot.py), [worked example](../../../docs/time-snapshots.md) and [tests](../../../tests/test_time_snapshot.py) exercise WM-1. From the repository root run `python3 -m unittest discover -s tests -p test_time_snapshot.py` and repeat for `test_milestones.py`. The source run passed both suites on Python 3.12. A working-tree read of this development workspace produced an inventory without inferring any dates from the release order. Contract review, release and installation are separate steps.
 
+## First time consumers
+
+**26 December 2026 · WM-9 and WM-10.** The [one RS1 round](evidence/rs1-round-1.md) returned HOLD. [The amendment](https://github.com/banodoco/otto/pull/830) added the selected owner kinds and stall threshold to `read_parameters`. [The Lead cleared the sole blocker](https://github.com/banodoco/otto/issues/176#issuecomment-7976058211) for the two consumer changes. The original verdict and four nonblocking findings remain in the record. No additional review round was used.
+
+The [dated-work checks](https://github.com/banodoco/otto/issues/977#issuecomment-8099479574) exercised these consumers. After both changes landed at their sources, the manager matched the tested files to the merged revisions and repeated the checks with the [merged producer](https://github.com/banodoco/otto/blob/8989977dc287089550b785cb3774a1a440850d6c/otto/time_snapshot.py). All seven producer, six first-consumer and 22 Hub cases passed. The paired check used fictional data.
+
+- **WM-9.** Change only a project's next review, from 18 February to 18 March, then restore it. The consumer exported each revision with the same item identity and source line. One occurrence moved between months and back. The year always contained one. Due, start, progress and completion stayed unknown.
+- **WM-10.** Combine that export with a second current snapshot using the same local key. Both workspace identities, exact source links and distinct stall thresholds survived either input order. A known empty scope stayed distinct from missing, stale and incompatible sources. A current sibling remained visible with partial coverage. Aggregation and rendering wrote no files, launched no process and made no network request.
+
+The source owners retain their revision and test records. This closes the two compatibility checks. The remaining programme stays queued, including the separately authorised real-day and newcomer exercise in WM-8.
+
 ## Owner decisions
 
 - [x] **Workspace list.** A dedicated management workspace holds the list (5 December 2026).
