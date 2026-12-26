@@ -24,6 +24,7 @@ up to the whole suite.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -114,6 +115,9 @@ def run_shard(shard, shards, tests_dir=TESTS_DIR):
     print(f"shard {shard}/{shards}: running {len(mine)} of {len(ids)} tests",
           flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful() and (path := os.environ.get("OTTO_CI_FAILURES")):
+        from otto.project_ci import record_failures
+        record_failures(result, path)
     return 0 if result.wasSuccessful() else 1
 
 

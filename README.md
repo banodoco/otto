@@ -77,3 +77,5 @@ Use the same pair in `releases/README.md` for a second map. Use `delivery-projec
 ## Development
 
 See [Otto development](dev/README.md) for active work, the [strategy](dev/strategy.md) for how a development template becomes reusable, and the [release map](dev/releases/README.md) for priorities, lanes and adoption. Agents start at [AGENTS.md](AGENTS.md).
+
+See [Project checks on pull requests](docs/project-ci.md) for the CI policy, local commands and adoption guide.

@@ -1,0 +1,19 @@
+# These unittest names are the minimum proof for existing project packs.
+# A plan or inputs edit adds the second list. All other changes run every shard.
+version = 1
+workspace = "dev"
+test_dir = "tests"
+tasks = [
+    "test_project_ci.ProjectRecordsTests",
+    "test_review_budget",
+    "test_review_limits",
+    "test_task_rows",
+    "test_sw_r1_1_lifecycle_reader.CanonicalRowTests",
+    "test_delivery_qualification.QualificationTests.test_dev_workspace_passes_its_declared_shapes",
+]
+project = [
+    "test_records",
+    "test_records_generic",
+    "test_delivery_navigation",
+    "test_delivery_qualification.QualificationTests.test_dev_delivery_registry_selects_packaged_guards",
+]
