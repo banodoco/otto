@@ -1,0 +1,321 @@
+# Dated work proposal. The task table retains all gates, evidence and progress.
+# The Lead requested the PT-01 follow-up. No delivery date or active holder is inferred.
+schema = "otto.commitments.v1"
+workspace = "otto-dev"
+record = "project:dated-tasks-and-blocks"
+source = "projects/dated-tasks-and-blocks/tasks.md"
+
+[[item]]
+id = "PT-01"
+kind = "task"
+assignee = "role:manager"
+check_at = "2026-12-27T06:15:00Z"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-02a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-02b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-03a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "contract-inputs"
+kind = "block"
+summary = "Interface and migration decisions for contract review"
+members = ["PT-02b", "PT-03a"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1"
+kind = "task"
+action = "review"
+assignee = "role:reviewer"
+needs = ["contract-inputs"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.1"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.2"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.3"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.4"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS1.5"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-03b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-04a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-04b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-05"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-06a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-06b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-07a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-07b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-08a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-08b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-09a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-10a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-11a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-12a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-11b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-12b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "synthetic-day-inputs"
+kind = "block"
+summary = "Representative inputs for one synthetic day"
+members = ["PT-04a", "PT-06a", "PT-07a", "PT-08a", "PT-08b", "PT-09a", "PT-10a"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-13a"
+kind = "task"
+needs = ["synthetic-day-inputs"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS2"
+kind = "task"
+action = "review"
+assignee = "role:reviewer"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS2.1"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "RS2.2"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-14a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-09b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-10b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-13b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "read-trial-inputs"
+kind = "block"
+summary = "Local walk, full scoped read and parent fixtures"
+members = ["PT-14a", "PT-13b", "PT-09b"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-14b"
+kind = "task"
+assignee = "role:manager"
+needs = ["read-trial-inputs"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-15a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-15b"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-16a"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "candidate-proofs"
+kind = "block"
+summary = "Read trial, edit safety and handoff evidence"
+members = ["PT-16a", "PT-15b", "PT-14b"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-16b"
+kind = "task"
+needs = ["candidate-proofs"]
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-17"
+kind = "task"
+assignee = "role:manager"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "R"
+kind = "task"
+action = "review"
+assignee = "role:reviewer"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+# Only an explicit positive decision on this candidate releases the pilot.
+id = "PT-GO"
+kind = "task"
+action = "approval"
+assignee = "role:owner"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-18"
+kind = "task"
+follow_up = "role:manager"
+intent = "proposed"
+
+[[item]]
+id = "PT-19"
+kind = "task"
+action = "approval"
+assignee = "role:owner"
+follow_up = "role:manager"
+intent = "proposed"
