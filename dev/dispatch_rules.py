@@ -6,7 +6,9 @@ delivery stays closed (SW-8); no delivery logic lives in this module.
 """
 import json
 import os
+import re
 import subprocess
+from collections.abc import Mapping
 from datetime import datetime, timezone as _timezone
 from hashlib import sha256 as _sha256
 
@@ -42,6 +44,17 @@ DISPATCH_BOARDS = (
     ("board:task-dispatch-and-flow", 177, "project:task-dispatch-and-flow"),
     ("board:lead", 174, "release:dispatch-mechanism"),
 )
+
+_CLOSED_RECEIPT_RE = re.compile(
+    r"^\[x\]\s+\[(?:MERGED|ACCEPTED|HOLD(?:\s+\d+/\d+)?|AMENDED|TRIAL RELEASE|LANDED)\]"
+    r"\((https://github\.com/banodoco/[^\s)]+)\)"
+)
+
+
+def _closed_receipt_url(progress):
+    """Extract the exact recorded closure receipt URL from a closed task row."""
+    match = _CLOSED_RECEIPT_RE.match(progress.strip())
+    return match.group(1) if match else None
 
 
 def _external(name):
@@ -106,9 +119,13 @@ def _dispatch_cards(workspace):
             project_tasks[f"project:{slug}"].append(task)
             deps = tuple(f"task:{slug}/{d.strip().strip('*`')}" for d in row.depends_on.split(",")
                          if d.strip().strip("*`") and d.strip().strip("*`") not in {"-", "—"})
+            receipt_url = _closed_receipt_url(row.progress)
+            terminal_evidence = (
+                {"verified_closure_receipt": receipt_url} if receipt_url is not None else None
+            )
             cards.append(Card(task, path, _sha256(row.scope.encode()).hexdigest(), digest,
                               keys["manager"], keys["manager"], deps, (),
-                              (), row.progress.startswith("[x]"), None, None, "connector",
+                              (), row.progress.startswith("[x]"), terminal_evidence, None, "connector",
                               {"scope": row.scope, "proof": row.proof}))
     graph = ScopeGraph("workspace:otto-dev",
                        {"release:dispatch-mechanism": ["lane:transitions-and-dispatch"]},
@@ -169,17 +186,27 @@ class _DispatchAuthority:
 
 
 class _DispatchProofs:
-    """Merged-head receipts are the MERGED receipts recorded in the two
-    projects' task tables. Closure grants only that exact recorded ref."""
+    """Closure receipts recorded in the two projects' task tables.
+
+    Grants terminal closure only for the exact recorded receipt URL, both for
+    live TASK-MERGED board events and for historical closed rows (E06) when
+    no run-scoped board event is present.
+    """
 
     def __init__(self, workspace):
         self.workspace = workspace
         self.records = {}
+        self.receipts = {}
         for slug in DISPATCH_PROJECTS:
             text = (workspace.root / f"projects/{slug}/tasks.md").read_text(encoding="utf-8")
             for row in read_task_rows(text):
-                if row.well_formed and row.task_id and "[MERGED](" in row.progress:
-                    self.records[f"task:{slug}/{row.task_id}"] = row.progress
+                if not (row.well_formed and row.task_id):
+                    continue
+                receipt_url = _closed_receipt_url(row.progress)
+                if receipt_url is not None:
+                    task = f"task:{slug}/{row.task_id}"
+                    self.records[task] = row.progress
+                    self.receipts[task] = receipt_url
 
     def evidence(self, invocation, ref, purpose, event, scope):
         external = _external("proofs_evidence")
@@ -191,13 +218,23 @@ class _DispatchProofs:
         external = _external("proofs_closure")
         if external is not None:
             return external(invocation, card, event)
-        from otto.dispatch_types import EvidenceGrant
-        if card.task not in self.records or event is None:
+        from otto.dispatch_ports import EvidenceGrant
+        if card.task not in self.records:
             return None
+        scope = "project:" + card.task.split("/", 1)[0][5:]
+        if event is None:
+            if not card.progress_closed or card.terminal_evidence is None:
+                return None
+            ref = (card.terminal_evidence.get("verified_closure_receipt")
+                   if isinstance(card.terminal_evidence, Mapping)
+                   else card.terminal_evidence)
+            if not isinstance(ref, str) or ref != self.receipts.get(card.task):
+                return None
+            return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
+                                 event_ref=None, payload_digest=None)
         ref = event.data.get("verified_closure_receipt")
         if not ref or ref not in self.records[card.task]:
             return None
-        scope = "project:" + card.task.split("/", 1)[0][5:]
         return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
                              event_ref=event.ref, payload_digest=event.evidence.digest)
 
