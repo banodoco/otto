@@ -50,7 +50,7 @@ Reconcile since the last cursor before answering, then act on an unblocked card 
 
 A wake reads its own host before it starts new work. When the runtime envelope (`otto/runtime/brief.py`, layer 3) reports host disk **at or above 70% used**, its compact summary — `df -h /`, the largest directories/worktrees, and each worktree's clean/merged vs dirty/unpushed status — is read as **step 1 of the check-in**: clean finished or merged worktrees and push or resolve dead branches **before** starting new work. Never delete rebuildable caches (`node_modules`, `.remotion`, virtualenvs) on an **active live-test worktree** on a timer; keep those warm and let the role that owns the host clean it.
 
-At or above **90% used**, **refuse new work** and flag the host owner once rather than running into `ENOSPC`. The floor is a safety net, not a cleanup trigger. The durable rule and thresholds live once in `otto/runtime/context.py` (`DISK_HYGIENE_STEPS`), so the brief's check-in contract and this page cannot drift.
+At or above **90% used** this becomes **emergency-cleanup-first mode**: do **not** start new feature work — clean finished or merged worktrees and re-measure `df -h /` first, and only if it is still at or above 90% after cleanup post one `TOOL-FAULT` for the host and stop, rather than running into `ENOSPC`. The gate is never allowed to block the cleanup it is asking for, so a full disk cannot dead-end a wake that is trying to free space. The durable rule and thresholds live once in `otto/runtime/context.py` (`DISK_HYGIENE_STEPS`), so the brief's check-in contract and this page cannot drift.
 
 ## Completion
 

@@ -45,7 +45,7 @@ __all__ = [
     "CHECK_IN_QUESTIONS",
     "CHECK_IN_SCOPE",
     "DISK_HYGIENE_WARN_PERCENT",
-    "DISK_HYGIENE_REFUSE_PERCENT",
+    "DISK_HYGIENE_CRITICAL_PERCENT",
     "DISK_HYGIENE_STEPS",
     "LANE_ROLES",
     "COORDINATING_ROLES",
@@ -395,25 +395,30 @@ CHECK_IN_QUESTIONS: tuple[str, ...] = (
 )
 
 #: Host-disk thresholds for the check-in disk-hygiene contract: prompt at
-#: ``WARN`` percent used and refuse new work at ``REFUSE`` percent used. Held
-#: here so the durable rule and any rendered block cannot drift apart.
+#: ``WARN`` percent used and switch to emergency-cleanup-first at ``CRITICAL``
+#: percent used. Held here so the durable rule and any rendered block cannot
+#: drift apart.
 DISK_HYGIENE_WARN_PERCENT = 70
-DISK_HYGIENE_REFUSE_PERCENT = 90
+DISK_HYGIENE_CRITICAL_PERCENT = 90
 
 #: The durable disk-hygiene rule each continuing check-in carries. When the host
 #: reports disk at or above :data:`DISK_HYGIENE_WARN_PERCENT`, cleaning finished
 #: worktrees and resolving dead branches is step 1 before new work -- and
 #: rebuildable caches on an active live-test worktree are never deleted on a
-#: timer. At :data:`DISK_HYGIENE_REFUSE_PERCENT` the role refuses new work once
-#: and flags the host owner rather than running into ``ENOSPC``.
+#: timer. At :data:`DISK_HYGIENE_CRITICAL_PERCENT` the role stops starting new
+#: feature work: it cleans finished/merged worktrees and re-measures first, and
+#: only escalates with one ``TOOL-FAULT`` if that did not recover the disk --
+#: never running into ``ENOSPC``, and never letting a gate block the cleanup.
 DISK_HYGIENE_STEPS: tuple[str, ...] = (
     f"At or above {DISK_HYGIENE_WARN_PERCENT}% host disk used, step 1 (before "
     "starting new work) is to inspect the top directories and worktrees and "
     "clean finished/merged worktrees or push and resolve dead branches — never "
     "delete rebuildable caches on an active live-test worktree.",
-    f"At or above {DISK_HYGIENE_REFUSE_PERCENT}% host disk used, refuse new work "
-    "and flag the host owner once instead of running into `ENOSPC`; the floor is "
-    "a safety net, not a cleanup trigger.",
+    f"At or above {DISK_HYGIENE_CRITICAL_PERCENT}% host disk used, do not start "
+    "new feature work: clean finished/merged worktrees first and re-measure "
+    "`df -h /`; only if it is still at or above the floor, emit one `TOOL-FAULT` "
+    "for the host and stop — never run into `ENOSPC`, and never let the gate "
+    "block the cleanup it is asking for.",
 )
 
 
@@ -440,17 +445,20 @@ class HostDisk:
         return self.used_percent >= DISK_HYGIENE_WARN_PERCENT
 
     @property
-    def refuses(self) -> bool:
-        """Whether the refuse-new-work safety floor is met."""
-        return self.used_percent >= DISK_HYGIENE_REFUSE_PERCENT
+    def critical(self) -> bool:
+        """Whether the emergency-cleanup-first floor is met."""
+        return self.used_percent >= DISK_HYGIENE_CRITICAL_PERCENT
 
     def render(self) -> str:
         """The compact host-disk block a check-in reads before starting work."""
-        if self.refuses:
+        if self.critical:
             verdict = (
-                f"**REFUSE new work** — {self.used_percent:.0f}% used meets the "
-                f"{DISK_HYGIENE_REFUSE_PERCENT}% safety floor; flag the host owner "
-                "once, then free space rather than running into `ENOSPC`.")
+                f"**EMERGENCY CLEANUP FIRST** — {self.used_percent:.0f}% used "
+                f"meets the {DISK_HYGIENE_CRITICAL_PERCENT}% emergency floor; do "
+                "not start new feature work — clean finished/merged worktrees, "
+                "re-measure `df -h /`, and only if it is still at or above the "
+                "floor emit one `TOOL-FAULT` and escalate to host ops. Never run "
+                "into `ENOSPC`, and never block the cleanup.")
         elif self.warns:
             verdict = (
                 f"**CLEAN FIRST** — {self.used_percent:.0f}% used meets the "
