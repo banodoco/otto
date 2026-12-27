@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 
 class ControllerRefused(RuntimeError):
@@ -98,6 +98,42 @@ def schedule_ref(schedule_id: str) -> str:
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", schedule_id or "") or ".." in schedule_id:
         raise ControllerRefused(f"schedule id {schedule_id!r} is not a safe ref component")
     return f"{REF_ROOT}/{schedule_id}"
+
+
+def ref_ancestors(ref: str) -> list[str]:
+    """Every strict prefix path of ``ref``.
+
+    ``refs/otto/coordination/schedules/x`` has the ancestors
+    ``refs/otto/coordination`` and ``refs/otto/coordination/schedules``. On a
+    conventional Git ref store each of those is the *directory* the ref's own
+    file would sit in, so a ref equal to one of them cannot coexist with it.
+    """
+    parts = str(ref).split("/")
+    return ["/".join(parts[:index]) for index in range(1, len(parts))]
+
+
+def ref_namespace_collisions(ref: str, existing: Iterable[str]) -> list[tuple[str, str]]:
+    """The conventional-ref-store collisions between ``ref`` and ``existing``.
+
+    A loose Git ref is a file below ``<gitdir>/refs``. ``refs/otto/coordination``
+    (a file) and ``refs/otto/coordination/schedules/x`` (which needs
+    ``refs/otto/coordination`` to be a directory) therefore cannot both exist:
+    git refuses whichever is written second with ``cannot lock ref ... exists``,
+    *after* the caller believed it had fenced. Either side may be the ancestor —
+    the pair ``(ancestor, descendant)`` is returned for every collision.
+    """
+    ref = str(ref)
+    ancestors = set(ref_ancestors(ref))
+    collisions: list[tuple[str, str]] = []
+    for other in existing:
+        other = str(other)
+        if other == ref:
+            continue
+        if other in ancestors:
+            collisions.append((other, ref))
+        elif ref in ref_ancestors(other):
+            collisions.append((ref, other))
+    return collisions
 
 
 def _validate_document(document: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -181,6 +217,40 @@ class GitCas:
             if name == self.ref:
                 return sha
         return None
+
+    def list_refs(self) -> list[str]:
+        """Every ref name the remote currently advertises, sorted.
+
+        The whole advertisement is read — not just this fence's own ref —
+        because the collision this guards against is between *siblings* and
+        their shared ancestor directory, not within one ref's own history.
+        """
+        result = self._git(["ls-remote", "--refs", self.remote])
+        if result.returncode != 0:
+            detail = result.stderr.strip() or "remote unreachable"
+            raise ControllerRefused(f"cannot list refs at {self.remote}: {detail}")
+        names: list[str] = []
+        for line in result.stdout.splitlines():
+            _sha, _, name = line.partition("\t")
+            if name:
+                names.append(name)
+        return sorted(names)
+
+    def assert_ref_namespace_free(self, ref: str | None = None) -> None:
+        """Refuse when the remote already holds a ref that collides with ``ref``.
+
+        Proved *before* the fence writes, so a namespace collision is a refusal
+        with nothing written rather than a first write that silently makes the
+        second impossible.
+        """
+        target = ref or self.ref
+        collisions = ref_namespace_collisions(target, self.list_refs())
+        if collisions:
+            rendered = ", ".join(f"{a} <-> {b}" for a, b in collisions)
+            raise ControllerRefused(
+                f"{target} collides with an existing ref on a conventional Git ref "
+                f"store ({rendered}); refs/otto/coordination and its children cannot "
+                f"coexist")
 
     def read(self) -> tuple[str | None, dict[str, Any]]:
         """Read ``(sha, document)`` together — the base for one CAS write.
