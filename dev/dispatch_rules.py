@@ -8,9 +8,12 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timezone as _timezone
 from hashlib import sha256 as _sha256
+from pathlib import Path
 
 from otto.templates import read_task_rows
 
@@ -45,16 +48,153 @@ DISPATCH_BOARDS = (
     ("board:lead", 174, "release:dispatch-mechanism"),
 )
 
+# One closure receipt per canonical badge. The badges are not interchangeable:
+# each records its own fact, and only a resolved blocking verdict (ACCEPT)
+# authorizes dependent work. A consumed review stop (HOLD) finishes the
+# review; publication authority (TRIAL RELEASE, LANDED) and integration
+# (MERGED) are separate again.
 _CLOSED_RECEIPT_RE = re.compile(
-    r"^\[x\]\s+\[(?:MERGED|ACCEPTED|HOLD(?:\s+\d+/\d+)?|AMENDED|TRIAL RELEASE|LANDED)\]"
+    r"^\[x\]\s+\[(MERGED|ACCEPTED|ACCEPT|AMENDED|TRIAL RELEASE|LANDED|HOLD(?: \d+/\d+)?)\]"
     r"\((https://github\.com/banodoco/[^\s)]+)\)"
 )
+_RECEIPT_FACTS = {
+    "MERGED": "merged",
+    "ACCEPTED": "resolved-blocking",
+    "ACCEPT": "resolved-blocking",
+    "TRIAL RELEASE": "publication",
+    "LANDED": "publication",
+    "AMENDED": "amended",
+}
+_REVIEW_FACT = "review-finished"
+# A fix row is named for its review stop, with an optional round: RS1.1, R1.2.
+_FIX_ROW_RE = re.compile(r"\.?\d+(?:\.\d+)*\Z")
+
+
+@dataclass(frozen=True)
+class ClosureReceipt:
+    """The exact badge one closed row records, the fact it establishes, and its URL."""
+
+    badge: str
+    fact: str
+    url: str
+
+    @property
+    def review_verdict(self):
+        """The review verdict this receipt carries, or None for a non-review row."""
+        return {"resolved-blocking": "ACCEPT", _REVIEW_FACT: "HOLD"}.get(self.fact)
+
+
+def _closed_receipt(progress):
+    """Read one closed row's exact receipt, or None when it records none."""
+    match = _CLOSED_RECEIPT_RE.match(progress.strip())
+    if match is None:
+        return None
+    badge, url = match.group(1), match.group(2)
+    fact = _REVIEW_FACT if badge.startswith("HOLD") else _RECEIPT_FACTS[badge]
+    return ClosureReceipt(badge, fact, url)
 
 
 def _closed_receipt_url(progress):
     """Extract the exact recorded closure receipt URL from a closed task row."""
-    match = _CLOSED_RECEIPT_RE.match(progress.strip())
-    return match.group(1) if match else None
+    receipt = _closed_receipt(progress)
+    return receipt.url if receipt is not None else None
+
+
+def _remediates(task_id, stop):
+    """Whether ``task_id`` is one of ``stop``'s fix rows (``RS1.1``, ``R1.2``)."""
+    if task_id == stop or not task_id.startswith(stop):
+        return False
+    return _FIX_ROW_RE.fullmatch(task_id[len(stop):]) is not None
+
+
+def _review_stops(rows):
+    """Each review stop's (verdict, remediated) pair.
+
+    A review stop is a top-level row whose own receipt is a review verdict. A
+    consumed ``HOLD`` finishes the review and never authorizes dependent work
+    merely because the row closed; ``ACCEPT`` records the resolved blocking
+    findings and does. A HOLD whose linked fix rows have all landed is
+    remediated and no longer gates: an exhausted review budget must not
+    deadlock the work that discharges its findings.
+    """
+    stops = {}
+    for row in rows:
+        receipt = _closed_receipt(row.progress)
+        if "." not in row.task_id and receipt is not None and receipt.review_verdict is not None:
+            stops[row.task_id] = (receipt.review_verdict, False)
+    for stop, (verdict, _) in list(stops.items()):
+        if verdict != "HOLD":
+            continue
+        fixes = [row for row in rows if _remediates(row.task_id, stop)]
+        if fixes and all(row.progress.startswith("[x]") for row in fixes):
+            stops[stop] = ("ACCEPT", True)
+    return stops
+
+
+def _review_of(rows, stops, task_id):
+    """The review stop row a fix row remediates, or None."""
+    for row in rows:
+        if row.task_id in stops and _remediates(task_id, row.task_id):
+            return row
+    return None
+
+
+def _planning_source(workspace):
+    """The workspace's advertised planning source: declared origins, ref, root.
+
+    The trust declaration is ``otto.toml``'s ``[delivery]`` table, validated by
+    the ordinary delivery guard. The workspace's configured ``origin`` must be
+    one of the declared origins. Nothing here fetches, writes or checks out.
+    """
+    from otto.delivery_guards import validate_planning_trust
+    declaration = tomllib.loads((workspace.root / "otto.toml").read_text(encoding="utf-8"))
+    origins, ref = validate_planning_trust(declaration.get("delivery"))
+    origin = _git(workspace.root, "remote", "get-url", "origin").decode().strip()
+    if origin not in origins:
+        raise ValueError("origin does not match the configured planning repository")
+    repo = Path(_git(workspace.root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+    root = Path(workspace.root).resolve()
+    if root != repo and not root.is_relative_to(repo):
+        raise ValueError("workspace is outside its planning repository")
+    prefix = "" if root == repo else root.relative_to(repo).as_posix() + "/"
+    return origins, ref, repo, prefix
+
+
+def _planning_revision(workspace, ref):
+    """Resolve the advertised planning ref to an exact commit, local or tracking."""
+    candidates = [ref]
+    if ref.startswith("refs/heads/"):
+        candidates.append("refs/remotes/origin/" + ref[len("refs/heads/"):])
+    for candidate in candidates:
+        try:
+            return _git(workspace.root, "rev-parse", "--verify",
+                        f"{candidate}^{{commit}}").decode().strip()
+        except ValueError:
+            continue
+    raise ValueError(f"advertised planning source cannot be verified ({ref})")
+
+
+def _planning_records(workspace):
+    """Closure receipts recorded in the advertised planning source.
+
+    Read through git at the workspace's declared planning ref, never from the
+    working tree the card reader parsed, so a receipt that exists only in a
+    card's own claim is refused. Fail-closed: a missing declaration, ref, blob
+    or git failure raises and the caller grants nothing.
+    """
+    _, ref, _, prefix = _planning_source(workspace)
+    commit = _planning_revision(workspace, ref)
+    receipts = {}
+    for slug in DISPATCH_PROJECTS:
+        path = f"projects/{slug}/tasks.md"
+        text = _git(workspace.root, "show", f"{commit}:{prefix}{path}").decode("utf-8")
+        for row in read_task_rows(text):
+            if not row.well_formed or not row.task_id:
+                continue
+            receipt = _closed_receipt(row.progress)
+            if receipt is not None:
+                receipts[f"task:{slug}/{row.task_id}"] = receipt
+    return receipts
 
 
 def _external(name):
@@ -111,22 +251,38 @@ def _dispatch_cards(workspace):
         path = f"projects/{slug}/tasks.md"
         text = (workspace.root / path).read_text(encoding="utf-8")
         digest = _sha256(text.encode()).hexdigest()
+        rows = tuple(row for row in read_task_rows(text) if row.well_formed and row.task_id)
+        stops = _review_stops(rows)
         project_tasks[f"project:{slug}"] = []
-        for row in read_task_rows(text):
-            if not row.well_formed or not row.task_id:
-                continue
+        for row in rows:
             task = f"task:{slug}/{row.task_id}"
             project_tasks[f"project:{slug}"].append(task)
             deps = tuple(f"task:{slug}/{d.strip().strip('*`')}" for d in row.depends_on.split(",")
                          if d.strip().strip("*`") and d.strip().strip("*`") not in {"-", "—"})
-            receipt_url = _closed_receipt_url(row.progress)
+            receipt = _closed_receipt(row.progress)
+            fields = {"scope": row.scope, "proof": row.proof}
+            if receipt is not None:
+                fields["closure_fact"] = receipt.fact
+                verdict = stops.get(row.task_id)
+                if verdict is not None:
+                    fields["review_stop"] = True
+                    fields["review_required"] = True
+                    fields["review_verdict"], fields["review_remediated"] = verdict
+            stop = _review_of(rows, stops, row.task_id)
+            if stop is not None:
+                # A fix row is authorized by its review having finished, never
+                # by the stop's verdict: a consumed HOLD must not deadlock the
+                # rows that discharge its findings.
+                fields["remediation_of"] = f"task:{slug}/{stop.task_id}"
+                fields["review_report"] = _closed_receipt(stop.progress).url
+                deps = tuple(d for d in deps if d != f"task:{slug}/{stop.task_id}")
             terminal_evidence = (
-                {"verified_closure_receipt": receipt_url} if receipt_url is not None else None
+                {"verified_closure_receipt": receipt.url} if receipt is not None else None
             )
             cards.append(Card(task, path, _sha256(row.scope.encode()).hexdigest(), digest,
                               keys["manager"], keys["manager"], deps, (),
                               (), row.progress.startswith("[x]"), terminal_evidence, None, "connector",
-                              {"scope": row.scope, "proof": row.proof}))
+                              fields))
     graph = ScopeGraph("workspace:otto-dev",
                        {"release:dispatch-mechanism": ["lane:transitions-and-dispatch"]},
                        {"lane:transitions-and-dispatch": [f"project:{s}" for s in DISPATCH_PROJECTS]},
@@ -186,27 +342,30 @@ class _DispatchAuthority:
 
 
 class _DispatchProofs:
-    """Closure receipts recorded in the two projects' task tables.
+    """Closure receipts recorded in the workspace's advertised planning source.
 
-    Grants terminal closure only for the exact recorded receipt URL, both for
-    live TASK-MERGED board events and for historical closed rows (E06) when
-    no run-scoped board event is present.
+    Verification never trusts the card table's own parse: both paths compare
+    the claimed receipt against the record read from the committed planning
+    revision through git, so a receipt that exists only in the working tree the
+    card was parsed from is refused. Grants terminal closure for the exact
+    recorded receipt, both for live TASK-MERGED board events and for historical
+    closed rows (E06) with no run-scoped board event. Fail-closed: when the
+    advertised planning source cannot be resolved nothing is granted.
     """
 
     def __init__(self, workspace):
         self.workspace = workspace
         self.records = {}
         self.receipts = {}
-        for slug in DISPATCH_PROJECTS:
-            text = (workspace.root / f"projects/{slug}/tasks.md").read_text(encoding="utf-8")
-            for row in read_task_rows(text):
-                if not (row.well_formed and row.task_id):
-                    continue
-                receipt_url = _closed_receipt_url(row.progress)
-                if receipt_url is not None:
-                    task = f"task:{slug}/{row.task_id}"
-                    self.records[task] = row.progress
-                    self.receipts[task] = receipt_url
+        self.unverified = None
+        try:
+            receipts = _planning_records(workspace)
+        except ValueError as exc:
+            self.unverified = str(exc)
+            return
+        for task, receipt in receipts.items():
+            self.records[task] = receipt.badge
+            self.receipts[task] = receipt.url
 
     def evidence(self, invocation, ref, purpose, event, scope):
         external = _external("proofs_evidence")
@@ -219,21 +378,21 @@ class _DispatchProofs:
         if external is not None:
             return external(invocation, card, event)
         from otto.dispatch_ports import EvidenceGrant
-        if card.task not in self.records:
+        if self.unverified is not None or card.task not in self.receipts:
             return None
+        ref = self.receipts[card.task]
         scope = "project:" + card.task.split("/", 1)[0][5:]
         if event is None:
             if not card.progress_closed or card.terminal_evidence is None:
                 return None
-            ref = (card.terminal_evidence.get("verified_closure_receipt")
-                   if isinstance(card.terminal_evidence, Mapping)
-                   else card.terminal_evidence)
-            if not isinstance(ref, str) or ref != self.receipts.get(card.task):
+            claimed = (card.terminal_evidence.get("verified_closure_receipt")
+                       if isinstance(card.terminal_evidence, Mapping)
+                       else card.terminal_evidence)
+            if claimed != ref:
                 return None
             return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
                                  event_ref=None, payload_digest=None)
-        ref = event.data.get("verified_closure_receipt")
-        if not ref or ref not in self.records[card.task]:
+        if event.data.get("verified_closure_receipt") != ref:
             return None
         return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
                              event_ref=event.ref, payload_digest=event.evidence.digest)
