@@ -2567,8 +2567,12 @@ class InstalledFrontDoorTests(unittest.TestCase):
         # Verify the authored Python code installed in the wheel matches
         # the exact source copy, not a package cache or a checkout import.
         with zipfile.ZipFile(wheel) as archive:
+            # The candidate ships the dismantled otto/cli/ package; the pinned
+            # baseline release still ships the single otto/cli.py module.
+            cli = ("otto/cli/__init__.py" if (source / "otto/cli/__init__.py").exists()
+                   else "otto/cli.py")
             for path in ("otto/config.py", "otto/records.py", "otto/checks.py",
-                         "otto/views.py", "otto/cli.py", "otto/relationships.py"):
+                         "otto/views.py", cli, "otto/relationships.py"):
                 if archive.read(path) != (source / path).read_bytes():
                     raise AssertionError(f"wheel source mismatch: {path}")
         return otto
