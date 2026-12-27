@@ -1,0 +1,24 @@
+{
+  "FunctionName": "omp-astrid-fleet-Controller-FIQhu78227C6",
+  "Runtime": "python3.13",
+  "Handler": "index.handler",
+  "MemorySize": 256,
+  "Timeout": 45,
+  "Architectures": [
+    "x86_64"
+  ],
+  "Environment": {
+    "Variables": {
+      "TABLE": "omp-astrid-fleet-Registry-U432DVPJ2O4D",
+      "BUCKET": "omp-astrid-storage-sz4mulanlffu",
+      "DOCUMENT_V2": "omp-astrid-fleet-JobDocumentV2-7JNK9FTx6h9x",
+      "DOCUMENT": "omp-astrid-fleet-JobDocument-yfLSRiAoq9UG",
+      "TEMPLATE": "lt-01eb94a7c0265cd89"
+    }
+  },
+  "LastModified": "2026-12-19T17:05:42.000+0000",
+  "CodeSha256": "uDBhFcEaR2evuF1SvPaUVkD7N8TmMeXyj8FjKiAqjgA=",
+  "Layers": null,
+  "Description": "",
+  "Role": "arn:aws:iam::<account-id>:role/<omnibus> (redacted)"
+}
