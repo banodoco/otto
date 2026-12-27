@@ -1511,7 +1511,7 @@ def _setup_protected_paths(root: Path, paths) -> tuple[str, ...]:
         target = _setup_path(root, relative)
         # The package fingerprint is a separate trusted input and cannot omit
         # selected resources while still attesting to the complete package.
-        for folder in (Path(__file__).resolve().parent,
+        for folder in (Path(__file__).resolve().parent.parent,
                        PACKAGE_ROOT / "guidance", PACKAGE_ROOT / "templates"):
             folder = folder.resolve()
             if target.is_relative_to(folder) or folder.is_relative_to(target):
@@ -2328,7 +2328,7 @@ def _setup_command(args) -> int:
     if not isinstance(context, dict):
         raise ValueError("setup context must be a JSON object of canonical references and observations")
     files = {".github/ISSUE_TEMPLATE/intake.md":
-             (Path(__file__).resolve().parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
+             (Path(__file__).resolve().parent.parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
     # The inert example is supplied once, on adoption only, and never re-read or
     # replaced afterwards: an existing copy of any content is left exactly as the
     # workspace holds it.
