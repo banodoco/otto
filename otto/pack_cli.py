@@ -5,9 +5,11 @@ data layer in :mod:`otto.pack_manifest`. ``list``, ``show``, ``add`` and
 ``remove`` (PK-4a) read and edit the workspace's ``[[packs]]`` selection:
 ``add`` vendors a ``git`` pack at its exact commit under ``.otto/packs/<id>/``
 (or records a ``local`` or ``wheel`` entry) and appends one ``[[packs]]`` table
-to ``otto.toml``; ``remove`` is a **preview only** — the destructive apply and
-its deselect-before-delete proof land with the safe-removal transaction
-(PK-4b-core). ``otto tool`` (PK-7) runs one *declared* tool of one selected pack
+to ``otto.toml``; ``remove`` previews the change and, with ``--apply``, commits
+it (PK-4b-core): deselect, regenerate and release the bytes are one
+multi-file transaction through ``otto.application.apply``, so the reviewed
+preview and the change that lands are the same plan. ``otto tool`` (PK-7) runs
+one *declared* tool of one selected pack
 out of process under the ref-only ``.otto/trust.toml`` grant, checked by
 :mod:`otto.tool_runner`; it spawns nothing the grant does not name. ``ratchet``
 (PK-8) reads or advances one check's tracked ``objective_score`` floor in
@@ -18,10 +20,11 @@ with no such record the verb refuses, because free text is never an authority.
 ``check`` additionally refuses the governed blind-review flags
 (``--run-batches``, ``--external-start``, ``--external-submission``), because a
 pack declares checks but never governs a candidate round. ``update`` (PK-10) is a
-**preview** of one pin move — the per-file diff of the vendored bytes, the passes
+preview of one pin move — the per-file diff of the vendored bytes, the passes
 that reopen, the new items the workspace has not selected, and the trust step a
-declared tool needs — and writes nothing; the safe update transaction lands with
-``PK-4b-core``. :func:`pack_inputs` is the pack block ``otto settings`` reports.
+declared tool needs — and ``update --apply --commit <sha>`` (PK-4b-core) lands
+the pin move and the bytes it names as one commit. :func:`pack_inputs` is the
+pack block ``otto settings`` reports.
 ``status``, ``decline`` and ``reopen`` (PK-11b) are the adaptation queue's durable
 surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`) and
 routes the due obligations to one owner each (:mod:`otto.adaptations`),
@@ -32,8 +35,10 @@ routes the due obligations to one owner each (:mod:`otto.adaptations`),
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -44,14 +49,19 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
+from .application import (Authority, AuthorityMap, ResourceGrant, ResourceKey,
+                          apply as apply_change_set)
 from .inventory import compose_workspace as _compose_workspace
-from .pack_manifest import (PackRefused, RATCHET_APPROVAL_ACTION, RATCHET_PATH,
-                            declared_items, diff_pack_trees, load_pack,
+from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
+                            RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
+                            declared_items, diff_pack_trees, file_digest, load_pack,
                             pack_digest, plan_remove, ratchet_scope, ratchet_state,
                             refused_review_operation, verify_selection)
+from .transitions import ChangeSet, Effect, workspace_journal
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
-           "run_tool", "plan_update", "pack_inputs"]
+           "run_tool", "plan_update", "pack_inputs", "remove_transaction",
+           "update_transaction", "run_pack_transaction"]
 
 
 def compose_workspace(workspace, *, package_root=None, core=()):
@@ -117,19 +127,27 @@ def add_arguments(parser) -> None:
     add.add_argument("--select", action="append", default=[], metavar="NAME",
                      help="data to activate; repeatable, no wildcards")
     remove = commands.add_parser(
-        "remove", help="preview removing one pack (writes nothing)",
-        description="Preview what removing a pack would touch and refuse. This "
-                    "verb never writes: the destructive apply lands with the "
-                    "safe-removal transaction.")
+        "remove", help="remove one pack: preview, or --apply the transaction",
+        description="Preview what removing a pack would touch and refuse, or "
+                    "--apply it. The apply is one multi-file transaction through "
+                    "the commit boundary: deselect (drop the [[packs]] table), "
+                    "regenerate the derived state and release the pack's bytes "
+                    "land together, and the bytes go last, only while no pass "
+                    "still owes unwinding.")
     remove.add_argument("id", help="the pack id")
+    remove.add_argument("--apply", action="store_true",
+                        help="commit the transaction (default: preview only)")
+    remove.add_argument("--expect", metavar="TOKEN",
+                        help="the reviewed preview token; the apply is refused "
+                             "if the plan has moved on since that preview")
     remove.add_argument("--json", action="store_true", help="emit JSON")
     update = commands.add_parser(
-        "update", help="preview a pin move (writes nothing)",
+        "update", help="preview a pin move, or --apply it",
         description="Preview what moving a pack to another revision would touch: "
                     "the per-file diff of its vendored bytes, the passes that "
                     "reopen, the new items the workspace has not selected and the "
-                    "trust step a declared tool needs. This verb never writes: the "
-                    "safe update transaction lands with PK-4b-core.")
+                    "trust step a declared tool needs. With --commit and --apply "
+                    "the pin move and the bytes it names land as one commit.")
     update.add_argument("id", nargs="?",
                         help="the pack id (default: every selected pack)")
     update.add_argument("--repo",
@@ -137,6 +155,11 @@ def add_arguments(parser) -> None:
                              "from (default: the recorded one)")
     update.add_argument("--commit",
                         help="git origin: the exact candidate commit (40 or 64 hex)")
+    update.add_argument("--apply", action="store_true",
+                        help="commit the pin move (needs one pack and its --commit)")
+    update.add_argument("--expect", metavar="TOKEN",
+                        help="the reviewed preview token; the apply is refused "
+                             "if the plan has moved on since that preview")
     update.add_argument("--json", action="store_true", help="emit JSON")
     ratchet = commands.add_parser(
         "ratchet", help="read or advance one check's objective_score floor",
@@ -457,33 +480,64 @@ def _show(root: Path, args, config) -> int:
 
 
 def _remove(root: Path, args, config) -> int:
-    plan = plan_remove(root, _workspace(root, config).config.packs, args.id)
+    """Preview a removal, or commit it as the one multi-file transaction."""
+    workspace = _workspace(root, config)
+    plan = plan_remove(root, workspace.config.packs, args.id,
+                       vendor=config.pack_vendor_path(args.id))
+    transaction = remove_transaction(root, plan, config)
+    if args.apply:
+        if plan["blockers"]:
+            raise PackRefused("required-by", "; ".join(plan["blockers"]))
+        status, payload = run_pack_transaction(root, workspace, transaction,
+                                              expect=args.expect)
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            _print_transaction(payload)
+        return status
+    plan["preview"] = transaction.preview
+    plan["transaction"] = transaction.to_dict()
+    plan["refusals"] = list(transaction.refusals)
     if args.json:
         print(json.dumps(plan, indent=2))
     else:
-        print(f"preview only - nothing written; remove {plan['id']} ({plan['origin']}):")
-        for path in plan["would_delete"]:
-            print(f"  delete {path}")
-        if plan["would_delete_override"]:
-            print(f"  delete {plan['would_delete_override']}")
-        if plan["workspace_owned_kept"]:
-            print(f"  keep {plan['workspace_owned_kept']}/ (the workspace's own answers)")
-        if plan["local_pack_is_workspace_authored"]:
-            print("  WARNING: a local pack is workspace-authored; removing it deletes the only copy")
-        if plan["deselect_first"]:
-            print(f"  deselect first: {', '.join(plan['selected'])} still active")
-        for blocker in plan["blockers"]:
-            print(f"  blocked: {blocker}")
-    return 1 if plan["blockers"] else 0
+        _print_remove_plan(plan)
+    return 1 if plan["blockers"] or transaction.refusals else 0
+
+
+def _print_remove_plan(plan: dict) -> None:
+    """The removal preview: what a transaction would touch, in step order."""
+    print(f"preview only - nothing written; remove {plan['id']} ({plan['origin']}):")
+    if plan["workspace_owned_kept"]:
+        print(f"  keep {plan['workspace_owned_kept']}/ (the workspace's own answers)")
+    if plan["local_pack_is_workspace_authored"]:
+        print("  WARNING: a local pack is workspace-authored; removing it deletes "
+              "the only copy")
+    if plan["deselect_first"]:
+        print(f"  deselect first: {', '.join(plan['selected'])} still active")
+    if plan["resume"]:
+        print("  resume: the [[packs]] entry is already gone; this finishes the "
+              "interrupted removal")
+    for step in plan["transaction"]["steps"]:
+        print(f"  {step['phase']}: {step['action']} {step['path']}")
+    for refusal in plan["refusals"]:
+        print(f"  refused: {refusal}")
+    for blocker in plan["blockers"]:
+        print(f"  blocked: {blocker}")
+    print(f"  preview token: {plan['preview']} (pass --expect to apply this plan)")
 
 
 def _update(root: Path, args, config) -> int:
-    """Preview one pin move; never writes to the workspace."""
-    selections = _workspace(root, config).config.packs
+    """Preview one pin move, or commit it as the one transaction it describes."""
+    workspace = _workspace(root, config)
+    selections = workspace.config.packs
     if args.id is None:
         if args.commit or args.repo:
             raise PackRefused("manifest", "--commit/--repo name one pack: give its id")
+        if args.apply:
+            raise PackRefused("manifest", "--apply needs one pack: give its id and --commit")
         plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config))
+        transaction = None
     else:
         chosen = next((entry for entry in selections if entry.id == args.id), None)
         if chosen is None:
@@ -493,34 +547,60 @@ def _update(root: Path, args, config) -> int:
                 raise PackRefused(
                     "manifest",
                     f"--repo names the candidate repository for {args.id!r}: pass --commit too")
+            if args.apply:
+                raise PackRefused("manifest",
+                                  f"--apply moves {args.id!r}: pass the candidate --commit")
             plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
                                only=args.id)
+            transaction = None
         else:
-            if chosen.origin != "git":
-                holder = ("the Otto release" if chosen.origin == "wheel"
-                          else "the workspace")
-                raise PackRefused(
-                    "manifest",
-                    f"only a git pack moves by --commit; the {chosen.origin} pack "
-                    f"{args.id!r} is pinned by {holder}")
-            repo = args.repo or chosen.repo
-            if not repo:
-                raise PackRefused("manifest", f"{args.id}: no recorded repo; pass --repo")
-            # Staged outside the workspace: a preview fetches the candidate bytes
-            # to diff them and leaves the workspace untouched.
+            repo = _candidate_repo(chosen, args)
+            # Staged outside the workspace: both the preview and the apply read
+            # the candidate's bytes here, and a refusal writes nothing.
             stage_parent = Path(tempfile.mkdtemp(prefix="otto-pack-update-"))
             try:
                 stage = _fetch(root, args.id, repo, args.commit, stage_parent=stage_parent)
-                plan = plan_update(root, selections, bytes_roots=_bytes_roots(root, selections, config),
+                plan = plan_update(root, selections,
+                                   bytes_roots=_bytes_roots(root, selections, config),
                                    candidate_roots={args.id: stage / args.id},
                                    candidates={args.id: args.commit})
+                transaction = update_transaction(
+                    root, selections, config, pack_id=args.id, commit=args.commit,
+                    candidate_root=stage / args.id)
+                if args.apply:
+                    if plan["blockers"]:
+                        raise PackRefused("blocked", "; ".join(plan["blockers"]))
+                    status, payload = run_pack_transaction(root, workspace, transaction,
+                                                          expect=args.expect)
+                    if args.json:
+                        print(json.dumps(payload, indent=2))
+                    else:
+                        _print_transaction(payload)
+                    return status
             finally:
                 shutil.rmtree(stage_parent, ignore_errors=True)
+    if transaction is not None:
+        plan["preview"] = transaction.preview
+        plan["transaction"] = transaction.to_dict()
     if args.json:
         print(json.dumps(plan, indent=2))
     else:
         _print_update(plan)
     return 1 if plan["blockers"] else 0
+
+
+def _candidate_repo(chosen, args) -> str:
+    """The repository a candidate commit is fetched from: named, else recorded."""
+    if chosen.origin != "git":
+        holder = "the Otto release" if chosen.origin == "wheel" else "the workspace"
+        raise PackRefused(
+            "manifest",
+            f"only a git pack moves by --commit; the {chosen.origin} pack "
+            f"{args.id!r} is pinned by {holder}")
+    repo = args.repo or chosen.repo
+    if not repo:
+        raise PackRefused("manifest", f"{args.id}: no recorded repo; pass --repo")
+    return repo
 
 
 def _print_update(plan: dict) -> None:
@@ -539,6 +619,8 @@ def _print_update(plan: dict) -> None:
                 print("    (vendored bytes identical)")
         for reopened in (r for r in plan["pack_passes_reopened"] if r["pack"] == row["key"]):
             print(f"    reopen pass {reopened['pass']} ({', '.join(reopened['triggers'])})")
+    for step in plan.get("transaction", {}).get("steps", ()):
+        print(f"  would commit: {step['phase']}: {step['action']} {step['path']}")
     for item in plan["unselected_new_items"]:
         print(f"  new, unselected: {item['kind']} {item['id']} ({item['pack']}); "
               "listed, never applied")
@@ -553,6 +635,8 @@ def _print_update(plan: dict) -> None:
         print(f"  trust step: none ({step['detail']})")
     for blocker in plan["blockers"]:
         print(f"  blocked: {blocker}")
+    if plan.get("preview"):
+        print(f"  preview token: {plan['preview']} (pass --expect to apply this plan)")
 
 
 def _clock(args) -> datetime:
@@ -1088,14 +1172,7 @@ def _toml(value) -> str:
 
 
 def _write(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".otto.toml.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    _replace_bytes(path, text.encode("utf-8"))
 
 
 def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
@@ -1137,6 +1214,368 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
         shutil.rmtree(stage, ignore_errors=True)
         raise PackRefused("escape", f"the fetched tree was refused: {exc}") from exc
     return stage
+
+
+# --------------------------------------------------------------------------- #
+# PK-4b-core: the one generic multi-file pack transaction
+# --------------------------------------------------------------------------- #
+#
+# ``otto packs update`` and ``otto packs remove`` are the same transaction over
+# different steps: a set of files, each bound to its canonical target and to the
+# content identity either side of the change, committed once through
+# ``application.apply`` — P2's commit boundary — and never by a second writer.
+# A removal's three phases land together and in this order: **deselect** (drop
+# the ``[[packs]]`` table from ``otto.toml``), **regenerate** the derived state
+# the composition recomputes, and **finalize** (release the pack's bytes). The
+# bytes are released only while no pass still owes unwinding, so the vendor tree
+# stays present until the last provenance shard is empty (plan principle 9).
+#
+# Nothing here re-implements staging, identity recheck, atomic replacement or
+# recovery: a step's probe is re-read from the tree, each write lands through
+# one ``os.replace``, and the revision, custody and replay checks belong to
+# ``application.apply``. Because the plan is re-derived from the tree, a step
+# that already landed probes ``False`` and drops out, so an interrupted
+# transaction resumes instead of repeating itself.
+
+#: The one declaration whose ``[[packs]]`` table *is* the selection.
+SELECTION_PATH = "otto.toml"
+#: The schema of the runtime state a transaction regenerates.
+QUEUE_SCHEMA = "queue-toml-v1"
+#: Pass states that still owe unwinding: they hold their pack's bytes (Stage A
+#: refuses them until ``PK-4b-semantic`` can release the spans).
+OWING_STATES = ("selected", "applied", "retiring")
+#: The workspace's reserved namespace (``otto.config.RESERVED_NAMESPACE``). A
+#: transaction may leave it empty but never removes it: ``.otto/`` holds the
+#: trust grant and the commit ledger the next run reads. Spelled here rather
+#: than imported so the application layer keeps taking ``config`` by injection.
+RESERVED_NAMESPACE = ".otto"
+
+
+def remove_transaction(root: Path, plan: dict, config) -> PackTransaction:
+    """The one removal transaction: deselect, regenerate, then release the bytes.
+
+    ``plan`` is :func:`otto.pack_manifest.plan_remove`'s preview — the one
+    description of what a removal touches — so the steps and the preview cannot
+    drift apart. An unselected pack whose bytes are still present is an
+    interruption's remainder: the deselect step is simply already satisfied, and
+    the rest is planned from the tree.
+    """
+    root = Path(root)
+    pack_id = plan["id"]
+    steps: list[FileStep] = []
+    if not plan["resume"]:
+        text = (root / SELECTION_PATH).read_text(encoding="utf-8")
+        edited = config.drop_pack_selection(text, pack_id, display=SELECTION_PATH)
+        steps.append(_write_step(root, "deselect", SELECTION_PATH, edited.encode("utf-8"),
+                                 schema=SELECTION_SCHEMA, span=f"packs/{pack_id}"))
+    steps.extend(_regenerate_steps(root, pack_id))
+    steps.extend(_release_steps(root, plan))
+    return PackTransaction("remove", pack_id, tuple(steps),
+                           tuple(_adaptation_refusals(root, pack_id)))
+
+
+def update_transaction(root: Path, selections, config, *, pack_id: str, commit: str,
+                       candidate_root: Path) -> PackTransaction:
+    """The one pin-move transaction: re-pin the selection, then land the bytes.
+
+    The candidate is staged outside the workspace by the caller (``_fetch``
+    never writes into the vendor path), so a refused or interrupted move leaves
+    the workspace's own bytes untouched. Every file the candidate adds, changes
+    or removes is one step, and the recorded ``commit``/``sha256`` the
+    ``packs-current`` check verifies are written by the same commit as the bytes
+    they describe — never before, never after.
+    """
+    root = Path(root)
+    entry = next((one for one in selections if one.id == pack_id), None)
+    if entry is None:
+        raise PackRefused("unselected", f"no [[packs]] entry for {pack_id!r}")
+    if entry.origin != "git":
+        holder = ("the Otto release" if entry.origin == "wheel" else "the workspace")
+        raise PackRefused(
+            "manifest", f"only a git pack moves by --commit; the {entry.origin} pack "
+            f"{pack_id!r} is pinned by {holder}")
+    candidate = Path(candidate_root)
+    manifest = load_pack(candidate)
+    if manifest.id != pack_id:
+        raise PackRefused("identity", f"the candidate declares id {manifest.id!r}")
+    text = (root / SELECTION_PATH).read_text(encoding="utf-8")
+    edited = config.repin_pack_selection(
+        text, pack_id, commit=commit, sha256=pack_digest(candidate), display=SELECTION_PATH)
+    steps = [_write_step(root, "repin", SELECTION_PATH, edited.encode("utf-8"),
+                         schema=SELECTION_SCHEMA, span=f"packs/{pack_id}")]
+    vendor = root / entry.vendor
+    for change in diff_pack_trees(vendor, candidate):
+        path = f"{entry.vendor}/{change['path']}"
+        if change["status"] == "removed":
+            steps.append(_delete_step(root, "finalize", path))
+        else:
+            # A vendored file is one resource whatever operation touches it, so
+            # its key carries no part-span: an update's write and a removal's
+            # delete name the same `.otto/packs/<pack>/<rel>` file, and two
+            # transactions over it fence each other.
+            steps.append(_write_step(root, "finalize", path,
+                                     (candidate / change["path"]).read_bytes()))
+    return PackTransaction("update", pack_id, tuple(steps))
+
+
+def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
+                         expect: str | None = None, journal=None,
+                         expected_revision: int | None = None) -> tuple[int, dict]:
+    """Commit one pack transaction once; return ``(exit status, payload)``.
+
+    ``expect`` is the reviewed preview token: a plan made against any other
+    state is refused *without writing*, because the tree it described is not the
+    tree in front of us. The commit itself is ``application.apply``'s, so the
+    revision is checked atomically at commit, competing writers serialize on the
+    one ledger, and a replayed ``ChangeSet`` reconciles instead of re-applying.
+    """
+    root = Path(root)
+    if transaction.refusals:
+        raise PackRefused("semantic-adaptation", "; ".join(transaction.refusals))
+    if expect is not None and expect != transaction.preview:
+        raise PackRefused(
+            "stale-preview",
+            f"the workspace changed since that preview (reviewed {expect[:12]}, "
+            f"now {transaction.preview[:12]}); review it again and apply the new plan")
+    pending = transaction.pending(root)
+    if not pending:
+        return 0, _payload(transaction, "no-op", committed=[],
+                           detail="every step is already applied")
+    name = getattr(workspace, "name", None) or "workspace"
+    writer = f"workspace:{name}"
+    keys = _transaction_keys(name, transaction.pack, transaction.steps)
+    authority = Authority(keys[0], writer, "granted",
+                          map=AuthorityMap([(key, ResourceGrant(writer)) for key in keys]))
+    ledger = journal if journal is not None else workspace_journal(workspace)
+    revision = (ledger.revision(authority.key) if expected_revision is None
+                else expected_revision)
+    # Every step of the plan is a bound effect, but only the ones the live tree
+    # still owes are ``pending``. A resumed transaction therefore re-fences the
+    # *whole* plan — an attempt that failed part-way is superseded on every key
+    # it touched, not only on the keys it left work for — while its effects, and
+    # so the change identity, still name exactly what it will write.
+    #
+    # The revision the plan commits at is part of that identity. One plan
+    # re-derived from the tree is one intent, and a *resumed* attempt already
+    # differs from the attempt it resumes (its pending effects are the
+    # remainder); naming the revision extends that to the case where nothing
+    # landed at all, where the retry is otherwise byte-identical to the attempt
+    # whose fence the engine holds. The retry is then the new intent it is,
+    # fenced at the new revision, instead of a lost acknowledgement against an
+    # attempt the probe has already proved wrote nothing (every target still
+    # holds exactly the bytes the plan recorded). Nothing is loosened: a
+    # re-presentation of one intent at one revision still reconciles to its
+    # recorded outcome, work the tree already holds is a satisfaction rather
+    # than a write, and an out-of-band edit still trips a step's ``verify``
+    # before the commit mutates anything.
+    change_set = ChangeSet(
+        transition=f"packs.{transaction.operation}:{transaction.pack}",
+        effects=tuple(_effect(name, root, step) for step in transaction.steps),
+        arguments=(("operation", transaction.operation), ("pack", transaction.pack),
+                   ("revision", str(revision))),
+        pending=tuple(step.name for step in pending),
+        satisfied=tuple(step.name for step in transaction.landed(root)),
+        root=root)
+    result = apply_change_set(change_set, authority, revision, journal=ledger)
+    payload = _payload(transaction, result.status, committed=list(result.committed),
+                       errors=list(result.errors),
+                       findings=[{"code": finding.code, "message": finding.message}
+                                 for finding in result.findings],
+                       replayed=result.replayed, revision=result.revision)
+    if not result.ok:
+        payload["detail"] = ("nothing further was written; a re-run resumes the "
+                             "transaction from the tree")
+        return 1, payload
+    return 0, payload
+
+
+def _payload(transaction: PackTransaction, status: str, *, committed, errors=(), findings=(),
+             replayed: bool = False, revision: int = 0, detail: str = "") -> dict:
+    return {"operation": transaction.operation, "pack": transaction.pack,
+            "status": status, "preview": transaction.preview, "revision": revision,
+            "replayed": replayed, "committed": list(committed), "errors": list(errors),
+            "findings": list(findings), "detail": detail}
+
+
+def _write_step(root: Path, phase: str, path: str, content: bytes, *,
+                schema: str = PACK_BYTES_SCHEMA, span: str = "") -> FileStep:
+    return FileStep(phase=phase, action="write", path=path,
+                    before=file_digest(root / path),
+                    after=hashlib.sha256(content).hexdigest(),
+                    content=content, schema=schema, span=span)
+
+
+def _delete_step(root: Path, phase: str, path: str, *,
+                 schema: str = PACK_BYTES_SCHEMA, span: str = "") -> FileStep:
+    return FileStep(phase=phase, action="delete", path=path,
+                    before=file_digest(root / path), after="", schema=schema, span=span)
+
+
+def _regenerate_steps(root: Path, pack_id: str) -> list[FileStep]:
+    """The derived state the new composition recomputes: the durable queue.
+
+    Deselecting stops the pack's future obligations, so its records leave the
+    queue in the same commit as the selection change — recomputed from the tree
+    rather than tracked in a second ledger. An emptied queue is removed rather
+    than left as an empty file.
+    """
+    previous = adaptations.read_queue(root)
+    remaining = adaptations.Queue(
+        tuple(item for item in previous.items if item.pack != pack_id))
+    if len(remaining.items) == len(previous.items):
+        return []
+    if not remaining.items:
+        return [_delete_step(root, "regenerate", adaptations.QUEUE_FILE, schema=QUEUE_SCHEMA)]
+    return [_write_step(root, "regenerate", adaptations.QUEUE_FILE,
+                        adaptations.render_queue(remaining).encode("utf-8"),
+                        schema=QUEUE_SCHEMA)]
+
+
+def _release_steps(root: Path, plan: dict) -> list[FileStep]:
+    """The ``finalize`` phase: release the shards, then the pack's own bytes.
+
+    The order is the plan's: a released (``superseded``) span is no longer
+    evidence and goes first, the vendored tree follows, and the pack's override
+    file last. ``bindings/<pack>/`` is the workspace's own answer and is never
+    released; a ``declined`` shard is a visible skip, not work owed, so it stays.
+    """
+    steps = [_delete_step(root, "finalize", _relative(root, path))
+             for path in _released_shards(root, plan["id"])]
+    steps.extend(_delete_step(root, "finalize", path) for path in plan["would_delete"])
+    if plan["would_delete_override"]:
+        steps.append(_delete_step(root, "finalize", plan["would_delete_override"]))
+    return steps
+
+
+def _released_shards(root: Path, pack_id: str) -> list[Path]:
+    """The pack's released (``superseded``) provenance shards, in stable order."""
+    return [path for path in _shard_paths(root, pack_id)
+            if _shard_state(root, pack_id, path) == "superseded"]
+
+
+def _shard_paths(root: Path, pack_id: str) -> list[Path]:
+    directory = adaptations.shard_path(root, pack_id, "").parent
+    return sorted(directory.glob("*.toml")) if directory.is_dir() else []
+
+
+def _shard_state(root: Path, pack_id: str, path: Path) -> str:
+    """One shard's recorded state, verified the way every reader verifies it."""
+    return adaptations.load_shard(root, pack_id, path.name[: -len(".toml")]).state
+
+
+def _adaptation_refusals(root: Path, pack_id: str) -> list[str]:
+    """Why a pack with unwound work outstanding may not release its bytes.
+
+    A pass that has not been released still owns prose in the workspace, and
+    releasing its pack's bytes before ``PK-4b-semantic`` exists would leave
+    links into an absent tree. The refusal names the pack and the passes, so the
+    operator sees exactly what Stage B must unwind.
+    """
+    states = {path.name[: -len(".toml")]: _shard_state(root, pack_id, path)
+              for path in _shard_paths(root, pack_id)}
+    outstanding = sorted(name for name, state in states.items() if state in OWING_STATES)
+    if not outstanding:
+        return []
+    owing = ", ".join(sorted({states[name] for name in outstanding}))
+    return [f"{pack_id}: pass(es) {', '.join(outstanding)} still owe unwinding "
+            f"(states {owing}); a pack that needs Semantic adaptation is refused "
+            "until PK-4b-semantic exists"]
+
+
+def _transaction_keys(name: str, pack_id: str, steps) -> tuple[ResourceKey, ...]:
+    """Every distinct key the transaction fences, the selection key first."""
+    keys = [ResourceKey(name, SELECTION_PATH, f"packs/{pack_id}", SELECTION_SCHEMA)]
+    seen = {keys[0].as_tuple()}
+    for step in steps:
+        key = ResourceKey(name, step.path, step.span, step.schema)
+        if key.as_tuple() not in seen:
+            seen.add(key.as_tuple())
+            keys.append(key)
+    return tuple(keys)
+
+
+def _effect(name: str, root: Path, step: FileStep) -> Effect:
+    """One bound file step as an engine ``Effect`` (its probe, write and recheck)."""
+    return Effect(name=step.name, kind="change",
+                  needed=partial(_step_pending, root, step),
+                  apply=partial(_apply_step, root, step),
+                  target=(name, step.path, step.span, step.schema),
+                  payload=step.after or None,
+                  verify=partial(_step_stale, root, step))
+
+
+def _step_pending(root: Path, step: FileStep) -> bool:
+    return step.probe(root)
+
+
+def _step_stale(root: Path, step: FileStep) -> str | None:
+    return step.stale(root)
+
+
+def _apply_step(root: Path, step: FileStep) -> str | None:
+    """Land one step: one atomic replacement, or one unlink and its empty dirs.
+
+    The receipt names the *step* the plan named (``regenerate:…``), so what
+    landed reads in the same vocabulary as what was planned and skipped.
+    """
+    path = Path(root) / step.path
+    if step.action == "write":
+        _replace_bytes(path, step.content)
+        return step.name
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return None
+    _prune_empty(root, path.parent)
+    return step.name
+
+
+def _replace_bytes(path: Path, content: bytes) -> None:
+    """Write ``content`` at ``path`` through one temporary file and one rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(content)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _prune_empty(root: Path, directory: Path) -> None:
+    """Remove the directories a delete emptied, never above ``.otto/`` itself."""
+    namespace = Path(root) / RESERVED_NAMESPACE
+    while directory != namespace and directory.is_relative_to(namespace):
+        try:
+            directory.rmdir()
+        except OSError:
+            return
+        directory = directory.parent
+
+
+
+def _relative(root: Path, path: Path) -> str:
+    return Path(path).relative_to(root).as_posix()
+
+
+def _print_transaction(payload: dict) -> None:
+    """Report one committed (or failed) transaction: what landed, and what refused."""
+    print(f"packs {payload['operation']} {payload['pack']}: {payload['status']}")
+    for item in payload["committed"]:
+        print(f"  {item}")
+    for item in payload["errors"]:
+        print(f"  failed: {item}")
+    for finding in payload["findings"]:
+        print(f"  refused: {finding['code']}: {finding['message']}")
+    if payload["detail"]:
+        print(f"  {payload['detail']}")
+    if payload["status"] in ("committed", "reconciled"):
+        print(f"  one commit for {payload['operation']} {payload['pack']}; "
+              "review it as a single change")
 
 
 _SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove,

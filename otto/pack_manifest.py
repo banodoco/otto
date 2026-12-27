@@ -25,12 +25,12 @@ Refusal sites (contract §14 — this module is the ``pack_manifest.py`` site):
   (``check-declaration``, ``unknown-key``)
 """
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 from difflib import unified_diff
 import hashlib
+import json
 import os
 import re
 import tomllib
@@ -66,10 +66,186 @@ __all__ = [
     "ratchet_state",
     "ratchet_scope",
     "ratchet_removal_scope",
+    "SELECTION_SCHEMA",
+    "PACK_BYTES_SCHEMA",
+    "PACK_PHASES",
+    "FileStep",
+    "PackTransaction",
+    "file_digest",
+    "transaction_digest",
+    "tree_files",
 ]
 
 #: The one refusal site this module owns (contract §14).
 SITE = "otto/pack_manifest.py"
+
+
+
+#: The canonical ``schema`` names a pack transaction's resource keys carry.
+SELECTION_SCHEMA = "selection-toml-v1"
+PACK_BYTES_SCHEMA = "pack-bytes-v1"
+
+#: The ordered phases one pack transaction commits (plan principle 9): the
+#: selection changes first, the derived state is recomputed from the new
+#: composition, and only then are the pack's bytes released. A removal and a
+#: pin move are the same three phases over different steps — one transaction,
+#: one reviewed diff, never a second write path.
+PACK_PHASES = ("deselect", "repin", "regenerate", "finalize")
+
+
+def file_digest(path: os.PathLike[str] | str) -> str:
+    """``sha256`` of one file's bytes, or ``""`` when no file is there.
+
+    The one content identity a transaction binds: absent, so that "delete this"
+    and "write exactly these bytes" are both decided by comparing digests, and a
+    plan can be re-derived from the tree instead of remembered.
+    """
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return ""
+
+
+def transaction_digest(steps: Iterable["FileStep"]) -> str:
+    """The stable identity of one transaction's ordered, bound steps.
+
+    The reviewed preview token: it changes exactly when a step, a target or the
+    bytes on either side of it change, so ``--apply --expect`` refuses a plan
+    made against any other state without writing anything.
+    """
+    canonical = [[step.phase, step.action, step.path, step.before, step.after]
+                 for step in steps]
+    return hashlib.sha256(json.dumps(canonical, separators=(",", ":"),
+                                     ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+def _token(value: Any, label: str) -> str:
+    """One nonempty token with no surrounding whitespace (as ``ResourceKey`` demands)."""
+    if (not isinstance(value, str) or not value or value != value.strip()
+            or any(character.isspace() for character in value)):
+        raise PackRefused("token", f"{label} must be a nonempty token, got {value!r}")
+    return value
+
+
+@dataclass(frozen=True)
+class FileStep:
+    """One file a pack transaction writes or deletes, as inert, bound data.
+
+    ``path`` is workspace-relative; ``before``/``after`` are the content
+    identities either side of the step (``""`` for an absent file), so a probe
+    re-reads the tree rather than trusting the plan. ``content`` is the exact
+    bytes a write lands, held in memory so the step is applied by one atomic
+    replacement and never streams from a source that could move underneath it.
+    """
+    phase: str
+    action: str
+    path: str
+    before: str = ""
+    after: str = ""
+    content: bytes = b""
+    schema: str = PACK_BYTES_SCHEMA
+    span: str = ""
+
+    def __post_init__(self):
+        _token(self.phase, "step phase")
+        if self.phase not in PACK_PHASES:
+            raise PackRefused("step-phase", f"unknown transaction phase {self.phase!r}")
+        if self.action not in ("write", "delete"):
+            raise PackRefused("step-action", f"unknown step action {self.action!r}")
+        parts = self.path.split("/")
+        if (not self.path or self.path.startswith("/") or "\\" in self.path
+                or any(part in ("", ".", "..") for part in parts)):
+            raise PackRefused("step-path", f"step path must be canonical, relative: {self.path!r}")
+        for label, digest in (("before", self.before), ("after", self.after)):
+            if digest and not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise PackRefused("step-digest", f"step {label} is not a sha256: {digest!r}")
+        if self.action == "write":
+            if not isinstance(self.content, bytes):
+                raise PackRefused("step-content", "a write step carries the bytes it lands")
+        elif self.content:
+            raise PackRefused("step-content", "a delete step carries no bytes")
+
+    @property
+    def name(self) -> str:
+        """The one step name: its phase and target, so a receipt names both."""
+        return f"{self.phase}:{self.path}"
+
+    def probe(self, root: os.PathLike[str] | str) -> bool:
+        """Whether this step still has work: the live bytes differ from ``after``."""
+        return file_digest(Path(root) / self.path) != self.after
+
+    def stale(self, root: os.PathLike[str] | str) -> str | None:
+        """A reason the target moved out of band since the plan, or ``None``."""
+        live = file_digest(Path(root) / self.path)
+        if live == self.before:
+            return None
+        return (f"the target changed out of band since the plan "
+                f"(planned {self.before[:12] or 'absent'}, found {live[:12] or 'absent'})")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"phase": self.phase, "action": self.action, "path": self.path,
+                "before": self.before, "after": self.after, "schema": self.schema,
+                "span": self.span, "bytes": len(self.content)}
+
+
+@dataclass(frozen=True)
+class PackTransaction:
+    """One generic multi-file pack transaction: its ordered, bound file steps.
+
+    ``operation`` is ``remove`` or ``update`` and ``pack`` the one pack it acts
+    on; ``refusals`` names what must not proceed (a pass that still owes
+    Semantic adaptation, a pack another selection requires). The steps are pure
+    data, so the same plan can be printed, reviewed, resumed and committed
+    without a second description of the operation anywhere.
+    """
+    operation: str
+    pack: str
+    steps: tuple[FileStep, ...] = ()
+    refusals: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        _token(self.operation, "operation")
+        _token(self.pack, "pack")
+        names = [step.name for step in self.steps]
+        if len(set(names)) != len(names):
+            raise PackRefused("step-name", "two steps of one transaction name one target")
+
+    @property
+    def preview(self) -> str:
+        """The reviewed preview token this transaction must be applied by."""
+        return transaction_digest(self.steps)
+
+    def phases(self) -> tuple[str, ...]:
+        """The phases this transaction touches, in the order it commits them."""
+        return tuple(dict.fromkeys(step.phase for step in self.steps))
+
+    def pending(self, root: os.PathLike[str] | str) -> tuple[FileStep, ...]:
+        """The steps that still have work, re-derived from the live tree.
+
+        This is what makes an interrupted transaction resumable without a
+        second ledger: a step already landed probes ``False`` and drops out, so
+        a replan after a failure commits only the remainder.
+        """
+        return tuple(step for step in self.steps if step.probe(root))
+
+    def landed(self, root: os.PathLike[str] | str) -> tuple[FileStep, ...]:
+        """The steps already applied, in declaration order."""
+        return tuple(step for step in self.steps if not step.probe(root))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"operation": self.operation, "pack": self.pack,
+                "preview": self.preview, "phases": list(self.phases()),
+                "steps": [step.to_dict() for step in self.steps],
+                "refusals": list(self.refusals)}
+
+
+def tree_files(directory: os.PathLike[str] | str) -> tuple[str, ...]:
+    """Every file under ``directory`` as a sorted pack-relative path, refusing symlinks."""
+    root = Path(directory)
+    if not root.is_dir():
+        return ()
+    return tuple(rel for rel, is_dir in _walk(root) if not is_dir)
+
 
 #: The single ``pack.toml`` schema version this loader understands.
 SCHEMA_VERSION = 1
@@ -739,20 +915,25 @@ def verify_selection(root: os.PathLike[str] | str, selection: Any) -> tuple[Pack
 
 
 def plan_remove(root: os.PathLike[str] | str, selections: tuple[Any, ...],
-                pack_id: str) -> dict[str, Any]:
-    """Preview removing one selected pack. Reads only; writes nothing.
+                pack_id: str, *, vendor: str | None = None) -> dict[str, Any]:
+    """Preview removing one pack, selected or mid-retirement. Reads only.
 
-    The destructive apply and its deselect-before-delete proof belong to the
-    safe-removal transaction (``PK-4b-core``), not to this preview. The preview
-    names what an apply would touch and what it must refuse: the selection entry,
-    the vendored (or local, workspace-authored) tree, the pack's override file,
-    and the tracked ``bindings/<pack>/`` answers the workspace owns. A selected
-    pack another selected pack ``requires`` blocks removal; a pack with active
-    ``select`` entries must be deselected first.
+    The preview names what an apply would touch and what it must refuse: the
+    selection entry, the vendored (or local, workspace-authored) tree, the
+    pack's override file, and the tracked ``bindings/<pack>/`` answers the
+    workspace owns. A selected pack another selected pack ``requires`` blocks
+    removal; a pack with active ``select`` entries must be deselected first.
+
+    ``vendor`` is the pack's vendor path (``config.pack_vendor_path``), which the
+    engine layer may not derive itself. It is consulted only when the pack is
+    *not* selected: an unselected pack whose bytes are still on disk is a
+    retirement an interruption left half-applied, and its plan is the remainder
+    — the one state a resumable transaction must be able to re-derive without a
+    second ledger. A pack that is neither selected nor present is refused.
     """
     root = Path(root)
     chosen = next((entry for entry in selections if entry.id == pack_id), None)
-    if chosen is None:
+    if chosen is None and (vendor is None or not (root / vendor).is_dir()):
         raise PackRefused("unselected", f"no [[packs]] entry for {pack_id!r}")
     blockers: list[str] = []
     for other in selections:
@@ -764,19 +945,21 @@ def plan_remove(root: os.PathLike[str] | str, selections: tuple[Any, ...],
             if any(_parse_requires(entry)[0] == pack_id for entry in requires):
                 blockers.append(f"{other.id} requires {pack_id}")
     tree: list[str] = []
-    if chosen.vendor and (root / chosen.vendor).is_dir() and not (root / chosen.vendor).is_symlink():
-        tree = [f"{chosen.vendor}/{rel}" for rel, is_dir in _walk(root / chosen.vendor) if not is_dir]
+    directory = chosen.vendor if chosen is not None else vendor
+    if directory and (root / directory).is_dir() and not (root / directory).is_symlink():
+        tree = [f"{directory}/{rel}" for rel in tree_files(root / directory)]
     overrides = f".otto/overrides/{pack_id}.toml"
     bindings = f"bindings/{pack_id}"
     return {
         "id": pack_id,
-        "origin": chosen.origin,
-        "selected": list(chosen.select),
+        "origin": chosen.origin if chosen is not None else None,
+        "selected": list(chosen.select) if chosen is not None else [],
+        "resume": chosen is None,
         "would_delete": tree,
         "would_delete_override": overrides if (root / overrides).is_file() else None,
         "workspace_owned_kept": bindings if (root / bindings).is_dir() else None,
-        "local_pack_is_workspace_authored": chosen.origin == "local",
+        "local_pack_is_workspace_authored": chosen is not None and chosen.origin == "local",
         "blockers": blockers,
-        "deselect_first": bool(chosen.select),
+        "deselect_first": chosen is not None and bool(chosen.select),
         "applies": False,
     }
