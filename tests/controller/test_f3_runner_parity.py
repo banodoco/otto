@@ -66,6 +66,18 @@ IDENTITY = {
 }
 
 
+def _clean_env(**extra: str) -> dict[str, str]:
+    """The ambient environment minus any controller override, plus ``extra``.
+
+    A developer shell or CI runner that happens to export ``OTTO_CONTROLLER_*``
+    must not change what a spawned ``python -m otto.controller`` reads.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("OTTO_CONTROLLER_")}
+    env.update(extra)
+    return env
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
                           check=True, env={**os.environ, **IDENTITY})
@@ -244,10 +256,10 @@ class NonZeroExitTest(_Base):
         schedules.write_text(json.dumps({"schedules": [
             {"id": SCHEDULE, "kind": "once", "schedule": SLOT, "owner": "o",
              "command": "false"}]}), encoding="utf-8")
-        env = {**os.environ, **IDENTITY,
-               "OTTO_CONTROLLER_RECEIPTS": str(self.receipts),
-               "OTTO_CONTROLLER_HOST_LOCK": str(self.host_lock),
-               "OTTO_CONTROLLER_LEDGER": str(self.root / "shadow.jsonl")}
+        env = _clean_env(**IDENTITY,
+                         OTTO_CONTROLLER_RECEIPTS=str(self.receipts),
+                         OTTO_CONTROLLER_HOST_LOCK=str(self.host_lock),
+                         OTTO_CONTROLLER_LEDGER=str(self.root / "shadow.jsonl"))
         result = subprocess.run(
             [sys.executable, "-B", "-m", "otto.controller", "--mode", "live",
              "--repo", str(self.remote), "--schedules", str(schedules),
@@ -396,7 +408,7 @@ class UnfencedRefusalTest(_Base):
         result = subprocess.run(
             [sys.executable, "-B", "-m", "otto.controller", "--mode", "shadow",
              "--repo", str(self.remote)],
-            cwd=str(_REPO_ROOT), capture_output=True, text=True)
+            cwd=str(_REPO_ROOT), capture_output=True, text=True, env=_clean_env())
         self.assertEqual(2, result.returncode)
         self.assertIn("schedule document is required", result.stderr)
 
