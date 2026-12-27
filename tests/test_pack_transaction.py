@@ -23,6 +23,7 @@ from unittest import mock
 
 from otto import adaptations, pack_cli
 from otto import config as otto_config
+from otto import transitions as otto_transitions
 from otto.cli import main
 from otto.config import load_workspace
 from otto.pack_manifest import pack_digest, plan_remove, verify_selection
@@ -323,11 +324,13 @@ class RemoveTransactionTests(TransactionCase):
         workspace = load_workspace(root, validate_registrations=False)
         plan = plan_remove(root, workspace.config.packs, "one", vendor=".otto/packs/one")
         transaction = pack_cli.remove_transaction(root, plan, otto_config)
-        status, payload = pack_cli.run_pack_transaction(root, workspace, transaction)
+        status, payload = pack_cli.run_pack_transaction(
+            root, workspace, transaction, commit_boundary=otto_transitions)
         self.assertEqual((status, payload["status"]), (0, "committed"))
         after = self.snapshot(root)
 
-        status, payload = pack_cli.run_pack_transaction(root, workspace, transaction)
+        status, payload = pack_cli.run_pack_transaction(
+            root, workspace, transaction, commit_boundary=otto_transitions)
 
         self.assertEqual((status, payload["status"]), (0, "no-op"))
         self.assertEqual(self.snapshot(root), after)

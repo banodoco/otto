@@ -49,15 +49,12 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
-from .application import (Authority, AuthorityMap, ResourceGrant, ResourceKey,
-                          apply as apply_change_set)
 from .inventory import compose_workspace as _compose_workspace
 from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
                             RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
                             declared_items, diff_pack_trees, file_digest, load_pack,
                             pack_digest, plan_remove, ratchet_scope, ratchet_state,
                             refused_review_operation, verify_selection)
-from .transitions import ChangeSet, Effect, workspace_journal
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
@@ -225,18 +222,26 @@ def add_tool_arguments(parser) -> None:
     parser.add_argument("--json", action="store_true", help="emit the run record as JSON")
 
 
-def run(root: Path, args, config=None) -> int:
+def run(root: Path, args, config=None, *, commit_boundary=None) -> int:
     """Dispatch a ``packs`` verb; return the process exit status.
 
     ``config`` is the ``otto.config`` module, injected by ``otto/cli.py`` (the
     same seam ``otto impact`` uses) so this application-layer module never
-    imports the workspace layer back into a cycle. ``check`` needs none.
+    imports the workspace layer back into a cycle. ``commit_boundary`` is P2's
+    commit boundary — ``otto.application`` and ``otto.transitions`` are the
+    same objects (``application`` only re-exports the engine) — injected by
+    ``otto/cli.py`` so ``remove``/``update`` commit through it without this
+    module importing ``application`` or ``transitions`` back into a core-path
+    cycle. ``check`` needs neither.
     """
     if args.packs_command == "check":
         return _check(root, args)
     if args.packs_command in _SELECTION_VERBS:
+        verb = _SELECTION_VERBS[args.packs_command]
+        if args.packs_command in _COMMITTING_VERBS:
+            verb = partial(verb, commit_boundary=commit_boundary)
         try:
-            return _SELECTION_VERBS[args.packs_command](Path(root), args, config)
+            return verb(Path(root), args, config)
         except (PackRefused, ValueError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 1
@@ -479,7 +484,7 @@ def _show(root: Path, args, config) -> int:
     return 0 if row["current"] else 1
 
 
-def _remove(root: Path, args, config) -> int:
+def _remove(root: Path, args, config, *, commit_boundary) -> int:
     """Preview a removal, or commit it as the one multi-file transaction."""
     workspace = _workspace(root, config)
     plan = plan_remove(root, workspace.config.packs, args.id,
@@ -489,7 +494,8 @@ def _remove(root: Path, args, config) -> int:
         if plan["blockers"]:
             raise PackRefused("required-by", "; ".join(plan["blockers"]))
         status, payload = run_pack_transaction(root, workspace, transaction,
-                                              expect=args.expect)
+                                              expect=args.expect,
+                                              commit_boundary=commit_boundary)
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
@@ -527,7 +533,7 @@ def _print_remove_plan(plan: dict) -> None:
     print(f"  preview token: {plan['preview']} (pass --expect to apply this plan)")
 
 
-def _update(root: Path, args, config) -> int:
+def _update(root: Path, args, config, *, commit_boundary) -> int:
     """Preview one pin move, or commit it as the one transaction it describes."""
     workspace = _workspace(root, config)
     selections = workspace.config.packs
@@ -571,7 +577,8 @@ def _update(root: Path, args, config) -> int:
                     if plan["blockers"]:
                         raise PackRefused("blocked", "; ".join(plan["blockers"]))
                     status, payload = run_pack_transaction(root, workspace, transaction,
-                                                          expect=args.expect)
+                                                          expect=args.expect,
+                                                          commit_boundary=commit_boundary)
                     if args.json:
                         print(json.dumps(payload, indent=2))
                     else:
@@ -1319,15 +1326,18 @@ def update_transaction(root: Path, selections, config, *, pack_id: str, commit: 
 
 
 def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
-                         expect: str | None = None, journal=None,
+                         commit_boundary, expect: str | None = None, journal=None,
                          expected_revision: int | None = None) -> tuple[int, dict]:
     """Commit one pack transaction once; return ``(exit status, payload)``.
 
-    ``expect`` is the reviewed preview token: a plan made against any other
-    state is refused *without writing*, because the tree it described is not the
-    tree in front of us. The commit itself is ``application.apply``'s, so the
-    revision is checked atomically at commit, competing writers serialize on the
-    one ledger, and a replayed ``ChangeSet`` reconciles instead of re-applying.
+    ``commit_boundary`` is P2's commit boundary (``otto.application`` /
+    ``otto.transitions`` — the same objects), injected by ``otto/cli.py`` so
+    this module never imports either back into a core-path cycle. ``expect`` is
+    the reviewed preview token: a plan made against any other state is refused
+    *without writing*, because the tree it described is not the tree in front
+    of us. The commit itself is ``commit_boundary.apply``'s, so the revision is
+    checked atomically at commit, competing writers serialize on the one
+    ledger, and a replayed ``ChangeSet`` reconciles instead of re-applying.
     """
     root = Path(root)
     if transaction.refusals:
@@ -1343,10 +1353,12 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
                            detail="every step is already applied")
     name = getattr(workspace, "name", None) or "workspace"
     writer = f"workspace:{name}"
-    keys = _transaction_keys(name, transaction.pack, transaction.steps)
-    authority = Authority(keys[0], writer, "granted",
-                          map=AuthorityMap([(key, ResourceGrant(writer)) for key in keys]))
-    ledger = journal if journal is not None else workspace_journal(workspace)
+    keys = _transaction_keys(name, transaction.pack, transaction.steps, commit_boundary)
+    authority = commit_boundary.Authority(
+        keys[0], writer, "granted",
+        map=commit_boundary.AuthorityMap(
+            [(key, commit_boundary.ResourceGrant(writer)) for key in keys]))
+    ledger = journal if journal is not None else commit_boundary.workspace_journal(workspace)
     revision = (ledger.revision(authority.key) if expected_revision is None
                 else expected_revision)
     # Every step of the plan is a bound effect, but only the ones the live tree
@@ -1368,15 +1380,16 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     # recorded outcome, work the tree already holds is a satisfaction rather
     # than a write, and an out-of-band edit still trips a step's ``verify``
     # before the commit mutates anything.
-    change_set = ChangeSet(
+    change_set = commit_boundary.ChangeSet(
         transition=f"packs.{transaction.operation}:{transaction.pack}",
-        effects=tuple(_effect(name, root, step) for step in transaction.steps),
+        effects=tuple(_effect(name, root, step, commit_boundary)
+                      for step in transaction.steps),
         arguments=(("operation", transaction.operation), ("pack", transaction.pack),
                    ("revision", str(revision))),
         pending=tuple(step.name for step in pending),
         satisfied=tuple(step.name for step in transaction.landed(root)),
         root=root)
-    result = apply_change_set(change_set, authority, revision, journal=ledger)
+    result = commit_boundary.apply(change_set, authority, revision, journal=ledger)
     payload = _payload(transaction, result.status, committed=list(result.committed),
                        errors=list(result.errors),
                        findings=[{"code": finding.code, "message": finding.message}
@@ -1482,21 +1495,21 @@ def _adaptation_refusals(root: Path, pack_id: str) -> list[str]:
             "until PK-4b-semantic exists"]
 
 
-def _transaction_keys(name: str, pack_id: str, steps) -> tuple[ResourceKey, ...]:
+def _transaction_keys(name: str, pack_id: str, steps, commit_boundary) -> tuple:
     """Every distinct key the transaction fences, the selection key first."""
-    keys = [ResourceKey(name, SELECTION_PATH, f"packs/{pack_id}", SELECTION_SCHEMA)]
+    keys = [commit_boundary.ResourceKey(name, SELECTION_PATH, f"packs/{pack_id}", SELECTION_SCHEMA)]
     seen = {keys[0].as_tuple()}
     for step in steps:
-        key = ResourceKey(name, step.path, step.span, step.schema)
+        key = commit_boundary.ResourceKey(name, step.path, step.span, step.schema)
         if key.as_tuple() not in seen:
             seen.add(key.as_tuple())
             keys.append(key)
     return tuple(keys)
 
 
-def _effect(name: str, root: Path, step: FileStep) -> Effect:
+def _effect(name: str, root: Path, step: FileStep, commit_boundary):
     """One bound file step as an engine ``Effect`` (its probe, write and recheck)."""
-    return Effect(name=step.name, kind="change",
+    return commit_boundary.Effect(name=step.name, kind="change",
                   needed=partial(_step_pending, root, step),
                   apply=partial(_apply_step, root, step),
                   target=(name, step.path, step.span, step.schema),
@@ -1581,3 +1594,5 @@ def _print_transaction(payload: dict) -> None:
 _SELECTION_VERBS = {"list": _list, "show": _show, "add": _add, "remove": _remove,
                     "update": _update, "status": _queue_status, "decline": _decline,
                     "reopen": _reopen}
+#: The two selection verbs that commit through the injected ``commit_boundary``.
+_COMMITTING_VERBS = ("remove", "update")
