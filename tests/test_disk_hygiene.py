@@ -10,7 +10,7 @@ import unittest
 
 from otto.runtime.brief import _render_layer_envelope, render_brief
 from otto.runtime.context import (
-    DISK_HYGIENE_REFUSE_PERCENT,
+    DISK_HYGIENE_CRITICAL_PERCENT,
     DISK_HYGIENE_STEPS,
     DISK_HYGIENE_WARN_PERCENT,
     HostDisk,
@@ -29,18 +29,18 @@ ENVELOPE_KWARGS = dict(
 class ThresholdTests(unittest.TestCase):
     def test_the_defaults_are_seventy_and_ninety_percent(self):
         self.assertEqual(DISK_HYGIENE_WARN_PERCENT, 70)
-        self.assertEqual(DISK_HYGIENE_REFUSE_PERCENT, 90)
+        self.assertEqual(DISK_HYGIENE_CRITICAL_PERCENT, 90)
 
     def test_the_verdict_flags_track_the_thresholds(self):
         below = HostDisk(used_percent=42)
         warn = HostDisk(used_percent=70)
         refuse = HostDisk(used_percent=90)
         self.assertFalse(below.warns)
-        self.assertFalse(below.refuses)
+        self.assertFalse(below.critical)
         self.assertTrue(warn.warns)
-        self.assertFalse(warn.refuses)
+        self.assertFalse(warn.critical)
         self.assertTrue(refuse.warns)
-        self.assertTrue(refuse.refuses)
+        self.assertTrue(refuse.critical)
 
 
 class EnvelopeBlockTests(unittest.TestCase):
@@ -64,11 +64,12 @@ class EnvelopeBlockTests(unittest.TestCase):
         self.assertIn("/work/wt-a  31G", envelope)
         self.assertIn("wt-b  dirty, unpushed 3", envelope)
 
-    def test_the_refuse_floor_names_the_safety_net(self):
+    def test_the_emergency_floor_asks_for_cleanup_before_escalation(self):
         envelope = _render_layer_envelope(
             **ENVELOPE_KWARGS, host_disk=HostDisk(used_percent=93))
-        self.assertIn("REFUSE new work", envelope)
-        self.assertIn("93% used meets the 90% safety floor", envelope)
+        self.assertIn("EMERGENCY CLEANUP FIRST", envelope)
+        self.assertIn("93% used meets the 90% emergency floor", envelope)
+        self.assertIn("re-measure `df -h /`", envelope)
         self.assertNotIn("CLEAN FIRST", envelope)
 
     def test_below_the_threshold_is_quiet_and_carries_no_cleaning_rule(self):
@@ -76,7 +77,7 @@ class EnvelopeBlockTests(unittest.TestCase):
             **ENVELOPE_KWARGS, host_disk=HostDisk(used_percent=10))
         self.assertIn("below the 70% warn threshold", envelope)
         self.assertNotIn("CLEAN FIRST", envelope)
-        self.assertNotIn("REFUSE new work", envelope)
+        self.assertNotIn("EMERGENCY CLEANUP FIRST", envelope)
 
 
 class RenderBriefTests(unittest.TestCase):
@@ -98,7 +99,7 @@ class CheckInContractTests(unittest.TestCase):
         rendered = resolve_check_in_policy("manager").render()
         self.assertIn("Host-disk hygiene", rendered)
         self.assertIn(f"{DISK_HYGIENE_WARN_PERCENT}%", rendered)
-        self.assertIn(f"{DISK_HYGIENE_REFUSE_PERCENT}%", rendered)
+        self.assertIn(f"{DISK_HYGIENE_CRITICAL_PERCENT}%", rendered)
         for step in DISK_HYGIENE_STEPS:
             self.assertIn(step, rendered)
 
