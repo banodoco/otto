@@ -30,7 +30,7 @@ import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECTS = ("organisation-templates", "software-development-template",
-            "structured-sense-checks")
+            "structured-sense-checks", "lead-work-supply")
 # The queued third project's one-round allowance is still an open owner
 # decision (SC-D4 in its inputs.md), so its budget is not yet the canonical
 # declaration scripts/check_review_limits.py parses. The review-budget
