@@ -32,10 +32,13 @@ Two modes, and the difference is deliberately absolute:
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
+import threading
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -47,10 +50,8 @@ from .fence import (
     AMBIGUOUS,
     COMPLETED,
     DEFERRED_NO_LAUNCH,
-    DISPATCHED,
-    RESERVED,
+    FAILED,
     SPENT_STATES,
-    GitCasScheduleFence,
     ReservationRefused,
     ScheduleSlotKey,
 )
@@ -64,12 +65,43 @@ __all__ = [
     "PulseResult",
     "LaunchResult",
     "ControllerRunner",
+    "ShellLauncher",
+    "RecoveryPlan",
+    "MAX_IN_FLIGHT",
+    "DEFAULT_LAUNCH_TIMEOUT_S",
+    "FAILURE_ACTIONS",
     "DEFERRED_EXIT_CODE",
 ]
 
 #: The launcher's "the host lock is busy; nothing ran" exit code, matching the
 #: relay's ``DEFERRED_EXIT_CODE``. Nothing else may be read as a deferral.
 DEFERRED_EXIT_CODE = 75
+
+#: The relay's bound on concurrent jobs on one host. Admission is a bounded
+#: semaphore: the fifth concurrent job waits, and a host that stays full defers
+#: (exit 75) rather than admitting without bound.
+MAX_IN_FLIGHT = 4
+
+#: The default wall-clock ceiling for one job, after which the child's process
+#: group is killed and the attempt is recorded a *known* failure — never a
+#: success, and never ``dispatched``.
+DEFAULT_LAUNCH_TIMEOUT_S = 900.0
+
+#: How long a job waits for an in-flight slot before the host is called busy and
+#: the attempt defers with everything else untouched.
+DEFAULT_ADMISSION_WAIT_S = 30.0
+
+#: The decisions that make a controller run non-zero: an attempt that failed, a
+#: crash whose outcome is unknown, or a pulse contract that could not be read.
+#: A non-zero child exit must reach the CLI, never be swallowed into exit 0.
+FAILURE_ACTIONS = frozenset({"failed", "ambiguous", "unresolved"})
+
+#: The ``notify_on`` spellings the relay's runner understands. ``failure`` (the
+#: default) notifies only on a non-zero exit; ``always``/``never`` are absolute;
+#: a comma list of codes notifies on exactly those.
+_NOTIFY_NEVER = frozenset({"", "never", "none", "false", "no"})
+_NOTIFY_ALWAYS = frozenset({"always", "any", "true", "yes"})
+_NOTIFY_FAILURE = frozenset({"failure", "failure-only", "failed", "nonzero", "non-zero"})
 
 #: The default pinned pulse contract, overridable so a pin can be explicit.
 DEFAULT_PULSE_CMD = ("otto", "task", "pulse", "--json")
@@ -458,6 +490,301 @@ class LaunchResult:
         return self.returncode == DEFERRED_EXIT_CODE
 
 
+@dataclass(frozen=True)
+class RecoveryPlan:
+    """One bounded recovery pass, read-only.
+
+    ``unclaimed`` is every due, unheld ``(schedule_id, slot)`` in the window,
+    newest first, so the scan always reaches the window's time boundary;
+    ``page`` is the bounded attempt set. ``complete`` is true only when the whole
+    window was attempted — a partial scan therefore reports ``complete=False``
+    and advances no completeness watermark.
+    """
+
+    since: str
+    until: str
+    unclaimed: tuple[tuple[str, str], ...] = ()
+    page: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def scanned(self) -> int:
+        return len(self.unclaimed)
+
+    @property
+    def complete(self) -> bool:
+        return len(self.page) == len(self.unclaimed)
+
+
+def _notify_wanted(notify_on: Any, returncode: int) -> bool:
+    """Whether ``notify_on`` selects an attempt that ended ``returncode``.
+
+    The relay's runner notifies on *failure* by default; ``always``/``never`` are
+    absolute, and an explicit code list notifies on exactly those codes.
+    """
+    if notify_on is None:
+        notify_on = "failure"
+    if isinstance(notify_on, (list, tuple, set, frozenset)):
+        return int(returncode) in {int(code) for code in notify_on}
+    if isinstance(notify_on, bool):
+        return notify_on
+    text = str(notify_on).strip().lower()
+    if text in _NOTIFY_NEVER:
+        return False
+    if text in _NOTIFY_ALWAYS:
+        return True
+    if text in _NOTIFY_FAILURE:
+        return returncode != 0
+    codes = {int(part) for part in re.split(r"[,\s]+", text) if part.strip()}
+    return int(returncode) in codes
+
+
+class ShellLauncher:
+    """The execution-parity adapter: one schedule's command, run the relay's way.
+
+    The controller's dispatch path hands each due slot to this callable, which
+    preserves the executor contract the relay relied on:
+
+    * **bounded admission** — at most :data:`MAX_IN_FLIGHT` jobs run at once; the
+      next waits a bounded time and then defers (exit 75) rather than queueing
+      without bound;
+    * **shared per-host exclusion** — one non-blocking ``flock`` per host, so two
+      launchers on one host cannot both dispatch; the loser defers with nothing
+      run;
+    * **a real receipt** — job id, pid, command, cwd, start/finish, exit code and
+      the output tails, persisted as JSON so every attempt leaves evidence;
+    * **timeout and cleanup** — each child owns its process group and is
+      ``SIGKILL``ed on its deadline, so a wedged child cannot outlive its slot;
+    * **retry/alert parity** — ``notify_on`` decides whether the attempt alerts;
+    * **the obligation envelope** — ``OTTO_SCHEDULE`` / ``OTTO_OWNER`` /
+      ``OTTO_SLOT_OB`` name the occurrence the child is running for.
+
+    Every return value is a plain receipt mapping with ``status`` and
+    ``returncode``; the runner turns those into fence states. ``status`` is one of
+    ``ok``, ``failed``, ``timeout`` or ``deferred`` — never a guess.
+    """
+
+    def __init__(self, *, host: str | None = None, max_in_flight: int = MAX_IN_FLIGHT,
+                 timeout_s: float = DEFAULT_LAUNCH_TIMEOUT_S,
+                 admission_wait_s: float = DEFAULT_ADMISSION_WAIT_S,
+                 workdir: str | os.PathLike[str] | None = None,
+                 receipts_dir: str | os.PathLike[str] | None = None,
+                 host_lock: str | os.PathLike[str] | None = None,
+                 clock: Callable[[], datetime] | None = None,
+                 notifier: Callable[[Mapping[str, Any]], Any] | None = None,
+                 popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> None:
+        if max_in_flight < 1:
+            raise ControllerRefused("max_in_flight must be at least 1")
+        if timeout_s <= 0:
+            raise ControllerRefused("a launch needs a positive timeout_s")
+        self.host = host or os.uname().nodename
+        self.max_in_flight = int(max_in_flight)
+        self.timeout_s = float(timeout_s)
+        self.admission_wait_s = float(admission_wait_s)
+        self.workdir = Path(workdir).expanduser() if workdir else None
+        self.receipts_dir = Path(receipts_dir or os.environ.get(
+            "OTTO_CONTROLLER_RECEIPTS",
+            str(Path(os.environ.get("TMPDIR", "/tmp")) / "otto-controller-receipts")))
+        self.host_lock_path = Path(host_lock or os.environ.get(
+            "OTTO_CONTROLLER_HOST_LOCK",
+            str(Path(os.environ.get("TMPDIR", "/tmp")) / f"otto-controller-{self.host}.lock")))
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._notifier = notifier
+        self._popen = popen
+        self._admission = threading.BoundedSemaphore(self.max_in_flight)
+        self._inflight = 0
+        self._inflight_peak = 0
+        self._lock_handle = None
+
+    # -- host exclusion -------------------------------------------------- #
+    def _acquire_host_lock(self) -> bool:
+        """One non-blocking exclusive ``flock`` per host; ``False`` means busy."""
+        if self._lock_handle is not None:
+            return True
+        self.host_lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self.host_lock_path, "a+")  # noqa: SIM115 - held for the launcher's life
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        self._lock_handle = handle
+        return True
+
+    def release_host_lock(self) -> None:
+        if self._lock_handle is not None:
+            try:
+                fcntl.flock(self._lock_handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            self._lock_handle.close()
+            self._lock_handle = None
+
+    def close(self) -> None:
+        self.release_host_lock()
+
+    # -- receipts -------------------------------------------------------- #
+    def _now(self) -> datetime:
+        return self._clock()
+
+    def _deferred(self, reason: str, spec: ScheduleSpec, key: ScheduleSlotKey,
+                  intent_id: str) -> dict[str, Any]:
+        return {
+            "status": "deferred",
+            "returncode": DEFERRED_EXIT_CODE,
+            "reason": reason,
+            "intent_id": intent_id,
+            "schedule_id": spec.schedule_id,
+            "canonical_utc_slot": key.canonical_utc_slot,
+            "owner": spec.owner,
+            "host": self.host,
+            "job_id": None,
+            "at": _iso(self._now()),
+        }
+
+    def _cwd(self, spec: ScheduleSpec) -> Path | None:
+        raw = spec.raw.get("cwd") if isinstance(spec.raw, Mapping) else None
+        if raw:
+            return Path(str(raw)).expanduser()
+        return self.workdir
+
+    def _envelope(self, spec: ScheduleSpec, key: ScheduleSlotKey, intent_id: str,
+                  job_id: str) -> dict[str, str]:
+        """The obligation envelope: the occurrence the child is running for.
+
+        ``OTTO_SLOT_OB`` is the uniqueness key itself, so a child can always name
+        the ``(schedule_id, canonical_utc_slot)`` it holds — the relay's own
+        variables, kept by name so a cutover changes no wrapper.
+        """
+        return {
+            "OTTO_SCHEDULE": spec.schedule_id,
+            "OTTO_OWNER": spec.owner or "",
+            "OTTO_SLOT_OB": key.name,
+            "OTTO_CONTROLLER_INTENT_ID": intent_id,
+            "OTTO_CONTROLLER_SLOT": key.canonical_utc_slot,
+            "OTTO_CONTROLLER_JOB_ID": job_id,
+            "OTTO_CONTROLLER_HOST": self.host,
+        }
+
+    def _write_receipt(self, receipt: Mapping[str, Any]) -> str | None:
+        job_id = receipt.get("job_id")
+        if not job_id:
+            return None
+        self.receipts_dir.mkdir(parents=True, exist_ok=True)
+        path = self.receipts_dir / f"{job_id}.json"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(receipt, sort_keys=True, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        return str(path)
+
+    def _notify(self, receipt: dict[str, Any]) -> None:
+        if not receipt.get("notified"):
+            return
+        if self._notifier is not None:
+            self._notifier(receipt)
+
+    # -- the callable ---------------------------------------------------- #
+    def __call__(self, spec: ScheduleSpec, key: ScheduleSlotKey, intent_id: str) -> dict[str, Any]:
+        if not self._acquire_host_lock():
+            return self._deferred(
+                f"host lock {self.host_lock_path} is held by another launcher; nothing ran",
+                spec, key, intent_id)
+        if not self._admission.acquire(timeout=self.admission_wait_s):
+            return self._deferred(
+                f"{self.max_in_flight} jobs already in flight on {self.host}; nothing ran",
+                spec, key, intent_id)
+        self._inflight += 1
+        self._inflight_peak = max(self._inflight_peak, self._inflight)
+        try:
+            if not spec.command:
+                return {
+                    "status": "ok", "returncode": 0,
+                    "summary": "no command; slot recorded", "intent_id": intent_id,
+                    "schedule_id": spec.schedule_id,
+                    "canonical_utc_slot": key.canonical_utc_slot,
+                    "owner": spec.owner, "host": self.host, "job_id": None,
+                    "at": _iso(self._now()),
+                }
+            return self._run(spec, key, intent_id)
+        finally:
+            self._inflight -= 1
+            self._admission.release()
+
+    def _run(self, spec: ScheduleSpec, key: ScheduleSlotKey, intent_id: str) -> dict[str, Any]:
+        job_id = uuid.uuid4().hex
+        env = {**os.environ, **self._envelope(spec, key, intent_id, job_id)}
+        cwd = self._cwd(spec)
+        started = self._now()
+        stdout = stderr = ""
+        timed_out = False
+        returncode = 127
+        spawn_error: str | None = None
+        try:
+            proc = self._popen(spec.command, shell=True, text=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, env=env,
+                               cwd=str(cwd) if cwd else None, start_new_session=True)
+        except OSError as exc:
+            spawn_error = f"{type(exc).__name__}: {exc}"
+            returncode = 127
+        else:
+            try:
+                stdout, stderr = proc.communicate(timeout=self.timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                self._kill_group(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=30)
+                except subprocess.TimeoutExpired:  # pragma: no cover - SIGKILL is not ignorable
+                    stdout, stderr = "", ""
+            returncode = proc.returncode if proc.returncode is not None else -9
+        finished = self._now()
+        status = "timeout" if timed_out else ("ok" if returncode == 0 else "failed")
+        if not timed_out and not spawn_error and returncode == DEFERRED_EXIT_CODE:
+            status = "deferred"
+        receipt: dict[str, Any] = {
+            "status": status,
+            "returncode": returncode,
+            "job_id": job_id,
+            "pid": None if spawn_error else proc.pid,
+            "intent_id": intent_id,
+            "schedule_id": spec.schedule_id,
+            "canonical_utc_slot": key.canonical_utc_slot,
+            "owner": spec.owner,
+            "host": self.host,
+            "command": spec.command,
+            "cwd": str(cwd) if cwd else None,
+            "env": self._envelope(spec, key, intent_id, job_id),
+            "started_at": _iso(started),
+            "finished_at": _iso(finished),
+            "duration_s": round((finished - started).total_seconds(), 3),
+            "timeout_s": self.timeout_s,
+            "timed_out": timed_out,
+            "stdout": (stdout or "")[-4000:],
+            "stderr": (stderr or "")[-4000:],
+        }
+        if spawn_error:
+            receipt["error"] = spawn_error
+        notify_on = spec.raw.get("notify_on") if isinstance(spec.raw, Mapping) else None
+        receipt["notify_on"] = notify_on if notify_on is not None else "failure"
+        receipt["notified"] = _notify_wanted(receipt["notify_on"], returncode)
+        path = self._write_receipt(receipt)
+        if path:
+            receipt["receipt_path"] = path
+        self._notify(receipt)
+        return receipt
+
+    @staticmethod
+    def _kill_group(proc: subprocess.Popen) -> None:
+        """Kill the child's whole process group, so no orphan outlives the slot."""
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:  # pragma: no cover - the child is already gone
+                pass
+
+
 class ControllerRunner:
     """One host's controller loop over a set of schedules.
 
@@ -465,21 +792,32 @@ class ControllerRunner:
     callable that actually starts a worker. Both are injected, so the runner is
     testable without Otto and without a worker, and the production wiring stays a
     single line in :mod:`otto.controller.__main__`.
+
+    ``fence`` may not be ``None``: an unfenced dispatch path is the failure this
+    leaf exists to remove, so it is refused where the runner is built rather than
+    where it launches. ``launch`` defaults to a :class:`ShellLauncher`, which is
+    the relay's executor contract in one narrow callable.
     """
 
     def __init__(self, schedules: Iterable[ScheduleSpec | Mapping[str, Any]], fence,
                  pulse_cmd: Sequence[str] | str | None = None, *, mode: str = "shadow",
                  ledger: ShadowLedger | Path | str | None = None, clock=None,
                  launch: Callable[[ScheduleSpec, ScheduleSlotKey, str], Any] | None = None,
-                 holder: str | None = None) -> None:
+                 holder: str | None = None, launcher: "ShellLauncher | None" = None,
+                 lease_ttl_s: float = 900.0) -> None:
         if mode not in ("shadow", "live"):
             raise ControllerRefused(f"mode {mode!r} is not shadow or live")
+        if fence is None:
+            raise ControllerRefused(
+                "the controller requires a fence per schedule; an unfenced dispatch "
+                "path is refused")
         self.schedules = [s if isinstance(s, ScheduleSpec) else ScheduleSpec.from_mapping(s)
                           for s in schedules]
         self.fence = ReadOnlyFence(fence) if mode == "shadow" else fence
         self.mode = mode
         self.holder = holder or f"controller-{os.uname().nodename}"
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self.lease_ttl_s = float(lease_ttl_s)
         if pulse_cmd is None:
             self.pulse_cmd: tuple[str, ...] = tuple(DEFAULT_PULSE_CMD)
         elif isinstance(pulse_cmd, str):
@@ -490,26 +828,23 @@ class ControllerRunner:
                        else ShadowLedger(ledger or Path(os.environ.get(
                            "OTTO_CONTROLLER_LEDGER",
                            str(Path(os.environ.get("TMPDIR", "/tmp")) / "otto-controller-shadow.jsonl")))))
+        self.launcher = launcher or ShellLauncher(host=self.holder, clock=self._clock)
         self._launch = launch or self._default_launch
         self.production_touch_count = 0
 
     # -- injection points ------------------------------------------------ #
     def _default_launch(self, spec: ScheduleSpec, key: ScheduleSlotKey, intent_id: str) -> Any:
-        """The real launcher: the schedule's own command, run as the worker's host would.
+        """The real launcher: the relay's executor contract, in one narrow callable.
 
-        A schedule with no command is a bookkeeping-only slot and reports ``ok``
-        without starting anything, which is what the ``notify``-style schedules in
-        the relay's default set are.
+        Delegates to :class:`ShellLauncher`, which bounds admission
+        (:data:`MAX_IN_FLIGHT`), takes the shared per-host exclusion, runs the
+        schedule's command in its ``cwd`` with the ``OTTO_SCHEDULE`` /
+        ``OTTO_OWNER`` / ``OTTO_SLOT_OB`` obligation envelope, enforces a timeout
+        with process-group cleanup, writes a real receipt and applies the
+        ``notify_on`` alert rule. A schedule with no command is a bookkeeping-only
+        slot and reports ``ok`` without starting anything.
         """
-        if not spec.command:
-            return {"status": "ok", "returncode": 0, "summary": "no command; slot recorded"}
-        env = {**os.environ, "OTTO_CONTROLLER_INTENT_ID": intent_id,
-               "OTTO_CONTROLLER_SLOT": key.canonical_utc_slot}
-        result = subprocess.run(spec.command, shell=True, capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL, env=env, check=False)
-        return {"status": "ok" if result.returncode == 0 else "failed",
-                "returncode": result.returncode,
-                "stdout": result.stdout[-4000:], "stderr": result.stderr[-4000:]}
+        return self.launcher(spec, key, intent_id)
 
     def _pulse(self, window_seconds: int) -> PulseResult:
         """Ask the pinned Otto contract what it sees, over the process boundary."""
@@ -561,25 +896,20 @@ class ControllerRunner:
                 decisions.append(self._consider(spec, slot, pulse, moment))
         return decisions
 
-    def reconcile_unclaimed_slots(self, since: datetime | str,
-                                  now: datetime | str | None = None, *,
-                                  live_jobs: Iterable[str] = (),
-                                  max_slots: int = 10) -> list[Decision]:
-        """Startup pass: retry the due slots in ``(since, now]`` that nothing holds.
+    def _unclaimed_window(self, since: datetime | str, now: datetime | str | None,
+                          live_jobs: Iterable[str]) -> tuple[
+                              datetime, datetime, list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]]]:
+        """Every due, unheld slot in ``(since, now]``, newest first.
 
-        A slot is left alone when it is named in ``live_jobs``
-        (``<schedule_id>@<canonical_utc_slot>``) or the fence records it as spent,
-        so a wake in flight across a restart is preserved. Each remaining slot is
-        tried once per call; a deferred one carries its recorded
-        ``no_launch_evidence``. At most ``max_slots`` are tried, newest first;
-        the rest wait for the next cycle.
+        The scan reaches the window's time boundary; only the *attempts* are
+        bounded by the caller. A slot is left out of the window when it is named
+        in ``live_jobs`` (``<schedule_id>@<canonical_utc_slot>``) or the fence
+        records it as spent — a live or already-run slot is never re-tried.
         """
         moment = _parse_ts(now) or self._clock()
         start = _parse_ts(since)
         if start is None:
             raise ControllerRefused(f"since {since!r} is not an instant")
-        if max_slots < 1:
-            raise ControllerRefused("max_slots must be at least 1")
         seen = set(live_jobs)
         unclaimed: list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]] = []
         for spec in self.schedules:
@@ -597,9 +927,46 @@ class ControllerRunner:
                     unclaimed.append((slot, spec, None))
                 elif row.state == DEFERRED_NO_LAUNCH:
                     unclaimed.append((slot, spec, row.no_launch_evidence))
+        unclaimed.sort(key=lambda item: item[0], reverse=True)
+        return start, moment, unclaimed
+
+    def recovery_plan(self, since: datetime | str, now: datetime | str | None = None, *,
+                      live_jobs: Iterable[str] = (), max_slots: int = 10) -> "RecoveryPlan":
+        """The read-only shape of one bounded recovery pass.
+
+        ``unclaimed`` is the whole window (the scan reaches the boundary);
+        ``page`` is the bounded attempt set. ``complete`` is true only when every
+        unclaimed slot is attempted, so a partial scan reports ``complete=False``
+        and advances no completeness watermark.
+        """
+        if max_slots < 1:
+            raise ControllerRefused("max_slots must be at least 1")
+        start, moment, unclaimed = self._unclaimed_window(since, now, live_jobs)
+        page = unclaimed[:max_slots]
+        return RecoveryPlan(
+            since=_iso(start), until=_iso(moment),
+            unclaimed=tuple((spec.schedule_id, slot) for slot, spec, _e in unclaimed),
+            page=tuple((spec.schedule_id, slot) for slot, spec, _e in page))
+
+    def reconcile_unclaimed_slots(self, since: datetime | str,
+                                  now: datetime | str | None = None, *,
+                                  live_jobs: Iterable[str] = (),
+                                  max_slots: int = 10) -> list[Decision]:
+        """Startup pass: retry the due slots in ``(since, now]`` that nothing holds.
+
+        A slot is left alone when it is named in ``live_jobs``
+        (``<schedule_id>@<canonical_utc_slot>``) or the fence records it as spent,
+        so a wake in flight across a restart is preserved. Each remaining slot is
+        tried once per call; a deferred one carries its recorded
+        ``no_launch_evidence``. At most ``max_slots`` are tried, newest first;
+        the rest wait for the next cycle, and :meth:`recovery_plan` reports
+        whether the window was fully attempted.
+        """
+        if max_slots < 1:
+            raise ControllerRefused("max_slots must be at least 1")
+        start, moment, unclaimed = self._unclaimed_window(since, now, live_jobs)
         if not unclaimed:
             return []
-        unclaimed.sort(key=lambda item: item[0], reverse=True)
         pulse = self._pulse(int(max(0.0, (moment - start).total_seconds())))
         return [self._consider(spec, slot, pulse, moment, no_launch_evidence=evidence)
                 for slot, spec, evidence in unclaimed[:max_slots]]
@@ -638,11 +1005,12 @@ class ControllerRunner:
                                          holder=current.holder, generation=current.generation))
         if self.mode == "shadow":
             # Observe-only: read the ref, decide, write nothing durable.
-            return self._record(self._shadow_decision(spec, key, base, moment))
-        return self._record(self._live_decision(spec, key, base, moment, no_launch_evidence))
+            return self._record(self._shadow_decision(spec, key, base, current))
+        return self._record(self._live_decision(spec, key, base, moment, no_launch_evidence,
+                                                current))
 
     def _shadow_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
-                         base: Mapping[str, Any], moment: datetime) -> Decision:
+                         base: Mapping[str, Any], current) -> Decision:
         existing = self.fence.reservation(key)
         if existing is not None and existing.state in SPENT_STATES:
             return Decision(**base, action="skip_spent",
@@ -654,15 +1022,26 @@ class ControllerRunner:
                             reason="slot was deferred with no launch; retry needs its evidence",
                             holder=existing.holder, generation=existing.generation)
         return Decision(**base, action="reserve", reason="slot is free at this generation",
-                        holder=self.holder, generation=(
-                            self.fence.ownership().generation if self.fence.ownership() else None))
+                        holder=self.holder,
+                        generation=current.generation if current is not None else None)
 
     def _live_decision(self, spec: ScheduleSpec, key: ScheduleSlotKey,
                        base: Mapping[str, Any], moment: datetime,
-                       no_launch_evidence: Mapping[str, Any] | None) -> Decision:
-        ownership = self.fence.ownership()
-        if ownership is None:
-            ownership = self.fence.claim_ownership(self.holder, expected_generation=0, ttl_s=900)
+                       no_launch_evidence: Mapping[str, Any] | None,
+                       ownership) -> Decision:
+        try:
+            if ownership is None:
+                ownership = self.fence.claim_ownership(
+                    self.holder, expected_generation=0, ttl_s=self.lease_ttl_s)
+            elif ownership.holder != self.holder or ownership.expired(moment):
+                # Adopt an absent or *expired* foreign holder. A live foreign
+                # holder was already declined in ``_consider``; if one appeared
+                # between the read and here, ``take_over`` refuses it rather than
+                # starting a second live writer.
+                ownership = self.fence.take_over(self.holder, ttl_s=self.lease_ttl_s)
+        except ReservationRefused as exc:
+            return Decision(**base, action="skip_taken_over", reason=exc.reason,
+                            holder=exc.holder, generation=exc.generation)
         intent_id = uuid.uuid4().hex
         try:
             self.fence.reserve_slot(key, self.holder, ownership.generation, intent_id,
@@ -686,7 +1065,8 @@ class ControllerRunner:
         receipt = dict(outcome) if isinstance(outcome, Mapping) else {"value": outcome}
         receipt.setdefault("intent_id", intent_id)
         if receipt.get("returncode") == DEFERRED_EXIT_CODE:
-            evidence = {"reason": "launcher reported the host lock busy (exit 75)",
+            evidence = {"reason": receipt.get("reason")
+                        or "launcher reported the host lock busy (exit 75)",
                         "intent_id": intent_id, "returncode": DEFERRED_EXIT_CODE,
                         "at": _iso(moment)}
             self.fence.record_outcome(key, self.holder, ownership.generation,
@@ -698,9 +1078,13 @@ class ControllerRunner:
                             intent_id=intent_id)
         self.fence.record_dispatch(key, self.holder, ownership.generation, receipt)
         status = str(receipt.get("status") or "ok")
-        state = COMPLETED if status == "ok" else AMBIGUOUS if status == "unknown" else DISPATCHED
+        # A non-zero exit is a *known* failure, never ``dispatched``: the row must
+        # not read as "may not have run" once the launcher's own receipt says it
+        # ran and failed. ``unknown`` stays ``ambiguous`` and fails closed.
+        state = COMPLETED if status == "ok" else AMBIGUOUS if status == "unknown" else FAILED
         self.fence.record_outcome(key, self.holder, ownership.generation, state, receipt)
-        return Decision(**base, action=("reserve" if state == COMPLETED else state),
+        action = "reserve" if state == COMPLETED else ("failed" if state == FAILED else state)
+        return Decision(**base, action=action,
                         reason=f"launched; outcome {status}",
                         holder=self.holder, generation=ownership.generation,
                         intent_id=intent_id)
