@@ -52,6 +52,7 @@ from .context import (
     COORDINATING_ROLES,
     LANE_ROLES,
     ExecutionContext,
+    HostDisk,
     canonical_role,
     match_predicate,
     parse_when_predicate,
@@ -1471,7 +1472,7 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
                            commands=None, run_id=None, directory_rows=(),
                            delivery_state=None, held=(), inbox_block=None,
-                           permission_block=None) -> str:
+                           permission_block=None, host_disk=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1512,6 +1513,13 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         # top of the live envelope layer, beside the comms lines. A workspace that
         # declares no ledger passes nothing, so its envelope is byte-identical.
         lines.append(permission_block.rstrip("\n"))
+        lines.append("")
+    if host_disk is not None:
+        # Disk hygiene: the host-disk facts the wake observed, rendered where a
+        # role reads them before starting work. ``None`` (no facts supplied)
+        # leaves the envelope byte-identical, so a workspace that observes no
+        # disk is unaffected.
+        lines.append(host_disk.render().rstrip("\n"))
         lines.append("")
     lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
     lines.append("")
@@ -1656,6 +1664,9 @@ def render_brief(
     # Layer 3 — the Turn-1 permission block (SP-2): pre-rendered beside the comms
     # lines. ``None`` (an unenrolled workspace) leaves the envelope byte-identical.
     permission_block: str | None = None,
+    # Layer 3 — host-disk hygiene: the observed facts a wake carries into its
+    # check-in. ``None`` (no facts supplied) leaves the envelope byte-identical.
+    host_disk: HostDisk | None = None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1823,6 +1834,7 @@ def render_brief(
         model=resolved_model, commands=commands, run_id=run_id,
         directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
         inbox_block=inbox_block, permission_block=permission_block,
+        host_disk=host_disk,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
