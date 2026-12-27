@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from otto.accounting import schema
 from otto.executor_manifest import (
     ApprovedExecutors,
     ExecutorManifestError,
@@ -372,13 +373,43 @@ class InvocationIdTests(unittest.TestCase):
         other = canonical_invocation_id(pack_id="muse", root_session_id="root",
                                         entry_id="e2", timestamp="2026-12-23T10:00:00Z")
         self.assertNotEqual(first, other)
-        cross_executor = canonical_invocation_id(pack_id="codex", root_session_id="root",
-                                                 entry_id="e1", timestamp="2026-12-23T10:00:00Z")
-        self.assertNotEqual(first, cross_executor)
+
+    def test_pack_id_is_not_part_of_the_identity(self):
+        # ``pack_id`` is a required ``ExecutorReceipt`` field, not a salt: the
+        # same origin-lineage attempt joins to one id across executors (F1). It
+        # is only validated here, so two packs share the id but not the receipt.
+        muse = canonical_invocation_id(pack_id="muse", root_session_id="root",
+                                       entry_id="e1", timestamp="2026-12-23T10:00:00Z")
+        codex = canonical_invocation_id(pack_id="codex", root_session_id="root",
+                                        entry_id="e1", timestamp="2026-12-23T10:00:00Z")
+        self.assertEqual(muse, codex)
+
+    def test_it_delegates_to_the_accounting_schema_identity(self):
+        # The executor receipt and the release gate share one identity: this
+        # function is ``otto.accounting.schema.canonical_invocation_id`` and the
+        # shared fixture resolves to its recorded id, while a distinct attempt
+        # (only ``entry_id`` differs) stays distinct.
+        same = schema.IDENTITY_FIXTURE
+        computed = canonical_invocation_id(
+            pack_id="muse", root_session_id=same["root_session_id"],
+            entry_id=same["entry_id"], timestamp=same["session_timestamp"])
+        self.assertEqual(computed, schema.IDENTITY_FIXTURE_ID)
+        self.assertEqual(computed, schema.canonical_invocation_id(**same))
+        distinct = schema.DISTINCT_ATTEMPT_FIXTURE
+        self.assertEqual(
+            canonical_invocation_id(pack_id="muse", root_session_id=distinct["root_session_id"],
+                                    entry_id=distinct["entry_id"],
+                                    timestamp=distinct["session_timestamp"]),
+            schema.DISTINCT_ATTEMPT_FIXTURE_ID)
+        self.assertNotEqual(computed, schema.DISTINCT_ATTEMPT_FIXTURE_ID)
 
     def test_blank_identity_is_refused(self):
-        with self.assertRaises(ExecutorManifestError):
-            canonical_invocation_id(pack_id="muse", root_session_id="", entry_id="e1", timestamp="t")
+        for label in ("pack_id", "root_session_id", "entry_id", "timestamp"):
+            identity = {"pack_id": "muse", "root_session_id": "root",
+                        "entry_id": "e1", "timestamp": "t"}
+            identity[label] = "   "
+            with self.assertRaises(ExecutorManifestError):
+                canonical_invocation_id(**identity)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import math
 import re
 from typing import Iterable, Mapping
 
@@ -233,7 +234,10 @@ def _amount(value, where):
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         raise SchemaError(f"{where} must be a non-negative number or {UNKNOWN!r}")
-    return float(value)
+    amount = float(value)
+    if not math.isfinite(amount):
+        raise SchemaError(f"{where} must be a finite number or {UNKNOWN!r}")
+    return amount
 
 
 def _tokens(value, keys, where):
@@ -362,6 +366,9 @@ def make_v2_row(**fields) -> dict:
     supplied it must already match them. ``observed_at`` defaults to now, as it
     does for a v1 record.
     """
+    unknown = sorted(set(fields) - set(V2_LEAF_EVENT_FIELDS))
+    if unknown:
+        raise SchemaError(f"v2 leaf row: unknown field(s): {', '.join(unknown)}")
     identity = {name: fields.get(name) for name in V2_IDENTITY_FIELDS}
     if not fields.get("observed_at"):
         fields["observed_at"] = datetime.now(timezone.utc).isoformat()
@@ -415,6 +422,8 @@ def _scalar(text: str, line: int):
             raise PricingError(f"unterminated {quote} string at line {line}")
         body = value[1:-1]
         return body.replace("''", "'") if quote == "'" else _unescape(body, line)
+    if value[:1] in ("&", "*", "!"):
+        raise PricingError(f"anchors, aliases and tags are not supported (line {line})")
     if value == "[]":
         return []
     if value == "{}":
@@ -693,7 +702,7 @@ def _validate_pricing(data) -> Pricing:
             raise PricingError(f"models.{model}: must be a non-empty list of entries")
         parsed = [_entry(model, item, f"models.{model}[{index}]")
                   for index, item in enumerate(entries)]
-        moments = [entry.effective_from for entry in parsed]
+        moments = [entry.effective_at for entry in parsed]
         if moments != sorted(moments):
             raise PricingError(f"models.{model}: entries must be ordered by effective_from")
         if len(set(moments)) != len(moments):
@@ -761,3 +770,30 @@ def seed_pricing(models: Iterable[str], *, reason: str = "rate not confirmed") -
         ]
     return {"schema": PRICING_SCHEMA, "models": entries,
             "credit_pools": []}
+
+
+# --------------------------------------------------------------------------- #
+# Shared canonical-identity fixtures (the ``CE`` executor receipt join)
+# --------------------------------------------------------------------------- #
+#: One assistant message's immutable origin-lineage identity. A copy, a fork or
+#: a retry of the same attempt re-emits **this** triple, so every consumer that
+#: recomputes :func:`canonical_invocation_id` — the ``CE`` executor receipt and
+#: the release gate — joins on one value rather than two.
+IDENTITY_FIXTURE = {
+    "root_session_id": "root-1",
+    "entry_id": "entry-1",
+    "session_timestamp": "2026-12-01T00:00:00Z",
+}
+#: The same root session, a **distinct** attempt: only ``entry_id`` differs, so
+#: its ``invocation_id`` must differ too — distinct attempts stay distinct.
+DISTINCT_ATTEMPT_FIXTURE = {
+    "root_session_id": "root-1",
+    "entry_id": "entry-2",
+    "session_timestamp": "2026-12-01T00:00:00Z",
+}
+#: The ids the two fixtures must hash to. A consumer pins these rather than
+#: re-deriving the recipe, so the join is asserted instead of assumed.
+IDENTITY_FIXTURE_ID = canonical_invocation_id(**IDENTITY_FIXTURE)
+DISTINCT_ATTEMPT_FIXTURE_ID = canonical_invocation_id(**DISTINCT_ATTEMPT_FIXTURE)
+
+

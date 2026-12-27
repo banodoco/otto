@@ -11,9 +11,16 @@ Three things are pinned here on purpose:
   the past-edit lint is append-only, and ``unpriced`` is never a silent ``$0``.
 """
 import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+import zipfile
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-import unittest
 
 from otto import usage
 from otto.accounting import schema
@@ -46,7 +53,7 @@ def v1_event():
         model="m", override=None, tokens={"input": 10, "output": 5, "total": 15})
 
 
-def v2_row(**overrides):
+def v2_values(**overrides):
     values = {
         "root_session_id": "root-1", "entry_id": "entry-1",
         "session_timestamp": "2026-12-01T00:00:00Z",
@@ -59,7 +66,11 @@ def v2_row(**overrides):
                    "cache_read": 2, "cache_write": 1, "reasoning": 3},
     }
     values.update(overrides)
-    return schema.make_v2_row(**values)
+    return values
+
+
+def v2_row(**overrides):
+    return schema.make_v2_row(**v2_values(**overrides))
 
 
 def pricing_doc(**overrides):
@@ -133,11 +144,44 @@ class V2LeafRow(unittest.TestCase):
             v2_row(tokens={"input": 1, "output": 1, "total": 2, "cache_hit": 9})
 
     def test_observed_at_defaults_to_now_when_omitted(self):
-        row = v2_row()
-        del row["observed_at"]
-        del row["event_id"]
-        rebuilt = schema.make_v2_row(**{k: v for k, v in row.items() if k != "schema"})
-        self.assertIn("observed_at", rebuilt)
+        values = v2_values()
+        del values["observed_at"]
+        before = datetime.now(timezone.utc)
+        rebuilt = schema.make_v2_row(**values)
+        after = datetime.now(timezone.utc)
+        # A real default, not a copied value: it parses and falls inside the call.
+        moment = datetime.fromisoformat(rebuilt["observed_at"]).astimezone(timezone.utc)
+        self.assertLessEqual(before, moment)
+        self.assertLessEqual(moment, after)
+
+    def test_an_explicit_observed_at_is_preserved(self):
+        self.assertEqual(v2_row(observed_at="2020-01-02T03:04:05Z")["observed_at"],
+                         "2020-01-02T03:04:05Z")
+
+    def test_distinct_attempts_stay_distinct(self):
+        # Only ``entry_id`` differs, and only ``session_timestamp`` differs: each
+        # is a distinct attempt and must not share an ``invocation_id`` (F6).
+        base = v2_row()
+        other_entry = v2_row(entry_id="entry-2")
+        other_time = v2_row(session_timestamp="2026-12-01T00:00:09Z")
+        self.assertNotEqual(base["invocation_id"], other_entry["invocation_id"])
+        self.assertNotEqual(base["invocation_id"], other_time["invocation_id"])
+        self.assertNotEqual(other_entry["invocation_id"], other_time["invocation_id"])
+
+    def test_the_shared_fixture_is_the_canonical_identity(self):
+        self.assertEqual(schema.canonical_invocation_id(**schema.IDENTITY_FIXTURE),
+                         schema.IDENTITY_FIXTURE_ID)
+        self.assertNotEqual(schema.IDENTITY_FIXTURE_ID, schema.DISTINCT_ATTEMPT_FIXTURE_ID)
+        self.assertEqual(v2_row(**schema.IDENTITY_FIXTURE)["invocation_id"],
+                         schema.IDENTITY_FIXTURE_ID)
+        self.assertEqual(v2_row(**schema.DISTINCT_ATTEMPT_FIXTURE)["invocation_id"],
+                         schema.DISTINCT_ATTEMPT_FIXTURE_ID)
+
+    def test_an_unknown_builder_field_is_refused(self):
+        # The write path is as closed as the read path (F3): an extra field is
+        # refused rather than silently dropped.
+        with self.assertRaises(schema.SchemaError):
+            schema.make_v2_row(**{**v2_values(), "job_id": "j-1"})
 
 
 class CrossVersionReads(unittest.TestCase):
@@ -280,6 +324,34 @@ class PricingSchema(unittest.TestCase):
             schema.check_no_past_edits(old, {"schema": 1, "models": {}},
                                        now="2026-06-01T00:00:00Z")
 
+    def test_entries_are_ordered_by_parsed_instant(self):
+        # String-ascending but chronologically descending; refused now (F2), so
+        # ``rate_for`` can never return the non-latest entry.
+        reversed_doc = {"schema": 1, "models": {"m": [
+            {"effective_from": "2025-12-31T20:00:00-05:00", "basis": "per_token",
+             "rates": {"input": 1.0}},
+            {"effective_from": "2026-01-01T00:00:00Z", "basis": "per_token",
+             "rates": {"input": 9.0}}]}}
+        with self.assertRaises(schema.PricingError):
+            schema.validate_pricing(reversed_doc)
+
+    def test_one_instant_in_two_spellings_is_a_duplicate(self):
+        same = {"schema": 1, "models": {"m": [
+            {"effective_from": "2026-01-01", "basis": "per_token",
+             "rates": {"input": 1.0}},
+            {"effective_from": "2026-01-01T00:00:00Z", "basis": "per_token",
+             "rates": {"input": 2.0}}]}}
+        with self.assertRaises(schema.PricingError):
+            schema.validate_pricing(same)
+
+    def test_a_non_finite_rate_is_refused(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            doc = {"schema": 1, "models": {"m": [
+                {"effective_from": "2026-01-01T00:00:00Z", "basis": "per_token",
+                 "rates": {"input": bad}}]}}
+            with self.assertRaises(schema.PricingError):
+                schema.validate_pricing(doc)
+
 
 class CreditPools(unittest.TestCase):
 
@@ -339,9 +411,49 @@ class PricingSubsetReader(unittest.TestCase):
         with self.assertRaises(schema.PricingError):
             schema.parse_pricing_yaml("schema: 1\nschema: 2\n")
 
+    def test_anchors_aliases_and_tags_are_refused(self):
+        # The documented subset refuses anchors/aliases; the reader matches (F4).
+        with self.assertRaises(schema.PricingError):
+            schema.parse_pricing_yaml('effective_from: &a "2026-01-01T00:00:00Z"\n')
+        with self.assertRaises(schema.PricingError):
+            schema.parse_pricing_yaml("rates:\n  input: *a\n")
+        with self.assertRaises(schema.PricingError):
+            schema.parse_pricing_yaml("schema: !!int 1\n")
+
     def test_json_text_is_not_silently_accepted(self):
         with self.assertRaises(schema.PricingError):
             schema.parse_pricing_yaml(json.dumps({"schema": 1}))
+
+
+class PackagedAccountingWheel(unittest.TestCase):
+    """A built distribution ships the whole accounting package, not only the
+    declaration that lists it (F6)."""
+
+    def test_built_wheel_ships_the_accounting_package(self):
+        project = Path(schema.__file__).resolve().parents[2]
+        pyproject = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn("otto.accounting", pyproject["tool"]["setuptools"]["packages"])
+        self.assertEqual(
+            pyproject["tool"]["setuptools"]["package-data"]["otto.accounting"], ["*.yaml"])
+
+        stage = Path(tempfile.mkdtemp(prefix="otto-accounting-wheel-"))
+        self.addCleanup(shutil.rmtree, stage, True)
+        for name in ("pyproject.toml", "README.md", "LICENSE"):
+            shutil.copyfile(project / name, stage / name)
+        for name in ("otto", "guidance", "templates", "docs"):
+            shutil.copytree(project / name, stage / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        wheelhouse = stage / "wheelhouse"
+        wheelhouse.mkdir()
+        subprocess.run([sys.executable, "-c",
+                        "import sys, setuptools.build_meta as build; "
+                        "print(build.build_wheel(sys.argv[1]))",
+                        str(wheelhouse)], cwd=stage, check=True, capture_output=True)
+        wheel, = wheelhouse.glob("*.whl")
+        names = set(zipfile.ZipFile(wheel).namelist())
+        self.assertIn("otto/accounting/__init__.py", names)
+        self.assertIn("otto/accounting/schema.py", names)
+        self.assertIn("otto/accounting/pricing.template.yaml", names)
 
 
 if __name__ == "__main__":
