@@ -57,6 +57,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
+| [First-class workspace operating foundations and development-template pack](workspace-operating-practices/plan.md) (queued) | No lane declared |
 | [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 <!-- block:delivery-projects:end -->
 
