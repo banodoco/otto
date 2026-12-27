@@ -35,7 +35,15 @@ PAUSE_PARAMETER = "/otto/fleet/paused"
 
 RECEIPTS_TABLE = os.environ.get("RECEIPTS_TABLE", "OttoHostReceipts")
 OWNERS_BUCKET = os.environ.get("OWNERS_BUCKET", "")
-OWNERS_KEY = os.environ.get("OWNERS_KEY", "fleet-owners.json")
+# Kept in lockstep with the OwnersKey CFN default in template.yaml, so a deploy
+# that omits OwnersKey reads the same live owners document the fleet writes.
+OWNERS_KEY = os.environ.get("OWNERS_KEY", "workspace/personal-relay/fleet-owners.json")
+
+# The fleet's EC2 tag. `status`/`inventory` enumerate instances (and their root
+# volumes) by this tag; it is the fleet's source of truth, not the receipts
+# table (which only records the broker's own growth reservations).
+FLEET_TAG_KEY = "OmpFleet"
+FLEET_TAG_VALUE = "astrid"
 
 # Growth is fixed to these exact steps, in order. Nothing else is offered.
 GROW_STEPS_GIB = (50, 100, 150)
@@ -124,6 +132,19 @@ def _is_parameter_missing(err):
     if ParameterNotFound and isinstance(err, ParameterNotFound):
         return True
     return type(err).__name__ in ("ParameterNotFound", "_Missing")
+
+
+def _is_invocation_missing(err):
+    """True when SSM has not yet registered the command invocation.
+
+    ``send_command`` returns before the invocation is visible to
+    ``get_command_invocation``; the first poll therefore often raises
+    ``InvocationDoesNotExist``. That is expected, not a failure, so the poll
+    below retries instead of surfacing it.
+    """
+    response = getattr(err, "response", None)
+    code = (response.get("Error") or {}).get("Code") if isinstance(response, dict) else None
+    return code == "InvocationDoesNotExist" or type(err).__name__ == "InvocationDoesNotExist"
 
 
 def validate(event):
@@ -237,7 +258,7 @@ class Broker:
     """The whole policy state machine, deterministic under injected clients."""
 
     def __init__(self, clients, *, now=None, owners_bucket=None, owners_key=None,
-                 probe_attempts=1):
+                 probe_attempts=15, probe_poll_seconds=2.0):
         self.clients = clients
         self.ec2 = clients.ec2
         self.ssm = clients.ssm
@@ -245,7 +266,10 @@ class Broker:
         self.owners_bucket = owners_bucket if owners_bucket is not None else OWNERS_BUCKET
         self.owners_key = owners_key or OWNERS_KEY
         self._now = now or (lambda: int(time.time()))
+        # Bounded polling for the pinned SSM documents: up to ~28s, well inside
+        # the function's 60s timeout and the documents' 90s TimeoutSeconds.
         self.probe_attempts = probe_attempts
+        self.probe_poll_seconds = probe_poll_seconds
 
     # ---- kill switch ----------------------------------------------------- #
 
@@ -309,14 +333,26 @@ class Broker:
         sent = self.ssm.send_command(DocumentName=name, InstanceIds=[host_id],
                                      TimeoutSeconds=90)
         command_id = sent["Command"]["CommandId"]
-        last = None
-        for _ in range(max(1, self.probe_attempts)):
-            last = self.ssm.get_command_invocation(CommandId=command_id, InstanceId=host_id)
-            status = last.get("Status")
-            if status in ("Success", "Failed", "TimedOut", "Cancelled"):
-                if status != "Success":
-                    raise Refused("%s did not succeed: %s" % (name, status))
-                return json.loads(last.get("StandardOutputContent") or "{}")
+        attempts = max(1, self.probe_attempts)
+        # Poll until the invocation is both visible and terminal. The first
+        # poll routinely races SSM's eventual consistency, so we never treat a
+        # missing invocation as a verdict.
+        for attempt in range(attempts):
+            try:
+                last = self.ssm.get_command_invocation(CommandId=command_id,
+                                                       InstanceId=host_id)
+            except Exception as err:
+                if not _is_invocation_missing(err):
+                    raise
+                last = None
+            if last is not None:
+                status = last.get("Status")
+                if status in ("Success", "Failed", "TimedOut", "Cancelled"):
+                    if status != "Success":
+                        raise Refused("%s did not succeed: %s" % (name, status))
+                    return json.loads(last.get("StandardOutputContent") or "{}")
+            if attempt + 1 < attempts:
+                time.sleep(self.probe_poll_seconds)
         raise Refused("%s not complete (retry)" % name)
 
     def _probe(self, host_id):
@@ -330,6 +366,136 @@ class Broker:
             "processes": {k: bool(procs.get(k)) for k in PROCESS_KEYS},
             "active_lease": bool(data.get("active_lease")),
         }
+
+    # ---- live fleet ------------------------------------------------------ #
+
+    @staticmethod
+    def _launch_ts(value):
+        if value is None:
+            return None
+        if isinstance(value, int):
+            return value
+        return int(value.timestamp())
+
+    def _paginate(self, method, **kwargs):
+        """Yield every page of a paginated ``describe_*`` call."""
+        token = None
+        while True:
+            call = dict(kwargs)
+            if token:
+                call["NextToken"] = token
+            resp = method(**call)
+            yield resp
+            token = resp.get("NextToken")
+            if not token:
+                return
+
+    def _fleet_tag_filter(self):
+        return [{"Name": "tag:" + FLEET_TAG_KEY, "Values": [FLEET_TAG_VALUE]}]
+
+    def _fleet_instances(self):
+        """Every live ``OmpFleet=astrid`` instance: state + root-volume GiB.
+
+        EC2 is the source of truth for *which* hosts exist. Reading only the
+        receipts table reported an empty fleet (``hosts: []``) because nothing
+        populates it; enumerating EC2 by the fleet tag fixes that. Only the
+        instance id, its state enum and the attached volume size are returned.
+        """
+        instances = {}
+        for resp in self._paginate(self.ec2.describe_instances,
+                                   Filters=self._fleet_tag_filter()):
+            for reservation in resp.get("Reservations", []):
+                for inst in reservation.get("Instances", []):
+                    iid = inst.get("InstanceId")
+                    if not iid:
+                        continue
+                    state = (inst.get("State") or {}).get("Name") or "unknown"
+                    instances[iid] = {
+                        "state": str(state).lower(),
+                        "launch": self._launch_ts(inst.get("LaunchTime")),
+                    }
+        sizes = self._fleet_volume_gib()
+        for iid, inst in instances.items():
+            inst["volume_gib"] = sizes.get(iid)
+        return instances
+
+    def _fleet_volume_gib(self):
+        """Map instance id -> attached root-volume size (GiB) for the fleet."""
+        sizes = {}
+        for resp in self._paginate(self.ec2.describe_volumes,
+                                   Filters=self._fleet_tag_filter()):
+            for vol in resp.get("Volumes", []):
+                size = vol.get("Size")
+                if size is None:
+                    continue
+                for att in vol.get("Attachments") or []:
+                    iid = att.get("InstanceId")
+                    if iid and iid not in sizes:
+                        sizes[iid] = int(size)
+        return sizes
+
+    def _fleet_safe(self):
+        """Fleet enumeration for read actions; degrade instead of failing."""
+        try:
+            return self._fleet_instances()
+        except Exception:
+            return {}
+
+    def _tracked_hosts(self):
+        """The broker's own registry items, keyed by host id."""
+        tracked = {}
+        for host in self.store.prefix("host#"):
+            tracked[str(host["pk"]).split("#", 1)[1]] = host
+        return tracked
+
+    def _owners_read(self):
+        """Owners document plus age for read actions.
+
+        Unlike the mutating actions, a read must still describe the fleet when
+        the owners document is unreachable or unstamped, so this degrades to
+        ``({}, None)`` rather than failing closed.
+        """
+        try:
+            owners = self._owners()
+        except Exception:
+            return {}, None
+        if not isinstance(owners, dict):
+            return {}, None
+        try:
+            return owners, self._owners_age(owners)
+        except Refused:
+            return owners, None
+
+    def _fleet_rows(self, owners, now, fleet, tracked):
+        """One compact row per host: numbers, enums and steward flags only.
+
+        The union of live EC2 instances, the broker's registry items and the
+        owners document is the fleet; nothing raw (file, path or branch name)
+        ever leaves here.
+        """
+        owner_hosts = owners.get("hosts")
+        owner_hosts = owner_hosts if isinstance(owner_hosts, dict) else {}
+        host_ids = set(fleet) | set(tracked)
+        host_ids |= {hid for hid in owner_hosts
+                     if isinstance(hid, str) and HOST_ID_RE.fullmatch(hid)}
+        rows = []
+        for host_id in sorted(host_ids):
+            inst = fleet.get(host_id)
+            raw_entry = owner_hosts.get(host_id)
+            entry = raw_entry if isinstance(raw_entry, dict) else {}
+            rows.append({
+                "host_id": host_id,
+                "state": inst["state"] if inst else "UNTRACKED",
+                "volume_gib": inst.get("volume_gib") if inst else None,
+                "classification": classify(entry, now),
+                "scheduled": bool(entry.get("scheduled")),
+                "canary": bool(entry.get("canary")),
+                "chairman": bool(entry.get("chairman")),
+                "protected": bool(entry.get("protected")),
+                REGISTRY_STEWARD_FIELD: entry.get(REGISTRY_STEWARD_FIELD),
+                REGISTRY_RETIRE_FIELD: entry.get(REGISTRY_RETIRE_FIELD),
+            })
+        return rows
 
     # ---- owners document ------------------------------------------------- #
 
@@ -348,15 +514,40 @@ class Broker:
     # ==================================================================== #
 
     def status(self, _event):
-        hosts = self.store.prefix("host#")
+        owners, age = self._owners_read()
+        now = self._now()
+        tracked = self._tracked_hosts()
+        fleet = self._fleet_safe()
+        rows = self._fleet_rows(owners, now, fleet, tracked)
+
         by_state = {}
-        for host in hosts:
+        for row in rows:
+            by_state[row["state"]] = by_state.get(row["state"], 0) + 1
+
+        by_class = {}
+        for row in rows:
+            by_class[row["classification"]] = by_class.get(row["classification"], 0) + 1
+
+        grow_states = {}
+        for host in tracked.values():
             state = host.get("state", "UNKNOWN")
-            by_state[state] = by_state.get(state, 0) + 1
+            grow_states[state] = grow_states.get(state, 0) + 1
+
         return {
             "paused": self._paused(),
-            "hosts_tracked": len(hosts),
+            "hosts_tracked": len(rows),
+            "owners_age_seconds": age,
             "states": by_state,
+            "breakdown": {
+                "ec2_hosts": len(fleet),
+                "scheduled": sum(1 for r in rows if r["scheduled"]),
+                "canary": sum(1 for r in rows if r["canary"]),
+                "chairman": sum(1 for r in rows if r["chairman"]),
+                "protected": sum(1 for r in rows if r["protected"]),
+                "orphan_candidates": by_class.get(CLASS_ORPHAN, 0),
+                "by_classification": by_class,
+            },
+            "grow_states": grow_states,
             "grow_steps_gib": list(GROW_STEPS_GIB),
             "caps": {
                 "steps_per_host_week": MAX_STEPS_PER_HOST_WEEK,
@@ -376,22 +567,12 @@ class Broker:
 
     def inventory(self, _event):
         """Numbers and enums only — never a raw file, path or branch name."""
-        owners = self._owners()
+        owners, age = self._owners_read()
         now = self._now()
-        rows = []
-        for host in self.store.prefix("host#"):
-            host_id = str(host["pk"]).split("#", 1)[1]
-            entry = (owners.get("hosts") or {}).get(host_id, {})
-            rows.append({
-                "host_id": host_id,
-                "state": host.get("state", "UNKNOWN"),
-                "disk_gib": host.get("gib"),
-                "classification": classify(entry, now),
-                REGISTRY_STEWARD_FIELD: entry.get(REGISTRY_STEWARD_FIELD),
-                REGISTRY_RETIRE_FIELD: entry.get(REGISTRY_RETIRE_FIELD),
-            })
-        rows.sort(key=lambda r: r["host_id"])
-        return {"hosts": rows, "owners_age_seconds": self._owners_age(owners)}
+        tracked = self._tracked_hosts()
+        fleet = self._fleet_safe()
+        rows = self._fleet_rows(owners, now, fleet, tracked)
+        return {"hosts": rows, "owners_age_seconds": age}
 
     # ---- expand ---------------------------------------------------------- #
 
