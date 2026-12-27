@@ -569,6 +569,78 @@ class DevAdoptionTests(unittest.TestCase):
         self.assertEqual(len(reserved), 1)
         self.assertTrue(reserved[0].body.endswith("\n\n" + note), reserved[0].body[-200:])
 
+    def test_historical_closed_rows_resolve_done_in_real_snapshot_and_fail_closed(self):
+        from dataclasses import replace
+        from datetime import datetime, timedelta, timezone
+        from otto.declarations import Invocation
+        from otto.dispatch_ports import DispatchPorts, HBPort
+        from otto.dispatch_state import read_dispatch
+        from otto.dispatch_views import Window, executive_lanes
+
+        module = self.workspace._module
+        module.DISPATCH_EXTERNAL = None
+        observation = module._dispatch_cards(self.workspace)
+        actors = module._dispatch_actors(self.workspace)
+        boards_list = module._dispatch_boards(self.workspace)
+        proofs = module._DispatchProofs(self.workspace)
+
+        def empty_observe(binding):
+            reader = boards.ConditionalBoardReader(
+                DevTransport([], binding.root_issue), scope="td5a-empty"
+            )
+            return HBPort(reader, self.state.extra, self.manifest.forms).observe(binding)
+
+        ports = DispatchPorts(
+            self.manifest,
+            lambda inv: observation,
+            lambda inv: actors,
+            lambda inv: boards_list,
+            lambda inv: module._DispatchAuthority(actors),
+            lambda inv: proofs,
+            empty_observe,
+            lambda board, msg, sender: None,
+            module._UnavailableCapacity(),
+            lambda inv: (),
+            {},
+            self.state.extra,
+        )
+        inv = Invocation("task-pulse", self.root, {}, workspace=self.workspace)
+        snap = read_dispatch(inv, ports)
+
+        # Historically closed rows (DT-1, TD-1a, etc.) resolve DONE, never READY.
+        for closed_task in ("task:declared-transitions/DT-1", "task:task-dispatch-and-flow/TD-1a"):
+            self.assertEqual(snap.tasks[closed_task].lifecycle, "done")
+            self.assertEqual(snap.tasks[closed_task].readiness, "DONE")
+
+        # Open cards match the real unchecked rows in tasks.md (not all 70 rows).
+        expected_open = {c.task for c in observation.cards if not c.progress_closed}
+        actual_open = {t for t, s in snap.tasks.items() if s.lifecycle != "done"}
+        self.assertEqual(actual_open, expected_open)
+        self.assertEqual(
+            actual_open,
+            {
+                "task:declared-transitions/DT-M3",
+                "task:declared-transitions/DT-8",
+                "task:declared-transitions/DT-7.1",
+                "task:task-dispatch-and-flow/TD-5b",
+            },
+        )
+        now = datetime.now(timezone.utc)
+        lanes = executive_lanes(snap, Window(now - timedelta(hours=3), now))
+        self.assertEqual(len(lanes), 1)
+        self.assertEqual(lanes[0].open_cards, len(expected_open))
+
+        # Fail-closed checks: bare [x] without receipt URL is not closed; forged URL
+        # or progress_closed=False is refused by _DispatchProofs.closure(..., None).
+        self.assertIsNone(module._closed_receipt_url("[x] done without link"))
+        self.assertIsNone(module._closed_receipt_url("[ ] [MERGED](https://github.com/banodoco/otto/pull/1)"))
+        td5a = next(c for c in observation.cards if c.task.endswith("/TD-5a"))
+        self.assertIsNotNone(proofs.closure(inv, td5a, None))
+        forged = replace(td5a, terminal_evidence={"verified_closure_receipt": "https://github.com/banodoco/otto/issues/177#issuecomment-0"})
+        self.assertIsNone(proofs.closure(inv, forged, None))
+        unchecked = replace(td5a, progress_closed=False)
+        self.assertIsNone(proofs.closure(inv, unchecked, None))
+
 
 if __name__ == "__main__":
     unittest.main()
