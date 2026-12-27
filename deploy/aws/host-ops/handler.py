@@ -134,6 +134,19 @@ def _is_parameter_missing(err):
     return type(err).__name__ in ("ParameterNotFound", "_Missing")
 
 
+def _is_invocation_missing(err):
+    """True when SSM has not yet registered the command invocation.
+
+    ``send_command`` returns before the invocation is visible to
+    ``get_command_invocation``; the first poll therefore often raises
+    ``InvocationDoesNotExist``. That is expected, not a failure, so the poll
+    below retries instead of surfacing it.
+    """
+    response = getattr(err, "response", None)
+    code = (response.get("Error") or {}).get("Code") if isinstance(response, dict) else None
+    return code == "InvocationDoesNotExist" or type(err).__name__ == "InvocationDoesNotExist"
+
+
 def validate(event):
     """Return the action name, or raise :class:`Refused` (fail closed)."""
     if not isinstance(event, dict) or not all(isinstance(k, str) for k in event):
@@ -245,7 +258,7 @@ class Broker:
     """The whole policy state machine, deterministic under injected clients."""
 
     def __init__(self, clients, *, now=None, owners_bucket=None, owners_key=None,
-                 probe_attempts=1):
+                 probe_attempts=15, probe_poll_seconds=2.0):
         self.clients = clients
         self.ec2 = clients.ec2
         self.ssm = clients.ssm
@@ -253,7 +266,10 @@ class Broker:
         self.owners_bucket = owners_bucket if owners_bucket is not None else OWNERS_BUCKET
         self.owners_key = owners_key or OWNERS_KEY
         self._now = now or (lambda: int(time.time()))
+        # Bounded polling for the pinned SSM documents: up to ~28s, well inside
+        # the function's 60s timeout and the documents' 90s TimeoutSeconds.
         self.probe_attempts = probe_attempts
+        self.probe_poll_seconds = probe_poll_seconds
 
     # ---- kill switch ----------------------------------------------------- #
 
@@ -317,14 +333,26 @@ class Broker:
         sent = self.ssm.send_command(DocumentName=name, InstanceIds=[host_id],
                                      TimeoutSeconds=90)
         command_id = sent["Command"]["CommandId"]
-        last = None
-        for _ in range(max(1, self.probe_attempts)):
-            last = self.ssm.get_command_invocation(CommandId=command_id, InstanceId=host_id)
-            status = last.get("Status")
-            if status in ("Success", "Failed", "TimedOut", "Cancelled"):
-                if status != "Success":
-                    raise Refused("%s did not succeed: %s" % (name, status))
-                return json.loads(last.get("StandardOutputContent") or "{}")
+        attempts = max(1, self.probe_attempts)
+        # Poll until the invocation is both visible and terminal. The first
+        # poll routinely races SSM's eventual consistency, so we never treat a
+        # missing invocation as a verdict.
+        for attempt in range(attempts):
+            try:
+                last = self.ssm.get_command_invocation(CommandId=command_id,
+                                                       InstanceId=host_id)
+            except Exception as err:
+                if not _is_invocation_missing(err):
+                    raise
+                last = None
+            if last is not None:
+                status = last.get("Status")
+                if status in ("Success", "Failed", "TimedOut", "Cancelled"):
+                    if status != "Success":
+                        raise Refused("%s did not succeed: %s" % (name, status))
+                    return json.loads(last.get("StandardOutputContent") or "{}")
+            if attempt + 1 < attempts:
+                time.sleep(self.probe_poll_seconds)
         raise Refused("%s not complete (retry)" % name)
 
     def _probe(self, host_id):

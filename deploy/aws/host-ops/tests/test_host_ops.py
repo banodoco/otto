@@ -30,6 +30,10 @@ class ParameterNotFound(Exception):
     """Named to match botocore's ParameterNotFound via handler's fallback."""
 
 
+class InvocationDoesNotExist(Exception):
+    """Named to match SSM's InvocationDoesNotExist via handler's fallback."""
+
+
 class _Body:
     def __init__(self, text):
         self._text = text
@@ -127,21 +131,29 @@ class FakeSsm:
                       "processes": {"ssm": False, "omp": False, "codex": False},
                       "active_lease": False}
         self.grow = {"df_gib": 100}
+        self.status = "Success"
+        self.race_polls = 1  # polls (per command) that raise InvocationDoesNotExist
         self.sent = []
         self._seq = 0
         self._pending = {}
+        self._races = {}  # command_id -> polls left that raise InvocationDoesNotExist
 
     def send_command(self, DocumentName, InstanceIds, TimeoutSeconds=90):
         self._seq += 1
         cid = "cmd-%d" % self._seq
         self.sent.append({"DocumentName": DocumentName, "InstanceIds": list(InstanceIds)})
         self._pending[cid] = DocumentName
+        # SSM returns before the invocation is visible; the first poll races.
+        self._races[cid] = self.race_polls
         return {"Command": {"CommandId": cid}}
 
     def get_command_invocation(self, CommandId, InstanceId):
+        if self._races.get(CommandId):
+            self._races[CommandId] -= 1
+            raise InvocationDoesNotExist(CommandId)
         doc = self._pending[CommandId]
         payload = self.probe if doc == handler.PROBE_DOCUMENT else self.grow
-        return {"Status": "Success", "StandardOutputContent": json.dumps(payload)}
+        return {"Status": self.status, "StandardOutputContent": json.dumps(payload)}
 
 
 class FakeSsmParam:
@@ -173,7 +185,8 @@ class Harness:
                                        ssm_param=self.param, table=self.table)
         self.t = now
         self.broker = handler.Broker(self.clients, now=lambda: self.t,
-                                     owners_bucket="owners", owners_key="fleet-owners.json")
+                                     owners_bucket="owners", owners_key="fleet-owners.json",
+                                     probe_poll_seconds=0)
 
     def call(self, event):
         return handler.handler(event, clients=self.clients, broker=self.broker)
@@ -421,6 +434,32 @@ class ExpansionTests(unittest.TestCase):
         result = self.h.call({"action": "expand", "host_id": H1})  # never added
         self.assertFalse(result["ok"])
         self.assertIn("No attached volume", result["error"])
+
+    def test_probe_polls_through_ssm_lag(self):
+        # send_command returns before the invocation is visible; expand must
+        # keep polling rather than report a spurious "not complete".
+        self.h.add_host(H1, size=50, pct=95)
+        self.h.ssm.race_polls = 3
+        result = self.h.call({"action": "expand", "host_id": H1})
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["expanded"])
+
+    def test_probe_failure_fails_closed(self):
+        self.h.add_host(H1, size=50, pct=95)
+        self.h.ssm.status = "Failed"
+        result = self.h.call({"action": "expand", "host_id": H1})
+        self.assertFalse(result["ok"])
+        self.assertIn("did not succeed", result["error"])
+        self.assertEqual(self.h.ec2.modify_calls, [])
+
+    def test_invocation_missing_recognised_both_shapes(self):
+        self.assertTrue(handler._is_invocation_missing(InvocationDoesNotExist("x")))
+        self.assertFalse(handler._is_invocation_missing(RuntimeError("x")))
+
+        class ClientError(Exception):
+            response = {"Error": {"Code": "InvocationDoesNotExist"}}
+
+        self.assertTrue(handler._is_invocation_missing(ClientError()))
 
 
 # --------------------------------------------------------------------------- #
