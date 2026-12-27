@@ -8,7 +8,9 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
+from otto import project_ci
 from otto.project_ci import Plan, check_inventory, classify, plan
 from otto.templates import read_task_rows
 
@@ -316,6 +318,37 @@ class ProjectPackTests(unittest.TestCase):
                 self.assertTrue(record.title and record.status)
                 self.assertTrue((pack / "inputs.md").read_text(encoding="utf-8").strip(),
                                 "empty project inputs")
+
+
+class ProjectReceiptTests(unittest.TestCase):
+    def test_artifact_search_is_filtered_and_download_is_scoped_to_one_run(self):
+        name = "project-ci-" + "a" * 40 + "-3.13"
+        row = dict(name=name, expired=False, workflow_run={"id": 41})
+        items = [dict(row, name=name + "-other", workflow_run={"id": 42}),
+                 dict(row, expired=True, workflow_run={"id": 43}), row]
+        with patch("subprocess.check_output", return_value=json.dumps({"artifacts": items})) as lookup, \
+                patch("subprocess.run") as download:
+            project_ci._download_receipt(name, "scratch")
+        lookup.assert_called_once_with([
+            "gh", "api", "--method", "GET", "repos/{owner}/{repo}/actions/artifacts",
+            "-f", f"name={name}", "-f", "per_page=10",
+        ])
+        download.assert_called_once_with(
+            ["gh", "run", "download", "41", "--name", name, "--dir", "scratch"], check=True)
+
+    def test_missing_expired_or_invalid_run_never_falls_back_to_full_history(self):
+        name = "project-ci-" + "b" * 40 + "-dev"
+        row = dict(name=name, expired=False, workflow_run={"id": 41})
+        for items in ([], [dict(row, expired=True)], [dict(row, name="different")],
+                      [dict(row, workflow_run=None)], [dict(row, workflow_run={})],
+                      [dict(row, workflow_run={"id": True})], [dict(row, workflow_run={"id": 0})],
+                      [dict(row, workflow_run={"id": "--help"})]):
+            with self.subTest(items=items), \
+                    patch("subprocess.check_output", return_value=json.dumps({"artifacts": items})), \
+                    patch("subprocess.run") as download:
+                with self.assertRaises(ValueError):
+                    project_ci._download_receipt(name, "scratch")
+                download.assert_not_called()
 
 
 class ProjectWorkflowTests(unittest.TestCase):

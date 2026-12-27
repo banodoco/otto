@@ -259,6 +259,24 @@ def missed_tests(selection, base, tree, receipt, failures):
     return sorted(set(failures) - set(passed))
 
 
+def _download_receipt(name, directory):
+    # Without a run ID, gh run download --name enumerates the repository's
+    # entire artifact history. Ask GitHub to filter by the exact tree and lane.
+    result = json.loads(subprocess.check_output([
+        "gh", "api", "--method", "GET", "repos/{owner}/{repo}/actions/artifacts",
+        "-f", f"name={name}", "-f", "per_page=10",
+    ]))
+    for entry in result["artifacts"]:
+        if entry.get("name") != name or entry.get("expired") is not False:
+            continue
+        run_id = (entry.get("workflow_run") or {}).get("id")
+        if type(run_id) is int and run_id > 0:
+            subprocess.run(["gh", "run", "download", str(run_id), "--name", name,
+                            "--dir", directory], check=True)
+            return
+    raise ValueError(f"No active focused receipt found for {name}")
+
+
 def _audit(args):
     base, tree = _resolve("HEAD^1"), _resolve("HEAD", "tree")
     selection = plan(base, "HEAD")
@@ -273,7 +291,7 @@ def _audit(args):
         if args.github:
             # Only on a red push to main. The PR receipt is data, never code.
             name = f"project-ci-{tree}-{args.github}"
-            subprocess.run(["gh", "run", "download", "--name", name, "--dir", scratch], check=True)
+            _download_receipt(name, scratch)
             path = Path(scratch, "project-ci.json")
         missed = missed_tests(selection, base, tree, json.loads(path.read_text(encoding="utf-8")), failures)
     for test in missed:

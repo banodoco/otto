@@ -65,7 +65,9 @@ base, tree, scope, projects, selectors and passing test IDs.
    `otto ci audit failures.json --github <lane>` with read access to Actions.
    Use `--receipt path` for offline comparison. A squash can change the
    commit SHA while preserving the parent and tree. The audit requires
-   matching inputs and compares actual test IDs. Missing or invalid
+   matching inputs and compares actual test IDs. It requests up to ten
+   exact-name matches from GitHub and downloads from one matching run,
+   avoiding a scan of unrelated artifacts. Missing, expired or invalid
    receipts fail the comparison. The full shard stays red in every case.
 
 On an omission, set `OTTO_PROJECT_CI=full` before the next merge. Reproduce
