@@ -196,6 +196,19 @@
 # and integrated candidate. Registration alone starts no work.
 "dated-tasks-and-blocks" = { stops = ["RS1", "RS2", "R"], routes = ["review", "review", "review"], counters = false }
 
+# --- lead-work-supply (owner ruling #174, 27 December 2026) ----------------
+# The owner's 2026-12-27 ruling on `banodoco/otto#174` allocates
+# `lead-work-supply` to `Organisations -> Templates` (`#133`) and reserves
+# exactly two read-only stops, one round each: `LS-RS1` is the independent
+# contract stop taken after `LS-2` and before any consumer advances, and
+# `LS-R` is the final blind review of the integrated candidate. Both carry the
+# route their `tasks.md` rows already spell (`review`), so the declaration
+# matches the records rather than re-labelling them. The uncounted form
+# (`counters = false`) applies: a consumed stop is recorded as its canonical
+# linked review entry alone. A HOLD requires remediation before progression and
+# no stop may be reset or replaced once consumed.
+"lead-work-supply" = { stops = ["LS-RS1", "LS-R"], routes = ["review", "review"], counters = false }
+
 # --- cost-accounting (owner allocation, 27 December 2026) -------------------
 # Change: the owner's 2026-12-27 aggressive-throughput ruling on
 # `banodoco/otto#174` approves `D1` (the pack stays a standalone project
