@@ -1105,6 +1105,32 @@ class _BoardRoutingStore(SQLiteStore):
         except (sqlite3.Error, ValueError):
             raise SendError("store") from None
 
+    def bare_poster_messages(self, root_key: str, issue: int, bare_poster: str) -> tuple[tuple[str, dict], ...]:
+        """Return ``message`` routing rows for ``root_key``/``issue`` still bound to ``bare_poster``."""
+        if not self.path.exists():
+            return ()
+        try:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                if db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                              "AND name='board_routing'").fetchone() is None:
+                    return ()
+                rows = db.execute(
+                    "SELECT key, value FROM board_routing WHERE kind='message' ORDER BY key"
+                ).fetchall()
+            matched = []
+            for key, raw in rows:
+                value = json.loads(raw)
+                if not isinstance(value, dict):
+                    raise ValueError("invalid routing record")
+                stored = value.get("poster")
+                if (value.get("root") == root_key and value.get("issue") == issue
+                        and isinstance(stored, str) and stored.lower() == bare_poster.lower()):
+                    matched.append((key, value))
+            return tuple(matched)
+        except (sqlite3.Error, ValueError):
+            raise SendError("store") from None
+
     def publish(self, *entries):
         # SQLiteStore._write initializes the send table and commits with FULL
         # durability. All callers hold writer(); no private send row is edited.
@@ -1656,29 +1682,72 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             raise ValueError(
                 f"board root {root_key} has a continuation link; refusing to rewrite root run")
         binding = store.metadata("root", root_key)
-        if binding is None:
+        endpoint = _repository(repo) + f"/{root}/comments"
+        if poster.endswith("[bot]"):
+            bare_poster = poster[:-5]
+            stale_messages = store.bare_poster_messages(root_key, root, bare_poster)
+            stale_sends = store.canonicalise_unconfirmed_bot_poster(
+                provider="github",
+                target=endpoint,
+                bare_poster=bare_poster,
+                bot_poster=poster,
+                dry_run=True,
+            )
+        else:
+            bare_poster = None
+            stale_messages = ()
+            stale_sends = ()
+        if binding is None and not stale_messages and not stale_sends:
             return {"status": "absent", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": None, "after": None}
-        if not isinstance(binding.get("board"), str):
-            raise SendError("operation-collision")
-        stored_poster = binding.get("poster")
-        can_canonicalise_bot_poster = (
-            isinstance(stored_poster, str)
-            and poster.endswith("[bot]")
-            and stored_poster.lower() == poster[:-5]
-        )
-        if stored_poster != poster and not can_canonicalise_bot_poster:
-            raise SendError("operation-collision")
-        if binding.get("run") == declared_run and stored_poster == poster:
+                    "declared_run": declared_run, "before": None, "after": None,
+                    "canonicalised_messages": 0, "canonicalised_sends": 0}
+        if binding is not None:
+            if not isinstance(binding.get("board"), str):
+                raise SendError("operation-collision")
+            stored_poster = binding.get("poster")
+            can_canonicalise_bot_poster = (
+                isinstance(stored_poster, str)
+                and poster.endswith("[bot]")
+                and stored_poster.lower() == poster[:-5]
+            )
+            if stored_poster != poster and not can_canonicalise_bot_poster:
+                raise SendError("operation-collision")
+            root_needs_repair = binding.get("run") != declared_run or stored_poster != poster
+            updated = dict(binding, run=declared_run, poster=poster) if root_needs_repair else binding
+        else:
+            root_needs_repair = False
+            updated = None
+        if not root_needs_repair and not stale_messages and not stale_sends:
             return {"status": "ok", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": binding, "after": binding}
-        updated = dict(binding, run=declared_run, poster=poster)
+                    "declared_run": declared_run, "before": binding, "after": binding,
+                    "canonicalised_messages": 0, "canonicalised_sends": 0}
         if dry_run:
             return {"status": "would-repair", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": binding, "after": updated}
-        store.publish(("root", root_key, updated))
+                    "declared_run": declared_run, "before": binding, "after": updated,
+                    "canonicalised_messages": len(stale_messages),
+                    "canonicalised_sends": len(stale_sends)}
+        repaired_sends = (
+            store.canonicalise_unconfirmed_bot_poster(
+                provider="github",
+                target=endpoint,
+                bare_poster=bare_poster,
+                bot_poster=poster,
+                dry_run=False,
+            )
+            if stale_sends and bare_poster is not None
+            else ()
+        )
+        entries = []
+        if root_needs_repair and updated is not None:
+            entries.append(("root", root_key, updated))
+        for key, value in stale_messages:
+            entries.append(("message", key, dict(value, poster=poster)))
+        if entries:
+            store.publish(*entries)
         return {"status": "repaired", "changed": True, "root": root_key,
-                "declared_run": declared_run, "before": binding, "after": updated}
+                "declared_run": declared_run, "before": binding, "after": updated,
+                "canonicalised_messages": len(stale_messages),
+                "canonicalised_sends": len(repaired_sends)}
 
 
 def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
