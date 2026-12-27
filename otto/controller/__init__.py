@@ -46,6 +46,7 @@ from .runner import (
     ScheduleSpec,
     check_wake_role_consistency,
     load_schedules,
+    pulse_command,
     wake_role_conflicts,
 )
 
@@ -77,4 +78,5 @@ __all__ = [
     "Decision",
     "ShadowLedger",
     "diff_shadow_decisions",
+    "pulse_command",
 ]

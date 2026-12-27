@@ -20,10 +20,17 @@
 #
 # Usage:
 #   install.sh [--platform auto|linux|darwin] [--mode shadow|live]
-#              [--python PATH] [--project-root PATH] [--schedules PATH]
+#              [--python PATH] [--project-root PATH] [--workspace PATH]
+#              [--config PATH] [--schedules PATH]
 #              [--ledger PATH] [--fence-repo PATH] [--holder NAME]
 #              [--unit-dir DIR] [--cadence CRON] [--interval SECONDS]
 #              [--window-seconds SECONDS] [--no-apply] [--print]
+#
+# ``--workspace`` is the dispatch-enabled workspace root (``dev/otto.toml``) the
+# pinned ``otto task pulse`` contract reads — never a bare repository root.
+# ``--config`` is the host-local authority file (default
+# ``~/.config/otto/controller.toml``); when it exists it must be a regular file
+# at mode ``0600``, and a real install requires it.
 #
 # ``--print`` renders the surface to stdout and writes nothing; ``--no-apply``
 # writes the files but runs no ``systemctl``/``launchctl``. Re-running with the
@@ -41,6 +48,8 @@ mode="shadow"
 platform="auto"
 python_bin="python3"
 project_root=""
+workspace=""
+config=""
 schedules=""
 ledger=""
 fence_repo=""
@@ -66,6 +75,8 @@ while [ $# -gt 0 ]; do
         --mode)           mode="${2:?--mode needs a value}"; shift 2 ;;
         --python)         python_bin="${2:?--python needs a value}"; shift 2 ;;
         --project-root)   project_root="${2:?--project-root needs a value}"; shift 2 ;;
+        --workspace)      workspace="${2:?--workspace needs a value}"; shift 2 ;;
+        --config)         config="${2:?--config needs a value}"; shift 2 ;;
         --schedules)      schedules="${2:?--schedules needs a value}"; shift 2 ;;
         --ledger)         ledger="${2:?--ledger needs a value}"; shift 2 ;;
         --fence-repo)     fence_repo="${2:?--fence-repo needs a value}"; shift 2 ;;
@@ -110,6 +121,26 @@ fi
 [ -d "$project_root/otto/controller" ] ||
     die "--project-root '$project_root' does not contain otto/controller"
 
+# The pulse venue: ``otto task pulse`` reads a *dispatch-enabled workspace*
+# (``dev/otto.toml``), never the repository root, so the workspace is a required
+# binding the leaf passes through as ``--root``.
+: "${workspace:=$project_root/dev}"
+[ -f "$workspace/otto.toml" ] ||
+    die "--workspace '$workspace' has no otto.toml (pass --workspace, e.g. '<checkout>/dev')"
+
+# Host-local authority: ``controller.toml`` at mode 0600, never a credential and
+# never committed. When the file exists it is validated here as well as at load;
+# a real install requires it, while ``--print``/``--no-apply`` may render first.
+: "${config:=${XDG_CONFIG_HOME:-$HOME/.config}/otto/controller.toml}"
+if [ -e "$config" ]; then
+    [ -f "$config" ] || die "--config '$config' is not a regular file"
+    cfg_mode="$(stat -c '%a' "$config" 2>/dev/null || stat -f '%Lp' "$config" 2>/dev/null || echo '')"
+    [ "$cfg_mode" = "600" ] ||
+        die "--config '$config' must be mode 0600, not ${cfg_mode:-unknown} (chmod 600 '$config')"
+elif [ "$apply" = "1" ]; then
+    die "a 0600 host-local authority config is required: $config (write it, chmod 600, then re-run)"
+fi
+
 : "${schedules:=${XDG_CONFIG_HOME:-$HOME/.config}/otto/controller-schedules.json}"
 : "${ledger:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/controller-shadow.jsonl}"
 : "${fence_repo:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/coordination.git}"
@@ -122,17 +153,12 @@ if [ -z "$unit_dir" ]; then
     esac
 fi
 
-env_lines() {
-    # The leaf reads these by name (otto/controller/__main__.py). They are paths
-    # and an identity, never a credential: shadow mode launches nothing.
-    printf '%s\n' "$project_root"
-    printf '%s\n' "$schedules"
-    printf '%s\n' "$ledger"
-    printf '%s\n' "$fence_repo"
-    printf '%s\n' "$holder"
-}
-
 render_service() {
+    # The leaf reads these by name (otto/controller/__main__.py). They are paths
+    # and an identity, never a credential: shadow mode launches nothing. The
+    # workspace is the dispatch-enabled root the pinned pulse contract reads, and
+    # the config is the 0600 host-local authority the leaf refuses to read
+    # unless it is strict.
     printf '%s\n' \
         '[Unit]' \
         'Description=Otto P4-5a leaf controller tick (shadow observer)' \
@@ -143,6 +169,8 @@ render_service() {
         'Type=oneshot' \
         'WorkingDirectory='"$project_root" \
         'Environment=PYTHONPATH='"$project_root" \
+        'Environment=OTTO_CONTROLLER_WORKSPACE='"$workspace" \
+        'Environment=OTTO_CONTROLLER_CONFIG='"$config" \
         'Environment=OTTO_CONTROLLER_SCHEDULES='"$schedules" \
         'Environment=OTTO_CONTROLLER_FENCE_REPO='"$fence_repo" \
         'Environment=OTTO_CONTROLLER_LEDGER='"$ledger"
@@ -194,6 +222,8 @@ render_plist() {
   <key>EnvironmentVariables</key>
   <dict>
     <key>PYTHONPATH</key><string>$project_root</string>
+    <key>OTTO_CONTROLLER_WORKSPACE</key><string>$workspace</string>
+    <key>OTTO_CONTROLLER_CONFIG</key><string>$config</string>
     <key>OTTO_CONTROLLER_SCHEDULES</key><string>$schedules</string>
     <key>OTTO_CONTROLLER_FENCE_REPO</key><string>$fence_repo</string>
     <key>OTTO_CONTROLLER_LEDGER</key><string>$ledger</string>

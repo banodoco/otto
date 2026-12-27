@@ -74,6 +74,20 @@ DEFERRED_EXIT_CODE = 75
 #: The default pinned pulse contract, overridable so a pin can be explicit.
 DEFAULT_PULSE_CMD = ("otto", "task", "pulse", "--json")
 
+
+def pulse_command(workspace: str | None = None) -> list[str]:
+    """The pinned ``otto task pulse`` contract, bound to a workspace root.
+
+    ``otto task pulse`` reads a **dispatch-enabled workspace** (``dev/otto.toml``),
+    never a bare repository root, and the global ``--root`` flag must precede the
+    ``task`` subcommand. With no workspace the command is the bare pinned default,
+    so this is a pure widening of :data:`DEFAULT_PULSE_CMD`.
+    """
+    if not workspace:
+        return list(DEFAULT_PULSE_CMD)
+    return ["otto", "--root", str(workspace), "task", "pulse", "--json"]
+
+
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 

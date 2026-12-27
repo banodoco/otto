@@ -30,6 +30,10 @@ class ParameterNotFound(Exception):
     """Named to match botocore's ParameterNotFound via handler's fallback."""
 
 
+class InvocationDoesNotExist(Exception):
+    """Named to match SSM's InvocationDoesNotExist via handler's fallback."""
+
+
 class _Body:
     def __init__(self, text):
         self._text = text
@@ -55,26 +59,56 @@ class FakeTable:
 
 class FakeEc2:
     def __init__(self):
-        self.volumes = {}     # host_id -> {VolumeId, Size, Device}
-        self.instances = {}   # host_id -> {LaunchTime}
+        self.volumes = {}      # host_id -> {VolumeId, Size, Device}
+        self.instances = {}    # host_id -> {LaunchTime, State}
+        self.untagged = set()  # host ids missing the OmpFleet=astrid tag
         self.modify_calls = []
         self.stop_calls = []
         self.on_modify = None
+        self.page_size = None  # set to force NextToken pagination
+
+    @staticmethod
+    def _filter_value(Filters, name):
+        for filt in Filters or []:
+            if filt.get("Name") == name:
+                return filt["Values"][0]
+        return None
+
+    def _instance(self, iid):
+        inst = self.instances[iid]
+        return {"InstanceId": iid, "LaunchTime": inst["LaunchTime"],
+                "State": {"Name": inst.get("State", "running")}}
 
     def describe_volumes(self, Filters=None):
-        host = Filters[0]["Values"][0]
-        vol = self.volumes.get(host)
-        if not vol:
-            return {"Volumes": []}
-        return {"Volumes": [{"VolumeId": vol["VolumeId"], "Size": vol["Size"],
-                             "Attachments": [{"Device": vol["Device"]}]}]}
+        host = self._filter_value(Filters, "attachment.instance-id")
+        if host is not None:
+            vol = self.volumes.get(host)
+            if not vol:
+                return {"Volumes": []}
+            return {"Volumes": [{"VolumeId": vol["VolumeId"], "Size": vol["Size"],
+                                 "Attachments": [{"Device": vol["Device"],
+                                                  "InstanceId": host}]}]}
+        # tag:OmpFleet filter — every fleet-tagged root volume.
+        vols = [{"VolumeId": self.volumes[h]["VolumeId"],
+                 "Size": self.volumes[h]["Size"],
+                 "Attachments": [{"Device": self.volumes[h]["Device"], "InstanceId": h}]}
+                for h in sorted(self.volumes) if h not in self.untagged]
+        return {"Volumes": vols}
 
-    def describe_instances(self, InstanceIds=None):
-        iid = InstanceIds[0]
-        if iid not in self.instances:
-            return {"Reservations": []}
-        return {"Reservations": [{"Instances": [
-            {"InstanceId": iid, "LaunchTime": self.instances[iid]["LaunchTime"]}]}]}
+    def describe_instances(self, InstanceIds=None, Filters=None, NextToken=None):
+        if InstanceIds is not None:
+            iid = InstanceIds[0]
+            if iid not in self.instances:
+                return {"Reservations": []}
+            return {"Reservations": [{"Instances": [self._instance(iid)]}]}
+        hosts = sorted(h for h in self.instances if h not in self.untagged)
+        start = int(NextToken) if NextToken else 0
+        page = hosts[start:start + self.page_size] if self.page_size else hosts[start:]
+        resp = {"Reservations": [{"Instances": [self._instance(h) for h in page]}]}
+        nxt = start + len(page)
+        if self.page_size and nxt < len(hosts):
+            resp["NextToken"] = str(nxt)
+        return resp
 
     def modify_volume(self, VolumeId, Size):
         if self.on_modify:
@@ -97,21 +131,29 @@ class FakeSsm:
                       "processes": {"ssm": False, "omp": False, "codex": False},
                       "active_lease": False}
         self.grow = {"df_gib": 100}
+        self.status = "Success"
+        self.race_polls = 1  # polls (per command) that raise InvocationDoesNotExist
         self.sent = []
         self._seq = 0
         self._pending = {}
+        self._races = {}  # command_id -> polls left that raise InvocationDoesNotExist
 
     def send_command(self, DocumentName, InstanceIds, TimeoutSeconds=90):
         self._seq += 1
         cid = "cmd-%d" % self._seq
         self.sent.append({"DocumentName": DocumentName, "InstanceIds": list(InstanceIds)})
         self._pending[cid] = DocumentName
+        # SSM returns before the invocation is visible; the first poll races.
+        self._races[cid] = self.race_polls
         return {"Command": {"CommandId": cid}}
 
     def get_command_invocation(self, CommandId, InstanceId):
+        if self._races.get(CommandId):
+            self._races[CommandId] -= 1
+            raise InvocationDoesNotExist(CommandId)
         doc = self._pending[CommandId]
         payload = self.probe if doc == handler.PROBE_DOCUMENT else self.grow
-        return {"Status": "Success", "StandardOutputContent": json.dumps(payload)}
+        return {"Status": self.status, "StandardOutputContent": json.dumps(payload)}
 
 
 class FakeSsmParam:
@@ -143,15 +185,17 @@ class Harness:
                                        ssm_param=self.param, table=self.table)
         self.t = now
         self.broker = handler.Broker(self.clients, now=lambda: self.t,
-                                     owners_bucket="owners", owners_key="fleet-owners.json")
+                                     owners_bucket="owners", owners_key="fleet-owners.json",
+                                     probe_poll_seconds=0)
 
     def call(self, event):
         return handler.handler(event, clients=self.clients, broker=self.broker)
 
-    def add_host(self, host_id, size=50, launch=None, pct=95):
+    def add_host(self, host_id, size=50, launch=None, pct=95, state="running"):
         self.ec2.volumes[host_id] = {"VolumeId": "vol-" + host_id[2:], "Size": size,
                                      "Device": "/dev/sda1"}
-        self.ec2.instances[host_id] = {"LaunchTime": self.t if launch is None else launch}
+        self.ec2.instances[host_id] = {
+            "LaunchTime": self.t if launch is None else launch, "State": state}
         self.ssm.probe["disk_used_pct"] = pct
         return host_id
 
@@ -391,6 +435,32 @@ class ExpansionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("No attached volume", result["error"])
 
+    def test_probe_polls_through_ssm_lag(self):
+        # send_command returns before the invocation is visible; expand must
+        # keep polling rather than report a spurious "not complete".
+        self.h.add_host(H1, size=50, pct=95)
+        self.h.ssm.race_polls = 3
+        result = self.h.call({"action": "expand", "host_id": H1})
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["expanded"])
+
+    def test_probe_failure_fails_closed(self):
+        self.h.add_host(H1, size=50, pct=95)
+        self.h.ssm.status = "Failed"
+        result = self.h.call({"action": "expand", "host_id": H1})
+        self.assertFalse(result["ok"])
+        self.assertIn("did not succeed", result["error"])
+        self.assertEqual(self.h.ec2.modify_calls, [])
+
+    def test_invocation_missing_recognised_both_shapes(self):
+        self.assertTrue(handler._is_invocation_missing(InvocationDoesNotExist("x")))
+        self.assertFalse(handler._is_invocation_missing(RuntimeError("x")))
+
+        class ClientError(Exception):
+            response = {"Error": {"Code": "InvocationDoesNotExist"}}
+
+        self.assertTrue(handler._is_invocation_missing(ClientError()))
+
 
 # --------------------------------------------------------------------------- #
 # Orphan stop
@@ -543,18 +613,96 @@ class ReadActionTests(unittest.TestCase):
         self.h = Harness()
 
     def test_inventory_numbers_and_enums_only(self):
-        self.h.add_host(H1, size=100)
+        self.h.add_host(H1, size=100, state="running")
         self.h.table.put_item({"pk": "host#" + H1, "gib": 100, "state": "FS_GROWN"})
         self.h.owners({H1: {"steward": "otto-a", "retire_after": self.h.t + 10,
                             "branch": "otto/secret-branch", "path": "/home/ec2-user/x"}})
         result = self.h.call({"action": "inventory"})
         self.assertTrue(result["ok"])
         row = result["hosts"][0]
-        self.assertEqual(set(row), {"host_id", "state", "disk_gib",
-                                    "classification", "steward", "retire_after"})
+        self.assertEqual(set(row), {"host_id", "state", "volume_gib",
+                                    "classification", "scheduled", "canary",
+                                    "chairman", "protected", "steward",
+                                    "retire_after"})
         self.assertNotIn("branch", row)
         self.assertNotIn("path", row)
         self.assertEqual(row["steward"], "otto-a")
+        self.assertEqual(row["state"], "running")
+        self.assertEqual(row["volume_gib"], 100)
+
+    def test_inventory_reads_the_live_ec2_fleet(self):
+        # The exact regression: a running fleet must not read as empty just
+        # because the receipts table (the broker's own registry) is unwritten.
+        self.h.add_host(H1, size=100, state="running")
+        self.h.add_host(H2, size=50, state="stopped")
+        self.h.owners({H1: {"steward": "otto-a", "scheduled": True},
+                       H2: {"steward": "otto-b", "protected": True}})
+        result = self.h.call({"action": "inventory"})
+        self.assertTrue(result["ok"])
+        by_id = {row["host_id"]: row for row in result["hosts"]}
+        self.assertEqual(set(by_id), {H1, H2})
+        self.assertEqual(by_id[H1]["state"], "running")
+        self.assertEqual(by_id[H1]["volume_gib"], 100)
+        self.assertEqual(by_id[H1]["classification"], handler.CLASS_SCHEDULED)
+        self.assertTrue(by_id[H1]["scheduled"])
+        self.assertEqual(by_id[H2]["state"], "stopped")
+        self.assertEqual(by_id[H2]["volume_gib"], 50)
+        self.assertTrue(by_id[H2]["protected"])
+
+    def test_inventory_includes_owner_only_hosts_as_untracked(self):
+        self.h.owners({H1: {"protected": True, "branch": "secret", "path": "/raw"}})
+        by_id = {r["host_id"]: r for r in self.h.call({"action": "inventory"})["hosts"]}
+        self.assertEqual(by_id[H1]["state"], "UNTRACKED")
+        self.assertIsNone(by_id[H1]["volume_gib"])
+        self.assertTrue(by_id[H1]["protected"])
+        self.assertNotIn("branch", by_id[H1])
+        self.assertNotIn("path", by_id[H1])
+
+    def test_inventory_ignores_non_instance_owner_keys(self):
+        self.h.table.put_item({"pk": "host#" + H1, "gib": 100, "state": "FS_GROWN"})
+        self.h.owners({"not-an-instance-id": {"steward": "ignored"}})
+        by_id = {r["host_id"]: r for r in self.h.call({"action": "inventory"})["hosts"]}
+        self.assertEqual(set(by_id), {H1})
+
+    def test_inventory_excludes_instances_outside_the_fleet_tag(self):
+        self.h.add_host(H1)
+        self.h.ec2.untagged.add(H1)  # no OmpFleet=astrid tag on EC2
+        self.h.owners({})
+        self.assertEqual(self.h.call({"action": "inventory"})["hosts"], [])
+
+    def test_inventory_paginates_a_large_fleet(self):
+        hosts = ["i-" + ("%017x" % n) for n in range(25)]
+        for i, host in enumerate(hosts):
+            self.h.add_host(host, size=100 if i % 2 else 50,
+                            state="running" if i < 20 else "stopped")
+        self.h.ec2.page_size = 7  # force describe_instances NextToken pages
+        self.h.owners({host: {"scheduled": i % 2 == 0}
+                       for i, host in enumerate(hosts[:20])})
+        result = self.h.call({"action": "inventory"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["hosts"]), 25)
+        by_id = {r["host_id"]: r for r in result["hosts"]}
+        self.assertEqual(by_id[hosts[0]]["volume_gib"], 50)
+        self.assertEqual(by_id[hosts[1]]["volume_gib"], 100)
+        self.assertEqual(by_id[hosts[24]]["state"], "stopped")
+
+    def test_status_counts_the_live_fleet(self):
+        for i, host in enumerate((H1, H2, H3)):
+            self.h.add_host(host, state="running" if i < 2 else "stopped")
+        self.h.owners({H1: {"chairman": True, "scheduled": True},
+                       H2: {"protected": True}})
+        result = self.h.call({"action": "status"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["hosts_tracked"], 3)
+        self.assertEqual(result["states"], {"running": 2, "stopped": 1})
+        self.assertEqual(result["breakdown"]["ec2_hosts"], 3)
+        self.assertEqual(result["breakdown"]["chairman"], 1)
+        self.assertEqual(result["breakdown"]["scheduled"], 1)
+        self.assertEqual(result["breakdown"]["protected"], 1)
+        # H2 (protected but unscheduled) and H3 (no entry) both classify as
+        # orphan candidates; H1 is scheduled, so never a candidate.
+        self.assertEqual(result["breakdown"]["orphan_candidates"], 2)
+        self.assertIsInstance(result["owners_age_seconds"], int)
 
     def test_status_reports_caps_and_pause(self):
         result = self.h.call({"action": "status"})
@@ -562,6 +710,28 @@ class ReadActionTests(unittest.TestCase):
         self.assertEqual(result["grow_steps_gib"], [50, 100, 150])
         self.assertEqual(result["caps"]["gib_per_month"], 500)
         self.assertFalse(result["paused"])
+        self.assertEqual(result["hosts_tracked"], 0)
+
+    def test_status_reports_registry_grow_states(self):
+        self.h.table.put_item({"pk": "host#" + H1, "gib": 100, "state": "FS_GROWN"})
+        result = self.h.call({"action": "status"})
+        self.assertEqual(result["grow_states"], {"FS_GROWN": 1})
+
+    def test_reads_degrade_when_owners_unreachable(self):
+        self.h.add_host(H1)
+        self.h.s3.get_object = lambda **kwargs: (_ for _ in ()).throw(RuntimeError("s3"))
+        inv = self.h.call({"action": "inventory"})
+        self.assertTrue(inv["ok"])
+        self.assertEqual([r["host_id"] for r in inv["hosts"]], [H1])
+        self.assertIsNone(inv["owners_age_seconds"])
+        self.assertEqual(inv["hosts"][0]["classification"], handler.CLASS_ORPHAN)
+
+    def test_reads_degrade_when_ec2_unreachable(self):
+        self.h.owners({H1: {"scheduled": True}})
+        self.h.ec2.describe_instances = lambda **kwargs: (_ for _ in ()).throw(
+            RuntimeError("ec2"))
+        by_id = {r["host_id"]: r for r in self.h.call({"action": "inventory"})["hosts"]}
+        self.assertEqual(by_id[H1]["state"], "UNTRACKED")
 
     def test_receipts_recorded(self):
         self.h.add_host(H1)

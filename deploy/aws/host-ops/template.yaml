@@ -58,8 +58,11 @@ Parameters:
       canary / protected flags). Learn this name from the OMP stack.
   OwnersKey:
     Type: String
-    Default: fleet-owners.json
-    Description: Object key of the owners document inside OwnersBucketName.
+    Default: workspace/personal-relay/fleet-owners.json
+    Description: >-
+      Object key of the owners document inside OwnersBucketName. Kept in
+      lockstep with the OWNERS_KEY fallback in handler.py; the live fleet
+      writes its stewards here.
   ReservedConcurrency:
     Type: Number
     Default: 2
@@ -369,7 +372,10 @@ Resources:
       Handler: handler.handler
       Runtime: python3.13
       Architectures: [arm64]
-      MemorySize: 256
+      # 256 MB OOM-killed the function on the live fleet (boto3 + a
+      # describe_instances/volumes page peaked at the limit -> Runtime
+      # "signal: killed"). 512 MB leaves real headroom.
+      MemorySize: 512
       Timeout: 60
       ReservedConcurrentExecutions: !Ref ReservedConcurrency
       Role: !GetAtt BrokerRole.Arn
