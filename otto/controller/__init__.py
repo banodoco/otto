@@ -40,7 +40,6 @@ from .fence import (
     GitCasScheduleFence,
     ReservationRefused,
 )
-from .config import load_controller_config
 from .shadow import Decision, ShadowLedger, diff_shadow_decisions
 from .runner import (
     ControllerRunner,
@@ -79,6 +78,5 @@ __all__ = [
     "Decision",
     "ShadowLedger",
     "diff_shadow_decisions",
-    "load_controller_config",
     "pulse_command",
 ]
