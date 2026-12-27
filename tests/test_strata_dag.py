@@ -664,7 +664,6 @@ delivery_guards -> boards
 dispatch_commands -> boards
 dispatch_ports -> boards
 dispatch_state -> boards
-executor_manifest -> accounting.schema
 gh -> effects
 hosts.fleet_observer -> wake
 hosts.session_index -> usage

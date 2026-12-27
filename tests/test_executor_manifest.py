@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from otto.accounting import schema
+from otto.core import invocation_id as identity
 from otto.executor_manifest import (
     ApprovedExecutors,
     ExecutorManifestError,
@@ -384,16 +385,19 @@ class InvocationIdTests(unittest.TestCase):
                                         entry_id="e1", timestamp="2026-12-23T10:00:00Z")
         self.assertEqual(muse, codex)
 
-    def test_it_delegates_to_the_accounting_schema_identity(self):
+    def test_it_delegates_to_the_canonical_identity_home(self):
         # The executor receipt and the release gate share one identity: this
-        # function is ``otto.accounting.schema.canonical_invocation_id`` and the
-        # shared fixture resolves to its recorded id, while a distinct attempt
-        # (only ``entry_id`` differs) stays distinct.
+        # function is ``otto.core.invocation_id.canonical_invocation_id`` (also
+        # re-exported as ``otto.accounting.schema.canonical_invocation_id``), and
+        # the shared fixture resolves to its recorded id, while a distinct
+        # attempt (only ``entry_id`` differs) stays distinct.
         same = schema.IDENTITY_FIXTURE
         computed = canonical_invocation_id(
             pack_id="muse", root_session_id=same["root_session_id"],
             entry_id=same["entry_id"], timestamp=same["session_timestamp"])
         self.assertEqual(computed, schema.IDENTITY_FIXTURE_ID)
+        self.assertEqual(computed, identity.IDENTITY_FIXTURE_ID)
+        self.assertEqual(computed, identity.canonical_invocation_id(**same))
         self.assertEqual(computed, schema.canonical_invocation_id(**same))
         distinct = schema.DISTINCT_ATTEMPT_FIXTURE
         self.assertEqual(

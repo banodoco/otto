@@ -37,6 +37,14 @@ import math
 import re
 from typing import Iterable, Mapping
 
+from otto.core.invocation_id import (
+    DISTINCT_ATTEMPT_FIXTURE,
+    DISTINCT_ATTEMPT_FIXTURE_ID,
+    IDENTITY_FIXTURE,
+    IDENTITY_FIXTURE_ID,
+)
+from otto.core.invocation_id import InvocationIdentityError, canonical_invocation_id as _identity
+
 # --------------------------------------------------------------------------- #
 # Schema versions and rule keys
 # --------------------------------------------------------------------------- #
@@ -166,13 +174,17 @@ def canonical_invocation_id(*, root_session_id, entry_id, session_timestamp) -> 
     one id, because it is derived from the immutable
     ``(root_session_id, entry_id, session_timestamp)`` triple rather than from
     the file that happens to contain the line.
+
+    The one home is :func:`otto.core.invocation_id.canonical_invocation_id`;
+    this name re-exports it and reports its refusal as this module's own
+    :class:`SchemaError`, so a malformed identity is refused here exactly as
+    every other malformed row is.
     """
-    payload = {
-        "root_session_id": _text(root_session_id, "root_session_id"),
-        "entry_id": _text(entry_id, "entry_id"),
-        "session_timestamp": _timestamp(session_timestamp, "session_timestamp"),
-    }
-    return digest(canonical_json(payload))
+    try:
+        return _identity(root_session_id=root_session_id, entry_id=entry_id,
+                         session_timestamp=session_timestamp)
+    except InvocationIdentityError as exc:
+        raise SchemaError(str(exc)) from None
 
 
 def lineage_key(record: Mapping) -> tuple:
@@ -770,30 +782,3 @@ def seed_pricing(models: Iterable[str], *, reason: str = "rate not confirmed") -
         ]
     return {"schema": PRICING_SCHEMA, "models": entries,
             "credit_pools": []}
-
-
-# --------------------------------------------------------------------------- #
-# Shared canonical-identity fixtures (the ``CE`` executor receipt join)
-# --------------------------------------------------------------------------- #
-#: One assistant message's immutable origin-lineage identity. A copy, a fork or
-#: a retry of the same attempt re-emits **this** triple, so every consumer that
-#: recomputes :func:`canonical_invocation_id` — the ``CE`` executor receipt and
-#: the release gate — joins on one value rather than two.
-IDENTITY_FIXTURE = {
-    "root_session_id": "root-1",
-    "entry_id": "entry-1",
-    "session_timestamp": "2026-12-01T00:00:00Z",
-}
-#: The same root session, a **distinct** attempt: only ``entry_id`` differs, so
-#: its ``invocation_id`` must differ too — distinct attempts stay distinct.
-DISTINCT_ATTEMPT_FIXTURE = {
-    "root_session_id": "root-1",
-    "entry_id": "entry-2",
-    "session_timestamp": "2026-12-01T00:00:00Z",
-}
-#: The ids the two fixtures must hash to. A consumer pins these rather than
-#: re-deriving the recipe, so the join is asserted instead of assumed.
-IDENTITY_FIXTURE_ID = canonical_invocation_id(**IDENTITY_FIXTURE)
-DISTINCT_ATTEMPT_FIXTURE_ID = canonical_invocation_id(**DISTINCT_ATTEMPT_FIXTURE)
-
-
