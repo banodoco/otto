@@ -68,6 +68,15 @@
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
 
+# --- workspace-operating-practices (queued, 27 December 2026) --------------
+# Queued and unallocated: the pack is not placed in a lane and is not
+# authorized to run. Its proposed `WOP-RS1` (contract) and `WOP-R` (closing)
+# rounds, one round each, are the pack's recommendation only -- the allowance
+# is an open owner decision (WOP-D3 in its inputs.md) -- so it is declared
+# exempt until the owner records the agreed stops, the same pattern as
+# structured-sense-checks.
+"workspace-operating-practices" = { stops = [] }
+
 # Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
 # remain open owner decisions in each pack's inputs.md, so they are declared
 # exempt here until the owner allocates them and records agreed stops (same
