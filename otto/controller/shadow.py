@@ -167,21 +167,30 @@ class ShadowLedger:
             self.path.unlink()
 
 
-def _production_slots(entries: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """Index production log entries by ``<schedule_id>@<canonical_utc_slot>``."""
+def _production_slots(
+        entries: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Mapping[str, Any]], list[str]]:
+    """Index production log entries by ``<schedule_id>@<canonical_utc_slot>``.
+
+    Returns the index **and** the keys seen more than once. A production log that
+    records one slot twice is not a parity pass: the duplicate is surfaced rather
+    than silently collapsed to whichever entry happened to be written last.
+    """
     index: dict[str, Mapping[str, Any]] = {}
+    duplicates: list[str] = []
     for entry in entries:
         schedule_id = entry.get("schedule_id") or entry.get("id") or entry.get("name")
         slot = entry.get("canonical_utc_slot") or entry.get("slot")
         if not schedule_id or not slot:
             continue
         key = f"{schedule_id}@{slot}"
+        if key in index:
+            duplicates.append(key)
         index[key] = entry
-    return index
+    return index, duplicates
 
 
 def diff_shadow_decisions(shadow: Iterable[Decision | Mapping[str, Any]],
-                          production: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+                          production: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Reconcile a shadow ledger against the production log, key first.
 
     The result names every difference the two records cannot explain:
@@ -195,18 +204,30 @@ def diff_shadow_decisions(shadow: Iterable[Decision | Mapping[str, Any]],
       decision's ``action`` must match production's ``action``/``status``.
     * ``otto_view_mismatch`` — the pinned ``otto task pulse`` view recorded in
       shadow does not equal the one production recorded for that slot.
+    * ``unresolved`` — the shadow path could not finish an evaluation, so the
+      ``otto task pulse`` contract it was comparing against never answered.
+      An unresolved decision is **never** quietly dropped: a run with any of
+      them has not proven parity.
+    * ``duplicate_shadow_keys`` / ``duplicate_production_keys`` — the shadow
+      ledger or the production log recorded one ``<schedule_id>@<slot>`` more
+      than once. The comparison cannot be sound if either side is self-
+      contradictory, so the duplicate is surfaced rather than collapsed.
 
-    Only the four *explained* relationships — equal action and equal view — are
-    absent from the result. ``parity`` is true exactly when every list is empty,
-    which is the 24h shadow gate.
+    ``parity`` is true exactly when **every** list is empty — the 24h shadow
+    gate — so empty or unresolved inputs can never yield a false pass.
     """
     decided: dict[str, Decision] = {}
+    unresolved: list[dict[str, Any]] = []
+    duplicate_shadow_keys: list[str] = []
     for item in shadow:
         decision = item if isinstance(item, Decision) else Decision.from_dict(item)
         if decision.action == UNRESOLVED:
+            unresolved.append({"key": decision.key_name, "shadow_reason": decision.reason})
             continue
+        if decision.key_name in decided:
+            duplicate_shadow_keys.append(decision.key_name)
         decided[decision.key_name] = decision
-    ran = _production_slots(production)
+    ran, duplicate_production_keys = _production_slots(production)
 
     missing_in_production: list[dict[str, Any]] = []
     action_mismatch: list[dict[str, Any]] = []
@@ -235,6 +256,11 @@ def diff_shadow_decisions(shadow: Iterable[Decision | Mapping[str, Any]],
         "missing_in_shadow": missing_in_shadow,
         "action_mismatch": action_mismatch,
         "otto_view_mismatch": otto_view_mismatch,
+        "unresolved": unresolved,
+        "duplicate_shadow_keys": sorted(duplicate_shadow_keys),
+        "duplicate_production_keys": sorted(duplicate_production_keys),
         "parity": not (missing_in_production or missing_in_shadow
-                       or action_mismatch or otto_view_mismatch),
+                       or action_mismatch or otto_view_mismatch
+                       or unresolved or duplicate_shadow_keys
+                       or duplicate_production_keys),
     }

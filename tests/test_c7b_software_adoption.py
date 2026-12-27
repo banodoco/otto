@@ -73,12 +73,20 @@ class CheckoutTestCase(unittest.TestCase):
 
 
 class WheelPackageTests(CheckoutTestCase):
-    def test_built_wheel_ships_the_otto_runtime_package(self):
+    def test_built_wheel_ships_the_declared_packages(self):
+        # ``otto.runtime`` (#506) and ``otto.controller`` (P4-6b / owner Finding
+        # 4.1) must both be declared *and* present in a real built wheel: a
+        # ``pip install`` of the distribution must ship the leaf, not only the
+        # declaration that lists it.
         project = Path(config.__file__).resolve().parents[1]
         pyproject = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertIn("otto.runtime", pyproject["tool"]["setuptools"]["packages"])
-        modules = sorted(path.name for path in (project / "otto/runtime").glob("*.py"))
-        self.assertIn("__init__.py", modules)
+        declared = pyproject["tool"]["setuptools"]["packages"]
+        self.assertIn("otto.runtime", declared)
+        self.assertIn("otto.controller", declared)
+        runtime_modules = sorted(path.name for path in (project / "otto/runtime").glob("*.py"))
+        controller_modules = sorted(path.name for path in (project / "otto/controller").glob("*.py"))
+        self.assertIn("__init__.py", runtime_modules)
+        self.assertIn("__init__.py", controller_modules)
 
         # Build the real wheel from a staged copy: the assertion is about the
         # distribution's contents, not only about the declaration that lists it.
@@ -96,8 +104,13 @@ class WheelPackageTests(CheckoutTestCase):
                         str(wheelhouse)], cwd=stage, check=True, capture_output=True)
         wheel, = wheelhouse.glob("*.whl")
         names = set(zipfile.ZipFile(wheel).namelist())
-        for module in modules:
+        for module in runtime_modules:
             self.assertIn(f"otto/runtime/{module}", names)
+        for module in controller_modules:
+            self.assertIn(f"otto/controller/{module}", names)
+        # The leaf's deployment surface ships with it, so a pinned release can be
+        # deployed from the installed distribution, not only from a checkout.
+        self.assertIn("otto/controller/deploy/install.sh", names)
 
 
 class NestedOnlyIndexTests(CheckoutTestCase):

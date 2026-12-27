@@ -57,10 +57,20 @@ the fence keys on the slot, so the replay is idempotent.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PYTHONPATH` | the checkout root | makes `otto.controller` importable |
+| `OTTO_CONTROLLER_WORKSPACE` | `<checkout>/dev` | the **dispatch-enabled** workspace root the pinned `otto task pulse --root` reads (`dev/otto.toml`) |
+| `OTTO_CONTROLLER_CONFIG` | `~/.config/otto/controller.toml` | host-local authority; when present it must be a regular file at mode `0600` |
 | `OTTO_CONTROLLER_SCHEDULES` | `~/.config/otto/controller-schedules.json` | the schedule document (`load_schedules`) |
 | `OTTO_CONTROLLER_FENCE_REPO` | `~/.local/state/otto/coordination.git` | the git remote the fence refs live on |
 | `OTTO_CONTROLLER_LEDGER` | `~/.local/state/otto/controller-shadow.jsonl` | the shadow decision ledger |
 | `OTTO_CONTROLLER_HOLDER` | `controller-<hostname>` | this host's identity in the ownership generation |
+
+`--workspace` binds the pulse venue (`dev/otto.toml`, never a bare repository
+root), and `--config` names the host-local authority file. The leaf loads
+`controller.toml` **strictly** ([`config.py`](../config.py)): an existing file
+must be a regular file at mode `0600`, an unknown key is fatal, and a config that
+git tracks is refused — authority bindings never live in version control. A real
+install (`install.sh` with no `--print`/`--no-apply`) requires the config to
+exist; rendering first is allowed.
 
 `schedules.example.json` shows the document shape; a schedule with no `command`
 is bookkeeping-only, so a shadow run over it launches nothing.
