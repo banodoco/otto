@@ -547,6 +547,32 @@ class SafeSendTests(unittest.TestCase):
                                                                 attempted.attempt_id,
                                                                 evidence="must-refuse"))
 
+    def test_canonicalise_unconfirmed_bot_poster_is_one_way_and_scoped(self):
+        missing = SQLiteStore(Path(self.temp.name) / "absent.sqlite")
+        self.assertEqual(
+            missing.canonicalise_unconfirmed_bot_poster(
+                provider="github", target="/repos/o/r/issues/7/comments",
+                bare_poster="app-slug", bot_poster="app-slug[bot]", dry_run=True,
+            ),
+            (),
+        )
+        self.assertFalse((Path(self.temp.name) / "absent.sqlite").exists())
+        # Refuses downgrade or mismatched bare/bot poster or non-bool dry_run.
+        self.assert_code(
+            "invalid-spec",
+            lambda: missing.canonicalise_unconfirmed_bot_poster(
+                provider="github", target="/repos/o/r/issues/7/comments",
+                bare_poster="app-slug[bot]", bot_poster="app-slug",
+            ),
+        )
+        self.assert_code(
+            "invalid-spec",
+            lambda: missing.canonicalise_unconfirmed_bot_poster(
+                provider="github", target="/repos/o/r/issues/7/comments",
+                bare_poster="other-slug", bot_poster="app-slug[bot]",
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

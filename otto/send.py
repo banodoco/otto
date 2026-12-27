@@ -330,6 +330,78 @@ class SQLiteStore:
         fields["destination"] = Destination(**fields["destination"])
         return SendRecord(SendSpec(**fields), state, row_attempt, None, row_evidence)
 
+    def canonicalise_unconfirmed_bot_poster(
+        self,
+        *,
+        provider: str,
+        target: str,
+        bare_poster: str,
+        bot_poster: str,
+        dry_run: bool = False,
+    ) -> tuple[str, ...]:
+        """One-way bare App slug -> canonical ``<slug>[bot]`` repair for unconfirmed rows.
+
+        Rewrites only ``destination.account`` and ``destination.poster`` on
+        unconfirmed (``confirmation IS NULL``, state in ``ready/reserved/attempted``)
+        rows matching the exact provider, target and bare App slug. Preserves
+        ``state``, ``attempt_id``, ``content_digest``, ``confirmation`` and
+        ``evidence`` intact so an ``attempted`` fence never resends and can be
+        confirmed via ``--reconcile``. Never touches confirmed or foreign rows.
+        """
+        _public(provider)
+        _public(target)
+        _public(bare_poster)
+        _public(bot_poster)
+        if type(dry_run) is not bool:
+            raise SendError("invalid-spec")
+        if not bot_poster.endswith("[bot]") or bare_poster.lower() != bot_poster[:-5].lower():
+            raise SendError("invalid-spec")
+        if not self.path.exists():
+            return ()
+
+        def _collect(db):
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='sends'"
+            ).fetchone() is None:
+                return []
+            rows = db.execute(
+                "SELECT operation_id, binding, state FROM sends "
+                "WHERE state IN ('ready', 'reserved', 'attempted') AND confirmation IS NULL "
+                "ORDER BY operation_id"
+            ).fetchall()
+            updates = []
+            for operation_id, binding, state in rows:
+                fields = json.loads(binding)
+                dest = fields.get("destination")
+                if not isinstance(dest, dict):
+                    raise SendError("store")
+                if (dest.get("provider") != provider or dest.get("target") != target
+                        or not isinstance(dest.get("account"), str)
+                        or not isinstance(dest.get("poster"), str)
+                        or dest["account"].lower() != bare_poster.lower()
+                        or dest["poster"].lower() != bare_poster.lower()):
+                    continue
+                updated_dest = Destination(provider, target, bot_poster, bot_poster)
+                updated_spec = SendSpec(**{**fields, "destination": updated_dest})
+                updates.append((operation_id, binding, state, self._binding(updated_spec)))
+            return updates
+
+        if dry_run:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                return tuple(op_id for op_id, _, _, _ in _collect(db))
+        with self._write() as db:
+            updates = _collect(db)
+            for operation_id, old_binding, state, new_binding in updates:
+                count = db.execute(
+                    "UPDATE sends SET binding=? "
+                    "WHERE operation_id=? AND binding=? AND state=? AND confirmation IS NULL",
+                    (new_binding, operation_id, old_binding, state),
+                ).rowcount
+                if count != 1:
+                    raise SendError("custody")
+        return tuple(op_id for op_id, _, _, _ in updates)
+
     def attempt(self, spec, attempt_id):
         self._advance(spec, attempt_id, "reserved", "attempted")
 

@@ -36,7 +36,7 @@ from .tables import select_table
 from .templates import TASK_ID
 from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
-                   SendSpec, SQLiteStore, content_digest, safe_send)
+                   SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
 
 __all__ = [
     "board_binding",
@@ -1105,6 +1105,32 @@ class _BoardRoutingStore(SQLiteStore):
         except (sqlite3.Error, ValueError):
             raise SendError("store") from None
 
+    def bare_poster_messages(self, root_key: str, issue: int, bare_poster: str) -> tuple[tuple[str, dict], ...]:
+        """Return ``message`` routing rows for ``root_key``/``issue`` still bound to ``bare_poster``."""
+        if not self.path.exists():
+            return ()
+        try:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                if db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                              "AND name='board_routing'").fetchone() is None:
+                    return ()
+                rows = db.execute(
+                    "SELECT key, value FROM board_routing WHERE kind='message' ORDER BY key"
+                ).fetchall()
+            matched = []
+            for key, raw in rows:
+                value = json.loads(raw)
+                if not isinstance(value, dict):
+                    raise ValueError("invalid routing record")
+                stored = value.get("poster")
+                if (value.get("root") == root_key and value.get("issue") == issue
+                        and isinstance(stored, str) and stored.lower() == bare_poster.lower()):
+                    matched.append((key, value))
+            return tuple(matched)
+        except (sqlite3.Error, ValueError):
+            raise SendError("store") from None
+
     def publish(self, *entries):
         # SQLiteStore._write initializes the send table and commits with FULL
         # durability. All callers hold writer(); no private send row is edited.
@@ -1119,6 +1145,54 @@ class _BoardRoutingStore(SQLiteStore):
                                (kind, key, json.dumps(value, sort_keys=True, ensure_ascii=True)))
         except (sqlite3.Error, ValueError):
             raise SendError("store") from None
+
+    def reset_reserved_with_routing(
+        self,
+        operation_id: str,
+        attempt_id: str,
+        *,
+        evidence: str,
+        clear_message_route: bool = False,
+    ) -> tuple[SendRecord, bool]:
+        """Atomically clear an orphaned pre-attempt `reserved` send row and its
+        matching `board_routing` `message` entry in one durable transaction.
+        """
+        from .send import _public
+
+        _public(operation_id)
+        _public(attempt_id)
+        _public(evidence)
+        try:
+            with self._write() as db:
+                row = self._row(db, operation_id)
+                if (row is None or row[1] != "reserved" or row[2] != attempt_id
+                        or row[3] is not None):
+                    raise SendError("custody")
+                count = db.execute(
+                    "DELETE FROM sends "
+                    "WHERE operation_id=? AND state='reserved' AND attempt_id=? "
+                    "AND confirmation IS NULL",
+                    (operation_id, attempt_id),
+                ).rowcount
+                if count != 1:
+                    raise SendError("custody")
+                cleared_routing = False
+                if (clear_message_route
+                        and db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                       "AND name='board_routing'").fetchone() is not None):
+                    cleared_routing = db.execute(
+                        "DELETE FROM board_routing WHERE kind='message' AND key=?",
+                        (operation_id,),
+                    ).rowcount > 0
+        except SendError:
+            raise
+        except (sqlite3.Error, ValueError, TypeError, KeyError):
+            raise SendError("store") from None
+        binding, state, row_attempt, _result, row_evidence = row
+        fields = json.loads(binding)
+        fields["destination"] = Destination(**fields["destination"])
+        return (SendRecord(SendSpec(**fields), state, row_attempt, None, row_evidence),
+                cleared_routing)
 
 
 def _body_digest(body):
@@ -1656,38 +1730,84 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             raise ValueError(
                 f"board root {root_key} has a continuation link; refusing to rewrite root run")
         binding = store.metadata("root", root_key)
-        if binding is None:
+        endpoint = _repository(repo) + f"/{root}/comments"
+        if poster.endswith("[bot]"):
+            bare_poster = poster[:-5]
+            stale_messages = store.bare_poster_messages(root_key, root, bare_poster)
+            stale_sends = store.canonicalise_unconfirmed_bot_poster(
+                provider="github",
+                target=endpoint,
+                bare_poster=bare_poster,
+                bot_poster=poster,
+                dry_run=True,
+            )
+        else:
+            bare_poster = None
+            stale_messages = ()
+            stale_sends = ()
+        if binding is None and not stale_messages and not stale_sends:
             return {"status": "absent", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": None, "after": None}
-        if not isinstance(binding.get("board"), str):
-            raise SendError("operation-collision")
-        stored_poster = binding.get("poster")
-        can_canonicalise_bot_poster = (
-            isinstance(stored_poster, str)
-            and poster.endswith("[bot]")
-            and stored_poster.lower() == poster[:-5]
-        )
-        if stored_poster != poster and not can_canonicalise_bot_poster:
-            raise SendError("operation-collision")
-        if binding.get("run") == declared_run and stored_poster == poster:
+                    "declared_run": declared_run, "before": None, "after": None,
+                    "canonicalised_messages": 0, "canonicalised_sends": 0}
+        if binding is not None:
+            if not isinstance(binding.get("board"), str):
+                raise SendError("operation-collision")
+            stored_poster = binding.get("poster")
+            can_canonicalise_bot_poster = (
+                isinstance(stored_poster, str)
+                and poster.endswith("[bot]")
+                and stored_poster.lower() == poster[:-5]
+            )
+            if stored_poster != poster and not can_canonicalise_bot_poster:
+                raise SendError("operation-collision")
+            root_needs_repair = binding.get("run") != declared_run or stored_poster != poster
+            updated = dict(binding, run=declared_run, poster=poster) if root_needs_repair else binding
+        else:
+            root_needs_repair = False
+            updated = None
+        if not root_needs_repair and not stale_messages and not stale_sends:
             return {"status": "ok", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": binding, "after": binding}
-        updated = dict(binding, run=declared_run, poster=poster)
+                    "declared_run": declared_run, "before": binding, "after": binding,
+                    "canonicalised_messages": 0, "canonicalised_sends": 0}
         if dry_run:
             return {"status": "would-repair", "changed": False, "root": root_key,
-                    "declared_run": declared_run, "before": binding, "after": updated}
-        store.publish(("root", root_key, updated))
+                    "declared_run": declared_run, "before": binding, "after": updated,
+                    "canonicalised_messages": len(stale_messages),
+                    "canonicalised_sends": len(stale_sends)}
+        repaired_sends = (
+            store.canonicalise_unconfirmed_bot_poster(
+                provider="github",
+                target=endpoint,
+                bare_poster=bare_poster,
+                bot_poster=poster,
+                dry_run=False,
+            )
+            if stale_sends and bare_poster is not None
+            else ()
+        )
+        entries = []
+        if root_needs_repair and updated is not None:
+            entries.append(("root", root_key, updated))
+        for key, value in stale_messages:
+            entries.append(("message", key, dict(value, poster=poster)))
+        if entries:
+            store.publish(*entries)
         return {"status": "repaired", "changed": True, "root": root_key,
-                "declared_run": declared_run, "before": binding, "after": updated}
+                "declared_run": declared_run, "before": binding, "after": updated,
+                "canonicalised_messages": len(stale_messages),
+                "canonicalised_sends": len(repaired_sends)}
 
 
 def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
                          dry_run: bool = False) -> dict:
     """Explicitly clear one orphaned pre-attempt `reserved` row in the board send store.
 
-    Fail-closed: requires `OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER`, refuses any
-    missing, non-`reserved`, confirmed, attempt-mismatched, or foreign-poster row so an
-    `attempted` or `confirmed` fence can never be cleared.
+    Also clears the matching `board_routing` `("message", operation_id)` row atomically
+    under the board-writer lock so a subsequent routed retry (for example `task release`
+    with an updated reason or `message_id`) does not collide on the orphaned routing
+    digest. Fail-closed: requires `OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER`, and
+    refuses any missing, non-`reserved`, confirmed, attempt-mismatched, digest-mismatched,
+    or foreign-poster row so an `attempted` or `confirmed` fence can never be cleared.
     """
     from .send import _public
 
@@ -1697,26 +1817,41 @@ def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
     _public(attempt_id)
     _public(evidence)
     path, poster = board_binding()
-    store = SQLiteStore(path)
-    row = store.read(operation_id)
-    if (row is None or row.state != "reserved" or row.attempt_id != attempt_id
-            or row.confirmation is not None):
-        raise SendError("custody")
-    row_poster = row.spec.destination.poster.lower()
-    owns_poster = (
-        row_poster == poster
-        or (poster.endswith("[bot]") and row_poster == poster[:-5])
-    )
-    if not owns_poster:
-        raise SendError("custody")
-    if dry_run:
-        return {"status": "would-reset", "changed": False,
+    store = _BoardRoutingStore(path)
+
+    def _owns_poster(value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        low = value.lower()
+        return low == poster or (poster.endswith("[bot]") and low == poster[:-5])
+
+    with store.writer():
+        if board_binding() != (path, poster):
+            raise SendError("authorization")
+        row = store.read(operation_id)
+        if (row is None or row.state != "reserved" or row.attempt_id != attempt_id
+                or row.confirmation is not None):
+            raise SendError("custody")
+        if not _owns_poster(row.spec.destination.poster):
+            raise SendError("custody")
+        route = store.metadata("message", operation_id)
+        if route is not None:
+            if (not _owns_poster(route.get("poster"))
+                    or route.get("digest") != row.spec.content_digest):
+                raise SendError("custody")
+        if dry_run:
+            return {"status": "would-reset", "changed": False,
+                    "operation_id": operation_id, "attempt_id": attempt_id,
+                    "previous_state": row.state,
+                    "cleared_routing": route is not None}
+        cleared, cleared_routing = store.reset_reserved_with_routing(
+            operation_id,
+            attempt_id,
+            evidence=evidence,
+            clear_message_route=route is not None,
+        )
+        return {"status": "reset", "changed": True,
                 "operation_id": operation_id, "attempt_id": attempt_id,
-                "previous_state": row.state}
-    if board_binding() != (path, poster):
-        raise SendError("authorization")
-    cleared = store.reset_reserved(operation_id, attempt_id, evidence=evidence)
-    return {"status": "reset", "changed": True,
-            "operation_id": operation_id, "attempt_id": attempt_id,
-            "previous_state": cleared.state}
+                "previous_state": cleared.state,
+                "cleared_routing": cleared_routing}
 

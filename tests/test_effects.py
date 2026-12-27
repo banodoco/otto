@@ -1240,6 +1240,121 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
             self.effects.repair_board_root_run(REPO, 7, run="release-19")
 
+    def test_repair_board_root_unblocks_attempted_bare_poster_reconcile(self):
+        from otto.send import Confirmation, Destination, SQLiteStore, SendSpec, content_digest
+
+        header_body = (
+            "run: r19-open-h3\n"
+            "message_id: root-board-5678\n"
+            "from: open-h3-orchestrator\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Canonical board root.\n"
+        )
+        self.board_issue(body=header_body)
+        # Simulate a GitHub App host that posted with bare OTTO_BOARD_POSTER:
+        # GitHub authored the comment as `<slug>[bot]`, so post failed readback
+        # (`unknown`) leaving root, message, and sends (state='attempted') bound
+        # to the bare slug.
+        body = "run: r19-open-h3\nmessage_id: openh3-orch-status-1\n\nStatus body.\n"
+        marker = "message_id: openh3-orch-status-1"
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9"
+        effect = self.effects.logical_board_comment(
+            REPO, 7, body, marker, run="r19-open-h3", logical_board="issue-7"
+        )
+        effect.needed()
+        with self.assertRaisesRegex(self.effects.SendError, "unknown"):
+            effect.apply()
+        self.assertEqual(len(self.load()["comments"]), 1)
+
+        # Also insert an unrelated confirmed row and a foreign-poster attempted row
+        # on the same endpoint to prove repair-root never touches either.
+        store = SQLiteStore(self.store_path)
+        confirmed_op = "message_id: already-confirmed-1"
+        confirmed_spec = SendSpec(
+            confirmed_op, REPO, confirmed_op,
+            Destination("github", COMMENTS, "astrid-worker-c954b8f9", "astrid-worker-c954b8f9"),
+            content_digest(b"confirmed"), confirmed_op,
+        )
+        self.assertTrue(store.claim(confirmed_spec, "att-conf"))
+        store.attempt(confirmed_spec, "att-conf")
+        store.confirm(
+            confirmed_spec, "att-conf",
+            Confirmation(confirmed_op, confirmed_spec.binding_digest, "att-conf",
+                         "999", f"https://github.com/{REPO}/issues/7#issuecomment-999"),
+            "provider-lookup",
+        )
+        foreign_op = "message_id: foreign-attempted-1"
+        foreign_spec = SendSpec(
+            foreign_op, REPO, foreign_op,
+            Destination("github", COMMENTS, "other-worker", "other-worker"),
+            content_digest(b"foreign"), foreign_op,
+        )
+        self.assertTrue(store.claim(foreign_spec, "att-foreign"))
+        store.attempt(foreign_spec, "att-foreign")
+
+        # Switching to canonical [bot] poster without repair hits operation-collision on --reconcile.
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        reconcile_before = self.effects.logical_board_comment(
+            REPO, 7, body, marker, run="r19-open-h3", logical_board="issue-7", reconcile=True
+        )
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            reconcile_before.needed()
+
+        # Dry-run previews root + 1 message + 1 unconfirmed send without mutating SQLite.
+        preview = self.effects.repair_board_root_run(REPO, 7, run="r19-open-h3", dry_run=True)
+        self.assertEqual(preview["status"], "would-repair")
+        self.assertFalse(preview["changed"])
+        self.assertEqual(preview["canonicalised_messages"], 1)
+        self.assertEqual(preview["canonicalised_sends"], 1)
+        self.assertEqual(store.read(marker).spec.destination.poster, "astrid-worker-c954b8f9")
+
+        # Live repair canonicalises root, message, and attempted send while preserving state='attempted'.
+        repaired = self.effects.repair_board_root_run(REPO, 7, run="r19-open-h3")
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertTrue(repaired["changed"])
+        self.assertEqual(repaired["canonicalised_messages"], 1)
+        self.assertEqual(repaired["canonicalised_sends"], 1)
+        repaired_row = store.read(marker)
+        self.assertEqual(repaired_row.state, "attempted")
+        self.assertEqual(repaired_row.spec.destination.poster, "astrid-worker-c954b8f9[bot]")
+        self.assertEqual(repaired_row.spec.destination.account, "astrid-worker-c954b8f9[bot]")
+        # Confirmed and foreign rows remain untouched.
+        self.assertEqual(store.read(confirmed_op).spec.destination.poster, "astrid-worker-c954b8f9")
+        self.assertEqual(store.read(foreign_op).spec.destination.poster, "other-worker")
+
+        # Now --reconcile confirms the already-landed GitHub comment with zero duplicate post!
+        reconcile_after = self.effects.logical_board_comment(
+            REPO, 7, body, marker, run="r19-open-h3", logical_board="issue-7", reconcile=True
+        )
+        reconcile_after.needed()
+        reconcile_after.apply()
+        confirmed = reconcile_after.confirmed_result()
+        self.assertIsNotNone(confirmed)
+        first_id = str(self.load()["comments"][0]["id"])
+        self.assertEqual(confirmed["provider_id"], first_id)
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.assertEqual(store.read(marker).state, "confirmed")
+
+        # A subsequent fresh post on the same board succeeds cleanly.
+        next_body = "run: r19-open-h3\nmessage_id: openh3-orch-status-2\n\nNext status.\n"
+        next_effect = self.effects.logical_board_comment(
+            REPO, 7, next_body, "message_id: openh3-orch-status-2",
+            run="r19-open-h3", logical_board="issue-7",
+        )
+        next_effect.needed()
+        next_effect.apply()
+        second_id = str(self.load()["comments"][1]["id"])
+        self.assertEqual(next_effect.confirmed_result()["provider_id"], second_id)
+        self.assertEqual(len(self.load()["comments"]), 2)
+
+        # Second dry-run after repair is idempotent ok with zero changes.
+        again = self.effects.repair_board_root_run(REPO, 7, run="r19-open-h3", dry_run=True)
+        self.assertEqual(again["status"], "ok")
+        self.assertEqual(again["canonicalised_messages"], 0)
+        self.assertEqual(again["canonicalised_sends"], 0)
+
     def test_reset_board_reserved_cli_clears_only_orphaned_reserved_row(self):
         import io
         from contextlib import redirect_stdout
@@ -1295,6 +1410,137 @@ class GhCliTransportTests(unittest.TestCase):
         store.attempt(spec, "attempt-live-2")
         with self.assertRaisesRegex(self.effects.SendError, "custody"):
             self.effects.reset_board_reserved(op_id, "attempt-live-2", evidence="must refuse attempted")
+
+    def test_reset_board_reserved_clears_routed_message_binding_for_release_retry(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main as otto_main
+        from otto.send import Destination, SendSpec, content_digest
+
+        self.board_issue(body="run: r18-agent-green\n\nAgent-green lane board.\n")
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+
+        op_id = "<!-- otto:plan:91:task:AG-C1ag:release:agent-green-91-AG-C1ag-e1 -->"
+        old_body = "run: r18-agent-green\nmessage_id: release-1\n\nFirst interrupted release.\n"
+        old_marked = old_body + "\n\n" + op_id
+        old_digest = content_digest(
+            json.dumps({"body": old_marked}, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=True).encode("ascii")
+        )
+        new_body = "run: r18-agent-green\nmessage_id: release-2\n\nRetried release with updated reason.\n"
+
+        store = self.effects._BoardRoutingStore(self.store_path)
+        spec = SendSpec(
+            op_id, REPO, op_id,
+            Destination("github", ISSUES + "/7/comments",
+                        "astrid-worker-c954b8f9[bot]", "astrid-worker-c954b8f9[bot]"),
+            old_digest, op_id,
+        )
+        self.assertTrue(store.claim(spec, "attempt-crashed-release-1"))
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "run": "r18-agent-green",
+                                   "poster": "astrid-worker-c954b8f9[bot]"}),
+            ("message", op_id, {"root": f"{REPO}#7", "run": "r18-agent-green",
+                                "poster": "astrid-worker-c954b8f9[bot]",
+                                "digest": old_digest, "board": "issue-7", "issue": 7}),
+        )
+
+        # Before reset, retrying routed board comment with new body collides on routing/send digest.
+        retry_before = self.effects.logical_board_comment(
+            REPO, 7, new_body, op_id, run="r18-agent-green", logical_board="issue-7"
+        )
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            retry_before.needed()
+
+        # Foreign-poster routing record is refused fail-closed without mutating either table.
+        store.publish(("message", op_id, {"root": f"{REPO}#7", "run": "r18-agent-green",
+                                          "poster": "other-worker[bot]",
+                                          "digest": old_digest, "board": "issue-7", "issue": 7}))
+        with self.assertRaisesRegex(self.effects.SendError, "custody"):
+            self.effects.reset_board_reserved(op_id, "attempt-crashed-release-1",
+                                              evidence="foreign route check")
+        self.assertIsNotNone(store.read(op_id))
+        self.assertIsNotNone(store.metadata("message", op_id))
+
+        # Digest-mismatched routing record is also refused fail-closed.
+        store.publish(("message", op_id, {"root": f"{REPO}#7", "run": "r18-agent-green",
+                                          "poster": "astrid-worker-c954b8f9[bot]",
+                                          "digest": "0" * 64, "board": "issue-7", "issue": 7}))
+        with self.assertRaisesRegex(self.effects.SendError, "custody"):
+            self.effects.reset_board_reserved(op_id, "attempt-crashed-release-1",
+                                              evidence="digest mismatch check")
+        self.assertIsNotNone(store.read(op_id))
+        self.assertIsNotNone(store.metadata("message", op_id))
+
+        # Restore matching route; --dry-run previews cleared_routing=True without mutating either table.
+        store.publish(("message", op_id, {"root": f"{REPO}#7", "run": "r18-agent-green",
+                                          "poster": "astrid-worker-c954b8f9[bot]",
+                                          "digest": old_digest, "board": "issue-7", "issue": 7}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main([
+                "board", "reset-reserved",
+                "--operation-id", op_id,
+                "--attempt-id", "attempt-crashed-release-1",
+                "--evidence", "session exited before transport call on AG-C1ag",
+                "--dry-run", "--json",
+            ])
+        self.assertEqual(rc, 0)
+        preview = json.loads(out.getvalue())
+        self.assertEqual(preview["status"], "would-reset")
+        self.assertTrue(preview["cleared_routing"])
+        self.assertEqual(store.read(op_id).state, "reserved")
+        self.assertIsNotNone(store.metadata("message", op_id))
+
+        # Live CLI reset atomically clears BOTH sends and board_routing message row.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main([
+                "board", "reset-reserved",
+                "--operation-id", op_id,
+                "--attempt-id", "attempt-crashed-release-1",
+                "--evidence", "session exited before transport call on AG-C1ag",
+                "--json",
+            ])
+        self.assertEqual(rc, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "reset")
+        self.assertTrue(payload["changed"])
+        self.assertTrue(payload["cleared_routing"])
+        self.assertIsNone(store.read(op_id))
+        self.assertIsNone(store.metadata("message", op_id))
+
+        # Retrying logical_board_comment with new body/reason now succeeds and posts cleanly.
+        retry_after = self.effects.logical_board_comment(
+            REPO, 7, new_body, op_id, run="r18-agent-green", logical_board="issue-7"
+        )
+        self.assertTrue(retry_after.needed())
+        retry_after.apply()
+        confirmed = retry_after.confirmed_result()
+        self.assertIsNotNone(confirmed)
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.assertEqual(store.read(op_id).state, "confirmed")
+        self.assertIsNotNone(store.metadata("message", op_id))
+
+        # Attempted routed send is strictly refused and preserves board_routing intact.
+        op_id_2 = "<!-- otto:plan:91:task:AG-C1n:release:agent-green-91-AG-C1n-e4 -->"
+        spec_2 = SendSpec(
+            op_id_2, REPO, op_id_2,
+            Destination("github", ISSUES + "/7/comments",
+                        "astrid-worker-c954b8f9[bot]", "astrid-worker-c954b8f9[bot]"),
+            old_digest, op_id_2,
+        )
+        self.assertTrue(store.claim(spec_2, "attempt-live-2"))
+        store.attempt(spec_2, "attempt-live-2")
+        store.publish(("message", op_id_2, {"root": f"{REPO}#7", "run": "r18-agent-green",
+                                            "poster": "astrid-worker-c954b8f9[bot]",
+                                            "digest": old_digest, "board": "issue-7", "issue": 7}))
+        with self.assertRaisesRegex(self.effects.SendError, "custody"):
+            self.effects.reset_board_reserved(op_id_2, "attempt-live-2",
+                                              evidence="must refuse attempted")
+        self.assertEqual(store.read(op_id_2).state, "attempted")
+        self.assertIsNotNone(store.metadata("message", op_id_2))
 
     def test_rest_transport_refuses_a_credential_object_from_another_transport(self):
         from otto.send import Credentials, Destination
