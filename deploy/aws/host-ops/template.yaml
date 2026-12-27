@@ -259,9 +259,22 @@ Resources:
                 Action: ["ssm:GetParameter"]
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/otto/fleet/paused"
               # Only ever grows an *Astrid* volume. Fixed target sizes of 100
-              # and 150 GiB live in the broker code, so the caller cannot name
-              # a size. Precondition: the launch template tags the root volume
-              # with OmpFleet=astrid (see the fleet-baseline note).
+              # and 150 GiB live in the broker code (GROW_STEPS_GIB), so the
+              # caller cannot name a size. Precondition: the launch template
+              # tags the root volume with OmpFleet=astrid (see the
+              # fleet-baseline note).
+              #
+              # Deliberately no size-condition key here: IAM's
+              # `ec2:Attribute/Size` / `ec2:VolumeSize` are listed for
+              # ModifyVolume, but `simulate-principal-policy` honours *any*
+              # context key (so a simulation pass proves nothing about what
+              # EC2 actually sends), and `ec2:VolumeSize` is reported to
+              # evaluate the volume's *current* size, not the requested
+              # target. The deterministic, auditable guardrail is the fixed
+              # step list in broker code plus this resource-tag condition; a
+              # size condition would risk blocking a legitimate 100 -> 150
+              # step. Verified live: ModifyVolume on a tagged fleet volume is
+              # ALLOWED and on an untagged volume is implicitDeny.
               - Sid: ModifyAstridVolume
                 Effect: Allow
                 Action: ["ec2:ModifyVolume"]
@@ -340,7 +353,11 @@ Resources:
   BrokerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub "/aws/lambda/${Broker}"
+      # Literal, not !Sub "/aws/lambda/${Broker}": referencing the function
+      # here closes a cycle (BrokerRole -> BrokerLogGroup -> Broker ->
+      # BrokerRole) that CloudFormation rejects. Keep this in lockstep with
+      # Broker.Properties.FunctionName below.
+      LogGroupName: /aws/lambda/otto-host-ops
       RetentionInDays: !Ref LambdaLogRetentionDays
 
   # ----------------------------------------------------------- broker lambda #
