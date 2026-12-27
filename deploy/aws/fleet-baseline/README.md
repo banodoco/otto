@@ -51,6 +51,31 @@ template. Re-applying the fleet stack without first folding the live code back
 into `Code.ZipFile` would **regress the fleet from 50 slots to 8**. Capture the
 live `index.py` (this directory) into the template before any redeploy.
 
+## Volume-tag precondition for `otto-host-ops`
+
+The `otto-host-ops` broker's IAM policy conditions `ec2:ModifyVolume` on
+`ec2:ResourceTag/OmpFleet = astrid`. The live `HostTemplate` (v1) currently
+tags **only the instance** — its `TagSpecifications` has `ResourceType:
+instance` and no `volume` entry — so the host's root EBS volume carries no
+`OmpFleet` tag yet. **This is an owner decision, not applied here:** until the
+launch template also tags the volume, a tag-conditioned `ModifyVolume` will
+fail `UnauthorizedOperation`.
+
+The one-line fix, for the `omp-astrid` stack's `HostTemplate` when the owner
+approves it, is to add a volume tagging specification:
+
+```yaml
+      TagSpecifications:
+        - ResourceType: instance
+          Tags: [{Key: OmpFleet, Value: astrid}]
+        - ResourceType: volume          # <-- add this
+          Tags: [{Key: OmpFleet, Value: astrid}]
+```
+
+Because it lives in a launch template, it only affects hosts launched
+afterwards; existing hosts keep untagged volumes until replaced. Recorded here
+so the precondition is visible in git before either change is made.
+
 ## Sanitization
 
 Verified with a credential scan: no account IDs, ARNs, access keys, session
