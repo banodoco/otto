@@ -2568,7 +2568,7 @@ class InstalledFrontDoorTests(unittest.TestCase):
         # the exact source copy, not a package cache or a checkout import.
         with zipfile.ZipFile(wheel) as archive:
             for path in ("otto/config.py", "otto/records.py", "otto/checks.py",
-                         "otto/views.py", "otto/cli.py", "otto/relationships.py"):
+                         "otto/views.py", "otto/cli/__init__.py", "otto/relationships.py"):
                 if archive.read(path) != (source / path).read_bytes():
                     raise AssertionError(f"wheel source mismatch: {path}")
         return otto

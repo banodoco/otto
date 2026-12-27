@@ -1,4 +1,13 @@
-"""Command-line entry point for Otto."""
+"""Command-line entry point for Otto.
+
+P3-2 tore the former 5,000-line ``otto/cli.py`` into this ``otto/cli/`` package:
+the facade here keeps ``main``, ``console`` and ``_parser`` (the console script
+and every test still import exactly these), while the per-noun handlers live in
+thin sibling modules (``graph``, ``contract``, ``docs``, ``broker``, ``gh``, …)
+that import nothing from ``otto`` — the facade injects the engine and the one
+output emitter (``otto.cli.emitter``). ``python -m otto.cli`` runs
+``otto/cli/__main__.py``, which shares the one exit helper ``otto.exits``.
+"""
 
 import argparse
 from dataclasses import asdict
@@ -7,14 +16,22 @@ import sys
 import subprocess
 import re
 import json
-from . import __version__, agent_tests, checks, exits, transitions, views
-from .pack_cli import compose_workspace
-from .config import load_skill_config, load_workspace
-from .workstreams import render_workstreams, search_workstreams
-from .pipelines import list_pipelines, show_pipeline
-from .skills.builder import build_packages
-from .skills.installer import install_packages
-from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
+from . import broker as broker_handler
+from . import contract as contract_handler
+from . import docs as docs_handler
+from . import emitter
+from . import gh as gh_handler
+from . import graph as graph_handler
+from . import schedule as schedule_handler
+from . import transitions as transitions_handler
+from .. import __version__, agent_tests, checks, exits, transitions, views
+from ..pack_cli import compose_workspace
+from ..config import load_skill_config, load_workspace
+from ..workstreams import render_workstreams, search_workstreams
+from ..pipelines import list_pipelines, show_pipeline
+from ..skills.builder import build_packages
+from ..skills.installer import install_packages
+from ..templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
                         allocation_example, create_project, organisation_selection,
                         workspace_files)
 
@@ -32,8 +49,47 @@ def _add_mutation_flags(parser) -> None:
     parser.add_argument("--json", action="store_true")
 
 
+class _PackScopedParser(argparse.ArgumentParser):
+    """The root parser whose ``--help`` reflects the workspace's selected packs.
+
+    P3-2 reads the *effective selection inventory* PK-S already composes
+    (``otto.inventory``, reached through ``otto.pack_cli.compose_workspace``) —
+    never a second selector — and appends the selected packs to ``--help``. So a
+    marketing workspace shows its own packs and nothing it did not select, and
+    the section is read by file only: no host, no network. A missing or
+    unreadable workspace, or a pack that refuses to compose, simply omits the
+    section, so ``--help`` keeps working outside a workspace.
+    """
+
+    def format_help(self) -> str:
+        text = super().format_help()
+        # ``add_subparsers`` propagates this parser class, so only the root
+        # parser — which declares ``--root`` — carries the pack section; a
+        # subparser's ``root`` default is ``None``.
+        root = self.get_default("root")
+        section = _selected_packs_section(root) if root is not None else ""
+        return f"{text}\n{section}" if section else text
+
+
+def _selected_packs_section(root) -> str:
+    """The selected-packs block for ``otto --help``, or ``""`` when there is none."""
+    try:
+        workspace = load_workspace(root, validate_registrations=False)
+    except (OSError, ValueError, RuntimeError):
+        return ""
+    declarations = getattr(workspace.config, "packs", ())
+    if not declarations:
+        return ""
+    try:
+        selected = compose_workspace(workspace, package_root=PACKAGE_ROOT).inventory.packs()
+        rows = [f"  {ref.id} ({ref.origin}, {ref.version})" for ref in selected]
+    except (OSError, ValueError, RuntimeError):
+        rows = [f"  {pack.id} ({pack.origin})" for pack in declarations]
+    return "selected packs (via the one PK-S inventory):\n" + "\n".join(rows)
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _PackScopedParser(
         prog="otto",
         description="An importable framework for Markdown-first organisations.",
         epilog=(
@@ -46,9 +102,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
-    from .dated_cli import add_commands as add_dated_commands
+    from ..dated_cli import add_commands as add_dated_commands
     add_dated_commands(commands)
-    from .plan_cli import add_command as add_plan
+    from ..plan_cli import add_command as add_plan
     add_plan(commands)
 
     new = commands.add_parser("new", help="create a starter workspace, or a project pack inside one")
@@ -133,11 +189,11 @@ def _parser() -> argparse.ArgumentParser:
     calibrate = commands.add_parser(
         "calibrate",
         help="calibrate the agent arms against a task corpus, blind and deterministic")
-    from .calibration import cli as calibration_cli
+    from ..calibration import cli as calibration_cli
     calibration_cli.add_arguments(calibrate)
 
     packs = commands.add_parser("packs", help="inspect and validate packs")
-    from . import pack_cli
+    from .. import pack_cli
     pack_cli.add_arguments(packs)
     tool = commands.add_parser(
         "tool", help="run one declared pack tool in isolation",
@@ -153,10 +209,10 @@ def _parser() -> argparse.ArgumentParser:
     body.add_argument("--body-file", type=Path)
 
     impact = commands.add_parser("impact", help="describe affected proof in shadow mode")
-    from .impact import add_arguments
+    from ..impact import add_arguments
     add_arguments(impact)
 
-    from .gh import DASHBOARD_OPERATIONS
+    from ..gh import DASHBOARD_OPERATIONS
     gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
     gh_commands = gh.add_subparsers(dest="gh_command", required=True)
     gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
@@ -231,7 +287,7 @@ def _parser() -> argparse.ArgumentParser:
                                help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
-    from .runs import add_arguments as add_run_arguments
+    from ..runs import add_arguments as add_run_arguments
     prepare = run_commands.add_parser("prepare", help="explain a candidate run and its blockers")
     add_run_arguments(prepare, require_record=False)
     check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
@@ -372,12 +428,12 @@ def _parser() -> argparse.ArgumentParser:
 
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
-    from .health import add_arguments as add_health_arguments
+    from ..health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
 
     board_outstanding = board_commands.add_parser(
         "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
-    from .correspondence import add_arguments as add_outstanding_arguments
+    from ..correspondence import add_arguments as add_outstanding_arguments
     add_outstanding_arguments(board_outstanding)
 
     comms = commands.add_parser(
@@ -520,7 +576,7 @@ def _parser() -> argparse.ArgumentParser:
 
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
-    from .usage import add_arguments as add_usage_arguments
+    from ..usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
 
     permissions = commands.add_parser(
@@ -970,10 +1026,10 @@ def _parser() -> argparse.ArgumentParser:
     _task_admission_parser(commands)
     _task_queue_parser(commands)
 
-    from .wake import add_arguments as add_wake_arguments
+    from ..wake import add_arguments as add_wake_arguments
     add_wake_arguments(commands)
 
-    from .lanes import add_arguments as add_lanes_arguments
+    from ..lanes import add_arguments as add_lanes_arguments
     add_lanes_arguments(commands)
 
     schedules = commands.add_parser(
@@ -1023,7 +1079,7 @@ def _parser() -> argparse.ArgumentParser:
                            help="the instant to read the grid at (default: now)")
     adherence.add_argument("--json", action="store_true")
 
-    from .host_profile import add_arguments as add_host_profile_arguments
+    from ..host_profile import add_arguments as add_host_profile_arguments
     add_host_profile_arguments(commands)
 
     for group, description, children in (
@@ -1141,7 +1197,7 @@ def _read_json_file(path, *, what):
 
 def _chat_binding(args):
     """Resolve ``--routes``/``--repo-id``/``--issue`` into one thread binding."""
-    from .runtime.quick_chat import resolve_binding
+    from ..runtime.quick_chat import resolve_binding
 
     if args.routes is None:
         raise ValueError("otto chat needs --routes (or OTTO_CHAT_ROUTES)")
@@ -1151,7 +1207,7 @@ def _chat_binding(args):
 
 def _chat_authority(args):
     """The coordination authority the terminal writes through."""
-    from .runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
+    from ..runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
 
     if args.coordination is None:
         raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION)")
@@ -1160,7 +1216,7 @@ def _chat_authority(args):
 
 def _chat_command(args) -> int:
     """Dispatch one ``otto chat`` verb over the one thread contract."""
-    from .runtime import directory as directory_mod
+    from ..runtime import directory as directory_mod
 
     try:
         if args.chat_command == "directory":
@@ -1184,8 +1240,8 @@ def _chat_command(args) -> int:
             return 0
 
         if args.chat_command == "next":
-            from .runtime import quick_chat
-            from .runtime.quick_chat import read_next
+            from ..runtime import quick_chat
+            from ..runtime.quick_chat import read_next
 
             if args.owner_id is None:
                 raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
@@ -1215,14 +1271,14 @@ def _chat_command(args) -> int:
                               cursor=args.cursor, wait=args.wait, timeout=args.timeout)
             if event is None:
                 if args.json:
-                    print(json.dumps({"event": None}))
+                    emitter.out(json.dumps({"event": None}))
                 return 1
-            print(json.dumps({"event": event.to_dict()}, sort_keys=True)
+            emitter.out(json.dumps({"event": event.to_dict()}, sort_keys=True)
                   if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
             return 0
 
-        from .runtime.github_authority import COORDINATOR
-        from .runtime.quick_chat import (claim_coordinator, render_coordinator_prompt,
+        from ..runtime.github_authority import COORDINATOR
+        from ..runtime.quick_chat import (claim_coordinator, render_coordinator_prompt,
                                          render_worker_prompt, take_over)
 
         binding = _chat_binding(args)
@@ -1256,14 +1312,14 @@ def _chat_command(args) -> int:
                        "predecessor": lease.predecessor,
                        "prompt": render_coordinator_prompt(thread=binding.thread)}
         if args.json:
-            print(json.dumps(payload, sort_keys=True))
+            emitter.out(json.dumps(payload, sort_keys=True))
         else:
-            print(f"{payload['seat']} seat {payload['thread']}: {payload['holder']} "
+            emitter.out(f"{payload['seat']} seat {payload['thread']}: {payload['holder']} "
                   f"generation {payload['generation']}")
-            print(payload["prompt"])
+            emitter.out(payload["prompt"])
         return 0
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"otto chat: {exc}", file=sys.stderr)
+        emitter.err(f"otto chat: {exc}")
         return 1
 
 
@@ -1304,7 +1360,7 @@ def _routing_state_path(args):
 
 def _routing_scope(args):
     """The allocation scope a write targets: the routing document's own path."""
-    from .runtime import routing as routing_runtime
+    from ..runtime import routing as routing_runtime
 
     table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
     return (table or {}).get("path")
@@ -1577,7 +1633,7 @@ def _verify_release_pin(commit: str, tag: str) -> None:
 def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
     """A version/creation marker never proves a release commit."""
     from importlib.metadata import PackageNotFoundError, distribution
-    from . import __file__ as module_file
+    from .. import __file__ as module_file
     module = Path(module_file).resolve()
     # Fingerprint the actual code and package assets used for this proposal,
     # including candidate changes not represented by the package version.
@@ -1957,7 +2013,7 @@ def _effective_settings(config) -> dict:
 
 
 def _upgrade_inventory(workspace, bundle) -> dict:
-    from .templates import common_shape
+    from ..templates import common_shape
 
     inventory = _effective_settings(workspace.config)
     if bundle:
@@ -1980,7 +2036,7 @@ def _heading_digests(text: str) -> list:
     sections reports ``x`` and ``x-1`` rather than one collapsed entry.
     """
     import hashlib
-    from . import markdown
+    from .. import markdown
 
     return [(anchor, title, hashlib.sha256(body.encode("utf-8")).hexdigest())
             for title, anchor, body in markdown.section_spans(text)]
@@ -2037,10 +2093,10 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
 
 def _upgrade_obligations(workspace, repo, protected):
     """Check selected destinations and replacements without loading adapters."""
-    from .skills.builder import (_assert_package_dir, _output_root, _ownership_layers,
+    from ..skills.builder import (_assert_package_dir, _output_root, _ownership_layers,
                                  expected_packages)
-    from .skills.documents import discover_documents
-    from .templates import COMMON, vision_summary_view
+    from ..skills.documents import discover_documents
+    from ..templates import COMMON, vision_summary_view
 
     def require_visible(path):
         if _setup_protected_input(repo, path, protected):
@@ -2105,8 +2161,8 @@ def _upgrade_obligations(workspace, repo, protected):
 
 def _upgrade_bundles(args, text, repo, protected):
     """Resolve both ends before validating local declarations against each."""
-    from .config import parse_declaration
-    from .templates import legacy_selection, organisation_bundle
+    from ..config import parse_declaration
+    from ..templates import legacy_selection, organisation_bundle
 
     data, source = parse_declaration(text)
     if "organisation" not in data:
@@ -2158,7 +2214,7 @@ def _upgrade_bundles(args, text, repo, protected):
 
 
 def _upgrade_command(args) -> int:
-    from .config import Pin, upgrade_declaration
+    from ..config import Pin, upgrade_declaration
 
     root = _setup_root(args.root)
     repo = _setup_root(args.repo_root or Path(_setup_git(root, "rev-parse", "--show-toplevel")))
@@ -2237,10 +2293,10 @@ def _upgrade_command(args) -> int:
                    reviewed_updates=updates, protected_paths=protected)
     if args.apply is None:
         result = preview_setup(repo, root, files, **options)
-        print(json.dumps(result, indent=2))
+        emitter.out(json.dumps(result, indent=2))
         return int(bool(result["refusals"]))
     result = apply_setup(repo, root, files, preview_id=args.apply, **options)
-    print(json.dumps(result, indent=2))
+    emitter.out(json.dumps(result, indent=2))
     return int(result["status"] not in ("applied", "no-op"))
 
 
@@ -2288,10 +2344,10 @@ def _setup_command(args) -> int:
                    protected_paths=protected_paths)
     if args.apply:
         result = apply_setup(repo, root, files, preview_id=args.apply, **options)
-        print(json.dumps(result, indent=2, sort_keys=True))
+        emitter.out(json.dumps(result, indent=2, sort_keys=True))
         return int(result["status"] not in ("applied", "no-op"))
     result = preview_setup(repo, root, files, **options)
-    print(json.dumps(result, indent=2, sort_keys=True))
+    emitter.out(json.dumps(result, indent=2, sort_keys=True))
     return int(bool(result["refusals"]))
 
 
@@ -2324,7 +2380,7 @@ def _new_project(args) -> int:
     if not (root / "otto.toml").is_file():
         raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
     template = args.template or "standard"
-    from .delivery_navigation import enabled, refresh_after_creation
+    from ..delivery_navigation import enabled, refresh_after_creation
     workspace = load_workspace(root)
     # One composition for this command, so a pack-declared template resolves
     # exactly as ``otto check`` resolves it (PK-5b).
@@ -2332,15 +2388,15 @@ def _new_project(args) -> int:
     navigation = enabled(workspace.root)
     target = create_project(workspace, args.slug, template=template, title=args.title,
                             composed=composed)
-    print(f"Created project {args.slug} from the {template} template: {target}")
+    emitter.out(f"Created project {args.slug} from the {template} template: {target}")
     if navigation:
         # The pack now exists. A projection failure is recoverable and must
         # never be reported as a refused creation or retried as a second pack.
         try:
             refresh_after_creation(load_workspace(root), target)
         except (OSError, ValueError) as exc:
-            print(f"Project created, delivery links need attention: {exc}. "
-                  "Run `otto views generate` and `otto check` in the workspace.", file=sys.stderr)
+            emitter.err(f"Project created, delivery links need attention: {exc}. "
+                  "Run `otto views generate` and `otto check` in the workspace.")
     return 0
 
 
@@ -2352,7 +2408,7 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
     """Create a fresh workspace without a checkout or adapter."""
     import os
     import tempfile
-    from .skills.builder import expected_packages
+    from ..skills.builder import expected_packages
 
     target = _setup_root(directory)
     if name is None:
@@ -2393,8 +2449,7 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
         if pin_tag:
             files["otto.toml"] += f'tag = "{pin_tag}"\n'.encode()
     else:
-        print("Unpinned candidate. Supply --pin-commit and --pin-tag for reproducible creation.",
-              file=sys.stderr)
+        emitter.err("Unpinned candidate. Supply --pin-commit and --pin-tag for reproducible creation.")
     # Generate the exact candidate in scratch, without a live skill install.
     # Relative workspace links and absolute package resource links keep their
     # meaning after publication; the scratch directory itself is not recorded.
@@ -2434,16 +2489,16 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
                                 "organisation": asdict(selection) if selection else None})
         preview = preview_setup(repo, target, proposed_files, **options)
         if preview_only:
-            print(json.dumps(preview, indent=2, sort_keys=True))
+            emitter.out(json.dumps(preview, indent=2, sort_keys=True))
             return int(bool(preview["refusals"]))
         # The existing explicit 'new' operation accepts its immediately
         # observed preview; callers can instead require a previously reviewed ID.
         result = apply_setup(repo, target, proposed_files,
                              preview_id=preview_id or preview["preview_id"], **options)
         if preview_id or result["status"] != "applied":
-            print(json.dumps(result, indent=2, sort_keys=True))
+            emitter.out(json.dumps(result, indent=2, sort_keys=True))
         else:
-            print(f"Created {target}")
+            emitter.out(f"Created {target}")
         return int(result["status"] != "applied")
 
 def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
@@ -2468,7 +2523,7 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
     if (workspace.config.transitions is not None
             and workspace.config.transitions.directory is not None
             and not any(entry.id == "declared-transitions" for entry in entries)):
-        from .declarations import check_diagnostics
+        from ..declarations import check_diagnostics
         entries += (checks.Check(
             "declared-transitions", "always", "Declared transitions are well-formed",
             lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
@@ -2476,7 +2531,7 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
     # agree; the check is silent unless the workspace declares both.
     if (workspace.config.comms.bindings
             and not any(entry.id == "comms-schedule-drift" for entry in entries)):
-        from .runtime.schedules import check_comms_schedule_drift
+        from ..runtime.schedules import check_comms_schedule_drift
         entries += (checks.Check(
             "comms-schedule-drift", "always",
             "A declared binding agrees with its otto-schedule fence",
@@ -2486,38 +2541,10 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
 
 def _transitions_inspect(args) -> int:
     """Module-free declared-transition inspection (list/show)."""
-    from .declarations import discover_declarations, load_declaration_workspace
-    workspace = load_declaration_workspace(args.root)
-    registration = workspace.config.transitions
-    if registration is None or registration.directory is None:
-        if args.transitions_command == "list":
-            return 0
-        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
-        return 1
-    declarations, errors = discover_declarations(
-        workspace.root, registration.directory, config_source=workspace.source_map)
-    if args.transitions_command == "list":
-        if errors:
-            for error in errors:
-                print(str(error), file=sys.stderr)
-            return 1
-        for declaration in declarations:
-            print(f"{declaration.name} — {declaration.description} ({declaration.path})")
-        return 0
-    # show
-    for declaration in declarations:
-        if declaration.name == args.name:
-            text = (workspace.root / declaration.path).read_text(encoding="utf-8")
-            print(text, end="" if text.endswith("\n") else "\n")
-            return 0
-    relevant = [e for e in errors
-                if e.source.path.endswith(f"/{args.name}.toml")
-                or e.source.path == f"{registration.directory}/{args.name}.toml"]
-    for error in relevant or errors:
-        print(str(error), file=sys.stderr)
-    if not relevant:
-        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
-    return 1
+    from .. import declarations
+
+    return transitions_handler.run(args, out=emitter.out, err=emitter.err,
+                                   declarations=declarations)
 
 
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
@@ -2528,16 +2555,15 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     in. The headline's git reads are the workspace repository's: the dispatch
     record supplies the lanes, git supplies the cards and the silence.
     """
-    from .dispatch_types import canonical_scope, utc
-    from .dispatch_views import (Window, flow_view, pulse_view, readiness_view,
+    from ..dispatch_types import canonical_scope, utc
+    from ..dispatch_views import (Window, flow_view, pulse_view, readiness_view,
                                   render_executive, render_flow, render_pulse,
                                   render_readiness, view_to_dict)
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
-        print("task views require a dispatch-opted workspace ([dispatch] in otto.toml)",
-              file=sys.stderr)
+        emitter.err("task views require a dispatch-opted workspace ([dispatch] in otto.toml)")
         return 1
-    from .declarations import Invocation
+    from ..declarations import Invocation
     arguments = {"at": args.at} if args.task_command == "pulse" and args.at else {}
     inv_value = Invocation(f"task-{args.task_command}", workspace.root, arguments, workspace=workspace)
     next_mover_opportunities = None
@@ -2546,7 +2572,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         if snapshot_provider is not None:
             snapshot, health = snapshot_provider(workspace), None
         else:
-            from .declarations import load_rule_registry
+            from ..declarations import load_rule_registry
             registry = load_rule_registry(workspace)
             reader = registry.readers.get("dispatch.snapshot")
             if reader is None:
@@ -2560,13 +2586,13 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         end = utc(args.at) if args.at else snapshot.identity.observed_at
         window = Window.ending_at(end, window_seconds)
         if snapshot_provider is None and args.task_command == "pulse":
-            from .dispatch_config import load_manifest
-            from .dispatch_ports import read_command_schedule
+            from ..dispatch_config import load_manifest
+            from ..dispatch_ports import read_command_schedule
             manifest = load_manifest(workspace.root / workspace.config.dispatch.manifest)
             schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
             next_mover_opportunities = schedule.next_mover_counts()
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
-        print(f"task view unavailable: {exc}", file=sys.stderr)
+        emitter.err(f"task view unavailable: {exc}")
         return 1
     health_value = health
     executive = None
@@ -2587,16 +2613,16 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         payload = view_to_dict(result)
         if executive is not None:
             payload["executive"] = view_to_dict(executive)
-        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+        emitter.out(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
-        print(text, end="")
+        emitter.out(text, end="")
     return 0
 
 
 def _executive_headline(workspace, snapshot, window, window_seconds, end):
     """One window's headline: the record gives the lanes, git the cards and silence."""
-    from .dispatch_views import executive_lanes, executive_view
-    from .runtime.lead_digest import card_delta, repo_window, silent_repos
+    from ..dispatch_views import executive_lanes, executive_view
+    from ..runtime.lead_digest import card_delta, repo_window, silent_repos
 
     hours = window_seconds / 3600.0
     root = workspace.root
@@ -2618,13 +2644,12 @@ def _executive_headline(workspace, snapshot, window, window_seconds, end):
 
 def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
     """Read one registered snapshot and verified slot context; never reserve."""
-    from .declarations import Invocation, load_rule_registry
-    from .dispatch_admission import evaluate_admission, plan_to_dict, render_admission
-    from .dispatch_types import canonical_scope, utc
+    from ..declarations import Invocation, load_rule_registry
+    from ..dispatch_admission import evaluate_admission, plan_to_dict, render_admission
+    from ..dispatch_types import canonical_scope, utc
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
-        print("task admission requires a dispatch-opted workspace ([dispatch] in otto.toml)",
-              file=sys.stderr)
+        emitter.err("task admission requires a dispatch-opted workspace ([dispatch] in otto.toml)")
         return 1
     try:
         invocation = Invocation("task-ready-free", workspace.root, {}, workspace=workspace)
@@ -2648,27 +2673,26 @@ def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context
             raise ValueError("admission preview uses the observed current slot, not an arbitrary time")
         plan = evaluate_admission(snapshot, context, scope)
         if args.json:
-            print(json.dumps(plan_to_dict(plan), ensure_ascii=False, indent=2, sort_keys=True))
+            emitter.out(json.dumps(plan_to_dict(plan), ensure_ascii=False, indent=2, sort_keys=True))
         else:
-            print(render_admission(plan), end="")
+            emitter.out(render_admission(plan), end="")
         return 1 if plan.slot_error else 0
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
-        print(f"task admission unavailable: {exc}", file=sys.stderr)
+        emitter.err(f"task admission unavailable: {exc}")
         return 1
 
 
 def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None,
                          obligations_provider=None) -> int:
     """`otto task queue`: one snapshot read, then TD-6b role queues."""
-    from .dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
-    from .dispatch_types import canonical_scope, utc
-    from .dispatch_views import Window
+    from ..dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
+    from ..dispatch_types import canonical_scope, utc
+    from ..dispatch_views import Window
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
-        print("task queue requires a dispatch-opted workspace ([dispatch] in otto.toml)",
-              file=sys.stderr)
+        emitter.err("task queue requires a dispatch-opted workspace ([dispatch] in otto.toml)")
         return 1
-    from .declarations import Invocation
+    from ..declarations import Invocation
     arguments = {"at": args.at} if args.at else {}
     inv_value = Invocation("task-queue", workspace.root, arguments, workspace=workspace)
     try:
@@ -2677,8 +2701,8 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         if snapshot_provider is not None:
             snapshot, health = snapshot_provider(workspace), None
             if getattr(workspace.config, "dispatch", None) is not None:
-                from .declarations import load_rule_registry
-                from .dispatch_config import load_manifest
+                from ..declarations import load_rule_registry
+                from ..dispatch_config import load_manifest
                 manifest = load_manifest(
                     workspace.root / workspace.config.dispatch.manifest)
                 known_red_declaration = manifest.known_red
@@ -2689,8 +2713,8 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
                         known_red_rules.update(
                             {name: entry.func for name, entry in collection.items()})
         else:
-            from .declarations import load_rule_registry
-            from .dispatch_config import load_manifest
+            from ..declarations import load_rule_registry
+            from ..dispatch_config import load_manifest
             manifest_path = workspace.root / workspace.config.dispatch.manifest
             manifest = load_manifest(manifest_path)
             obligations = manifest.other.get("obligations") or {}
@@ -2740,7 +2764,7 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
             known_red_deciders = deciders
         schedule = None
         if snapshot_provider is None:
-            from .dispatch_ports import read_command_schedule
+            from ..dispatch_ports import read_command_schedule
             schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
         view = build_queue(snapshot, obligations, now=end, health=health,
                            window=window, invocation=inv_value,
@@ -2750,7 +2774,7 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
                            known_red_steward=known_red_steward,
                            authorized_deciders=known_red_deciders)
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
-        print(f"task queue unavailable: {exc}", file=sys.stderr)
+        emitter.err(f"task queue unavailable: {exc}")
         return 1
     owed_by = getattr(args, "owed_by", None)
     if owed_by:
@@ -2762,11 +2786,11 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         payload["entries"] = [entry_to_dict(e) for e in entries]
         payload["scope"] = scope
         payload["owed_by"] = owed_by
-        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+        emitter.out(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
         if not view.complete:
-            print("coverage=unknown")
-        print(render_queue(entries), end="")
+            emitter.out("coverage=unknown")
+        emitter.out(render_queue(entries), end="")
     return 0
 
 
@@ -2779,7 +2803,7 @@ def _dispatch(args, workspace) -> int:
     if args.command == "transition":
         receipt = transitions.invoke(workspace, args.name, args.arguments,
                                      dry_run=args.dry_run, composed=composed)
-        print(receipt.render(), end="")
+        emitter.out(receipt.render(), end="")
         return int(not receipt.ok)
     if args.command == "list":
         return checks.list_registry(_workspace_registry(workspace, listing=True,
@@ -2797,9 +2821,9 @@ def _dispatch(args, workspace) -> int:
             declared, errors = views.load_views(workspace, composed=composed)
             if errors:
                 for message in checks._ordered(findings):
-                    print(f"ERROR declared-tables: {message}")
+                    emitter.out(f"ERROR declared-tables: {message}")
                 for message in errors:
-                    print(message, file=sys.stderr)
+                    emitter.err(message)
                 return 1
             changed = views.sync(workspace.root, declared, workspace=workspace)
         except (OSError, ValueError):
@@ -2810,21 +2834,21 @@ def _dispatch(args, workspace) -> int:
             if latest is not None:
                 findings = latest
             for message in checks._ordered(findings):
-                print(f"ERROR declared-tables: {message}")
+                emitter.out(f"ERROR declared-tables: {message}")
             raise
         if provider is not None:
             findings = provider.findings()
         for message in checks._ordered(findings):
-            print(f"ERROR declared-tables: {message}")
+            emitter.out(f"ERROR declared-tables: {message}")
         for target in changed:
-            print(target)
+            emitter.out(target)
         return int(bool(findings))
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
             errors = checks._skill_findings(workspace, composed=composed)
             for message in errors:
-                print(message)
+                emitter.out(message)
             return int(bool(errors))
         if args.subcommand == "build":
             actions = build_packages(workspace.root, config, composed=composed)
@@ -2832,33 +2856,33 @@ def _dispatch(args, workspace) -> int:
             actions = install_packages(workspace.root, config, args.destination,
                                        dry_run=args.dry_run, composed=composed)
         for action in actions:
-            print(action)
+            emitter.out(action)
         return 0
     if args.command == "pipeline":
         output = (list_pipelines(workspace, composed=composed) if args.subcommand == "list"
                   else show_pipeline(workspace, args.pipeline, args.record, composed=composed))
-        print(output, end="")
+        emitter.out(output, end="")
         return 0
     raise AssertionError("unhandled command")
 
 
 def _guidance(args, composed=None) -> int:
-    from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
-    from .skills.builder import _real_anchors
-    from .workstreams import guidance_uses, render_guidance, selected_settings
+    from ..skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
+    from ..skills.builder import _real_anchors
+    from ..workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
     inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
     if args.guidance_command == "list":
         records = [document_provenance(doc) for doc in inventory]
         if args.json:
-            print(json.dumps(records, ensure_ascii=False, indent=2))
+            emitter.out(json.dumps(records, ensure_ascii=False, indent=2))
         else:
             for record in records:
                 status = "effective" if record["effective"] else "replaced"
-                print(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
+                emitter.out(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
                 if record["replaces"]:
-                    print(f"  Masks {record['replaces']} at SHA-256 {record['masked_sha256']}")
+                    emitter.out(f"  Masks {record['replaces']} at SHA-256 {record['masked_sha256']}")
         return 0
     # Follow the same qualified links emitted by roles and workstreams.
     from urllib.parse import unquote
@@ -2872,11 +2896,11 @@ def _guidance(args, composed=None) -> int:
         if setting is None:
             raise ValueError(f"unknown selected setting {fragment!r}")
         if args.json:
-            print(json.dumps({"id": args.identity, **asdict(setting)}, indent=2))
+            emitter.out(json.dumps({"id": args.identity, **asdict(setting)}, indent=2))
         else:
-            print(f"{fragment} — {setting.value} {setting.unit} from {setting.source}")
-            print(f"Default {setting.default} {setting.unit} from {setting.default_source}")
-            print(f"Guidance for {setting.consumer}. Actual schedules require a run binding.")
+            emitter.out(f"{fragment} — {setting.value} {setting.unit} from {setting.source}")
+            emitter.out(f"Default {setting.default} {setting.unit} from {setting.default_source}")
+            emitter.out(f"Guidance for {setting.consumer}. Actual schedules require a run binding.")
         return 0
     if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
         from hashlib import sha256
@@ -2897,11 +2921,11 @@ def _guidance(args, composed=None) -> int:
         record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
                   "content_sha256": sha256(raw).hexdigest(), "source": source}
         if args.json:
-            print(json.dumps(record, ensure_ascii=False, indent=2))
+            emitter.out(json.dumps(record, ensure_ascii=False, indent=2))
         else:
-            print(f"{identity} — {path}")
-            print(f"Source SHA-256: {record['content_sha256']}")
-            print(source, end="" if source.endswith("\n") else "\n")
+            emitter.out(f"{identity} — {path}")
+            emitter.out(f"Source SHA-256: {record['content_sha256']}")
+            emitter.out(source, end="" if source.endswith("\n") else "\n")
         return 0
     doc = _lookup(inventory, identity)
     # Keep the authored source separate from generated navigation.
@@ -2910,166 +2934,54 @@ def _guidance(args, composed=None) -> int:
     if separator and fragment not in _real_anchors(body):
         raise ValueError(f"missing heading in {args.identity}")
     if args.json:
-        print(json.dumps({**document_provenance(doc), "source": original,
+        emitter.out(json.dumps({**document_provenance(doc), "source": original,
                           "body": body}, ensure_ascii=False, indent=2))
     else:
-        print(f"{doc.canonical_id} — {doc.source_path}")
-        print(f"Source SHA-256: {doc.content_sha256}")
-        print(original.split("\n---\n", 1)[0] + "\n---\n")
-        print(body, end="" if body.endswith("\n") else "\n")
+        emitter.out(f"{doc.canonical_id} — {doc.source_path}")
+        emitter.out(f"Source SHA-256: {doc.content_sha256}")
+        emitter.out(original.split("\n---\n", 1)[0] + "\n---\n")
+        emitter.out(body, end="" if body.endswith("\n") else "\n")
     return 0
-
-
-def _parse_repo_spec(spec: str) -> dict:
-    """Parse ``NAME=URL[#BRANCH]`` (default branch ``main``)."""
-    name, sep, rest = spec.partition("=")
-    if not sep or not name or not rest:
-        raise ValueError(f"repository must be NAME=URL[#BRANCH], got {spec!r}")
-    url, hash_mark, branch = rest.partition("#")
-    return {"name": name, "url": url, "branch": branch if hash_mark else "main"}
 
 
 def _graph(args) -> int:
     """`otto graph resolve|capture`: read-only reads against the configured remotes."""
-    from .release_graph import (GraphEnvironmentError, capture_graph, dumps, read_graph,
-                                render_resolution, resolve_graph)
-    try:
-        if args.graph_command == "capture":
-            carried = (json.loads(args.carried.read_text(encoding="utf-8"))
-                       if args.carried else [])
-            repositories = [_parse_repo_spec(spec) for spec in args.repo]
-            text = dumps(capture_graph(args.release, repositories, carried))
-            if args.out:
-                args.out.write_text(text, encoding="utf-8")
-            else:
-                print(text, end="")
-            return 0
-        local = {}
-        for spec in args.local:
-            name, sep, path = spec.partition("=")
-            if not sep or not name or not path:
-                raise ValueError(f"--local must be NAME=PATH, got {spec!r}")
-            local[name] = path
-        resolution = resolve_graph(read_graph(args.graph), local=local or None)
-        if args.json:
-            print(json.dumps(resolution, sort_keys=True, indent=2))
-        else:
-            print(render_resolution(resolution), end="")
-        return 0 if resolution["ok"] else 1
-    except GraphEnvironmentError as exc:
-        print(str(exc), file=sys.stderr)
-        return exc.exit_code
+    from .. import release_graph
+
+    return graph_handler.run(args, out=emitter.out, err=emitter.err,
+                             release_graph=release_graph)
 
 
 def _contract(args) -> int:
-    """`otto contract verify`: prove a producer's exports against its consumers.
+    """`otto contract verify`: prove a producer's exports against its consumers."""
+    from .. import consumer_contract
 
-    A changed exported shape a consumer cannot read is refused before publish:
-    the verdict is ``compatible`` false and the process exits non-zero, never
-    a silent pass.
-    """
-    from .consumer_contract import prove_contract, read_contract, render_verdict
-    verdict = prove_contract(read_contract(args.contract))
-    if args.json:
-        print(json.dumps(verdict, sort_keys=True, indent=2))
-    else:
-        print(render_verdict(verdict), end="")
-    return 0 if verdict["compatible"] else 1
+    return contract_handler.run(args, out=emitter.out,
+                                consumer_contract=consumer_contract)
 
 
 def _docs_command(args) -> int:
-    """`otto docs`: print, regenerate or verify the generated grammar tables.
+    """`otto docs`: print, regenerate or verify the generated grammar tables."""
+    from .. import declarations
 
-    ``grammar`` prints the delimited block for the ``otto.toml`` workspace
-    grammar; ``--write`` rewrites it in the contract document and ``--check``
-    exits ``0`` only when the committed block is already current, so the
-    generated document is never hand-edited.
-    """
-    from .declarations import (GRAMMAR_BLOCK_BEGIN, GRAMMAR_BLOCK_END,
-                               grammar_tables_markdown)
-    block = grammar_tables_markdown()
-    if not args.check and not args.write:
-        print(block, end="")
-        return 0
-    try:
-        text = args.path.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(f"otto docs grammar: cannot read {args.path}: {exc}", file=sys.stderr)
-        return 2
-    start = text.find(GRAMMAR_BLOCK_BEGIN)
-    end = text.find(GRAMMAR_BLOCK_END)
-    if start == -1 or end == -1 or end < start:
-        print(f"otto docs grammar: no grammar block in {args.path}", file=sys.stderr)
-        return 2
-    if args.write:
-        updated = (text[:start] + block + "\n"
-                   + text[end + len(GRAMMAR_BLOCK_END):].lstrip("\n"))
-        args.path.write_text(updated, encoding="utf-8")
-        print(f"otto docs grammar: wrote {args.path}")
-        return 0
-    if text[start:end + len(GRAMMAR_BLOCK_END)] + "\n" == block:
-        print("otto docs grammar: generated tables are current")
-        return 0
-    print(f"otto docs grammar: {args.path} is not regenerated; run "
-          "'otto docs grammar --write'", file=sys.stderr)
-    return 1
+    return docs_handler.run(args, out=emitter.out, err=emitter.err,
+                            declarations=declarations)
 
 
 def _broker_command(args) -> int:
-    """`otto broker`: verify a server-side custody decision offline (C12-2).
+    """`otto broker`: verify a server-side custody decision offline (C12-2)."""
+    from .. import broker
 
-    Custody is the broker's, not the client's: this verb reads one decision the
-    owner-gated broker would produce and answers it against the four custody
-    invariants, entirely offline. It names no repository, account, ARN or
-    credential and makes no GitHub or AWS call, so the contract, its schema and
-    its verification land in-repo while the AWS deploy stays owner-gated.
-    ``schema`` exports the decision JSON schema the broker is deployed from, so a
-    caller can validate against the same shape ``verify`` reads; ``verify`` exits
-    ``0`` only on an admitted decision, ``1`` on a refusal, and ``2`` on input it
-    cannot read, and never infers a pass from an absent reason.
-    """
-    from .broker import decision_schema, render_decision, verify
-
-    if args.broker_command == "schema":
-        payload = json.dumps(decision_schema(), indent=2, sort_keys=True) + "\n"
-        if args.out is None:
-            print(payload, end="")
-        else:
-            args.out.write_text(payload, encoding="utf-8")
-        return 0
-
-    try:
-        raw = (sys.stdin.read() if str(args.decision) == "-"
-               else args.decision.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
-        return 2
-    try:
-        decision = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        print(f"otto broker verify: the decision is not readable JSON: {exc}", file=sys.stderr)
-        return 2
-    verdict = verify(decision)
-    if args.json:
-        print(json.dumps(verdict, sort_keys=True, indent=2))
-    else:
-        print(render_decision(verdict), end="")
-    return 0 if verdict["ok"] else 1
+    return broker_handler.run(args, out=emitter.out, err=emitter.err, broker=broker)
 
 
 def _gh(args) -> int:
-    from . import gh
-    if args.gh_command == "read":
-        print(json.dumps(gh.read(args.endpoint, operation=args.operation),
-                         ensure_ascii=False, indent=2))
-        return 0
-    rollup = (gh.watch(args.repository, args.number, interval=args.interval,
-                       timeout=args.timeout, operation=args.operation)
-              if args.watch
-              else gh.checks(args.repository, args.number, operation=args.operation))
-    print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
-          else gh.format_rollup(rollup))
-    return gh.STATES[rollup["state"]]
+    """`otto gh`: read GitHub endpoints and check rollups through the adapter."""
+    from .. import gh
+
+    return gh_handler.run(args, out=emitter.out, gh=gh)
+
+
 def _board_marks(values) -> dict:
     marks = {}
     for value in values or ():
@@ -3134,7 +3046,7 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
     proving the downstream task complete, and an API failure, a missing page or
     insufficient permission is ``unknown`` — never ``cleared``.
     """
-    from . import comms as comms_module
+    from .. import comms as comms_module
 
     log = workspace.config.deep_dive_log if workspace is not None else None
     comms_module.require_log_home(message.message_type, target, log)
@@ -3145,16 +3057,16 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
     if problems:
         if message.message_type == comms_module.ROUTINE_TYPE:
             raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
-        print(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
-              + "; ".join(problems), file=sys.stderr)
+        emitter.err(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
+              + "; ".join(problems))
     if not gate_facts:
         return ()
     return comms_module.gate_report(gate_facts, observe=observe)
 
 
 def _board_post(args) -> int:
-    from . import boards
-    from .boards import parse_message, post_message
+    from .. import boards
+    from ..boards import parse_message, post_message
 
     workspace = (load_workspace(args.root, validate_registrations=False)
                  if (args.root / "otto.toml").is_file() else None)
@@ -3187,8 +3099,8 @@ def _board_post(args) -> int:
     if refusal:
         raise ValueError(refusal)
     if getattr(args, "interrupt", False):
-        print(f"otto board post: --interrupt promoting {message.message_type} — "
-              f"{args.reason}", file=sys.stderr)
+        emitter.err(f"otto board post: --interrupt promoting {message.message_type} — "
+              f"{args.reason}")
     effect = post_message(args.repo, args.issue, message, run=args.run,
                           actor=args.actor, actor_session=args.actor_session,
                           extra_types=extra_types, reconcile=args.reconcile,
@@ -3200,40 +3112,40 @@ def _board_post(args) -> int:
     if not result:
         raise ValueError("board operation has no verified provider result; reconcile before retry")
     if args.json:
-        print(json.dumps(dict(result, created=created is not None), sort_keys=True))
+        emitter.out(json.dumps(dict(result, created=created is not None), sort_keys=True))
     else:
-        print(("created: " if created is not None else "confirmed: ") + result["url"])
+        emitter.out(("created: " if created is not None else "confirmed: ") + result["url"])
     return 0
 
 
 def _board_ensure(args) -> int:
     """HB-11: bind one scope to its board, creating it at most once."""
-    from .provisioning import ensure_board
+    from ..provisioning import ensure_board
 
     result = ensure_board(args.scope, args.bindings, args.repo, args.title,
                           body=args.body, reconcile=args.reconcile)
     if args.json:
-        print(json.dumps(result, sort_keys=True))
+        emitter.out(json.dumps(result, sort_keys=True))
     else:
-        print(("created: " if result["created"] else "bound: ") + result["url"])
+        emitter.out(("created: " if result["created"] else "bound: ") + result["url"])
     return 0
 
 
 def _board_repair_root(args) -> int:
     """Reconcile a conflicting local `board_routing` `root` row against the root issue body."""
-    from .boards import repair_board_root_run
+    from ..boards import repair_board_root_run
 
     result = repair_board_root_run(args.repo, args.issue, run=args.run, dry_run=args.dry_run)
     if args.json:
-        print(json.dumps(result, sort_keys=True))
+        emitter.out(json.dumps(result, sort_keys=True))
     else:
-        print(f"{result['status']}: {result['root']} run={result['declared_run']}")
+        emitter.out(f"{result['status']}: {result['root']} run={result['declared_run']}")
     return 0
 
 
 def _board_reset_reserved(args) -> int:
     """Clear one orphaned pre-attempt `reserved` row in the shared board send store."""
-    from .boards import reset_board_reserved
+    from ..boards import reset_board_reserved
 
     result = reset_board_reserved(
         args.operation_id,
@@ -3242,9 +3154,9 @@ def _board_reset_reserved(args) -> int:
         dry_run=args.dry_run,
     )
     if args.json:
-        print(json.dumps(result, sort_keys=True))
+        emitter.out(json.dumps(result, sort_keys=True))
     else:
-        print(f"{result['status']}: {result['operation_id']} attempt={result['attempt_id']}")
+        emitter.out(f"{result['status']}: {result['operation_id']} attempt={result['attempt_id']}")
     return 0
 
 
@@ -3256,7 +3168,7 @@ def _permissions_command(args) -> int:
     packaged nested-pyramid defaults, while an **enrolled** workspace whose
     declared ledger is missing, malformed or unreadable is refused.
     """
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     workspace = load_workspace(args.root, validate_registrations=False)
     declaration = ({"permissions": workspace.config.permissions}
@@ -3268,19 +3180,19 @@ def _permissions_command(args) -> int:
         ledger, commit = permissions_module.load_workspace_permissions(
             workspace.root, declaration=declaration, trusted_commit=pinned)
     except permissions_module.PermissionError as exc:
-        print(str(exc), file=sys.stderr)
+        emitter.err(str(exc))
         return 2
 
     if args.permissions_command == "show":
         if args.json:
-            print(json.dumps(
+            emitter.out(json.dumps(
                 {"commit": commit, "default": ledger.default,
                  "rules": [permissions_module._rule_json(rule) for rule in ledger.rules]},
                 sort_keys=True))
         else:
-            print(f"default\t{ledger.default}\tcommit={commit or '-'}")
+            emitter.out(f"default\t{ledger.default}\tcommit={commit or '-'}")
             for rule in ledger.rules:
-                print(f"{rule.id}\t{rule.actor}\t{rule.action}\t"
+                emitter.out(f"{rule.id}\t{rule.actor}\t{rule.action}\t"
                       f"{rule.decision}\t{rule.notify}\tline={rule.line}")
         return 0
 
@@ -3294,16 +3206,15 @@ def _permissions_command(args) -> int:
         return _permissions_verify_fences(workspace, ledger, args)
 
     if not args.actor or not args.action:
-        print("otto permissions check needs --actor and --action to resolve one pair, "
-              "or --verify-fences to check the declared fences against the live sources",
-              file=sys.stderr)
+        emitter.err("otto permissions check needs --actor and --action to resolve one pair, "
+              "or --verify-fences to check the declared fences against the live sources")
         return 2
 
     decision = ledger.resolve(args.actor, args.action, amount=args.amount)
     if args.json:
-        print(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
+        emitter.out(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
     else:
-        print(decision.render())
+        emitter.out(decision.render())
     return 0 if decision.outcome != "NO-GO" else 1
 
 
@@ -3316,7 +3227,7 @@ def _permissions_write(workspace, args) -> int:
     change as an ordinary file edit for the normal review path. Refusals change
     nothing and exit 2.
     """
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     declared = ({"permissions": workspace.config.permissions}
                 if workspace.config.permissions else None)
@@ -3324,7 +3235,7 @@ def _permissions_write(workspace, args) -> int:
     try:
         pinned = permissions_module.trusted_commit_pin()
     except permissions_module.PermissionError as exc:
-        print(str(exc), file=sys.stderr)
+        emitter.err(str(exc))
         return 2
     try:
         source_text, commit = permissions_module.read_source_permissions(
@@ -3333,7 +3244,7 @@ def _permissions_write(workspace, args) -> int:
         if pinned is not None:
             # A pinned read that cannot be honoured is a refusal, never a
             # fallback: the host attested a commit this checkout cannot honour.
-            print(str(exc), file=sys.stderr)
+            emitter.err(str(exc))
             return 2
         # An unenrolled workspace with no committed ledger yet: the proposal is
         # authored from the packaged defaults, still with no committed source to widen.
@@ -3355,7 +3266,7 @@ def _permissions_write(workspace, args) -> int:
             supersedes=getattr(args, "supersedes", None),
             revision=getattr(args, "revision", None), policy_revision=commit)
     except permissions_module.PermissionError as exc:
-        print(str(exc), file=sys.stderr)
+        emitter.err(str(exc))
         return 2
     approval = None
     if args.approval_file:
@@ -3363,8 +3274,7 @@ def _permissions_write(workspace, args) -> int:
             approval = permissions_module.Approval.from_dict(
                 json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
         except (OSError, ValueError, permissions_module.PermissionError) as exc:
-            print(f"cannot read the approval record at {args.approval_file}: {exc}",
-                  file=sys.stderr)
+            emitter.err(f"cannot read the approval record at {args.approval_file}: {exc}")
             return 2
     store = permissions_module.ApprovalStore(
         args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
@@ -3372,7 +3282,7 @@ def _permissions_write(workspace, args) -> int:
         new_text, status = permissions_module.apply_mutation_text(
             source_text, request, by=args.by, approval=approval, approval_store=store)
     except permissions_module.PermissionError as exc:
-        print(str(exc), file=sys.stderr)
+        emitter.err(str(exc))
         return 2
     written = bool(args.write and status == "applied")
     if written:
@@ -3380,19 +3290,19 @@ def _permissions_write(workspace, args) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(new_text, encoding="utf-8")
     if args.json:
-        print(json.dumps({"status": status, "path": path, "commit": commit,
+        emitter.out(json.dumps({"status": status, "path": path, "commit": commit,
                           "written": written, "by": args.by}, sort_keys=True))
     else:
-        print(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
+        emitter.out(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
               + (" -> " + path if written else " (dry run; pass --write to land it)"))
         if status == "applied" and not written:
-            print(new_text, end="")
+            emitter.out(new_text, end="")
     return 0
 
 
 def _read_fence(path, name):
     """Read one live fence record; a missing record is unavailable, not empty."""
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     if not path:
         return permissions_module.LiveFence(name=name, available=False)
@@ -3415,22 +3325,22 @@ def _permissions_verify_fences(workspace, ledger, args) -> int:
     unavailable, or a rule outside every source's declared coverage, is refused
     rather than guessed at.
     """
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     platform = _read_fence(args.platform_allowlist, "platform")
     broker = _read_fence(args.broker_allowlist, "broker")
     findings = permissions_module.verify_fences(ledger, platform=platform, broker=broker)
     blocked = any(finding.kind != "under_claim" for finding in findings)
     if args.json:
-        print(json.dumps({"ok": not blocked,
+        emitter.out(json.dumps({"ok": not blocked,
                           "findings": [{"kind": f.kind, "rule": f.rule, "action": f.action,
                                         "detail": f.detail} for f in findings]},
                          sort_keys=True))
     elif findings:
         for finding in findings:
-            print(finding.render())
+            emitter.out(finding.render())
     else:
-        print("fences ok: the declared ledger claims nothing the live sources block")
+        emitter.out("fences ok: the declared ledger claims nothing the live sources block")
     return 1 if blocked else 0
 
 
@@ -3441,7 +3351,7 @@ def _permissions_flag(workspace, ledger, args) -> int:
     ``NO-GO`` act is refused - each with its own reason. The record is written
     **before** it is posted and deduplicated by its stable ``id`` on retry.
     """
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     flag = permissions_module.flag_for_act(
         ledger, actor=args.actor, action=args.action, undo=args.undo,
@@ -3450,18 +3360,18 @@ def _permissions_flag(workspace, ledger, args) -> int:
         args.store or (Path(workspace.root) / permissions_module.DEFAULT_FLAG_STORE))
     status, recorded = store.record(flag)
     if status == "duplicate":
-        print(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
+        emitter.out(f"{recorded.line()}\n(duplicate: flag {recorded.id} is already posted)")
         return 0
     if status == "new":
         # The write-ahead record is durable before the post; a post that fails
         # leaves the record unposted, so a retry recovers it rather than losing it.
         store.mark_posted(recorded.id)
     if args.json:
-        print(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
+        emitter.out(json.dumps({**recorded.to_dict(), "status": status}, sort_keys=True))
     else:
-        print(recorded.line())
+        emitter.out(recorded.line())
         if status == "recovered":
-            print(f"(recovered: flag {recorded.id} was written but never posted)")
+            emitter.out(f"(recovered: flag {recorded.id} was written but never posted)")
     return 0
 
 
@@ -3469,7 +3379,7 @@ def _permissions_digest(workspace, args) -> int:
     """SP-2: roll the day's flags into **one** Owner Digest entry, deduplicated."""
     from datetime import datetime, timezone
 
-    from . import permissions as permissions_module
+    from .. import permissions as permissions_module
 
     day = args.day or datetime.now(timezone.utc).date().isoformat()
     store = permissions_module.FlagStore(
@@ -3481,12 +3391,12 @@ def _permissions_digest(workspace, args) -> int:
         Path(workspace.root) / permissions_module.DEFAULT_DIGEST_STORE)
     fresh = digests.record_digest(digest, day=day) if flags else False
     if args.json:
-        print(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
+        emitter.out(json.dumps({"day": day, "digest": digest, "flags": [flag.to_dict() for flag in flags],
                           "posted": fresh}, sort_keys=True))
     else:
-        print(text, end="")
+        emitter.out(text, end="")
         if flags and not fresh:
-            print(f"(duplicate: digest {digest} for {day} was already rolled up)")
+            emitter.out(f"(duplicate: digest {digest} for {day} was already rolled up)")
     return 0
 
 
@@ -3494,9 +3404,9 @@ def _comms_command(args) -> int:
     """CL-2: the sender's declared lines, and one validated send with its receipt."""
     from dataclasses import asdict
 
-    from . import comms as comms_module
-    from .boards import BoardMessage, post_message
-    from .correspondence import binding_for_session
+    from .. import comms as comms_module
+    from ..boards import BoardMessage, post_message
+    from ..correspondence import binding_for_session
 
     workspace = load_workspace(args.root, validate_registrations=False)
     config = workspace.config.comms
@@ -3507,26 +3417,26 @@ def _comms_command(args) -> int:
         role = binding.role if binding is not None else args.role
         lines = tuple(config.lines.get(role) or ())
         if args.json:
-            print(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
+            emitter.out(json.dumps({"role": role, "lines": [asdict(line) for line in lines]},
                              sort_keys=True))
         elif not lines:
-            print(f"{role}: declares no lines")
+            emitter.out(f"{role}: declares no lines")
         else:
             for line in lines:
-                print(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
+                emitter.out(f"{line.name}\t{line.tier}\t{line.to}\t{line.purpose}\t{line.when}")
         return 0
 
     if args.comms_command == "show":
         record = comms_module.readback(_comms_records(args), args.message_id)
         if args.json:
-            print(json.dumps({"message_id": record.message_id, "found": record.found,
+            emitter.out(json.dumps({"message_id": record.message_id, "found": record.found,
                               "line": record.line, "interrupt": record.interrupt},
                              sort_keys=True))
         elif record.found:
-            print(f"{record.message_id}\tline={record.line or '-'}\t"
+            emitter.out(f"{record.message_id}\tline={record.line or '-'}\t"
                   f"interrupt={record.interrupt}")
         else:
-            print(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
+            emitter.out(f"{args.message_id}: no such message on {args.repo}#{args.issue}")
         return 0 if record.found else 1
 
     if args.comms_command in ("ack", "resolve"):
@@ -3579,7 +3489,7 @@ def _comms_command(args) -> int:
                 f"comms send: {plan.message_id} is already on {args.repo}#{args.issue} "
                 "with a different body; refusing to discard the new message — reissue "
                 "it under a new --message-id or reconcile the existing comment")
-        print(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
+        emitter.out(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
@@ -3596,11 +3506,11 @@ def _comms_command(args) -> int:
         reply_due_by=comms_module.reply_deadline(
             posted_at, getattr(plan.line, "reply_within", None)) if posted_at else None)
     if args.json:
-        print(json.dumps({"receipt": receipt, "line": plan.line_name,
+        emitter.out(json.dumps({"receipt": receipt, "line": plan.line_name,
                           "interrupt": plan.interrupt, "created": created is not None,
                           "url": result["url"]}, sort_keys=True))
     else:
-        print(receipt)
+        emitter.out(receipt)
     return 0
 
 
@@ -3625,9 +3535,9 @@ def _comms_lifecycle(args, config):
     is authenticated against its own addressee (role and session).  The local
     ``hosts.json`` row is a disposable projection keyed by the message id and the
     binding generation."""
-    from .comms_inbox import acknowledge, resolve
-    from .correspondence import binding_for_session
-    from .hosts.base import BindingStore
+    from ..comms_inbox import acknowledge, resolve
+    from ..correspondence import binding_for_session
+    from ..hosts.base import BindingStore
 
     binding = binding_for_session(config, args.session)
     if binding is None:
@@ -3662,9 +3572,9 @@ def _comms_lifecycle(args, config):
         row = acknowledge(store, message_id=args.message_id, generation=generation,
                           role=binding.role, session=args.session)
     if args.json:
-        print(json.dumps(row.to_dict(), sort_keys=True))
+        emitter.out(json.dumps(row.to_dict(), sort_keys=True))
     else:
-        print(f"{args.message_id}\t{row.state}"
+        emitter.out(f"{args.message_id}\t{row.state}"
               + (f"\t{row.note}" if row.note else ""))
     return 0
 
@@ -3676,9 +3586,9 @@ def _comms_inbox(args, config):
     calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
     the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
     dropped and the order is overdue-first, then oldest."""
-    from .comms_inbox import inbox_view
-    from .correspondence import binding_for_session
-    from .hosts.base import BindingStore
+    from ..comms_inbox import inbox_view
+    from ..correspondence import binding_for_session
+    from ..hosts.base import BindingStore
 
     binding = binding_for_session(config, args.session)
     if binding is None:
@@ -3689,10 +3599,10 @@ def _comms_inbox(args, config):
                        board_url=f"{args.repo}#{args.issue}",
                        reply_windows=_line_reply_windows(config))
     if args.json:
-        print(json.dumps({"role": args.role, "session": args.session,
+        emitter.out(json.dumps({"role": args.role, "session": args.session,
                           "inbox": block}, sort_keys=True))
     else:
-        print(block, end="")
+        emitter.out(block, end="")
     return 0
 
 
@@ -3719,7 +3629,7 @@ def _comms_dive_brief(args, workspace) -> int:
     among the operational ``--board`` values *before* the renderer is called, so
     the exclusion is enforced at the caller and not merely withheld from the
     renderer. Pass 2 links the log."""
-    from .comms import canonical_issue_ref, render_dive_brief
+    from ..comms import canonical_issue_ref, render_dive_brief
 
     log = workspace.config.deep_dive_log
     if args.pass_no == 1:
@@ -3738,9 +3648,9 @@ def _comms_dive_brief(args, workspace) -> int:
                              boards=args.board, window=args.window,
                              log=log if args.pass_no == 2 else None)
     if args.json:
-        print(json.dumps({"pass": args.pass_no, "brief": text}, sort_keys=True))
+        emitter.out(json.dumps({"pass": args.pass_no, "brief": text}, sort_keys=True))
     else:
-        print(text)
+        emitter.out(text)
     return 0
 
 
@@ -3751,9 +3661,9 @@ def _comms_dive_record(args, workspace, config) -> int:
     -- so a record can only be written to its one declared home. The write is
     reconciled against GitHub's ``message_id`` marker before any retry, so a
     crash after GitHub accepted the comment never posts a second record."""
-    from .boards import BoardMessage, post_message
+    from ..boards import BoardMessage, post_message
 
-    from .comms import plan_dive_record, reconcile_posted
+    from ..comms import plan_dive_record, reconcile_posted
 
     log = workspace.config.deep_dive_log
     raw = (sys.stdin.read() if args.body_file == Path("-")
@@ -3778,7 +3688,7 @@ def _comms_dive_record(args, workspace, config) -> int:
                 f"comms dive-record: {plan.message_id} is already on "
                 f"{plan.repo}#{plan.issue} with a different body; refusing to discard "
                 "the new record — reconcile the existing record before retrying")
-        print(f"comms dive-record: {plan.message_id} already on "
+        emitter.out(f"comms dive-record: {plan.message_id} already on "
               f"{plan.repo}#{plan.issue}; reconciled, not resent")
         return 0
     effect = post_message(plan.repo, plan.issue, message, run=args.run, actor=args.actor,
@@ -3790,11 +3700,11 @@ def _comms_dive_record(args, workspace, config) -> int:
     if not result:
         raise ValueError("comms dive-record has no verified provider result; reconcile before retry")
     if args.json:
-        print(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
+        emitter.out(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
                           "issue": plan.issue, "url": result["url"],
                           "created": created is not None}, sort_keys=True))
     else:
-        print(f"POSTED {result['url']} message_id={plan.message_id}")
+        emitter.out(f"POSTED {result['url']} message_id={plan.message_id}")
     return 0
 
 
@@ -3818,8 +3728,8 @@ def _gate_observer():
     """
 
     def observe(reference):
-        from . import gh
-        from .comms import gate_observation
+        from .. import gh
+        from ..comms import gate_observation
 
         try:
             payload = gh.read(
@@ -3851,9 +3761,9 @@ def _comms_check_in(args, workspace, config) -> int:
     pulse never hides a cleared gate. A ``cleared`` gate makes the next action
     *due* without proving the downstream task complete.
     """
-    from .boards import BoardMessage, post_message
+    from ..boards import BoardMessage, post_message
 
-    from .comms import gate_report, plan_checkin, reconcile_posted
+    from ..comms import gate_report, plan_checkin, reconcile_posted
 
     fields = {"state": args.state, "slot": args.slot, "did": args.did,
               "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
@@ -3872,7 +3782,7 @@ def _comms_check_in(args, workspace, config) -> int:
 
     def report(gate_lines):
         for line in gate_lines:
-            print(line)
+            emitter.out(line)
 
     if not plan.post:
         # A deliberate silent decision: the line still prints -- with the current
@@ -3880,11 +3790,11 @@ def _comms_check_in(args, workspace, config) -> int:
         # semantic (BC-3), so a supplied body that declares no delta is not
         # written; say so rather than let an author believe it posted. The gate
         # verdict still prints: silence never hides a cleared gate.
-        print(plan.line)
+        emitter.out(plan.line)
         report(gate_report(plan.gate_facts, observe=observe))
         if body.strip():
-            print(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
-                  "new and was not posted", file=sys.stderr)
+            emitter.err(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
+                  "new and was not posted")
         return 0
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
@@ -3904,9 +3814,9 @@ def _comms_check_in(args, workspace, config) -> int:
                 f"comms check-in: {plan.message_id} is already on {args.repo}#"
                 f"{args.issue} with a different body; refusing to discard the new "
                 "check-in — post it under a new slot or reconcile the existing record")
-        print(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
+        emitter.out(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
-        print(plan.line)
+        emitter.out(plan.line)
         report(gate_lines)
         return 0
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
@@ -3918,10 +3828,10 @@ def _comms_check_in(args, workspace, config) -> int:
     result = effect.confirmed_result()
     if not result:
         raise ValueError("comms check-in has no verified provider result; reconcile before retry")
-    print(plan.line)
+    emitter.out(plan.line)
     report(gate_lines)
     if args.json:
-        print(json.dumps({"message_id": plan.message_id, "url": result["url"],
+        emitter.out(json.dumps({"message_id": plan.message_id, "url": result["url"],
                           "created": created is not None}, sort_keys=True))
     return 0
 
@@ -3943,7 +3853,7 @@ def _answer_posted(args, reply_to, *, ask_id=None):
     ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
-    from .comms import RESOLUTION_MESSAGE_TYPES
+    from ..comms import RESOLUTION_MESSAGE_TYPES
 
     for message, _ in _comms_records(args):
         if message.message_id != reply_to:
@@ -3977,7 +3887,7 @@ def _comms_records(args):
     transport the board write uses, so ``--for-ask`` and the ``reply due by``
     receipt both read the board's own authoritative timestamps, never a local
     clock."""
-    from .boards import default_board_reader, read_messages
+    from ..boards import default_board_reader, read_messages
 
     root = getattr(args, "root", None)
     workspace = (load_workspace(root, validate_registrations=False)
@@ -4013,7 +3923,7 @@ def _check_for_ask(config, binding, plan, args):
     elapsed (a send at the deadline is allowed; one instant before it refuses)."""
     from datetime import datetime, timezone
 
-    from . import comms as comms_module
+    from .. import comms as comms_module
 
     index = comms_module.build_ask_index(_comms_records(args))
     ask = index.get(args.for_ask)
@@ -4030,7 +3940,7 @@ def _check_for_ask(config, binding, plan, args):
 
 def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
-    from . import boards
+    from .. import boards
 
     reader = boards.default_board_reader(
         cache_dir=args.cache_dir,
@@ -4042,12 +3952,12 @@ def _board_command(args) -> int:
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board)
         if args.json:
-            print(json.dumps({"watermark": {str(k): v for k, v in marks.items()},
+            emitter.out(json.dumps({"watermark": {str(k): v for k, v in marks.items()},
                               "cache": reader.stats}, sort_keys=True))
         else:
             for segment, comment_id in marks.items():
-                print(f"issue {segment}: {comment_id}")
-            print(f"cache: requests={reader.stats['requests']} "
+                emitter.out(f"issue {segment}: {comment_id}")
+            emitter.out(f"cache: requests={reader.stats['requests']} "
                   f"hits={reader.stats['cache_hits']} misses={reader.stats['cache_misses']}")
         return 0
     extra_types = (load_workspace(args.root, validate_registrations=False)
@@ -4069,7 +3979,7 @@ def _board_command(args) -> int:
         messages, proposed_scan = _tail_view(result, args.tail)
         unparsed_requests = None
         if args.fail_on_unparsed_requests:
-            from . import contribution
+            from .. import contribution
             unparsed_requests = contribution.count_unparsed_request_comments(result.messages)
         if args.json:
             payload = {
@@ -4088,27 +3998,27 @@ def _board_command(args) -> int:
                 } for m in messages]}
             if unparsed_requests is not None:
                 payload["unparsed_request_comments"] = unparsed_requests
-            print(json.dumps(payload, sort_keys=True))
+            emitter.out(json.dumps(payload, sort_keys=True))
         else:
             for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
-                print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
+                emitter.out(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
                 if m.provenance is not None:
-                    print(f"original: {m.provenance.status}; "
+                    emitter.out(f"original: {m.provenance.status}; "
                           f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
                           f"sha256={m.provenance.digest}")
-                print(m.body, end="\n" if not m.body.endswith("\n") else "")
+                emitter.out(m.body, end="\n" if not m.body.endswith("\n") else "")
             scan = " ".join(f"{k}:{v}" for k, v in sorted(proposed_scan.items()))
-            print(f"proposed scan: {scan or '(none)'}")
-            print(f"cache: requests={result.cache_stats['requests']} "
+            emitter.out(f"proposed scan: {scan or '(none)'}")
+            emitter.out(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
                   f"misses={result.cache_stats['cache_misses']}")
             if unparsed_requests is not None:
-                print(f"unparsed REQUEST-like comments: {unparsed_requests}")
+                emitter.out(f"unparsed REQUEST-like comments: {unparsed_requests}")
         return 1 if unparsed_requests else 0
     # watch
-    from .hosts import Binding, BindingStore
+    from ..hosts import Binding, BindingStore
 
     if not args.to_session:
         raise ValueError("board watch requires --to-session for the exact controller binding")
@@ -4127,7 +4037,7 @@ def _board_command(args) -> int:
         reader, BindingStore(args.state_dir), binding, state,
         capture=args.capture_watermark, **policy)
     if args.json:
-        print(json.dumps({
+        emitter.out(json.dumps({
             "outcome": result.outcome.status if result.outcome else None,
             "binding": {"binding_id": binding.binding_id,
                         "generation": binding.generation, "session": binding.session},
@@ -4145,21 +4055,21 @@ def _board_command(args) -> int:
             "cache": result.read.cache_stats}, sort_keys=True))
     else:
         for m in result.read.messages:
-            print(f"#{m.comment_id} issue {m.segment_issue} {m.classification}: {m.reason}")
-        print(f"outcome: {result.outcome.status if result.outcome else '(no batch)'}")
-        print(f"frontier: issue {result.state.frontier_segment} "
+            emitter.out(f"#{m.comment_id} issue {m.segment_issue} {m.classification}: {m.reason}")
+        emitter.out(f"outcome: {result.outcome.status if result.outcome else '(no batch)'}")
+        emitter.out(f"frontier: issue {result.state.frontier_segment} "
               f"comment {result.state.frontier_comment_id}")
-        print(f"pending: {len(result.pending)}")
+        emitter.out(f"pending: {len(result.pending)}")
         if result.next_mover:
-            print(f"next mover: {result.next_mover}")
+            emitter.out(f"next mover: {result.next_mover}")
     return 3 if result.pending else 0
 
 
 def _host_command(args) -> int:
     """`otto host ...` (HB-3). Exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked."""
     from hashlib import sha256
-    from .hosts import Binding, BindingStore, get_adapter
-    from .hosts.base import DeliveryResult, DeliveryStatus, LivenessStatus
+    from ..hosts import Binding, BindingStore, get_adapter
+    from ..hosts.base import DeliveryResult, DeliveryStatus, LivenessStatus
 
     if not args.state_dir and args.host_command != "capabilities":
         raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
@@ -4167,14 +4077,14 @@ def _host_command(args) -> int:
         args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     store = BindingStore(args.state_dir) if args.state_dir else None
     if args.host_command == "controller-serve":
-        from .hosts.omp_controller import ControllerError, serve_controller
+        from ..hosts.omp_controller import ControllerError, serve_controller
         try:
             serve_controller(store, args.omp_executable)
         except (ControllerError, OSError) as exc:
             raise ValueError(str(exc)) from exc
         return 0
     if args.host_command == "controller-shutdown":
-        from .hosts.omp_controller import ControllerError, OmpControllerAdapter
+        from ..hosts.omp_controller import ControllerError, OmpControllerAdapter
         try:
             OmpControllerAdapter(store=store).shutdown()
         except (ControllerError, OSError) as exc:
@@ -4182,7 +4092,7 @@ def _host_command(args) -> int:
         return 0
     backend = None
     if args.base_url:
-        from .hosts.omp_relay import CdpRelayBackend
+        from ..hosts.omp_relay import CdpRelayBackend
         backend = CdpRelayBackend(args.base_url)
     adapter = get_adapter(args.adapter, store=store, backend=backend)
 
@@ -4200,10 +4110,10 @@ def _host_command(args) -> int:
 
     def emit(payload, code):
         if args.json:
-            print(json.dumps(payload, sort_keys=True))
+            emitter.out(json.dumps(payload, sort_keys=True))
         else:
             for key, value in payload.items():
-                print(f"{key}: {value}")
+                emitter.out(f"{key}: {value}")
         return code
 
     def delivery_code(status):
@@ -4299,84 +4209,11 @@ def _host_command(args) -> int:
     raise ValueError(f"unknown host command: {cmd}")
 
 
-def _render_schedule(payload: dict) -> str:
-    """One compact human summary; the `--json` payload stays the machine contract."""
-    if "error" in payload:
-        return f"schedule refused: {payload['error']}"
-    action = payload.get("action")
-    if action == "list":
-        lines = [f"backend: {payload.get('backend') or 'none'}  "
-                 f"state: {payload['state_dir']}  count: {payload['count']}"]
-        for entry in payload["schedules"]:
-            lines.append(f"  {entry['name']}: {entry['interval']} -> {entry['observed']} "
-                         f"(enabled={entry.get('enabled')}) {entry.get('unit_name', '')}")
-        if payload.get("warning"):
-            lines.append(f"  WARNING: {payload['warning']}")
-        return "\n".join(lines)
-    if action == "doctor":
-        lines = [f"doctor: {payload['status']} (backend {payload.get('backend')})"]
-        lines += [f"  {check['check']}: {check.get('detail', check.get('observed', ''))}"
-                  for check in payload["checks"]]
-        lines += [f"  {warning}" for warning in payload["warnings"]]
-        if payload.get("reason"):
-            lines.append(f"  {payload['reason']}")
-        return "\n".join(lines)
-    if action == "add":
-        schedule = payload["schedule"]
-        lines = [f"{'planned (not installed)' if payload['dry_run'] else 'installed'} "
-                 f"{schedule['name']} every {schedule['interval']} as "
-                 f"{schedule['unit_name']} (backend {payload['backend']})"]
-        for item in payload["rendered"]:
-            lines.append(f"--- {item['path']}")
-            lines += item["content"].rstrip("\n").splitlines()
-        return "\n".join(lines)
-    if action == "remove":
-        return (f"removed {payload['name']}" if payload["removed"]
-                else f"nothing to remove: no schedule named {payload['name']}")
-    return (f"{action}d {payload['name']} (enabled={payload['enabled']}) "
-            f"under {payload['backend']}")
-
-
 def _schedule_command(args) -> int:
     """`otto schedule ...`: durable OS-backed check-ins (exit 0 ok, 1 refused, 3 blocked)."""
-    from .hosts.linux_scheduler import (DEFAULT_TIMEOUT_SEC, Paths, ScheduleError,
-                                        Scheduler, SchedulerUnavailable)
+    from ..hosts import linux_scheduler
 
-    def emit(payload, code):
-        print(json.dumps(payload, indent=2, sort_keys=True) if args.json
-              else _render_schedule(payload))
-        return code
-
-    try:
-        scheduler = Scheduler(Paths.resolve(state_dir=args.state_dir,
-                                            unit_dir=args.unit_dir),
-                              backend=args.backend)
-        command = args.schedule_command
-        if command == "add":
-            payload = scheduler.add(
-                name=args.name, command=args.run_command, schedule=args.interval,
-                working_dir=args.working_dir, timeout_sec=args.timeout or DEFAULT_TIMEOUT_SEC,
-                log_path=args.log_path, lock_path=args.lock_path, dry_run=args.dry_run)
-        elif command == "list":
-            payload = scheduler.list()
-        elif command in ("enable", "disable"):
-            toggle = scheduler.enable if command == "enable" else scheduler.disable
-            payload = toggle(args.name, dry_run=args.dry_run)
-        elif command == "remove":
-            payload = scheduler.remove(args.name, dry_run=args.dry_run)
-        elif command == "doctor":
-            payload = scheduler.doctor()
-        else:
-            raise ScheduleError(f"unknown schedule command: {command}")
-    except SchedulerUnavailable as exc:
-        return emit({"ok": False, "error": str(exc), "status": "blocked"}, 3)
-    except ScheduleError as exc:
-        return emit({"ok": False, "error": str(exc)}, 1)
-    if payload.get("action") == "doctor":
-        return emit(payload, {"ok": 0, "warn": 1, "blocked": 3}[payload["status"]])
-    if payload.get("action") == "list" and not payload.get("ok"):
-        return emit(payload, 3)
-    return emit(payload, 0)
+    return schedule_handler.run(args, out=emitter.out, linux_scheduler=linux_scheduler)
 
 
 def _declared_check_in(root: Path) -> str | None:
@@ -4391,7 +4228,7 @@ def _declared_check_in(root: Path) -> str | None:
         (root / "otto.toml").lstat()
     except FileNotFoundError:
         return None
-    from .config import _read_validator
+    from ..config import _read_validator
 
     return _read_validator(root).declaration()[0].orchestration.check_in
 
@@ -4409,17 +4246,17 @@ def _schedules_command(args) -> int:
     if args.briefs[:1] == ["export"]:
         return _schedules_export_command(args)
     if args.format is not None or args.out is not None:
-        print("otto schedules: --format/--out are only valid with 'otto schedules "
-              "export'", file=sys.stderr)
+        emitter.err("otto schedules: --format/--out are only valid with 'otto schedules "
+              "export'")
         return 2
     import glob
 
-    from .config import DEFAULT_CHECK_IN, _DURATION
-    from .runtime.schedules import derive_from_paths, empty_table
+    from ..config import DEFAULT_CHECK_IN, _DURATION
+    from ..runtime.schedules import derive_from_paths, empty_table
 
     if args.default_check_in is not None and not _DURATION.fullmatch(args.default_check_in):
-        print("otto schedules: --default-check-in must be a duration such as '3h' or "
-              f"'30m': {args.default_check_in!r}", file=sys.stderr)
+        emitter.err("otto schedules: --default-check-in must be a duration such as '3h' or "
+              f"'30m': {args.default_check_in!r}")
         return 2
 
     candidates: list[Path] = []
@@ -4457,8 +4294,7 @@ def _schedules_command(args) -> int:
         except (OSError, ValueError) as exc:
             # A declaration that exists but cannot be read or is invalid is a
             # refusal, never a silently invented cadence (C9 invariant (c)).
-            print(f"otto schedules: the workspace declaration is invalid: {exc}",
-                  file=sys.stderr)
+            emitter.err(f"otto schedules: the workspace declaration is invalid: {exc}")
             return 3
         # No workspace declaration to read: the config default stands.
         default_check_in = DEFAULT_CHECK_IN if declared is None else declared
@@ -4466,7 +4302,7 @@ def _schedules_command(args) -> int:
     table = (derive_from_paths(paths, default_check_in=default_check_in)
              if paths else empty_table())
     if args.json:
-        print(json.dumps(table, indent=2, sort_keys=True))
+        emitter.out(json.dumps(table, indent=2, sort_keys=True))
     else:
         _render_derived_schedules(table, default_check_in)
     return 0
@@ -4483,28 +4319,27 @@ def _schedules_export_command(args) -> int:
     export the pinned consumer could not read is refused here rather than
     discovered downstream.
     """
-    from .config import load_workspace
-    from .runtime.schedules import export_relay_projection, read_relay_projection
+    from ..config import load_workspace
+    from ..runtime.schedules import export_relay_projection, read_relay_projection
 
     if args.format != "relay":
-        print("otto schedules export: --format relay is required", file=sys.stderr)
+        emitter.err("otto schedules export: --format relay is required")
         return 2
     try:
         workspace = load_workspace(args.root, validate_registrations=False)
     except (OSError, ValueError) as exc:
-        print(f"otto schedules export: the workspace declaration is invalid: {exc}",
-              file=sys.stderr)
+        emitter.err(f"otto schedules export: the workspace declaration is invalid: {exc}")
         return 3
     try:
         projection = read_relay_projection(
             export_relay_projection(workspace, bindings=workspace.config.comms.bindings))
     except (ValueError, TypeError) as exc:
-        print(f"otto schedules export: {exc}", file=sys.stderr)
+        emitter.err(f"otto schedules export: {exc}")
         return 3
     payload = json.dumps(projection, indent=2, sort_keys=True) + "\n"
     if args.out is not None:
         args.out.write_text(payload, encoding="utf-8")
-        print(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
+        emitter.out(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
               f"{len(projection['slots'])} slot(s) to {args.out}")
     else:
         sys.stdout.write(payload)
@@ -4514,13 +4349,13 @@ def _schedules_export_command(args) -> int:
 def _render_derived_schedules(table: dict, default_check_in: str) -> None:
     """One line per derived slot; the ``--json`` payload stays HB-3's contract."""
     slots = table["slots"]
-    print(f"otto schedules: {len(slots)} slot(s) (default check-in {default_check_in})")
+    emitter.out(f"otto schedules: {len(slots)} slot(s) (default check-in {default_check_in})")
     if not slots:
-        print("  no lane scheduled: no running otto-schedule brief, or an unreadable one")
+        emitter.out("  no lane scheduled: no running otto-schedule brief, or an unreadable one")
         return
     for row in slots:
         minutes = ", ".join(f":{n:02d}" for n in row["due_minutes"])
-        print(f"  {row['binding_id']} gen {row['generation']} "
+        emitter.out(f"  {row['binding_id']} gen {row['generation']} "
               f"[{row['run']} / {row['role']} / session {row['session']}] "
               f"hourly at {minutes} {row['timezone']} — {row['source']}")
 
@@ -4535,15 +4370,15 @@ def _adherence_command(args) -> int:
     """
     from datetime import datetime, timedelta, timezone
 
-    from .adherence import evaluate, read_ticks, window_key, window_start
+    from ..adherence import evaluate, read_ticks, window_key, window_start
 
     record = Path(args.record).expanduser() if args.record else Path("control/adherence.jsonl")
     window_seconds = args.window_seconds
     if window_seconds <= 0:
-        print("otto adherence: --window-seconds must be positive", file=sys.stderr)
+        emitter.err("otto adherence: --window-seconds must be positive")
         return 2
     if args.windows <= 0:
-        print("otto adherence: --windows must be positive", file=sys.stderr)
+        emitter.err("otto adherence: --windows must be positive")
         return 2
 
     moment = datetime.now(timezone.utc)
@@ -4551,7 +4386,7 @@ def _adherence_command(args) -> int:
         try:
             moment = datetime.fromisoformat(str(args.now).replace("Z", "+00:00"))
         except ValueError as exc:
-            print(f"otto adherence: --now is not a timestamp: {exc}", file=sys.stderr)
+            emitter.err(f"otto adherence: --now is not a timestamp: {exc}")
             return 2
 
     ticks, error = read_ticks(record)
@@ -4569,17 +4404,17 @@ def _adherence_command(args) -> int:
     report["record"] = str(record)
 
     if args.json:
-        print(json.dumps(report, indent=2, sort_keys=True))
+        emitter.out(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["state"] == "GREEN" else 1
 
-    print(f"otto adherence: {report['state']} — {len(lanes)} lane(s), "
+    emitter.out(f"otto adherence: {report['state']} — {len(lanes)} lane(s), "
           f"{len(windows)} window(s) of {window_seconds}s (record: {record})")
     if error:
-        print(f"  unreadable record: {error}")
+        emitter.out(f"  unreadable record: {error}")
     for lane in report["lanes"]:
         age = lane["artifact_age_windows"]
         age_text = "no artifact" if age is None else f"artifact age {age} window(s)"
-        print(f"  {lane['lane']}: {lane['state']} — {age_text}")
+        emitter.out(f"  {lane['lane']}: {lane['state']} — {age_text}")
         for cell in lane["windows"]:
             digest = (cell.get("prompt_sha256") or "")[:12]
             body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
@@ -4587,25 +4422,25 @@ def _adherence_command(args) -> int:
             reason = f" ({cell['reason']})" if cell.get("reason") else ""
             peak = cell.get("max_concurrency")
             workers = f" workers={peak}" if peak is not None else ""
-            print(f"    {cell['window']} {cell['state']} "
+            emitter.out(f"    {cell['window']} {cell['state']} "
                   f"{cell.get('outcome') or '-'} {body}{workers}{reason}")
     return 0 if report["state"] == "GREEN" else 1
 
 
 def _routing_command(args) -> int:
     """`otto routing ...`: inspect and steer the durable model allocation."""
-    from .runtime import allocation as allocation_runtime
+    from ..runtime import allocation as allocation_runtime
 
     def emit(payload, code: int = 0) -> int:
         if not args.json and args.routing_command == "status":
-            print(allocation_runtime.format_status_table(payload))
+            emitter.out(allocation_runtime.format_status_table(payload))
         else:
-            print(json.dumps(payload, indent=2, sort_keys=True))
+            emitter.out(json.dumps(payload, indent=2, sort_keys=True))
         return code
 
     command = args.routing_command
     if command == "status":
-        from .runtime import launch as launch_runtime
+        from ..runtime import launch as launch_runtime
 
         return emit(allocation_runtime.status_report(
             routing_path=args.routing, allocation_path=args.allocation,
@@ -4633,7 +4468,7 @@ def _routing_command(args) -> int:
         if kind == "project-override":
             kind = "override"
             if not project:
-                print("error: clear project-override needs --project <slug>", file=sys.stderr)
+                emitter.err("error: clear project-override needs --project <slug>")
                 return 2
         cleared = allocation_runtime.clear_state(kind, args.key, scope=_routing_scope(args),
                                                  project=project, state_path=_routing_state_path(args))
@@ -4687,7 +4522,7 @@ def _routing_switch(args) -> dict:
     ``--route`` (``--project`` narrows it); ``--lane``/``--owner`` are recorded
     for provenance. ``--dry-run`` reports the plan and writes nothing.
     """
-    from .runtime import routing as routing_runtime
+    from ..runtime import routing as routing_runtime
 
     reason = args.reason or ""
     scoped = [f"{key}={value}" for key, value in
@@ -4716,7 +4551,7 @@ def _routing_switch(args) -> dict:
                                   and previous is not None and previous != args.to),
         }
 
-    from .runtime import allocation as allocation_runtime
+    from ..runtime import allocation as allocation_runtime
 
     switch = None
     if args.session and args.compact:
@@ -4750,8 +4585,8 @@ def _launch_permission_resolver(root, role):
     stratum, so the join stays one-directional. ``None`` for a directory that
     declares no workspace at all.
     """
-    from .config import load_workspace
-    from .correspondence import resolve_declared_line
+    from ..config import load_workspace
+    from ..correspondence import resolve_declared_line
 
     if not (Path(root) / "otto.toml").is_file():
         return None
@@ -4761,13 +4596,13 @@ def _launch_permission_resolver(root, role):
 
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
-    from .runtime import launch as launch_runtime
+    from ..runtime import launch as launch_runtime
 
     workspace_root = args.workspace if args.workspace is not None else args.root
     try:
         resolver = _launch_permission_resolver(workspace_root, args.role)
     except (OSError, ValueError) as exc:
-        print(f"launch refused: standing-permission ledger: {exc}", file=sys.stderr)
+        emitter.err(f"launch refused: standing-permission ledger: {exc}")
         return 1
     payload = launch_runtime.launch_role(
         role=args.role, target=args.target,
@@ -4789,22 +4624,21 @@ def _launch_command(args) -> int:
         stream=sys.stderr if args.json else None)
 
     if args.json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        emitter.out(json.dumps(payload, indent=2, sort_keys=True))
         return 0 if payload["ok"] else 1
     if not payload["ok"]:
-        print(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}",
-              file=sys.stderr)
+        emitter.err(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}")
         return 1
     # The launcher renders its own one-screen result, so the human line and the
     # `--json` payload cannot disagree. A `printed` backend already wrote the
     # whole copy-paste block to stdout ahead of this summary.
-    print(payload["summary"], end="")
+    emitter.out(payload["summary"], end="")
     return 0
 
 
 def _claim_command(args) -> int:
     """`otto claim`: redeem one appointment into custody (exit 0 redeemed, 1 refused)."""
-    from .runtime import launch as launch_runtime
+    from ..runtime import launch as launch_runtime
 
     payload = launch_runtime.claim_role(
         appointment_id=args.appointment,
@@ -4812,15 +4646,15 @@ def _claim_command(args) -> int:
         state_dir=args.state_dir, receipt_path=args.receipt_file)
 
     if args.json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        emitter.out(json.dumps(payload, indent=2, sort_keys=True))
         return 0 if payload["ok"] else 1
     if not payload["ok"]:
-        print(f"claim refused ({payload['reason']}): {payload['detail']}", file=sys.stderr)
+        emitter.err(f"claim refused ({payload['reason']}): {payload['detail']}")
         return 1
-    print(payload["summary"], end="")
+    emitter.out(payload["summary"], end="")
     if payload.get("receipt_path"):
-        print(f"receipt written: {payload['receipt_path']}")
-    print(payload["receipt_markdown"], end="")
+        emitter.out(f"receipt written: {payload['receipt_path']}")
+    emitter.out(payload["receipt_markdown"], end="")
     return 0
 
 
@@ -4829,7 +4663,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.version:
-        print(f"otto {__version__}")
+        emitter.out(f"otto {__version__}")
         return 0
     if args.command is None:
         exits.refuse("a command is required", parser=parser)
@@ -4837,10 +4671,10 @@ def main(argv: list[str] | None = None) -> int:
         exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
     try:
         if args.command == "plan":
-            from .plan_cli import run as run_plan
+            from ..plan_cli import run as run_plan
             return run_plan(args)
         if args.command in ("today", "work"):
-            from .dated_cli import run as run_dated
+            from ..dated_cli import run as run_dated
             return run_dated(args)
         if args.command == "new":
             if args.directory == Path(_PROJECT_MODE):
@@ -4856,9 +4690,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "setup":
             return _setup_command(args)
         if args.command == "settings":
-            from .config import _read_validator
+            from ..config import _read_validator
             config, _, _ = _read_validator(args.root).declaration()
-            print(json.dumps(_effective_settings(config), indent=2))
+            emitter.out(json.dumps(_effective_settings(config), indent=2))
             return 0
         if args.command == "upgrade":
             return _upgrade_command(args)
@@ -4866,7 +4700,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 (args.root / "otto.toml").lstat()
             except FileNotFoundError:
-                print("no otto.toml found", file=sys.stderr)
+                emitter.err("no otto.toml found")
                 return 0
         if args.command == "agent-test":
             return agent_tests.run(args.root, args,
@@ -4874,7 +4708,7 @@ def main(argv: list[str] | None = None) -> int:
                                        load_workspace(args.root, validate_registrations=False),
                                        package_root=PACKAGE_ROOT))
         if args.command == "calibrate":
-            from .calibration import cli as calibration_cli
+            from ..calibration import cli as calibration_cli
             return calibration_cli.run(args)
         if args.command == "guidance":
             return _guidance(args, compose_workspace(
@@ -4888,22 +4722,22 @@ def main(argv: list[str] | None = None) -> int:
                                         include_shared=not args.no_shared,
                                         composed=compose_workspace(workspace,
                                                                    package_root=PACKAGE_ROOT))
-            print(render_workstreams(result, args.format), end="")
+            emitter.out(render_workstreams(result, args.format), end="")
             return 0
         if args.command == "impact":
-            from .impact import run
+            from ..impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "packs":
-            from . import config as workspace_config
-            from .pack_cli import run as packs_run
+            from .. import config as workspace_config
+            from ..pack_cli import run as packs_run
             # The P2 commit boundary is the engine module ``transitions`` (the
             # layer ``application`` only re-exports); ``otto/cli.py`` already
             # imports it, so injecting it here keeps ``otto.pack_cli`` — and
             # ``otto.application`` — out of the frozen core-path SCC.
             return packs_run(args.root, args, workspace_config, commit_boundary=transitions)
         if args.command == "tool":
-            from . import config as workspace_config
-            from .pack_cli import run_tool as tool_run
+            from .. import config as workspace_config
+            from ..pack_cli import run_tool as tool_run
             return tool_run(args.root, args, workspace_config)
         if args.command == "gh":
             return _gh(args)
@@ -4918,7 +4752,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
-            from .runs import run_command
+            from ..runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)
             return run_command(workspace, args,
                                composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
@@ -4932,10 +4766,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.board_command == "reset-reserved":
                 return _board_reset_reserved(args)
             if args.board_command == "health":
-                from .health import run_health_command
+                from ..health import run_health_command
                 return run_health_command(args)
             if args.board_command == "outstanding":
-                from .correspondence import run_outstanding_command
+                from ..correspondence import run_outstanding_command
                 return run_outstanding_command(args)
             return _board_command(args)
         if args.command == "comms":
@@ -4949,7 +4783,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "routing":
             return _routing_command(args)
         if args.command == "usage":
-            from .usage import run_usage_command
+            from ..usage import run_usage_command
             return run_usage_command(args)
         if args.command == "task":
             workspace = load_workspace(args.root, validate_registrations=False)
@@ -4959,33 +4793,43 @@ def main(argv: list[str] | None = None) -> int:
                 return _task_admission_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
         if args.command == "wake-role":
-            from .wake import run_wake_command
+            from ..wake import run_wake_command
             return run_wake_command(args)
         if args.command == "lanes":
-            from .lanes import run_lanes_command
+            from ..lanes import run_lanes_command
             return run_lanes_command(args)
         if args.command == "schedules":
             return _schedules_command(args)
         if args.command == "adherence":
             return _adherence_command(args)
         if args.command == "host-profile":
-            from .host_profile import run_host_profile_command
+            from ..host_profile import run_host_profile_command
             return run_host_profile_command(args)
         if args.command == "host":
             return _host_command(args)
         if args.command == "schedule":
             return _schedule_command(args)
         if args.command == "session":
-            from .hosts.session_index import run_session_command
+            from ..hosts.session_index import run_session_command
             return run_session_command(args)
         if args.command == "chat":
             return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(str(exc), file=sys.stderr)
+        emitter.err(str(exc))
         return 1
 
 
-if __name__ == "__main__":
+def console() -> None:
+    """Run ``main`` and exit with its status — the ``python -m otto.cli`` door.
+
+    The console script (``otto = otto.cli:main``) calls ``main`` directly;
+    ``python -m otto.cli`` runs ``otto/cli/__main__.py``, which calls this. Both
+    route the process status through the one helper, ``otto.exits.run``.
+    """
     exits.run(main)
+
+
+if __name__ == "__main__":
+    console()

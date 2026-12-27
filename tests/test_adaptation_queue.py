@@ -584,7 +584,7 @@ class NoSecondQueueOrSchedulerTests(unittest.TestCase):
         source = (REPO_ROOT / "otto" / "pack_cli.py").read_text(encoding="utf-8")
         for verb in ('"status"', '"decline"', '"reopen"'):
             self.assertIn(verb, source)
-        cli = (REPO_ROOT / "otto" / "cli.py").read_text(encoding="utf-8")
+        cli = (REPO_ROOT / "otto" / "cli" / "__init__.py").read_text(encoding="utf-8")
         self.assertNotIn("adaptations", cli)
 
 
