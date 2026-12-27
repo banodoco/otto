@@ -343,10 +343,21 @@ def run(root, args):
         return 0
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_arguments(parser)
-    try:
-        sys.exit(run(Path.cwd(), parser.parse_args()))
-    except INVALID as exc:
-        sys.exit(str(exc))
+    return run(Path.cwd(), parser.parse_args())
+
+
+if __name__ == "__main__":
+    if __package__:
+        from . import exits
+        try:
+            exits.run(main)
+        except INVALID as exc:
+            exits.refuse(str(exc), code=exits.FAILURE)
+    else:
+        # CI extracts this single file and runs it with python -I. There is
+        # no trusted package to import. Propagate any failed check or parse.
+        if main():
+            raise RuntimeError("Project CI verification failed")

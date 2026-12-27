@@ -133,7 +133,14 @@ class ProjectChangesTests(unittest.TestCase):
         return dest
 
     def cli(self, *args, **env):
-        return subprocess.run([sys.executable, "-I", ROOT / "otto/project_ci.py", *args],
+        # Match both entry points. Classification must work with just the
+        # extracted file. Execution and audit have the package.
+        if args[0] == "plan":
+            command = ["-I", ROOT / "otto/project_ci.py"]
+        else:
+            command = ["-P", "-m", "otto.project_ci"]
+            env["PYTHONPATH"] = str(ROOT)
+        return subprocess.run([sys.executable, *command, *args],
                               env={**os.environ, **env}, capture_output=True, text=True)
 
     def test_policy_union_and_changes_to_controls(self):
@@ -234,7 +241,9 @@ class ProjectChangesTests(unittest.TestCase):
         for option, value in [("--tree", head), ("--scope", "project"), ("--projects", "alpha")]:
             self.assertNotEqual(self.cli("run", option, value).returncode, 0)
         self.tasks.write_text("uncommitted")
-        self.assertIn("clean tracked checkout", self.cli("run").stderr)
+        refused = self.cli("run")
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(refused.stderr.strip(), "focused checks require a clean tracked checkout")
         self.git("restore", str(self.tasks))
         proc = self.cli("run", "--projects", "beta", "--tree", tree, "--scope", "tasks",
                         "--receipt", "report.json")

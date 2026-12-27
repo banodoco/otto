@@ -186,7 +186,9 @@ FLAT_MODULES = {
     # ``task_events_cli`` is the ``otto task-events`` command surface (UP-5): like
     # ``dated_cli``/``plan_cli`` it binds an engine store to a parser and handler,
     # so ``cli`` reaches the event ref through ``application`` and no lower.
-    "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli",
+    # ``project_ci`` is the ``otto ci`` command surface: it plans a merge's scope
+    # from trusted Git inputs, so it too sits in ``application``.
+    "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli project_ci",
     # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 
