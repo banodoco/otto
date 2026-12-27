@@ -68,6 +68,7 @@ from otto.controller.runner import (  # noqa: E402
     load_schedules,
     wake_role_conflicts,
 )
+from otto.controller.config import load_controller_config  # noqa: E402
 from otto.controller.shadow import Decision, ShadowLedger, diff_shadow_decisions  # noqa: E402
 
 SCHEDULE = "nightly-orchestrator"
@@ -559,7 +560,8 @@ class ParityDiffTest(unittest.TestCase):
         result = diff_shadow_decisions([self.decision()], production)
         self.assertTrue(result["parity"])
         for key in ("missing_in_production", "missing_in_shadow", "action_mismatch",
-                    "otto_view_mismatch"):
+                    "otto_view_mismatch", "unresolved", "duplicate_shadow_keys",
+                    "duplicate_production_keys"):
             self.assertEqual([], result[key])
 
     def test_an_unexplained_missing_run_breaks_parity(self):
@@ -589,12 +591,34 @@ class ParityDiffTest(unittest.TestCase):
         self.assertFalse(result["parity"])
         self.assertEqual(1, len(result["missing_in_shadow"]))
 
-    def test_an_unresolved_decision_is_never_counted_as_parity_evidence(self):
+    def test_an_unresolved_decision_is_surfaced_and_never_a_false_pass(self):
+        # Owner Finding 4.3: the diff must **not** drop an unresolved evaluation.
+        # An empty (or unresolved-only) pair of inputs must never read as parity.
         unresolved = Decision(schedule_id=SCHEDULE, canonical_utc_slot=SLOT,
                               action="unresolved", reason="pulse contract failed")
         result = diff_shadow_decisions([unresolved], [])
-        self.assertTrue(result["parity"], "an unresolved evaluation proves nothing either way")
+        self.assertFalse(result["parity"], "an unresolved evaluation cannot prove parity")
         self.assertEqual([], result["missing_in_production"])
+        self.assertEqual(f"{SCHEDULE}@{SLOT}", result["unresolved"][0]["key"])
+        self.assertEqual("pulse contract failed", result["unresolved"][0]["shadow_reason"])
+
+    def test_a_duplicate_shadow_key_is_reported_and_breaks_parity(self):
+        # Two shadow decisions for one slot are self-contradictory; the diff
+        # surfaces the duplicate rather than collapsing it last-write-wins.
+        production = [{"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT, "action": "reserve"}]
+        result = diff_shadow_decisions([self.decision(), self.decision(action="skip_spent")],
+                                       production)
+        self.assertFalse(result["parity"])
+        self.assertEqual([f"{SCHEDULE}@{SLOT}"], result["duplicate_shadow_keys"])
+
+    def test_a_duplicate_production_key_is_reported_and_breaks_parity(self):
+        production = [
+            {"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT, "action": "reserve"},
+            {"schedule_id": SCHEDULE, "canonical_utc_slot": SLOT, "action": "skip_spent"},
+        ]
+        result = diff_shadow_decisions([self.decision()], production)
+        self.assertFalse(result["parity"])
+        self.assertEqual([f"{SCHEDULE}@{SLOT}"], result["duplicate_production_keys"])
 
 
 class WakeRoleConsistencyTest(unittest.TestCase):
@@ -790,6 +814,52 @@ class DeploymentSurfaceTest(unittest.TestCase):
             self.assertIn("unchanged:", second.stderr)
             self.assertNotIn("wrote:", second.stderr)
 
+    def test_the_linux_surface_binds_the_pulse_workspace_and_config(self):
+        # Owner Finding 4.2: ``otto task pulse`` reads a *dispatch-enabled*
+        # workspace (``dev/otto.toml``), never the checkout root, and the leaf
+        # loads the strict 0600 host-local config.
+        files = self._files("linux")
+        service = next(body for path, body in files.items() if path.endswith(".service"))
+        self.assertRegex(service, r"Environment=OTTO_CONTROLLER_WORKSPACE=\S*/dev\b")
+        self.assertIn("Environment=OTTO_CONTROLLER_CONFIG=", service)
+
+    def test_the_macos_surface_binds_the_pulse_workspace_and_config(self):
+        import plistlib
+
+        files = self._files("darwin")
+        (path, body), = files.items()
+        env = plistlib.loads(body.encode("utf-8"))["EnvironmentVariables"]
+        self.assertTrue(env["OTTO_CONTROLLER_WORKSPACE"].endswith("/dev"),
+                        env["OTTO_CONTROLLER_WORKSPACE"])
+        self.assertIn("OTTO_CONTROLLER_CONFIG", env)
+
+    def test_the_installer_refuses_a_config_that_is_not_mode_0600(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "controller.toml"
+            config.write_text("holder = 'host-a'\n", encoding="utf-8")
+            config.chmod(0o644)
+            result = subprocess.run(
+                ["bash", str(self.INSTALL), "--print", "--platform", "linux",
+                 "--config", str(config)], capture_output=True, text=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("0600", result.stderr)
+
+    def test_the_installer_accepts_a_0600_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "controller.toml"
+            config.write_text("holder = 'host-a'\n", encoding="utf-8")
+            config.chmod(0o600)
+            rendered = self._render("linux", "--config", str(config))
+            self.assertIn("OTTO_CONTROLLER_CONFIG=" + str(config), rendered)
+
+    def test_the_installer_refuses_a_workspace_without_an_otto_toml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                ["bash", str(self.INSTALL), "--print", "--platform", "linux",
+                 "--workspace", tmp], capture_output=True, text=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("otto.toml", result.stderr)
+
     def test_the_macos_surface_is_observer_only(self):
         import plistlib
 
@@ -818,6 +888,52 @@ class DeploymentSurfaceTest(unittest.TestCase):
             rendered = self._render(platform).lower()
             for marker in ("aws_", "secret", "password", "token", "api_key"):
                 self.assertNotIn(marker, rendered, f"{platform} surface names {marker!r}")
+
+
+class ControllerConfigTest(unittest.TestCase):
+    """P4-6b: the leaf reads host-local authority strictly (0600, known keys).
+
+    ``controller.toml`` is the one place machine bindings live; it is never a
+    credential, never committed, and never silently accepted when malformed.
+    """
+
+    def _config(self, tmp: str, text: str = "holder = 'host-a'\n", mode: int = 0o600) -> Path:
+        path = Path(tmp) / "controller.toml"
+        path.write_text(text, encoding="utf-8")
+        path.chmod(mode)
+        return path
+
+    def test_a_missing_config_is_an_empty_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual({}, load_controller_config(Path(tmp) / "absent.toml"))
+
+    def test_a_0600_config_loads_its_known_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._config(tmp, "holder = 'host-a'\nworkspace = '/srv/dev'\n")
+            self.assertEqual({"holder": "host-a", "workspace": "/srv/dev"},
+                             load_controller_config(path))
+
+    def test_a_config_that_is_not_0600_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ControllerRefused) as caught:
+                load_controller_config(self._config(tmp, mode=0o644))
+            self.assertIn("0600", str(caught.exception))
+
+    def test_an_unknown_key_is_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ControllerRefused) as caught:
+                load_controller_config(self._config(tmp, "holder = 'host-a'\nbogus = 1\n"))
+            self.assertIn("bogus", str(caught.exception))
+
+    def test_a_config_tracked_by_git_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, **IDENTITY}
+            subprocess.run(["git", "init", "-q", tmp], check=True, env=env)
+            path = self._config(tmp)
+            subprocess.run(["git", "-C", tmp, "add", "controller.toml"], check=True, env=env)
+            with self.assertRaises(ControllerRefused) as caught:
+                load_controller_config(path)
+            self.assertIn("git", str(caught.exception))
 
 
 class _FixedClock:
