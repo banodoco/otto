@@ -44,10 +44,14 @@ __all__ = [
     "DEFAULT_CHECK_IN_CADENCE",
     "CHECK_IN_QUESTIONS",
     "CHECK_IN_SCOPE",
+    "DISK_HYGIENE_WARN_PERCENT",
+    "DISK_HYGIENE_REFUSE_PERCENT",
+    "DISK_HYGIENE_STEPS",
     "LANE_ROLES",
     "COORDINATING_ROLES",
     "WhenPredicate",
     "CheckInPolicy",
+    "HostDisk",
     "WorkspaceContext",
     "ReleaseContext",
     "LaneContext",
@@ -390,6 +394,83 @@ CHECK_IN_QUESTIONS: tuple[str, ...] = (
     "external gate; otherwise execute it immediately instead of reporting passively.",
 )
 
+#: Host-disk thresholds for the check-in disk-hygiene contract: prompt at
+#: ``WARN`` percent used and refuse new work at ``REFUSE`` percent used. Held
+#: here so the durable rule and any rendered block cannot drift apart.
+DISK_HYGIENE_WARN_PERCENT = 70
+DISK_HYGIENE_REFUSE_PERCENT = 90
+
+#: The durable disk-hygiene rule each continuing check-in carries. When the host
+#: reports disk at or above :data:`DISK_HYGIENE_WARN_PERCENT`, cleaning finished
+#: worktrees and resolving dead branches is step 1 before new work -- and
+#: rebuildable caches on an active live-test worktree are never deleted on a
+#: timer. At :data:`DISK_HYGIENE_REFUSE_PERCENT` the role refuses new work once
+#: and flags the host owner rather than running into ``ENOSPC``.
+DISK_HYGIENE_STEPS: tuple[str, ...] = (
+    f"At or above {DISK_HYGIENE_WARN_PERCENT}% host disk used, step 1 (before "
+    "starting new work) is to inspect the top directories and worktrees and "
+    "clean finished/merged worktrees or push and resolve dead branches — never "
+    "delete rebuildable caches on an active live-test worktree.",
+    f"At or above {DISK_HYGIENE_REFUSE_PERCENT}% host disk used, refuse new work "
+    "and flag the host owner once instead of running into `ENOSPC`; the floor is "
+    "a safety net, not a cleanup trigger.",
+)
+
+
+@dataclass(frozen=True)
+class HostDisk:
+    """One host-disk observation a wake carries into its check-in.
+
+    ``used_percent`` is the whole-filesystem percentage in use; ``df`` is the
+    literal ``df -h /`` line; ``top`` names the largest directories or worktrees
+    and ``worktrees`` the per-worktree clean/merged vs dirty/unpushed status. The
+    summary is what makes the warn threshold actionable, so it travels with the
+    observation rather than being re-derived. ``None`` (no facts supplied) leaves
+    the runtime envelope byte-identical.
+    """
+
+    used_percent: float
+    df: str = ""
+    top: tuple[str, ...] = ()
+    worktrees: tuple[str, ...] = ()
+
+    @property
+    def warns(self) -> bool:
+        """Whether the warn threshold is met (clean before starting new work)."""
+        return self.used_percent >= DISK_HYGIENE_WARN_PERCENT
+
+    @property
+    def refuses(self) -> bool:
+        """Whether the refuse-new-work safety floor is met."""
+        return self.used_percent >= DISK_HYGIENE_REFUSE_PERCENT
+
+    def render(self) -> str:
+        """The compact host-disk block a check-in reads before starting work."""
+        if self.refuses:
+            verdict = (
+                f"**REFUSE new work** — {self.used_percent:.0f}% used meets the "
+                f"{DISK_HYGIENE_REFUSE_PERCENT}% safety floor; flag the host owner "
+                "once, then free space rather than running into `ENOSPC`.")
+        elif self.warns:
+            verdict = (
+                f"**CLEAN FIRST** — {self.used_percent:.0f}% used meets the "
+                f"{DISK_HYGIENE_WARN_PERCENT}% warn threshold; step 1 before new "
+                "work is to clean finished/merged worktrees or resolve dead "
+                "branches (never delete caches on an active live-test worktree).")
+        else:
+            verdict = (f"{self.used_percent:.0f}% used — below the "
+                       f"{DISK_HYGIENE_WARN_PERCENT}% warn threshold.")
+        lines = [f"**Host disk:** {verdict}"]
+        if self.df:
+            lines.append(f"  - `df -h /`: {self.df.strip()}")
+        if self.top:
+            lines.append("  - Largest directories/worktrees:")
+            lines.extend(f"      - {row}" for row in self.top)
+        if self.worktrees:
+            lines.append("  - Worktrees — clean/merged vs dirty/unpushed:")
+            lines.extend(f"      - {row}" for row in self.worktrees)
+        return "\n".join(lines) + "\n"
+
 
 @dataclass(frozen=True)
 class CheckInPolicy:
@@ -400,6 +481,7 @@ class CheckInPolicy:
     scope: str
     questions: tuple[str, ...] = CHECK_IN_QUESTIONS
     schedule_verified: bool = False
+    disk_hygiene: tuple[str, ...] = DISK_HYGIENE_STEPS
 
     def render(self) -> str:
         """The role's check-in block, cadence interpolated into each question."""
@@ -418,6 +500,8 @@ class CheckInPolicy:
             f"      {n}. {question.format(window=self.cadence)}"
             for n, question in enumerate(self.questions, 1)
         )
+        lines.append("  - Host-disk hygiene — act on this before starting new work:")
+        lines.extend(f"      - {step}" for step in self.disk_hygiene)
         return "\n".join(lines) + "\n"
 
 
