@@ -27,6 +27,7 @@ state                   may this ``(schedule_id, slot)`` run again?
 ``reserved``            no — the slot is spent, dispatch may yet happen
 ``dispatched``          no
 ``completed``           no
+``failed``              no — a known non-zero exit; the next cadence is a new slot
 ``deferred_no_launch``  only with ``no_launch_evidence``
 ``ambiguous``           no — fail closed pending reconciliation
 ======================  =============================================
@@ -40,7 +41,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from .cas import (
     DEFAULT_BLOB,
@@ -50,6 +51,7 @@ from .cas import (
     FenceConflict,
     GitCas,
     canonical_utc_slot,
+    ref_namespace_collisions,
     schedule_ref,
 )
 
@@ -60,6 +62,7 @@ __all__ = [
     "RESERVED",
     "DISPATCHED",
     "COMPLETED",
+    "FAILED",
     "DEFERRED_NO_LAUNCH",
     "AMBIGUOUS",
     "SPENT_STATES",
@@ -70,20 +73,28 @@ __all__ = [
     "ControllerOwnership",
     "SlotReservation",
     "GitCasScheduleFence",
+    "ScheduleStore",
 ]
 
 RESERVED = "reserved"
 DISPATCHED = "dispatched"
 COMPLETED = "completed"
+#: A run that finished with a non-zero exit. It is a *known* outcome — the
+#: launcher's own receipt says the attempt ran and failed — so it is terminal
+#: and spent, and it is never ``dispatched`` (which means "may not have run")
+#: and never ``ambiguous`` (which means "we do not know"). A later cadence is a
+#: new slot; retrying *this* one would be the duplicate launch the fence forbids.
+FAILED = "failed"
 DEFERRED_NO_LAUNCH = "deferred_no_launch"
 AMBIGUOUS = "ambiguous"
 
 #: The states a slot never leaves once it is touched, whatever the generation.
 #: ``deferred_no_launch`` is deliberately absent: it is the one state that
 #: carries proof nothing ran, and it still needs the evidence to be retried.
-SPENT_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, AMBIGUOUS})
+SPENT_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, FAILED, AMBIGUOUS})
 
-SLOT_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, DEFERRED_NO_LAUNCH, AMBIGUOUS})
+SLOT_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, FAILED, DEFERRED_NO_LAUNCH,
+                         AMBIGUOUS})
 
 #: What an ambiguous slot returns: a reconciliation, never a relaunch.
 REQUIRES_RECONCILIATION = "REQUIRES_RECONCILIATION"
@@ -364,6 +375,11 @@ class GitCasScheduleFence:
         ``expected_generation`` (when given) is checked *inside* the CAS cycle, so
         two hosts claiming from ``gen=1`` cannot both reach ``gen=2``: the loser's
         push is refused and its decision is re-made against the winner.
+
+        This is the *unconditional* claim: it displaces whatever the ref held,
+        live or not, which is what an operator-driven recovery wants. A
+        host loop that must not displace a live writer calls :meth:`take_over`,
+        which refuses an un-expired foreign holder instead.
         """
         holder = str(holder or "").strip()
         if not holder:
@@ -390,6 +406,47 @@ class GitCasScheduleFence:
 
         return ControllerOwnership.from_dict(self._write(mutate)["ownership"])
 
+    def take_over(self, holder: str, *, ttl_s: float = 900.0,
+                  expected_generation: int | None = None) -> ControllerOwnership:
+        """Claim the schedule by adopting an **absent or expired** holder.
+
+        The one thing a host loop may not do is leave a live foreign writer in
+        place and start a second one, so this refuses a holder whose lease has
+        not expired. An *expired* incumbent is adopted by the generation bump —
+        the generation frames ownership, never uniqueness, so the takeover that
+        follows cannot re-launch a spent slot.
+        """
+        holder = str(holder or "").strip()
+        if not holder:
+            raise ReservationRefused("a takeover needs a holder")
+        if ttl_s <= 0:
+            raise ReservationRefused("a takeover needs a positive ttl_s")
+
+        def mutate(sha, document):
+            current = self._ownership_of(document)
+            now = self._now()
+            if current is not None and current.holder != holder and not current.expired(now):
+                raise ReservationRefused(
+                    f"{self.ref} is held by {current.holder} until "
+                    f"{current.lease_until_utc}; refusing to displace a live holder",
+                    holder=current.holder, generation=current.generation)
+            if expected_generation is not None and (current.generation if current else 0) != int(
+                    expected_generation):
+                raise ReservationRefused(
+                    f"{self.ref} is at generation {current.generation if current else 0}, "
+                    f"not the expected {expected_generation}",
+                    holder=current.holder if current else None,
+                    generation=current.generation if current else 0)
+            generation = (current.generation if current else 0) + 1
+            lease = ControllerOwnership(
+                holder=holder, generation=generation,
+                lease_until_utc=_iso(now + timedelta(seconds=float(ttl_s))),
+                acquired_at_utc=_iso(now))
+            return self._render(document, ownership=lease,
+                                slots=self._slots_of(document), updated_at=_iso(now))
+
+        return ControllerOwnership.from_dict(self._write(mutate)["ownership"])
+
     def _validate_holder(self, document: Mapping[str, Any], holder: str, generation: int) -> None:
         current = self._ownership_of(document)
         if current is None:
@@ -399,6 +456,14 @@ class GitCasScheduleFence:
             raise ReservationRefused(
                 f"{self.ref} is held by {current.holder} at generation {current.generation}, "
                 f"not {holder} at {generation}",
+                holder=current.holder, generation=current.generation)
+        if current.expired(self._now()):
+            # An expired lease stops authorising writes: otherwise a host that
+            # slept through its lease would keep reserving slots forever, and a
+            # takeover could never actually take over.
+            raise ReservationRefused(
+                f"{self.ref} lease for {holder} expired at {current.lease_until_utc}; "
+                f"claim_ownership or take_over before writing",
                 holder=current.holder, generation=current.generation)
 
     # -- slots ----------------------------------------------------------- #
@@ -475,9 +540,10 @@ class GitCasScheduleFence:
                     f"slot {key.name} carries intent {existing.intent_id!r}, not "
                     f"{require_intent!r}", slot=key.name, state=existing.state,
                     holder=existing.holder, generation=existing.generation)
-            if existing.state == COMPLETED:
+            if existing.state in (COMPLETED, FAILED):
                 raise ReservationRefused(
-                    f"slot {key.name} is already completed; a completed slot is terminal",
+                    f"slot {key.name} is already {existing.state}; "
+                    f"a {existing.state} slot is terminal",
                     slot=key.name, state=existing.state, holder=existing.holder,
                     generation=existing.generation)
             now = self._now()
@@ -540,3 +606,127 @@ class GitCasScheduleFence:
         if row.state != AMBIGUOUS:
             return f"NO_RECONCILIATION_NEEDED:{row.state}"
         return REQUIRES_RECONCILIATION
+
+
+class ScheduleStore:
+    """One :class:`GitCasScheduleFence` per schedule — never ``None``.
+
+    The relay daemon this leaf replaces built one ``ScheduleStore`` and let its
+    dispatch path carry ``fence=None``, so a launch went out unfenced. Here the
+    store **builds its own fence per schedule** from the git remote, refuses an
+    empty or duplicated schedule set, and proves the ref namespace free before it
+    writes anything:
+
+    * every dispatch path binds a schedule before it reads or writes, and the
+      store routes each call to **that schedule's own ref** — two unrelated
+      schedules never contend, and one schedule's owner/generation check is
+      atomic with the slot reservation it fences;
+    * ``refs/otto/coordination`` (the bare ancestor) and its ``/schedules/...``
+      children cannot coexist on a conventional Git ref store, so the store
+      refuses the collision rather than writing the first ref and making the
+      second impossible.
+
+    The runner asks for the bound schedule's ownership and reservations; a runner
+    handed nothing is refused where it is built, not where it launches.
+    """
+
+    def __init__(self, remote: str | None, schedule_ids: Iterable[Any], *,
+                 ref_root: str = REF_ROOT) -> None:
+        if not remote:
+            raise ControllerRefused(
+                "a schedule store needs a git remote; an unfenced dispatch path is refused")
+        self.remote = str(remote)
+        self.ref_root = str(ref_root)
+        ids: list[str] = []
+        for item in schedule_ids:
+            schedule_id = getattr(item, "schedule_id", None) or str(item)
+            if not schedule_id:
+                raise ControllerRefused(f"schedule {item!r} carries no id")
+            ids.append(str(schedule_id))
+        if not ids:
+            raise ControllerRefused("a schedule store needs at least one schedule")
+        if len(set(ids)) != len(ids):
+            raise ControllerRefused("a schedule store was given a duplicate schedule id")
+        self._ids = tuple(ids)
+        self._assert_ref_namespace_free()
+        self._fences: dict[str, GitCasScheduleFence] = {
+            schedule_id: GitCasScheduleFence(self.remote, schedule_id,
+                                             ref=f"{self.ref_root}/{schedule_id}")
+            for schedule_id in self._ids}
+        self._current: GitCasScheduleFence | None = None
+
+    def _assert_ref_namespace_free(self) -> None:
+        """Refuse a planned ref that collides with another on the remote.
+
+        One ``git ls-remote`` over the remote's whole advertisement, so the check
+        sees the bare ``refs/otto/coordination`` ancestor and every sibling ref at
+        once — a collision is found before the first write, never after.
+        """
+        probe = GitCas(self.remote, ref=f"{self.ref_root}/{self._ids[0]}")
+        try:
+            existing = probe.list_refs()
+        finally:
+            probe.close()
+        for schedule_id in self._ids:
+            ref = f"{self.ref_root}/{schedule_id}"
+            collisions = ref_namespace_collisions(ref, existing)
+            if collisions:
+                rendered = ", ".join(f"{a} <-> {b}" for a, b in collisions)
+                raise ControllerRefused(
+                    f"{ref} collides with an existing ref on a conventional Git ref "
+                    f"store ({rendered}); refs/otto/coordination and its children "
+                    f"cannot coexist")
+
+    @property
+    def schedule_ids(self) -> tuple[str, ...]:
+        return self._ids
+
+    def bind(self, schedule_id: str) -> None:
+        fence = self._fences.get(str(schedule_id))
+        if fence is None:
+            raise ControllerRefused(f"{schedule_id!r} is not one of this store's schedules")
+        self._current = fence
+
+    def fence_for(self, schedule_id: str) -> GitCasScheduleFence:
+        """This schedule's own fence — never ``None``, and always its own ref."""
+        fence = self._fences.get(str(schedule_id))
+        if fence is None:
+            raise ControllerRefused(f"{schedule_id!r} is not one of this store's schedules")
+        return fence
+
+    def _fence(self) -> GitCasScheduleFence:
+        if self._current is None:
+            raise ControllerRefused("no schedule bound to this store; bind() first")
+        return self._current
+
+    def close(self) -> None:
+        for fence in self._fences.values():
+            fence.close()
+
+    # -- the single-fence surface the runner uses ------------------------ #
+    def ownership(self):
+        return self._fence().ownership()
+
+    def reservation(self, key, slot=None):
+        return self._fence().reservation(key, slot)
+
+    def claim_ownership(self, *args, **kwargs):
+        return self._fence().claim_ownership(*args, **kwargs)
+
+    def take_over(self, *args, **kwargs):
+        return self._fence().take_over(*args, **kwargs)
+
+    def reserve_slot(self, *args, **kwargs):
+        return self._fence().reserve_slot(*args, **kwargs)
+
+    def record_dispatch(self, *args, **kwargs):
+        return self._fence().record_dispatch(*args, **kwargs)
+
+    def record_outcome(self, *args, **kwargs):
+        return self._fence().record_outcome(*args, **kwargs)
+
+    def mark_ambiguous(self, *args, **kwargs):
+        return self._fence().mark_ambiguous(*args, **kwargs)
+
+    def reconcile_ambiguous(self, *args, **kwargs):
+        return self._fence().reconcile_ambiguous(*args, **kwargs)

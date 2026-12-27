@@ -1,0 +1,422 @@
+"""P4-5a F3 proof: the launcher is execution-parity with the relay's executor.
+
+``ControllerRunner._default_launch`` no longer runs ``subprocess.run(shell=True)``
+with no bound. It delegates to :class:`otto.controller.runner.ShellLauncher`,
+which this module proves keeps the executor contract:
+
+* **bounded admission** — at most :data:`MAX_IN_FLIGHT` jobs run at once, and a
+  full host defers (exit 75) instead of queueing without bound;
+* **shared per-host exclusion** — a second launcher on one host dispatches
+  nothing;
+* **a wedged child** is killed with its whole process group, bounded, and is
+  never a success;
+* **a non-zero child exit** leaves a terminal ``failed`` row — never
+  ``dispatched`` — and reaches the CLI as a non-zero exit;
+* **the obligation envelope** (``OTTO_SCHEDULE`` / ``OTTO_OWNER`` /
+  ``OTTO_SLOT_OB``), ``cwd``, a persisted receipt and ``notify_on`` parity;
+* **47/47 schedule coverage** at production cadence.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from otto.controller.fence import (  # noqa: E402
+    COMPLETED,
+    DEFERRED_NO_LAUNCH,
+    FAILED,
+    GitCasScheduleFence,
+    ScheduleSlotKey,
+    ScheduleStore,
+)
+from otto.controller.runner import (  # noqa: E402
+    MAX_IN_FLIGHT,
+    ControllerRunner,
+    ScheduleSpec,
+    ShellLauncher,
+    _notify_wanted,
+)
+from otto.controller.shadow import ShadowLedger  # noqa: E402
+
+SCHEDULE = "nightly-orchestrator"
+SLOT = "2026-01-01T03:00:00Z"
+
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "Controller Test",
+    "GIT_AUTHOR_EMAIL": "controller@example.test",
+    "GIT_COMMITTER_NAME": "Controller Test",
+    "GIT_COMMITTER_EMAIL": "controller@example.test",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+}
+
+
+def _clean_env(**extra: str) -> dict[str, str]:
+    """The ambient environment minus any controller override, plus ``extra``.
+
+    A developer shell or CI runner that happens to export ``OTTO_CONTROLLER_*``
+    must not change what a spawned ``python -m otto.controller`` reads.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("OTTO_CONTROLLER_")}
+    env.update(extra)
+    return env
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True,
+                          check=True, env={**os.environ, **IDENTITY})
+
+
+def _at(text: str) -> datetime:
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sleep_command(seconds: float) -> str:
+    return f'{sys.executable} -c "import time;time.sleep({seconds})"'
+
+
+class _Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.remote = self.root / "remote.git"
+        _git(self.root, "init", "--bare", "--quiet", str(self.remote))
+        self.receipts = self.root / "receipts"
+        self.host_lock = self.root / "host.lock"
+        self.stores: list[ScheduleStore] = []
+
+    def launcher(self, **kwargs) -> ShellLauncher:
+        kwargs.setdefault("receipts_dir", self.receipts)
+        kwargs.setdefault("host_lock", self.host_lock)
+        launcher = ShellLauncher(**kwargs)
+        self.addCleanup(launcher.close)
+        return launcher
+
+    def store(self, *ids: str) -> ScheduleStore:
+        store = ScheduleStore(str(self.remote), list(ids) or [SCHEDULE])
+        self.addCleanup(store.close)
+        self.stores.append(store)
+        return store
+
+    def runner(self, rows, store, launcher, **kwargs) -> ControllerRunner:
+        runner = ControllerRunner(
+            rows, fence=store, mode=kwargs.pop("mode", "live"), launcher=launcher,
+            ledger=ShadowLedger(self.root / "shadow.jsonl"), **kwargs)
+        runner.bind_pulse_runner(
+            lambda argv: subprocess.CompletedProcess(argv, 0, "{}", ""))
+        return runner
+
+    @staticmethod
+    def spec(**row) -> ScheduleSpec:
+        row.setdefault("id", SCHEDULE)
+        row.setdefault("kind", "once")
+        row.setdefault("schedule", SLOT)
+        return ScheduleSpec.from_mapping(row)
+
+
+class EnvelopeAndReceiptTest(_Base):
+    def test_the_obligation_envelope_cwd_and_receipt_are_real(self):
+        workdir = self.root / "workdir"
+        workdir.mkdir()
+        command = (f'printf "%s|%s|%s" "$OTTO_SCHEDULE" "$OTTO_OWNER" "$OTTO_SLOT_OB" '
+                   f'> env.txt; pwd > pwd.txt')
+        spec = self.spec(owner="otto-lead", cwd=str(workdir), command=command)
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        receipt = self.launcher()(spec, key, "intent-xyz")
+
+        self.assertEqual("ok", receipt["status"])
+        self.assertEqual(0, receipt["returncode"])
+        self.assertEqual(f"{SCHEDULE}|otto-lead|{SCHEDULE}@{SLOT}",
+                         (workdir / "env.txt").read_text(encoding="utf-8"))
+        self.assertEqual(str(workdir), (workdir / "pwd.txt").read_text(encoding="utf-8").strip())
+        # A real receipt is persisted, and it is the same object the caller saw.
+        saved = json.loads(Path(receipt["receipt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["job_id"], saved["job_id"])
+        self.assertEqual("intent-xyz", saved["intent_id"])
+        self.assertEqual(0, saved["returncode"])
+        self.assertEqual("failure", saved["notify_on"])
+        self.assertFalse(saved["notified"], "a clean exit is not notified under the default rule")
+
+    def test_notify_on_parity(self):
+        self.assertTrue(_notify_wanted(None, 1))
+        self.assertFalse(_notify_wanted(None, 0))
+        self.assertFalse(_notify_wanted("never", 1))
+        self.assertTrue(_notify_wanted("always", 0))
+        self.assertTrue(_notify_wanted([2, 3], 3))
+        self.assertFalse(_notify_wanted([2, 3], 1))
+
+    def test_a_failing_command_alerts_once_under_the_default_rule(self):
+        seen: list[dict] = []
+        launcher = self.launcher(notifier=seen.append)
+        spec = self.spec(command="false")
+        receipt = launcher(spec, ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f")
+        self.assertEqual("failed", receipt["status"])
+        self.assertTrue(receipt["notified"])
+        self.assertEqual(1, len(seen))
+        self.assertEqual(receipt["job_id"], seen[0]["job_id"])
+
+
+class AdmissionTest(_Base):
+    def test_admission_is_bounded_at_max_in_flight(self):
+        launcher = self.launcher(max_in_flight=MAX_IN_FLIGHT, admission_wait_s=30.0)
+        spec = self.spec(command=_sleep_command(0.4))
+        threads = []
+        for index in range(8):
+            key = ScheduleSlotKey.of(SCHEDULE, _iso(_at(SLOT) + timedelta(seconds=index)))
+            threads.append(threading.Thread(target=launcher, args=(spec, key, f"i{index}")))
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertLessEqual(launcher._inflight_peak, MAX_IN_FLIGHT)
+        self.assertGreaterEqual(launcher._inflight_peak, 2, "jobs should overlap")
+
+    def test_a_full_host_defers_rather_than_queueing(self):
+        launcher = self.launcher(max_in_flight=1, admission_wait_s=0.2)
+        blocker = threading.Thread(
+            target=launcher, args=(self.spec(command=_sleep_command(2.0)),
+                                   ScheduleSlotKey.of(SCHEDULE, SLOT), "i-block"))
+        blocker.start()
+        try:
+            deadline = time.monotonic() + 10
+            while launcher._inflight < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            receipt = launcher(self.spec(command="true"),
+                               ScheduleSlotKey.of(SCHEDULE, "2026-01-01T05:00:00Z"), "i-next")
+        finally:
+            blocker.join(timeout=30)
+        self.assertEqual("deferred", receipt["status"])
+        self.assertEqual(75, receipt["returncode"])
+        self.assertIn("in flight", receipt["reason"])
+
+    def test_a_second_launcher_on_the_same_host_dispatches_nothing(self):
+        holder = self.launcher()
+        self.assertTrue(holder._acquire_host_lock())
+        loser = self.launcher()
+        receipt = loser(self.spec(command="true"), ScheduleSlotKey.of(SCHEDULE, SLOT), "i-l")
+        self.assertEqual("deferred", receipt["status"])
+        self.assertEqual(75, receipt["returncode"])
+        self.assertIn("host lock", receipt["reason"])
+
+
+class WedgedChildTest(_Base):
+    def test_a_wedged_child_is_killed_and_is_not_a_success(self):
+        launcher = self.launcher(timeout_s=0.5)
+        spec = self.spec(command=_sleep_command(30))
+        started = time.monotonic()
+        receipt = launcher(spec, ScheduleSlotKey.of(SCHEDULE, SLOT), "i-wedge")
+        elapsed = time.monotonic() - started
+
+        self.assertEqual("timeout", receipt["status"])
+        self.assertTrue(receipt["timed_out"])
+        self.assertNotEqual(0, receipt["returncode"])
+        self.assertLess(elapsed, 10, "the timeout, not the child, bounds the attempt")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(receipt["pid"], 0)
+
+
+class NonZeroExitTest(_Base):
+    def test_a_nonzero_child_exit_leaves_a_failed_row_never_dispatched(self):
+        store = self.store(SCHEDULE)
+        runner = self.runner([{"id": SCHEDULE, "kind": "once", "schedule": SLOT,
+                               "owner": "o", "command": "false"}], store, self.launcher(),
+                             holder="host-a")
+        decisions = runner.run_once(_at(SLOT), since=_at("2026-01-01T02:59:00Z"))
+        self.assertEqual(["failed"], [decision.action for decision in decisions])
+        row = store.fence_for(SCHEDULE).reservation(ScheduleSlotKey.of(SCHEDULE, SLOT))
+        self.assertEqual(FAILED, row.state)
+        self.assertNotEqual("dispatched", row.state)
+
+    def test_the_cli_exits_nonzero_on_a_failed_child_and_leaves_no_dispatched_row(self):
+        pulse = self.root / "pulse.sh"
+        pulse.write_text("#!/bin/sh\necho '{}'\n", encoding="utf-8")
+        pulse.chmod(0o755)
+        schedules = self.root / "schedules.json"
+        schedules.write_text(json.dumps({"schedules": [
+            {"id": SCHEDULE, "kind": "once", "schedule": SLOT, "owner": "o",
+             "command": "false"}]}), encoding="utf-8")
+        env = _clean_env(**IDENTITY,
+                         OTTO_CONTROLLER_RECEIPTS=str(self.receipts),
+                         OTTO_CONTROLLER_HOST_LOCK=str(self.host_lock),
+                         OTTO_CONTROLLER_LEDGER=str(self.root / "shadow.jsonl"))
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "otto.controller", "--mode", "live",
+             "--repo", str(self.remote), "--schedules", str(schedules),
+             "--pulse-cmd", str(pulse), "--once", "--replay-since", "2026-01-01T02:59:00Z",
+             "--json"],
+            cwd=str(_REPO_ROOT), env=env, capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("did not complete cleanly", result.stderr)
+        fence = GitCasScheduleFence(str(self.remote), SCHEDULE)
+        self.addCleanup(fence.close)
+        row = fence.reservation(ScheduleSlotKey.of(SCHEDULE, SLOT))
+        self.assertEqual(FAILED, row.state)
+
+
+class ClockAndReplayTest(_Base):
+    def test_a_clock_jump_never_launches_a_slot_twice(self):
+        store = self.store(SCHEDULE)
+        runner = self.runner([{"id": SCHEDULE, "kind": "interval", "schedule": "1h",
+                               "owner": "o", "command": "true"}], store, self.launcher(),
+                             holder="host-a")
+        first = runner.run_once(_at("2026-02-01T02:00:00Z"), since=_at("2026-02-01T00:00:00Z"))
+        self.assertEqual(["reserve", "reserve"], [decision.action for decision in first])
+        # The clock jumps forward and the same window is replayed: the spent slots
+        # are refused, never launched again.
+        again = runner.run_once(_at("2026-02-01T02:00:00Z"), since=_at("2026-02-01T00:00:00Z"))
+        self.assertEqual(["skip_spent", "skip_spent"], [decision.action for decision in again])
+        later = runner.run_once(_at("2026-02-01T04:00:00Z"), since=_at("2026-02-01T02:00:00Z"))
+        self.assertEqual(["reserve", "reserve"], [decision.action for decision in later])
+
+    def test_a_deferred_slot_re_arms_once_and_never_duplicates(self):
+        store = self.store(SCHEDULE)
+        store.bind(SCHEDULE)
+        store.claim_ownership("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        store.reserve_slot(key, "host-a", 1, "intent-a")
+        store.record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                             no_launch_evidence={"reason": "host lock busy"})
+        runner = self.runner([{"id": SCHEDULE, "kind": "once", "schedule": SLOT,
+                               "owner": "o", "command": "true"}], store, self.launcher(),
+                             holder="host-a")
+        page = runner.reconcile_unclaimed_slots(_at("2026-01-01T00:00:00Z"),
+                                                _at("2026-01-01T04:00:00Z"), max_slots=5)
+        self.assertEqual(["reserve"], [decision.action for decision in page])
+        self.assertEqual(COMPLETED, store.fence_for(SCHEDULE).reservation(key).state)
+        self.assertEqual([], runner.reconcile_unclaimed_slots(
+            _at("2026-01-01T00:00:00Z"), _at("2026-01-01T04:00:00Z"), max_slots=5))
+
+    def test_git_alone_rebuilds_the_state_after_local_state_is_deleted(self):
+        store = self.store(SCHEDULE)
+        runner = self.runner([{"id": SCHEDULE, "kind": "once", "schedule": SLOT,
+                               "owner": "o", "command": "true"}], store, self.launcher(),
+                             holder="host-a")
+        runner.run_once(_at(SLOT), since=_at("2026-01-01T02:59:00Z"))
+        # Delete every local artefact the controller wrote: the shadow ledger and
+        # the receipts. The fence itself lives only in Git.
+        ledger = self.root / "shadow.jsonl"
+        if ledger.exists():
+            ledger.unlink()
+        shutil.rmtree(self.receipts, ignore_errors=True)
+        # A brand-new fence, a brand-new mirror, reads the same remote and sees
+        # the same terminal row — Git alone is the authority.
+        fresh = GitCasScheduleFence(str(self.remote), SCHEDULE)
+        self.addCleanup(fresh.close)
+        self.assertEqual(COMPLETED,
+                         fresh.reservation(ScheduleSlotKey.of(SCHEDULE, SLOT)).state)
+        # And no SQLite store was ever written: there is no local database to lose.
+        self.assertEqual([], [p for p in self.root.rglob("*")
+                              if p.suffix in (".db", ".sqlite", ".sqlite3")])
+
+    def test_paginated_recovery_reaches_the_boundary_without_a_false_watermark(self):
+        store = self.store(SCHEDULE)
+        runner = self.runner([{"id": SCHEDULE, "kind": "interval", "schedule": "1h",
+                               "owner": "o", "command": "true"}], store, self.launcher(),
+                             holder="host-a")
+        since, now = _at("2026-02-01T00:00:00Z"), _at("2026-02-01T05:00:00Z")
+        plan = runner.recovery_plan(since, now, max_slots=2)
+        self.assertEqual(5, plan.scanned, "the scan reaches the window boundary")
+        self.assertEqual(2, len(plan.page))
+        self.assertFalse(plan.complete, "a partial scan advances no completeness watermark")
+        self.assertEqual("2026-02-01T05:00:00Z", plan.page[0][1], "newest first")
+
+        drained = []
+        while True:
+            page = runner.reconcile_unclaimed_slots(since, now, max_slots=2)
+            if not page:
+                break
+            drained.extend(page)
+        self.assertEqual(5, len(drained))
+        final = runner.recovery_plan(since, now, max_slots=2)
+        self.assertEqual(0, final.scanned)
+        self.assertTrue(final.complete)
+
+
+class ProductionCadenceTest(_Base):
+    """47 enabled schedules at production cadence: every one is covered."""
+
+    COUNT = 47
+    BASE = "2026-03-02T09:00:00Z"
+
+    def _rows(self) -> list[dict]:
+        rows = [{"id": f"prod-{index:02d}", "kind": "cron", "schedule": "* * * * *",
+                 "owner": f"owner-{index % 5}", "command": "true"}
+                for index in range(self.COUNT)]
+        rows[-1]["command"] = _sleep_command(30)  # one wedged child
+        return rows
+
+    def _window(self) -> tuple[datetime, datetime]:
+        since = _at(self.BASE)
+        return since, since + timedelta(seconds=60)
+
+    def test_all_47_schedules_are_covered_including_a_wedged_child(self):
+        rows = self._rows()
+        store = self.store(*[row["id"] for row in rows])
+        launcher = self.launcher(max_in_flight=MAX_IN_FLIGHT, timeout_s=0.5)
+        runner = self.runner(rows, store, launcher, holder="host-a")
+        since, now = self._window()
+        decisions = runner.run_once(now, since=since)
+
+        self.assertEqual(self.COUNT, len(decisions))
+        self.assertEqual({row["id"] for row in rows}, {d.schedule_id for d in decisions})
+        actions = Counter(decision.action for decision in decisions)
+        self.assertEqual(1, actions["failed"], "the wedged child is a bounded failure")
+        self.assertEqual(self.COUNT - 1, actions["reserve"])
+        # Every wedged/most timeouts left a terminal row, none `dispatched`.
+        row = store.fence_for("prod-46").reservation(ScheduleSlotKey.of("prod-46", "2026-03-02T09:01:00Z"))
+        self.assertEqual(FAILED, row.state)
+
+    def test_all_47_schedules_are_covered_when_the_host_is_busy(self):
+        rows = self._rows()
+        store = self.store(*[row["id"] for row in rows])
+        holder = self.launcher()
+        self.assertTrue(holder._acquire_host_lock())
+        launcher = self.launcher()
+        runner = self.runner(rows, store, launcher, holder="host-a")
+        since, now = self._window()
+        decisions = runner.run_once(now, since=since)
+
+        self.assertEqual(self.COUNT, len(decisions))
+        self.assertEqual({"defer"}, {decision.action for decision in decisions})
+        self.assertEqual([], list(self.receipts.glob("*.json")),
+                         "a busy host launches nothing and writes no receipt")
+
+
+class UnfencedRefusalTest(_Base):
+    def test_the_cli_refuses_a_missing_schedule_document(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "otto.controller", "--mode", "shadow",
+             "--repo", str(self.remote)],
+            cwd=str(_REPO_ROOT), capture_output=True, text=True, env=_clean_env())
+        self.assertEqual(2, result.returncode)
+        self.assertIn("schedule document is required", result.stderr)
+
+    def test_the_cli_help_exits_zero(self):
+        result = subprocess.run([sys.executable, "-B", "-m", "otto.controller", "--help"],
+                                cwd=str(_REPO_ROOT), capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
