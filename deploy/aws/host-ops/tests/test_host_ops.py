@@ -556,6 +556,28 @@ class ReadActionTests(unittest.TestCase):
         self.assertNotIn("path", row)
         self.assertEqual(row["steward"], "otto-a")
 
+    def test_inventory_includes_untracked_owners_hosts(self):
+        self.h.table.put_item({"pk": "host#" + H1, "gib": 100, "state": "FS_GROWN"})
+        self.h.owners({
+            H1: {"steward": "otto-a", "scheduled": True},
+            H2: {"steward": "r18-lead", "retire_after": self.h.t - 10,
+                 "branch": "secret-branch", "path": "/tmp/raw"},
+            "not-an-instance-id": {"steward": "ignored"},
+        })
+        result = self.h.call({"action": "inventory"})
+        self.assertTrue(result["ok"])
+        by_id = {row["host_id"]: row for row in result["hosts"]}
+        self.assertEqual(set(by_id), {H1, H2})
+        self.assertEqual(by_id[H1]["state"], "FS_GROWN")
+        self.assertEqual(by_id[H1]["disk_gib"], 100)
+        self.assertEqual(by_id[H1]["classification"], handler.CLASS_SCHEDULED)
+        self.assertEqual(by_id[H2]["state"], "UNTRACKED")
+        self.assertIsNone(by_id[H2]["disk_gib"])
+        self.assertEqual(by_id[H2]["classification"], handler.CLASS_OVERDUE)
+        self.assertEqual(by_id[H2]["steward"], "r18-lead")
+        self.assertNotIn("branch", by_id[H2])
+        self.assertNotIn("path", by_id[H2])
+
     def test_status_reports_caps_and_pause(self):
         result = self.h.call({"action": "status"})
         self.assertTrue(result["ok"])

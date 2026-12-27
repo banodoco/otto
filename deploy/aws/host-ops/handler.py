@@ -378,19 +378,29 @@ class Broker:
         """Numbers and enums only — never a raw file, path or branch name."""
         owners = self._owners()
         now = self._now()
-        rows = []
+        raw_owner_hosts = owners.get("hosts")
+        owner_hosts = raw_owner_hosts if isinstance(raw_owner_hosts, dict) else {}
+        tracked = {}
         for host in self.store.prefix("host#"):
             host_id = str(host["pk"]).split("#", 1)[1]
-            entry = (owners.get("hosts") or {}).get(host_id, {})
+            tracked[host_id] = host
+        host_ids = set(tracked) | {
+            hid for hid in owner_hosts
+            if isinstance(hid, str) and HOST_ID_RE.fullmatch(hid)
+        }
+        rows = []
+        for host_id in sorted(host_ids):
+            host = tracked.get(host_id)
+            raw_entry = owner_hosts.get(host_id)
+            entry = raw_entry if isinstance(raw_entry, dict) else {}
             rows.append({
                 "host_id": host_id,
-                "state": host.get("state", "UNKNOWN"),
-                "disk_gib": host.get("gib"),
+                "state": host.get("state", "UNKNOWN") if host is not None else "UNTRACKED",
+                "disk_gib": host.get("gib") if host is not None else None,
                 "classification": classify(entry, now),
                 REGISTRY_STEWARD_FIELD: entry.get(REGISTRY_STEWARD_FIELD),
                 REGISTRY_RETIRE_FIELD: entry.get(REGISTRY_RETIRE_FIELD),
             })
-        rows.sort(key=lambda r: r["host_id"])
         return {"hosts": rows, "owners_age_seconds": self._owners_age(owners)}
 
     # ---- expand ---------------------------------------------------------- #
