@@ -733,7 +733,8 @@ def bind_dispatch_rules(workspace, registry, *, hb_reader=None, read_retained=la
     def ports_for(invocation):
         # HB memoization is invocation-local, never retained by the registry.
         # A caller injecting HB must supply an invocation-local reader factory.
-        hb = HBPort(hb_reader() if hb_reader is not None else boards.default_board_reader(),
+        hb = HBPort(hb_reader() if hb_reader is not None
+                    else boards.default_board_reader(cwd=getattr(invocation, "root", None)),
                     extra_types, manifest.forms)
         capacity_name = manifest.bindings.get("capacity_observer")
         observer = lookup(capacity_name, "bindings.capacity_observer")(invocation) if capacity_name else None

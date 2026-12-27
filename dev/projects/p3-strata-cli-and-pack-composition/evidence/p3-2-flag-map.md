@@ -8,7 +8,9 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-**Verbs:** 135 (root included). **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
+This table records 147 verb paths including the root and the `board repair-root` and `board reset-reserved` additions.
+The mechanical allowlist checks the full current parser.
+**Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
 ## Per-verb inventory
 
@@ -48,6 +50,13 @@ mechanical allowlist test consume it.
 | `calibrate materialize` | `run_dir`, `task_id`, `arm_or_blind_id` | `--dest`, `--phase`, `--repo`, `--trial` | — |
 | `calibrate ec2` | — | `--arms`, `--budget-minutes`, `--campaign-id`, `--collect`, `--corpus-ref`, `--dry-run`, `--host-name`, `--judge-model`, `--live`, `--max-job-minutes`, `--mode`, `--repeat`, `--repo-ref`, `--reserve-minutes`, `--size`, `--state-dir`, `--tasks`, `--tools`, `--workspace` | path/state |
 | `calibrate capture` | — | `--base`, `--brief`, `--brief-file`, `--clean-config`, `--context`, `--hard-stuff`, `--hidden`, `--id`, `--kind`, `--no-verify`, `--out-dir`, `--overlay`, `--pin`, `--reference`, `--repo`, `--route`, `--rubric-summary`, `--visible`, `--watch-outs`, `--writable` | — |
+| `packs` | — | — | — |
+| `packs check` | `path` | `--external-start`, `--external-submission`, `--json`, `--run-batches` | output; the three governed blind-review flags are refused by name (PK-8) |
+| `packs ratchet` | `pack`, `check` | `--floor`, `--json`, `--owner-approval` | output; lowering the ratchet needs `--owner-approval` (PK-8) |
+| `packs update` | `id` | `--commit`, `--json`, `--repo` | output, path/state; preview only (`--commit`/`--repo` fetch a candidate off-tree) (PK-10) |
+| `packs status` | — | `--json`, `--lease-store`, `--now` | output, path/state; refreshes and routes the durable adaptation queue (PK-11b) |
+| `packs decline` | `id`, `pass_id` | `--authority`, `--json` | output; writes the one legal skip as a visible `declined` shard (PK-11b) |
+| `packs reopen` | `id`, `pass_id` | `--json` | output; returns a declined pass to `selected` (PK-11b) |
 | `check` | — | `--base`, `--body-file`, `--event` | — |
 | `impact` | — | `--base`, `--candidate`, `--full`, `--groups` | — |
 | `gh` | — | — | — |
@@ -72,6 +81,8 @@ mechanical allowlist test consume it.
 | `board watermark` | — | `--board`, `--cache-dir`, `--issue`, `--json`, `--repo`, `--run` | output, path/state |
 | `board post` | — | `--actor`, `--actor-session`, `--board`, `--interrupt`, `--issue`, `--json`, `--message-file`, `--project`, `--reason`, `--reconcile`, `--repo`, `--run` | role/actor, output |
 | `board ensure` | `scope` | `--bindings`, `--body`, `--json`, `--reconcile`, `--repo`, `--title` | output |
+| `board repair-root` | — | `--dry-run`, `--issue`, `--json`, `--repo`, `--run` | output |
+| `board reset-reserved` | — | `--attempt-id`, `--dry-run`, `--evidence`, `--json`, `--operation-id` | output |
 | `board health` | — | `--board`, `--cache-dir`, `--fixture`, `--issue`, `--json`, `--now`, `--repo`, `--run`, `--settings`, `--tick-receipts`, `--trusted-author` | output, path/state |
 | `board outstanding` | `ref` | `--board`, `--cache-dir`, `--fixture`, `--issue`, `--json`, `--missing-source`, `--now`, `--repo`, `--run`, `--settings`, `--snapshot`, `--source`, `--to`, `--to-session`, `--trusted-author` | role/actor, output, path/state |
 | `comms` | — | — | — |
@@ -86,6 +97,9 @@ mechanical allowlist test consume it.
 | `usage` | — | — | — |
 | `usage record` | — | `--actor`, `--basis`, `--evidence`, `--host-binding`, `--input-tokens`, `--invocation-id`, `--json`, `--model`, `--observed-at`, `--output-tokens`, `--override`, `--provider`, `--reasoning-effort`, `--role`, `--route`, `--run`, `--store`, `--supersedes`, `--task`, `--total-tokens` | role/actor, output, path/state |
 | `usage summary` | — | `--json`, `--store` | output, path/state |
+| `permissions` | — | — | — |
+| `permissions show` | — | `--json` | output |
+| `permissions check` | — | `--action`, `--actor`, `--amount`, `--json` | output |
 | `host` | — | — | — |
 | `host capabilities` | — | `--adapter`, `--base-url`, `--binding-id`, `--generation`, `--json`, `--native-id`, `--session`, `--state-dir`, `--url` | role/actor, output, path/state |
 | `host start` | — | `--actor`, `--adapter`, `--adopt`, `--base-url`, `--binding-id`, `--changes-evidence`, `--confirmation-evidence`, `--confirmed-by`, `--generation`, `--governing-owner`, `--json`, `--native-id`, `--predecessor-pid`, `--retirement-evidence`, `--run`, `--session`, `--state-dir`, `--url` | role/actor, output, path/state |
@@ -149,6 +163,14 @@ mechanical allowlist test consume it.
 | `chat next` | — | `--comments`, `--cursor`, `--issue`, `--json`, `--owner-id`, `--repo-id`, `--routes`, `--timeout`, `--wait` | output |
 | `chat take-over` | — | `--coordination`, `--expected-generation`, `--holder`, `--issue`, `--json`, `--operation-id`, `--repo-id`, `--routes` | output |
 | `chat directory` | — | `--assignments`, `--json`, `--liveness`, `--out` | output, path/state |
+| `plan` | `when`, `value` | `--actor`, `--apply`, `--at`, `--audience`, `--block`, `--collection`, `--day`, `--dependencies`, `--due-only`, `--group-by`, `--initiative`, `--item`, `--json`, `--me`, `--org`, `--overdue`, `--priority`, `--project`, `--sort`, `--source`, `--view`, `--week`, `--workspace`, `--zone` | personal and granted planning, local change previews |
+| `today` | — | `--actor`, `--at`, `--day`, `--json`, `--next-actor`, `--source`, `--view`, `--week`, `--zone` | private dated work |
+| `work` | — | — | — |
+| `work calendar` | `feed` | `--at`, `--json`, `--kind`, `--revision`, `--source`, `--stale-days`, `--zone` | private read comparison |
+| `work edit` | `change` | `--apply`, `--at`, `--json`, `--source`, `--zone` | local preview and apply |
+| `work insert` | `change` | `--at`, `--json`, `--source`, `--zone` | source proposal |
+| `work event` | `item`, `kind` | `--actor`, `--apply`, `--at`, `--event-id`, `--evidence`, `--json`, `--offer`, `--recorded-at`, `--source`, `--subject`, `--zone` | attributed local evidence |
+| `work portfolio` | `manifest` | `--at`, `--audience`, `--day`, `--json`, `--week`, `--zone` | audience-filtered read |
 
 ## Collapse the synonym clusters (the owner-ordered rename plan)
 
@@ -158,7 +180,7 @@ pinned consumer invocation still replays (or refuses before any effect).
 
 | Cluster | Members measured | Keep | Rename to a hidden alias | Verbs carrying a member |
 | --- | --- | --- | --- | --- |
-| output | `--json`, `--format` | `--json` (one output flag) | `--json`, `--format` | `guidance list`, `guidance show`, `workstreams`, `calibrate card`, `gh checks`, `graph resolve`, `contract verify`, `broker verify`, `run prepare`, `run check-start`, `board read`, `board watch`, `board watermark`, `board post`, `board ensure`, `board health`, `board outstanding`, `comms lines`, `comms show`, `comms send`, `comms ack`, `comms resolve`, `comms check-in`, `comms dive-brief`, `comms dive-record`, `usage record`, `usage summary`, `host capabilities`, `host start`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `session history`, `session tree`, `task ready`, `task flow`, `task pulse`, `task queue`, `wake-role`, `lanes`, `schedules`, `adherence`, `host-profile resolve`, `chat start`, `chat attach`, `chat next`, `chat take-over`, `chat directory` |
+| output | `--json`, `--format` | `--json` (one output flag) | `--json`, `--format` | `guidance list`, `guidance show`, `workstreams`, `calibrate card`, `packs check`, `gh checks`, `graph resolve`, `contract verify`, `broker verify`, `run prepare`, `run check-start`, `board read`, `board watch`, `board watermark`, `board post`, `board ensure`, `board repair-root`, `board reset-reserved`, `board health`, `board outstanding`, `comms lines`, `comms show`, `comms send`, `comms ack`, `comms resolve`, `comms check-in`, `comms dive-brief`, `comms dive-record`, `usage record`, `usage summary`, `host capabilities`, `host start`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `session history`, `session tree`, `task ready`, `task flow`, `task pulse`, `task queue`, `wake-role`, `lanes`, `schedules`, `adherence`, `host-profile resolve`, `chat start`, `chat attach`, `chat next`, `chat take-over`, `chat directory` |
 | path | `--out`, `--destination` | `--out` (one path flag) | `--out`, `--destination` | `calibrate probe`, `calibrate calibrate`, `calibrate run`, `calibrate judge`, `calibrate review`, `calibrate card`, `calibrate synthesize`, `graph capture`, `broker schema`, `schedules`, `skills install`, `chat directory` |
 | state | `--state`, `--state-dir` | `--state-dir` (one state flag) | `--state`, `--state-dir` | `calibrate ec2`, `board watch`, `comms ack`, `comms resolve`, `comms check-in`, `host capabilities`, `host start`, `host controller-serve`, `host controller-shutdown`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `wake-role` |
 | recipient | `--to`, `--to-session` | `--to` (one recipient flag (`--actor-session` stays distinct where actor != recipient)) | `--to`, `--to-session` | `board read`, `board watch`, `board outstanding`, `comms check-in`, `comms dive-record` |

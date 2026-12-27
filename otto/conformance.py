@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
-
 from .checks import Check, Context
 from .config import Workspace, load_workspace
 from .ids import LocatedError, RecordRef, SourceLocation
+from .inventory import ComposedInventory, compose_workspace
+from .templates import PACKAGE_ROOT
 from .pipelines import Pipeline, PipelineLink, Stage, effective_bounds, load_pipelines
 from .records import Record, RecordBatch, load_records
 from .relationships import Relationship, RelationshipIndex, RelationshipSchema
@@ -144,18 +145,21 @@ def evaluate_pipeline(
 def check_pipeline_conformance(
     workspace: Workspace, *, schema: RelationshipSchema | None = None,
     batch: RecordBatch | None = None, index: RelationshipIndex | None = None,
+    composed: ComposedInventory | None = None,
 ) -> list[str]:
     """Check all declarations without mutation or running a traversal.
 
     Optional prebuilt inputs must belong to the same workspace snapshot; an
     injected index must already have passed global graph validation. A caller
     orchestrating other checks can share that snapshot. An empty inventory
-    imposes no pipeline constraints and need not load any records.
+    imposes no pipeline constraints and need not load any records. ``composed``
+    is the caller's one pack composition (PK-5b); without it the pipelines read
+    the wheel-plus-workspace pair.
     """
     try:
         if schema is None:
             schema = RelationshipSchema.from_workspace(workspace)
-        pipelines = load_pipelines(workspace, schema=schema)
+        pipelines = load_pipelines(workspace, schema=schema, composed=composed)
         if not pipelines:
             return []
         if batch is None:
@@ -177,8 +181,8 @@ def pipeline_conformance(context: Context) -> list[str]:
         workspace = load_workspace(context.root)
     except LocatedError as exc:
         return [str(exc)]
-    return check_pipeline_conformance(workspace)
-
+    return check_pipeline_conformance(workspace, composed=compose_workspace(
+        workspace.root, workspace, package_root=PACKAGE_ROOT))
 
 PIPELINE_CONFORMANCE = Check(
     "pipeline-conformance", "always", "Check declared pipeline constraints", pipeline_conformance

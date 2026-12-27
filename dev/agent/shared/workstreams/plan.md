@@ -21,7 +21,8 @@ The owner's request, [project directory](../../../projects/README.md), gaps, pri
 
 1. Prefer [amending an existing plan](otto:workstreams/amend-plan) if its outcome already covers the request.
 2. Use the [project pack](../../../projects/templates/project/). Write the outcome and exclusions in plan.md, record alternatives and [challenge](sense-check.md) in inputs.md, then divide tasks.md into stable IDs with scope, dependencies, [route](assess-task-difficulty.md) and focused proof.
-3. Check joins, conflicting writers and review stops. Leave Run start pending until actually authorized. Regenerate views and [check the workspace](green.md).
+3. For dated actions, use the shared procedure in `guidance/workstreams/dated-work.md` and its linked examples. Keep gate changes in the source task table as well.
+4. Check joins, conflicting writers and review stops. Leave Run start pending until actually authorized. Regenerate views and [check the workspace](green.md).
 
 ## Completion
 

@@ -7,8 +7,18 @@ window)`` gap or a duplicate all read ``RED`` rather than a silent pass. Each
 record carries the resolved ``model_id``, the ``prompt_sha256`` and
 ``prompt_bytes`` of the exact prompt sent, and the required layer markers from
 :func:`otto.runtime.brief.render_brief`; a mismatch fails the tick instead of
-warning. The age of the lane's last real artifact is tracked so a lane that
-keeps exiting zero while producing nothing reads ``RED`` after ``N`` windows.
+warning. Every subagent the wake launched is listed alongside it — the
+provider/model read back from that subagent's own session file and the verdict
+of the route check over it — and a subagent whose check is not ``ok`` (a
+different route, or an unreadable session file) fails the whole record ``RED``
+rather than passing silently. Each subagent also carries the instants it ran,
+and the tick carries the largest number that ran at once
+(:func:`max_concurrency`), so a record shows *whether workers ran together*
+rather than only how many were sent — three workers sent one after another
+report ``1``, three sent in one call report ``3``. The age of the lane's last
+real artifact is
+tracked so a lane that keeps exiting zero while producing nothing reads ``RED``
+after ``N`` windows.
 
 Core owns the record and its invariants and names no repository, workspace,
 model or operator path: the writer consumes the lane name, the window, the
@@ -36,14 +46,18 @@ __all__ = [
     "EXECUTED",
     "GREEN",
     "OUTCOMES",
+    "PASSING_SUBAGENT_CHECK",
     "RED",
     "REQUIRED_MARKERS",
     "SCHEMA_VERSION",
+    "SUBAGENT_CHECKS",
+    "Subagent",
     "Tick",
     "UNKNOWN",
     "append_tick",
     "build_tick",
     "evaluate",
+    "max_concurrency",
     "missing_markers",
     "parse_stamp",
     "prompt_fingerprint",
@@ -72,6 +86,15 @@ OUTCOMES: frozenset[str] = frozenset(
 GREEN = "GREEN"
 RED = "RED"
 UNKNOWN = "UNKNOWN"
+
+#: Every verdict a wake's subagent check may carry. ``ok`` is the only passing
+#: verdict: ``mismatch`` means the subagent's session file showed a
+#: provider/model other than the route it was required to run on, and
+#: ``unknown`` means that session file could not be read.
+SUBAGENT_CHECKS: tuple[str, ...] = ("ok", "mismatch", "unknown")
+
+#: The one passing subagent verdict; any other value fails the whole record.
+PASSING_SUBAGENT_CHECK = "ok"
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 """A prompt digest is exactly a lowercase SHA-256 hex string."""
@@ -140,6 +163,137 @@ def missing_markers(markers: Iterable[str]) -> list[str]:
 # the record
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
+class Subagent:
+    """One subagent a wake launched, and the conformance check over it.
+
+    ``route`` is the model route the subagent was required to run on;
+    ``observed`` is the provider/model read back from the subagent's own session
+    file (``"unknown"`` when that file could not be read); ``check`` is the
+    verdict of comparing the two, one of :data:`SUBAGENT_CHECKS`. Only ``ok``
+    passes: a ``mismatch`` or ``unknown`` check fails the whole tick ``RED``, so
+    a subagent that silently ran on the wrong model can never read green.
+
+    ``started`` and ``ended`` are the instants that worker ran, as the wake read
+    them back (``None`` when the wake could not place it in time). Both, when
+    present, must parse as stamps and must not run backwards, and together they
+    are what lets a record show whether workers ran *together* rather than only
+    how many were sent — see :func:`max_concurrency`.
+    """
+
+    role: str
+    route: str
+    observed: str
+    check: str = PASSING_SUBAGENT_CHECK
+    started: str | None = None
+    ended: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"role": self.role, "route": self.route,
+                                  "observed": self.observed, "check": self.check}
+        # A worker the wake could not place in time writes no stamp at all, so a
+        # record that predates this field reads back exactly as it was written.
+        for name in ("started", "ended"):
+            value = getattr(self, name)
+            if value is not None:
+                record[name] = value
+        return record
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "Subagent":
+        """Rebuild one subagent record; a field it omits stays empty, never guessed."""
+        data = data if isinstance(data, Mapping) else {}
+        check = data.get("check")
+        return cls(
+            role=str(data.get("role") or ""),
+            route=str(data.get("route") or ""),
+            observed=str(data.get("observed") or ""),
+            check=check if isinstance(check, str) else "",
+            started=(data.get("started")
+                     if isinstance(data.get("started"), str) else None),
+            ended=(data.get("ended")
+                   if isinstance(data.get("ended"), str) else None),
+        )
+
+    def interval(self) -> tuple[datetime, datetime] | None:
+        """The ``(started, ended)`` instants, or ``None`` when unplaceable.
+
+        A worker missing either stamp, or carrying one that does not parse, has
+        no interval: it is left out of :func:`max_concurrency` rather than
+        guessed at, and its malformed stamp is named by the tick's invariants.
+        """
+        start = _instant_or_none(self.started)
+        end = _instant_or_none(self.ended)
+        if start is None or end is None:
+            return None
+        return start, end
+
+
+def _instant_or_none(text: str | None) -> datetime | None:
+    """The instant ``text`` names, or ``None`` when it is not a stamp."""
+    if text is None:
+        return None
+    try:
+        return parse_stamp(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def max_concurrency(subagents: Iterable[Subagent]) -> int | None:
+    """The largest number of workers running at once, or ``None`` when unplaceable.
+
+    Only workers whose ``started`` and ``ended`` both parse contribute: one the
+    record cannot place in time is left out rather than guessed at, and a wake
+    that placed *no* worker in time reports ``None`` — unknown — rather than a
+    comforting ``1``.
+
+    Intervals are half-open, so a worker that ended at the instant another
+    started did not run *with* it: three workers sent one after another report
+    ``1``, three sent in one call report ``3``.
+    """
+    # An event is ``(instant, order, delta)``: at one instant a release sorts
+    # before every start (order 0), so back-to-back workers never overlap, and a
+    # coincident pair's release sorts after every start (order 2), so a worker
+    # that began and ended at one instant is still counted as running then.
+    events: list[tuple[datetime, int, int]] = []
+    placed = 0
+    for subagent in subagents:
+        interval = subagent.interval()
+        if interval is None:
+            continue
+        start, end = interval
+        placed += 1
+        events.append((start, 1, 1))
+        events.append((end, 2 if start == end else 0, -1))
+    if not placed:
+        return None
+    events.sort()
+    running = peak = 0
+    for _, _, delta in events:
+        running += delta
+        peak = max(peak, running)
+    return peak
+
+
+def _subagent_records(values: Iterable[Any] | None) -> tuple[Subagent, ...]:
+    """Normalize a wake's subagent observations into records.
+
+    A :class:`Subagent` is kept as-is and a mapping is read through
+    :meth:`Subagent.from_dict`; an entry of any other shape becomes an empty
+    record that fails the invariants, so a malformed observation reads ``RED``
+    rather than being silently dropped from the list.
+    """
+    records: list[Subagent] = []
+    for item in values or ():
+        if isinstance(item, Subagent):
+            records.append(item)
+        elif isinstance(item, Mapping):
+            records.append(Subagent.from_dict(item))
+        else:
+            records.append(Subagent(role="", route="", observed="", check=""))
+    return tuple(records)
+
+
+@dataclass(frozen=True)
 class Tick:
     """One ``(lane, window)`` tick, exactly as the writer observed it."""
 
@@ -151,6 +305,8 @@ class Tick:
     prompt_sha256: str | None = None
     prompt_bytes: int | None = None
     markers: tuple[str, ...] = ()
+    subagents: tuple[Subagent, ...] = ()
+    max_concurrency: int | None = None
     ok: bool = True
     reasons: tuple[str, ...] = ()
     artifact_at: str | None = None
@@ -165,9 +321,10 @@ class Tick:
             "ok": self.ok,
             "reasons": list(self.reasons),
             "markers": list(self.markers),
+            "subagents": [subagent.as_dict() for subagent in self.subagents],
         }
         for name in ("model_id", "prompt_sha256", "prompt_bytes", "artifact_at",
-                     "detail"):
+                     "detail", "max_concurrency"):
             value = getattr(self, name)
             if value is not None:
                 record[name] = value
@@ -186,6 +343,10 @@ class Tick:
         markers = data.get("markers")
         reasons = data.get("reasons")
         recorded_ok = data.get("ok")
+        raw_subagents = data.get("subagents")
+        raw_concurrency = data.get("max_concurrency")
+        subagents = (_subagent_records(raw_subagents)
+                     if isinstance(raw_subagents, list) else ())
         # A field the record omits is ``None``/empty, never a guessed default: a
         # missing, non-string or empty ``outcome`` stays empty and fails the
         # outcome invariant rather than becoming a benign ``"unknown"``.
@@ -202,6 +363,11 @@ class Tick:
                           if isinstance(data.get("prompt_bytes"), int)
                           and not isinstance(data.get("prompt_bytes"), bool) else None),
             markers=tuple(str(m) for m in markers) if isinstance(markers, list) else (),
+            subagents=subagents,
+            max_concurrency=(raw_concurrency
+                             if isinstance(raw_concurrency, int)
+                             and not isinstance(raw_concurrency, bool)
+                             and raw_concurrency >= 0 else None),
             ok=recorded_ok is True,
             reasons=tuple(str(r) for r in reasons) if isinstance(reasons, list) else (),
             artifact_at=(data.get("artifact_at")
@@ -213,29 +379,49 @@ class Tick:
             problems.append("ok_invalid")
         elif recorded_ok is False and not problems:
             problems.append("ok_false")
+        if raw_subagents is not None and not isinstance(raw_subagents, list):
+            # A present-but-unreadable subagent list is a failure, not a field to
+            # silently drop: dropping it would hide every subagent this wake ran.
+            problems.append("subagents_invalid")
         raw_artifact = data.get("artifact_at")
         if raw_artifact is not None and not isinstance(raw_artifact, str):
             # A present-but-unreadable artifact fact is a failure, not a field to
             # silently drop: dropping it would let another tick's fresh artifact
             # hide this one.
             problems.append("artifact_at_invalid")
+        # The peak is derived from the workers' own intervals, so read-back
+        # re-derives it: a record edited to a flattering count, one that drops a
+        # count its workers imply, and one that keeps a count it cannot place all
+        # read RED instead of being trusted on their word.
+        derived_concurrency = max_concurrency(tick.subagents)
+        if raw_concurrency is not None and tick.max_concurrency is None:
+            problems.append("max_concurrency_invalid")
+        elif derived_concurrency is not None and raw_concurrency is None:
+            problems.append("max_concurrency_missing")
+        elif derived_concurrency != raw_concurrency:
+            problems.append("max_concurrency_mismatch")
         problems.extend(_invariant_problems(
             lane=tick.lane, outcome=tick.outcome, at=tick.at, model_id=tick.model_id,
             prompt_sha256=tick.prompt_sha256, prompt_bytes=tick.prompt_bytes,
-            markers=tick.markers))
+            markers=tick.markers, subagents=tick.subagents))
         deduped = tuple(dict.fromkeys(problems))
         return replace(tick, ok=not deduped, reasons=deduped)
 
 
 def _invariant_problems(*, lane: str, outcome: str, at: str, model_id: str | None,
                         prompt_sha256: str | None, prompt_bytes: int | None,
-                        markers: Iterable[str]) -> list[str]:
+                        markers: Iterable[str],
+                        subagents: Sequence[Subagent] = ()) -> list[str]:
     """The field invariants for one tick, shared by :func:`build_tick` and read-back.
 
     An executed outcome (:data:`EXECUTED`) must carry a model id, a prompt digest,
     a byte count and every required marker; a refusal, deferral or lock skip
-    legitimately renders no prompt. Read-back runs the same checks, so a record
-    that dropped a field no longer passes just because it says ``ok: true``.
+    legitimately renders no prompt. Every listed subagent must name its role, its
+    required route and its observed provider/model, and carry a passing
+    :data:`SUBAGENT_CHECKS` verdict: a subagent on another route — or one whose
+    session file could not be read — fails the tick. Read-back runs the same
+    checks, so a record that dropped a field no longer passes just because it
+    says ``ok: true``.
     """
     problems: list[str] = []
     if not str(lane or "").strip():
@@ -258,6 +444,26 @@ def _invariant_problems(*, lane: str, outcome: str, at: str, model_id: str | Non
         missing = missing_markers(markers)
         if missing:
             problems.append("markers_missing:" + ",".join(missing))
+    for index, subagent in enumerate(subagents):
+        where = subagent.role.strip() or f"#{index}"
+        if not subagent.role.strip():
+            problems.append(f"subagent_role_missing:{index}")
+        if not subagent.route.strip():
+            problems.append(f"subagent_route_missing:{where}")
+        if not subagent.observed.strip():
+            problems.append(f"subagent_observed_missing:{where}")
+        if subagent.check not in SUBAGENT_CHECKS:
+            problems.append(f"subagent_check_unknown:{where}:{subagent.check}")
+        elif subagent.check != PASSING_SUBAGENT_CHECK:
+            problems.append(f"subagent_check_failed:{where}:{subagent.check}")
+        start = _instant_or_none(subagent.started)
+        end = _instant_or_none(subagent.ended)
+        if subagent.started is not None and start is None:
+            problems.append(f"subagent_started_invalid:{where}")
+        if subagent.ended is not None and end is None:
+            problems.append(f"subagent_ended_invalid:{where}")
+        if start is not None and end is not None and end < start:
+            problems.append(f"subagent_ended_before_started:{where}")
     return problems
 
 
@@ -266,6 +472,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
                prompt_sha256: str | None = None, prompt_bytes: int | None = None,
                markers: Iterable[str] | None = None,
                brief: Mapping[str, Any] | None = None,
+               subagents: Iterable[Any] | None = None,
                artifact_at: str | None = None,
                detail: str | None = None) -> Tick:
     """Validate one tick and return it; invalid input yields ``ok=False`` + reasons.
@@ -312,9 +519,11 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
             problems.append("prompt_bytes_mismatch")
 
     marker_tuple = tuple(str(marker) for marker in (markers or ()))
+    subagent_records = _subagent_records(subagents)
     problems.extend(_invariant_problems(
         lane=lane, outcome=outcome, at=at, model_id=model_id,
-        prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple))
+        prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple,
+        subagents=subagent_records))
 
     if artifact_at is not None and not isinstance(artifact_at, str):
         # A caller-supplied artifact fact that is not a stamp is a failure, not a
@@ -327,7 +536,9 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
         prompt_sha256=prompt_sha256 if isinstance(prompt_sha256, str) else None,
         prompt_bytes=prompt_bytes if isinstance(prompt_bytes, int)
         and not isinstance(prompt_bytes, bool) else None,
-        markers=marker_tuple, ok=not problems, reasons=tuple(problems),
+        markers=marker_tuple, subagents=subagent_records,
+        max_concurrency=max_concurrency(subagent_records),
+        ok=not problems, reasons=tuple(problems),
         artifact_at=artifact_at if isinstance(artifact_at, str) else None,
         detail=detail,
     )
@@ -426,7 +637,9 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
                             model_id=tick.model_id,
                             prompt_sha256=tick.prompt_sha256,
                             prompt_bytes=tick.prompt_bytes,
-                            markers=list(tick.markers))
+                            markers=list(tick.markers),
+                            subagents=[s.as_dict() for s in tick.subagents],
+                            max_concurrency=tick.max_concurrency)
                 if not tick.ok:
                     cell.update(state=RED, reason="invalid:" + ",".join(tick.reasons))
                 elif tick.outcome == "failed":

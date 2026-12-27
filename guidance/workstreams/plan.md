@@ -13,6 +13,8 @@ When defining a new project outcome that cannot reasonably be handled as an exis
 
 For a flagship abstraction that meets the [battle-test entry bar](battle-test.md#entry-bar), run [Battle-test a flagship abstraction](battle-test.md) before greenlight.
 
+When the outcome involves dated tasks, requests or dependency blocks, [contribute dated work](dated-work.md) alongside the canonical plan.
+
 ## Outcome
 
 An agreed, independently useful project scope with a verifiable end state and executable tasks.

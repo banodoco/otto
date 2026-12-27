@@ -9,13 +9,13 @@
 
 **Goal:** Make every state change a planned `ChangeSet` committed once through `application.apply()`, so decisions are pure and the write seam is singular, stale-safe and replay-safe.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** TBD (manager, under the lane orchestrator)
+**Owner:** boards-hosts-manager (temporary P2 custody on [#176](https://github.com/banodoco/otto/issues/176) per [#175](https://github.com/banodoco/otto/issues/175)/8032442477)
 
 **Estimate:** TBD
 
-**Waiting on:** P1 `R` landing SHA on main (read seams)
+**Waiting on:** P2-6 → RS2-verify → R
 
 ## Outcome and scope
 

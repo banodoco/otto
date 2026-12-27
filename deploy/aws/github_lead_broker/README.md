@@ -134,11 +134,15 @@ both author and reviewer, and GitHub blocks the self-approval anyway.
 The installation token is minted per call, scoped to
 `repositories: [<the one repository>]`, used server-side and discarded. The
 scope is the smallest one the operation needs: `pull_requests: write` alone for
-`close_pr` and `ready_pr`, `contents: write, pull_requests: write` only for
-`approve_and_automerge`, which needs `contents` to complete the merge, and
-`issues: write` alone for `post_board_comment`. Responses are a whitelist of
-fields and every string is scrubbed for token-shaped content, so a leak would
-require simultaneously defeating both.
+`close_pr`, `contents: write, pull_requests: write` for `ready_pr` and
+`approve_and_automerge`, and `issues: write` alone for `post_board_comment`.
+`ready_pr` needs `contents` because GitHub gates the GraphQL
+`markPullRequestReadyForReview` mutation behind Contents write — a
+`pull_requests: write`-only token is refused with *Resource not accessible by
+integration* (`#175/7952315586`) — while `approve_and_automerge` needs it to
+complete the merge. Responses are a whitelist of fields and every string is
+scrubbed for token-shaped content, so a leak would require simultaneously
+defeating both.
 
 ## A partial success is recorded, never hidden
 

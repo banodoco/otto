@@ -125,15 +125,21 @@ STRATUM_DIRECTORIES = {
 }
 PACKS_DIRECTORY = "otto.packs"
 
-#: Legacy packages that are not §2 directories, placed wholesale at their
-#: destination (philosophy §2: ``adapters/`` — "files, github, hosts";
-#: ``packs/`` — "guidance, boards, delivery, runtime (placement per RS0-1)").
+#: Packages that are not §2 directories, placed wholesale at their destination
+#: (philosophy §2: ``adapters/`` — "files, github, hosts"; ``packs/`` —
+#: "guidance, boards, delivery, runtime (placement per RS0-1)").  Most are
+#: legacy debt awaiting P5; ``otto.controller`` is P4-5a's host-local leaf,
+#: written already-isolated (stdlib only, reached through the ``otto task
+#: pulse`` subprocess contract, never imported by the core path), so it is
+#: classified here rather than moved under a §2 directory.
 LEGACY_PACKAGES = {
+    "otto.controller": "adapters",
     "otto.hosts": "adapters",
     "otto.runtime": "packs:runtime",
     "otto.session_logs": "packs:runtime",
     "otto.skills": "packs:guidance",
     "otto.calibration": "packs:calibration",  # peripheral; P5 owns its disposition
+    "otto.accounting": "packs:runtime",  # cost accounting; schema-only until CA-1a wires it
 }
 
 #: A legacy-package member that belongs elsewhere than its package.
@@ -145,24 +151,37 @@ MODULE_OVERRIDES = {
 #: ``packs:<id>`` names the first-party pack (``guidance``, ``boards``,
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
-    "core": "ids markdown outcomes",
-    "workspace": "config records repos relationships tables pipelines permissions",
+    "core": "ids markdown outcomes exits",
+    # ``policies`` reads ``.otto/branch-policy.toml`` — workspace-authored config,
+    # exactly like ``permissions`` (``.otto/permissions.toml``) beside it — and
+    # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
+    # trust grant reader in ``tool_runner`` composes against the workspace layer,
+    # so ``application`` never has to reach into a pack to run a declared tool.
+    "workspace": "config records repos relationships tables pipelines permissions policies",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates"),
+               "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
+               "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
+               "plan plan_dates plan_changes"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
     "packs:delivery": (
         "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
         "contribution_intake contribution_setup release_graph release_train consumer_contract "
-        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
+        "landing_scope chunks milestones lifecycle snapshot software_lifecycle broker "
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
     "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
-    # ``application`` and ``cli`` are classified by ``STRATUM_DIRECTORIES``.
+    # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
+    # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
+    # may only import ``application``/``bootstrap``, and ``application`` is the
+    # public use case over the engine — the same seam ``otto packs check`` will
+    # keep when P3-2 converts ``otto/cli.py`` into ``otto/cli/``.
+    "application": "pack_cli tool_runner dated_cli plan_cli plan_text",
+    # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 
 
@@ -633,8 +652,8 @@ def _names(text: str) -> frozenset:
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
 checks -> lifecycle
-cli -> agent_tests checks config pipelines skills.builder skills.installer templates transitions
-    views workstreams
+cli -> agent_tests checks config exits pipelines skills.builder skills.installer templates
+    transitions views workstreams
 config -> boards checks lifecycle skills
 contribution -> boards
 contribution_auto_merge -> cli
@@ -682,7 +701,7 @@ cli -> adherence boards broker comms comms_inbox consumer_contract contribution 
     declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
     dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
     hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
-    markdown provisioning release_graph runs runtime.allocation runtime.directory
+    markdown permissions provisioning release_graph runs runtime.allocation runtime.directory
     runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
     runtime.routing runtime.schedules skills.documents usage wake
 config -> correspondence declarations delivery_guards dispatch_config dispatch_ports
@@ -736,6 +755,8 @@ templates transitions views wake workspace workstreams
 #: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
 #: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
 DEFERRED_SCCS = {
+    "controller: P4-5a host-local leaf, frozen": _names("""
+        controller controller.fence controller.runner controller.shadow"""),
     "hosts: deferred to P4": _names("""
         hosts hosts.base hosts.omp_controller hosts.omp_relay hosts.schedule"""),
     "session_logs: no owner yet, frozen": _names("""

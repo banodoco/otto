@@ -54,6 +54,7 @@ DEFAULT_PROTECTED_PATHS = (
     "guidance/**",
     "templates/**",
     "otto.toml",
+    ".otto/**",
     ".github/workflows/**",
     "deploy/**",
 )

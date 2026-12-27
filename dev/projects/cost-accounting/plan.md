@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-cost-accounting; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (draft) → [Cost accounting](../../releases/extensions/briefs/accounting.md) (draft)
+[Strategy](../../strategy.md) · [Extend an organisation with packs](../../releases/extensions.md) (active) → [Cost accounting](../../releases/extensions/briefs/accounting.md) (draft)
 <!-- block:delivery-links:end -->
 
 **Project:** Unified Cost Accounting and Reconciliation

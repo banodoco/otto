@@ -182,11 +182,11 @@ def _tasks(workspace, project):
     return read_task_rows(_read(workspace, path))
 
 
-def _project_done(workspace, project):
+def _project_done(workspace, project, *, composed=None):
     if _state(project) != "done":
         return [f"{project.source.path}: {project.ref} is not done"]
     rows = _tasks(workspace, project)
-    errors = check_pack_shape(workspace, (project,))
+    errors = check_pack_shape(workspace, (project,), composed=composed)
     if not rows:
         errors.append(f"{project.ref}: completion has no task evidence")
     for row in rows:
@@ -195,13 +195,13 @@ def _project_done(workspace, project):
     return errors
 
 
-def _lane_done(workspace, records, index, lane):
+def _lane_done(workspace, records, index, lane, *, composed=None):
     return [error
             for edge in index.outgoing(lane, "includes-project")
-            for error in _project_done(workspace, records[edge.target])]
+            for error in _project_done(workspace, records[edge.target], composed=composed)]
 
 
-def _invariants(workspace, records, index):
+def _invariants(workspace, records, index, *, composed=None):
     errors = []
     owners = {}
     for ref, record in records.items():
@@ -222,7 +222,7 @@ def _invariants(workspace, records, index):
         # Historical lanes under historical releases are not re-judged using
         # today's project state; a later run may have continued that project.
         if state == "done" and current:
-            errors.extend(_lane_done(workspace, records, index, ref))
+            errors.extend(_lane_done(workspace, records, index, ref, composed=composed))
         if state in READY:
             for parent in parents:
                 if _state(records[parent]) == "done" and not current:
@@ -234,15 +234,15 @@ def _invariants(workspace, records, index):
     # Project completion is checked for current governed projects only.
     for ref in sorted(owners):
         if _state(records[ref]) == "done":
-            errors.extend(_project_done(workspace, records[ref]))
+            errors.extend(_project_done(workspace, records[ref], composed=composed))
     return errors
 
 
-def register_checks(workspace):
+def register_checks(workspace, *, composed=None):
     def run(context):
         try:
             records, index = _graph(workspace)
-            return _invariants(workspace, records, index)
+            return _invariants(workspace, records, index, composed=composed)
         except (OSError, UnicodeError, ValueError) as exc:
             return [str(exc)]
     return (Check("delivery-invariants", "always",
@@ -401,7 +401,7 @@ def _run_start(workspace, project, args):
     return [f"{path}: Run start does not bind {key}" for key in missing]
 
 
-def _dispatch_task_readiness(workspace, project, task):
+def _dispatch_task_readiness(workspace, project, task, *, composed=None):
     """Snapshot readiness for a dispatch-opted workspace (TD-4 provider hook).
 
     Returns ``None`` when the workspace has not opted in, so the caller
@@ -417,7 +417,7 @@ def _dispatch_task_readiness(workspace, project, task):
     label = f"{project.ref}: task {task}"
     try:
         from .declarations import Invocation, load_rule_registry
-        registry = load_rule_registry(workspace)
+        registry = load_rule_registry(workspace, composed=composed)
         reader = registry.readers.get("dispatch.snapshot")
         if reader is None:
             return [f"{label} has no registered dispatch snapshot reader"]
@@ -439,9 +439,9 @@ def _dispatch_task_readiness(workspace, project, task):
     return errors
 
 
-def _task_ready(workspace, project, task):
-    errors = check_pack_shape(workspace, (project,))
-    dispatched = _dispatch_task_readiness(workspace, project, task)
+def _task_ready(workspace, project, task, *, composed=None):
+    errors = check_pack_shape(workspace, (project,), composed=composed)
+    dispatched = _dispatch_task_readiness(workspace, project, task, composed=composed)
     if dispatched is not None:
         return errors + dispatched
     rows = _tasks(workspace, project)
@@ -592,7 +592,7 @@ def _live_scopes(workspace, records, index, selected):
     return tuple(scopes)
 
 
-def inspect_current_delivery(workspace, args):
+def inspect_current_delivery(workspace, args, *, composed=None):
     """Return (blocking findings, live scope inventory) without writing anything.
 
     The explicit context values point to independently accepted current
@@ -612,7 +612,7 @@ def inspect_current_delivery(workspace, args):
         with TemporaryDirectory(prefix="otto-delivery-source-") as directory:
             live = _source_snapshot(workspace, args.source, Path(directory))
             records, index = _graph(live)
-            errors = _invariants(live, records, index)
+            errors = _invariants(live, records, index, composed=composed)
             release, lane = _selection(records, index, args)
             project = _ref(records, "project", args.project)
             if project not in {edge.target for edge in index.outgoing(lane, "includes-project")}:
@@ -626,13 +626,13 @@ def inspect_current_delivery(workspace, args):
                 records[release].source.path, records[lane].source.path,
                 records[project].source.path, pack / "inputs.md", pack / "tasks.md")))
             errors.extend(_run_start(live, records[project], args))
-            errors.extend(_task_ready(live, records[project], args.task))
+            errors.extend(_task_ready(live, records[project], args.task, composed=composed))
             return errors, _live_scopes(live, records, index, project)
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)], ()
 
 
-def _completion(workspace, args):
+def _completion(workspace, args, *, composed=None):
     errors = _required(args, SELECTION + ("completion_evidence",))
     if errors:
         return errors
@@ -646,7 +646,7 @@ def _completion(workspace, args):
             live = _source_snapshot(workspace, args.source, Path(directory))
             records, index = _graph(live)
             release, lane = _selection(records, index, args)
-            errors = _invariants(live, records, index)
+            errors = _invariants(live, records, index, composed=composed)
             if _state(records[release]) not in READY or _state(records[lane]) not in READY | {"done"}:
                 errors.append("completion requires the current governing release and lane")
             paths = [records[release].source.path, records[lane].source.path]
@@ -654,7 +654,7 @@ def _completion(workspace, args):
                 path = Path(records[edge.target].source.path)
                 paths.extend((path, path.with_name("inputs.md"), path.with_name("tasks.md")))
             errors.extend(_same_selected(workspace, live, paths))
-            errors.extend(_lane_done(live, records, index, lane))
+            errors.extend(_lane_done(live, records, index, lane, composed=composed))
             return list(dict.fromkeys(errors))
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)]
@@ -914,17 +914,19 @@ def _arguments(names):
     return declare
 
 
-def register_transitions(workspace):
+def register_transitions(workspace, *, composed=None):
     # The source graph is read from the advertised commit. Local selected
     # copies are checked for drift, never substituted as the planning source.
     # These preflights have no effects and authenticate no external approvals.
     return (
         Transition("delivery-ready", "Inspect a selected delivery task before dispatch",
                    arguments=_arguments(SELECTION + RUN_CONTEXT),
-                   guards=(Guard("current-delivery", lambda w, a: inspect_current_delivery(w, a)[0]),)),
+                   guards=(Guard("current-delivery",
+                                 lambda w, a: inspect_current_delivery(w, a, composed=composed)[0]),)),
         Transition("delivery-completion", "Inspect selected lane completion prerequisites",
                    arguments=_arguments(SELECTION + ("completion_evidence",)),
-                   guards=(Guard("delivery-completion", _completion),)),
+                   guards=(Guard("delivery-completion",
+                                 lambda w, a: _completion(w, a, composed=composed)),)),
         Transition("delivery-qualification", "Inspect exact candidate and release qualification evidence",
                    arguments=_arguments(QUALIFICATION_ARGS),
                    guards=(Guard("exact-qualification", inspect_qualification),)),

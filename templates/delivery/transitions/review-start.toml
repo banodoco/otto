@@ -1,0 +1,70 @@
+version = 1
+name = "review-start"
+description = "Record the independent round reserved for this exact review stop and range"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+]
+
+# P2-5: the review-start section is a task-row write with no board post. The
+# row is written by the one writer from the state the workspace's policy
+# resolves; nothing about the stop or the range is a consumer-local branch.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/delivery/transitions/review-start.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/review-start.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/review-start.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/delivery/transitions/review-start.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "round"
+builtin = "field-present"
+source = "templates/delivery/transitions/review-start.toml#round"
+inputs = { record = { state = "evidence" }, field = { literal = "review-round" } }
+
+[[guards]]
+id = "range"
+builtin = "field-present"
+source = "templates/delivery/transitions/review-start.toml#range"
+inputs = { record = { state = "evidence" }, field = { literal = "review-range" } }
+
+[[effects]]
+id = "record-round"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }

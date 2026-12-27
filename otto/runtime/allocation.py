@@ -62,6 +62,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from otto import exits
 from otto.runtime.routing import (
     TRANSPORTS,
     find_routing_file,
@@ -1580,4 +1581,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through main()
-    raise SystemExit(main())
+    exits.run(main)

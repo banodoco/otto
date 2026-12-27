@@ -113,6 +113,24 @@ class RolloverTests(unittest.TestCase):
         self.assertEqual(report["rows"], [])
         self.assertTrue(report["all_clear"])
 
+    def test_to_session_all_ask_is_cleared_by_concrete_session_answer(self):
+        ask = obs(msg("delivery-all-1", frm="contributor",
+                      frm_session="contrib-1", to="lead", to_session="all"),
+                  101, when(1))
+        open_report = outstanding([ask], health_settings(), role="lead",
+                                  session="lead-1", run="delivery", now=NOW)
+        self.assertEqual(len(rows_by_group(open_report, "needs-reply")), 1)
+        self.assertNotIn("exact session all",
+                         rows_by_group(open_report, "needs-reply")[0]["reason_open"])
+        answer = obs(msg("delivery-all-2", frm="lead", frm_session="lead-1",
+                         to="contributor", to_session="contrib-1",
+                         kind="DECISION", reply_to="delivery-all-1"),
+                     102, when(2))
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             session="lead-1", run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
     def test_status_progress_does_not_clear_the_ask(self):
         ask = obs(msg("delivery-1"), 101, when(1))
         status = obs(msg("delivery-2", frm="lead", frm_session="lead-1",
@@ -572,11 +590,11 @@ class CheckedPostTests(unittest.TestCase):
         return sum(method == "POST" for method, _ in self.calls)
 
     def _reader(self):
-        creds = effects._board_credentials(effects.Destination(
+        creds = effects.board_credentials(effects.Destination(
             "github", f"/repos/{REPO}/issues/7", "fixture-poster", "fixture-poster"))
         return ConditionalBoardReader(
             lambda endpoint, etag: FetchResult(
-                200, None, effects._api("GET", endpoint, credentials=creds)),
+                200, None, effects.github_api("GET", endpoint, credentials=creds)),
             scope="oc5", cache_dir=None)
 
     def test_unknown_outcome_retry_is_refused_and_reconcile_does_not_resend(self):

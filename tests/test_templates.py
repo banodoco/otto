@@ -445,6 +445,17 @@ class ShapeTests(TemplateFixture):
         self.assertEqual(self.check(base_packs={}), [
             f"{PLAN_PATH}:1: common pack: missing required document inputs.md"])
 
+    def test_blank_line_under_the_task_header_is_refused_at_its_offending_row(self):
+        # Red control: the same file read as no rows at all before the fix.
+        self.pack()
+        self.write("items/alpha/tasks.md",
+                   "# Tasks\n\n| Task | State |\n| --- | --- |\n\n"
+                   "| **LOOP-1** standing | Open |\n")
+        self.assertEqual(self.check(base_packs={}), [
+            "items/alpha/tasks.md:6: orphan table row in items/alpha/tasks.md: the "
+            "header at line 3 is separated from its rows by a blank line, which "
+            "would silently read as an empty table; remove the blank line"])
+
     def test_fenced_task_header_is_not_the_first_live_table(self):
         self.pack()
         self.write("items/alpha/tasks.md", (

@@ -1,0 +1,132 @@
+# The otto-dev workspace's standing-permission ledger (SP-1).
+#
+# One declared, resolvable home for "what may this role do without asking". The
+# reader (`otto/permissions.py`) reads it only from a trusted source - never the
+# dirty working tree a session is editing - and resolves an (actor, action) pair
+# through one strict order: deny > owner_only > ask_chairman > ask_lead > go.
+#
+# This workspace's ledger is the shipped nested pyramid, declared here so the
+# file exists ahead of its consumers (otto permissions show|check, the SP-1
+# check, and the generated "Who decides what" table). The packaged defaults in
+# otto/permissions.py are the same pyramid; a workspace that declares no
+# `permissions` key in otto.toml resolves those instead.
+schema = 1
+default = "ask_lead"
+
+# --- the worker fence: go + silent inside its own platform surface -----------
+[[rules]]
+id = "worker-core"
+actor = "worker"
+action = "*"
+decision = "go"
+notify = "silent"
+
+[[rules]]
+id = "worker-merge"
+actor = "worker"
+action = "repo.pr.merge"
+decision = "ask_lead"
+notify = "silent"
+
+# --- the orchestrator fence: sequences the lane -----------------------------
+[[rules]]
+id = "orchestrator-core"
+actor = "orchestrator"
+action = "*"
+decision = "go"
+notify = "silent"
+
+[[rules]]
+id = "orchestrator-guidance"
+actor = "orchestrator"
+action = "guidance.change"
+decision = "ask_lead"
+notify = "silent"
+
+# --- the release/initiative lead: lands accepted work -----------------------
+[[rules]]
+id = "lead-core"
+actor = "lead"
+action = "*"
+decision = "go"
+notify = "silent"
+
+[[rules]]
+id = "lead-guidance"
+actor = "lead"
+action = "guidance.change"
+decision = "go"
+notify = "daily_flag"
+
+# --- the chairman: the machinery surface, visible ---------------------------
+[[rules]]
+id = "chairman-core"
+actor = "chairman"
+action = "*"
+decision = "go"
+notify = "silent"
+
+[[rules]]
+id = "chairman-machinery"
+actor = "chairman"
+action = "machinery.*"
+decision = "go"
+notify = "daily_flag"
+
+[[rules]]
+id = "chairman-fleet"
+actor = "chairman"
+action = "fleet.*"
+decision = "go"
+notify = "daily_flag"
+
+# --- the owner: the top of the pyramid --------------------------------------
+[[rules]]
+id = "owner-core"
+actor = "owner"
+action = "*"
+decision = "go"
+notify = "silent"
+
+# --- the four gates: owner_only for everyone, and nowhere else --------------
+[[rules]]
+id = "gate-spend"
+actor = "*"
+action = "spend.*"
+decision = "owner_only"
+notify = "interrupt"
+
+[[rules]]
+id = "gate-billing"
+actor = "*"
+action = "billing.*"
+decision = "owner_only"
+notify = "interrupt"
+
+[[rules]]
+id = "gate-security"
+actor = "*"
+action = "security.*"
+decision = "owner_only"
+notify = "interrupt"
+
+[[rules]]
+id = "gate-publication"
+actor = "*"
+action = "publication.*"
+decision = "owner_only"
+notify = "interrupt"
+
+[[rules]]
+id = "gate-deletion"
+actor = "*"
+action = "deletion.*"
+decision = "owner_only"
+notify = "interrupt"
+
+[[rules]]
+id = "gate-flag"
+actor = "*"
+action = "flag.*"
+decision = "owner_only"
+notify = "interrupt"

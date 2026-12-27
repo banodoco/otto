@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# otto/controller/deploy/install.sh — the P4-5a leaf controller's deployment surface.
+#
+# The leaf is ``python -m otto.controller`` (:mod:`otto.controller`), pinned and
+# deployed separately from the Otto it supervises. This script renders and
+# installs its two host surfaces, idempotently and without root:
+#
+#   * linux  — a ``systemd --user`` oneshot service plus a timer. The service runs
+#              ``python -m otto.controller --once --mode shadow``; the timer fires
+#              it on a fixed cadence with ``Persistent=false``, so a host that was
+#              woken late never fires an overdue catch-up beside the controller.
+#   * darwin — an **observer-only** ``launchd`` LaunchAgent. macOS is pinned to
+#              ``--mode shadow``; ``--mode live`` is refused here, because the
+#              leaf authors the fence on the Linux host and only observes on macOS.
+#
+# The gate (fleet-operations brief, P4-5a support): the leaf holds **zero launch
+# credentials** until RS4 returns ACCEPT, and support work must not create a
+# production slot claim. So ``--mode shadow`` is the default on both platforms and
+# nothing here claims a slot.
+#
+# Usage:
+#   install.sh [--platform auto|linux|darwin] [--mode shadow|live]
+#              [--python PATH] [--project-root PATH] [--schedules PATH]
+#              [--ledger PATH] [--fence-repo PATH] [--holder NAME]
+#              [--unit-dir DIR] [--cadence CRON] [--interval SECONDS]
+#              [--window-seconds SECONDS] [--no-apply] [--print]
+#
+# ``--print`` renders the surface to stdout and writes nothing; ``--no-apply``
+# writes the files but runs no ``systemctl``/``launchctl``. Re-running with the
+# same arguments is a no-op: a file whose bytes already match is left untouched.
+set -euo pipefail
+
+PROGRAM="${0##*/}"
+LABEL="com.otto.controller"
+UNIT_STEM="otto-controller"
+
+info() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; }
+die() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; exit 2; }
+
+mode="shadow"
+platform="auto"
+python_bin="python3"
+project_root=""
+schedules=""
+ledger=""
+fence_repo=""
+holder=""
+unit_dir=""
+cadence="*:0/5"
+interval_seconds="300"
+# ``--once`` evaluates a single instant, so a periodic tick must replay the
+# interval it slept through: a zero-width window is empty and nothing is ever
+# due. The window is idempotent — the fence keys on the slot — so a window equal
+# to the cadence is safe and correct.
+window_seconds=""
+print_only=0
+apply=1
+
+usage() {
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --platform)       platform="${2:?--platform needs a value}"; shift 2 ;;
+        --mode)           mode="${2:?--mode needs a value}"; shift 2 ;;
+        --python)         python_bin="${2:?--python needs a value}"; shift 2 ;;
+        --project-root)   project_root="${2:?--project-root needs a value}"; shift 2 ;;
+        --schedules)      schedules="${2:?--schedules needs a value}"; shift 2 ;;
+        --ledger)         ledger="${2:?--ledger needs a value}"; shift 2 ;;
+        --fence-repo)     fence_repo="${2:?--fence-repo needs a value}"; shift 2 ;;
+        --holder)         holder="${2:?--holder needs a value}"; shift 2 ;;
+        --unit-dir)       unit_dir="${2:?--unit-dir needs a value}"; shift 2 ;;
+        --cadence)        cadence="${2:?--cadence needs a value}"; shift 2 ;;
+        --interval)       interval_seconds="${2:?--interval needs a value}"; shift 2 ;;
+        --window-seconds) window_seconds="${2:?--window-seconds needs a value}"; shift 2 ;;
+        --no-apply)       apply=0; shift ;;
+        --print)          print_only=1; apply=0; shift ;;
+        -h|--help)        usage; exit 0 ;;
+        *)                die "unknown argument: $1 (try --help)" ;;
+    esac
+done
+
+case "$mode" in
+    shadow|live) ;;
+    *) die "--mode must be shadow or live, not '$mode'" ;;
+esac
+
+if [ "$platform" = "auto" ]; then
+    case "$(uname -s)" in
+        Linux)  platform="linux" ;;
+        Darwin) platform="darwin" ;;
+        *)      die "unsupported platform: $(uname -s) (use --platform)" ;;
+    esac
+fi
+case "$platform" in
+    linux|darwin) ;;
+    *) die "--platform must be auto, linux or darwin, not '$platform'" ;;
+esac
+
+# macOS is observer-only: the fence is authored on the Linux host, so a launchd
+# agent that could run ``--mode live`` would be a second writer on the same ref.
+if [ "$platform" = "darwin" ] && [ "$mode" = "live" ]; then
+    die "the macOS launchd surface is observer-only; use --mode shadow (or run live on Linux)"
+fi
+
+if [ -z "$project_root" ]; then
+    project_root="$(cd -- "$(dirname -- "$0")/../../.." && pwd)"
+fi
+[ -d "$project_root/otto/controller" ] ||
+    die "--project-root '$project_root' does not contain otto/controller"
+
+: "${schedules:=${XDG_CONFIG_HOME:-$HOME/.config}/otto/controller-schedules.json}"
+: "${ledger:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/controller-shadow.jsonl}"
+: "${fence_repo:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/coordination.git}"
+: "${window_seconds:=$interval_seconds}"
+
+if [ -z "$unit_dir" ]; then
+    case "$platform" in
+        linux)  unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" ;;
+        darwin) unit_dir="$HOME/Library/LaunchAgents" ;;
+    esac
+fi
+
+env_lines() {
+    # The leaf reads these by name (otto/controller/__main__.py). They are paths
+    # and an identity, never a credential: shadow mode launches nothing.
+    printf '%s\n' "$project_root"
+    printf '%s\n' "$schedules"
+    printf '%s\n' "$ledger"
+    printf '%s\n' "$fence_repo"
+    printf '%s\n' "$holder"
+}
+
+render_service() {
+    printf '%s\n' \
+        '[Unit]' \
+        'Description=Otto P4-5a leaf controller tick (shadow observer)' \
+        'Documentation=file:'"$project_root"'/otto/controller/deploy/README.md' \
+        'After=network-online.target' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        'WorkingDirectory='"$project_root" \
+        'Environment=PYTHONPATH='"$project_root" \
+        'Environment=OTTO_CONTROLLER_SCHEDULES='"$schedules" \
+        'Environment=OTTO_CONTROLLER_FENCE_REPO='"$fence_repo" \
+        'Environment=OTTO_CONTROLLER_LEDGER='"$ledger"
+    if [ -n "$holder" ]; then
+        printf '%s\n' 'Environment=OTTO_CONTROLLER_HOLDER='"$holder"
+    fi
+    printf '%s\n' \
+        'ExecStart='"$python_bin"' -m otto.controller --once --mode '"$mode"' --window-seconds '"$window_seconds"' --json' \
+        '' \
+        '[Install]' \
+        'WantedBy=default.target'
+}
+
+render_timer() {
+    printf '%s\n' \
+        '[Unit]' \
+        'Description=Run the Otto P4-5a leaf controller on a fixed cadence (no catch-up)' \
+        '' \
+        '[Timer]' \
+        'OnCalendar='"$cadence" \
+        'Persistent=false' \
+        'AccuracySec=30s' \
+        'Unit='"$UNIT_STEM"'.service' \
+        '' \
+        '[Install]' \
+        'WantedBy=timers.target'
+}
+
+render_plist() {
+    cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$python_bin</string>
+    <string>-m</string>
+    <string>otto.controller</string>
+    <string>--once</string>
+    <string>--mode</string>
+    <string>shadow</string>
+    <string>--window-seconds</string>
+    <string>$window_seconds</string>
+    <string>--json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key><string>$project_root</string>
+    <key>OTTO_CONTROLLER_SCHEDULES</key><string>$schedules</string>
+    <key>OTTO_CONTROLLER_FENCE_REPO</key><string>$fence_repo</string>
+    <key>OTTO_CONTROLLER_LEDGER</key><string>$ledger</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>$interval_seconds</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>$ledger.out.log</string>
+  <key>StandardErrorPath</key><string>$ledger.err.log</string>
+</dict>
+</plist>
+PLIST
+}
+
+declare -a targets=() bodies=()
+case "$platform" in
+    linux)
+        targets+=("$unit_dir/$UNIT_STEM.service"); bodies+=("$(render_service)")
+        targets+=("$unit_dir/$UNIT_STEM.timer");   bodies+=("$(render_timer)")
+        ;;
+    darwin)
+        targets+=("$unit_dir/$LABEL.plist");       bodies+=("$(render_plist)")
+        ;;
+esac
+
+if [ "$print_only" = "1" ]; then
+    for i in "${!targets[@]}"; do
+        printf '# === %s ===\n%s\n' "${targets[$i]}" "${bodies[$i]}"
+    done
+    exit 0
+fi
+
+if [ "$platform" = "linux" ] && [ "$mode" = "live" ]; then
+    info "WARNING: writing a LIVE unit; the leaf must hold no launch credentials until RS4 ACCEPT"
+fi
+
+mkdir -p "$unit_dir"
+for i in "${!targets[@]}"; do
+    target="${targets[$i]}"
+    tmp="$(mktemp "$unit_dir/.${UNIT_STEM}.XXXXXX")"
+    printf '%s\n' "${bodies[$i]}" >"$tmp"
+    if [ -f "$target" ] && cmp -s "$tmp" "$target"; then
+        rm -f "$tmp"
+        info "unchanged: $target"
+    else
+        mv -f "$tmp" "$target"
+        info "wrote:     $target"
+    fi
+done
+
+if [ "$apply" = "1" ]; then
+    case "$platform" in
+        linux)
+            systemctl --user daemon-reload
+            systemctl --user enable --now "$UNIT_STEM.timer"
+            ;;
+        darwin)
+            uid="$(id -u)"
+            launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+            launchctl bootstrap "gui/$uid" "$unit_dir/$LABEL.plist"
+            launchctl enable "gui/$uid/$LABEL"
+            ;;
+    esac
+fi
+info "done: platform=$platform mode=$mode unit_dir=$unit_dir"

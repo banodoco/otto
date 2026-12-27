@@ -37,6 +37,7 @@ Membership is authored in each lane brief's Relationships table.
 
 - [Declared transitions](../projects/declared-transitions/plan.md): guarded commands over Otto's engine, typed refusals (gates, decisions, fixes), a shared state reader and safe sends. The TOML command bodies stay thin: a workspace's special cases are named local rules.
 - [Task dispatch and flow](../projects/task-dispatch-and-flow/plan.md): events, holder states with a next mover, admission under route capacity on fixed slots, claim, accept and release, the flow, pulse and readiness views, and role queues.
+- [Momentum and stall visibility](../projects/momentum-and-stall-visibility/plan.md): one read-only `otto task pulse` read that shows several disjoint windows together with an honest, domain-neutral stall reason per row, and a template-supplied adapter so a non-software workspace gets the same view. **Queued**: it waits on the owner's rulings `MV-D1`–`MV-D4` and on a separate start, and listing it authorizes no run.
 - [Agent hosts and boards](../projects/agent-hosts-and-boards/plan.md): board post, read and watch with checks at write time, host adapters with their capabilities, schedules from the slot table, health and usage. HB-1 cuts the inherited delivery-guarantee list to what both witnesses need.
 - [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md): record shapes declared in `otto.toml`. Astrid Marketing is its second witness.
 - [Organisational communication](../projects/organisational-communication/plan.md): a read-only view of outstanding correspondence for one accepted assignment, with checks at read time and no new store. Runs alongside declared shapes, after HB-10; RS1 first.
@@ -47,7 +48,7 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-started local OMP session; launch receipt [comment 7571143575](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575) |
+| transitions-and-dispatch | declared transitions → task dispatch and flow; momentum and stall visibility queued (not started) | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-started local OMP session; launch receipt [comment 7571143575](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575) |
 | boards-and-hosts | agent hosts and boards; declared workspace shapes, organisational communication, comms lines and CLI and standing permissions alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-started local OMP session `omp-local-boards-hosts-orchestrator-20261210`; records PR [#186](https://github.com/banodoco/otto/pull/186) |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 

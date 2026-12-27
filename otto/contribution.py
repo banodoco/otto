@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 from . import boards, markdown
 from .config import Workspace
-from .effects import _api, _repository
+from .effects import _repository, github_api
 from .ids import RecordRef, identity_from_path, validate_identity, _IDENTITY_PATTERNS
 from .markdown import key_value_lines
 from .records import RecordBatch
@@ -759,7 +759,7 @@ def _inspect(target, get, number, expected, *, check_destination=None):
                         refs, author, owner)
 
 
-def inventory(targets, *, request: Callable = _api, transport_by_repository=None, dry_run=True):
+def inventory(targets, *, request: Callable = github_api, transport_by_repository=None, dry_run=True):
     """Read only explicitly configured repositories. No mutation mode exists.
 
     The caller owns repository-scoped read credentials/transport. All requests

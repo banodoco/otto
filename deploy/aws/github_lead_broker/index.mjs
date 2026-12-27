@@ -1208,14 +1208,20 @@ export function createHandler(deps) {
       }
 
       // 8. Load the App and mint a token scoped to exactly what this operation
-      //    can use: `pull_requests: write` alone for closing and readying,
-      //    `contents: write, pull_requests: write` only for the merge-capable
-      //    verb, and `issues: write` alone for a board comment.
+      //    can use: `pull_requests: write` alone for closing, `contents: write,
+      //    pull_requests: write` for readying and for the merge-capable verb,
+      //    and `issues: write` alone for a board comment. `ready_pr` needs
+      //    `contents: write` too: GitHub gates the GraphQL
+      //    `markPullRequestReadyForReview` mutation behind Contents write, so a
+      //    `pull_requests: write`-only token is refused with "Resource not
+      //    accessible by integration" (#175/7952315586). Unlike the merge verb
+      //    it still cannot write a commit: it lifts the draft flag and nothing
+      //    else, and the repository Ruleset/CODEOWNERS gate stays in force.
       const app = await loadApp();
       const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
       const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
       const permissions =
-        request.operation === "approve_and_automerge"
+        request.operation === "approve_and_automerge" || request.operation === "ready_pr"
           ? { contents: "write", pull_requests: "write" }
           : request.operation === "post_board_comment"
             ? { issues: "write" }

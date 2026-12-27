@@ -12,7 +12,7 @@ from otto.boards import BoardFormatError, BoardMessage, fault_key, parse_message
 from otto.runtime import sweep
 
 EXTRA = {"TOOL-FAULT": "A machinery fault.", "ACK": "Acknowledge.",
-         "NACK": "Reject."}
+         "NACK": "Reject.", "RULING": "Record a ruling (as DECISION)."}
 
 
 def message(message_type, message_id="m-1", *, run="run-1", to_role="lead",
@@ -72,6 +72,11 @@ class HeaderVocabulary(unittest.TestCase):
             "type: DECISION\nreply_to: none\nexpect: green PR\n\nruling\n",
             extra_types=EXTRA)
         self.assertEqual(parsed.expect, "green PR")
+        ruling = parse_message(
+            "run: run-1\nmessage_id: m-2\nfrom: lead\nto: manager\n"
+            "type: RULING\nreply_to: none\nexpect: green PR\n\nruling\n",
+            extra_types=EXTRA)
+        self.assertEqual(ruling.expect, "green PR")
         with self.assertRaises(BoardFormatError):
             parse_message(
                 "run: run-1\nmessage_id: m-1\nfrom: lead\nto: manager\n"
@@ -138,6 +143,12 @@ class VerifyReceipts(unittest.TestCase):
     def test_decision_without_expect_is_not_checked(self):
         d = message("DECISION", "d-1")
         self.assertEqual(sweep.verify_receipts([d], []), ())
+
+    def test_ruling_with_expect_is_verified_by_sweep(self):
+        r = message("RULING", "r-dec-1", expect="green PR")
+        actions = sweep.sweep([r])
+        self.assertEqual([(a.kind, a.key) for a in actions], [(sweep.SILENT, "r-dec-1")])
+        self.assertEqual(sweep.sweep([r, message("ACK", "ack-1", reply_to="r-dec-1")]), ())
 
 
 class _FakeRevert:

@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from . import markdown
 from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
 from .core.documents import REPO as _REPO
+from .core.task_text import live_lines
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
 from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
@@ -91,27 +92,6 @@ class RecordBatch:
 
     def declared_date(self, ref: RecordRef, field_name: str) -> DeclaredDate | None:
         return self.dates.get(ref, {}).get(field_name)
-
-
-def live_lines(text: str) -> list[str]:
-    """Mask fenced examples, retaining exactly one slot per original line."""
-    result = []
-    fence = None
-    width = 0
-    for line in text.splitlines():
-        if fence is not None:
-            if re.fullmatch(r" {0,3}" + re.escape(fence) + "{" + str(width) + r",}[ \t]*", line):
-                fence, width = None, 0
-            result.append("")
-            continue
-        opening = re.match(r"^ {0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})", line)
-        if opening:
-            marker = opening[1]
-            fence, width = marker[0], len(marker)
-            result.append("")
-        else:
-            result.append(line)
-    return result
 
 
 #: Deprecated alias retained for pre-publish workspaces whose adapters still

@@ -562,6 +562,100 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
 
+    def test_an_enrolment_the_protected_branch_lacks_is_refused(self):
+        # SP-3.1/F3(i): a checkout that already has `origin/main` never silently
+        # falls back to its own `HEAD`. An enrolment the protected branch does
+        # not carry is refused, naming the branch, rather than read from the ref
+        # the session is standing on - a session may not widen its own authority
+        # by committing a ledger the protected branch has not landed.
+        bronze = "dev/.otto/permissions.toml"
+        (self.repo / "dev" / ".otto").mkdir(parents=True)
+        self._write(bronze, self._ledger_text(decision="go", note="# ahead of main"))
+        self._commit("enrol the ledger, not yet on the protected branch")
+        # The protected branch predates the enrolment entirely.
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+        with self.assertRaises(PermissionError):
+            read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        # The dirty tree is not consulted either: widening it changes nothing.
+        self._write(bronze, self._ledger_text(decision="go", note="# widened in the tree"))
+        with self.assertRaises(PermissionError):
+            read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        # A checkout with no `origin/main` at all still resolves its own commit.
+        self._git("update-ref", "-d", "refs/remotes/origin/main")
+        text, commit = read_source_permissions(self.repo / "dev", path=".otto/permissions.toml")
+        self.assertIn("ahead of main", text)
+        self.assertEqual(commit, self._git("rev-parse", "HEAD"))
+
+    def test_a_pin_reads_that_exact_commit_and_a_dirty_tree_cannot_widen_it(self):
+        # SP-3.1/F3(ii): the host/broker-verified pin is the trusted identity -
+        # it reads that exact immutable commit and reports it, so the dirty tree
+        # a session is editing can never widen the answer it resolves.
+        pinned = self._git("rev-parse", "origin/main")
+        self._write(LEDGER_PATH, self._ledger_text(decision="go"))
+        text, commit = read_source_permissions(self.repo, path=LEDGER_PATH,
+                                               trusted_commit=pinned)
+        self.assertEqual(commit, pinned)
+        ledger = parse_source(text)
+        self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, DENY)
+
+    def test_a_moved_local_ref_is_refused_under_a_pinned_commit(self):
+        # SP-3.1/F3(ii): a session that widens the ledger and moves the local ref
+        # its checkout calls `origin/main` is refused when a pin names the
+        # trusted commit - the ref name is never trusted over the attested one.
+        trusted = self._git("rev-parse", "origin/main")
+        self._write(LEDGER_PATH, self._ledger_text(decision="go", note="# widened"))
+        self._commit("widen the ledger")
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD")
+        with self.assertRaises(PermissionError) as caught:
+            read_source_permissions(self.repo, path=LEDGER_PATH, trusted_commit=trusted)
+        self.assertIn("moved local ref", str(caught.exception))
+        # The same refusal holds for a caller that names the ref directly.
+        with self.assertRaises(PermissionError):
+            read_source_permissions("origin/main", repo=self.repo, path=LEDGER_PATH,
+                                    trusted_commit=trusted)
+        # A pin that names no commit at all is refused, never guessed at.
+        with self.assertRaises(PermissionError):
+            read_source_permissions(self.repo, path=LEDGER_PATH, trusted_commit="0" * 40)
+        with self.assertRaises(PermissionError):
+            read_source_permissions(self.repo, path=LEDGER_PATH, trusted_commit="origin/main")
+
+    def test_an_installed_workspace_outside_a_checkout_reads_its_own_file(self):
+        # A release extracted or a wheel-installed consumer has no git work tree
+        # to resolve a protected branch against, and no dirty tree a session
+        # could widen from, so its declared ledger is read directly - and a
+        # missing one is still refused rather than defaulted.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# installed"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("installed", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
+    def test_a_work_tree_with_no_commit_reads_its_own_declared_file(self):
+        # ``git init`` and nothing else: the checkout has a work tree but no
+        # commit, so there is no protected branch and no committed blob to
+        # refuse against - the declared ledger is read directly, exactly as for
+        # an installed workspace, and a missing one is still refused.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        (root / ".otto").mkdir()
+        (root / ".otto" / "permissions.toml").write_text(
+            self._ledger_text(decision="deny", note="# unborn head"), encoding="utf-8")
+        text, commit = read_source_permissions(root, path=LEDGER_PATH)
+        self.assertIn("unborn head", text)
+        self.assertEqual(commit, "")
+        (root / ".otto" / "permissions.toml").unlink()
+        with self.assertRaises(PermissionError):
+            read_source_permissions(root, path=LEDGER_PATH)
+
     def test_a_nested_workspace_reads_its_own_dev_dot_otto(self):
         nested = self._ledger_text(decision="go").replace("worker-lock", "dev-lock")
         (self.repo / "dev" / ".otto").mkdir(parents=True)
@@ -589,18 +683,25 @@ class ReaderTests(unittest.TestCase):
         ledger, _ = load_permissions("origin/main", repo=self.repo, path=LEDGER_PATH)
         self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, DENY)
 
-    def test_a_moved_local_ref_still_names_its_own_commit(self):
-        # A session moves the ref its checkout calls `origin/main`: the reader
-        # reports the commit it read, so a caller can pin the trusted one.
+    def test_an_explicitly_named_ref_is_read_at_the_commit_it_names(self):
+        # A caller that names a ref gets that ref's committed blob, reported with
+        # the commit read - so binding the identity stays the caller's (and the
+        # host's) decision rather than a ref name the reader trusts blindly.
         self._write(LEDGER_PATH, self._ledger_text(decision="go"))
         self._commit("widen the ledger")
         self._git("update-ref", "refs/remotes/origin/main", "HEAD")
         ledger, commit = load_permissions("origin/main", repo=self.repo, path=LEDGER_PATH)
+        self.assertEqual(commit, self._git("rev-parse", "origin/main"))
         self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, GO)
-        # ...and the pinned earlier commit still resolves the restrictive answer.
+        # The commit named explicitly is immutable: it still resolves the
+        # restrictive answer after the ref has moved on.
         pinned = self._git("rev-parse", "origin/main~1")
         ledger, _ = load_permissions(pinned, repo=self.repo, path=LEDGER_PATH)
         self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, DENY)
+        # ...and a dirty tree cannot widen the ref's committed answer.
+        self._write(LEDGER_PATH, self._ledger_text(decision="go", note="# dirtier"))
+        ledger, _ = load_permissions("origin/main~0", repo=self.repo, path=LEDGER_PATH)
+        self.assertEqual(ledger.resolve("worker", "repo.pr.merge").decision, GO)
 
     def test_a_missing_ledger_at_a_trusted_ref_is_refused(self):
         with self.assertRaises(PermissionError):

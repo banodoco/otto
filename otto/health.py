@@ -66,17 +66,23 @@ unknown coverage for an applicable configured signal or unevaluable load.
 It exits 0 when there are no findings; without dependency expectations and
 a canonical source, dependency coverage may still be unevaluable. Per-signal state (``signal_coverage`` in JSON, and the
 coverage-by-signal line in text output) distinguishes ``measured-healthy``,
-``measured-unhealthy`` and ``unevaluable``. Health is read-only: a finding
-is not authority to act.
+``measured-unhealthy`` and ``unevaluable``. Findings are produced only by the
+declared ``checks`` contract -- the registry :func:`health_checks`, evaluated
+through ``otto.checks.evaluate`` -- so health is a pure projection over board
+state rather than a second engine, and it keeps no durable state of its own.
+Health is read-only: a finding is not authority to act.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+from types import MappingProxyType
 
+from . import checks
 from .boards import (ACTIONABLE, BoardFormatError, BoardMessage, DEFAULT_BOARD_TYPES,
                      FILTERED_BROADCAST,
                      FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
@@ -103,9 +109,19 @@ def _validate_run_scope(run):
         raise HealthError(f"board health --run: {exc}") from exc
 
 
+def _frozen(value):
+    """A recursively immutable copy, so a module constant cannot be mutated."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _frozen(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_frozen(item) for item in value)
+    return value
+
+
 # In-module defaults. Precedence: --settings JSON > these defaults. The
 # workspace declaration carries no health settings (see module docstring).
-DEFAULT_SETTINGS = {
+# Frozen: the constant is shared module state, so it must not be mutable.
+DEFAULT_SETTINGS = _frozen({
     "quiet_missed_slots": 2,
     "quiet_window_hours": 48,
     "slot_lateness_minutes": None,  # None = derive 2× each member's declared cadence
@@ -129,7 +145,7 @@ DEFAULT_SETTINGS = {
     "expected_dependency_releases": {},
     "expected_dependency_states": {},
     "dependency_consumers": {},
-}
+})
 
 _INT_SETTINGS = ("quiet_missed_slots", "quiet_window_hours",
                  "slot_lateness_minutes", "unanswered_ask_after_hours",
@@ -294,8 +310,8 @@ def health_settings(mapping=None, *, source_label="health settings"):
     unknown = sorted(set(raw) - set(DEFAULT_SETTINGS))
     if unknown:
         raise HealthError(f"unknown health setting(s): {', '.join(unknown)}")
-    values = {name: list(value) if isinstance(value, list) else
-              dict(value) if isinstance(value, dict) else value
+    values = {name: list(value) if isinstance(value, (list, tuple)) else
+              dict(value) if isinstance(value, Mapping) else value
               for name, value in DEFAULT_SETTINGS.items()}
     sources = {}
     for name, value in raw.items():
@@ -487,19 +503,35 @@ class CanonicalDependency:
         return key == self.name or key in self.aliases
 
 
-@dataclass(frozen=True)
-class Finding:
-    signal: str
-    subject: str
-    scope: str
-    observed: str
-    threshold: str
-    config_source: str
-    severity: str
-    evidence: tuple
-    coverage: str
-    responsible_role: str
-    next_action: str
+class Finding(str):
+    """One health finding, carried as a declared ``checks`` message.
+
+    The ``checks`` contract produces findings as messages
+    (``Check.run(context) -> list[str]``); a health finding *is* that message --
+    the canonical one-line rendering -- and it also carries the eleven
+    structured fields the report serialises. So the declared checks are the
+    only producer of findings and :meth:`to_dict` is the one pure
+    ``project_finding``: no parallel record type and no second engine.
+    """
+
+    def __new__(cls, signal, subject, scope, observed, threshold, config_source,
+                severity, evidence, coverage, responsible_role, next_action):
+        self = super().__new__(
+            cls, f"[{signal}] {subject}: {observed} "
+                 f"(threshold {threshold} from {config_source}; "
+                 f"coverage {coverage}); next: {next_action}")
+        self.signal = signal
+        self.subject = subject
+        self.scope = scope
+        self.observed = observed
+        self.threshold = threshold
+        self.config_source = config_source
+        self.severity = severity
+        self.evidence = evidence
+        self.coverage = coverage
+        self.responsible_role = responsible_role
+        self.next_action = next_action
+        return self
 
     def to_dict(self):
         return project_finding(self)
@@ -1097,7 +1129,9 @@ def _slot_occurrences(member, settings, now):
 
 
 def _actor_matches(message, role, session):
-    if message is None or message.from_role != role:
+    if message is None:
+        return False
+    if role is not None and message.from_role != role:
         return False
     return session is None or message.from_session == session
 
@@ -1316,8 +1350,9 @@ def _answered_by(observations, ask, settings):
             continue
         if message.run != ask.message.run:
             continue
-        if not _actor_matches(message, ask.message.to_role,
-                              ask.message.to_session):
+        expected_role = None if ask.message.to_role == "all" else ask.message.to_role
+        expected_session = None if ask.message.to_session == "all" else ask.message.to_session
+        if not _actor_matches(message, expected_role, expected_session):
             continue
         if message.to_role != ask.message.from_role:
             continue
@@ -1392,6 +1427,48 @@ def _ask_findings(observations, settings, now):
             "warning", (ask.evidence,), coverage, message.to_role,
             f"{message.to_role} answers {message.message_id} (reply_to it), "
             "or the asker supersedes it explicitly"))
+    return findings
+
+
+def session_activity_findings(sessions, *, now=None, assess=None):
+    """The ``no-output-delta`` findings for measured sessions (OTTO-IDLE-1).
+
+    ``sessions`` is an iterable of ``(subject, health, progress_samples)`` -- a
+    session label, one :class:`otto.hosts.worker_health.WorkerHealth` and the
+    ordered :class:`otto.idle_detection.ProgressSample` stream for one live
+    session.
+    ``assess`` is the :func:`otto.idle_detection.assess_session_activity`
+    detector, injected by the caller rather than imported: ``health`` is the
+    ``packs:boards`` stratum and ``idle_detection`` the ``packs:runtime`` one, so
+    a direct import would be a sibling-pack backedge (``tests/test_strata_dag``).
+    Each session is classified by ``assess`` and a session whose product output
+    has stalled (``STALLED_CHATTER``) becomes a ``no-output-delta`` finding,
+    carrying the detector's own reason and the ``records-only`` flag so a reader
+    can tell a busy-on-the-board session from a genuinely idle one.
+
+    This is the one home that shapes the finding: :func:`board_health` and the
+    pulse/health renderers call it rather than re-deriving progress, so the
+    three-axis verdict is never dead code."""
+    if assess is None:
+        return []
+
+    moment = now if isinstance(now, (int, float)) and not isinstance(now, bool) \
+        else (now or datetime.now(timezone.utc))
+    epoch = moment if isinstance(moment, (int, float)) else moment.timestamp()
+    findings = []
+    for subject, health, progress in sessions:
+        assessment = assess(health=health, progress=tuple(progress), now=epoch)
+        if assessment.state != "stalled-chatter":
+            continue
+        kind = "records-only chatter" if assessment.records_only_chatter \
+            else "zero product output"
+        findings.append(Finding(
+            "no-output-delta", str(subject), "session activity",
+            f"{assessment.reason} ({kind}; {assessment.zero_output_intervals} "
+            "silent interval(s))",
+            "material output inside the window", "otto/idle_detection.py",
+            "warning", tuple(), "complete", "lead",
+            "probe the lane and decide (the lead or chairman owns this)"))
     return findings
 
 
@@ -2292,8 +2369,74 @@ def _logical_conflict_findings(conflicts, settings):
     return findings
 
 
+@dataclass(frozen=True)
+class BoardState(checks.Context):
+    """The declared ``checks.Context`` read model for one board state.
+
+    ``board_health`` builds this context and evaluates its declared checks
+    against it, so every finding is a pure function of the normalised board
+    state and nothing else. Board health reads no file, so the inherited
+    ``root`` is the empty path.
+    """
+    root: Path = Path(".")
+    observations: tuple = ()
+    eligible: tuple = ()
+    settings: object = None
+    now: object = None
+    scope: str = ""
+    conflicts: tuple = ()
+    receipts: tuple = ()
+    canonical_dependencies: object = None
+    activity_samples: tuple = ()
+    activity_assessor: object = None
+
+
+def health_checks(state):
+    """The declared ``checks`` registry over one board state.
+
+    One ``checks.Check`` per signal producer, exactly as
+    ``checks.workspace_registry`` declares the workspace's checks over its read
+    model. ``board_health`` evaluates this registry through ``checks.evaluate``
+    and projects the findings it returns; nothing else produces a finding, so
+    health is a view of the declared checks rather than a second engine.
+    ``state`` is the :class:`BoardState` read model the checks read from.
+    """
+    def declared(check_id, description, produce):
+        return checks.Check(check_id, "always", description, produce)
+
+    return (
+        declared(
+            "quiet", "Declared members missed scheduled slots in their window",
+            lambda state: _quiet_findings(
+                state.settings.get("members"), state.observations, state.settings,
+                state.now, scope=state.scope, conflicts=state.conflicts,
+                tick_receipts=state.receipts)),
+        declared(
+            "unanswered-ask", "Declared asks are unanswered past their threshold",
+            lambda state: _ask_findings(state.observations, state.settings, state.now)),
+        declared(
+            "no-output-delta", "A measured session shows no material output delta",
+            lambda state: session_activity_findings(
+                state.activity_samples, now=state.now, assess=state.activity_assessor)),
+        declared(
+            "load", "Board load exceeds its declared window thresholds",
+            lambda state: _load_findings(state.eligible, state.settings, state.now)),
+        declared(
+            "logical-conflict", "A quarantined logical message hides an obligation or close",
+            lambda state: _logical_conflict_findings(state.conflicts, state.settings)),
+        declared(
+            "merge-without-review", "A merge landed without an accepting review",
+            lambda state: _merge_findings(state.observations, state.settings)),
+        declared(
+            "moved-dependency", "A canonical dependency moved without its consumers",
+            lambda state: _moved_dependency_findings(
+                state.canonical_dependencies, state.settings)),
+    )
+
+
 def board_health(observations, settings, *, now=None, expected_run=None,
-                 logical_board=None, canonical_dependencies=None, tick_receipts=None):
+                 logical_board=None, canonical_dependencies=None, tick_receipts=None,
+                 activity_samples=(), activity_assessor=None):
     """Roster plus findings for one normalised board observation.
 
     Inadmissible observations (HB-2a classification boundaries, a run other
@@ -2308,7 +2451,14 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     is an optional sequence of out-of-band scheduled-slot receipts
     (``read_ledger_receipts``); each is scoped to ``expected_run`` and reconciled
     through the same tick pipeline, so a relay ledger export informs the quiet
-    signal with no second slot formula."""
+    signal with no second slot formula. ``activity_samples`` is an optional
+    sequence of ``(subject, health, progress_samples)`` triples and
+    ``activity_assessor`` the injected :func:`otto.idle_detection.assess_session_activity`
+    detector (the caller supplies it, so this ``packs:boards`` module never
+    imports the ``packs:runtime`` one); each sample is run through
+    :func:`session_activity_findings` (OTTO-IDLE-1) so a session whose product
+    output has stalled adds a ``no-output-delta`` finding -- the one home that
+    shapes the detector's verdict, so it is never dead code."""
     # An explicitly supplied invalid identity is not an omitted scope or a
     # valid silent board. Reject it before consuming/filtering observations.
     if expected_run is not None:
@@ -2351,7 +2501,6 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     members = settings.get("members")
     scope = settings_run_scope(eligible, expected_run=expected_run,
                                logical_board=logical_board)
-    findings = []
     receipts = _reconciled_ticks(observations, settings, now, conflicts)
     # Out-of-band receipts (``read_ledger_receipts``) are scoped to the run under
     # evaluation, then reconciled through the *same* pipeline as board ticks, so
@@ -2384,14 +2533,16 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                 "tick_started_at": tick.started_at.isoformat() if tick.started_at else None,
                 "payload_digest": item.payload_digest,
                 "message_id": item.message.message_id, "run": item.message.run})
-    findings.extend(_quiet_findings(members, observations, settings, now,
-                                    scope=scope, conflicts=conflicts,
-                                    tick_receipts=receipts))
-    findings.extend(_ask_findings(observations, settings, now))
-    findings.extend(_load_findings(eligible, settings, now))
-    findings.extend(_logical_conflict_findings(conflicts, settings))
-    findings.extend(_merge_findings(observations, settings))
-    findings.extend(_moved_dependency_findings(canonical_dependencies, settings))
+    # One declared ``checks`` registry over this board state; every finding is
+    # produced by ``checks.evaluate`` over it, so there is no second engine.
+    state = BoardState(
+        observations=tuple(observations), eligible=tuple(eligible),
+        settings=settings, now=now, scope=scope, conflicts=tuple(conflicts),
+        receipts=tuple(receipts), canonical_dependencies=canonical_dependencies,
+        activity_samples=tuple(activity_samples),
+        activity_assessor=activity_assessor)
+    findings = [finding for _check_id, finding
+                in checks.evaluate(state, health_checks(state))]
     findings.sort(key=lambda f: (f.signal, f.subject))
     signal_coverage = _signal_coverage(
         findings, eligible, settings, canonical_dependencies)
@@ -2686,7 +2837,9 @@ def run_health_command(args):
             raise HealthError(
                 "board health needs --repo/--issue/--run, or --fixture for offline mode")
         from .boards import default_board_reader
-        reader = default_board_reader(cache_dir=args.cache_dir)
+        reader = default_board_reader(cache_dir=args.cache_dir,
+                                      repository=args.repo,
+                                      cwd=getattr(args, "root", None))
         observations, cache_stats = collect_from_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, extra_types=extra_types,

@@ -213,7 +213,7 @@ def _verified(item):
 
 def _handoff_note(message_session, session):
     """A named session restriction is displayed, never silently retargeted."""
-    if message_session is None:
+    if message_session is None or message_session == "all":
         return None
     if session is None:
         # The ask names an exact session but the reader is unbound: surface the
@@ -550,9 +550,11 @@ def run_outstanding_command(args):
                 "(owner/repo#number) with --run")
         from .boards import default_board_reader
         observations, _ = collect_from_board(
-            default_board_reader(cache_dir=args.cache_dir), repository=repo,
-            root_issue=issue, run=args.run, logical_board=args.board,
-            extra_types=extra_types, trusted_authors=args.trusted_author)
+            default_board_reader(cache_dir=args.cache_dir, repository=repo,
+                                 cwd=getattr(args, "root", None)),
+            repository=repo, root_issue=issue, run=args.run,
+            logical_board=args.board, extra_types=extra_types,
+            trusted_authors=args.trusted_author)
     snapshot = None
     if getattr(args, "snapshot", None) is not None:
         snapshot = json.loads(args.snapshot.read_text())

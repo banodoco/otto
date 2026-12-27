@@ -668,13 +668,25 @@ test("no call is ever made to the singular /access_token path", async () => {
   assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/access_token")), false);
 });
 
-test("closing and readying request only pull_requests:write", async () => {
-  for (const operation of ["close_pr", "ready_pr"]) {
-    const { handler, stores } = world({ draft: true });
-    assert.equal((await handler(iamEvent(ASSUMED_A, request({ operation })))).statusCode, 200);
-    const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
-    assert.deepEqual(JSON.parse(tokenCall.body).permissions, { pull_requests: "write" }, operation);
-  }
+test("closing requests only pull_requests:write", async () => {
+  const { handler, stores } = world({ draft: true });
+  assert.equal((await handler(iamEvent(ASSUMED_A, request({ operation: "close_pr" })))).statusCode, 200);
+  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+  assert.deepEqual(JSON.parse(tokenCall.body).permissions, { pull_requests: "write" });
+});
+
+test("readying requests contents:write and pull_requests:write", async () => {
+  // GitHub gates the GraphQL `markPullRequestReadyForReview` mutation behind
+  // Contents write, so a `pull_requests: write`-only token is refused with
+  // "Resource not accessible by integration" (#175/7952315586). The scope is
+  // not widened anywhere else: close_pr stays pull_requests:write alone.
+  const { handler, stores } = world({ draft: true });
+  assert.equal((await handler(iamEvent(ASSUMED_A, request({ operation: "ready_pr" })))).statusCode, 200);
+  const tokenCall = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+  assert.deepEqual(JSON.parse(tokenCall.body).permissions, {
+    contents: "write",
+    pull_requests: "write",
+  });
 });
 
 /* ------------------------------------------------------------------ *

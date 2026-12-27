@@ -1,0 +1,50 @@
+schema = "otto.commitments.v1"
+workspace = "venue"
+record = "document:access"
+source = "documents/access.md"
+zone = "Asia/Tokyo"
+priority = 4
+
+[[item]]
+id = "entrance"
+kind = "request"
+section = "Entrance"
+summary = "Check the step-free entrance with the steward"
+action = "input"
+assignee = "person:owner"
+follow_up = "role:producer"
+check_at = "2027-01-11T11:30:00Z"
+intent = "confirmed"
+
+[[item]]
+id = "room"
+kind = "request"
+section = "Room"
+summary = "Choose the loft or hall for the print workshop"
+action = "input"
+assignee = "person:owner"
+follow_up = "role:producer"
+deadline = "2027-01-12T00:30:00+09:00"
+intent = "confirmed"
+
+[[item]]
+id = "badge"
+kind = "request"
+section = "Volunteer badges"
+summary = "Choose a volunteer badge colour"
+action = "input"
+assignee = "person:owner"
+follow_up = "role:producer"
+plan_day = "2027-01-11"
+priority = 5
+intent = "proposed"
+
+[[item]]
+id = "quiet-hour"
+kind = "request"
+section = "Quiet hour"
+summary = "Consider a quiet hour for the next market"
+action = "input"
+assignee = "person:owner"
+follow_up = "role:producer"
+intent = "confirmed"

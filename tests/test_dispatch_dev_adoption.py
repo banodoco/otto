@@ -429,7 +429,14 @@ class DevAdoptionTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True)
+        # ``otto skills build`` leaves ``dev/.generated/skills/<name>/repo``
+        # symlinked back to the workspace root (``dev/.gitignore`` ignores
+        # ``.generated/``). A plain ``copytree`` follows that link and
+        # recurses through it without bound, so the suite hangs on any
+        # machine that has built skills in this workspace. The test only
+        # needs the authored ``dev/`` config, so skip the generated tree.
+        shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".generated"))
         self.workspace = load_workspace(self.root)
         self.manifest = load_manifest(
             self.root / "transitions/dispatch/manifest.toml",

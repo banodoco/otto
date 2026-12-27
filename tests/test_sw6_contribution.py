@@ -341,7 +341,7 @@ class ScopedCallerTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_pinned_caller_uses_only_the_bound_disposable_venue(self):
-        with patch.object(planning, "_api") as remote:
+        with patch.object(planning, "github_api") as remote:
             code, output = self.call(disposable=self.venue)
             remote.assert_not_called()
         self.assertEqual(code, 0, output)
@@ -385,7 +385,7 @@ class ScopedCallerTests(unittest.TestCase):
             self.assertEqual(dict(credentials.values)["token"], self.env["GH_TOKEN"])
             return self.venue.request(method, endpoint)
 
-        with patch.object(planning, "_api", side_effect=api):
+        with patch.object(planning, "github_api", side_effect=api):
             code, output = self.call()
             self.assertEqual(code, 0, output)
             self.assertEqual(json.loads(output)["activation"], "disabled by RS1-F1")

@@ -117,6 +117,8 @@ You will be tempted to manage inside a release — re-planning a lane, re-runnin
 
 Stop intervening immediately. Within **24 hours** of the first attempted intervention, return the decision to the Release Lead or escalate the vacancy once.
 
+**Anti-shadow-PM is not indifference.** Staying out of a release's decisions and keeping its Release Lead alive are one mandate: the Initiative Lead **owns Release Lead liveness** across its initiative and detects, nudges and escalates a stalled seat itself ([release lead liveness and replacement routing](../roles/leader.md#release-lead-liveness-and-replacement-routing)). At each check-in and `12h` Deep Dive, a Release Lead silent for **≥1 full cadence cycle** with open asks or queued work gets **one** `REQUEST` nudge with a reply-by; if it stays silent, or its host/wake binding is broken, the Initiative Lead raises **one** `vacancy / re-host` `REQUEST` to the **Chairman** and tracks recovery to the replacement Lead's first movement. It **never re-hosts directly** (no fleet IAM) and **never absorbs the vacant seat's single-release decisions** — a shadow-PM timeout returns the decision upward; it does not make it, and it does not leave the seat dead.
+
 ## No more than two pending proposals
 
 Keep at most **two** proposals open with the owner at any time. A third waits until one closes, or displaces the weakest — never a silent extra option bolted onto an existing proposal.

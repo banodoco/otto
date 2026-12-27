@@ -41,19 +41,46 @@ def headings(text: str, level: int = 2) -> list[str]:
     return [title for title, _, _ in _heading_spans(text, level)]
 
 
-def markdown_heading_anchors(text: str) -> list[tuple[int, str, str]]:
-    """Return heading level, title and GitHub anchor, preserving duplicate suffixes."""
-    fence = r"(?ms)^\s*```.*?^\s*```[^\n]*$"
+_FENCED_BLOCK = r"(?ms)^\s*```.*?^\s*```[^\n]*$"
+_HEADING_LINE = r"(?m)^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$"
+
+
+def heading_occurrences(text: str) -> list[tuple[int, str, str, int, int]]:
+    """Heading level, title, GitHub anchor and character span, in document order.
+
+    Duplicate titles get GitHub's numeric suffix (``alpha``, ``alpha-1``), so two
+    sections that read the same stay distinct. Fenced code blocks are blanked
+    rather than dropped, which keeps every offset exact while no example inside
+    a fence is mistaken for a heading.
+    """
+    blanked = re.sub(_FENCED_BLOCK, lambda block: re.sub(r"[^\n]", " ", block.group(0)), text)
     seen: dict[str, int] = {}
     found = []
-    for match in re.finditer(r"(?m)^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$", re.sub(fence, "", text)):
+    for match in re.finditer(_HEADING_LINE, blanked):
         title = match.group(2)
         label = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("`", "").lower()
         slug = "".join(c for c in label if c.isalnum() or c in " -_").replace(" ", "-")
         seen[slug] = seen.get(slug, -1) + 1
         anchor = slug if seen[slug] == 0 else f"{slug}-{seen[slug]}"
-        found.append((len(match.group(1)), title, anchor))
+        found.append((len(match.group(1)), title, anchor, match.start(), match.end()))
     return found
+
+
+def markdown_heading_anchors(text: str) -> list[tuple[int, str, str]]:
+    """Return heading level, title and GitHub anchor, preserving duplicate suffixes."""
+    return [(level, title, anchor) for level, title, anchor, _, _ in heading_occurrences(text)]
+
+
+def section_spans(text: str, *, level: int = 2) -> list[tuple[str, str, str]]:
+    """Return (title, anchor, body) for every real section at ``level``.
+
+    A section runs to the next heading at the same level, matching
+    :func:`section_by_heading`; the anchor is what keeps two identically titled
+    sections apart for a caller that keys on identity rather than on prose.
+    """
+    peers = [entry for entry in heading_occurrences(text) if entry[0] == level]
+    return [(title, anchor, text[end:peers[index + 1][3] if index + 1 < len(peers) else len(text)].strip())
+            for index, (_, title, anchor, _, end) in enumerate(peers)]
 
 
 def ordered_heading_error(actual: list[str], required: list[str], *, level: int = 2) -> str | None:

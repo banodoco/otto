@@ -20,18 +20,32 @@ The grammar and the render/parse pair are byte-for-byte the ones already live in
 ``render_check_in`` and ``parse_check_in``), so a line the relay writes parses
 here and a line Otto writes parses there -- one spelling, tested against the
 same examples on both sides. Otto owns the language; the relay runs the clocks.
+
+Two things ride **below** that line without changing it (BC-3). Structured
+evidence is written as optional ``did-ref:``/``gate:``/``ask:`` lines, so the
+first line stays byte-compatible and numeric and a legacy line with nothing
+under it parses unchanged, its coverage reading **incomplete** rather than
+inventing what no reader saw. And the pulse comparison is **semantic**: an
+unchanged pulse is silent even when only its ``slot`` and its wording moved,
+while a new failure, a newly discovered blocker, an acknowledgement, a first
+observation or a terminal outcome still posts. :func:`lint_checkin` states the
+structural rules an authored body must satisfy -- its callers decide whether a
+problem refuses the message or is only warned about.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
 __all__ = [
-    "CHECK_IN", "CHECK_IN_FIELDS", "DEEP_FIELDS", "FLOW", "FLOW_DECISIONS",
-    "lint_flow_lines", "is_unchanged", "parse_checkin", "parse_flow",
-    "render_checkin", "render_dive_brief", "render_flow",
+    "CHECK_IN", "CHECK_IN_FIELDS", "DEEP_FIELDS", "EVIDENCE_FIELDS", "EVIDENCE_LINE",
+    "FLOW", "FLOW_DECISIONS", "blocker_identities", "is_unchanged",
+    "lint_checkin", "lint_flow_lines", "normalize_identity", "parse_checkin",
+    "parse_evidence", "parse_flow", "parse_pulse", "render_checkin",
+    "render_dive_brief", "render_flow",
 ]
 
 #: The one line, anchored to a whole line (``re.M``) so it is read off the top
@@ -83,10 +97,67 @@ def render_checkin(*, state: str, slot: str, did: int = 0, blocked: int = 0,
             f"blocked={int(blocked)} | ack={ack_text} | next={next_at or 'none'}")
 
 
-#: The unchanged-pulse comparison: the fields a silent pulse shares with the last
-#: one on the board. ``ack`` is deliberately *not* among them -- a pulse that
-#: handled no ask is silent, and one that handled an ask has changed.
-_UNCHANGED_KEYS = ("state", "slot", "blocked")
+#: The optional evidence lines a check-in carries *below* its machine line. The
+#: first line stays byte-compatible and numeric, so nothing migrates.
+EVIDENCE_FIELDS = ("did-ref", "gate", "ask")
+#: One evidence line: ``<field>: <value>``. The value is read opaquely -- policy
+#: over its content is prose, not this grammar -- and a bare line is no evidence.
+EVIDENCE_LINE = re.compile(r"^(did-ref|gate|ask):[ \t]*(\S.*?)[ \t]*$", re.M)
+
+
+def parse_evidence(text: Any) -> dict:
+    """The evidence lines below a check-in line, in written order.
+
+    Returns ``{"did-ref": [...], "gate": [...], "ask": [...]}``, each a list of
+    values; a field with no line is an empty list. The literal ``none`` (in any
+    case) declares **no** evidence: a ``none`` blocker is not an identity
+    spelled "none".
+    """
+    found: dict = {key: [] for key in EVIDENCE_FIELDS}
+    for key, value in EVIDENCE_LINE.findall(str(text or "")):
+        value = value.strip()
+        if value and value.lower() != "none":
+            found[key].append(value)
+    return found
+
+
+def normalize_identity(value: Any) -> str:
+    """One blocker identity, normalized: NFC, single-spaced and case-folded.
+
+    So the same ``gate:`` re-typed with different spacing or case is the **same**
+    blocker and does not defeat an unchanged pulse, while a different gate is a
+    delta however it is typed.
+    """
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(value))).strip().casefold()
+
+
+def blocker_identities(text: Any) -> tuple:
+    """The normalized blocker identities a check-in's evidence names.
+
+    Each ``gate:`` or ``ask:`` line names one blocking item, in written order;
+    ``did-ref:`` evidences work **done** and is never a blocker.
+    """
+    evidence = parse_evidence(text)
+    return tuple(normalize_identity(value) for value in evidence["gate"] + evidence["ask"])
+
+
+def parse_pulse(text: Any) -> dict | None:
+    """A check-in line plus the blocker identities its evidence names.
+
+    :func:`parse_checkin` returns the line's own six fields, exactly as both
+    parsers read them; this adds the one derived field the pulse comparison
+    needs. ``None`` exactly when there is no parseable line.
+    """
+    pulse = parse_checkin(text)
+    if pulse is None:
+        return None
+    return {**pulse, "blockers": blocker_identities(text)}
+
+
+#: The pulse fields a silent pulse shares with the last one on the board.
+#: ``slot`` is deliberately **not** among them: consecutive scheduled slots
+#: always differ, so comparing it would post a pulse that moved nothing.
+_UNCHANGED_KEYS = ("state", "blocked")
 
 
 def is_unchanged(previous: dict | None, current: dict) -> bool:
@@ -94,12 +165,17 @@ def is_unchanged(previous: dict | None, current: dict) -> bool:
 
     A missing ``previous`` (no prior line on the board, or an unreadable read)
     is **changed**: silence is never inferred from an absent record, so a first
-    pulse always posts. ``did`` must be zero and ``ack`` empty for a pulse to be
-    unchanged; a real count or a handled ask is a delta. ``state``, ``slot`` and
-    ``blocked`` must match the previous line exactly. The comparison is over
-    counts and declared words only, so swapping one blocker for another of the
-    same count reads as unchanged -- a genuinely *new* blocker must go out as
-    its own ``BLOCKED`` message (the pulse is not the vehicle for it).
+    pulse always posts. A pulse is unchanged only when it declares nothing new:
+    ``did`` zero, ``ack`` empty, the same ``state`` and ``blocked`` count, the
+    same normalized blocker identities, and the same promise to report again
+    (``next`` is compared as *promised* vs *finished*, never as a timestamp, for
+    the same reason ``slot`` is excluded).
+
+    The comparison reads the declared fields and their evidence only, never the
+    prose around them, so an unchanged pulse is silent even when only its
+    ``slot`` and its wording changed -- while a new failure, a newly discovered
+    blocker, an acknowledgement, a first observation or a terminal outcome still
+    posts.
     """
     if not previous:
         return False
@@ -107,7 +183,86 @@ def is_unchanged(previous: dict | None, current: dict) -> bool:
         return False
     if current.get("ack"):
         return False
-    return all(previous.get(key) == current.get(key) for key in _UNCHANGED_KEYS)
+    if bool(previous.get("next")) != bool(current.get("next")):
+        return False
+    if any(previous.get(key) != current.get(key) for key in _UNCHANGED_KEYS):
+        return False
+    return tuple(previous.get("blockers") or ()) == tuple(current.get("blockers") or ())
+
+
+#: Every line that opens a check-in, matched loosely and at column one: a
+#: *malformed* claim is seen -- and refused -- rather than silently ignored.
+_CHECKIN_OPEN = re.compile(r"^check-in:[ \t]*(.*)$", re.M)
+#: One declared count: a nonnegative integer, and nothing else.
+_COUNT = re.compile(r"[0-9]+")
+#: The declared ``ack`` spelling: ``none``, or comma-separated integer ids.
+_ACK = re.compile(r"\d+(?:,\d+)*")
+
+
+def _checkin_fields(head: str) -> dict:
+    """The ``key=value`` fields of one check-in line; the first spelling wins."""
+    fields: dict = {}
+    for part in head.split("|"):
+        key, sep, value = part.strip().partition("=")
+        if sep:
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def _first_body_line(text: str) -> str:
+    """The first non-blank line of a body, unmodified (the line anchor is column one)."""
+    for line in text.split("\n"):
+        if line.strip():
+            return line
+    return ""
+
+
+def lint_checkin(text: Any) -> list[str]:
+    """Structural problems in an authored check-in body, or an empty list.
+
+    The rules the machine line cannot state for itself: the line is written at
+    the **top** of the body, so a body that does not open with one carries no
+    check-in to lint and a quoted example below prose is never one; every count
+    is a nonnegative integer and ``ack`` is ``none`` or integer comment ids; the
+    line is the declared grammar, so its slot can settle; a ``blocked=N`` names N
+    ``gate:``/``ask:`` evidence lines below it; and one message claims one slot
+    once. Problems are returned, never raised -- the caller decides what they
+    mean for its message type (a routine ``STATUS`` refuses, an interrupt warns).
+    """
+    text = str(text or "")
+    if not _first_body_line(text).startswith("check-in:"):
+        return []
+    opens = _CHECKIN_OPEN.findall(text)
+    problems: list[str] = []
+    for head in opens:
+        fields = _checkin_fields(head)
+        for key in ("did", "blocked"):
+            value = fields.get(key, "")
+            if not _COUNT.fullmatch(value):
+                problems.append(
+                    f"check-in {key}={value or '<missing>'} is not a nonnegative integer")
+        ack = fields.get("ack", "")
+        if ack != "none" and not _ACK.fullmatch(ack):
+            problems.append(
+                f"check-in ack={ack or '<missing>'} is not 'none' or integer comment ids")
+    pulse = parse_checkin(text)
+    if pulse is None:
+        problems.append("the check-in line is not the declared grammar: state, slot, did, "
+                        "blocked, ack and next in that order, next a minute-precision "
+                        "UTC instant or none")
+    else:
+        named = len(blocker_identities(text))
+        if pulse["blocked"] > named:
+            problems.append(
+                f"check-in blocked={pulse['blocked']} names {named} gate/ask evidence "
+                "line(s); one is required per blocked item")
+    claims: dict = {}
+    for head in opens:
+        slot = _checkin_fields(head).get("slot", "")
+        claims[slot] = claims.get(slot, 0) + 1
+    for slot in sorted(slot for slot, count in claims.items() if count > 1):
+        problems.append(f"check-in slot {slot!r} is claimed twice in one message")
+    return problems
 
 
 #: The two flow decisions a Chairman prompt carries: feed a lane or drain it.

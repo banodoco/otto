@@ -82,10 +82,14 @@ def _relevance(document: AgentDocument, query: str) -> tuple[int, ...] | None:
 def search_workstreams(root: Path, config: SkillConfig, *,
                        role: str | None = None, query: str = "",
                        all_roles: bool = False, shared_only: bool = False,
-                       include_shared: bool = True) -> SearchResult:
-    """Discover the same sources as skill packaging; do not infer authority."""
-    return select_workstreams(discover_documents(root, config), role=role, query=query,
-                              all_roles=all_roles, shared_only=shared_only,
+                       include_shared: bool = True, composed=None) -> SearchResult:
+    """Discover the same sources as skill packaging; do not infer authority.
+
+    ``composed`` is the caller's one pack composition (PK-5b), so a pack's own
+    workstreams are searchable exactly as the packaging reader admits them.
+    """
+    return select_workstreams(discover_documents(root, config, composed=composed), role=role,
+                              query=query, all_roles=all_roles, shared_only=shared_only,
                               include_shared=include_shared)
 
 
@@ -377,9 +381,14 @@ class GuidanceUse:
     rule: str
 
 
-def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocument, ...]
-                  ) -> dict[str, tuple[GuidanceUse, ...]]:
-    """Index data declarations only. Do not import adapters or execute registrations."""
+def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocument, ...],
+                  *, composed=None) -> dict[str, tuple[GuidanceUse, ...]]:
+    """Index data declarations only. Do not import adapters or execute registrations.
+
+    ``composed`` is the caller's one pack composition (PK-5b): each selected
+    pack's ``templates/`` layer is indexed exactly as ``discover_templates``
+    admits it, so reverse navigation never disagrees with creation.
+    """
     from . import agent_tests, declarations, templates
     from .config import read_declaration
     from .ids import SourceLocation
@@ -399,7 +408,7 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
         if not isinstance(ref, str) or not ref.strip():
             raise ValueError(f"{source}: expected a rule source")
         identity, sep, anchor = ref.partition("#")
-        if identity.startswith(("otto:", "workspace:")):
+        if identity.startswith(("otto:", "workspace:", "pack:")):
             doc = by_id.get(identity)
             if doc is None:
                 raise ValueError(f"{source}: missing guidance identity {identity!r}")
@@ -429,18 +438,26 @@ def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocumen
     # declared `project_templates` -- that default is not an admission boundary and
     # omitting a manifest here would leave the manifest reader and generated
     # backlinks disagreeing about authority (TM R1.6).
-    for owner, folder, origin in (
-        (package, package / "templates", "otto"),
-        (root, root / data.get("paths", {}).get("templates", "templates"), local),
-    ):
+    layers = [(package, package / "templates", "otto", package, None),
+              (root, root / data.get("paths", {}).get("templates", "templates"), local, root, None)]
+    for pack in (composed.packs if composed is not None else ()):
+        # A pack plays the workspace's ``source_root`` role, so its origin is its
+        # own ``pack:<id>`` prefix while a template's relative references still
+        # resolve against the pack directory itself.
+        layers.append((pack.root, pack.root / "templates", f"pack:{pack.id}",
+                       pack.root.parent, pack))
+    for owner, folder, origin, base, pack in layers:
         if origin == local and folder == package / "templates":
             continue
         where = SourceLocation(folder.name, 1)
         for path in templates._manifest_paths(owner, folder, origin, where):
             manifest, _ = read_declaration(path)
-            source = f"{origin}:resource/{path.relative_to(owner).as_posix()}"
+            source = f"{origin}:resource/{path.relative_to(base).as_posix()}"
             if not isinstance(manifest.get("workstream"), str) or manifest.get("name") != path.parent.name:
                 raise ValueError(f"{source}: expected a named template and workstream")
+            if pack is not None and not templates._pack_template_activated(
+                    composed, pack, manifest["name"], path):
+                continue
             add("Template", manifest["name"], source, manifest["workstream"], owner)
 
     commands, errors = declarations.discover_declarations(
@@ -489,7 +506,8 @@ def _child_list(body: str, children: dict[str, str]) -> str:
 
 
 def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...],
-                    root: Path, config: SkillConfig, *, portable: bool) -> str:
+                    root: Path, config: SkillConfig, *, portable: bool,
+                    composed=None) -> str:
     """Render selected navigation without redirecting authored links.
 
     Named overlays declared in ``[guidance.overlays]`` compose after the
@@ -503,8 +521,7 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
         document = replace(document, body=render_role_document(document, inventory, root=root))
     body = _rewrite_links(document, document.root or root, portable=portable, inventory=inventory)
 
-    def composed(body: str) -> str:
-        """Append every named overlay that derives from this document."""
+    def _compose_overlays(body: str) -> str:
         targets = (document.canonical_id, document.replaces)
         bindings = sorted({(name, source) for target in targets if target
                            for name, source in config.overlays_for(target)})
@@ -522,8 +539,7 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
                 f"`{document.masked_sha256}`. Check upstream changes against local work. "
                 "Current decisions, holds and spent review rounds still apply.\n\n" + body)
     if document.kind != "workstream":
-        return composed(body)
-
+        return _compose_overlays(body)
     by_id = {doc.canonical_id: doc for doc in inventory}
 
     def link(doc: AgentDocument) -> str:
@@ -543,7 +559,7 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
     if document.parent_id:
         parent = by_id[document.parent_id]
         body += f"\nParent workstream — [{_label(parent.title)}]({link(parent)})\n"
-    uses = guidance_uses(root, config, inventory).get(document.canonical_id, ())
+    uses = guidance_uses(root, config, inventory, composed=composed).get(document.canonical_id, ())
     if uses:
         body += "\n## Used by\n\n"
         for use in uses:
@@ -551,4 +567,4 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
             rule = _link(identity) + sep + quote(anchor)
             body += (f"- {use.kind} [{_label(use.name)}]({_link(use.source)})"
                      f" — [{_label(use.rule)}]({rule})\n")
-    return composed(body)
+    return _compose_overlays(body)

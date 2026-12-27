@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import argparse
 import json
-from calendar import monthrange
 from collections import Counter
-from datetime import date
 from pathlib import Path
 
 from otto.config import load_workspace
+from otto.core.calendar_text import day, period_bounds
 from otto.ids import LocatedError
 from otto.markdown import headings, read_text
 from otto.milestones import MilestoneTable, assess_milestones, read_milestones
@@ -23,25 +22,6 @@ HEADER = ("Milestone", "Outcome", "Type", "State", "Due", "Prerequisites", "Evid
 STATES = {"proposed": "waiting", "planned": "waiting", "active": "active",
           "waiting": "waiting", "blocked": "blocked", "done": "done", "cancelled": "cancelled"}
 TYPES = ("target", "deadline", "scheduled", "window", "review", "practice")
-
-
-def day(value):
-    """The exchange format is a civil day. Never silently truncate an instant."""
-    try:
-        result = date.fromisoformat(value)
-        if result.isoformat() == value:
-            return result
-    except (TypeError, ValueError):
-        pass
-    raise ValueError(f"expected YYYY-MM-DD, got {value!r}")
-
-
-def period_bounds(period):
-    """Inclusive endpoints for a loose planning horizon, never an implied due date."""
-    if len(period) == 4:
-        return day(period + "-01-01"), day(period + "-12-31")
-    start = day(period + "-01")
-    return start, start.replace(day=monthrange(start.year, start.month)[1])
 
 
 def read_timed_outcomes(workspace, batch, kinds=("project",)):

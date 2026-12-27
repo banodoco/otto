@@ -1,0 +1,77 @@
+version = 1
+name = "task-release"
+description = "Return one reserved task row to the open set and post its release to the plan board"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "holder", type = "string", flags = ["--holder"], required = true },
+]
+
+# P2-5: the release half of the row/post pair. The release answers the
+# reservation the pack posted, so the board post is declared and the row is
+# written by the one writer.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/delivery/transitions/task-release.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-release.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-release.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-release.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "reserved-row"
+builtin = "field-in"
+source = "templates/delivery/transitions/task-release.toml#reserved-row"
+inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = [{ arg = "holder" }, { state = "holder" }] }
+
+[[guards]]
+id = "reservation"
+builtin = "field-present"
+source = "templates/delivery/transitions/task-release.toml#reservation"
+inputs = { record = { state = "evidence" }, field = { literal = "reservation" } }
+
+[[effects]]
+id = "release-row"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+
+[[effects]]
+id = "release-post"
+builtin = "board-comment"
+inputs = { repo = { state = "board.repository" }, number = { state = "board.number" }, body = { state = "evidence.record.fields.release" }, marker = { state = "evidence.record.fields.reservation" } }

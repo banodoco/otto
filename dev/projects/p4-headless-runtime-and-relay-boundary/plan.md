@@ -15,7 +15,7 @@
 
 **Estimate:** TBD. **Track X is authorized to start immediately** (owner, 23 December 2026: "Let's get it done ASAP" on the `personal-relay` deprecation) once `P4-1`'s pins are frozen; **Track Y stays queued** on the P3 `R` landing SHA.
 
-**Waiting on:** P3 `R` landing SHA on main for **Track Y** only (`P4-2`/`P4-3`/`P4-4`/`P4-5b`); `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins. **Track X (`P4-5a` → `P4-6b` → `RS4` → `P4-6` → `P4-7` → `P4-7a`) waits only on `P4-1` (the frozen pins and the owner's positive decision, both recorded)**: the owner approved the `personal-relay` deprecation for immediate start on **23 December 2026**, so the deprecation path is **authorized now** and is **not** gated on the runtime consolidation.
+**Waiting on:** `P4-1` (evidence-only SCC & ownership inventory, `path:line` backedges, zero production code) starts **now, in parallel with `P3-2..P3-5`**, with a **refresh at the `P3 R` landing SHA**; `P4-2` onward is **strictly gated on the `P3 R` landing SHA** on main. `RS0-1` ruled **A** (owner, 22 December 2026) — Otto's runtime wins — and its versioned-protocol boundary (no wholesale absorption) is **preserved** (Astra Q5/Q6, per chairman `#7974137431`).
 
 ## Outcome and scope
 
