@@ -4896,7 +4896,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "packs":
             from . import config as workspace_config
             from .pack_cli import run as packs_run
-            return packs_run(args.root, args, workspace_config)
+            # The P2 commit boundary is the engine module ``transitions`` (the
+            # layer ``application`` only re-exports); ``otto/cli.py`` already
+            # imports it, so injecting it here keeps ``otto.pack_cli`` — and
+            # ``otto.application`` — out of the frozen core-path SCC.
+            return packs_run(args.root, args, workspace_config, commit_boundary=transitions)
         if args.command == "tool":
             from . import config as workspace_config
             from .pack_cli import run_tool as tool_run

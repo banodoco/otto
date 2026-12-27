@@ -44,10 +44,14 @@ __all__ = [
     "DEFAULT_CHECK_IN_CADENCE",
     "CHECK_IN_QUESTIONS",
     "CHECK_IN_SCOPE",
+    "DISK_HYGIENE_WARN_PERCENT",
+    "DISK_HYGIENE_CRITICAL_PERCENT",
+    "DISK_HYGIENE_STEPS",
     "LANE_ROLES",
     "COORDINATING_ROLES",
     "WhenPredicate",
     "CheckInPolicy",
+    "HostDisk",
     "WorkspaceContext",
     "ReleaseContext",
     "LaneContext",
@@ -390,6 +394,91 @@ CHECK_IN_QUESTIONS: tuple[str, ...] = (
     "external gate; otherwise execute it immediately instead of reporting passively.",
 )
 
+#: Host-disk thresholds for the check-in disk-hygiene contract: prompt at
+#: ``WARN`` percent used and switch to emergency-cleanup-first at ``CRITICAL``
+#: percent used. Held here so the durable rule and any rendered block cannot
+#: drift apart.
+DISK_HYGIENE_WARN_PERCENT = 70
+DISK_HYGIENE_CRITICAL_PERCENT = 90
+
+#: The durable disk-hygiene rule each continuing check-in carries. When the host
+#: reports disk at or above :data:`DISK_HYGIENE_WARN_PERCENT`, cleaning finished
+#: worktrees and resolving dead branches is step 1 before new work -- and
+#: rebuildable caches on an active live-test worktree are never deleted on a
+#: timer. At :data:`DISK_HYGIENE_CRITICAL_PERCENT` the role stops starting new
+#: feature work: it cleans finished/merged worktrees and re-measures first, and
+#: only escalates with one ``TOOL-FAULT`` if that did not recover the disk --
+#: never running into ``ENOSPC``, and never letting a gate block the cleanup.
+DISK_HYGIENE_STEPS: tuple[str, ...] = (
+    f"At or above {DISK_HYGIENE_WARN_PERCENT}% host disk used, step 1 (before "
+    "starting new work) is to inspect the top directories and worktrees and "
+    "clean finished/merged worktrees or push and resolve dead branches — never "
+    "delete rebuildable caches on an active live-test worktree.",
+    f"At or above {DISK_HYGIENE_CRITICAL_PERCENT}% host disk used, do not start "
+    "new feature work: clean finished/merged worktrees first and re-measure "
+    "`df -h /`; only if it is still at or above the floor, emit one `TOOL-FAULT` "
+    "for the host and stop — never run into `ENOSPC`, and never let the gate "
+    "block the cleanup it is asking for.",
+)
+
+
+@dataclass(frozen=True)
+class HostDisk:
+    """One host-disk observation a wake carries into its check-in.
+
+    ``used_percent`` is the whole-filesystem percentage in use; ``df`` is the
+    literal ``df -h /`` line; ``top`` names the largest directories or worktrees
+    and ``worktrees`` the per-worktree clean/merged vs dirty/unpushed status. The
+    summary is what makes the warn threshold actionable, so it travels with the
+    observation rather than being re-derived. ``None`` (no facts supplied) leaves
+    the runtime envelope byte-identical.
+    """
+
+    used_percent: float
+    df: str = ""
+    top: tuple[str, ...] = ()
+    worktrees: tuple[str, ...] = ()
+
+    @property
+    def warns(self) -> bool:
+        """Whether the warn threshold is met (clean before starting new work)."""
+        return self.used_percent >= DISK_HYGIENE_WARN_PERCENT
+
+    @property
+    def critical(self) -> bool:
+        """Whether the emergency-cleanup-first floor is met."""
+        return self.used_percent >= DISK_HYGIENE_CRITICAL_PERCENT
+
+    def render(self) -> str:
+        """The compact host-disk block a check-in reads before starting work."""
+        if self.critical:
+            verdict = (
+                f"**EMERGENCY CLEANUP FIRST** — {self.used_percent:.0f}% used "
+                f"meets the {DISK_HYGIENE_CRITICAL_PERCENT}% emergency floor; do "
+                "not start new feature work — clean finished/merged worktrees, "
+                "re-measure `df -h /`, and only if it is still at or above the "
+                "floor emit one `TOOL-FAULT` and escalate to host ops. Never run "
+                "into `ENOSPC`, and never block the cleanup.")
+        elif self.warns:
+            verdict = (
+                f"**CLEAN FIRST** — {self.used_percent:.0f}% used meets the "
+                f"{DISK_HYGIENE_WARN_PERCENT}% warn threshold; step 1 before new "
+                "work is to clean finished/merged worktrees or resolve dead "
+                "branches (never delete caches on an active live-test worktree).")
+        else:
+            verdict = (f"{self.used_percent:.0f}% used — below the "
+                       f"{DISK_HYGIENE_WARN_PERCENT}% warn threshold.")
+        lines = [f"**Host disk:** {verdict}"]
+        if self.df:
+            lines.append(f"  - `df -h /`: {self.df.strip()}")
+        if self.top:
+            lines.append("  - Largest directories/worktrees:")
+            lines.extend(f"      - {row}" for row in self.top)
+        if self.worktrees:
+            lines.append("  - Worktrees — clean/merged vs dirty/unpushed:")
+            lines.extend(f"      - {row}" for row in self.worktrees)
+        return "\n".join(lines) + "\n"
+
 
 @dataclass(frozen=True)
 class CheckInPolicy:
@@ -400,6 +489,7 @@ class CheckInPolicy:
     scope: str
     questions: tuple[str, ...] = CHECK_IN_QUESTIONS
     schedule_verified: bool = False
+    disk_hygiene: tuple[str, ...] = DISK_HYGIENE_STEPS
 
     def render(self) -> str:
         """The role's check-in block, cadence interpolated into each question."""
@@ -418,6 +508,8 @@ class CheckInPolicy:
             f"      {n}. {question.format(window=self.cadence)}"
             for n, question in enumerate(self.questions, 1)
         )
+        lines.append("  - Host-disk hygiene — act on this before starting new work:")
+        lines.extend(f"      - {step}" for step in self.disk_hygiene)
         return "\n".join(lines) + "\n"
 
 

@@ -51,3 +51,8 @@ include-package-data = false
 
 [tool.setuptools.dynamic]
 version = {attr = "otto.__version__"}
+
+[tool.ruff]
+# deploy/aws/fleet-baseline holds verbatim, unedited snapshots of live AWS
+# artifacts (see its README). They are evidence, not source we author or lint.
+extend-exclude = ["deploy/aws/fleet-baseline/controller/index.py"]

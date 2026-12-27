@@ -53,7 +53,8 @@ The mechanical allowlist checks the full current parser.
 | `packs` | — | — | — |
 | `packs check` | `path` | `--external-start`, `--external-submission`, `--json`, `--run-batches` | output; the three governed blind-review flags are refused by name (PK-8) |
 | `packs ratchet` | `pack`, `check` | `--floor`, `--json`, `--owner-approval` | output; lowering the ratchet needs `--owner-approval` (PK-8) |
-| `packs update` | `id` | `--commit`, `--json`, `--repo` | output, path/state; preview only (`--commit`/`--repo` fetch a candidate off-tree) (PK-10) |
+| `packs remove` | `id` | `--apply`, `--expect`, `--json` | path/state; `--apply` commits the one multi-file transaction and `--expect` names the reviewed preview (PK-4b-core) |
+| `packs update` | `id` | `--apply`, `--commit`, `--expect`, `--json`, `--repo` | output, path/state; preview only (`--commit`/`--repo` fetch a candidate off-tree) and `--apply --commit` lands the pin move and its bytes (PK-10, PK-4b-core) |
 | `packs status` | — | `--json`, `--lease-store`, `--now` | output, path/state; refreshes and routes the durable adaptation queue (PK-11b) |
 | `packs decline` | `id`, `pass_id` | `--authority`, `--json` | output; writes the one legal skip as a visible `declined` shard (PK-11b) |
 | `packs reopen` | `id`, `pass_id` | `--json` | output; returns a declined pass to `selected` (PK-11b) |

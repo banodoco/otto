@@ -67,6 +67,78 @@ def pack_vendor_path(pack_id: str) -> str:
     """The one workspace-relative home of a vendored or local pack's bytes."""
     return f"{RESERVED_NAMESPACE}/packs/{pack_id}"
 
+# -- the ``[[packs]]`` selection's one text editor (PK-4b-core) --------------- #
+#
+# ``otto packs remove`` deselects a pack and ``otto packs update`` re-pins one,
+# and both land through the one multi-file transaction. The two edits below are
+# the *structural* mirror of :meth:`WorkspaceReader.packs_declaration`: they
+# touch exactly the lines of one ``[[packs]]`` table and leave every other byte
+# of the declaration — comments, spacing, key order — exactly as authored, so a
+# reviewed diff shows the selection change and nothing else.
+
+
+def pack_table_span(text: str, pack_id: str, *, display: str = "otto.toml") -> tuple[int, int]:
+    """The 1-based inclusive line span of one ``[[packs]]`` table in ``text``.
+
+    A TOML array-of-tables element owns every line from its ``[[packs]]`` header
+    to the line before the next declaration it does not contain, so the span is
+    read from the parsed structure rather than guessed from the text: the
+    parser's own source map names the header line and the first line of whatever
+    follows.
+    """
+    data, source = parse_declaration(text, display)
+    entries = data.get("packs") or []
+    index = next((i for i, entry in enumerate(entries)
+                  if isinstance(entry, Mapping) and entry.get("id") == pack_id), None)
+    if index is None:
+        raise ValueError(f"no [[packs]] entry for {pack_id!r}")
+    start = source.line(("packs", index))
+    following = [line for path, line in source.locations.items()
+                 if line > start and path[:2] != ("packs", index)]
+    return start, (min(following) - 1 if following else len(text.splitlines()))
+
+
+def drop_pack_selection(text: str, pack_id: str, *, display: str = "otto.toml") -> str:
+    """``text`` without one ``[[packs]]`` table, and nothing else changed.
+
+    Only the removed table's own lines and the single blank separator it was
+    written with are dropped; the document ends as it began, so a selection
+    change reads as an insertion or a deletion of one table.
+    """
+    start, end = pack_table_span(text, pack_id, display=display)
+    lines = text.splitlines(keepends=True)
+    before, after = lines[:start - 1], lines[end:]
+    if before and before[-1].strip() == "" and (not after or after[0].strip() == ""):
+        before = before[:-1]
+    return "".join(before + after)
+
+
+def repin_pack_selection(text: str, pack_id: str, *, commit: str, sha256: str,
+                         display: str = "otto.toml") -> str:
+    """``text`` with one ``git`` table's ``commit`` and ``sha256`` re-pinned.
+
+    Both values are validated here, exactly as the reader validates them, so a
+    re-pin can never write a floating ref or a malformed digest into the one
+    selection key; every other line of the table is left untouched.
+    """
+    if not _EXACT_COMMIT.fullmatch(commit):
+        raise ValueError(f"commit {commit!r} is not an exact commit (40 or 64 lowercase hex)")
+    if not _SHA256.fullmatch(sha256):
+        raise ValueError("bad digest: sha256 must be 64 lowercase hex characters")
+    start, end = pack_table_span(text, pack_id, display=display)
+    lines = text.splitlines(keepends=True)
+    wanted = {"commit": commit, "sha256": sha256}
+    for key, value in wanted.items():
+        pattern = re.compile(rf"^([ \t]*){key}([ \t]*=[ \t]*)(.*?)(\r?\n)?$")
+        for index in range(start - 1, end):
+            match = pattern.match(lines[index])
+            if match:
+                lines[index] = f"{match.group(1)}{key}{match.group(2)}\"{value}\"{match.group(4) or ''}"
+                break
+        else:
+            raise ValueError(f"the [[packs]] entry for {pack_id!r} declares no {key}")
+    return "".join(lines)
+
 
 @dataclass(frozen=True)
 class PackSelection:

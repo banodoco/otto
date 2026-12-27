@@ -36,7 +36,7 @@ from .tables import select_table
 from .templates import TASK_ID
 from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
-                   SendSpec, SQLiteStore, content_digest, safe_send)
+                   SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
 
 __all__ = [
     "board_binding",
@@ -1146,6 +1146,54 @@ class _BoardRoutingStore(SQLiteStore):
         except (sqlite3.Error, ValueError):
             raise SendError("store") from None
 
+    def reset_reserved_with_routing(
+        self,
+        operation_id: str,
+        attempt_id: str,
+        *,
+        evidence: str,
+        clear_message_route: bool = False,
+    ) -> tuple[SendRecord, bool]:
+        """Atomically clear an orphaned pre-attempt `reserved` send row and its
+        matching `board_routing` `message` entry in one durable transaction.
+        """
+        from .send import _public
+
+        _public(operation_id)
+        _public(attempt_id)
+        _public(evidence)
+        try:
+            with self._write() as db:
+                row = self._row(db, operation_id)
+                if (row is None or row[1] != "reserved" or row[2] != attempt_id
+                        or row[3] is not None):
+                    raise SendError("custody")
+                count = db.execute(
+                    "DELETE FROM sends "
+                    "WHERE operation_id=? AND state='reserved' AND attempt_id=? "
+                    "AND confirmation IS NULL",
+                    (operation_id, attempt_id),
+                ).rowcount
+                if count != 1:
+                    raise SendError("custody")
+                cleared_routing = False
+                if (clear_message_route
+                        and db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                       "AND name='board_routing'").fetchone() is not None):
+                    cleared_routing = db.execute(
+                        "DELETE FROM board_routing WHERE kind='message' AND key=?",
+                        (operation_id,),
+                    ).rowcount > 0
+        except SendError:
+            raise
+        except (sqlite3.Error, ValueError, TypeError, KeyError):
+            raise SendError("store") from None
+        binding, state, row_attempt, _result, row_evidence = row
+        fields = json.loads(binding)
+        fields["destination"] = Destination(**fields["destination"])
+        return (SendRecord(SendSpec(**fields), state, row_attempt, None, row_evidence),
+                cleared_routing)
+
 
 def _body_digest(body):
     return content_digest(json.dumps(body, ensure_ascii=True).encode("ascii"))
@@ -1754,9 +1802,12 @@ def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
                          dry_run: bool = False) -> dict:
     """Explicitly clear one orphaned pre-attempt `reserved` row in the board send store.
 
-    Fail-closed: requires `OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER`, refuses any
-    missing, non-`reserved`, confirmed, attempt-mismatched, or foreign-poster row so an
-    `attempted` or `confirmed` fence can never be cleared.
+    Also clears the matching `board_routing` `("message", operation_id)` row atomically
+    under the board-writer lock so a subsequent routed retry (for example `task release`
+    with an updated reason or `message_id`) does not collide on the orphaned routing
+    digest. Fail-closed: requires `OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER`, and
+    refuses any missing, non-`reserved`, confirmed, attempt-mismatched, digest-mismatched,
+    or foreign-poster row so an `attempted` or `confirmed` fence can never be cleared.
     """
     from .send import _public
 
@@ -1766,26 +1817,41 @@ def reset_board_reserved(operation_id: str, attempt_id: str, *, evidence: str,
     _public(attempt_id)
     _public(evidence)
     path, poster = board_binding()
-    store = SQLiteStore(path)
-    row = store.read(operation_id)
-    if (row is None or row.state != "reserved" or row.attempt_id != attempt_id
-            or row.confirmation is not None):
-        raise SendError("custody")
-    row_poster = row.spec.destination.poster.lower()
-    owns_poster = (
-        row_poster == poster
-        or (poster.endswith("[bot]") and row_poster == poster[:-5])
-    )
-    if not owns_poster:
-        raise SendError("custody")
-    if dry_run:
-        return {"status": "would-reset", "changed": False,
+    store = _BoardRoutingStore(path)
+
+    def _owns_poster(value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        low = value.lower()
+        return low == poster or (poster.endswith("[bot]") and low == poster[:-5])
+
+    with store.writer():
+        if board_binding() != (path, poster):
+            raise SendError("authorization")
+        row = store.read(operation_id)
+        if (row is None or row.state != "reserved" or row.attempt_id != attempt_id
+                or row.confirmation is not None):
+            raise SendError("custody")
+        if not _owns_poster(row.spec.destination.poster):
+            raise SendError("custody")
+        route = store.metadata("message", operation_id)
+        if route is not None:
+            if (not _owns_poster(route.get("poster"))
+                    or route.get("digest") != row.spec.content_digest):
+                raise SendError("custody")
+        if dry_run:
+            return {"status": "would-reset", "changed": False,
+                    "operation_id": operation_id, "attempt_id": attempt_id,
+                    "previous_state": row.state,
+                    "cleared_routing": route is not None}
+        cleared, cleared_routing = store.reset_reserved_with_routing(
+            operation_id,
+            attempt_id,
+            evidence=evidence,
+            clear_message_route=route is not None,
+        )
+        return {"status": "reset", "changed": True,
                 "operation_id": operation_id, "attempt_id": attempt_id,
-                "previous_state": row.state}
-    if board_binding() != (path, poster):
-        raise SendError("authorization")
-    cleared = store.reset_reserved(operation_id, attempt_id, evidence=evidence)
-    return {"status": "reset", "changed": True,
-            "operation_id": operation_id, "attempt_id": attempt_id,
-            "previous_state": cleared.state}
+                "previous_state": cleared.state,
+                "cleared_routing": cleared_routing}
 
