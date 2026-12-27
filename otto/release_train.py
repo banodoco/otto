@@ -44,9 +44,15 @@ __all__ = [
     "TRAIN_VERSION",
     "MANIFEST_NAME",
     "GRAPH_GATE",
+    "PACK_GATE",
     "SCOPE_GATE",
     "CONTRACT_GATE",
+    "CORE_GATES",
     "DEFAULT_GATES",
+    "ACTIVE",
+    "RETIRING",
+    "MILESTONE_HEADERS",
+    "PackState",
     "ReleaseTrainError",
     "InvalidTrainError",
     "ManifestMutationError",
@@ -59,6 +65,11 @@ __all__ = [
     "read_manifest",
     "ordering",
     "release_graph_gate",
+    "packs_adapted_gate",
+    "adapted_packs",
+    "pack_states",
+    "milestone_rows",
+    "insert_milestones",
     "publish",
     "GateResolution",
     "resolve_gate",
@@ -72,16 +83,36 @@ TRAIN_VERSION = 1
 # The manifest is written beside the pack it governs.
 MANIFEST_NAME = "manifest.json"
 
-# The three pre-publication gates the train composes.  ``release-graph`` is
-# built here over MR-2; the other two are imported from the module that owns
-# their proof.
+# The pre-publication gates the train composes.  ``release-graph`` is built
+# here over MR-2, ``packs-adapted`` (PK-9b) joins the pack adaptation queue and
+# the trust adapter, and ``repo-scope``/``consumer-contract`` are imported from
+# the modules that own their proof.
 GRAPH_GATE = "release-graph"
+PACK_GATE = "packs-adapted"
 SCOPE_GATE = "repo-scope"
 CONTRACT_GATE = "consumer-contract"
+# The gates the train builds itself.  Neither needs a provider module -- the
+# "unimplemented default providers" MR-4 warns about are exactly the provider
+# gates above -- so a train that declares only these resolves and publishes with
+# no plugin installed.  A caller's ``gates=`` argument can add a gate or name a
+# core gate again, but can never drop one.
+CORE_GATES = (GRAPH_GATE, PACK_GATE)
 DEFAULT_GATES = (GRAPH_GATE, SCOPE_GATE, CONTRACT_GATE)
 PROVIDER_MODULES = {SCOPE_GATE: "otto.landing_scope",
                     CONTRACT_GATE: "otto.consumer_contract"}
 PROVIDER_ATTRIBUTE = "release_train_gate"
+
+# The two states a selected pack's adaptation is in, as the release gate reads
+# them: an active pack (its passes are due or done) and a ``retiring`` pack whose
+# spans are not yet unwound.
+ACTIVE = "active"
+RETIRING = "retiring"
+
+# The one ``Milestone`` table ``templates/delivery/release.md`` authors.  The
+# packaged preflight spells the same bar with a ``Gate`` first column
+# (``otto.delivery_guards.MILESTONES``); a test pins the two spellings together
+# so the join cannot drift from the qualification reader.
+MILESTONE_HEADERS = ("Milestone", "Claim", "Receiver", "Requirement")
 
 APPROVED = "approved"
 
@@ -104,6 +135,90 @@ class ManifestMutationError(ReleaseTrainError, ValueError):
 
 class CycleError(InvalidTrainError):
     """The manifest's steps depend on each other in a cycle."""
+
+
+@dataclass(frozen=True)
+class PackState:
+    """One selected pack's adaptation state for a release (PK-9b).
+
+    ``due`` names the outstanding rows of the one due matrix
+    (:data:`otto.adaptations.TRIGGERS`) -- ``update``, ``base``, ``fact``,
+    ``binding``, ``drift`` and ``missing-history`` are the ones a release waits
+    on; ``state`` is the pass state machine's own (``active`` or ``retiring``);
+    ``held`` marks a pass whose owner role holds a live runtime lease;
+    ``trusted`` is the trust adapter's verdict for the pack's declared tools;
+    and ``semantic`` marks a pack whose retirement needs the Semantic-PR engine
+    ``PK-4b-semantic`` has not shipped.  Nothing here is a second queue, a
+    scheduler or a trust model: every field is read from the layer that owns it.
+    """
+
+    pack: str
+    state: str = ACTIVE
+    due: tuple[str, ...] = ()
+    held: bool = False
+    trusted: bool = True
+    semantic: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "due", tuple(str(trigger) for trigger in self.due))
+
+    @property
+    def retiring(self) -> bool:
+        return self.state == RETIRING
+
+
+def pack_state(value: object) -> PackState:
+    """Coerce one manifest-recorded or caller-built pack state to :class:`PackState`.
+
+    A caller may hand ``freeze``/``publish`` either the dataclass or the plain
+    mapping a JSON reader produced, so the join never depends on which surface
+    named the pack.
+    """
+    if isinstance(value, PackState):
+        return value
+    if not isinstance(value, Mapping):
+        raise InvalidTrainError(f"pack state {value!r} is not a PackState or an object")
+    pack = _text(value.get("pack"), "pack state pack")
+    state = value.get("state", ACTIVE)
+    if state not in (ACTIVE, RETIRING):
+        raise InvalidTrainError(
+            f"pack {pack!r} state {state!r} is not {ACTIVE!r} or {RETIRING!r}")
+    due = value.get("due", ())
+    if not isinstance(due, Sequence) or isinstance(due, (str, bytes)):
+        raise InvalidTrainError(f"pack {pack!r} due must be an array of trigger names")
+    return PackState(pack, state=state, due=tuple(due),
+                     held=bool(value.get("held", False)),
+                     trusted=bool(value.get("trusted", True)),
+                     semantic=bool(value.get("semantic", False)))
+
+
+def _pack_states(packs: object) -> list[PackState]:
+    """Every pack state, coerced once, ordered by pack id."""
+    states = [pack_state(value) for value in packs or ()]
+    seen: set[str] = set()
+    for state in states:
+        if state.pack in seen:
+            raise InvalidTrainError(f"pack state repeats {state.pack!r}")
+        seen.add(state.pack)
+    return sorted(states, key=lambda state: state.pack)
+
+
+def _retained_gates(declared: list[str], packs: Sequence[PackState]) -> list[str]:
+    """``declared`` with the mandatory core gates retained, in a stable order.
+
+    ``release-graph`` is retained on every train; ``packs-adapted`` is retained
+    once the train covers a pack (a train that covers none owes no pack gate, so
+    a workspace with no selected packs freezes byte-for-byte as it did before).
+    A caller's ``gates=`` argument may name a core gate again or add provider
+    gates, but never drop a core gate.
+    """
+    ordered = list(declared)
+    for gate in CORE_GATES:
+        if gate == PACK_GATE and not packs:
+            continue
+        if gate not in ordered:
+            ordered.append(gate)
+    return ordered
 
 
 # -- the frozen document ------------------------------------------------------
@@ -184,24 +299,34 @@ def _steps(value: object) -> list[dict]:
 
 
 def freeze(train: str, graph_text: str, *, steps: Sequence[Mapping], owner: str,
-           gates: Sequence[str] = DEFAULT_GATES) -> dict:
+           gates: Sequence[str] = DEFAULT_GATES,
+           packs: Sequence[object] = ()) -> dict:
     """Record one train over ``graph_text`` as an immutable manifest.
 
     The release identity is read from the graph document itself, so the train
     keeps no second copy of it that can drift.  A cyclic set of steps is
-    refused here, before anything is written.
+    refused here, before anything is written, and so is a train that covers a
+    pack whose adaptation is not finished (PK-9b): ``freeze`` refuses while any
+    selected pass is due, held or retiring, or any selected pack's tool trust is
+    missing, naming each pack.  A train that covers no pack carries no pack gate
+    and freezes exactly as it did before.
     """
     train = _text(train, "train")
     owner = _text(owner, "owner")
     graph = _release_graph_document(graph_text)
+    states = _pack_states(packs)
     declared = _names(gates, "gates")
     if not declared:
         raise InvalidTrainError("a release train declares at least one gate")
+    declared = _retained_gates(declared, states)
     body = {"version": TRAIN_VERSION, "train": train, "owner": owner,
             "release": graph["release"], "graph": {"digest": _graph_digest(graph)},
             "steps": _steps(steps), "gates": declared}
     manifest = {**body, "digest": digest_of(body)}
     ordering(manifest)
+    problems = packs_adapted_gate(manifest, graph, packs=states)
+    if problems:
+        raise InvalidTrainError(f"{PACK_GATE}: " + "; ".join(problems))
     return manifest
 
 
@@ -333,6 +458,190 @@ def release_graph_gate(manifest: Mapping, graph: Mapping, *, local: Mapping | No
             for problem in resolution["problems"]]
 
 
+# -- the pack adaptation join (PK-9b) -----------------------------------------
+#
+# The ``packs-adapted`` core gate refuses a release while any selected pack's
+# adaptation is unfinished, so "no release ships stale" (plan invariant 10).
+# Every verdict it renders is read from the layer that owns it -- the one due
+# matrix (otto/adaptations.py), the one pass state machine and the one trust
+# adapter (otto/tool_runner.py) -- and nothing here keeps a second queue, a
+# scheduler or a trust model.
+
+#: The due-matrix rows a release waits on: every trigger but ``remove``, which
+#: the retiring branch already refuses.  A test pins this to
+#: :data:`otto.adaptations.TRIGGERS`, so the join cannot invent a second
+#: trigger vocabulary.
+RELEASE_TRIGGERS = ("select", "update", "base", "fact", "binding", "drift",
+                    "missing-history")
+
+
+def packs_adapted_gate(manifest: Mapping, graph: Mapping, *,
+                       packs: Sequence[object] = ()) -> list[str]:
+    """The ``packs-adapted`` core gate: refuse a release over unadapted packs.
+
+    ``packs`` is the released selection's adaptation state (:class:`PackState`
+    values, or their plain mappings).  Each problem names the pack it refuses, so
+    an operator sees exactly which pack owes work.  A gate over no packs passes
+    vacuously -- a train that covers nothing has nothing to adapt.
+    """
+    problems = []
+    for state in _pack_states(packs):
+        if state.retiring or state.semantic:
+            problems.append(
+                f"{state.pack}: is retiring and still owes Semantic adaptation; a "
+                "pack whose spans are not unwound is refused until PK-4b-semantic "
+                "exists")
+        if state.due:
+            problems.append(f"{state.pack}: is due ({', '.join(state.due)})")
+        if state.held:
+            problems.append(f"{state.pack}: is held by a live runtime lease")
+        if not state.trusted:
+            problems.append(f"{state.pack}: its declared tool is not trusted "
+                            "(no ref-only .otto/trust.toml grant)")
+    return problems
+
+
+def adapted_packs(packs: Sequence[object]) -> tuple[str, ...]:
+    """Exactly the packs a release may name as adapted: the ones the gate clears."""
+    return tuple(state.pack for state in _pack_states(packs)
+                 if not packs_adapted_gate({}, {}, packs=[state]))
+
+
+def pack_states(root: str | Path, selection: Sequence[object] = (), *,
+                raised: Iterable[object], trust: Callable[[object], bool],
+                lease_store: object | None = None) -> tuple[PackState, ...]:
+    """Assemble the released selection's release state from the layers that own it.
+
+    ``selection`` is the resolved ``[[packs]]`` list (``otto.config.PackSelection``
+    values, read by attribute).  The two verdicts this module's stratum may not
+    read are **injected**, never imported: ``otto/release_train.py`` is a
+    ``packs:delivery`` module, and ``philosophy §2`` forbids a pack reaching the
+    ``application`` stratum (``tests/test_strata_dag.py`` ratchets that baseline
+    down only) -- while the due queue and the trust step each have exactly one
+    owner.
+
+    * ``raised`` is the one queue the trusted tree raises for the selection, as
+      :func:`otto.pack_cli._raised_obligations` returns it: its ``causes`` are the
+      due-matrix rows, intersected here with :data:`RELEASE_TRIGGERS`, and its
+      ``role`` is the owner the runtime lease is checked under.
+    * ``trust(entry)`` is the application layer's own verdict for one selected
+      pack, exactly the step ``otto tool`` honours
+      (:func:`otto.pack_cli._trust_step` over the pack's declared tools).  A pack
+      the workspace cannot read is ``False``, so it is refused by name rather
+      than passed.
+
+    Nothing here is a second queue, a scheduler or a trust model: the state
+    machine is read from the pack's own tracked provenance shards through
+    :mod:`otto.adaptations` (which verifies each shard's digest on load) and the
+    hold verdict from :func:`otto.adaptations.runtime_lease_readers`.
+    """
+    root = Path(root)
+    items = tuple(raised)
+    states: list[PackState] = []
+    for entry in selection:
+        mine = tuple(item for item in items if getattr(item, "pack", None) == entry.id)
+        due = tuple(sorted({cause for item in mine for cause in item.causes}
+                           & set(RELEASE_TRIGGERS)))
+        # A ``retiring`` pass owes no *due* row -- its ``remove`` trigger is not
+        # in RELEASE_TRIGGERS -- so the state machine is read from the tracked
+        # shards directly, never inferred from the due queue.
+        retiring = RETIRING in _shard_states(root, entry.id).values()
+        held = bool(_held_roles(mine, lease_store=lease_store))
+        states.append(PackState(entry.id, state=RETIRING if retiring else ACTIVE,
+                                due=due, held=held, trusted=bool(trust(entry)),
+                                semantic=retiring))
+    return tuple(sorted(states, key=lambda state: state.pack))
+
+
+def _held_roles(raised: Sequence[object], *,
+                lease_store: object | None = None) -> tuple[str, ...]:
+    """The owner roles of ``raised`` that hold a live runtime lease right now.
+
+    Reuses :func:`otto.adaptations.runtime_lease_readers`, the one runtime read
+    model, exactly as ``otto packs status`` does: a role the runtime is already
+    working is *held*, and a release may not freeze under it.
+    """
+    import time
+    from . import adaptations
+
+    lease, _wake = adaptations.runtime_lease_readers(lease_store)
+    if not callable(lease):  # no lease store: no role is held, nothing is invented
+        return ()
+    return tuple(sorted({item.role for item in raised
+                         if lease(item.role, adaptations.DEFAULT_SCOPE) is not None}))
+
+
+def _shard_states(root: Path, pack_id: str) -> dict[str, str]:
+    """Each tracked provenance shard's recorded pass state, by pass name.
+
+    Read through :mod:`otto.adaptations`, which verifies every shard's bytes
+    against its digest on load, so a tampered shard is refused rather than read
+    as a benign state.
+    """
+    from . import adaptations
+
+    directory = adaptations.shard_path(root, pack_id, "").parent
+    if not directory.is_dir():
+        return {}
+    return {path.name[: -len(".toml")]:
+            adaptations.load_shard(root, pack_id, path.name[: -len(".toml")]).state
+            for path in sorted(directory.glob("*.toml"))}
+
+
+def milestone_rows(packs: Sequence[object], *, milestone: str,
+                   receiver: str) -> list[tuple[str, str, str, str]]:
+    """One delivery ``Milestone`` row per *adapted* pack, sorted by pack id.
+
+    The rows are the release Qualification bar: the release's own ``milestone``
+    (its gate) claims each adapted pack, ``receiver`` is the accountable actor
+    and the requirement is ``pass``.  A pack the gate refuses is never named --
+    the table lists exactly what the release adapted.
+    """
+    return [(milestone, pack, receiver, "pass") for pack in adapted_packs(packs)]
+
+
+def insert_milestones(record: str, rows: Sequence[Sequence[str]]) -> str:
+    """Insert ``rows`` into the record's single ``Milestone`` table, mechanically.
+
+    The table is located by its exact header (``templates/delivery/release.md``
+    authors one) and every claim is written immediately below its separator, in
+    claim order, so the table stays one contiguous claim table the qualification
+    reader accepts and the same inputs always land the same bytes.  Insertion is
+    idempotent: a claim already present is replaced, never duplicated, so a
+    re-run is a no-op.  A record with no ``Milestone`` table, or more than one,
+    is refused rather than guessed at.
+    """
+    from .core.task_text import _cells, _separator
+
+    lines = record.splitlines()
+    located = [index for index in range(len(lines) - 1)
+               if _cells(lines[index]) == MILESTONE_HEADERS
+               and _separator(_cells(lines[index + 1]))]
+    if len(located) != 1:
+        raise InvalidTrainError(
+            f"expected one {MILESTONE_HEADERS[0]!r} table in the release record, "
+            f"found {len(located)}")
+    start = located[0] + 2
+    end = start
+    claims: dict[str, tuple] = {}
+    while end < len(lines):
+        cells = _cells(lines[end])
+        if (cells is None or len(cells) != len(MILESTONE_HEADERS)
+                or _separator(cells) or cells == MILESTONE_HEADERS):
+            break
+        claims[cells[1]] = cells
+        end += 1
+    for row in rows:
+        cells = tuple(str(cell) for cell in row)
+        if len(cells) != len(MILESTONE_HEADERS):
+            raise InvalidTrainError(
+                f"milestone row {cells!r} does not fill {len(MILESTONE_HEADERS)} columns")
+        claims[cells[1]] = cells
+    table = ["| " + " | ".join(claims[claim]) + " |" for claim in sorted(claims)]
+    tail = "\n" if record.endswith("\n") else ""
+    return "\n".join([*lines[:start], *table, *lines[end:]]) + tail
+
+
 @dataclass(frozen=True)
 class GateResolution:
     """One gate name's resolution: its implementation, or why it is absent.
@@ -361,8 +670,8 @@ class GateResolution:
 
 
 def available_gates() -> tuple[str, ...]:
-    """The gate names this deployment can resolve: the graph gate and providers."""
-    return (GRAPH_GATE, *sorted(PROVIDER_MODULES))
+    """The gate names this deployment can resolve: the core gates and the providers."""
+    return (*CORE_GATES, *sorted(PROVIDER_MODULES))
 
 
 def resolve_gate(name: str, *, selected: bool = True) -> GateResolution:
@@ -430,11 +739,21 @@ def gate_problems(name: str, manifest: Mapping, graph: Mapping, *,
     return {"name": name, "ok": not found, "case": "installed", "problems": found}, found
 
 
-def resolve_selected(name: str, local: Mapping | None) -> GateResolution:
-    """Resolve one declared gate **once**: the graph gate built here, else a provider."""
+def resolve_selected(name: str, local: Mapping | None, *,
+                     packs: Sequence[object] = ()) -> GateResolution:
+    """Resolve one declared gate **once**: a core gate built here, else a provider.
+
+    The two core gates are installed by construction, so neither can ever read
+    as a missing or broken provider: ``release-graph`` is MR-2's reader and
+    ``packs-adapted`` is the join above, bound to the released ``packs``.
+    """
     if name == GRAPH_GATE:
         def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
             return release_graph_gate(manifest, graph, local=local)
+        return GateResolution(name, "installed", gate=gate)
+    if name == PACK_GATE:
+        def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
+            return packs_adapted_gate(manifest, graph, packs=packs)
         return GateResolution(name, "installed", gate=gate)
     return resolve_gate(name)
 
@@ -463,14 +782,17 @@ def _approval_problems(manifest: Mapping, approval: object) -> list[str]:
 
 def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
             approval: object = None, done: Iterable[str] = (),
-            local: Mapping | None = None) -> dict:
+            local: Mapping | None = None, packs: Sequence[object] = ()) -> dict:
     """Publish a frozen train, or refuse it with every reason why.
 
     The manifest is re-read and digest-verified from ``text``, the frozen graph
     ``text`` must be the one the manifest names, every step must be done, and
-    every declared gate plus the owner approval gate must pass.  A refusal is a
-    verdict, never an exception: the caller sees ``published`` false and the
-    problems that refused it.
+    every declared gate plus the owner approval gate must pass.  ``packs`` is the
+    released selection's adaptation state, bound into the ``packs-adapted`` gate
+    (:func:`pack_states`); a caller may replace that gate's implementation
+    through ``gates`` but can never drop a declared gate from the manifest's own
+    list.  A refusal is a verdict, never an exception: the caller sees
+    ``published`` false and the problems that refused it.
     """
     manifest = loads(text)
     graph = _release_graph_document(graph_text)
@@ -500,7 +822,7 @@ def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
     for name in manifest["gates"]:
         override = overrides.get(name)
         resolution = (GateResolution(name, "installed", gate=override)
-                      if callable(override) else resolve_selected(name, local))
+                      if callable(override) else resolve_selected(name, local, packs=packs))
         verdict, _found = gate_problems(name, manifest, graph, resolution=resolution)
         verdicts.append(verdict)
 
