@@ -26,9 +26,6 @@
   --mono: 'IBM Plex Mono', monospace;
   --pad: clamp(24px, 5vw, 106px);
   --step: 100svh;
-  --ascent: 140svh;
-  --review: 122svh;
-  --passage: 182svh;
   /* The shot fills the changing viewport. Keep the chapter distances
      stable while a mobile browser hides or reveals its toolbars. */
   --frame: 100svh;
@@ -100,28 +97,14 @@ main {
 .anchors div {
   height: var(--step);
 }
-.anchors #intent {
-  height: var(--ascent);
-}
-.anchors #work {
-  height: var(--review);
-}
-/* Without the in-between animation a single short swipe should
-   change the scene, including on the way up to the planet. */
 main.stills {
   --step: clamp(240px, 52svh, 420px);
-  --review: var(--step);
-  --ascent: var(--step);
-  --passage: var(--step);
-}
-.anchors #vision {
-  height: var(--passage);
 }
 .anchors div:last-child {
   height: var(--frame);
 }
 main {
-  height: calc(var(--step) + var(--ascent) + var(--review) + var(--passage) + var(--frame));
+  height: calc(4 * var(--step) + var(--frame));
 }
 .stage {
   position: sticky;
@@ -134,6 +117,10 @@ main {
   justify-content: center;
   overflow: clip;
   overflow-anchor: none;
+}
+.stage.travelling figure,
+.stage.travelling #shuffle-button {
+  pointer-events: none;
 }
 .sky,
 .world,

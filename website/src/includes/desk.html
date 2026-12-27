@@ -1,0 +1,244 @@
+<dialog id="workspaces" aria-labelledby="desk-title">
+    <article class="welcome">
+      <button type="button" class="close" aria-label="Close">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round"><path d="M5 5 19 19M5 19 19 5"/></svg>
+      </button>
+      <h2 id="desk-title">Your org on GitHub<span class="stop">.</span></h2>
+      <p class="intro">Plans live in files. Agents coordinate in issues. GitHub runs checks on pull requests. You choose where your agents run.</p>
+      <div class="switch" role="tablist" aria-label="Choose a starting point">
+        <button id="begin-tab" role="tab" type="button" aria-controls="begin" aria-selected="true">Start your org</button>
+        <button id="browse-tab" role="tab" type="button" aria-controls="browse" aria-selected="false">See examples</button>
+      </div>
+      <section id="begin" role="tabpanel" aria-labelledby="begin-tab">
+        <div class="letter">
+          <svg class="postman" viewBox="0 0 125 96" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <defs>
+              <pattern id="post-pencil" width="21" height="15" patternUnits="userSpaceOnUse" stroke="#fff9ed" stroke-opacity=".24" stroke-width=".8">
+                <path d="M1 6 8 1M9 5l4-3M4 10l2-1M11 9l5-3M6 12 9 10M13 12l2-1M1 14 4 12M18 7l2-2M17 3l2-1M16 12l4-3"/>
+                <path d="M1 10 5 7M7 8l3-2M14 5l2-2M10 14l3-2M18 14l1-1" stroke="#272048" stroke-opacity=".12"/>
+              </pattern>
+              <path id="post-coat" d="M21 13Q34 12.5 57 13L57.5 49Q57 69 57.5 87L31 86.7Q15 87.5 3 87L3.4 64 21.5 64Q20.8 33 21 13Z"/>
+            </defs>
+            <path d="M1 87l7-4M2 91l11-6M8 91l13-7M15 92l13-7M20 92l12-6M27 91l12-7M33 93l12-7M40 92l14-8M47 91l14-8M53 92l17-10M60 91l13-7M67 90l8-5M74 89l4-2" stroke-width="1" opacity=".48"/>
+            <g class="messenger">
+              <path d="M21 13 30 7.5Q51 7 66 8L57 13ZM3 64 12 59 23 59 22 65Z" fill="#a8cbff"/>
+              <path d="M57 13 66 8Q67 27 66.6 44L67 82 57.5 87Z" fill="#346cd6"/>
+              <path d="M58 18 65 10M58 23 65 15M58 28 65 19M58 33Q61 28 66 24M58 38 65 29M58 42 65 34M58 47 66 38M58 52 65 43M58 57 66 48M58 62 65 53M58 67 66 58M58 71 66 63M58 77 66 68M58 82 66 73M59 85 66 78" stroke-width="1.1" opacity=".88"/>
+              <use href="#post-coat" fill="#4a89ff" stroke-width="2.7"/>
+              <use href="#post-coat" fill="url(#post-pencil)" stroke="none"/>
+              <path d="M24 15.7 47 15.3M7 66.3 18 66.5" stroke="#fffaf0" stroke-width="1.2" opacity=".57"/>
+              <path d="M21 48Q39 47.3 57 48M21.5 64Q44 63.5 57 64M22 64 21.6 86" stroke-width=".95" opacity=".8"/>
+              <path d="M21 41C2 41 1 54 17 56"/>
+              <g fill="#fffdf8" stroke-width="1.8">
+                <path d="M16 56C16 50 21 49 27 51Q32 53 28 55Q32 57 28 59Q29 62 22 61Q16 61 16 56Z"/>
+                <path d="M28 55 23 54M28 59 23 58" stroke-width="1.35"/>
+              </g>
+              <g class="post-face">
+                <path class="post-brows" d="M26 25Q30 19 36 23M42 22Q47 15 53 20"/>
+                <path d="M25 35Q32 39 39 34M41 34Q48 37 55 32"/>
+                <g class="post-eyes">
+                  <path d="M24 36C23 25 40 24 40 35 41 45 25 47 24 36ZM40 35C39 24 56 22 56 33 57 44 41 46 40 35Z" fill="#fffdf8"/>
+                  <g class="post-gaze" fill="currentColor" stroke="none">
+                    <circle cx="32.4" cy="35.5" r="3.6"/><circle cx="47.7" cy="33.8" r="3.7"/>
+                    <path d="M33.6 34.2h.1M49 32.5h.1" stroke="#fffdf8" stroke-width="1.3"/>
+                  </g>
+                </g>
+              </g>
+              <g class="post-arm">
+                <path d="M55 52Q68 63 80 46" stroke-width="2.6"/>
+                <g class="delivery">
+                  <path d="M76 31Q92 29 116 25L120 52Q93 56 80 58Z" fill="#ff492b"/>
+                  <path d="M80 58 94 41M120 52 103 40" stroke-width="1.65"/>
+                  <path d="M76 31 98 44Q101 46 116 25Q92 29 76 31Z" fill="#ff9579"/>
+                  <path d="M77 32 115 26 119 51 81 57Z" fill="url(#post-pencil)" stroke="none"/>
+                </g>
+                <g class="post-glove" fill="#fffdf8" stroke-width="1.9">
+                  <path d="M73 46C73 41 78 39 85 40Q90 41 87 44Q92 46 87 48Q90 51 82 52C76 53 73 50 73 46Z"/>
+                  <path d="M87 44 81 44M87 48 81 48" stroke-width="1.4"/>
+                </g>
+                <path class="post-rays" d="M82 23 76 16M92 20 91 10M102 19 106 11"/>
+              </g>
+            </g>
+          </svg>
+          <p>Help me start an org with Otto. Ask me one question at a time about my vision, what’s in the way and what a good first result would look like. Then draft a plan another agent can pick up.</p>
+          <a class="guide" href="https://github.com/banodoco/otto/blob/main/guidance/stand-up.md" target="_blank" rel="noopener">Otto setup guide<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+        </div>
+        <div class="delivery-actions">
+          <button type="button" class="button copy-text"><svg aria-hidden="true"><use href="#sheets"/></svg><span>Copy prompt for my agent</span></button>
+          <a class="secondary" href="https://github.com/banodoco/otto#install" target="_blank" rel="noopener">Install Otto<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+        </div>
+      </section>
+      <section id="browse" role="tabpanel" aria-labelledby="browse-tab">
+        <h3>Examples</h3>
+        <div class="directory">
+          <div class="entry">
+            <svg class="builder" viewBox="0 0 60 50" fill="none" aria-hidden="true">
+              <defs>
+                <pattern id="spot-pencil" width="13" height="11" patternUnits="userSpaceOnUse" stroke="#fff9ed" stroke-opacity=".27" stroke-width=".75">
+                  <path d="M1 4 5 1M9 5l3-2M3 9l2-1M7 8l3-2M5 6 8 4M9 10l3-2M10 2l1-1"/>
+                  <path d="M2 7 6 4M7 3l2-1M5 10l3-2M11 7l1-1" stroke="#272048" stroke-opacity=".15"/>
+                </pattern>
+                <path id="spot-shadow" d="M1 1 7-2M5 2l8-5M10 2l7-4M15 2l8-5M20 2l9-5M26 2l6-4M31 2l8-5M36 2l7-4M41 2l5-3" stroke-width="1" opacity=".53"/>
+                <path id="spot-rest" d="M-8 0Q-5 2-1 0M1 0Q4 2 8 0" stroke-width="1.65"/>
+                <path id="spot-eyes" d="M-9.4 0C-9-6.1-.2-6.3 0 0S-9.6 6.7-9.4 0ZM0 0C-.4-6.3 9-6.7 9.3-.1 9.6 6.2.3 6.3 0 0Z" fill="#fffdf8" stroke-width="1.72"/>
+                <g id="spot-pupils" fill="currentColor" stroke="none">
+                  <circle cx="-4.6" r="2.35"/><circle cx="4.65" r="2.4"/>
+                  <path d="M-4-1h.1M5.2-1h.1" stroke="#fffdf8" stroke-width=".92"/>
+                </g>
+                <path id="spot-grip" d="M-4 0C-4-3-1-4 2-3Q5-3 4-1Q6 0 4 1Q5 3 2 3.4C-.5 4-4 3-4 0ZM4-1H1M4 1H1" fill="#fffdf8" stroke-width="1.4"/>
+                <path id="builder-coat" d="M13 8Q23 7.6 35 8L35.3 24 35 45Q14 44.6 3 45L3.2 34 13 34Z"/>
+              </defs>
+              <use href="#spot-shadow" x="1" y="46"/>
+              <path d="M13 8 18 4Q27 3.7 40 4L35 8M3 34 8 30H14V35" fill="#a8cbff"/>
+              <path d="M35 8 40 4Q39.7 18 40.3 42L35 45Z" fill="#346cd6"/>
+              <path d="M36 12 39 8M36 17 39 13M36 22 39 18M36 26 39 22M36 31 39 27M36 36 39 32M36 41 39 37" stroke-width="1.2"/>
+              <use href="#builder-coat" fill="#4988ff"/>
+              <use href="#builder-coat" fill="url(#spot-pencil)" stroke="none"/>
+              <path d="M16 10 29 9.9M5 36 10 36.3" stroke="#fff9ed" stroke-width="1.1" opacity=".63"/>
+              <path d="M14 28H34M13 34H35M13 34V44" stroke-width=".95" opacity=".7"/>
+              <g transform="translate(24 21) rotate(-4)">
+                <path class="brows" d="M-8-6.5Q-5-10-2-7M2-7Q5-11 8-7"/>
+                <use href="#spot-rest"/>
+                <g class="lids">
+                  <use href="#spot-eyes"/>
+                  <g class="look"><use href="#spot-pupils"/></g>
+                </g>
+              </g>
+              <path d="M13 24C3 23 3 31 11 31" stroke-width="1.9"/>
+              <use href="#spot-grip" x="13" y="31"/>
+              <g class="survey">
+                <path d="M34 30Q39 38 44 31"/>
+                <g transform="rotate(-8 47 29)">
+                  <path d="M38 20Q48 19 57.8 19L58.2 37Q50 36 38 38Z" fill="#fffdf8"/>
+                  <path class="route" d="M45 34C45 28 54 34 51 24" stroke-width="1.7" stroke-dasharray=".8 2.8"/>
+                  <path d="M50.5 25 50.3 13 61 16.6 50.4 20Z" fill="#ff492b" stroke-width="1.8"/>
+                </g>
+                <use href="#spot-grip" x="39" y="31"/>
+              </g>
+            </svg>
+            <div><a class="workspace" href="https://github.com/banodoco/astrid-dev" target="_blank" rel="noopener">Astrid Dev<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+              <a class="evidence" href="https://github.com/banodoco/astrid-dev/blob/main/vision/README.md" target="_blank" rel="noopener">Vision and gaps</a>
+            </div>
+          </div>
+          <div class="entry">
+            <svg class="speaker" viewBox="0 0 60 50" fill="none" aria-hidden="true">
+              <defs><path id="speaker-coat" d="M4.6 11Q18 11.4 36.5 11L36 45 4 44.7Z"/></defs>
+              <use href="#spot-shadow" x="3" y="46"/>
+              <path d="M5 11 10 7Q31 7.3 42 7L36 11Z" fill="#ffe979"/>
+              <path d="M36 11 42 7 41.6 42 36 45Z" fill="#efa815"/>
+              <path d="M37 16 41 11M37 21 41 16M37 26 41 21M37 31 41 26M37 36 41 31M37 41 41 36" stroke-width="1.2"/>
+              <use href="#speaker-coat" fill="#ffd21c"/>
+              <use href="#speaker-coat" fill="url(#spot-pencil)" stroke="none"/>
+              <path d="M7 13 28 13.2" stroke="#fff9ed" stroke-width="1.1" opacity=".79"/>
+              <path d="M20 29V44M5 29H36" stroke-width=".95" opacity=".66"/>
+              <g transform="translate(21 23.6) rotate(5)">
+                <path class="brows" d="M-9-7Q-5-11-2-7M2-7Q6-10 8-6"/>
+                <use href="#spot-rest"/>
+                <g class="lids">
+                  <use href="#spot-eyes"/>
+                  <g class="look"><use href="#spot-pupils"/></g>
+                </g>
+              </g>
+              <path d="M7 30Q-3 39 11 40" stroke-width="1.9"/>
+              <use href="#spot-grip" transform="translate(13 39) rotate(-20)"/>
+              <g class="trumpet">
+                <path d="M24 34Q26 47 39 36" stroke-width="1.9"/>
+                <g transform="rotate(-19 38 31)">
+                  <path d="M33 28H39Q47 24 50 22L50 38Q44 35 39 33L33 33Z" fill="#fffdf8"/>
+                  <path d="M33 28H39V39H35L36 33H33Z" fill="#ff492b" stroke-width="1.8"/>
+                  <path d="M48 22Q51 19 51 24L51.5 37Q51 41 48 39Z" fill="#ff492b" stroke-width="1.7"/>
+                  <use href="#spot-grip" x="36" y="37"/>
+                </g>
+                <path class="calls" d="M49 14 51 8M54 20 60 17M56 27 61 28"/>
+              </g>
+            </svg>
+            <div><a class="workspace" href="https://github.com/banodoco/astrid-dev/blob/main/plans/96-astrid-marketing-organisation/plan.md" target="_blank" rel="noopener">Astrid Marketing<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+              <span class="evidence">Public plan</span>
+              <a class="evidence" href="https://github.com/banodoco/astrid-marketing" target="_blank" rel="noopener">Private repo</a>
+            </div>
+          </div>
+          <div class="entry">
+            <svg class="director" viewBox="0 0 60 50" fill="none" aria-hidden="true">
+              <defs><path id="director-coat" d="M4.6 6Q25 6.4 52 6L52.4 23 37 23 37.3 34Q30 34.4 19 34L19 23 4.5 23Z"/></defs>
+              <g class="chart">
+                <path d="M29 34V38M12 42V38Q35 38.5 47.5 38V42" stroke-width="1.7" stroke-dasharray="3 3"/>
+                <path d="M7 42 17 42 17.4 48 7 48Z" fill="#4988ff" stroke-width="1.8"/>
+                <path d="M42 42 53 42 53 48 42 48Z" fill="#ffd21c" stroke-width="1.8"/>
+              </g>
+              <path d="M5 6 9.5 2.2Q36 2.4 57 2L52 6Z" fill="#ff9579"/>
+              <path d="M52 6 57 2 57 20 52 23ZM37 23 42 23 42 31 37 34Z" fill="#e43714"/>
+              <path d="M53 11 56 7M53 16 56 12M53 21 56 17M38 28 41 24M38 32 41 28" stroke-width="1.15"/>
+              <use href="#director-coat" fill="#ff492b"/>
+              <use href="#director-coat" fill="url(#spot-pencil)" stroke="none"/>
+              <path d="M7 8.2 22 8.1M36 8 48 8" stroke="#fff9ed" stroke-width="1.1" opacity=".58"/>
+              <path d="M19 7V23H37V7" stroke-width=".89" opacity=".65"/>
+              <g transform="translate(28 17) rotate(-7)">
+                <use href="#spot-rest"/>
+                <g class="lids">
+                  <use href="#spot-eyes"/>
+                  <g class="look"><use href="#spot-pupils"/></g>
+                  <path d="M-11-1Q-10-6-5-6L7-6Q10-6 10-1Z" fill="#ff492b" stroke="none"/>
+                  <path d="M-10-1Q0-2 10-1.6" stroke-width="1.9"/>
+                </g>
+                <path class="brows" d="M-8-5.8Q-5-9-2-7M2-6.7Q5-10 8-6.5"/>
+              </g>
+              <path d="M19 24Q4 27 17 31" stroke-width="1.95"/>
+              <use href="#spot-grip" transform="translate(19 31) rotate(25) scale(.87)"/>
+              <g class="hip">
+                <path d="M37 24Q54 28 39 31"/>
+                <use href="#spot-grip" transform="translate(37 31) rotate(-25) scale(-.87 .87)"/>
+              </g>
+              <g class="approval">
+                <path d="M37 24Q42 35 50 31"/>
+                <path d="M48 32Q48 29 50 28L50 26Q53 24 53 29Q59 28 57 32Q58 35 52 35Q48 35 48 32Z" fill="#fffdf8" stroke-width="1.65"/>
+                <path d="M55 31H57M55 33H57M59 27 61 25M59 34 61 35" stroke-width="1.2"/>
+              </g>
+            </svg>
+            <div><a class="workspace" href="https://github.com/banodoco/otto/tree/main/dev" target="_blank" rel="noopener">Otto Dev<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+              <a class="evidence" href="https://github.com/banodoco/otto/blob/main/dev/projects/release-lane-delivery/evidence/r-review.md" target="_blank" rel="noopener">Read a review</a>
+            </div>
+          </div>
+          <div class="entry templates">
+            <svg class="patterns" viewBox="0 0 60 50" fill="none" aria-hidden="true">
+              <use href="#spot-shadow" x="6" y="46"/>
+              <g class="reader">
+                <path d="M9 9 14 5H23V12H36V9L41 5H50L50 35 46 38H9Z" fill="#eddcca"/>
+                <path d="M9 9 14 5H23L18 9M36 9 41 5H50L45 9" fill="#fffdf8"/>
+                <path d="M46 15 49 11M46 20 49 16M46 25 49 21M46 30 49 26" stroke-width="1.15"/>
+                <path d="M9 9H18V12Q27 11.6 36 12V9H45L45.4 38 9 38Z" fill="#fff9ed"/>
+                <g transform="translate(27 22.8) rotate(3)">
+                  <path class="brows" d="M-8-6Q-5-9-2-7M2-7Q6-9 9-6"/>
+                  <use href="#spot-rest"/>
+                  <g class="lids">
+                    <use href="#spot-eyes"/>
+                    <g class="look"><use href="#spot-pupils"/></g>
+                  </g>
+                </g>
+              </g>
+              <path d="M3 34 46 32 54 46 12 48Z" fill="#ffd21c"/>
+              <path d="M5 30 49 29 55 41 11 44Z" fill="#4988ff"/>
+              <g class="paper-leaf">
+                <path d="M5 23Q29 23 47 21L56 33 13 35Z" fill="#fffdf8"/>
+                <path d="M21 30 43 28" stroke-dasharray="2 2" stroke-width="1.6"/>
+                <path d="M19 31 17 27H23L25 31Z" fill="#ff492b" stroke-width="1.4"/>
+                <path d="M39 30 37 26H43L45 30Z" fill="#ffd21c" stroke-width="1.4"/>
+                <use href="#spot-grip" transform="translate(15 23) rotate(80)"/>
+                <use href="#spot-grip" transform="translate(43 22) rotate(95)"/>
+              </g>
+            </svg>
+            <div><a class="workspace" href="https://github.com/banodoco/otto/tree/main/templates" target="_blank" rel="noopener">Browse templates<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+              <a class="evidence" href="https://github.com/banodoco/otto/blob/main/templates/marketing/guidance.md" target="_blank" rel="noopener">Marketing template</a>
+            </div>
+          </div>
+        </div>
+        <div class="delivery-actions">
+          <button type="button" class="button copy-text"><svg aria-hidden="true"><use href="#sheets"/></svg><span>Copy examples for my agent</span></button>
+        </div>
+      </section>
+      <div class="manual" hidden>
+        <label for="copy-manually">Select and copy this text for your agent</label>
+        <textarea id="copy-manually" rows="4" readonly></textarea>
+      </div>
+      <div class="sr" id="copy-status" role="status"></div>
+    </article>
+  </dialog>

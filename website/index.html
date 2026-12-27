@@ -3,160 +3,118 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#070819">
-  <meta name="description" content="Build a team of AI agents around your goals. Otto keeps the roles, work and rules your agents share in readable files on GitHub.">
+  <meta name="theme-color" content="#fcf5eb">
+  <meta name="description" content="Build orgs of AI agents on GitHub. Give your agents a shared vision, set their roles and improve how they work together with Otto.">
   <link rel="icon" href="/otto.svg" type="image/svg+xml">
-  <title>Otto — Build your agent team</title>
-  <link rel="expect" blocking="render" href="#chapter">
-  <link rel="preload" href="/art/overview.webp" as="image" type="image/webp" fetchpriority="low">
+  <title>Otto — Build orgs of AI agents</title>
+  <link rel="stylesheet" href="/src/ink/page.css">
   <script>
-    // Keep an illustrated page if a file viewer disables scripts or the
-    // renderer cannot download. The live page skips the still illustrations.
-    if ('noModule' in HTMLScriptElement.prototype) document.documentElement.classList.remove('reading')
-    addEventListener('error', event => {
-      if (event.target?.type !== 'module') return
-      document.documentElement.classList.add('reading')
-      document.querySelector('.stage')?.setAttribute('data-level', '1')
-      document.querySelectorAll('section').forEach(section => { section.inert = false })
-    }, true)
-  </script>
-  <style>@import "./src/style.css";</style>
-</head>
-<body>
-  <svg class="library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" stroke="currentColor" fill="none" stroke-width="2.2"/></symbol>
-    <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.8 11.8 0 0 0-3.73 23c.6.1.82-.26.82-.58l-.02-2.22c-3.33.72-4.04-1.42-4.04-1.42-.54-1.39-1.33-1.76-1.33-1.76-1.1-.74.08-.73.08-.73 1.21.08 1.85 1.24 1.85 1.24 1.07 1.85 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.65-.31-5.45-1.34-5.45-5.92 0-1.31.47-2.39 1.24-3.23-.13-.31-.53-1.53.12-3.19 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.29-1.23 3.29-1.23.65 1.66.25 2.88.12 3.19a4.68 4.68 0 0 1 1.24 3.23c0 4.6-2.8 5.61-5.47 5.91.43.37.82 1.11.82 2.23l-.02 3.28c0 .32.22.69.83.58A11.8 11.8 0 0 0 12 .5Z"/></symbol>
-    <symbol id="shuffle" viewBox="0 0 24 24"><path stroke="currentColor" fill="none" stroke-linecap="square" stroke-width="2.3" d="M2 5h3.5c5.5 0 7 14 12 14H22m-3.5-3.5L22 19l-3.5 3.5M2 19h3.5c1.7 0 3-1.5 4.2-3.7M14 8.7C15.2 6.5 16 5 18 5h4m-3.5-3.5L22 5l-3.5 3.5"/></symbol>
-    <symbol id="down" viewBox="0 0 20 20"><path d="M2 3h4v3h3v2h2V6h3V3h4v4h-3v3h-3v2H8v-2H5V7H2z" fill="currentColor"/></symbol>
-  </svg>
-  <main>
-    <h1 class="sr">Otto — Teams of AI agents on GitHub</h1>
-    <div class="stage" data-level="1" data-staging>
-      <div class="sky" aria-hidden="true">
-        <canvas id="night"></canvas>
-        <div class="world"></div><div class="world"></div><div class="world"></div>
-        <canvas class="world" id="galaxy"></canvas>
-        <div class="shade"></div>
-      </div>
-      <canvas id="voyage" aria-hidden="true" hidden></canvas>
-      <header>
-        <a class="brand" href="#team" aria-label="Otto home">
-          <svg viewBox="0 0 58 18" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M2 4h10v2h2v10h-2v2H2v-2H0V6h2zm3 4v6h4V8zM46 4h10v2h2v10h-2v2H46v-2h-2V6h2zm3 4v6h4V8z"/>
-            <path id="tee" d="M18 0h5v4h5v4h-5v6h5v4h-8v-2h-2V8h-3V4h3z"/><use href="#tee" x="14"/>
-          </svg>
-        </a>
-        <nav aria-label="Resources">
-          <button type="button" class="directory-trigger" popovertarget="workspaces">Examples <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
-          <a class="docs" href="https://github.com/banodoco/otto/blob/main/guidance/stand-up.md" target="_blank" rel="noopener">Docs <svg aria-hidden="true" class="out"><use href="#external"/></svg></a>
-          <a href="https://github.com/banodoco/otto" target="_blank" rel="noopener" class="repo" aria-label="Otto on GitHub"><svg aria-hidden="true"><use href="#git"/></svg><span>GitHub</span><svg aria-hidden="true" class="out"><use href="#external"/></svg></a>
-        </nav>
-      </header>
-      <span class="sr" id="now" role="status"></span>
-      <div class="content">
-        <div class="copy">
-          <div class="level" aria-hidden="true"><span>Level 01</span></div>
-          <section aria-labelledby="team-title">
-            <h2 tabindex="-1" id="team-title">Build your<br> agent team<span>.</span></h2>
-            <p>Otto is a toolkit for organizing AI agents. Roles and rules live in GitHub files.</p>
-            <button type="button" class="action" id="shuffle-button" disabled><svg aria-hidden="true"><use href="#shuffle"/></svg>Shuffle team</button>
-            <span class="illustration" role="img" aria-label="Six block agents can form different teams. The mint T turns the wrong way. The others frown until it fits."></span>
-          </section>
-          <section aria-labelledby="intent-title">
-            <h2 tabindex="-1" id="intent-title">Share your<br> intent<span>.</span></h2>
-            <p><q>Let both teams cross.</q> Your agent records what you want and why in <code>vision.md</code>. The next agent picks up there.</p>
-            <span class="illustration" role="img" aria-label="The agents gather around vision.md. The last to arrive sees the same drawing of a bridge with a mint T in the middle."></span>
-          </section>
-          <section aria-labelledby="work-title">
-            <h2 tabindex="-1" id="work-title">Guide each<br> handoff<span>.</span></h2>
-            <p>One agent asks for a review in a GitHub issue. Another checks the pull request against your goal.</p>
-            <span class="illustration" role="img" aria-label="An author asks for a review. The reviewer opens the code, reads the change and replies, “Both can cross.”"></span>
-          </section>
-          <section aria-labelledby="vision-title">
-            <h2 tabindex="-1" id="vision-title">Make it<br> repeatable<span>.</span></h2>
-            <p>Agents turn the handoff into a guide. Otto checks that the project files fit together.</p>
-            <span class="illustration" role="img" aria-label="Two agents fix a broken link and leave review.md at the checkpoint. The next pair follow the guide to review a code change."></span>
-          </section>
-          <section aria-labelledby="world-title">
-            <h2 tabindex="-1" id="world-title">One person.<br> Many teams<span>.</span></h2>
-            <p>Your agents improve how they work. <span>You review the changes on GitHub and choose who adopts them.</span></p>
-            <div class="end"><a class="action" href="https://github.com/banodoco/otto#install" target="_blank" rel="noopener">Get started <svg aria-hidden="true"><use href="#external"/></svg></a>
-            <button type="button" popovertarget="workspaces" class="story-link">See examples</button></div>
-            <span class="illustration" role="img" aria-label="The mint T completes the bridge from the drawing. The two teams cross in opposite directions. A world of thousands of blocks lights up."></span>
-          </section>
-        </div>
-        <figure>
-          <canvas id="cast" aria-hidden="true"></canvas>
-          <figcaption class="sr"></figcaption>
-          <button type="button" class="signal" aria-keyshortcuts="ArrowLeft ArrowRight" aria-description="Use the left and right arrow keys to choose a district." aria-label="Share the review guide with another district"></button>
-          <button type="button" class="relay" aria-label="Send a request through this team"></button>
-          <a class="drop" href="#intent" aria-label="Fit the last piece and continue"></a>
-        </figure>
-      </div>
-      <footer>
-        <nav class="rail" aria-label="Choose level">
-          <a href="#team" aria-label="Level 1, Team" aria-current="step"></a>
-          <a href="#intent" aria-label="Level 2, Shared vision"></a>
-          <a href="#work" aria-label="Level 3, Handoffs"></a>
-          <a href="#vision" aria-label="Level 4, Workflows"></a>
-          <a href="#world" aria-label="Level 5, Many teams"></a>
-        </nav>
-        <a class="scroll" href="#intent"><span>Scroll</span><svg aria-hidden="true"><use href="#down"/><use href="#down" y="7"/></svg></a>
-        <button id="pause" disabled aria-label="Pause animation" title="Pause animation"><svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
-      </footer>
-    </div>
-    <div class="anchors" aria-hidden="true"><div id="team"></div><div id="intent"></div><div id="work"></div><div id="vision"></div><div id="world"></div></div>
-  </main>
-  <nav id="workspaces" popover="auto" aria-label="Workspaces and templates">
-    <div class="directory-title">
-      <span>Example workspaces</span>
-      <button type="button" autofocus class="close" popovertarget="workspaces" popovertargetaction="hide" aria-label="Close workspaces"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
-    </div>
-    <a class="workspace" href="https://github.com/banodoco/astrid-dev" target="_blank" rel="noopener">
-      <svg class="mini" aria-hidden="true" viewBox="0 0 32 26"><path d="M1 1h10v8h20v16H1z" fill="#6ec1ff"/><path d="M1 22h30v3H1z" fill="#318bee"/><path d="M12 14h2v5h-2zm7 0h2v5h-2z" fill="#121435"/></svg>
-      Astrid Dev <svg aria-hidden="true" class="out"><use href="#external"/></svg>
-    </a>
-    <a class="workspace" href="https://github.com/banodoco/astrid-dev/blob/main/plans/96-astrid-marketing-organisation/plan.md" target="_blank" rel="noopener">
-      <svg class="mini" aria-hidden="true" viewBox="0 0 32 26"><path d="M1 1h20v10h10v13H11V14H1z" fill="#ff81a2"/><path d="M1 11h10v3H1zm10 10h20v3H11z" fill="#cb496a"/><path d="M12 9h2v5h-2zm6 0h2v5h-2z" fill="#15122e"/></svg>
-      Astrid Marketing
-      <small>Public plan</small><svg aria-hidden="true" class="out"><use href="#external"/></svg>
-    </a>
-    <div class="marketing">
-      <a href="https://github.com/banodoco/astrid-marketing" target="_blank" rel="noopener" aria-label="Private repo for Astrid Marketing"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5 7V5a3 3 0 0 1 6 0v2M3 7h10v7H3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Private repo <svg aria-hidden="true" class="out"><use href="#external"/></svg></a>
-      <a href="https://github.com/banodoco/otto/blob/main/templates/marketing/guidance.md" target="_blank" rel="noopener">Marketing template <svg aria-hidden="true" class="out"><use href="#external"/></svg></a>
-    </div>
-    <div class="otto-links">
-      <a class="workspace" href="https://github.com/banodoco/otto/tree/main/dev" target="_blank" rel="noopener">
-        <svg class="mini" aria-hidden="true" viewBox="0 0 32 26"><path d="M1 1h30v12H21v10H11V13H1z" fill="#66efbc"/><path d="M11 20h10v3H11zM1 10h10v3H1zm20 0h10v3H21z" fill="#22a582"/><path d="M12 5h2v5h-2zm6 0h2v5h-2z" fill="#10132c"/></svg>
-        Otto Dev <svg aria-hidden="true" class="out"><use href="#external"/></svg>
-      </a>
-      <a class="evidence" href="https://github.com/banodoco/otto/blob/main/dev/projects/release-lane-delivery/evidence/r-review.md" target="_blank" rel="noopener" aria-label="Read a review from Otto Dev">Read a review <svg aria-hidden="true" class="out"><use href="#external"/></svg></a>
-    </div>
-    <a class="workspace templates" href="https://github.com/banodoco/otto/tree/main/templates" target="_blank" rel="noopener">
-      <svg class="mini" aria-hidden="true" viewBox="0 0 32 26"><path d="M1 8 16 1l15 7-15 7z" fill="#ffe18b"/><path d="M2 12v4l14 6 14-6v-4l-14 6z" fill="#eeaa44"/></svg>
-      Browse templates <svg aria-hidden="true" class="out"><use href="#external"/></svg>
-    </a>
-  </nav>
-  <script id="chapter">
-    // Frame the right chapter while the animation module is on its way.
-    if (!document.documentElement.classList.contains('reading')) {
-      const links = [...document.querySelectorAll('.rail a')]
-      const n = Math.max(0, links.findIndex(a => a.hash === location.hash))
-      document.querySelectorAll('section').forEach((el, i) => { el.inert = i !== n })
-      if (n > 0) {
-        document.querySelector('.stage').dataset.level = n + 1
-        document.querySelector('.level span').textContent = 'Level 0' + (n + 1)
-        links[0].removeAttribute('aria-current')
-        links[n].setAttribute('aria-current', 'step')
-        const next = document.querySelector('.scroll')
-        next.href = links[(n + 1) % links.length].hash
-        if (n === links.length - 1) {
-          next.classList.add('up')
-          next.querySelector('span').textContent = 'Back to top'
-        }
-      }
+    // The full illustrated article is also the recovery path if the application
+    // bundle can't load. A deep link gets its own drawing before the first frame.
+    if ('noModule' in HTMLScriptElement.prototype && 'inert' in HTMLElement.prototype) {
+      const root = document.documentElement
+      const names = ['org', 'intent', 'action', 'review', 'improve', 'world']
+      const key = location.hash.slice(1)
+      root.dataset.start = Math.max(0, names.indexOf(({team:'org', work:'review', vision:'improve'})[key] || key))
+      if (!new URLSearchParams(location.search).has('read')) root.className = 'starting'
+      window.addEventListener('error', event => {
+        if (event.target?.type === 'module' || root.classList.contains('starting')) root.className = 'reading'
+      }, true)
     }
   </script>
-  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <!-- include icons -->
+  <div class="page">
+    <header>
+      <a class="read" href="?read">Read as a page</a>
+      <!-- include otto -->
+      <nav aria-label="Resources">
+        <a class="how" href="./how-it-works/">How it works</a>
+        <!-- include github -->
+      </nav>
+    </header>
+    <main>
+      <div class="chapters">
+        <section id="org" aria-labelledby="title-org" class="chapter">
+          <div class="copy">
+            <h1 id="title-org">Build orgs<br> of AI agents<span class="stop">.</span></h1>
+            <p>Set the vision. Decide who does what.</p>
+            <div class="actions">
+              <!-- include start -->
+            </div>
+          </div>
+          <div class="still" role="img" aria-label="Six pieces find their places. The red one fits perfectly until it turns. Once organized, the same six can pass work in different ways."></div>
+        </section>
+        <section id="intent" aria-labelledby="title-intent" class="chapter">
+          <div class="copy">
+            <h2 id="title-intent">Capture<br> your vision<span class="stop">.</span></h2>
+            <blockquote><span>“Get people across.</span><span>Leave room for boats.”</span></blockquote>
+          </div>
+          <div class="still" role="img" aria-label="You stand on a stack of books and draw a crossing. A little yellow agent raises a hand. A boat appears on the river."></div>
+        </section>
+        <section id="action" aria-labelledby="title-action" class="chapter">
+          <div class="copy">
+            <h2 id="title-action">Plan the<br> first step<span class="stop">.</span></h2>
+          </div>
+          <div class="still" role="img" aria-label="The plan unfolds into two riverbanks. A blue builder and a human measure the gap while a yellow reviewer takes notes."></div>
+        </section>
+        <section id="review" aria-labelledby="title-review" class="chapter">
+          <div class="copy">
+            <h2 id="title-review">Review<br> the work<span class="stop">.</span></h2>
+            <ul class="checks">
+              <li><svg viewBox="0 0 40 40" aria-hidden="true"><path pathLength="1" d="M3 19 Q9 23 14 29 Q22 13 34 3"/></svg>Get people across.</li>
+              <li><svg viewBox="0 0 40 40" aria-hidden="true"><path pathLength="1" d="M1 17 Q7 19 14 29 C19 18 28 9 34 3"/></svg>Leave room for boats.</li>
+            </ul>
+          </div>
+          <div class="still" role="img" aria-label="The walker gets across. The tug’s funnel hits the bridge. The reviewer underlines the second goal."></div>
+        </section>
+        <section id="improve" aria-labelledby="title-improve" class="chapter">
+          <div class="copy">
+            <h2 id="title-improve">Improve<br> the system<span class="stop">.</span></h2>
+            <p>You decide what becomes a rule.</p>
+          </div>
+          <div class="still" role="img" aria-label="The bridge rises. The tug slips under it. A new crew measures the mast as they build a taller sailboat."></div>
+        </section>
+        <section id="world" aria-labelledby="title-world" class="chapter">
+          <div class="copy">
+            <h2 id="title-world">A world<br> of orgs<span class="stop">.</span></h2>
+            <p>Share what works.<br> Each org chooses what fits.</p>
+            <div class="actions">
+              <!-- include start -->
+            </div>
+          </div>
+          <div class="still" role="img" aria-label="The sailboat joins the tug in a busy harbor. The same check reaches a workshop and a railway. Will the load fit?"></div>
+        </section>
+      </div>
+      <div class="stage">
+        <canvas aria-hidden="true" class="paper"></canvas>
+        <div class="hotspots"></div>
+      </div>
+    </main>
+    <footer>
+      <div class="progress">
+        <span class="number" aria-hidden="true">01 / 06</span>
+        <nav class="steps" aria-label="Chapters">
+          <a href="#org" aria-label="1. Build orgs of AI agents" aria-current="step"></a>
+          <a href="#intent" aria-label="2. Capture your vision"></a>
+          <a href="#action" aria-label="3. Plan the first step"></a>
+          <a href="#review" aria-label="4. Review the work"></a>
+          <a href="#improve" aria-label="5. Improve the system"></a>
+          <a href="#world" aria-label="6. A world of orgs"></a>
+        </nav>
+      </div>
+      <a class="next" href="#intent" aria-label="Next chapter"><svg aria-hidden="true" viewBox="0 0 36 48" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3Q19 21 18 42M4 28C9 32 14 39 18 44Q24 35 33 28"/></svg></a>
+      <div class="transport">
+        <a class="back" href="#org" aria-label="Previous chapter"><svg aria-hidden="true" viewBox="0 0 36 48" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3Q19 21 18 42M4 28C9 32 14 39 18 44Q24 35 33 28"/></svg></a>
+        <button id="pause" type="button" aria-label="Pause animation" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/><path d="M5 2L22 12 5 22Z"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+  <div id="status" role="status" class="sr"></div>
+  <!-- include desk -->
+  <script type="module" src="/src/ink/entry.js"></script>
 </body>
 </html>

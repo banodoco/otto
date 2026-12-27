@@ -1,0 +1,35 @@
+version = 1
+
+[workspace]
+name = "port-minnow"
+skill_namespace = "port-minnow-"
+
+[kinds.vision]
+name = "vision"
+files = ["vision.md"]
+
+[kinds.gap]
+name = "gaps"
+files = ["gaps/*.md"]
+
+[kinds.gap.fields]
+Promise = { ref = "vision", required = true }
+
+[kinds.project]
+name = "projects"
+folder = "projects"
+
+[kinds.project.fields]
+Owner = { required = true }
+Gap = { ref = "gap", required = true, relation = "addresses", role = "primary" }
+
+[[relation_kinds]]
+name = "addresses"
+sources = ["project"]
+targets = ["gap"]
+roles = ["primary"]
+per_source = "exactly-one"
+
+# This example ships without generated skills.
+[check_policies.skill-packages-current]
+allow_missing_output = true

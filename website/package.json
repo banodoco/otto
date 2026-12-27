@@ -2,20 +2,24 @@
   "name": "otto-website",
   "version": "1.0.0",
   "scripts": {
-    "test": "node qa/test.mjs",
     "dev": "vite",
     "build": "vite build --base=./",
     "preview": "vite preview",
+    "test": "node qa/acting.mjs && npm run build && node qa/test.mjs && node qa/gestures.mjs && node qa/guide.mjs",
+    "engines": "node qa/test.mjs chromium firefox webkit && node qa/guide.mjs chromium firefox webkit",
     "standalone": "npm run build && node qa/standalone.mjs",
-    "measure": "node qa/performance.mjs"
+    "posters": "node qa/posters.mjs",
+    "measure": "node qa/performance.mjs",
+    "film": "node qa/film.mjs",
+    "film:guide": "node qa/tour-guide.mjs",
+    "study": "node qa/sketchbook.mjs"
   },
   "license": "MIT",
   "type": "module",
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.2",
-    "@fontsource-variable/space-grotesk": "^5.3.1",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/jersey-10": "^5.3.1",
+    "fflate": "^0.8.4",
+    "marked": "^17.0.6",
     "playwright": "^1.66.1",
     "vite": "^7.3.8"
   },

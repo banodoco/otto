@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Otto · Joining the pages</title>
+  <style>*{margin:0}body{background:#fcf5eb}canvas{display:block;width:min(100vw,125vh);aspect-ratio:5/4;touch-action:none}</style>
+</head>
+<body>
+  <canvas width="1000" height="800"></canvas>
+  <script type="module">
+    import {createBrush} from '../src/ink/brush.js'
+    import {timings,elapsed} from '../src/ink/timing.js'
+    import {ease} from '../src/ink/paths.js'
+    const params=new URLSearchParams(location.search)
+    const name=params.get('name')||'hall'
+    const scene=await import('/src/ink/turns/'+name+'.js')
+    const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+    const scale=+(params.get('scale')||devicePixelRatio)
+    canvas.width=1000*scale; canvas.height=800*scale
+    const buffer=document.createElement('canvas')
+    buffer.width=canvas.width;buffer.height=canvas.height
+    const p=createBrush(ctx,scale)
+    const back=params.has('back')
+    const edge=timings.findIndex(item=>item.name===name)
+    const chapters=[]
+    const local=['org','vision','plan','review','improve','world']
+    for(const i of [edge,edge+1])chapters[i]=await import('/src/ink/scenes/'+local[i]+'.js')
+    function render(u,options={}){
+      const defaultState={still:false,small:params.has('small'),pointer:null,hot:'',action:'',since:Infinity,count:0,actions:{},prev:null}
+      const l=params.has('low')?Number(params.get('low')):back?chapters[edge].still:5.25
+      const h=params.has('high')?Number(params.get('high')):back?5.25:elapsed(edge,u)
+      const low={t:l,now:l,leave:ease(u,0,.18),...defaultState,...options.low}
+      const high={t:h,now:h,leave:ease(1-u,0,.18),arrival:edge===2||edge===1,...defaultState,...options.high}
+      low.now=high.now=(back?high.t:low.t)+(back?1-u:u)*timings[edge].duration
+      ctx.setTransform(scale,0,0,scale,0,0)
+      ctx.clearRect(0,0,1000,800)
+      const ink=(draw,alpha=1)=>{
+        if(alpha<=0)return
+        const c=alpha>=1?ctx:buffer.getContext('2d')
+        c.save();c.setTransform(scale,0,0,scale,0,0)
+        if(c!==ctx)c.clearRect(0,0,1000,800)
+        p.on(c,()=>draw(p))
+        c.restore()
+        if(c!==ctx){ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(buffer,0,0,1000,800);ctx.restore()}
+      }
+      const show=(offset,compose=null,alpha=1,flags={})=>ink(p=>{
+        const draw=()=>chapters[edge+offset].draw(p,{...(offset?high:low),...flags})
+        if(compose)compose(p,draw)
+        else draw()
+      },alpha)
+      const start=performance.now()
+      scene.draw({...options,ink,show,low,high,u,back})
+      window.elapsed=performance.now()-start
+    }
+    Object.assign(window,{render,scene,brush:p})
+    render(+(params.get('u')||0))
+    window.ready=true
+  </script>
+</body></html>

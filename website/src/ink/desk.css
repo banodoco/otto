@@ -1,0 +1,318 @@
+/* A sheet of letter paper. The upper fold is also the origin of the
+   illustrator's little messenger, who sends the note on copy. */
+#workspaces {
+  position:fixed;
+  inset:0;
+  width:min(552px,calc(100vw - 32px));
+  margin:auto;
+  color:var(--ink);
+  background:#fffaf1;
+  border:2px solid var(--ink);
+  border-radius:9px 7px 8px 6px;
+  padding:0;
+  box-shadow:4px 5px 0 var(--ink);
+  font-size:17px;
+  letter-spacing:-.021em;
+  overscroll-behavior:contain;
+  max-height:calc(100dvh - 38px);
+  scrollbar-width:thin;
+}
+#workspaces::backdrop {background:#34261870}
+html:has(#workspaces[open]) {overflow:hidden}
+.welcome {padding:32px;position:relative}
+/* Both letters sit in the same pocket. Switching between them never
+   shifts the paper or the controls underneath the reader's hand. */
+#workspaces.ready .welcome {display:grid;grid-template-columns:minmax(0,1fr)}
+#workspaces.ready [role=tabpanel] {display:block;grid-area:4 / 1}
+#workspaces.ready [role=tabpanel][hidden] {visibility:hidden;pointer-events:none}
+#workspaces.ready [role=tabpanel][hidden] * {animation:none!important}
+#desk-title {
+  font-size:clamp(23px,6.3vw,34px);
+  letter-spacing:-.032em;
+  white-space:normal;
+  margin-right:28px;
+  line-height:1.04;
+}
+.welcome .intro {margin-top:13px;font-size:1.015em;line-height:1.39}
+.close {display:grid;place-items:center;position:absolute;top:15px;right:13px;width:44px;height:44px}
+.close svg {width:23px;height:23px}
+.close:hover {color:#b72b12}
+.switch {display:flex;gap:26px;margin:17px 0 0;border-bottom:1px solid #2e261766}
+.switch button {
+  position:relative;
+  display:block;
+  min-height:46px;
+  font-weight:645;
+  color:#52493f;
+}
+.switch button[aria-selected="true"] {color:var(--ink)}
+.switch button[aria-selected="true"]::before {
+  content:"";
+  position:absolute;
+  bottom:-2px; left:0; right:0;
+  height:4px;
+  transform:rotate(-.5deg);
+  background:var(--coral);
+  clip-path:polygon(0 11%,34% 3%,82% 18%,99% 0,100% 83%,64% 99%,23% 86%,0 100%);
+}
+.letter {
+  background:linear-gradient(140deg,#fbefd8 18%,#f8e9cc);
+  padding:21px 22px 18px;
+  font-size:1.03em;
+  margin-top:23px;
+  position:relative;
+  border-radius:3px 4px 0 5px;
+  box-shadow:0 2px 0 #dcc7a5;
+}
+.letter::after {
+  content:"";position:absolute;bottom:-2px;right:0;
+  width:20px;height:20px;
+  background:linear-gradient(135deg,#e1c295 48%,#fffaf1 51%);
+}
+.letter p {line-height:1.44}
+.letter .guide {display:inline-flex;align-items:center;font-size:.92em;gap:.22em;min-height:34px;margin-top:8px;font-weight:625}
+.guide {text-decoration:underline;text-underline-offset:.14em;text-decoration-color:#29211991}
+.guide:hover {text-decoration-color:var(--coral)}
+.letter .postman {float:right;width:5.7em;height:4.7em;margin:8px -3px 7px 14px}
+.post-gaze {transform:translate(3.9px,.8px)}
+.post-eyes {transform-origin:40px 34.5px}
+.post-arm {transform-origin:55px 52px}
+.post-glove {transform-origin:74px 46px}
+.delivery {transform-origin:79px 46px}
+.post-rays {transform-origin:95px 28px}
+.delivery-actions {display:flex;gap:1.3em;flex-wrap:wrap;align-items:center;margin-top:26px;font-size:.95em}
+.copy-text svg {width:1.26em;height:1.26em;fill:none;stroke:currentColor}
+.copy-text {min-width:16.55em;justify-content:center}
+#browse .copy-text {min-width:17.2em}
+.directory {margin-top:.28em}
+.entry {display:flex;align-items:center;gap:15px;padding:13px 0}
+.entry+.entry {border-top:1px solid #1c110b30}
+/* Let the hatching run into the margin. At desktop size each drawing
+   uses its native scale, while the link column and row heights stay put. */
+.entry>svg {
+  width:60px;height:50px;margin:-5px -5px -5px -12px;
+  flex-shrink:0;overflow:visible;
+  stroke:currentColor;stroke-width:1.88;stroke-linecap:round;stroke-linejoin:round;
+}
+.workspace {display:inline-flex;gap:.32em;align-items:center;font-size:1.14em;font-weight:690}
+.workspace .out {width:16px;height:16px}
+.evidence {display:inline-flex;align-items:center;min-height:26px;font-size:.91em;font-weight:455}
+span.evidence {color:#685945}
+.workspace::after {content:"";display:block;width:0}
+.entry>div {display:flex;align-items:center;flex-wrap:wrap;column-gap:13px;row-gap:2px}
+#browse .delivery-actions {margin-top:12px}
+#workspaces.ready h3 {display:none}
+.manual {padding-top:1.1em;font-size:.88em}
+.manual textarea {margin-top:.5em;width:100%;font:inherit}
+/* No script required for the guide, examples or install links. */
+.reading #workspaces:not(.ready) {display:block;position:relative;max-height:none;margin:1.2em auto 2.8em}
+#workspaces:not(.ready) :is(.switch,.copy-text,.close) {display:none}
+@media (max-width:570px) {
+  #workspaces {font-size:clamp(14px,4.2vw,17px)}
+  .welcome {padding:24px min(5.1vw,24px)}
+  .close {top:11px;right:5px}
+  .switch {margin-top:11px}
+  .letter {margin-top:18px;padding:15px}
+  .letter .postman {width:4.3em;height:3.5em;margin-left:10px}
+  .delivery-actions {justify-content:center;gap:6px;margin-top:20px;font-size:1em}
+  .copy-text {width:100%}
+  .entry {padding:9px 0;gap:12px}
+  .entry>svg {width:43px;height:39px;margin:-2px -2px -2px -6px}
+  .workspace {width:100%}
+  .evidence {font-size:max(14px,.925em)}
+}
+@media (max-width:359px) {
+  .entry {gap:8px}
+  .entry>svg {width:34px;margin-inline:-7px 1px}
+  .entry>div {column-gap:9px}
+  #desk-title {font-size:21px}
+}
+@media (max-width:570px) and (max-height:687px) {
+  .welcome {padding-block:17px}
+  .close {top:5px}
+  .welcome .intro {margin-top:9px;font-size:1em}
+  .letter {margin-top:12px;padding:12px 13px 10px}
+  .letter .postman {margin-block:0;width:4em}
+  .letter p {line-height:1.36}
+  .letter .guide {margin-top:3px}
+  .switch {margin-top:6px}
+  .switch button {min-height:39px}
+  .entry {padding:6px 0}
+  .delivery-actions {margin-top:14px;gap:4px}
+  .delivery-actions .secondary {min-height:35px}
+  #browse .delivery-actions {margin-top:7px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  #workspaces[open] {animation:open-letter .2s ease-out both}
+}
+@keyframes open-letter {
+  from {opacity:.2;transform:scale(.97) rotate(-.54deg)}
+  to {opacity:1;transform:none}
+}
+
+/* The messenger offers the letter, then reads along over your shoulder.
+   The wrist and the paper share a pivot until the instant of release. */
+@media (prefers-reduced-motion:no-preference) {
+  body:has(#pause[aria-pressed=false]) .ready[open] {
+    & .post-eyes {animation:post-blink 13s infinite}
+    & .post-gaze {animation:post-read 15s infinite;transition:transform .11s}
+    & .post-brows {transition:transform .19s .07s}
+    & .post-arm {animation:post-offer 14s infinite;transition:rotate .23s .09s}
+    & .post-rays {animation:post-flash 14s infinite}
+
+    &:has(:where(#browse-tab):is(:hover,:focus-visible)) .post-gaze {animation:none;transform:translate(-3.2px,-2.8px)}
+    &:has(:where(#begin a,#begin button):is(:hover,:focus-visible)) .post-gaze {animation:none;transform:translate(-3px,2.7px)}
+    &:has(#begin .copy-text:is(:hover,:focus-visible)) .post-arm {rotate:-4deg}
+    &:has(#begin .copy-text:is(:hover,:focus-visible)) .post-brows {transform:translateY(-2px)}
+
+    &.sent .post-gaze {animation:post-follow 1.15s both}
+    &.sent .post-arm {animation:post-offer 14s infinite,post-catch 1.15s both}
+    &.sent .delivery {animation:post-toss 1.15s both}
+    &.sent .post-glove {animation:post-release 1.15s both}
+    &.sent .post-rays {animation:post-flash 14s infinite,post-land 1.15s both}
+  }
+}
+@keyframes post-blink {
+  12%,13.5%,54%,55.5%,84%,85.5% {transform:none}
+  12.5%,12.7%,54.5%,54.7%,84.5%,84.7% {transform:scaleY(0)}
+}
+@keyframes post-read {
+  0%,18%,34%,63%,82%,100% {transform:translate(3.9px,.8px)}
+  19%,27% {transform:translate(-4px,0)}
+  28%,33% {transform:translate(-3px,2.7px)}
+  64%,81% {transform:translate(.5px,0)}
+}
+@keyframes post-offer {
+  0%,100% {transform:rotate(10deg)}
+  2.8% {transform:rotate(-4deg)}
+  5%,66%,74%,97% {transform:none}
+  69% {transform:rotate(5deg)}
+  72% {transform:rotate(-2deg)}
+}
+@keyframes post-flash {
+  0%,2%,8%,100% {opacity:0;transform:scale(.6)}
+  3%,6% {opacity:1;transform:none}
+}
+@keyframes post-follow {
+  12%,59%,86% {transform:translate(3.9px,.8px)}
+  30%,41% {transform:translate(3.3px,-2.5px)}
+}
+@keyframes post-catch {
+  15%,61% {transform:rotate(12deg)}
+  27% {transform:rotate(-8deg)}
+  45% {transform:rotate(3deg)}
+  79% {transform:rotate(-3deg)}
+}
+@keyframes post-toss {
+  24% {transform:none;animation-timing-function:ease-out}
+  39% {transform:translate(1px,-24px) rotate(12deg);animation-timing-function:ease-in}
+  56% {transform:none}
+}
+@keyframes post-release {
+  24%,55% {transform:none}
+  34%,48% {transform:translateY(2px) rotate(9deg)}
+}
+@keyframes post-land {
+  0%,55%,100% {opacity:0;transform:scale(.55)}
+  62%,79% {opacity:1;transform:none}
+}
+
+/* Four spot drawings share their ink, eyes and gloves in #browse. */
+.entry .brows {stroke-width:1.72}
+.entry .approval {display:none}
+.entry .look {transform:translate(1.7px,.6px)}
+.entry .director .look {transform:translate(1.65px,1px)}
+.entry .patterns .look {transform:translate(1.6px,-.4px)}
+.entry .paper-leaf {transform:translateY(4.5px)}
+
+/* Each pair of eyes notices the next gesture before the hands move. */
+@media (prefers-reduced-motion:no-preference) {
+  body:has(#pause[aria-pressed=false]) .ready[open] .entry {
+    --cue:0s;
+    & .speaker {--cue:2.7s}
+    & .director {--cue:5.1s}
+    & .patterns {--cue:7.8s}
+    & .lids {animation:spot-blink 13s var(--cue) infinite}
+    & .look {animation:spot-read 18s var(--cue) infinite;transition:transform .11s}
+    & .brows {transition:transform .2s .06s}
+
+    & .survey {transform-origin:34px 30px;animation:spot-survey 18s infinite;transition:rotate .35s .06s}
+    & .route {animation:spot-ink .4s both}
+    & .trumpet {transform-origin:24px 34px;animation:spot-call 18s var(--cue) infinite;transition:rotate .28s .09s}
+    & .calls {transform-origin:51px 25px;animation:spot-rays 18s var(--cue) infinite,spot-callout .43s .13s backwards}
+    & .chart {animation:spot-chart .34s .3s backwards}
+    & .director .brows {animation:spot-arch 18s var(--cue) infinite}
+    & .reader {animation:spot-peek 18s var(--cue) infinite,spot-arrive .39s .46s backwards;transition:translate .29s .07s}
+    & .paper-leaf {transform-origin:13px 32px;transition:rotate .33s .11s}
+
+    &:is(:hover,:focus-within) {
+      & .look {animation:none;transform:translate(.3px,0)}
+      & .brows {transform:translateY(-.62px) rotate(5deg)}
+      & .survey {rotate:-14deg}
+      & .route {animation:spot-trace .46s .09s backwards}
+      & .trumpet {rotate:-8deg}
+      & .calls {animation:spot-callout .35s .13s 2 backwards}
+      & .hip {display:none}
+      & .approval {display:block;transform-origin:37px 24px;animation:spot-approve .32s}
+      & .reader {translate:0 -3px}
+      & .paper-leaf {rotate:-5deg}
+    }
+  }
+}
+@keyframes spot-blink {
+  10%,11.6%,53%,54.6%,84%,85.6% {transform:none}
+  10.6%,10.9%,53.6%,53.9%,84.6%,84.9% {transform:scaleY(0)}
+}
+@keyframes spot-read {
+  10%,24%,65%,80% {translate:0}
+  11%,15% {translate:-1.4px 1.1px}
+  16%,23% {translate:-.6px -1.27px}
+  66%,79% {translate:-2px -.5px}
+}
+@keyframes spot-survey {
+  0% {transform:rotate(11deg)}
+  2%,11%,19%,96% {transform:none}
+  13% {transform:rotate(5deg)}
+  15% {transform:rotate(-10deg)}
+}
+@keyframes spot-ink {
+  from {clip-path:inset(0 0 100% 0)}
+  to {clip-path:inset(0)}
+}
+@keyframes spot-trace {
+  from {clip-path:inset(100% 0 0 0)}
+  to {clip-path:inset(0)}
+}
+@keyframes spot-call {
+  12%,20% {transform:none}
+  14%,17% {transform:rotate(-6deg)}
+  15.5% {transform:rotate(-4deg)}
+}
+@keyframes spot-rays {
+  12%,15.5%,20% {transform:none}
+  14%,17% {transform:scale(1.21)}
+}
+@keyframes spot-callout {
+  0% {stroke-dasharray:7;stroke-dashoffset:7}
+  100% {stroke-dasharray:7;stroke-dashoffset:0}
+}
+@keyframes spot-chart {
+  from {clip-path:inset(0 50%)}
+  to {clip-path:inset(0)}
+}
+@keyframes spot-arch {
+  12%,20% {rotate:0deg}
+  14%,18% {rotate:7deg}
+}
+@keyframes spot-approve {
+  0% {transform:rotate(30deg) scale(.65)}
+  63% {transform:rotate(-7deg)}
+}
+@keyframes spot-peek {
+  13%,24% {transform:none}
+  16%,21% {transform:translateY(-2px)}
+}
+@keyframes spot-arrive {
+  0% {transform:translateY(4px)}
+  71% {transform:translateY(-1px)}
+}

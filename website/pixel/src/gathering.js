@@ -189,6 +189,26 @@ function pose(i, age, time, look, turn = 1) {
   }
 }
 
+// The hinges and the gathering share the same 3D bodies. Steer them
+// toward the page during the descent instead of dissolving between two
+// silhouettes at different angles and positions after landing.
+export function landing(c, i, time, age, x, y, size, yaw, pitch, f) {
+  const aim = pose(i, age, time, null)
+  const [u, v] = meadowSpots[i]
+  const t = ramp(f, 0.66, 1)
+  inhabitant(c, i, {
+    x: x + (aim.x - u) * t,
+    y: y + (aim.y - v) * t,
+    size,
+    yaw: mix(yaw, aim.yaw, t),
+    pitch: mix(pitch, aim.pitch, t),
+    lean: t * aim.lean,
+    tilt: t * aim.tilt,
+    illumination: t * aim.illumination,
+    face: aim.face,
+  })
+}
+
 // Sunlight is cast in short facets, behind the page and the cast.
 function rays(c, x, y, time, strength) {
   if (strength < 0.001) return

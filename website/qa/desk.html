@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Otto · The sorting desk</title>
+<style>*{margin:0}body{background:#fcf5eb}canvas{display:block;width:min(100vw,125vh);aspect-ratio:5/4;touch-action:none}</style>
+</head>
+<body>
+  <canvas width="1000" height="800"></canvas>
+  <script type="module">
+    import {createBrush} from '../src/ink/brush.js'
+    import {bench} from '../src/how/bench.js'
+    const params=new URLSearchParams(location.search)
+    const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+    const scale=+(params.get('scale')||devicePixelRatio)
+    canvas.width=1000*scale; canvas.height=800*scale
+    const p=createBrush(ctx,scale)
+    const example=params.has('example')?(await import('../src/how/proofs.js')).proof:null
+    window.paint=(phase,t,extra={})=>{
+      const s={phase,t,now:t,age:t,actions:{},repeat:false,still:params.has('still'),small:params.has('small'),hot:'',pointer:null,poke:'',sincePoke:Infinity,...extra}
+      ctx.setTransform(scale,0,0,scale,0,0)
+      ctx.clearRect(0,0,1000,800)
+      if(example)example(p,{i:phase,count:0,...s})
+      else bench(p,s)
+    }
+    window.paint(+(params.get('example')||params.get('q')||0),+(params.get('t')||3))
+  </script>
+</body>
+</html>

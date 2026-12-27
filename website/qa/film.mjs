@@ -1,170 +1,102 @@
-// Fixed-time browser capture for the showcase. Use record.mjs for wall-clock QA.
-import { chromium } from 'playwright'
-import { existsSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+// Exports the actual interactive webpage, including DOM copy. The page clock
+// takes one step per frame so recording overhead cannot speed up the acting.
+// performance.mjs measures the separate, unmodified browser clock.
+import {mkdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-const mobile = process.env.PHONE === '1'
-const ratio = process.env.FAST ? 1 : mobile ? 2 : 1.5
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  // The headless compositor captures its own scale even when page
-  // emulation reports a higher DPR. Keep the two in step, without
-  // resizing or clipping the document between frames.
-  args: ['--force-device-scale-factor=' + ratio],
-})
-const dir = process.env.OUT || 'artifacts/film'
-const output = path.join(dir, mobile ? 'otto-mobile.mp4' : 'otto.mp4')
-const fps = Number(process.env.FPS || (process.env.FAST ? 12 : 30))
-const length = Number(process.env.SECONDS_TO_RENDER || 51)
-await mkdir(dir, { recursive: true })
-const enc = spawn(
-  'ffmpeg',
-  [
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-y',
-    '-f',
-    'image2pipe',
-    '-framerate',
-    String(fps),
-    '-vcodec',
-    'mjpeg',
-    '-i',
-    '-',
-    '-an',
-    '-vf',
-    'scale=iw:ih:in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p',
-    '-colorspace',
-    'bt709',
-    '-color_trc',
-    'bt709',
-    '-color_primaries',
-    'bt709',
-    '-color_range',
-    'tv',
-    '-vcodec',
-    'libx264',
-    '-threads',
-    '2',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '16',
-    '-pix_fmt',
-    'yuv420p',
-    '-movflags',
-    '+faststart',
-    output,
-  ],
-  { stdio: ['pipe', 'ignore', 'inherit'] },
-)
-const end = once(enc, 'close')
-let code
-try {
-  const size = mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }
-  const page = await browser.newPage({
-    viewport: size,
-    deviceScaleFactor: ratio,
-    isMobile: mobile,
-  })
-  page.on('pageerror', (err) => {
-    throw err
-  })
-  const base = new Date('2026-01-01T10:00:00Z')
-  await page.clock.install({ time: base })
-  await page.clock.pauseAt(new Date(base.getTime() + 1000))
-  await page.goto(process.env.URL || 'http://localhost:3030/', { waitUntil: 'networkidle' })
-  await page.evaluate(() => document.fonts.ready)
-  if (process.env.BLIND)
-    await page.addStyleTag({ content: '.copy,header,footer{visibility:hidden!important}' })
-  const cdp = await page.context().newCDPSession(page)
-  const snap = async () => {
-    const result = await cdp.send('Page.captureScreenshot', {
-      format: 'jpeg',
-      quality: 96,
-      optimizeForSpeed: true,
-    })
-    if (!enc.stdin.write(Buffer.from(result.data, 'base64'))) await once(enc.stdin, 'drain')
-  }
-  // Master the real site's native scroll, hover and shuffle with a fixed
-  // browser clock so the encoder does not affect camera speed.
-  await page.clock.runFor(64)
-  for (let frame = 0; frame < length * fps; frame++) {
-    const ms = Math.round((frame * 1000) / fps)
-    const next = Math.round(((frame + 1) * 1000) / fps)
-    if (ms % 4000 === 0) console.log(ms / 1000 + 's')
-    await page.evaluate(
-      ({ ms, next, mobile }) => {
-        const at = (time) => ms <= time && time < next
-        const figure = document.querySelector('figure')
-        if (!mobile && ms >= 3680 && ms < 4920) {
-          const { x, y, width, height } = figure.getBoundingClientRect()
-          figure.dispatchEvent(
-            new PointerEvent('pointermove', {
-              clientX: x + width * (0.52 + 0.18 * Math.sin((ms - 3680) / 290)),
-              clientY: y + height * 0.65,
-            }),
-          )
-        }
-        if (!mobile && at(4920)) figure.dispatchEvent(new PointerEvent('pointerleave'))
-        if (!mobile && at(5200)) document.querySelector('#shuffle-button').click()
-        // Once the world has greeted you, send the guide to one
-        // district. The same interaction is available on touch screens.
-        if ((!mobile && at(43990)) || at(44750)) {
-          const { x, y, width, height } = figure.getBoundingClientRect()
-          const button = figure.querySelector('.signal')
-          if (!button.offsetWidth) throw new Error('The district controls have not appeared')
-          button.dispatchEvent(
-            new MouseEvent(at(44750) ? 'click' : 'pointermove', {
-              bubbles: true,
-              detail: 1,
-              clientX: x + width * (mobile ? 0.79 : 0.189),
-              clientY: y + height / 2 + width * (mobile ? 0.212 : -0.084),
-            }),
-          )
-        }
-        if (at(49270)) figure.dispatchEvent(new PointerEvent('pointerleave'))
-        const smooth = (n) => {
-          const f = Math.min(1, Math.max(0, n))
-          return f * f * (3 - 2 * f)
-        }
-        const shot = Math.min(1, Math.max(0, (ms - 33650) / 7910))
-        const passage = shot * 0.7 + 0.3 * smooth(shot)
-        const [a, b, c, d, e] = [...document.querySelectorAll('.anchors div')].map((el) => el.offsetTop)
-        // Phone viewers see the original gap close directly. The extra
-        // beat on the island gives the last arrival time to take a bow.
-        const first = mobile ? 4880 : 7270
-        const lock = mobile ? 6580 : 8530
-        const opening =
-          0.477 * smooth((ms - first) / (lock - first)) + 0.523 * smooth((ms - lock - 310) / 1860)
-        const target =
-          (b - a) * opening + (c - b) * smooth((ms - 14810) / 3800) + (d - c) * smooth((ms - 22710) / 3500)
-        const y = Math.round(target + passage * (e - d))
-        if (y !== scrollY) {
-          scrollTo(0, y)
-          dispatchEvent(new Event('scroll'))
-        }
-      },
-      { ms, next, mobile },
-    )
-    await page.clock.runFor(next - ms)
-    await page.evaluate((ms) => {
-      for (const effect of document.getAnimations()) {
-        if (effect.filmStart === undefined) {
-          effect.pause()
-          effect.filmStart = ms
-        }
-        effect.currentTime = ms - effect.filmStart
-      }
-    }, ms)
-    await snap()
-  }
-} finally {
-  enc.stdin.end()
-  await browser.close()
-  code = (await end)[0]
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {server,localBrowser,scenes,freeze,seek} from './site.mjs'
+import {turn} from '../src/ink/turn.js'
+
+const engine=process.env.ENGINE||'chromium'
+const [width,height]=(process.env.VIEW||'1440x900').split('x').map(Number)
+const DPR=Number(process.env.DPR||1)
+const fps=Number(process.env.FPS||24)
+const cuts=process.env.MODE==='cuts'
+const out=process.env.OUT||'artifacts/film'
+const name=process.env.NAME||(cuts?'turns':'Otto')+'-'+width
+const file=path.join(out,name+'.mp4')
+const start=Number(process.env.START||0)
+const end=Number(process.env.END||(cuts?10:5))
+const id=i=>i<=5?i:10-i
+const browser=await localBrowser(engine)
+const {url,stop}=await server()
+const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:DPR,isMobile:engine!=='firefox'&&width<600,hasTouch:width<600})
+const errors=[]
+page.on('pageerror',err=>{errors.push(err.stack);console.error(err.message)})
+page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
+const segments=[]
+const options=['-hide_banner','-loglevel','error','-y']
+await mkdir(out,{recursive:true})
+const movie=spawn('ffmpeg',[...options,'-f','image2pipe','-c:v','mjpeg','-framerate',String(fps),'-i','-','-an','-vcodec','libx264','-threads','2','-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-movflags','+faststart',file],{stdio:['pipe','ignore','inherit']})
+const done=once(movie,'close')
+let frames=0
+async function take(){
+  const jpeg=await page.screenshot({type:'jpeg',quality:94})
+  if(!movie.stdin.write(jpeg))await once(movie.stdin,'drain')
+  frames++
 }
-if (code) throw new Error('ffmpeg returned ' + code)
+async function record(duration,events=[]){
+  let t=0
+  for(let j=0;j<Math.ceil(fps*duration);j++){
+    const ms=Math.round(1000*(j+1)/fps)
+    while(events.length&&events[0][0]*1000<=t){
+      const [,key]=events.shift()
+      if(key.startsWith('#'))await page.evaluate(selector=>document.querySelector(selector).click(),key)
+      else await page.evaluate(key=>document.querySelector('button[data-action="'+key+'"]').click(),key)
+    }
+    await page.clock.fastForward(ms-t)
+    await take()
+    t=ms
+  }
+  if(errors.length)throw new Error(errors[0])
+}
+async function frameSet(label,offset,length,num,grid,size){
+  const sheet=path.join(out,label+'.jpg')
+  const s=spawn('ffmpeg',[...options,'-ss',String(offset),'-t',String(length),'-i',file,'-vf','fps='+num/length+',scale='+size+':-1:flags=lanczos,tile='+grid+':margin=3:padding=3:color=#d6cdbf','-frames:v','1','-q:v','2',sheet],{stdio:'inherit'})
+  if((await once(s,'close'))[0])throw new Error('Sheet encode failed')
+}
+try{
+  await freeze(page)
+  await page.goto(url+'#'+scenes[id(start)],{waitUntil:'load'})
+  await page.evaluate(()=>document.fonts.ready)
+  await page.waitForSelector('html.animated')
+  await page.clock.runFor(34)
+  const plays=[
+    [6.8,[]],[5.25,[[3.39,'tug']]],[4.8,[[3.18,'tape']]],[6.45,[]],
+    [10.47,[]],[14.65,[[7.22,'rail']]],
+  ]
+  if(process.env.PLAIN)for(const p of plays)p[1]=[]
+  if(process.env.SHUFFLE)plays[0]=[11.8,[[6.53,'shuffle'],[9.2,'shuffle']]]
+  if(cuts)await seek(page,5100)
+  for(let i=start;i<=end;i++){
+    const chapter=id(i),prior=id(i-1)
+    if(i===start&&cuts)continue
+    const label=(i<=5?'next-':'back-')+(chapter+1)
+    const begin=frames/fps
+    if(i!==start){
+      if(cuts)await record(.14)
+      await page.keyboard.press(i<=5?'ArrowDown':'ArrowUp')
+    }
+    if(cuts)await record(turn(prior,chapter).duration+.23)
+    else await record(...plays[chapter])
+    if(await page.locator('.page').getAttribute('data-chapter')!==scenes[chapter])throw new Error('Missed chapter '+chapter)
+    const info={label,begin,length:frames/fps-begin}
+    console.log(info.label,info.begin.toFixed(2),info.length.toFixed(2))
+    segments.push(info)
+    if(cuts)await seek(page,chapter===4?9070:5170)
+  }
+}finally{
+  movie.stdin.end()
+  await browser.close()
+  await stop()
+}
+if((await done)[0])throw new Error('Could not encode '+file)
+await writeFile(path.join(out,name+'.json'),JSON.stringify({width,height,fps,frames,segments},null,2))
+if(process.env.SHEETS!=='0'){
+  for(const s of segments){
+    await frameSet(name+'-'+s.label,s.begin,s.length,cuts?12:16,width<700?'4x'+(cuts?'3':'4'):cuts?'3x4':'4x4',width<700?274:cuts?490:424)
+  }
+  await frameSet(name,0,frames/fps,24,width<700?'6x4':'4x6',width<700?235:384)
+}
+console.log(file)

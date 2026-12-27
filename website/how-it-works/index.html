@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" class="reading handbook">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcf5eb">
+  <meta name="description" content="Follow a report from a GitHub issue to a project, a review and a better way of working. Explore three orgs built with Otto.">
+  <link rel="icon" href="/otto.svg" type="image/svg+xml">
+  <title>How Otto works</title>
+  <script>
+    const root = document.documentElement
+    if ('inert' in HTMLElement.prototype && 'IntersectionObserver' in window) {
+      root.classList.add('inking','pending')
+      window.addEventListener('error', event => {
+        if (event.target?.type === 'module' || root.classList.contains('pending')) root.classList.remove('inking','pending')
+      }, true)
+    }
+  </script>
+  <link rel="stylesheet" href="/src/ink/page.css">
+</head>
+<body>
+  <!-- include icons -->
+  <div class="guidebook">
+    <header>
+      <!-- include otto -->
+      <nav aria-label="Resources">
+        <a href="#examples">Examples</a>
+        <a class="docs" href="https://github.com/banodoco/otto/blob/main/guidance/stand-up.md" target="_blank" rel="noopener">Docs<svg class="out" aria-hidden="true"><use href="#external"/></svg></a>
+        <!-- include github -->
+      </nav>
+    </header>
+    <main>
+      <article class="walk" aria-labelledby="how-title">
+        <section id="source" class="leaf opening">
+          <div>
+            <h1 id="how-title">How Otto<br> works<span class="stop">.</span></h1>
+            <p>You and your AI agents share one source of truth in your GitHub repo.</p>
+            <p><strong>Issues</strong> hold the conversation.<br><strong>Files</strong> keep the decisions.</p>
+            <a class="follow" href="#vision">Follow one idea<svg viewBox="0 0 25 32" aria-hidden="true"><path d="M12 2Q11 18 13 29M2 19L13 30L23 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          </div>
+          <div class="print" role="img" aria-label="A square yellow agent sorts the harbor’s GitHub mail between a red issue tray and a blue file box."></div>
+        </section>
+        <div class="workbench">
+          <div class="desk-frame">
+            <canvas width="1000" height="800" aria-hidden="true"></canvas>
+            <div class="desk-controls" role="group" aria-label="Sorting desk" hidden>
+              <button type="button" data-gesture="gold" aria-label="Say hello to Gold"></button>
+              <button type="button" data-gesture="cup" aria-label="Take a sip of coffee"></button>
+              <button type="button" data-gesture="letter" aria-label="Nudge the envelope"></button>
+            </div>
+          </div>
+        </div>
+        <button id="pause" class="halt" type="button" aria-label="Pause animation" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/><path d="M5 2L22 12 5 22Z"/></svg>
+        </button>
+        <section id="vision" class="leaf">
+          <div>
+            <h2>Start with<br> the vision<span class="stop">.</span></h2>
+            <blockquote>“Get people across.<br> Leave room for boats.”</blockquote>
+            <p>At Port Minnow, cooks need to reach the market while fishing boats bring in breakfast. You and an agent put that goal in <a href="#minnow-vision">vision.md</a>.</p>
+          </div>
+          <div class="print" role="img" aria-label="The agent pulls a drawing of the crossing out of the files. A boat sits below the dotted route."></div>
+        </section>
+        <section id="intake" class="leaf">
+          <div>
+            <h2>A note<br> arrives<span class="stop">.</span></h2>
+            <blockquote>“My mast won’t fit.”</blockquote>
+            <p>Anyone with access can open a GitHub issue with a question, a bug or an idea.</p>
+            <p>The harbor’s intake guide, <a href="#minnow-ingest">ingest.md</a>, tells the agent what to ask <a href="#minnow-issue">the skipper</a>.</p>
+          </div>
+          <div class="print" role="img" aria-label="An envelope opens over the issue tray. The skipper has drawn the sailboat and its tall mast."></div>
+        </section>
+        <section id="decision" class="leaf">
+          <div>
+            <h2>Is there<br> a gap<span class="stop question">?</span></h2>
+            <p>The next guide, <a href="#minnow-digest">digest.md</a>, asks the agent to compare the report with the vision.</p>
+            <p>The mast is six meters tall. The bridge leaves five at high tide. You agree to close <a href="#minnow-mast">the gap</a>.</p>
+          </div>
+          <div class="print" role="img" aria-label="Under the magnifying glass the mast reaches higher than the planned bridge."></div>
+        </section>
+        <section id="project" class="leaf">
+          <div>
+            <h2>Hand it<br> over<span class="stop">.</span></h2>
+            <p>The <a href="#minnow-plan">project plan</a> names the gap and its owner. You can trace the <a href="#minnow-tasks">first task</a> back to the skipper’s issue.</p>
+            <p>A builder raises the span in <a href="#minnow-inputs">the drawings</a> and opens a pull request. Another agent takes the review.</p>
+          </div>
+          <div class="print" role="img" aria-label="A stamp checks the link between the skipper’s report and the plan for a higher bridge."></div>
+        </section>
+        <section id="checks" class="leaf">
+          <div>
+            <h2>Check<br> the work<span class="stop">.</span></h2>
+            <p>Set up <a href="https://github.com/banodoco/otto/blob/main/.github/workflows/dev-workspace.yml" aria-label="GitHub Actions, an example from Otto Dev" target="_blank" rel="noopener">GitHub Actions</a> to run <code>otto check</code> on each pull request. It flags a plan that names a missing gap.</p>
+            <p>The reviewer makes sure the boat fits. With your approval, “Check mast clearance” goes into <a href="#minnow-review">review.md</a> for every crossing.</p>
+            <a class="explore" href="#minnow-readme">Open the harbor files <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25"><path d="M2 12H21M13 4 21 12 13 20"/></svg></a>
+          </div>
+          <div class="print" role="img" aria-label="Gold hands Blue the pencil. Blue checks the plan as the boat sails through. The next review starts with two empty boxes, one for walkers and one for boats."></div>
+        </section>
+      </article>
+      <section id="examples" class="cases" aria-labelledby="cases-title">
+        <h2 id="cases-title">Same pieces.<br> Different orgs<span class="stop">.</span></h2>
+        <p class="intro">A <a href="#minnow-otto">record</a> says what to track. A role says who decides. A workstream guides the next agent. Combine them or adapt a <a href="https://github.com/banodoco/otto/tree/main/templates" target="_blank" rel="noopener">template</a>. GitHub shows who changed what.</p>
+        <nav class="tabs" aria-label="Org examples">
+          <a href="#astrid-marketing" id="marketing-link">Astrid Marketing</a>
+          <a href="#astrid-dev" id="dev-link">Astrid Dev</a>
+          <a href="#otto-dev" id="otto-link">Otto Dev</a>
+        </nav>
+        <section class="example" id="astrid-marketing" aria-labelledby="marketing-link">
+          <div class="proof" data-play="Close the clapperboard" role="img" aria-label="Two cuts from one film have separate approvals."></div>
+          <div class="file">
+            <h3>A film and its making-of<span class="stop">.</span></h3>
+            <p>A producer turns a pitch into a brief. The film and the behind-the-scenes cut share a project, with a script, versions and feedback.</p>
+            <p>Each post has its own approval. The film can go live while the making-of stays in draft.</p>
+            <div class="evidence-links">
+              <a href="https://github.com/banodoco/astrid-dev/blob/main/plans/96-astrid-marketing-organisation/plan.md" target="_blank" rel="noopener">Public plan</a>
+              <a href="https://github.com/banodoco/otto/blob/main/templates/marketing/guidance.md" target="_blank" rel="noopener">Marketing template</a>
+            </div>
+          </div>
+        </section>
+        <section class="example" id="astrid-dev" aria-labelledby="dev-link">
+          <div class="proof" data-play="Time another save" role="img" aria-label="A stopwatch measures how long the timeline takes to save."></div>
+          <div class="file">
+            <h3>Why is saving so slow<span class="stop question">?</span></h3>
+            <p>A creator can report a slow save in an <a href="https://github.com/banodoco/astrid-dev/blob/main/docs/contribution-workflow.md#issues" target="_blank" rel="noopener">issue</a>. A development plan turns the delay into a measurable target.</p>
+            <p>Agents timed a 300-clip timeline. They missed the two-second target and passed the measurements to the next project.</p>
+            <div class="evidence-links">
+              <a href="https://github.com/banodoco/astrid-dev/blob/main/plans/89-heavy-saves-in-seconds/plan.md" target="_blank" rel="noopener">Project plan</a>
+              <a href="https://github.com/banodoco/astrid-dev/blob/main/plans/89-heavy-saves-in-seconds/tasks.md" target="_blank" rel="noopener">Task records</a>
+            </div>
+          </div>
+        </section>
+        <section class="example" id="otto-dev" aria-labelledby="otto-link">
+          <div class="proof" data-play="Test the connection" role="img" aria-label="A reviewer catches a disconnected check and plugs it in again."></div>
+          <div class="file">
+            <h3>A check that went quiet<span class="stop">.</span></h3>
+            <p>Otto’s maintainers <a href="https://github.com/banodoco/otto/blob/main/dev/agent/shared/workstreams/triage.md" target="_blank" rel="noopener">sort issues</a> into project tasks. A release groups projects into lanes.</p>
+            <p>A reviewer found a rule change that silently disabled the lane checks. The team added a regression test. A fresh reviewer confirmed the fix.</p>
+            <div class="evidence-links">
+              <a href="https://github.com/banodoco/otto/blob/main/dev/projects/release-lane-delivery/plan.md#relationships" target="_blank" rel="noopener">Project links</a>
+              <a href="https://github.com/banodoco/otto/blob/main/dev/projects/release-lane-delivery/evidence/r-review.md" target="_blank" rel="noopener">Read the review</a>
+            </div>
+          </div>
+        </section>
+        <div class="outro">
+          <a class="button start" data-open="begin" href="#workspaces">
+            <svg class="git" aria-hidden="true"><use href="#git"/></svg>
+            Start your org
+            <svg class="enter" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12H21M13 4 21 12 13 20"/></svg>
+          </a>
+          <a class="secondary" data-open="browse" href="#workspaces">Share examples with your agent</a>
+        </div>
+      </section>
+      <a class="story-link" href="../">Back to the story</a>
+    </main>
+  </div>
+  <!-- include records -->
+  <!-- include desk -->
+  <script type="module" src="/src/ink/entry.js"></script>
+</body>
+</html>

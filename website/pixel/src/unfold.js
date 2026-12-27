@@ -1,8 +1,9 @@
 // The completed 5 × 5 plane has the camera angle of the island. Start
 // each piece at its exact old footprint, then roll it out of the plane.
 import { packed } from './board.js'
+import { landing, meadowSpots } from './gathering.js'
 import pieces from './pieces.json'
-import { agent, halo, pixel, shadow } from './actors.js'
+import { halo, pixel, shadow } from './actors.js'
 import { clamp, mix, ramp, smooth } from './motion.js'
 const { cos, sin, PI } = Math
 const rad = PI / 180
@@ -68,7 +69,7 @@ const boundaries = pieces.map((piece) => {
 
 // Rotate a whole piece about its lowest contact, then let it leap.
 // A progressively deeper side is visible as each flat shape stands up.
-function hinge(c, i, f, x, y, size, turn, time, sheet, face) {
+function hinge(c, i, f, x, y, size, turn, time, age) {
   const ease = ramp(f, 0.019, 0.803)
   const finalYaw = [-1, 1, -1, 1, 1, -1][i] * 24 * rad
   const roll = (yaw + (turn * PI) / 2) * (1 - ease)
@@ -94,12 +95,11 @@ function hinge(c, i, f, x, y, size, turn, time, sheet, face) {
     footY = cos((turn * PI) / 2)
   x += pivot * (-sin(yaw) * edge * (turn === 1 ? 1.5 : 1) - (xx * footX + yx * footY) * size)
   y += pivot * (cos(yaw) * ground * edge * (turn === 1 ? 1.5 : 1) - (xy * footX + yy * footY) * size)
-  if (f < 0.814) {
+  if (f < 0.711) {
     c.save()
     c.translate(x, y)
     c.scale(size, size)
     c.translate(-zx / 2, -zy / 2)
-    c.globalAlpha = 1 - ramp(f, 0.707, 0.814)
     if (depth > 0) {
       for (const [u, v, w, h, nx, ny] of boundaries[i]) {
         if (nx * xz + ny * yz > 0) continue
@@ -128,15 +128,14 @@ function hinge(c, i, f, x, y, size, turn, time, sheet, face) {
     c.rotate((-counter * PI) / 2)
     pixel(c, i, 0, 0, 1, counter, time, [0, -0.55 * sin(f * PI), 0, 0, 0])
     c.restore()
-  }
-  if (f > 0.659) agent(c, sheet, i, x, y, size, ramp(f, 0.659, 0.763), face)
+  } else landing(c, i, time, age, x, y, size, side, pitch, f)
 }
 
-export function stand(c, p, time, sheet, stops) {
+export function stand(c, p, time, age) {
   const poses = packed.map(([x, y, turn], i) => {
     const f = clamp((p - flatEnd - delays[i]) / 0.204)
     const walk = smooth(f)
-    const [u, v, z] = stops[i]
+    const [u, v, z] = meadowSpots[i]
     const ox = 6 + edge * (x * cos(yaw) - y * sin(yaw))
     const oy = 5.96 + edge * (x * sin(yaw) + y * cos(yaw)) * ground
     const bob = (-0.07 + 0.05 * sin(time / 1670)) * ramp(f, 0.611, 1)
@@ -150,10 +149,6 @@ export function stand(c, p, time, sheet, stops) {
   for (const { i, f, turn, s, x, y, height } of poses) {
     if (f > 0) shadow(c, x, y + s, s * ramp(f, 0, 0.657))
     const landing = 0.087 * sin(PI * ramp(f, 0.878, 1))
-    hinge(c, i, f, x, y - height + landing, s, turn, time, sheet, {
-      x: i === 3 ? 0.64 : 0,
-      y: i === 3 ? 1 : 0,
-      blink: sin(PI * ramp(f, 0.843, 0.997)),
-    })
+    hinge(c, i, f, x, y - height + landing, s, turn, time, age)
   }
 }

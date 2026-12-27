@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Otto · Ink proofs</title>
+  <style>*{margin:0}body{background:#fcf5eb}canvas{display:block;width:min(100vw,125vh);aspect-ratio:5/4;touch-action:none}</style>
+</head>
+<body>
+  <canvas width="1000" height="800"></canvas>
+  <script type="module">
+    import {createBrush} from '../src/ink/brush.js'
+    const params=new URLSearchParams(location.search)
+    const name=params.get('scene')||'org'
+    const scene=await import('/src/ink/scenes/'+name+'.js')
+    const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+    const scale=+(params.get('scale')||devicePixelRatio)
+    canvas.width=1000*scale; canvas.height=800*scale
+    const p=createBrush(ctx,scale)
+    const st=params.has('still')
+    const first=st?scene.still:+params.get('t')||0
+    let action=params.get('action')||'', began=action?first-Number(params.get('since')||0):-Infinity
+    let prev=null, count=Number(params.get('count'))||Number(!!action),pointer=null,memory={},lastS
+    if(action)memory[action]=began
+    let pauses=scene.interrupt?.(undefined,began,action)
+    let poked='',pokeTime=-Infinity,pokedAt=null,beforePoke=null
+    function render(t,options={}) {
+      const ages=Object.fromEntries(Object.entries(memory).map(([k,v])=>[k,t-v]))
+      const prevPoke=beforePoke?{...beforePoke,sincePoke:t-beforePoke.knock}:null
+      const s={t,now:t,still:st,small:params.has('small'),pointer,hot:'',action,since:t-began,count,actions:ages,prev,poke:poked,sincePoke:t-pokeTime,pokedAt,prevPoke,pauses,...options}
+      if(s.pointer&&scene.pick)s.hot=scene.pick(s.pointer.x,s.pointer.y,s)
+      ctx.setTransform(scale,0,0,scale,0,0)
+      ctx.clearRect(0,0,1000,800)
+      ctx.save()
+      const a=performance.now()
+      scene.draw(p,s)
+      ctx.restore()
+      lastS=s
+      window.elapsed=performance.now()-a
+    }
+    function click(key){
+      if(!key)return
+      const reply=scene.revisit?.(lastS,key)
+      if(reply)return poke(reply)
+      prev={...lastS,pose:scene.snapshot?.(lastS),prev:lastS.prev?{...lastS.prev,prev:null}:null}
+      if(!count)count=scene.initialCount?.(lastS)||0
+      pauses=scene.interrupt?.(pauses,lastS.t,key)
+      began=lastS.t;action=key;count++;memory[key]=began
+      render(lastS.t)
+    }
+    function poke(subject,at=null){
+      if(!subject)return
+      if(poked)beforePoke={poke:poked,pokedAt,knock:pokeTime}
+      pauses=scene.interrupt?.(pauses,lastS.t,subject)
+      poked=subject;pokeTime=lastS.t;pokedAt=at
+      render(lastS.t)
+    }
+    canvas.onpointermove=(e)=>{
+      const r=canvas.getBoundingClientRect()
+      pointer={x:(e.clientX-r.left)*1000/r.width,y:(e.clientY-r.top)*800/r.height}
+    }
+    canvas.onpointerleave=()=>pointer=null
+    canvas.onclick=(e)=>{
+      canvas.onpointermove(e)
+      render(lastS.t)
+      const who=scene.actor?.(pointer.x,pointer.y,lastS)
+      if(who)poke(who,pointer)
+      click(lastS.hot)
+    }
+    Object.assign(window,{render,scene,brush:p,activate:click,poke})
+    render(first)
+    window.ready=true
+    const start=performance.now()
+    const frame=()=>{render(first+(performance.now()-start)/1000);requestAnimationFrame(frame)}
+    if(!st&&!params.has('t'))requestAnimationFrame(frame)
+  </script>
+</body></html>

@@ -250,14 +250,14 @@ export class Cast {
     this.prepareCity = prepareCity
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')
-    this.layout = 0
-    this.current = poses[0]
+    this.layout = 1
+    this.current = poses[this.layout]
     this.sheets = []
     this.plinths = []
     this.gazes = pieces.map(() => [0, 0, 0, 0, 0])
     this.cue = 0
     this.start = -10000
-    this.sentAt = Infinity
+    this.sentAt = 380
     this.pointer = null
   }
   resize() {
@@ -319,7 +319,7 @@ export class Cast {
     this.sentAt = Math.max(time, this.start + 832)
   }
   shuffle(time, instant) {
-    this.layout = (this.layout + 1) % poses.length
+    this.layout = (this.layout + poses.length - 1) % poses.length
     this.prev = this.current
     this.start = instant ? -10000 : time
     if (this.layout && !instant) this.sendRequest(time)
@@ -440,21 +440,17 @@ export class Cast {
     if (reuse && this.frozen) return
     this.frozen = Boolean(reuse)
     if (covered) return
-    const shuffle = clamp((time - this.start) / 830)
-    if (progress >= 0.82) {
-      this.layout = 0
-      this.start = -10000
-      this.cue = time
-      this.held = 0
-    } else if (progress === 0) {
-      this.cue = time - (this.held ?? time - this.cue)
+    // A round trip preserves the chosen structure, including an unfinished
+    // shuffle. The stack and the reporting lines are one continuous pose.
+    if (progress === 0 && this.held !== undefined) {
+      this.cue += time - this.held
+      this.start += time - this.held
+      this.sentAt += time - this.held
       this.held = undefined
-    } else if (this.held === undefined) {
-      // Hold the exact pose where scrolling took over. A mid-air
-      // interruption must never trigger the later impact or reaction.
-      this.held = Math.max(0, time - this.cue)
-    }
-    const beat = this.layout === 0 && shuffle === 1 ? misstep(this.held ?? time - this.cue) : null
+    } else if (progress !== 0) this.held ??= time
+    const openingTime = this.held ?? time
+    const shuffle = clamp((openingTime - this.start) / 830)
+    const beat = this.layout === 0 && shuffle === 1 ? misstep(openingTime - this.cue) : null
     this.current = beat
       ? [beat.lead, ...waiting.slice(1)]
       : shuffle < 1
@@ -517,14 +513,8 @@ export class Cast {
         beat,
         this.ready && !this.layout,
         ceiling,
-        time - this.sentAt,
+        openingTime - this.sentAt,
       )
-      c.restore()
-    }
-    if (progress >= flatEnd && progress < 1) {
-      c.save()
-      c.globalAlpha = 1 - ramp(progress, 0.947, 1)
-      stand(c, progress, time, this.sheets[0], stages[0])
       c.restore()
     }
     if (progress < 0.963 || this.islandStart === undefined) this.islandStart = time
@@ -583,10 +573,11 @@ export class Cast {
       if (progress > 0.785) {
         c.save()
         c.translate(0, -0.07 + 0.05 * Math.sin(time / 1670))
-        gathering(c, time, Math.max(0, age), null, progress, 0, ramp(progress, 0.947, 1))
+        gathering(c, time, Math.max(0, age), null, progress, 0, 0)
         c.restore()
       }
     }
+    if (progress >= flatEnd && progress < 1) stand(c, progress, time, Math.max(0, age))
     if (meadowFrame) {
       c.restore()
       // Let the last sparks disappear into the sky below the text.

@@ -1,0 +1,93 @@
+#records {
+  margin:auto;position:fixed;inset:0;width:min(42rem,calc(100vw - 32px));height:fit-content;
+  max-height:calc(100dvh - 38px);max-width:100%;
+  color:var(--ink);background:var(--paper);font-size:clamp(16px,1.3vw,19px);
+  letter-spacing:-.02em;line-height:1.43;
+  border:2px solid currentColor;border-radius:10px 8px 8px 10px;
+  padding:0;box-shadow:4px 5px 0 var(--ink);overscroll-behavior:contain;
+}
+#records::backdrop {background:#34261870}
+html:has(#records[open]) {overflow:hidden}
+.filebox {display:flex;flex-direction:column;height:min(44rem,calc(100dvh - 42px));--side:1.62em}
+.filebox button,.filebox a {min-height:44px}
+.file-head,.file-browser,.file-actions,.zip,.file-browser button {display:flex;align-items:center}
+.file-head,.file-browser,.file-actions {flex-shrink:0;padding-inline:var(--side)}
+.file-head {gap:.56em;padding-top:1.17em;position:relative}
+.file-head>svg {width:2em;height:1.82em;transform:rotate(-5deg)}
+#book-name {font-size:1.54em;letter-spacing:-.04em}
+.file-browser {padding-block:.65em .55em;font-size:.94em}
+.picker {position:relative;max-width:66%;margin-right:auto;min-width:0}
+.picker select {
+  font:inherit;letter-spacing:inherit;font-weight:640;color:inherit;
+  appearance:none;border:none;background:none;cursor:pointer;width:100%;
+  padding:.55em 1.6em .55em 0;min-height:44px;border-radius:3px;
+  text-overflow:ellipsis;
+}
+.picker svg {position:absolute;top:50%;right:.13em;transform:translateY(-50%);pointer-events:none}
+.position {font-size:.875em;font-variant-numeric:tabular-nums;color:#5a5149;letter-spacing:-.042em}
+.file-browser button {min-width:44px;justify-content:center}
+.file-browser .earlier {margin-left:.5em}
+.file-browser .later {margin-right:-.75em}
+.file-browser button:not(:disabled):hover,.picker:hover,.file-actions :is(a,button):hover {color:#b72b12}
+.file-browser button:disabled {opacity:.31;cursor:default}
+.sheets {
+  overflow:auto;overscroll-behavior:contain;flex:1;background:#fffcf6;scrollbar-width:thin;
+  border-block:1.65px solid #29211b;min-height:0;
+}
+.sheets a:focus-visible,.picker select:focus-visible {outline:3px solid var(--cobalt);outline-offset:3px}
+.sheets:focus-visible {outline:3px solid var(--cobalt);outline-offset:-3px}
+.sheets article {padding:1.61em var(--side);overflow-wrap:anywhere}
+.sheets :is(h3,h4) {margin:0;line-height:1.15;letter-spacing:-.03em}
+.sheets h3 {font-size:1.48em;font-weight:765}
+.sheets h4 {font-size:1.08em;font-weight:685}
+.sheets h4:not(:first-child) {margin-block-start:1.48em}
+.sheets :is(p,ul,blockquote,pre,dl):not(:first-child) {margin-block-start:.87em}
+.sheets a {text-decoration:underline;text-underline-offset:.16em;text-decoration-color:#21170f99;font-weight:560}
+.sheets a:hover {color:#b62409}
+.sheets blockquote {margin-inline:0;padding-left:.9em;border-left:3px solid var(--coral);font:inherit;letter-spacing:-.02em}
+.sheets blockquote p {font-style:italic}
+.sheets li {list-style:none;padding-inline-start:1.5em}
+.sheets li+li {margin-top:.65em}
+.sheets li input {margin:0 .4em 0 -1.5em;font-size:1em;width:1em;vertical-align:baseline}
+.sheets pre,.sheets code {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.888em;letter-spacing:0}
+.sheets pre {white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.sheets pre code {font-size:inherit}
+.sheets .language-text {white-space:pre;font-size:clamp(9.5px,1.96vw,16px)}
+.sheets dl {margin:0;display:grid;grid-template-columns:37% 1fr;border-top:1px solid #28211d55;line-height:1.32}
+.sheets :is(dt,dd) {margin:0;padding:.6em 0;border-bottom:1px solid #28211d55}
+.sheets dt {font-weight:655;color:#483e36;padding-right:.6em}
+.file-actions {justify-content:space-between;font-weight:625;font-size:.93em;padding-block:.62em}
+.file-actions .zip {gap:.43em;margin-left:auto}
+.file-actions .format {color:#483e36;text-decoration:underline;text-decoration-color:#21170f99;text-underline-offset:.16em}
+.inking .filename {display:none}
+/* A plain link can still open the files when scripting is unavailable. */
+.handbook:not(.inking) #records:has(:target) {display:block;position:relative;max-height:none;box-shadow:none;margin-block:2em}
+.handbook:not(.inking) #records .filebox {height:auto}
+.handbook:not(.inking) #records .file-head {padding-bottom:1em}
+.handbook:not(.inking) #records :is(.close,.file-browser,.format) {display:none}
+.handbook:not(.inking) #records .sheets {overflow:visible}
+.handbook:not(.inking) .sheets article {scroll-margin-top:4.2rem}
+.filename {font-size:.9em;color:#574637;letter-spacing:-.025em;font-weight:645;margin-block-end:1em}
+.handbook:not(.inking) .sheets article+article {border-top:1px solid #271d1180}
+@media (max-width:520px),(max-height:520px){
+  .filebox {--side:1.22em}
+  .file-head {padding-top:.91em}
+  .file-head .close {top:.57em;right:.4em}
+  .file-browser,.file-actions {padding-block:.32em}
+  .sheets article {padding-block:1.19em}
+  #book-name {font-size:1.35em}
+  .position {display:none}
+  .picker {max-width:calc(100% - 87px)}
+}
+@media (max-height:425px) {
+  .file-head {position:absolute;inset:0 0 auto auto}
+  .file-head .close {position:relative;top:0;right:0}
+  .file-head {padding:.35em .5em 0 0}
+  .file-head>svg,#book-name {display:none}
+  .file-browser {padding-right:4.7em}
+}
+@media (max-width:335px) {
+  .filebox {--side:.84em}
+  #records {width:calc(100vw - 18px);font-size:15px}
+  .file-actions {letter-spacing:-.03em}
+}
