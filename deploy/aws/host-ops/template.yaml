@@ -383,14 +383,25 @@ Resources:
           OWNERS_KEY: !Ref OwnersKey
 
   # -------------------------------------------- chairman host identity (snippet)
-  # A dedicated, least-privilege identity for the Chairman's own host so the
-  # broker can recognise and protect it. It may invoke the broker and nothing
-  # else beyond SSM core.
+  # A dedicated identity for the Chairman's own host so the broker can
+  # recognise and protect it. It carries the *same* runtime policies the
+  # Chairman host already holds on omp-astrid-HostRole (Bedrock, Vertex
+  # federation, the codex/github brokers, workspace S3) so swapping its
+  # instance profile is a drop-in identity change, and gains exactly one new
+  # grant: invoke the otto-host-ops broker. It can never invoke the fleet
+  # controller — no statement names it — and the `otto-gcp-vertex` role tag is
+  # what OttoVertexFederationRole's trust policy (account root +
+  # aws:PrincipalTag/otto-gcp-vertex=true) requires.
 
   ChairmanHostRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: otto-chairman-host
+      Tags:
+        - Key: otto-gcp-vertex
+          Value: "true"
+        - Key: Application
+          Value: omp-astrid
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -401,6 +412,73 @@ Resources:
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
       Policies:
+        - PolicyName: OmpRuntime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ExcludeParameterStoreReadsFromManagedPolicy
+                Effect: Deny
+                Action: ["ssm:GetParameter", "ssm:GetParameters"]
+                Resource: "*"
+              - Sid: InvokeBedrock
+                Effect: Allow
+                Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+                Resource: "*"
+              - Sid: InvokeMantle
+                Effect: Allow
+                Action: ["bedrock-mantle:CreateInference"]
+                Resource: !Sub "arn:${AWS::Partition}:bedrock-mantle:${AWS::Region}:${AWS::AccountId}:project/*"
+              - Sid: AllowShortLivedMantleAuth
+                Effect: Allow
+                Action: ["bedrock-mantle:CallWithBearerToken"]
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref "AWS::Region"
+              - Sid: ReadProviderSecret
+                Effect: Allow
+                Action: ["secretsmanager:GetSecretValue"]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:omp/mycelial/providers-??????"
+              - Sid: ReadSetup
+                Effect: Allow
+                Action: ["s3:GetObject"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/setup/omp-setup.sh"
+              - Sid: ListWorkspace
+                Effect: Allow
+                Action: ["s3:ListBucket"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}"
+                Condition:
+                  StringLike:
+                    s3:prefix: "workspace/*"
+              - Sid: ReadWriteWorkspace
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/*"
+        - PolicyName: InvokeCodexAndGithubBrokers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["lambda:InvokeFunction"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:omp-astrid-codex"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:omp-astrid-github"
+        - PolicyName: OttoVertexFederationAssumeRole
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeOttoVertexFederationRole
+                Effect: Allow
+                Action: ["sts:AssumeRole"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/OttoVertexFederationRole"
+        - PolicyName: DenyPersonalRelayWrites
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DenyPersonalRelayWrites
+                Effect: Deny
+                Action: ["s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/personal-relay/*"
         - PolicyName: InvokeHostOpsBrokerOnly
           PolicyDocument:
             Version: "2012-10-17"
