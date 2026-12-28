@@ -1,6 +1,6 @@
 version = 1
 name = "loop"
-workstream = "guidance/workstreams/iterate.md#live-loops"
+workstream = "guidance/workstreams/live-loop.md#procedure"
 
 [[documents]]
 path = "rounds.md"

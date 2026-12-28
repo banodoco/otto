@@ -4,7 +4,7 @@ version = 1
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
-commit = "f05194df0c75df09ee2a3790c2fdd05ba1e7c932"
+commit = "0d0e91d8e9623a60b314e45e1380e77a30d40f92"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
@@ -266,3 +266,14 @@ planning_ref = "refs/heads/main"
 # hosts/health.json (otto board health --settings); see hosts/README.md.
 # Board run: otto-organisations-2026-12. Standing OMP roles use
 # omp-controller; the local Codex Lead has no supported Otto adapter.
+
+[[packs]]
+id = "delivery"
+origin = "local"
+path = ".otto/packs/delivery"
+
+[[packs]]
+id = "desloppify"
+origin = "local"
+select = ["sweep-coordinator", "desloppify-triage", "desloppify-sweep", "deslop-findings", "deslop-board", "deslop-sweep", "deslop-sweep-due", "desloppify", "objective-score"]
+path = ".otto/packs/desloppify"

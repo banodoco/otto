@@ -1,0 +1,242 @@
+[
+  {
+    "id": "F-0001",
+    "repo": "banodoco/otto",
+    "detector": "dict-keys",
+    "path": "otto/inventory.py",
+    "symbol": "compose",
+    "zone": "mechanical",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0002",
+    "repo": "banodoco/otto",
+    "detector": "signature",
+    "path": "otto/adaptations.py",
+    "symbol": "route_adaptation_queue",
+    "zone": "mechanical",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0003",
+    "repo": "banodoco/otto",
+    "detector": "global-mutable-config",
+    "path": "otto/pack_manifest.py",
+    "symbol": "RATCHET_DIRECTIONS",
+    "zone": "mechanical",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0004",
+    "repo": "banodoco/otto",
+    "detector": "bare-except",
+    "path": "otto/pack_cli.py",
+    "symbol": "run_tool",
+    "zone": "mechanical",
+    "severity": "high",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0005",
+    "repo": "banodoco/otto",
+    "detector": "todo-comment",
+    "path": "otto/checks.py",
+    "symbol": "_packs_ratchet_findings",
+    "zone": "mechanical",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0006",
+    "repo": "banodoco/otto",
+    "detector": "magic-number",
+    "path": "otto/tool_runner.py",
+    "symbol": "ENV_ALLOWLIST",
+    "zone": "mechanical",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0007",
+    "repo": "banodoco/otto",
+    "detector": "mutable-default",
+    "path": "otto/views.py",
+    "symbol": "pack_views",
+    "zone": "mechanical",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0008",
+    "repo": "banodoco/otto",
+    "detector": "unused-argument",
+    "path": "otto/pack_cli.py",
+    "symbol": "_declared_obligations",
+    "zone": "mechanical",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0009",
+    "repo": "banodoco/otto",
+    "detector": "long-function",
+    "path": "otto/dispatch_config.py",
+    "symbol": "parse_manifest",
+    "zone": "mechanical",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0010",
+    "repo": "banodoco/otto",
+    "detector": "wildcard-import",
+    "path": "otto/adaptations.py",
+    "symbol": "module",
+    "zone": "mechanical",
+    "severity": "low",
+    "state": "open"
+  },
+  {
+    "id": "F-0011",
+    "repo": "banodoco/otto",
+    "detector": "naming",
+    "path": "otto/pack_manifest.py",
+    "symbol": "parse_ratchet_state",
+    "zone": "subjective",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0012",
+    "repo": "banodoco/otto",
+    "detector": "error-message",
+    "path": "otto/tool_runner.py",
+    "symbol": "pack_executable",
+    "zone": "subjective",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0013",
+    "repo": "banodoco/otto",
+    "detector": "comment-drift",
+    "path": "otto/checks.py",
+    "symbol": "evaluate_check",
+    "zone": "subjective",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0014",
+    "repo": "banodoco/otto",
+    "detector": "dead-abstraction",
+    "path": "otto/inventory.py",
+    "symbol": "Contribution",
+    "zone": "subjective",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0015",
+    "repo": "banodoco/otto",
+    "detector": "layer-violation",
+    "path": "otto/pack_cli.py",
+    "symbol": "_comms_readers",
+    "zone": "subjective",
+    "severity": "high",
+    "state": "wontfix"
+  },
+  {
+    "id": "F-0016",
+    "repo": "banodoco/otto",
+    "detector": "duplicate-logic",
+    "path": "otto/dispatch_config.py",
+    "symbol": "parse_obligations",
+    "zone": "holistic",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0017",
+    "repo": "banodoco/otto",
+    "detector": "leaky-boundary",
+    "path": "otto/adaptations.py",
+    "symbol": "advance_queue",
+    "zone": "holistic",
+    "severity": "high",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0018",
+    "repo": "banodoco/otto",
+    "detector": "conceptual-inconsistency",
+    "path": "otto/views.py",
+    "symbol": "load_views",
+    "zone": "holistic",
+    "severity": "medium",
+    "state": "open"
+  },
+  {
+    "id": "F-0019",
+    "repo": "banodoco/otto",
+    "detector": "internal-patch",
+    "path": "tests/test_pack_tools.py",
+    "symbol": "IsolationTests",
+    "zone": "test",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0020",
+    "repo": "banodoco/otto",
+    "detector": "assertion-free",
+    "path": "tests/test_pack_views.py",
+    "symbol": "LeadDigestPackObligationTests",
+    "zone": "test",
+    "severity": "low",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0021",
+    "repo": "banodoco/otto",
+    "detector": "flaky-timing",
+    "path": "tests/test_adaptation_queue.py",
+    "symbol": "queue",
+    "zone": "test",
+    "severity": "high",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0022",
+    "repo": "banodoco/otto",
+    "detector": "missing-edge-case",
+    "path": "tests/test_packs.py",
+    "symbol": "collision",
+    "zone": "test",
+    "severity": "medium",
+    "state": "fixed"
+  },
+  {
+    "id": "F-0023",
+    "repo": "banodoco/otto",
+    "detector": "untested-branch",
+    "path": "otto/pack_cli.py",
+    "symbol": "_update",
+    "zone": "test",
+    "severity": "medium",
+    "state": "open"
+  },
+  {
+    "id": "F-0024",
+    "repo": "banodoco/otto",
+    "detector": "gitignore-gap",
+    "path": "dev/.gitignore",
+    "symbol": ".otto/state",
+    "zone": "mechanical",
+    "severity": "medium",
+    "state": "fixed"
+  }
+]

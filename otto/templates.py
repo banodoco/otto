@@ -214,6 +214,19 @@ def _string(value, key, label, source):
     return value
 
 
+_REGISTRY_FACTORY = None
+
+
+def register_registry_factory(factory) -> None:
+    """Declare the workspace check registry template dependencies resolve against.
+
+    §2 forbids ``engine`` from importing ``bootstrap``, which composes the
+    packs the registry needs, so the composition root hands it over at import.
+    """
+    global _REGISTRY_FACTORY
+    _REGISTRY_FACTORY = factory
+
+
 class _TemplateBindings:
     """Resolve dependencies once per discovery, without invoking their actions."""
 
@@ -224,8 +237,9 @@ class _TemplateBindings:
 
     @cached_property
     def checks(self):
-        from .cli import _workspace_registry
-        return {entry.id for entry in _workspace_registry(self.workspace)}
+        if _REGISTRY_FACTORY is None:
+            raise RuntimeError("no workspace check registry is registered")
+        return {entry.id for entry in _REGISTRY_FACTORY(self.workspace)}
 
     @cached_property
     def commands(self):

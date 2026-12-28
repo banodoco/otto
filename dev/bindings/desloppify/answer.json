@@ -1,0 +1,17 @@
+{
+  "binding": "deslop-policy",
+  "proof": "measured-by-desloppify-scan",
+  "value": {
+    "zones": ["mechanical", "subjective", "holistic", "test"],
+    "weights": {"mechanical": 1, "subjective": 3, "holistic": 5, "test": 2},
+    "threshold": 80.0,
+    "exceptions": [
+      {
+        "kind": "wontfix",
+        "scope": "banodoco/otto:layer-violation otto/pack_cli.py _comms_readers",
+        "evidence": "dev/projects/interoperable-packs/inputs.md#planning-evidence",
+        "note": "the accepted reader-boundary risk carried in the adopted ledger"
+      }
+    ]
+  }
+}

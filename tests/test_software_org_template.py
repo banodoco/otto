@@ -32,6 +32,7 @@ from otto.skills.documents import discover_documents
 
 PLAN = "guidance/workstreams/plan.md"
 ITERATE = "guidance/workstreams/iterate.md"
+LIVE_LOOP = "guidance/workstreams/live-loop.md"
 DELIVERY_PIPELINE = "templates/delivery/delivery.toml"
 WORKSPACE_PIPELINE = "pipelines/delivery.toml"
 DISPATCH_TRANSITION = "templates/dispatch/project-ready.toml"
@@ -115,7 +116,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
 
         # Every project binding and guidance reference resolves from the package.
         inventory = templates.discover_templates(workspace)
-        for name, workstream in (("standard", PLAN), ("loop", ITERATE)):
+        for name, workstream in (("standard", PLAN), ("loop", LIVE_LOOP)):
             manifest = inventory[name]
             self.assertEqual(manifest.owner, templates.PACKAGE_ROOT.resolve())
             self.assertEqual(manifest.workstream.relative_to(manifest.owner).as_posix(), workstream)
@@ -127,7 +128,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
     def test_bundle_ships_the_packaged_operating_procedures(self):
         bundle = templates.organisation_bundle("software")
         expected = {
-            PLAN, ITERATE, "guidance/settings.md", "guidance/operating-contract.md",
+            PLAN, ITERATE, LIVE_LOOP, "guidance/settings.md", "guidance/operating-contract.md",
             DELIVERY_PIPELINE, "templates/delivery/declarations.toml",
             DISPATCH_TRANSITION, "templates/contribution/README.md",
         }

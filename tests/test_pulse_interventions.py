@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from otto.cli import _board_codec, main
+from otto.cli import _board_codec, _intervention_history, main
 from otto.config import load_workspace
 from otto.packs.boards.boards import BoardMessage, board_types, format_message, parse_message
 from otto.packs.boards.checkin import lint_intervention
@@ -23,7 +23,7 @@ from otto.pulse_events import (AskItem, BlockerItem, PulseEventsBundle, UnknownV
 from otto.pulse_render import HEIGHT, WIDTH, render_pulse
 from otto.runtime import lead_digest
 from test_pulse_events import (END, SINCE, Reader, ago, document, fixture, graph, merged, post,
-                               rows, stamp)
+                               review, rows, stamp)
 
 BOARD = 'https://github.com/org/app/issues/{}#issuecomment-{}'
 
@@ -122,8 +122,11 @@ class Stalls(Case):
         result = self.pulse(Github(boards, single=merged_pull(5, 38 / 60)))
         item = self.only(result)
         self.assertEqual((item.state, item.still, item.proofs[0].met), ('MISSED', 'silent', True))
-        self.assertIn('fix landed 38m ago, still silent \u00b7 NO RECORDED ACTION',
+        self.assertIn('try 1 \u00b7 fix landed 38m ago, still silent \u00b7 NO RECORDED ACTION',
                       render_pulse(result))
+        again = self.pulse(Github({10: [intervention(1, 8), intervention(2, 2, origin=url(1))]},
+                                  single=merged_pull(5, 15 / 60)))
+        self.assertIn('try 2 \u00b7 fix landed 15m ago, still silent', render_pulse(again))
 
     def test_proof_after_the_post_with_the_lane_heard_again_is_worked_then_folds(self):
         heard = post(2, 0.2, 'CLAIM orchestrator@i-1 lane=alpha;')
@@ -159,7 +162,7 @@ class Stalls(Case):
         self.assertNotIn('NO RECORDED ACTION', text)
         self.assertIn('acting: unknown', text)
         self.assertIn('NEEDS YOU  unread (1 board)', text)
-        self.assertIn('WAITING ON  unread (1 board)', text)
+        self.assertIn('OWED BY OTHERS  unread (1 board)', text)
 
     def test_a_silent_lane_with_nothing_recorded_says_so_when_every_board_was_read(self):
         result = self.pulse(Github())
@@ -230,6 +233,62 @@ class Records(Case):
         self.assertEqual(self.only(result).state, 'UNKNOWN')
         self.assertIn('record edited, state unknown', render_pulse(result))
 
+    def test_an_edit_cannot_move_a_record_into_another_loop(self):
+        hijack = {**intervention(2, 1, origin=url(1)), 'updated_at': stamp(ago(0.5))}
+        result = self.pulse(Github({10: [intervention(1, 8), hijack]}, single=merged_pull(5, 30)))
+        self.assertEqual({(item.receipt, item.state, item.attempt) for item in result.interventions},
+                         {(url(1), 'MISSED', 1), (url(2), 'UNKNOWN', 1)})
+        # A repeat naming an edited first attempt still counts it: its address cannot be edited.
+        first = {**intervention(1, 8), 'updated_at': stamp(ago(7))}
+        item = self.only(self.pulse(Github({10: [first, intervention(2, 2, origin=url(1))]},
+                                           single=merged_pull(5, 30))))
+        self.assertEqual((item.receipt, item.attempt, item.edited), (url(2), 2, False))
+
+    def test_a_chain_of_repeats_older_than_the_read_never_recounts_from_one(self):
+        chain = {f'/repos/org/app/issues/comments/{n}':
+                 intervention(n, 110 - 10 * n, origin=url(n - 1) if n > 1 else None)
+                 for n in (1, 2, 3)}
+        check_in = linked(4, 1, envelope('alpha-orchestrator', 'STATUS',
+                                         f'intervention: {url(3)}', message_id='s1'))
+        item = self.only(self.pulse(Github({10: [check_in]}, single={**chain, **merged_pull(5, 120)})))
+        self.assertEqual((item.receipt, item.origin, item.attempt, item.lineage_unknown),
+                         (url(3), url(1), 3, False))
+        lost = {**chain, '/repos/org/app/issues/comments/1': ValueError('gone'), **merged_pull(5, 120)}
+        result = self.pulse(Github({10: [check_in]}, single=lost))
+        item = self.only(result)
+        self.assertEqual((item.attempt, item.lineage_unknown), (3, True))
+        self.assertIn('try 3+ (lineage unknown)', render_pulse(result))
+        self.assertTrue(any(gap.startswith('interventions unread') for gap in result.gaps))
+
+    def test_a_block_that_left_the_read_is_never_counted_as_cleared(self):
+        heard = post(2, 0.2, 'CLAIM orchestrator@i-1 lane=alpha;')
+
+        def state(*board, **fields):
+            return self.only(self.pulse(Github({10: [*board, heard]}, single=merged_pull(5, 0.5)))).state
+
+        self.assertEqual(state(intervention(1, 2, stall='blocked', ref=url(99))), 'UNKNOWN')
+        self.assertEqual(state(intervention(1, 2, stall='blocked')), 'UNKNOWN')
+        blocked = linked(3, 3, envelope('alpha-orchestrator', 'BLOCKED', 'Needs a host',
+                                        message_id='b1'))
+        cleared = linked(4, 0.4, envelope('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0',
+                                          message_id='s1'))
+        self.assertEqual(state(blocked, intervention(1, 2, stall='blocked', ref=url(3)), cleared),
+                         'WORKED')
+
+    def test_another_merge_never_clears_the_pull_request_that_is_jammed(self):
+        sibling = merged(8, 0.5)
+        stuck = review(4, 30, updated_at=ago(1))
+        for fields in (dict(ref='org/app#4'), dict(expect='card:a/A-1'), dict(expect='pr:org/app#5')):
+            with self.subTest(**fields):
+                record = intervention(1, 3, stall='jammed', **fields)
+                item = self.only(self.pulse(Github({10: [record]}, single=merged_pull(5, 2)),
+                                            changes=[stuck, sibling]))
+                self.assertNotEqual(item.state, 'WORKED')
+                self.assertEqual(item.still, 'jammed')
+        freed = intervention(1, 3, stall='jammed', expect='pr:org/app#4')
+        item = self.only(self.pulse(Github({10: [freed]}), changes=[merged(4, 0.5), sibling]))
+        self.assertEqual(item.state, 'WORKED')
+
     def test_a_malformed_record_is_a_gap_and_earns_no_credit(self):
         bad = [intervention(1, 1, expect='the lane will recover'),
                intervention(2, 1, expect='ci:org/app'),
@@ -263,6 +322,19 @@ class Records(Case):
         self.assertNotIn('NO RECORDED ACTION', render_pulse(lost))
         self.assertIn('acting: unknown', render_pulse(lost))
 
+    def test_a_bulleted_or_indented_intervention_line_still_carries_the_loop(self):
+        # ``intervention:`` is the recommended spelling, but a post that marks the
+        # carry with a leading bullet or indent must still hold the loop open: the
+        # older post is 30h out, so only the naming line keeps it in the record.
+        first = intervention(1, 30)
+        single = {'/repos/org/app/issues/comments/1': first, **merged_pull(5, 40)}
+        for line in (f'- intervention: {url(1)}', f'  intervention: {url(1)}'):
+            with self.subTest(line=line):
+                check_in = linked(2, 1, envelope('alpha-orchestrator', 'STATUS', line,
+                                                 message_id='s1'))
+                item = self.only(self.pulse(Github({10: [check_in]}, single=single)))
+                self.assertEqual((item.receipt, item.state), (url(1), 'MISSED'))
+
     def test_a_board_post_cannot_prove_its_own_card(self):
         started = linked(2, 0.5, envelope('alpha-orchestrator', 'GO', 'task: A-2', message_id='g1'))
         claimed = intervention(1, 1, expect='card:a/A-2', on='project:a')
@@ -284,7 +356,7 @@ class BubbleUp(Case):
             board_codec=_board_codec(self.workspace))
         result = build_pulse(graph_, end=END, events=events, changes=changes)
         self.assertEqual(rows(result)['lane:alpha'].state, 'MOVING')
-        self.assertIn('\u21b3 project:b still quiet \u00b7 reported 4h0m ago \u00b7 LATE 20m',
+        self.assertIn('\u21b3 project:b still quiet \u00b7 reported 4h0m ago \u00b7 try 1 \u00b7 LATE 20m',
                       render_pulse(result))
 
     def test_the_moving_threshold_does_not_follow_the_requested_columns(self):
@@ -344,7 +416,7 @@ class Budget(Case):
             self.assertLessEqual(set(row['action_ids']), kept)
         self.assertEqual(document['summary']['windows'][-1]['merged_product'], 699)
         self.assertEqual((len(result.changes), len(result.interventions)), (699, 2000))
-        self.assertIn('LANDED  699 merges in 24h', render_pulse(result))
+        self.assertIn('LANDED  699 = 699 product + 0 records', render_pulse(result))
 
 
 class Authority(Case):
@@ -411,6 +483,34 @@ class Viewer(Case):
 class BoardType(unittest.TestCase):
     BODY = ('on: lane:alpha\nstall: silent\ndo: restart it\nexpect: pr:org/app#5\n'
             f'deadline: {instant_in(2)}\n')
+
+    def test_a_repeat_is_checked_against_a_board_longer_than_a_thousand_comments(self):
+        def comment(number, body='chatter'):
+            return dict(body=body, html_url=url(number), created_at=stamp(ago(5 - number / 10_000)),
+                        author_association='MEMBER')
+
+        def record(do, **extra):
+            fields = self.BODY.replace('restart it', do) + ''.join(
+                f'{name}: {value}\n' for name, value in extra.items())
+            return BoardMessage('r', do.replace(' ', '-'), 'a', 'all', 'INTERVENTION', None, fields)
+
+        first = comment(1, format_message(record('restart it')))
+        rows = [first, *(comment(n) for n in range(2, 1300)),
+                comment(1300, format_message(record('replace it', origin=url(1))))]
+
+        def read(path):
+            if path.endswith('/issues/comments/1'):
+                return first
+            page = int(path.rpartition('page=')[2])
+            return rows[(page - 1) * 100:page * 100]
+
+        repeat = record('page the owner', origin=url(1))
+        with mock.patch('otto.gh.read', side_effect=read):
+            prior = _intervention_history('org/app', 10, repeat, None)
+        self.assertEqual([item['do'] for item in prior], ['restart it', 'replace it'])
+        with mock.patch('otto.gh.read', side_effect=ValueError('offline')), \
+                self.assertRaisesRegex(ValueError, 'earlier attempts unread'):
+            _intervention_history('org/app', 10, repeat, None)
 
     def test_an_intervention_round_trips_and_is_never_an_ask(self):
         self.assertIn('INTERVENTION', board_types())

@@ -2,7 +2,7 @@
 
 The project packs and any adopted release/lane records are inputs, not output
 of a migration. This module owns only the delivery-specific desired bytes and
-canonical selection. Setup uses cli.preview_setup/apply_setup. Finalization
+canonical selection. Setup uses repo_setup.preview_setup/apply_setup. Finalization
 uses the transition runner and its snapshot-checked record writer.
 """
 from dataclasses import replace
@@ -12,7 +12,7 @@ from string import Template
 import tempfile
 import tomllib
 
-from ... import cli
+from ...engine import repo_setup
 from ...config import WorkspaceReader, read_declaration
 from ...ids import RecordRef, identity_from_path
 from ...pipelines import load_pipeline, load_pipelines, traverse
@@ -26,11 +26,11 @@ RESOURCES = PACKAGE_ROOT / "templates" / "delivery"
 
 
 def _regular_bytes(path):
-    before = cli._setup_observe(path)
+    before = repo_setup._setup_observe(path)
     if before is None or before["kind"] != "file":
         raise ValueError(f"missing or foreign delivery source: {path}")
     content = path.read_bytes()
-    if cli._setup_hash(content) != before["sha256"]:
+    if repo_setup._setup_hash(content) != before["sha256"]:
         raise ValueError(f"delivery source changed during observation: {path}")
     return content
 
@@ -96,14 +96,14 @@ def _new_records(workspace, batch, stage, release, lane, projects, *, software_r
     records, rows = list(batch.records), list(batch.relationships)
     for ref, path in paths.items():
         kind = next(k for k in workspace.record_kinds if k.name == ref.kind)
-        target = cli._setup_path(workspace.root, path)
+        target = repo_setup._setup_path(workspace.root, path)
         relative = target.relative_to(workspace.paths[kind.root]).as_posix()
         if (kind.reader == "adapter" or not any(_matches(relative, p) for p in kind.files)
                 or identity_from_path(ref.kind, workspace.ids[ref.kind], path) != ref.id):
             raise ValueError(f"new delivery path does not match local declaration: {path}")
         content = Template((RESOURCES / f"{ref.kind}.md").read_text(encoding="utf-8"))
         desired = content.substitute(replacements).encode("utf-8")
-        observed = cli._setup_observe(target)
+        observed = repo_setup._setup_observe(target)
         if observed is not None:
             existing[path] = _regular_bytes(target)
             if _record_paths(batch, (ref,))[ref] != path:
@@ -146,11 +146,11 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
     Supply both planning trust fields to establish workspace-local policy;
     omitting both leaves any existing declaration intact or trust absent.
     """
-    repo = cli._setup_root(Path(repo_root))
-    root = cli._setup_root(Path(workspace_root))
+    repo = repo_setup._setup_root(Path(repo_root))
+    root = repo_setup._setup_root(Path(workspace_root))
     if not root.is_relative_to(repo):
         raise ValueError("delivery workspace must be inside its repository root")
-    config = cli._setup_path(root, "otto.toml")
+    config = repo_setup._setup_path(root, "otto.toml")
     before = _regular_bytes(config)
     desired = _declaration(before, planning_origins=planning_origins, planning_ref=planning_ref)
     config_target = config.relative_to(repo).as_posix()
@@ -187,7 +187,7 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
             if Path(path).name != "plan.md":
                 raise ValueError(f"delivery project must use its canonical pack: {path}")
             for name in ("plan.md", "inputs.md", "tasks.md"):
-                _regular_bytes(cli._setup_path(root, (Path(path).parent / name).as_posix()))
+                _regular_bytes(repo_setup._setup_path(root, (Path(path).parent / name).as_posix()))
         files = {}
         if create_records:
             batch, files = _new_records(workspace, batch, stage, release, lane, projects,
@@ -195,7 +195,7 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
         canonical = _record_paths(batch, (release, lane, *projects))
         for ref, path in canonical.items():
             if path not in files:
-                _regular_bytes(cli._setup_path(root, path))
+                _regular_bytes(repo_setup._setup_path(root, path))
         index = RelationshipIndex.from_batch(batch, schema=schema)
         if lane not in {edge.target for edge in index.outgoing(release, "has-lane")}:
             raise ValueError(f"{release} does not govern {lane}")
@@ -206,11 +206,11 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
         if selected != {(release, lane, project) for project in projects}:
             raise ValueError("delivery pipeline does not resolve the selected canonical hierarchy")
         pipeline_path = (workspace.paths["pipelines"] / "delivery.toml").relative_to(root).as_posix()
-        pipeline_target = cli._setup_path(root, pipeline_path)
+        pipeline_target = repo_setup._setup_path(root, pipeline_path)
         pipeline_bytes = (RESOURCES / "delivery.toml").read_bytes()
         # Keep a locally formatted equivalent pipeline, never replace local
         # policy. Different content is a create-only conflict at F-3.
-        pipeline_before = cli._setup_observe(pipeline_target)
+        pipeline_before = repo_setup._setup_observe(pipeline_target)
         equivalent = False
         if pipeline_before is not None and pipeline_before["kind"] == "file":
             try:
@@ -223,8 +223,8 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
         if not equivalent:
             files[pipeline_path] = pipeline_bytes
         if canonical[release] == f"releases/{release.id}.md":
-            navigation = cli._setup_path(root, "releases/README.md")
-            existing = cli._setup_observe(navigation)
+            navigation = repo_setup._setup_path(root, "releases/README.md")
+            existing = repo_setup._setup_observe(navigation)
             if existing is None or existing["kind"] != "file":
                 files["releases/README.md"] = (RESOURCES / "navigation.md").read_bytes()
         if desired != before or updates:
@@ -235,12 +235,12 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
                  "projects": [str(ref) for ref in projects],
                  "canonical_paths": {str(ref): path for ref, path in canonical.items()},
                  "pipeline": pipeline_path, "create_records": create_records}
-    package = cli._setup_package(tomllib.loads(before.decode("utf-8")).get("otto"), candidate=candidate)
+    package = repo_setup._setup_package(tomllib.loads(before.decode("utf-8")).get("otto"), candidate=candidate)
     options = dict(owner=owner, intake=intake, package=package,
                    context={**(context or {}), "delivery": selection}, reviewed_updates=updates)
     if preview_id is not None:
-        return cli.apply_setup(repo, root, files, preview_id=preview_id, **options)
-    return cli.preview_setup(repo, root, files, **options)
+        return repo_setup.apply_setup(repo, root, files, preview_id=preview_id, **options)
+    return repo_setup.preview_setup(repo, root, files, **options)
 
 
 def software_release_transitions(workspace, *, evidence, publication):

@@ -249,7 +249,7 @@ class MarketingTests(unittest.TestCase):
                 self.assertEqual(set(manifest.checks), LOCAL_CHECKS)
             loop = inventory["loop"]
             self.assertEqual((loop.workstream, loop.anchor),
-                             (PACKAGE / "guidance/workstreams/iterate.md", "live-loops"))
+                             (PACKAGE / "guidance/workstreams/live-loop.md", "procedure"))
             self.assertEqual(loop.documents[0].task_reference_field, "Standing task")
             observed, skills = self.observe(root)
             self.assertEqual(observed, baseline[0])

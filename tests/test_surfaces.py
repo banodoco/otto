@@ -11,6 +11,7 @@ from unittest import mock
 
 from otto import gh
 from otto.config import load_workspace
+from otto.git_mirror import GitMirror
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
 from otto.packs.delivery.dispatch_types import ScopeGraph
@@ -542,11 +543,51 @@ class AttributionTiers(unittest.TestCase):
         self.assertEqual(self.placed('feat/x', files=['projects/packs/a.py']), (None, 'unplaced'))
 
 
+class SharedReleaseBase(unittest.TestCase):
+    """Plan 91 has its own branch policy; 53 other plans inherit the shared release base."""
+
+    POLICIES = parse_policy({'default': {'kind': 'release-train', 'pattern': 'release/*/main'},
+                             'projects': {'91': {'kind': 'release-train',
+                                                 'pattern': 'release/*/plan-91'}}})
+    SHARED = [f'project:{number}' for number in range(20, 73)]
+    GRAPH = ScopeGraph('workspace:fixture', {'release:19': []}, {},
+                       {**{project: [] for project in SHARED}, 'project:91': []})
+
+    def placed(self, branch, *, base='release/19/main', fork=False):
+        row = pull(212, branch, base)
+        if fork:
+            row['head']['repo'] = {'full_name': 'someone/app'}
+        changes, errors = repository_changes(
+            Repository('org/app'), read_pages([row]), dates=tips, since=WINDOW.start,
+            end=WINDOW.end, graph=self.GRAPH, proofs={}, policies=self.POLICIES)
+        self.assertEqual(errors, [])
+        change, = changes
+        return change.scope, change.attribution_basis, change.candidates
+
+    def test_a_numbered_plan_head_beats_the_base_other_plans_share(self):
+        self.assertEqual(len(self.SHARED), 53)
+        self.assertEqual(self.placed('release/19/plan-91-parcel-wrap'),
+                         ('project:91', 'release-plan-branch', None))
+        # The plan's exact declared branch was always its own.
+        self.assertEqual(self.placed('release/19/plan-91'), ('project:91', 'declared-base', None))
+        self.assertEqual(self.placed('release/19/plan-44-fix'),
+                         ('project:44', 'release-plan-branch', None))
+
+    def test_a_head_naming_no_one_plan_stays_unplaced_on_the_shared_base(self):
+        for branch in ('fix/parcel-wrap', 'release/19/parcel-wrap', 'release/19/plan-999-x'):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.placed(branch), (None, 'unplaced', frozenset(self.SHARED)))
+        # A fork's branch name binds nothing, whatever plan it claims.
+        self.assertEqual(self.placed('release/19/plan-91-parcel-wrap', fork=True),
+                         (None, 'unplaced', frozenset(self.SHARED)))
+
+
 class FakeGh:
     """The ``gh`` subprocess seam for one repository read in bulk."""
 
-    def __init__(self):
+    def __init__(self, *, open_fails=False):
         self.calls = []
+        self.open_fails = open_fails
 
     def __call__(self, command, text=''):
         endpoint = command[-1]
@@ -591,6 +632,14 @@ class FakeGh:
                             author={'login': 'ada'}, mergedBy={'login': 'lin'} if merged else None)
             nodes = [node(1, True, None), node(2, False, '2026-12-10T10:00:00Z')]
             open_only = variables['states'] == ['OPEN']
+            if 'reviewRequests' in query:
+                # A requested team has no login.
+                asked = [{'requestedReviewer': {'login': 'owner'}}, {'requestedReviewer': {}}]
+                rollup = {'statusCheckRollup': {'state': 'ERROR'}}
+                nodes[0].update(mergeable='CONFLICTING', reviewDecision='REVIEW_REQUIRED',
+                                reviewRequests={'nodes': asked}, commits={'nodes': [{'commit': rollup}]})
+            if open_only and self.open_fails:
+                return 'open', None, 1
             return ('open' if open_only else 'pulls',
                     {'pullRequests': {'nodes': nodes[:1] if open_only else nodes,
                                       'pageInfo': {'hasNextPage': False, 'endCursor': None}}}, 0)
@@ -602,6 +651,79 @@ class FakeGh:
             return {'files': {'pageInfo': {'hasNextPage': False},
                               'nodes': [{'path': path, 'changeType': change}]}}
         return 'files', {'p1': files('dev/only.md'), 'p2': files('dev/moved.py', 'RENAMED')}, 0
+
+
+class BrokeredGh(FakeGh):
+    """A fleet host's ``gh-overlay.sh`` wrapper: REST reads only, exit 4 for a request body."""
+
+    SHA = {'pushed': 'a' * 40, 'open': 'b' * 40}
+
+    def __call__(self, command, text=''):
+        if command[-1] == 'graphql':
+            self.calls.append('graphql')
+            return subprocess.CompletedProcess(
+                command, 4, '', 'gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.\n')
+        return super().__call__(command, text)
+
+    def rest(self, endpoint):
+        def row(number, merged):
+            return dict(number=number, head=dict(ref=f'b{number}', sha=self.SHA['open']),
+                        base=dict(ref='main'), created_at='2026-12-10T09:10:00Z', merged_at=merged,
+                        closed_at=merged, updated_at='2026-12-10T10:00:00Z',
+                        requested_reviewers=[] if merged else [{'login': 'owner'}])
+        if '/pulls?state=' in endpoint:
+            body = [row(1, None), row(2, '2026-12-10T10:00:00Z')]
+            body = body[:1] if 'state=open' in endpoint else body
+        elif '/activity' in endpoint:
+            body = [dict(ref='refs/heads/pushed', after=self.SHA['pushed'], activity_type='push',
+                         timestamp='2026-12-10T10:30:00Z')]
+        elif '/files?' in endpoint:
+            body = [dict(filename='src/a.py')]
+        elif '/check-runs' in endpoint:
+            body = {'total_count': 1, 'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+        elif '/git/commits/' in endpoint:
+            body = {'committer': {'date': '2026-12-10T10:30:00Z'}}
+        elif '/compare/' in endpoint:
+            body = {'ahead_by': 1, 'files': [{'filename': 'src/new.py'}]}
+        else:
+            raise AssertionError(endpoint)
+        return subprocess.CompletedProcess([], 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
+
+
+class BrokerHost(unittest.TestCase):
+    APP = Repository('org/app', control=('dev/**',))
+
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        patched = mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_refused_graphql_read_is_answered_over_rest(self):
+        run = BrokeredGh()
+        changes, errors = repository_changes(
+            self.APP, partial(gh.read, run=run, scope='test', operation='pulse'),
+            dates=partial(gh.commit_dates, run=run, scope='test', operation='branch-tips'),
+            since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={})
+        self.assertEqual(errors, [])
+        rows = {(c.id, c.step): c for c in changes}
+        review = rows['org/app#1', 'in-review']
+        self.assertEqual((review.requested_reviewers, review.checks, review.conflicted),
+                         (('owner',), 'SUCCESS', None))
+        self.assertIn(('org/app#2', 'live'), rows)
+        self.assertEqual([c.branch for c in changes if c.step == 'in-progress'], ['pushed'])
+        self.assertEqual(sum('/compare/' in call for call in run.calls), 1)
+
+    def test_a_refusal_is_never_retried(self):
+        run = BrokeredGh()
+        with mock.patch('time.sleep') as sleep:
+            for _ in range(2):
+                dates = gh.commit_dates('org/app', [BrokeredGh.SHA['pushed']], run=run,
+                                        scope='test', operation='branch-tips')
+        self.assertEqual(dates, {BrokeredGh.SHA['pushed']: '2026-12-10T10:30:00Z'})
+        self.assertEqual(run.calls.count('graphql'), 1)
+        sleep.assert_not_called()
 
 
 class BatchedReads(unittest.TestCase):
@@ -638,5 +760,210 @@ class BatchedReads(unittest.TestCase):
         source = gh.RepositoryBatch('org/app', run=run, scope='test')
         first, second = self.observe(run, source), self.observe(run, source)
         self.assertEqual(first, second)
-        self.assertEqual([run.calls.count(kind) for kind in ('pulls', 'open')], [1, 1])
+        self.assertEqual([run.calls.count(kind) for kind in ('pulls', 'open', 'files', 'compare')],
+                         [1, 1, 1, 1])
         self.assertEqual(sum('/activity' in call for call in run.calls), 2)  # two pages, once
+        self.assertEqual(sum('/compare/' in call for call in run.calls), 1)
+
+    def test_an_open_pull_carries_its_reviewers_checks_and_conflict(self):
+        changes, _ = self.observe(FakeGh())
+        states = {c.id: (c.requested_reviewers, c.checks, c.conflicted, c.review_decision,
+                         c.updated_at.isoformat())
+                  for c in changes if '#' in c.id}
+        updated = '2026-12-10T10:00:00+00:00'
+        self.assertEqual(states, {
+            'org/app#1': (('owner',), 'FAILURE', True, 'REVIEW_REQUIRED', updated),
+            'org/app#2': (None, None, None, None, updated)})
+
+    def test_review_state_is_unread_not_empty_when_the_open_listing_fails(self):
+        changes, _ = self.observe(FakeGh(open_fails=True))
+        draft, = [c for c in changes if c.id == 'org/app#1']
+        self.assertEqual((draft.requested_reviewers, draft.checks, draft.conflicted), (None,) * 3)
+
+    def test_later_callers_read_only_what_no_earlier_caller_asked_for(self):
+        run = FakeGh()
+        source = gh.RepositoryBatch('org/app', run=run, scope='test')
+        source.files([1], 1)
+        self.assertEqual(sorted(source.files([1, 2], 1)), [1, 2])
+        self.assertEqual(run.calls.count('files'), 2)
+        source.files([2, 1], 1)
+        self.assertEqual(run.calls.count('files'), 2)
+
+        unread, = source.compare([('main', 'new', False)])
+        self.assertEqual(unread, {'ahead_by': 2, 'files': []})
+        for _ in range(2):  # another workspace wants the files of the same comparison
+            answer, = source.compare([('main', 'new', True)])
+            self.assertEqual(answer, {'ahead_by': 2, 'files': [{'filename': 'src/new.py'}]})
+        self.assertEqual(run.calls.count('compare'), 1)
+        self.assertEqual(sum('/compare/' in call for call in run.calls), 1)
+
+
+class FilesAreReadOnlyWhenTheyCanMatter(unittest.TestCase):
+    """A repository of one role needs files only to name an unplaced pull request's project."""
+
+    def test_placed_or_pure_deliverable_pull_requests_read_no_files(self):
+        rows = [pull(1, 'x', merged='10:00'), pull(2, 'y')]
+        placed = {('org/dev', 'h1'): 'task:alpha/A', ('org/dev', 'h2'): 'task:beta/X'}
+        for repository, proofs in ((Repository('org/dev', role='control'), placed),
+                                   (Repository('org/app'), {})):
+            with self.subTest(role=repository.role):
+                calls, pages = [], read_pages(rows)
+
+                def read(path):
+                    calls.append(path)
+                    return pages(path)
+
+                changes, errors = observe(read, repository=repository, proofs=proofs)
+                self.assertEqual(errors, [])
+                self.assertEqual({c.role for c in changes}, {repository.role})
+                self.assertFalse([path for path in calls if '/files' in path])
+
+
+class ScopedReviewChecks(unittest.TestCase):
+    """Over REST each head's checks are a read of their own, spent only on what a zoom shows."""
+
+    HEADS = {1: 'a' * 40, 2: 'b' * 40}
+
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        patched = mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def read_checks(self, scope):
+        rows = [dict(pull(number, f'b{number}'), head=dict(ref=f'b{number}', sha=sha),
+                     requested_reviewers=[{'login': 'owner'}])
+                for number, sha in self.HEADS.items()]
+        checked = []
+
+        def run(command, text=''):
+            path = command[-1]
+            if path == 'graphql':
+                return subprocess.CompletedProcess(command, 4, '', 'refused')
+            if '/pulls?state=' in path:
+                body = rows
+            elif '/activity' in path:
+                body = []
+            elif '/check-runs' in path:
+                checked.append(path.split('/commits/')[1].split('/')[0])
+                body = {'total_count': 1,
+                        'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+            else:
+                raise AssertionError(path)
+            return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
+
+        repository = Repository('org/app')
+        changes, errors = repository_changes(
+            repository, partial(gh.read, run=run, scope='test'), dates=tips, since=WINDOW.start,
+            end=WINDOW.end, graph=graph(), zoom=scope,
+            proofs={('org/app', self.HEADS[1]): 'task:alpha/A',
+                    ('org/app', self.HEADS[2]): 'task:beta/X'})
+        self.assertEqual(errors, [])
+        return sorted(checked), {c.pr_number: c.checks for c in changes}
+
+    def test_a_zoom_reads_no_checks_of_another_scope(self):
+        for scope in ('lane:alpha', 'release:fixture', 'project:alpha', 'task:alpha/A'):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.read_checks(scope),
+                                 ([self.HEADS[1]], {1: 'SUCCESS', 2: None}))
+
+    def test_the_workspace_reads_every_head(self):
+        self.assertEqual(self.read_checks(None),
+                         (sorted(self.HEADS.values()), {1: 'SUCCESS', 2: 'SUCCESS'}))
+
+
+class MirroredBrokerHost(unittest.TestCase):
+    """Where GraphQL is refused, git answers branches, comparisons and files."""
+
+    APP = Repository('org/app', control=('dev/**',))
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        patched = mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(self.root / 'cache')})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.remote = self.root / 'remote'
+        self.remote.mkdir()
+        _git(self.remote, 'init', '-q', '-b', 'main')
+        self.base = self.commit('src/moved.py', 'product\n', at='01:00')
+        self.heads = {
+            'docs': self.branch('docs', lambda: self.commit('dev/only.md', 'record\n')),
+            'move': self.branch('move', self.rename),
+            'pushed': self.branch('pushed', lambda: self.commit('src/new.py', 'new\n')),
+            'stale': self.branch('stale', lambda: self.commit('src/old.py', 'old\n', at='02:00')),
+        }
+        _git(self.remote, 'branch', 'landed', 'main')  # holds nothing main lacks
+        for number, branch in ((1, 'docs'), (2, 'move')):
+            _git(self.remote, 'update-ref', f'refs/pull/{number}/head', self.heads[branch])
+        _git(self.remote, 'branch', '-D', 'docs', 'move')  # as after a merge
+
+    def commit(self, path, text, *, at='10:30'):
+        target = self.remote / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding='utf-8')
+        with mock.patch.dict(os.environ, {'GIT_COMMITTER_DATE': f'2026-12-10T{at}:00Z'}):
+            _commit(self.remote, path)
+        return _git(self.remote, 'rev-parse', 'HEAD')
+
+    def rename(self):
+        (self.remote / 'dev').mkdir(exist_ok=True)
+        _git(self.remote, 'mv', 'src/moved.py', 'dev/moved.py')
+        with mock.patch.dict(os.environ, {'GIT_COMMITTER_DATE': '2026-12-10T09:30:00Z'}):
+            _commit(self.remote, 'move')
+        return _git(self.remote, 'rev-parse', 'HEAD')
+
+    def branch(self, name, write):
+        _git(self.remote, 'checkout', '-q', '-b', name, self.base)
+        sha = write()
+        _git(self.remote, 'checkout', '-q', 'main')
+        return sha
+
+    def test_no_branch_comparison_or_file_list_is_read_over_rest(self):
+        def row(number, branch, merged):
+            return dict(number=number, head=dict(ref=branch, sha=self.heads[branch]),
+                        base=dict(ref='main', sha=self.base), created_at='2026-12-10T09:10:00Z',
+                        updated_at='2026-12-10T10:00:00Z', merged_at=merged, closed_at=merged,
+                        merge_commit_sha=None)
+        rows = [row(1, 'docs', None), row(2, 'move', '2026-12-10T10:00:00Z')]
+        read = []
+
+        def run(command, text=''):
+            path = command[-1]
+            if path == 'graphql':
+                return subprocess.CompletedProcess(command, 4, '', 'refused')
+            read.append(path)
+            if '/pulls?state=' not in path:
+                raise AssertionError(path)
+            body = rows[:1] if 'state=open' in path else rows
+            return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
+
+        def no_dates(repository, shas):
+            raise AssertionError(shas)
+
+        source = gh.RepositoryBatch('org/app', run=run, scope='test',
+                                    mirror=GitMirror('org/app', remote=str(self.remote)))
+        changes, errors = repository_changes(
+            self.APP, partial(gh.read, run=run, scope='test'), dates=no_dates, since=WINDOW.start,
+            end=WINDOW.end, graph=graph(), proofs={}, source=source)
+        self.assertEqual(errors, [])
+        self.assertEqual({(c.id, c.step): c.role for c in changes},
+                         {('org/app#1', 'in-review'): 'control',
+                          ('org/app#2', 'in-review'): 'deliverable',
+                          ('org/app#2', 'live'): 'deliverable',
+                          ('org/app:pushed', 'in-progress'): 'deliverable'})
+        self.assertEqual(len(read), 1 + 1)  # the two pull request listings
+
+    def test_an_unreachable_repository_is_still_read_over_rest(self):
+        run = BrokeredGh()
+        source = gh.RepositoryBatch('org/app', run=run, scope='test',
+                                    mirror=GitMirror('org/app', remote=str(self.root / 'absent')))
+        changes, errors = repository_changes(
+            self.APP, partial(gh.read, run=run, scope='test'),
+            dates=partial(gh.commit_dates, run=run, scope='test'), since=WINDOW.start,
+            end=WINDOW.end, graph=graph(), proofs={}, source=source)
+        self.assertEqual(errors, [])
+        self.assertEqual([c.branch for c in changes if c.step == 'in-progress'], ['pushed'])
+        self.assertTrue([path for path in run.calls if '/activity' in path])

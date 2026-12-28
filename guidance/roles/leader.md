@@ -91,7 +91,10 @@ Report the machinery failure, not the judgement call: spend, capacity, publicati
 
 At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
 
-- **Read the pulse before writing the digest.** `otto pulse [scope] [--window <duration>] [--json]` returns the window's output, flow, causes and effort in one read at all five zooms — initiative, release, lane, project and card — so the digest is assembled from one command rather than a sweep of every board. A scope whose sources are incomplete reads `UNKNOWN` and names them in `coverage.reasons`, and an unplaceable change is disclosed as `unattributed`: report that as the finding it is, never an estimate standing in for a number the read could not prove ([Read the pulse](../../docs/pulse.md)).
+- **Read the pulse before writing the digest.** `<name>` is exactly what you post in `from:`.
+  - Release Lead: `otto pulse release:<id> --for <name>`
+  - Initiative Lead: `otto pulse --for <name>`, for the whole workspace
+  - Add `--full` for a Deep Dive or to open a folded stall. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
 
 - **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
 

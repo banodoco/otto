@@ -56,6 +56,7 @@ from .context import (
     authors_card,
     canonical_role,
     carries_release_rubric,
+    escalation_role,
     fallback_role_prose,
     lane_orientation_for,
     lane_scope_for,
@@ -84,7 +85,8 @@ __all__ = [
     "LANE_ROLES",
     "COORDINATING_ROLES",
     "SAFETY_BOUNDARIES",
-    "CANONICAL_TOOLS",
+    "TOOL_RULES",
+    "render_tool_rules",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
     "LEAD_MACHINE_CLASS",
@@ -196,15 +198,16 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
     "Work happens inside your isolated worktree only; never edit outside it.",
 )
 
-#: The canonical tool surface and its fail-fast rule, rendered verbatim into the
-#: contract layer of **every** role's brief (chairman, lead, orchestrator,
-#: manager, worker) so no role has to guess a command, and no role may quietly
-#: work around a broken one. The spellings are the shipped ones;
+#: The five operating rules rendered into the contract layer of **every** role's
+#: brief, so no role has to guess a command and none may quietly work around a
+#: broken one. These are rules, not a list of tools. Two tokens are filled by
+#: :func:`render_tool_rules` from declared data, never from a literal:
+#: ``<board_read>`` (the board-read rule's command, from the same command table
+#: the envelope layer renders) and ``<escalation>`` (the declared escalation
+#: recipient). Everything else is the shipped spelling;
 #: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
-CANONICAL_TOOLS: tuple[str, ...] = (
-    "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
-    "--run <run> --to <role> --tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
-    "never a raw `gh api …?per_page=10` read.",
+TOOL_RULES: tuple[str, ...] = (
+    "**Board reading:** <board_read> — never a raw `gh api …?per_page=10` read.",
     "**Board posting and activity:** one structured `STATUS` comment "
     "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
     "declare `idle` when no actionable work remains, so the host can drain and "
@@ -219,26 +222,27 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "stopped host never replays a missed timer); for a stopped EC2 host, the "
     "central `relay-cli schedule add`.",
     "**Fail fast on a tooling, auth or quota fault:** emit one structured "
-    "`TOOL-FAULT` escalation upward (`to: chairman`) naming the exact failing "
+    "`TOOL-FAULT` escalation upward<escalation> naming the exact failing "
     "command, its exit code and the smallest source fix — never silently "
     "downgrade to an unauthenticated anonymous REST call, and never guess over "
     "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
 )
 
-#: The caller's own command spellings, rendered verbatim into layer 3. Core
-#: names no operator tool: a workspace overrides these with its own.
+#: The caller's own command spellings, rendered verbatim into layer 3. A
+#: workspace overrides these with its own. The shipped defaults are not
+#: tool-neutral: ``schedule_add`` still names ``relay-cli`` (its retirement is
+#: owned by P4-7/P4-7a).
 DEFAULT_COMMANDS: dict[str, str] = {
     "board_read": "otto board read {ref} --run <run> --to <role> --tail 15",
     "board_post": (
-        "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
-        "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
-        '--body "…"'
+        "otto board post --repo <owner/repo> --issue <N> --run <run-id> "
+        "--actor {from_role} --actor-session <session> --message-file <path>"
     ),
     "outstanding": (
         "otto board outstanding {ref} --to <role> --run <run-id>"
     ),
     "rollup": "otto progress --group-by lane",
-    "digest": "otto lead-digest",
+    "digest": "otto pulse",
     "schedule_add": (
         # Two spellings for the same check-in: the central relay scheduler, and
         # the host's own OS-backed timer on Linux / AWS EC2 (`otto schedule`).
@@ -247,9 +251,36 @@ DEFAULT_COMMANDS: dict[str, str] = {
         '--hours 3 --sync" --notify-on always'
         "\n"
         "otto schedule add --name {name} --interval {cadence} --command "
-        '"otto lead-digest --workspace {workspace} --hours 3 --sync"'
+        '"otto pulse"'
     ),
 }
+
+
+#: The shipped board-read rule: the long form with its relay alternative. A
+#: workspace that overrides ``commands["board_read"]`` replaces both.
+_DEFAULT_BOARD_READ_RULE = (
+    "`otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>` "
+    "(or `relay-cli board read <owner/repo#N> --tail <K>`)"
+)
+
+
+def render_tool_rules(*, commands: Mapping[str, str] | None = None,
+                      board_ref: str | None = None) -> tuple[str, ...]:
+    """:data:`TOOL_RULES` with its tokens filled from declared data.
+
+    The board-read rule shows ``commands["board_read"]`` when the caller
+    overrides it (the same spelling the envelope layer renders), else the
+    shipped rule. The escalation recipient is the role the declared role
+    briefs mark ``escalation`` (:func:`otto.runtime.context.escalation_role`);
+    a vocabulary that marks none renders the rule without a recipient.
+    """
+    override = (commands or {}).get("board_read")
+    board_read = (f"`{override.format(ref=board_ref or '<ref>')}`" if override
+                  else _DEFAULT_BOARD_READ_RULE)
+    target = escalation_role()
+    escalation = f" (`to: {target}`)" if target else ""
+    return tuple(rule.replace("<board_read>", board_read).replace("<escalation>", escalation)
+                 for rule in TOOL_RULES)
 
 
 # --------------------------------------------------------------------------- #
@@ -1584,7 +1615,7 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
 # --------------------------------------------------------------------------- #
 def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, lane,
                            pr_base=None, branch_policy=None, worker=False,
-                           project=None, task=None, events_root=None) -> str:
+                           project=None, task=None, events_root=None, commands=None) -> str:
     open_pr = "`gh pr create" + (f" -R {repo}" if repo else "") \
         + (f" --base {pr_base}`" if pr_base else "`")
     lines = [
@@ -1626,7 +1657,8 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         "",
         "**Canonical tools & fail-fast:**",
     ])
-    lines.extend(f"  - {tool}" for tool in CANONICAL_TOOLS)
+    lines.extend(f"  - {rule}" for rule in render_tool_rules(
+        commands=commands, board_ref=lead_board or board))
     lines.extend([
         "",
         "**Safety boundaries — absolute:**",
@@ -1920,7 +1952,7 @@ def render_brief(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
         board=board, lead_board=lead_board, lane=lane,
         pr_base=pr_base, branch_policy=branch_policy, worker=authors_card(role),
-        project=project, task=task, events_root=events_root,
+        project=project, task=task, events_root=events_root, commands=commands,
     )
 
     layers = {

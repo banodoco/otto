@@ -42,6 +42,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/manage-packs", "workstreams/author-pack",
     "workstreams/adapt-pack", "workstreams/rebase-pack",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
+    "workstreams/live-loop",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/amend-plan", "workstreams/dated-work", "workstreams/sense-check",
     "workstreams/battle-test",
@@ -82,6 +83,7 @@ PACKAGE_DOCUMENTS = {
 }
 PACKAGE_SKILLS = {
     "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager",
+    "otto-live-loop",
     "otto-mr-backstop", "otto-orchestrator", "otto-qualifier", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-dated-work", "otto-queue-sweep",

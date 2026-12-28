@@ -2,20 +2,37 @@
 
 **Standing task:** LOOP-1
 
-Replace the example ID with the exact ID of the standing task in [tasks.md](tasks.md), or use LOOP-1 as that task's ID. Record the project and its authority in [plan.md](plan.md) and [inputs.md](inputs.md), not in a second task list.
+Use the ID of the standing task in [tasks.md](tasks.md). Scope and authority stay in [plan.md](plan.md) and [inputs.md](inputs.md).
 
 ## Baseline
 
-Pending — no baseline has been recorded. Next: record the starting observation, its source and conditions before interpreting changes.
+Pending — run it as it is now. Record the commit, command, time and result.
 
 ## Method
 
-Describe the repeatable observation or experiment, the inputs, the comparison and the evidence to retain.
+- **Used by:** who, and what they must be able to do
+- **Run:** the exact command or steps
+- **Real cases:** include the largest or messiest
+- **Extra checks:** none
 
 ## Stop rule
 
-State what evidence would justify stopping, what limits apply, and what unresolved result requires a decision. Record the agreed rule before interpreting rounds.
+Agree this before Round 1. Changing it later is the owner's decision.
+
+- **Done when:** up to five things anyone can observe
+- **Limit:** rounds, spend, time or machine limits
+- **Not included:** what this loop will not do
 
 ## Rounds
 
-No rounds recorded. For each actual round, record the question, change, observation, evidence, limits and next decision. Do not turn a planned or interrupted round into a result.
+No rounds recorded. Copy these lines for each round. It stays open until **Saw** is filled in from a new run.
+
+- **Question:**
+- **Fixes:** frozen when the round opens
+- **Ran:** commit, command and time
+- **Saw:** the result for each "Done when" line
+- **Next:** stop, another round or ask the owner
+
+### Later
+
+Ideas and changes for other plans.

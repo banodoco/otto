@@ -44,7 +44,7 @@ A term belongs in the glossary; use judgment.
 
 **project:** work with its own owner, priority and completion proof.
 
-**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing loop card, run by the Iterate workstream (Live loops).
+**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing loop card, run under [Run a live loop](workstreams/live-loop.md).
 
 **phase:** a part of a plan that delivers value alone.
 

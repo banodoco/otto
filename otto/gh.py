@@ -15,6 +15,11 @@ it cheap, and both have a single home here:
 * A repository's pull requests, their changed paths and branch comparisons are
   batched over GraphQL by `RepositoryBatch`, which lists pushed branches from the
   repository activity log rather than walking every branch.
+* A fleet host's `gh` is a GitHub App broker wrapper that serves REST reads only.
+  It refuses GraphQL, which is then asked once, never retried, and answered over
+  REST instead. There each REST read is a slow round trip, so `RepositoryBatch`
+  answers pushed branches, commit dates, comparisons and changed files from a
+  git mirror (`otto/git_mirror.py`) when git can fetch the repository.
 
 No more than `MAX_CONCURRENCY` `gh` processes run at once, however many threads
 are reading.
@@ -45,7 +50,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from . import github_budget as budget
+from . import git_mirror, github_budget as budget
 from .effects import _repository_name
 
 STATS = {"304": 0, "200": 0}
@@ -64,6 +69,17 @@ _STATS_LOCK = threading.Lock()
 #: ``gh`` processes this process runs at once; GitHub throttles wider bursts.
 MAX_CONCURRENCY = 8
 _IN_FLIGHT = threading.BoundedSemaphore(MAX_CONCURRENCY)
+#: ``gh`` exits 4 when it cannot authenticate, and a broker wrapper exits 4 for
+#: every command it will not serve, among them ``gh api`` with a request body.
+_AUTH_EXIT = 4
+#: The ``gh`` seams found to refuse GraphQL; asking again only spawns a refusal.
+_NO_GRAPHQL: set = set()
+#: The ``gh`` seams that have sent a GraphQL query.
+_GRAPHQL_SERVED: set = set()
+
+
+class GraphQLRefused(ValueError):
+    """This host's ``gh`` will not send a GraphQL query; asking again cannot help."""
 
 
 class GitHubUnavailable(RuntimeError):
@@ -461,13 +477,25 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
     """POST one GraphQL query, budgeted when ``operation`` names a dashboard read.
 
     ``partial`` accepts an answer that carries the repository beside errors, for a
-    batched query whose caller reports each missing alias itself.
+    batched query whose caller reports each missing alias itself. A ``gh`` that
+    will not send the query raises :class:`GraphQLRefused` before any retry.
     """
     body = json.dumps({"query": query, "variables": variables})
+    seam = run or _run
+
+    def refused():
+        return GraphQLRefused(f"gh api graphql refused (exit {_AUTH_EXIT})")
+
+    if seam in _NO_GRAPHQL:
+        raise refused()
 
     def send():
-        return (run or _run)(
-            ["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
+        result = seam(["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
+        if result.returncode == _AUTH_EXIT:
+            _NO_GRAPHQL.add(seam)
+            raise refused()
+        _GRAPHQL_SERVED.add(seam)
+        return result
 
     def parse(result):
         try:
@@ -540,7 +568,8 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
     A sha the repository does not hold is absent from the result. With
     ``operation`` set (``branch-tips`` names this caller) each request is
     admitted against the GraphQL budget, and an incomplete read raises
-    :class:`GitHubUnavailable` rather than returning a partial answer.
+    :class:`GitHubUnavailable` rather than returning a partial answer. Where
+    GraphQL is refused, each commit is one REST read.
     """
     owner, name = _repository_name(repository).split("/")
     shas = list(dict.fromkeys(shas))
@@ -551,11 +580,15 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
         batch = shas[start:start + 100]
         objects = " ".join(f'c{index}: object(oid: "{sha}") {{ ... on Commit {{ committedDate }} }}'
                            for index, sha in enumerate(batch))
-        payload = _graphql(
-            "query($owner: String!, $name: String!) { rateLimit { cost remaining resetAt } "
-            f"repository(owner: $owner, name: $name) {{ {objects} }} }}",
-            {"owner": owner, "name": name}, "commit dates",
-            run=run, operation=operation, control=control, scope=scope)
+        try:
+            payload = _graphql(
+                "query($owner: String!, $name: String!) { rateLimit { cost remaining resetAt } "
+                f"repository(owner: $owner, name: $name) {{ {objects} }} }}",
+                {"owner": owner, "name": name}, "commit dates",
+                run=run, operation=operation, control=control, scope=scope)
+        except GraphQLRefused:
+            return _rest_commit_dates(f"{owner}/{name}", shas, run=run,
+                                      operation=operation and "pulse", control=control, scope=scope)
         data = payload.get("data") if isinstance(payload, dict) else None
         found = data.get("repository") if isinstance(data, dict) else None
         if not isinstance(found, dict) or payload.get("errors"):
@@ -567,6 +600,17 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
     return dates
 
 
+def _rest_commit_dates(repository: str, shas: list, **options) -> dict[str, str]:
+    def date(sha):
+        try:
+            return read(f"/repos/{repository}/git/commits/{sha}", **options)["committer"]["date"]
+        except (KeyError, TypeError, ValueError, budget.GitHubBudgetError):
+            return None  # not held here; an unread budget still raises
+
+    with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+        return {sha: found for sha, found in zip(shas, pool.map(date, shas)) if found}
+
+
 _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: [PullRequestState!]) {
   rateLimit { cost remaining resetAt }
   repository(owner: $owner, name: $name) {
@@ -576,21 +620,49 @@ _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: 
       nodes {
         number title url isDraft createdAt updatedAt closedAt mergedAt
         headRefName headRefOid baseRefName headRepository { nameWithOwner }
-        author { login } mergedBy { login }
+        author { login } mergedBy { login }%s
       }
     }
   }
 }"""
+#: What a reader needs to judge an open pull request. Only the open listing asks:
+#: on pages of mostly merged pull requests these fields triple the query time.
+_REVIEW_FIELDS = """
+        mergeable reviewDecision
+        reviewRequests(first: 20) { nodes { requestedReviewer {
+          ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+_MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
 #: Aliases per batched query: few requests, each well inside GitHub's time limit
 #: even for large file lists.
 _BATCH = 25
+
+
+def _review_fields(node: dict) -> dict:
+    """``requested_reviewers`` and ``mergeable`` as REST names them, with the review
+    decision and the head commit's ``SUCCESS``/``FAILURE``/``PENDING``/``None`` rollup.
+
+    A requested team carries no login and is left out, as REST leaves it out of
+    ``requested_reviewers``. ``mergeable`` is ``None`` while GitHub computes it.
+    """
+    commits = node["commits"]["nodes"]
+    rollup = commits[0]["commit"]["statusCheckRollup"] if commits else None
+    state = rollup and _REPORTED.get(rollup["state"])
+    return {
+        "requested_reviewers": [
+            {"login": reviewer["login"]} for request in node["reviewRequests"]["nodes"]
+            if (reviewer := request["requestedReviewer"]) and reviewer.get("login")],
+        "mergeable": _MERGEABLE.get(node["mergeable"]),
+        "review_decision": node["reviewDecision"],
+        "check_state": state.upper() if state else None,
+    }
 
 
 def _pull_row(node: dict) -> dict:
     """A GraphQL pull request in the shape the REST list returns it."""
     home = node["headRepository"]
     author, merger = node["author"], node["mergedBy"]
-    return {
+    row = {
         "number": node["number"], "title": node["title"], "html_url": node["url"],
         "draft": node["isDraft"], "created_at": node["createdAt"],
         "updated_at": node["updatedAt"], "closed_at": node["closedAt"],
@@ -601,20 +673,27 @@ def _pull_row(node: dict) -> dict:
         "user": {"login": author["login"]} if author else None,
         "merged_by": {"login": merger["login"]} if merger else None,
     }
+    if "reviewRequests" in node:
+        row.update(_review_fields(node))
+    return row
 
 
 class RepositoryBatch:
     """One ``owner/name`` repository's pulse reads, batched and run concurrently.
 
-    Nothing here depends on the workspace asking, and every listing is kept, so
-    one instance serves every workspace that shares the repository. Pull requests,
-    changed paths and comparisons come from GraphQL; REST is used only for the
-    activity log, a comparison's files, and the files GraphQL cannot give (more
-    than a hundred, or a rename whose old path is needed).
+    Nothing here depends on the workspace asking, and every listing, file list and
+    comparison is kept, so one instance serves every workspace that shares the
+    repository and reads each thing once. Pull requests (with the review state of
+    the open ones), changed paths and comparisons come from GraphQL; REST is used
+    only for the activity log, a comparison's files, and the files GraphQL cannot
+    give (more than a hundred, or a rename whose old path is needed). A host that
+    refuses GraphQL lists pull requests over REST and reads branches, comparisons
+    and files from ``mirror``, over REST what the mirror cannot give. Only the
+    real ``gh`` is mirrored by default: an injected ``run`` reaches no real host.
     """
 
     def __init__(self, repository: str, *, run=None, operation: str | None = None,
-                 control: bool = False, scope: str | None = None):
+                 control: bool = False, scope: str | None = None, mirror=None):
         self.repository = _repository_name(repository)
         self.owner, self.name = self.repository.split("/")
         self._run = run or _run
@@ -622,22 +701,65 @@ class RepositoryBatch:
         self._graph_operation = None if operation is None else "pulse-graphql"
         self._control = control
         self._scope = _cache_scope(scope)
+        if mirror is None and run is None and git_mirror.enabled():
+            mirror = git_mirror.GitMirror(self.repository)
+        self._mirror = mirror
+        #: REST pull request rows by number, from which the mirror names their files.
+        self._rows: dict[int, dict] = {}
         self._memo: dict = {}
         self._lock = threading.Lock()
 
+    def _refused(self) -> bool:
+        """Whether this host's ``gh`` refuses GraphQL, asked of it at most once."""
+        if self._run in _NO_GRAPHQL:
+            return True
+        if self._run in _GRAPHQL_SERVED:
+            return False
+        try:
+            _graphql("query { rateLimit { cost remaining resetAt } }", {}, "rate limit",
+                     run=self._run, operation=self._graph_operation, control=self._control,
+                     scope=self._scope)
+        except GraphQLRefused:
+            return True
+        except (OSError, RuntimeError, ValueError):
+            pass
+        return False
+
+    def _local(self):
+        """The fetched mirror where GraphQL is refused; ``None`` reads the API."""
+        if self._mirror is not None and self._refused() and self._mirror.sync():
+            return self._mirror
+        return None
+
+    def _each(self, keys, load) -> list:
+        """One answer per key, each loaded once.
+
+        ``load`` is handed the keys nobody has asked for yet, all together so it
+        can batch them, and returns their answers in order. Its failure is kept
+        like an answer.
+        """
+        claimed, futures = [], []
+        with self._lock:
+            for key in keys:
+                future = self._memo.get(key)
+                if future is None:
+                    future = self._memo[key] = Future()
+                    claimed.append((key, future))
+                futures.append(future)
+        if claimed:
+            try:
+                for (_, future), answer in zip(claimed, load([key for key, _ in claimed]),
+                                               strict=True):
+                    future.set_result(answer)
+            except BaseException as exc:
+                for _, future in claimed:
+                    if not future.done():
+                        future.set_exception(exc)
+        return [future.result() for future in futures]
+
     def _once(self, key, load):
         """Run ``load`` once per ``key``, keeping its answer or its failure."""
-        with self._lock:
-            future = self._memo.get(key)
-            owner = future is None
-            if owner:
-                future = self._memo[key] = Future()
-        if owner:
-            try:
-                future.set_result(load())
-            except BaseException as exc:
-                future.set_exception(exc)
-        return future.result()
+        return self._each((key,), lambda _: (load(),))[0]
 
     def _query(self, query: str, variables: dict, label: str, *, partial: bool = False) -> dict:
         payload = _graphql(query, {"owner": self.owner, "name": self.name, **variables}, label,
@@ -683,21 +805,31 @@ class RepositoryBatch:
             reply = seen[0]
         link = re.search(r'<https://api\.github\.com(/[^>]*)>;\s*rel="next"',
                          reply.header("link") or "")
-        return reply.payload, link[1] if link else None
+        # GitHub links the next page by repository id, which a broker cannot scope a token to.
+        return reply.payload, link and re.sub(r"^/repositories/\d+/",
+                                              f"/repos/{self.repository}/", link[1])
 
     def prefetch(self, since: datetime, page_cap: int, branch_page_cap: int) -> None:
-        """Start the three independent listings together; each caller reports its own failure."""
-        listings = (lambda: self.pulls(since, page_cap), lambda: self.open_pulls(page_cap),
-                    lambda: self.branches(since, branch_page_cap))
-        with ThreadPoolExecutor(max_workers=len(listings)) as pool:
-            for future in [pool.submit(listing) for listing in listings]:
-                future.exception()
+        """Start the three independent listings together; each caller reports its own failure.
+
+        Returns without the open listing, much the slowest: little needs it early.
+        """
+        pool = ThreadPoolExecutor(max_workers=3)
+        pool.submit(self.open_pulls, page_cap)
+        for future in (pool.submit(self.pulls, since, page_cap),
+                       pool.submit(self.branches, since, branch_page_cap)):
+            future.exception()
+        pool.shutdown(wait=False)
 
     def _pull_pages(self, states, page_cap, done):
         """``(rows, status)``: ``exhausted``, ``windowed`` (``done``) or ``capped``."""
         rows, after = [], None
+        query = _PULL_PAGE % (_REVIEW_FIELDS if states == ["OPEN"] else "")
         for _ in range(page_cap):
-            found = self._query(_PULL_PAGE, {"after": after, "states": states}, "pull requests")
+            try:
+                found = self._query(query, {"after": after, "states": states}, "pull requests")
+            except GraphQLRefused:
+                return self._rest_pull_pages(states, page_cap, done)
             listing = found["pullRequests"]
             page = [_pull_row(node) for node in listing["nodes"]]
             rows.extend(page)
@@ -708,6 +840,42 @@ class RepositoryBatch:
             after = listing["pageInfo"]["endCursor"]
         return rows, "capped"
 
+    def _rest_pull_pages(self, states, page_cap, done):
+        """:meth:`_pull_pages` over REST. Its rows name the requested reviewers but no
+        conflict, so only an open pull request that asks for review has its checks read."""
+        state = "open" if states == ["OPEN"] else "all"
+        rows, status = [], "capped"
+        for page in range(1, page_cap + 1):
+            found = self._get(f"/repos/{self.repository}/pulls?state={state}"
+                              f"&sort=updated&direction=desc&per_page=100&page={page}")
+            if not isinstance(found, list):
+                raise ValueError(f"{self.repository}: invalid pulls response")
+            rows.extend(found)
+            self._rows.update((row.get("number"), row) for row in found)
+            if len(found) < 100 or done(found):
+                status = "exhausted" if len(found) < 100 else "windowed"
+                break
+        return rows, status
+
+    def _with_checks(self, row: dict) -> dict:
+        """``row`` with the ``check_state`` of its head, if it asks anyone for review."""
+        if not row.get("requested_reviewers"):
+            return row
+        try:
+            found = self._get(f"/repos/{self.repository}/commits/{row['head']['sha']}"
+                              "/check-runs?per_page=100")
+            runs = found["check_runs"]
+            if any(run["status"] == "completed" and (run["conclusion"] or "").upper() not in _GREEN
+                   for run in runs):
+                state = "FAILURE"
+            elif any(run["status"] != "completed" for run in runs):
+                state = "PENDING"
+            else:  # unread pages could still hold a failure
+                state = "SUCCESS" if runs and found["total_count"] <= len(runs) else None
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            return row  # unread
+        return {**row, "check_state": state}
+
     def pulls(self, since: datetime, page_cap: int):
         """``(rows, status)`` of pull requests by newest activity, back to ``since``."""
         def before_window(page):
@@ -717,15 +885,43 @@ class RepositoryBatch:
                           lambda: self._pull_pages(None, page_cap, before_window))
 
     def open_pulls(self, page_cap: int):
-        """``(rows, complete)`` of every open pull request."""
+        """``(rows, complete)`` of every open pull request. A GraphQL row carries its
+        review state (see :func:`_review_fields`)."""
         def load():
             rows, status = self._pull_pages(["OPEN"], page_cap, lambda page: False)
             return rows, status == "exhausted"
         return self._once(("open", page_cap), load)
 
+    def review_states(self, page_cap: int, numbers) -> dict:
+        """``{number: open row}``; empty, leaving review state unread, when the listing fails.
+
+        A REST row lacks its head's check state, which is read only for ``numbers``.
+        """
+        try:
+            rows = {row["number"]: row for row in self.open_pulls(page_cap)[0]}
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            return {}
+        unchecked = [number for number in dict.fromkeys(numbers)
+                     if (row := rows.get(number)) and "check_state" not in row
+                     and row.get("requested_reviewers")]
+        if unchecked:
+            def checked(number):
+                return self._once(("checks", number),
+                                  functools.partial(self._with_checks, rows[number]))
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+                rows.update(zip(unchecked, pool.map(checked, unchecked)))
+        return rows
+
     def branches(self, since: datetime, page_cap: int):
-        """``(rows, complete)`` of the branches pushed since ``since``, at their latest head."""
+        """``(rows, complete)`` of the branches pushed since ``since``, at their latest head.
+        A mirrored branch is one whose head was committed since, and its row dates it."""
         def load():
+            if local := self._local():
+                try:
+                    return ([{"name": branch, "commit": {"sha": sha, "date": at}}
+                             for branch, sha, at in local.branches(since)], True)
+                except (git_mirror.MirrorError, ValueError):
+                    pass  # the activity log answers instead
             heads: dict[str, str | None] = {}
             endpoint = f"/repos/{self.repository}/activity?per_page=100"
             complete = False
@@ -767,12 +963,21 @@ class RepositoryBatch:
         """``{number: (rows, complete) | Exception}`` of each pull request's changed files."""
         numbers = list(dict.fromkeys(_number(number) for number in numbers))
 
+        def load(keys):
+            found = self._read_files([number for _, number, _ in keys], page_cap)
+            return [found[number] for _, number, _ in keys]
+        keys = [("files", number, page_cap) for number in numbers]
+        return dict(zip(numbers, self._each(keys, load)))
+
+    def _read_files(self, numbers: list, page_cap: int) -> dict:
         def batch(chunk):
             try:
                 found = self._aliases(
                     [f"p{number}: pullRequest(number: {number}) {{ files(first: 100) "
                      "{ pageInfo { hasNextPage } nodes { path changeType } } }"
                      for number in chunk], "pull request files")
+            except GraphQLRefused:
+                return {}, chunk
             except (OSError, RuntimeError, ValueError) as exc:
                 return {number: exc for number in chunk}, []
             known, rest = {}, []
@@ -793,6 +998,15 @@ class RepositoryBatch:
 
         result, paged = {}, []
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+            if numbers and (local := self._local()):
+                def mirrored(number):
+                    try:
+                        return local.pull_files(self._rows[number]), True
+                    except (KeyError, TypeError, git_mirror.MirrorError):
+                        return None
+                result = {number: found for number, found
+                          in zip(numbers, pool.map(mirrored, numbers)) if found}
+                numbers = [number for number in numbers if number not in result]
             for known, rest in pool.map(batch, (numbers[i:i + _BATCH]
                                                 for i in range(0, len(numbers), _BATCH))):
                 result.update(known)
@@ -803,41 +1017,83 @@ class RepositoryBatch:
     def compare(self, comparisons) -> list:
         """``[{'ahead_by', 'files'} | Exception]`` for each ``(base, head sha, wants files)``.
 
-        Files are read, over REST, only for a head that is ahead and wants them.
+        Files are listed only for a head that is ahead and wants them.
         """
         comparisons = list(comparisons)
+        answers = [None] * len(comparisons)
+        if comparisons and (local := self._local()):
+            def mirrored(comparison):
+                try:
+                    return local.compare(*comparison)
+                except (git_mirror.MirrorError, ValueError):
+                    return None
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+                answers = list(pool.map(mirrored, comparisons))
+        unread = [index for index, answer in enumerate(answers) if answer is None]
+        for index, answer in zip(unread, self._api_compare([comparisons[i] for i in unread])):
+            answers[index] = answer
+        return answers
 
+    def _api_compare(self, comparisons: list) -> list:
+        """:meth:`compare` over the API: counts over GraphQL, files over REST."""
         def batch(chunk):
             try:
                 found = self._aliases(
                     [f"c{index}: ref(qualifiedName: {json.dumps('refs/heads/' + base)}) "
                      f"{{ compare(headRef: {json.dumps(head)}) {{ aheadBy }} }}"
-                     for index, (base, head, _) in enumerate(chunk)], "branch comparison")
+                     for index, (_, base, head) in enumerate(chunk)], "branch comparison")
+            except GraphQLRefused:
+                return [None] * len(chunk)  # each is asked over REST instead
             except (OSError, RuntimeError, ValueError) as exc:
                 return [exc] * len(chunk)
             answers = []
-            for index, (base, head, _) in enumerate(chunk):
+            for index, (_, base, head) in enumerate(chunk):
                 comparison = (found.get(f"c{index}") or {}).get("compare")
                 answers.append(
                     {"ahead_by": comparison["aheadBy"], "files": []} if comparison else
                     ValueError(f"cannot compare {base}...{head}"))
             return answers
 
-        def with_files(comparison, answer):
-            if isinstance(answer, Exception) or not comparison[2] or not answer["ahead_by"]:
-                return answer
-            base, head = (urllib.parse.quote(part, safe="") for part in comparison[:2])
+        def rest_ahead(key):
             try:
-                found = self._get(f"/repos/{self.repository}/compare/{base}...{head}?per_page=1")
-                return {"ahead_by": answer["ahead_by"], "files": found["files"]}
+                return {"ahead_by": self._rest_compare(*key[1:])["ahead_by"], "files": []}
+            except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+                return exc
+
+        def compare_files(key):
+            try:
+                return self._rest_compare(*key[1:])["files"]
             except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
                 return exc
 
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
-            answers = [answer for chunk in pool.map(
-                batch, (comparisons[i:i + _BATCH] for i in range(0, len(comparisons), _BATCH)))
-                for answer in chunk]
-            return list(pool.map(with_files, comparisons, answers))
+            def ahead(keys):
+                answers = [answer for chunk in pool.map(
+                    batch, (keys[i:i + _BATCH] for i in range(0, len(keys), _BATCH)))
+                    for answer in chunk]
+                refused = [index for index, answer in enumerate(answers) if answer is None]
+                for index, answer in zip(refused, pool.map(rest_ahead,
+                                                           (keys[index] for index in refused))):
+                    answers[index] = answer
+                return answers
+
+            answers = self._each([("compare", base, head) for base, head, _ in comparisons], ahead)
+            wanted = {index: ("compare-files", base, head)
+                      for index, ((base, head, wants), answer) in enumerate(zip(comparisons, answers))
+                      if wants and not isinstance(answer, Exception) and answer["ahead_by"]}
+            listed = self._each(wanted.values(), lambda keys: list(pool.map(compare_files, keys)))
+        for index, files in zip(wanted, listed):
+            answers[index] = (files if isinstance(files, Exception)
+                              else {"ahead_by": answers[index]["ahead_by"], "files": files})
+        return answers
+
+
+    def _rest_compare(self, base: str, head: str) -> dict:
+        """The REST comparison of ``base`` with ``head``, read once."""
+        def load():
+            quoted = "...".join(urllib.parse.quote(part, safe="") for part in (base, head))
+            return self._get(f"/repos/{self.repository}/compare/{quoted}?per_page=1")
+        return self._once(("rest-compare", base, head), load)
 
 
 def _batched(repository: str, reader) -> RepositoryBatch:
