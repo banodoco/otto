@@ -59,9 +59,11 @@ def tips(repository, shas):
     return dict.fromkeys(shas, '2026-12-10T10:30:00Z')
 
 
-def observe(read, *, repository=Repository('org/app'), policies=None, proofs=None, dates=tips):
+def observe(read, *, repository=Repository('org/app'), policies=None, proofs=None, dates=tips,
+            scope=None, local_files=None):
     return repository_changes(repository, read, dates=dates, since=WINDOW.start, end=WINDOW.end,
-                              graph=graph(), proofs=proofs or {}, policies=policies)
+                              graph=graph(), proofs=proofs or {}, policies=policies, scope=scope,
+                              local_files=local_files)
 
 
 def output(changes, scope=None):
@@ -726,6 +728,88 @@ class BrokerHost(unittest.TestCase):
         self.assertEqual(dates, {BrokeredGh.SHA['pushed']: '2026-12-10T10:30:00Z'})
         self.assertEqual(run.calls.count('graphql'), 1)
         sleep.assert_not_called()
+
+
+class LocalCheckoutReads(unittest.TestCase):
+    """A merged pull request's commit is read from the workspace's own checkout."""
+
+    APP = Repository('org/app', role='control')
+
+    def merged(self, number, *, commit='m1', base='main'):
+        row = pull(number, f'work/{number}', base=base, merged='10:00')
+        row['merge_commit_sha'] = commit
+        return row
+
+    def observation(self, local_files):
+        asked = []
+        pages = read_pages([self.merged(1)])
+
+        def read(path):
+            asked.append(path)
+            return pages(path)
+
+        changes, errors = observe(read, repository=self.APP, local_files=local_files)
+        return changes, errors, asked
+
+    def test_a_merged_pull_requests_files_come_from_the_checkout(self):
+        asked = []
+
+        def checkout(sha):
+            asked.append(sha)
+            return ['dev/one.py']
+
+        changes, errors, spent = self.observation(checkout)
+        self.assertEqual(errors, [])
+        self.assertEqual([c.id for c in changes], ['org/app#1', 'org/app#1'])
+        self.assertEqual(asked, ['m1'])
+        self.assertEqual([path for path in spent if '/files' in path], [])
+
+    def test_a_commit_the_checkout_lacks_is_read_from_the_source(self):
+        read = []
+        pages = read_pages([self.merged(1)], files={1: ['dev/one.py']})
+
+        def source(path):
+            read.append(path)
+            return pages(path)
+
+        changes, errors = observe(source, repository=self.APP, local_files=lambda sha: None)
+        self.assertEqual(errors, [])
+        self.assertEqual([path for path in read if '/files' in path],
+                         ['/repos/org/app/pulls/1/files?per_page=100&page=1'])
+        self.assertEqual([c.role for c in changes], ['control', 'control'])
+
+    def test_the_checkout_answer_and_the_source_answer_agree(self):
+        local, errors, _ = self.observation(lambda sha: ['dev/projects/one/plan.md'])
+        self.assertEqual(errors, [])
+        remote, errors = observe(read_pages([self.merged(1)],
+                                            files={1: ['dev/projects/one/plan.md']}),
+                                 repository=self.APP)
+        self.assertEqual(errors, [])
+        self.assertEqual([(c.id, c.step, c.scope, c.role) for c in local],
+                         [(c.id, c.step, c.scope, c.role) for c in remote])
+
+
+class ImmutableFileLists(unittest.TestCase):
+    """A merged pull request's file list can never change, so the source is told which can."""
+
+    APP = Repository('org/app', role='control')
+
+    def test_merged_pull_requests_are_asked_for_as_immutable(self):
+        seen = []
+        pages = read_pages([pull(1, 'work/a', merged='10:00'), pull(2, 'work/b')],
+                           files={1: ['dev/one.py'], 2: ['dev/two.py']})
+
+        def read(endpoint, *, immutable=False):
+            seen.append((endpoint, immutable))
+            return pages(endpoint)
+
+        changes, errors = repository_changes(self.APP, read, dates=tips, since=WINDOW.start,
+                                            end=WINDOW.end, graph=graph(), proofs={})
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(c.id for c in changes), ['org/app#1', 'org/app#1', 'org/app#2'])
+        self.assertEqual({endpoint: flag for endpoint, flag in seen if '/files' in endpoint},
+                         {'/repos/org/app/pulls/1/files?per_page=100&page=1': True,
+                          '/repos/org/app/pulls/2/files?per_page=100&page=1': False})
 
 
 class BatchedReads(unittest.TestCase):

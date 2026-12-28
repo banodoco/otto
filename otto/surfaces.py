@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
-from inspect import getattr_static
+from inspect import getattr_static, signature
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -144,24 +144,30 @@ class RestSource:
     def __init__(self, repository: str, read):
         self.repository = repository
         self._read = read
+        #: Whether the reader knows an immutable resource by name; ``otto.gh.read`` does.
+        self._immutable = _takes(read, 'immutable')
 
     def prefetch(self, since, page_cap, branch_page_cap):
         """Path-by-path reads are made as they are asked for."""
 
-    def _get(self, path):
-        return self._read(f'/repos/{self.repository}/{path}')
+    def _get(self, path, *, immutable=False):
+        endpoint = f'/repos/{self.repository}/{path}'
+        if immutable and self._immutable:
+            return self._read(endpoint, immutable=True)
+        return self._read(endpoint)
 
-    def _page(self, path, number):
-        rows = self._get(path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}&page={number}')
+    def _page(self, path, number, *, immutable=False):
+        rows = self._get(path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}&page={number}',
+                         immutable=immutable)
         if not isinstance(rows, list):
             raise ValueError(f'{self.repository}: invalid {path} response')
         return rows
 
-    def _every_row(self, path, cap):
+    def _every_row(self, path, cap, *, immutable=False):
         """``(rows, complete)``; incomplete only when pages remain beyond the cap."""
         rows = []
         for number in range(1, cap + 1):
-            page_rows = self._page(path, number)
+            page_rows = self._page(path, number, immutable=immutable)
             rows.extend(page_rows)
             if len(page_rows) < PAGE_SIZE:
                 return rows, True
@@ -192,12 +198,17 @@ class RestSource:
         """``{number: row}`` of review state the pull rows lack; a REST listing has no more."""
         return {}
 
-    def files(self, numbers, page_cap):
-        """``{number: (rows, complete) | Exception}``."""
+    def files(self, numbers, page_cap, *, immutable=()):
+        """``{number: (rows, complete) | Exception}``.
+
+        ``immutable`` names the merged pull requests, whose file list GitHub will
+        never change again (see ``otto.gh.read``).
+        """
         found = {}
         for number in numbers:
             try:
-                found[number] = self._every_row(f'pulls/{number}/files', page_cap)
+                found[number] = self._every_row(f'pulls/{number}/files', page_cap,
+                                                immutable=number in immutable)
             except _READ_ERRORS as exc:
                 found[number] = exc
         return found
@@ -239,8 +250,65 @@ def _card_index(project_tasks):
                       re.IGNORECASE), cards
 
 
+def _takes(function, name) -> bool:
+    """Whether ``function`` accepts the keyword ``name``; a mock or a builtin takes none."""
+    try:
+        return name in signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _placement_project(scope):
+    """The project a placement names, or ``None`` for a lane or no placement at all."""
+    if not scope or scope.startswith('lane:'):
+        return None
+    return 'project:' + scope[5:].partition('/')[0] if scope.startswith('task:') else scope
+
+
+def _releases_of(graph, projects):
+    """The releases holding any of ``projects``, by declaration or through one of its lanes."""
+    wanted = set(projects)
+    return frozenset(release for release, lanes in graph.release_lanes.items()
+                     if wanted & (set(graph.release_projects.get(release, ()))
+                                  | {p for lane in lanes for p in graph.lane_projects.get(lane, ())}))
+
+
+def _narrowing(graph, scope):
+    """``(projects, releases)`` a read narrowed to ``scope`` must keep, or ``None``.
+
+    ``None`` — every change is read — for the whole workspace, for a scope this
+    graph does not hold, and for a lane, whose row can carry work another lane
+    landed (``otto.pulse_events``' ``landed_by``). A narrowed read may only drop
+    what it can prove belongs elsewhere: a change placed in a project outside
+    ``projects``, or an ambiguous one whose candidate homes are all outside
+    ``projects`` and whose named release is outside ``releases``.
+    """
+    if not scope or scope == graph.workspace:
+        return None
+    if scope.startswith('task:'):
+        project = graph.project_of(scope)
+        return None if project is None else (frozenset((project,)),
+                                             _releases_of(graph, (project,)))
+    if scope not in graph.scopes or scope in graph.lane_projects:
+        return None
+    if scope in graph.project_tasks:
+        projects = frozenset((scope,))
+    else:
+        lanes = graph.release_lanes.get(scope, ())
+        # A release holds its declared members, its lanes' projects and the
+        # unlaned projects only it declares, exactly as its rows count them.
+        unlaned = {p for p in graph.unassigned
+                   if tuple(r for r, held in graph.release_projects.items() if p in held) == (scope,)}
+        projects = frozenset(unlaned | set(graph.release_projects.get(scope, ()))
+                             | {p for lane in lanes for p in graph.lane_projects.get(lane, ())})
+    releases = frozenset((scope,)) if scope.startswith('release:') \
+        else _releases_of(graph, projects)
+    return projects, releases
+
+
 def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None,
-                       source=None, zoom=None, on_progress: Callable[[str], None] | None = None):
+                       source=None, zoom=None, on_progress: Callable[[str], None] | None = None,
+                       scope=None, local_files=None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
     ``dates(repository, shas)`` returns ``{sha: commit time}`` in bulk; only
@@ -258,6 +326,15 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     A change is placed by the strongest evidence that names exactly one owner, in
     the order of :data:`ATTRIBUTION_BASES`; titles are never read, and a lane is
     never taken to mean one of its projects.
+
+    ``scope`` narrows the read (see :func:`_narrowing`): a push or a pull request
+    the branch names prove belongs elsewhere is never dated, compared or listed,
+    so a reader asking about one release or project spends nothing on the rest.
+    Only what is *proved* elsewhere is dropped — anything ambiguous, and every
+    change of the scope itself, is read as before. ``local_files(sha)``, when
+    given, answers a merged pull request's changed paths from the workspace's own
+    git checkout, or ``None`` for a commit it does not hold, which is then read
+    from the source as usual.
     """
     repo = repository.ref
     if source is None:
@@ -269,10 +346,10 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     trunk = policies.trunk if policies else 'main'
     scopes = (*graph.project_tasks, *graph.lane_projects)
     assigned = {}
-    for scope in graph.project_tasks:
-        policy = policies.policy_for(scope.partition(':')[2]) if policies else None
+    for project in graph.project_tasks:
+        policy = policies.policy_for(project.partition(':')[2]) if policies else None
         if policy:
-            assigned[scope] = policy
+            assigned[project] = policy
     # A dedicated base keeps a project's pull requests off the trunk.
     dedicated = {scope for scope, policy in assigned.items() if policy.base != trunk}
     on_trunk = frozenset(graph.project_tasks) - dedicated if dedicated else None
@@ -397,6 +474,21 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     def paths(files):
         return [row[key] for row in files for key in ('filename', 'previous_filename') if key in row]
 
+    reading = _narrowing(graph, scope)
+
+    def keeps(placed, release):
+        """Whether a change so placed, and released there, could belong to ``scope``."""
+        if reading is None or placed is None:
+            return True
+        projects, releases = reading
+        home = _placement_project(placed[0])
+        if home is not None and home not in projects and not open_to_files(placed):
+            return False
+        candidates = placed[2]
+        # An empty candidate set is no proof: it says only that the names were silent.
+        return not (candidates and candidates.isdisjoint(projects)
+                    and (release is None or release not in releases))
+
     # A promotion advances its contents, not a second, synthetic deliverable.
     merged = {}
     promotions = []
@@ -450,14 +542,36 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                          merger=(pr.get('merged_by') or {}).get('login') or '',
                          **_review_state(pr))
             kept.append((number, branch, base, created, closed, accepted, shown,
-                         attribution(branch, base, head, local)))
+                         attribution(branch, base, head, local), pr.get('merge_commit_sha')))
         except (KeyError, TypeError, ValueError) as exc:
             errors.append(f'{repo}: {exc}')
-    wanted = [row[0] for row in kept if needs_paths or open_to_files(row[-1])]
-    if wanted:
-        report(f'{repo}: reading the changed files of {len(wanted)} of {len(kept)} pull requests')
-    listed = source.files(wanted, PAGE_CAP) if wanted else {}
-    for number, branch, base, created, closed, accepted, shown, placed in kept:
+    def wanted_row(row):
+        """Whether this pull request's files are read: needed, or not provably out of scope."""
+        if needs_paths:
+            return True
+        return open_to_files(row[7]) and keeps(row[7], release_of(row[2], row[1]))
+
+    wanted = [row[0] for row in kept if wanted_row(row)]
+    chosen = frozenset(wanted)
+    local = {}
+    if local_files is not None:
+        # A merged pull request's commit is in the workspace's own checkout already.
+        for row in kept:
+            if row[0] not in chosen or row[5] is None or not row[8]:
+                continue
+            found = local_files(row[8])
+            if found is not None:
+                local[row[0]] = ([{'filename': path} for path in found], True)
+    pending = [number for number in wanted if number not in local]
+    if pending:
+        report(f'{repo}: reading the changed files of {len(pending)} of {len(kept)} pull requests')
+    settled = frozenset(row[0] for row in kept if row[5] is not None)
+    if pending and _takes(getattr(source, 'files', None), 'immutable'):
+        listed = source.files(pending, PAGE_CAP, immutable=settled)
+    else:
+        listed = source.files(pending, PAGE_CAP) if pending else {}
+    listed = {**listed, **local}
+    for number, branch, base, created, closed, accepted, shown, placed, _commit in kept:
         key = f'{repo}#{number}'
         try:
             found = listed.get(number, ((), True))
@@ -474,8 +588,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 role = 'deliverable'
             if complete and open_to_files(placed):
                 placed = by_files(placed, names)
-            scope, basis, candidates = placed
-            change = Change(key, 'in-review', created, scope, role, branch, base,
+            placed_scope, basis, candidates = placed
+            change = Change(key, 'in-review', created, placed_scope, role, branch, base,
                             closed or accepted, candidates=candidates,
                             release=release_of(base, branch), attribution_basis=basis, **shown)
             changes.append(change)
@@ -526,14 +640,27 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                     committed[head] = date
         except (KeyError, TypeError) as exc:
             errors.append(f'{repo}: {exc}')
-    if undated := [head for _, head in unexamined if head not in committed]:
+    # A placement costs no read, so a branch the names prove is out of scope is
+    # dropped before its tip is dated: the narrowed read never compares it.
+    # Unnarrowed, nothing is placed here and the loop below places as it always did.
+    placed_of = {}
+    if reading is not None:
+        for branch, head in unexamined:
+            try:
+                placed_of[(branch, head)] = attribution(branch, '', head)
+            except _READ_ERRORS as exc:
+                errors.append(f'{repo}: {exc}')
+                placed_of[(branch, head)] = None  # reported here; never placed again
+    tracked = unexamined if reading is None else [
+        row for row in unexamined if keeps(placed_of.get(row), release_of('', row[0]))]
+    if undated := [head for _, head in tracked if head not in committed]:
         try:
             committed.update(dates(repo, undated))
         except (OSError, RuntimeError, ValueError) as exc:
             errors.append(str(exc))
-            unexamined = [(branch, head) for branch, head in unexamined if head in committed]
+            tracked = [(branch, head) for branch, head in tracked if head in committed]
     pushed = []
-    for branch, head in unexamined:
+    for branch, head in tracked:
         try:
             at = instant(committed[head])
         except (KeyError, TypeError, ValueError):
@@ -549,7 +676,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     compared, comparisons = [], []
     for at, branch, head in pushed[:COMPARE_CAP]:
         try:
-            placed = attribution(branch, '', head)
+            placed = placed_of.get((branch, head)) if placed_of else attribution(branch, '', head)
+            if placed is None:
+                continue  # its placement failed above, and was reported there
             scope = placed[0]
             home = graph.project_of(scope) if scope and scope.startswith('task:') else scope
             policy = assigned.get(home)
@@ -576,8 +705,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 role = classify(repository, names)
                 if complete and open_to_files(placed):
                     placed = by_files(placed, names)
-                scope, basis, candidates = placed
-                changes.append(Change(f'{repo}:{branch}', 'in-progress', at, scope, role, branch, base,
+                placed_scope, basis, candidates = placed
+                changes.append(Change(f'{repo}:{branch}', 'in-progress', at, placed_scope, role,
+                                      branch, base,
                                       candidates=candidates, release=release_of(base, branch),
                                       attribution_basis=basis))
         except _READ_ERRORS as exc:
