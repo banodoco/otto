@@ -652,7 +652,7 @@ def github_cli_api(method, endpoint, payload=None, *, credentials=None):
 
 
 def _parse_gh_paginated_pages(out):
-    """Parse concatenated JSON arrays from ``gh api --paginate`` (no ``--slurp``)."""
+    """Parse one JSON array per response from ``gh api --paginate --jq .``."""
     decoder = json.JSONDecoder()
     pages = []
     index = 0
@@ -681,7 +681,10 @@ def _github_cli_api_pages(endpoint):
     if (not isinstance(endpoint, str) or not endpoint.startswith("/")
             or endpoint.startswith("//") or any(c.isspace() for c in endpoint)):
         raise ValueError("invalid GitHub board request")
-    status, out = _gh_run(["api", "--hostname", "github.com", endpoint, "--paginate"])
+    # Plain --paginate can join REST arrays on piped stdout. gh evaluates
+    # the identity filter per response, preserving the 100-item page bound.
+    status, out = _gh_run(["api", "--hostname", "github.com", endpoint,
+                           "--paginate", "--jq", "."])
     if status != 0:
         raise ValueError("GitHub board request could not be verified")
     return _parse_gh_paginated_pages(out)

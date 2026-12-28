@@ -944,18 +944,21 @@ class FakeGh:
     def api(self, command):
         test = self.test
         test.assertEqual(command[2:4], ["--hostname", "github.com"])
-        paginate = len(command) == 6 and command[5] == "--paginate"
-        if not paginate:
-            test.assertEqual(len(command), 5)
+        flags = command[5:]
+        test.assertIn(flags, ([], ["--paginate"], ["--paginate", "--jq", "."]))
         path, _, query = command[4].partition("?")
         query = dict(pair.split("=", 1) for pair in query.split("&") if pair)
         state = test.load()
         if path == "/repos/" + REPO:
             return FakeGhResult(0, json.dumps({"full_name": REPO}))
-        if path == ISSUES:
-            return self.all_pages(state["issues"], query) if paginate else self.page(state["issues"], query)
-        if path == COMMENTS:
-            return self.all_pages(state["comments"], query) if paginate else self.page(state["comments"], query)
+        if path in (ISSUES, COMMENTS):
+            items = state["issues" if path == ISSUES else "comments"]
+            if not flags:
+                return self.page(items, query)
+            # With captured stdout, plain gh joins REST arrays into one list.
+            if flags == ["--paginate"]:
+                return FakeGhResult(0, json.dumps(items))
+            return self.all_pages(items, query)
         if path.startswith(ISSUES + "/comments/") and path.rsplit("/", 1)[-1].isdigit():
             comment_id = int(path.rsplit("/", 1)[-1])
             for item in state["comments"]:
@@ -980,7 +983,7 @@ class FakeGh:
         if not items:
             return FakeGhResult(0, "[]")
         chunks = [json.dumps(items[i:i + per]) for i in range(0, len(items), per)]
-        return FakeGhResult(0, "".join(chunks))
+        return FakeGhResult(0, "\n".join(chunks))
 
     def issue(self, command):
         test = self.test
@@ -1711,12 +1714,24 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in found], [5249])
         api_calls = [c for c in self.load()["calls"] if c[1] == "api"]
         self.assertEqual(len(api_calls), 1)
-        self.assertEqual(api_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate"])
+        self.assertEqual(api_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate", "--jq", "."])
+
+    def test_marker_on_second_page_blocks_a_new_send(self):
+        self.board_issue()
+        comments = [{"id": 5000 + i, "body": "earlier"} for i in range(100)]
+        comments.append({"id": 5100, "body": "message\n\n" + MARK})
+        self.seed(comments=comments)
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertFalse(receipt.ok)
+        self.assertIn("existing board marker", " ".join(receipt.errors))
+        self.assertEqual(self.load()["comments"], comments)
 
     def test_paginated_candidates_rejects_malformed_stream_fail_closed(self):
         for bad in ("", "   ", '{"not": "a list"}', "[{}]garbage", json.dumps([{}] * 101)):
             with self.assertRaises(ValueError):
                 self.effects._parse_gh_paginated_pages(bad)
+        with self.assertRaisesRegex(ValueError, "exceeded bounded pagination"):
+            self.effects._parse_gh_paginated_pages("[]\n" * 10001)
         with patch.object(self.effects, "_gh_run", return_value=(4, "[]")):
             with self.assertRaisesRegex(ValueError, "could not be verified"):
                 self.effects._github_cli_api_pages(COMMENTS + "?per_page=100")
@@ -1745,7 +1760,8 @@ class GhCliTransportTests(unittest.TestCase):
             if c[1] == "api" and c[4].startswith(COMMENTS)
         ]
         self.assertEqual(len(enrollment_calls), 1)
-        self.assertEqual(enrollment_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate"])
+        expected = [COMMENTS + "?per_page=100", "--paginate", "--jq", "."]
+        self.assertEqual(enrollment_calls[0][4:], expected)
 
         before_post = len(self.load()["calls"])
         receipt = self.run_effects(effect)
@@ -1756,7 +1772,7 @@ class GhCliTransportTests(unittest.TestCase):
         ]
         self.assertTrue(post_list_calls)
         self.assertTrue(
-            all(c[4:] == [COMMENTS + "?per_page=100", "--paginate"] for c in post_list_calls),
+            all(c[4:] == expected for c in post_list_calls),
             post_list_calls,
         )
         store = self.effects._BoardRoutingStore(self.store_path)
@@ -1771,7 +1787,7 @@ class GhCliTransportTests(unittest.TestCase):
         ]
         self.assertLess(len(second_list_calls), len(post_list_calls))
         self.assertTrue(
-            all(c[4:] == [COMMENTS + "?per_page=100", "--paginate"] for c in second_list_calls),
+            all(c[4:] == expected for c in second_list_calls),
             second_list_calls,
         )
 
