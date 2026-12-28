@@ -50,7 +50,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping
 
-from .. import boards, comms
+from ..packs.boards import boards, comms
 from ..wake import JOB_ABSENT, JOB_UNKNOWN, WakeRoute
 from .github_authority import COORDINATOR, WORKER, lease_key
 
@@ -375,7 +375,7 @@ def _interrupting(comment: Any, *, line: str) -> Any:
 
     A Quick-chat post is written straight to its issue, so it carries no
     ``@line``/``@interrupt`` witness -- that witness is written only by
-    ``otto.comms.plan_send`` -- and the shared ``LaunchOnWake.deliver_one`` reads
+    ``otto.packs.boards.comms.plan_send`` -- and the shared ``LaunchOnWake.deliver_one`` reads
     it to decide whether a delivered post may wake. The poll owns that decision
     for its own thread: an open thread admits a launch, so a post with no witness
     of its own is stamped with the thread's interrupt before the adapter sees it.
@@ -861,7 +861,7 @@ def is_owner_only_envelope(message: Any) -> bool:
     This is the *classification* the coordinator must respect, derived from the
     message itself -- its ``to``/``to_role`` recipient -- never from a
     caller-supplied ``answers_owner_only`` flag.  Both a
-    :class:`otto.boards.BoardMessage` and a raw mapping are understood, so the
+    :class:`otto.packs.boards.boards.BoardMessage` and a raw mapping are understood, so the
     same rule binds the terminal's parsed envelope and a wire row.  A message
     whose recipient cannot be read is **not** owner-only by this test; the caller
     therefore fails closed by combining it with the explicit flag (see

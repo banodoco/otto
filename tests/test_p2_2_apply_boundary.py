@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from otto import effects, release_train, transitions
+from otto import effects, transitions
+from otto.packs.delivery import release_train
 from otto.application import (Authority, AuthorityMap, CommitJournal, ResourceGrant,
                               ResourceKey, apply, change_identity)
 from otto.config import load_workspace

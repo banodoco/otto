@@ -34,10 +34,7 @@ from otto import templates
 from otto.config import load_workspace, upgrade_declaration
 from otto.declarations import Invocation, load_rule_registry
 from otto.permissions import parse_source, rule_content_hash
-from otto.software_lifecycle import (DECISION_AUTHORITY, LEAD_ROLE, OWNER_ROLE,
-                                     bounded_delegation, invocation_scope,
-                                     owner_decision_findings, read_lifecycle,
-                                     trusted_delegation)
+from otto.packs.delivery.software_lifecycle import DECISION_AUTHORITY, LEAD_ROLE, OWNER_ROLE, bounded_delegation, invocation_scope, owner_decision_findings, read_lifecycle, trusted_delegation
 from otto.transitions import invoke
 from otto.views import _open_decisions, render_now_lifecycle
 
@@ -509,7 +506,7 @@ class SelectionAndUpgradeTests(unittest.TestCase):
         selected = load_workspace(root)
         self.assertEqual(selected.config.transitions.packaged, "software")
         self.assertEqual(load_rule_registry(selected).readers["software.lifecycle"]
-                         .func.__module__, "otto.software_lifecycle")
+                         .func.__module__, "otto.packs.delivery.software_lifecycle")
 
     def test_a_pinned_upgrade_moves_the_pin_and_keeps_the_scope(self):
         current = templates.organisation_bundle("software")
@@ -544,7 +541,7 @@ class SelectionAndUpgradeTests(unittest.TestCase):
             upgraded = load_workspace(root)
         self.assertEqual(upgraded.config.organisation.version, "2")
         self.assertEqual(load_rule_registry(upgraded).readers["software.lifecycle"]
-                         .func.__module__, "otto.software_lifecycle")
+                         .func.__module__, "otto.packs.delivery.software_lifecycle")
         for name in MANIFESTS:
             self.assertIn("decision-authority",
                           proposed.contents[f"templates/dispatch/{name}.toml"])

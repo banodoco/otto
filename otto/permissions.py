@@ -1135,7 +1135,7 @@ def escalation_for(ledger, *, actor, config=None, resolve=None, amount=None, at=
     The ledger decides that an escalation exists; the comms side decides to whom
     it goes. ``config`` is the workspace's comms declaration, read duck-typed so
     this module imports nothing from the comms stratum; ``resolve`` is the comms
-    side's own resolver - ``otto.correspondence.resolve_declared_line``, bound by
+    side's own resolver - ``otto.packs.boards.correspondence.resolve_declared_line``, bound by
     the caller to the same config, role and binding - called with the line name
     this join selects. A role with no ``ask_*`` act returns ``None``; a role whose
     escalating line is undeclared, unbound or ambiguous returns an unresolved

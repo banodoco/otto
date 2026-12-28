@@ -2,8 +2,8 @@
 delivery ``Milestone`` rows.
 
 The join is proved two ways.  The gate itself is exercised over explicit
-:class:`otto.release_train.PackState` values, so every refusal is pinned to the
-pack it names; and :func:`otto.release_train.pack_states` is exercised over a
+:class:`otto.packs.delivery.release_train.PackState` values, so every refusal is pinned to the
+pack it names; and :func:`otto.packs.delivery.release_train.pack_states` is exercised over a
 real disposable workspace carrying tracked provenance shards and a declared tool,
 with the application layer's own readers injected (the module's stratum may not
 import ``application``: §2), so the due verdict is the one due queue
@@ -18,28 +18,13 @@ import time
 import unittest
 
 from otto import adaptations as A
-from otto import config, pack_cli, release_train as R, templates, tool_runner, wake
+from otto import config, pack_cli, templates, tool_runner, wake
+from otto.packs.delivery import release_train as R
 from otto.config import load_workspace
-from otto.delivery_guards import MILESTONES, _qualification_policy
+from otto.packs.delivery.delivery_guards import MILESTONES, _qualification_policy
 from otto.pack_manifest import load_pack, pack_digest
-from otto.release_graph import dumps as graph_dumps
-from otto.release_train import (
-    CORE_GATES,
-    DEFAULT_GATES,
-    GRAPH_GATE,
-    MILESTONE_HEADERS,
-    PACK_GATE,
-    RETIRING,
-    SCOPE_GATE,
-    InvalidTrainError,
-    PackState,
-    adapted_packs,
-    insert_milestones,
-    milestone_rows,
-    pack_states,
-    packs_adapted_gate,
-    publish,
-)
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_train import CORE_GATES, DEFAULT_GATES, GRAPH_GATE, MILESTONE_HEADERS, PACK_GATE, RETIRING, SCOPE_GATE, InvalidTrainError, PackState, adapted_packs, insert_milestones, milestone_rows, pack_states, packs_adapted_gate, publish
 from tests.test_release_train import OWNER, TrainTestCase
 
 RELEASE_RECORD = templates.PACKAGE_ROOT / "templates" / "delivery" / "release.md"
@@ -139,8 +124,8 @@ class PackGateTests(TrainTestCase):
 
     def test_a_core_only_train_publishes_with_no_default_provider(self):
         # MR-4: the core gates are built here, so a train that declares only
-        # them resolves and publishes with no `otto.landing_scope` /
-        # `otto.consumer_contract` provider installed at all.
+        # them resolves and publishes with no `otto.packs.delivery.landing_scope` /
+        # `otto.packs.delivery.consumer_contract` provider installed at all.
         graph, _ = self.graph()
         text = graph_dumps(graph)
         manifest = self.frozen(graph=graph, gates=CORE_GATES,

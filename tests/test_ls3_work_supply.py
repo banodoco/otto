@@ -4,7 +4,7 @@ The owner writes one **ordered** approved-project reference list in
 ``strategy.md`` and names its accountable writer; the supply read joins that
 order to the workspace's accepted scope, current lane membership,
 prerequisites, holds and custody, and resolves it against **trusted effective
-authority** (``otto.permissions`` through ``otto.software_lifecycle``) -- never
+authority** (``otto.permissions`` through ``otto.packs.delivery.software_lifecycle``) -- never
 a ledger file the declaration does not enrol. The existing ``FEED`` check-in
 word is routed as a **non-authorizing signal and ask**: ``DRAIN`` wins, an
 unknown measurement authorizes nothing, and a missing, expired or revoked
@@ -21,13 +21,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from otto.checkin import render_flow
+from otto.packs.boards.checkin import render_flow
 from otto.config import load_skill_config, load_workspace
 from otto.permissions import parse_source, rule_content_hash
 from otto.skills.documents import (discover_documents, read_document,
                                    validate_documents)
-from otto.work_supply import (ORDER_HEADING, read_order, read_supply,
-                              route_flow)
+from otto.packs.delivery.work_supply import ORDER_HEADING, read_order, read_supply, route_flow
 
 REPO = Path(__file__).resolve().parents[1]
 DEVELOPMENT = REPO / "dev"

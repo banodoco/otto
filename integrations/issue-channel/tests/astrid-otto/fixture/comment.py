@@ -13,7 +13,7 @@ The spec is a JSON object with ``op`` of ``add``, ``edit``, ``raw``,
   set-body   board, body (replace one issue body, e.g. to add a rollover marker)
   add-issue  number, title, body (create the continuation segment issue)
 
-Envelopes are built with the pinned Otto ``otto.boards`` vocabulary. Prints a
+Envelopes are built with the pinned Otto ``otto.packs.boards.boards`` vocabulary. Prints a
 JSON result on stdout.
 """
 from __future__ import annotations

@@ -13,7 +13,7 @@ and content before constructing a Confirmation. A list miss is not proof.
 No provider, consent policy, credential retrieval or clock is built into Otto.
 
 The typed port carries a payload and an operation identity produced by the
-calling codec — for boards that is ``otto.boards`` (its canonical envelope
+calling codec — for boards that is ``otto.packs.boards.boards`` (its canonical envelope
 and ``message_marker``) as the first-party codec behind the Commit contract.
 This module never parses or formats a provider's message grammar itself.
 """

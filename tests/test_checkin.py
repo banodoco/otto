@@ -10,10 +10,7 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, EVIDENCE_FIELDS,
-                          blocker_identities, is_unchanged, lint_checkin, lint_flow_lines,
-                          normalize_identity, parse_checkin, parse_evidence, parse_flow,
-                          parse_pulse, render_checkin, render_dive_brief, render_flow)
+from otto.packs.boards.checkin import CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, EVIDENCE_FIELDS, blocker_identities, is_unchanged, lint_checkin, lint_flow_lines, normalize_identity, parse_checkin, parse_evidence, parse_flow, parse_pulse, render_checkin, render_dive_brief, render_flow
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (

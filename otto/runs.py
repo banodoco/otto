@@ -22,7 +22,7 @@ from pathlib import Path
 import json
 
 from .config import read_declaration
-from .delivery_guards import RUN_CONTEXT, SELECTION, inspect_current_delivery, validate_planning_trust
+from .packs.delivery.delivery_guards import RUN_CONTEXT, SELECTION, inspect_current_delivery, validate_planning_trust
 
 
 IDENTITY_FIELDS = ("repository", "ref", "source")

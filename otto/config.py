@@ -22,9 +22,9 @@ from uuid import uuid4
 from types import MappingProxyType, ModuleType
 from typing import Callable, Iterable, Mapping, Union
 
-from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
+from .packs.boards.boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
-from .lifecycle import CATEGORIES, DATE_ROLES
+from .packs.delivery.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
@@ -1230,7 +1230,7 @@ class WorkspaceReader:
     def registrations(self, kinds):
         data = self.data
         if "delivery" in data:
-            from .delivery_guards import validate_planning_trust
+            from .packs.delivery.delivery_guards import validate_planning_trust
             try:
                 validate_planning_trust(data["delivery"])
             except ValueError as exc:
@@ -1514,7 +1514,7 @@ class WorkspaceReader:
                 if section == "boards":
                     # Validate the optional field declaration at its authored
                     # type location, using the same registry as post/read.
-                    from .boards import body_form_registry
+                    from .packs.boards.boards import body_form_registry
                     body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
@@ -1954,8 +1954,8 @@ class WorkspaceReader:
         neither table keeps today's behaviour exactly.
         """
 
-        from .boards import INTERRUPT_TYPES
-        from .correspondence import LINE_PURPOSES
+        from .packs.boards.boards import INTERRUPT_TYPES
+        from .packs.boards.correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)
@@ -2180,8 +2180,8 @@ class WorkspaceReader:
             self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
         if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
             self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
-        from .dispatch_config import load_manifest
-        from .dispatch_ports import validate_board_forms
+        from .packs.delivery.dispatch_config import load_manifest
+        from .packs.delivery.dispatch_ports import validate_board_forms
         manifest = load_manifest(path, display_path=authored)
         try:
             validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))

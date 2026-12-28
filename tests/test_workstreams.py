@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 from otto.cli import main
 from otto.skills import SkillConfig
-from otto.workstreams import render_workstreams, search_workstreams
+from otto.packs.guidance.workstreams import render_workstreams, search_workstreams
 
 
 class WorkstreamTests(unittest.TestCase):

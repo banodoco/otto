@@ -55,10 +55,10 @@ OLD_DELTAS = (
      '        elif row.task_id in seen:\n'
      '            report(f"duplicate task ID {row.task_id!r}")\n',
      ""),
-    ("otto/boards.py",
+    ("otto/packs/boards/boards.py",
      r'    separator = re.search(r"\r?\n\r?\n", text)',
      r'    separator = re.search(r"\n\n", text)'),
-    ("otto/agent_tests.py",
+    ("otto/packs/guidance/agent_tests.py",
      '    if not report:\n'
      '        raise EmptyActorReport(f"{case.id}: empty actor report; no behavioral verdict")\n',
      ""),
@@ -121,7 +121,7 @@ BOARD_PROBE = """
 from dataclasses import asdict
 import json
 from pathlib import Path
-from otto.boards import BoardFormatError, format_message, parse_message
+from otto.packs.boards.boards import BoardFormatError, format_message, parse_message
 from otto.config import load_workspace
 
 extensions = load_workspace(Path.cwd()).config.board_type_extensions
@@ -146,7 +146,9 @@ import json
 from pathlib import Path
 import sys
 import otto
-from otto import agent_tests, boards, cli, templates
+from otto import cli, templates
+from otto.packs.boards import boards
+from otto.packs.guidance import agent_tests
 print(json.dumps({
     "version": otto.__version__,
     "distribution": importlib.metadata.version("banodoco-otto"),

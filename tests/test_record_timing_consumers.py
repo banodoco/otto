@@ -12,7 +12,7 @@ from otto.dated_calendar import compare_calendar
 from otto.dated_portfolio import portfolio
 from otto.dated_work import snapshot
 from otto.ids import RecordRef
-from otto.time_snapshot import build_snapshot
+from otto.packs.delivery.time_snapshot import build_snapshot
 
 AT = "2027-01-11T09:00:00Z"
 DEADLINE = "2027-01-12T00:00:00.123456+05:30"

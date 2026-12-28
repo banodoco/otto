@@ -73,7 +73,7 @@ class ReviewBudgetTests(unittest.TestCase):
         return budget.run("start", dict(REQUEST, **changes), {})
 
     def test_reserved_reopens_one_committed_round_without_new_authority(self):
-        from otto.dispatch_review import ReviewRequest, start_review
+        from otto.packs.delivery.dispatch_review import ReviewRequest, start_review
         request = ReviewRequest(**REQUEST)
         launches = []
         ports = dict(record=budget.run, authorize=lambda _: {"author"}, launch=launches.append)

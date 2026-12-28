@@ -241,9 +241,15 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(RELATIVE_PACK.parts, ("packs", "astrid-friction-scout"))
 
     def test_pack_does_not_shadow_the_otto_packs_module(self):
-        # PK-3 creates otto/packs.py; an otto/packs/ package would shadow it.
-        self.assertFalse((ROOT / "otto" / "packs").exists())
+        # PK-3 moved otto/packs.py to otto/pack_cli.py, and the P3-4 GO
+        # co-locates the first-party packs under otto/packs/**: that directory
+        # is intended, and this repo-root example pack (packs/<name>) stays a
+        # distinct path from otto/packs/<id> — neither shadows the other.
+        first_party = (ROOT / "otto" / "packs").resolve()
+        example = (ROOT / RELATIVE_PACK).resolve()
+        self.assertTrue(first_party.is_dir(), "otto/packs is the first-party pack directory")
         self.assertEqual(RELATIVE_PACK.parts[0], "packs")
+        self.assertNotEqual(first_party, example.parent)
 
 
 if __name__ == "__main__":

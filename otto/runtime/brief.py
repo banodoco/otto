@@ -59,7 +59,7 @@ from .context import (
     resolve_check_in_policy,
 )
 
-from ..comms_inbox import inbox_view, render_inbox
+from ..packs.boards.comms_inbox import inbox_view, render_inbox
 from ..task_events import REF_PREFIX, TaskState, live_task_states, overlay_brief_rows
 
 __all__ = [
@@ -1670,7 +1670,7 @@ def render_brief(
     inbox_now=None,
     # The live projection (CL-3): the recipient-unfiltered board read and the
     # disposable hosts.json store. When both are given, ``inbox_rows`` is built
-    # here by :func:`otto.comms_inbox.inbox_view` (which calls ``project_inbox``)
+    # here by :func:`otto.packs.boards.comms_inbox.inbox_view` (which calls ``project_inbox``)
     # rather than passed in, so the projection is never dead code.
     inbox_messages: Sequence | None = None,
     inbox_store=None,

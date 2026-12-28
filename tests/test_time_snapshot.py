@@ -8,7 +8,7 @@ import unittest
 from otto.ids import RecordRef, SourceLocation
 from otto.core.records import Record
 from otto.records import RecordBatch
-from otto.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
+from otto.packs.delivery.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
 
 
 def row(key, **overrides):

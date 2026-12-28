@@ -21,8 +21,8 @@ IDS = ("completion-assessment", "gap-boundary", "planning-evidence",
 # judgement. Neither these example headings nor the ledger syntax are defaults.
 ADAPTER = '''
 from otto.checks import software_decision_checks
-from otto.dispatch_review import ReviewRequest, ReviewReport
-from otto.dispatch_types import TaskState
+from otto.packs.delivery.dispatch_review import ReviewRequest, ReviewReport
+from otto.packs.delivery.dispatch_types import TaskState
 from otto.markdown import key_value_lines, section
 from otto.records import Record
 from otto.templates import read_task_rows

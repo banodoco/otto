@@ -29,7 +29,7 @@ from otto.config import load_workspace
 from otto.declarations import (EveryValue, Invocation, LIFECYCLE_COMMANDS, StateRead,
                                _resolve_inputs, _trusted_lifecycle_state,
                                declaration_stems, load_rule_registry)
-from otto.delivery_guards import delivery_selected
+from otto.packs.delivery.delivery_guards import delivery_selected
 from otto.transitions import DELIVERY_LIFECYCLE, invoke, resolve_packed
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -342,7 +342,7 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
             "OTTO_BOARD_POSTER": "fixture-poster", "GH_TOKEN": "fake-board-token"})
         env.start()
         self.addCleanup(env.stop)
-        for target, kwargs in (("otto.delivery_guards._git", {"side_effect": _read_git}),
+        for target, kwargs in (("otto.packs.delivery.delivery_guards._git", {"side_effect": _read_git}),
                                ("otto.effects.github_api",
                                 {"side_effect": _offline_board_api})):
             patcher = patch(target, **kwargs)

@@ -24,7 +24,8 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
-from otto import cli, delivery_guards, templates
+from otto import cli, templates
+from otto.packs.delivery import delivery_guards
 from otto.config import load_workspace
 from otto.skills import SkillConfig
 from otto.skills.documents import discover_documents

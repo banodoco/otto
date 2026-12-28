@@ -7,10 +7,7 @@ import tomllib
 
 from otto.config import load_workspace, DeclarationSourceMap
 from otto.declarations import discover, load_rule_registry, Invocation, StateRead
-from otto.dispatch_config import (parse_manifest, parse_decision_kinds, parse_known_red,
-                                  parse_health_thresholds, parse_obligations, parse_signals,
-                                  parse_views, parse_routes, parse_pools,
-                                  parse_cadence_reference, missing_signal_routes)
+from otto.packs.delivery.dispatch_config import parse_manifest, parse_decision_kinds, parse_known_red, parse_health_thresholds, parse_obligations, parse_signals, parse_views, parse_routes, parse_pools, parse_cadence_reference, missing_signal_routes
 from otto.ids import LocatedError
 from test_dispatch_events import manifest_raw, SRC, World, CASES
 
@@ -33,7 +30,7 @@ RESERVE = "Reserve an attempt.\\n@body-fields: payload"
 """
 OPT_IN = '\n[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n'
 ADAPTER = """from otto.declarations import RuleRegistry
-from otto.dispatch_ports import bind_dispatch_rules
+from otto.packs.delivery.dispatch_ports import bind_dispatch_rules
 
 def rules(workspace):
     readers = {f"fixture.{name}": lambda invocation: None
@@ -121,8 +118,8 @@ class ConfigFixtures(unittest.TestCase):
             load_rule_registry(self.workspace())
 
     def test_command_decision_kinds_are_located_and_command_bindings_complete(self):
-        from otto.dispatch_decisions import GATE_PREFIX
-        from otto.dispatch_config import parse_command_decision_kinds
+        from otto.packs.delivery.dispatch_decisions import GATE_PREFIX
+        from otto.packs.delivery.dispatch_config import parse_command_decision_kinds
         raw = manifest_raw()
         source = DeclarationSourceMap(SRC, {})
         for kind, prefix in GATE_PREFIX.items():
@@ -186,7 +183,7 @@ class ConfigFixtures(unittest.TestCase):
         self.assertIn("known-red matcher", str(err.exception))
 
     def test_registered_DT_reader_does_not_observe_during_registration(self):
-        with patch("otto.boards.default_board_reader") as hb:
+        with patch("otto.packs.boards.boards.default_board_reader") as hb:
             registry = load_rule_registry(self.workspace())
             hb.assert_not_called()
         self.assertIn("dispatch.snapshot", registry.readers)
@@ -197,7 +194,7 @@ class ConfigFixtures(unittest.TestCase):
         self.assertNotIn("dispatch.snapshot", load_rule_registry(self.workspace(BASE)).readers)
 
     def test_registered_reader_returns_one_snapshot(self):
-        from otto.dispatch_ports import bind_dispatch_rules
+        from otto.packs.delivery.dispatch_ports import bind_dispatch_rules
         from otto.declarations import RuleRegistry
         world = World(CASES["E02"]["input"]["events"][:1])
         workspace = self.workspace()
@@ -206,7 +203,7 @@ class ConfigFixtures(unittest.TestCase):
             ("cards", ports.read_cards), ("actors", ports.read_actors),
             ("authority", ports.read_authority), ("boards", ports.read_boards),
             ("proofs", ports.read_proofs), ("owner", lambda invocation: None))})
-        from otto import boards
+        from otto.packs.boards import boards
         def hb_factory():
             return boards.ConditionalBoardReader(world.transport, scope="fixture")
         registry = bind_dispatch_rules(workspace, raw, hb_reader=hb_factory)
@@ -490,8 +487,8 @@ class AdmissionCoordinatorConfigCases(unittest.TestCase):
         from copy import deepcopy
         from dataclasses import replace
         from tempfile import TemporaryDirectory
-        from otto.dispatch_capacity import CapacityStore, CapacityRefusal
-        from otto.dispatch_config import parse_admission
+        from otto.packs.delivery.dispatch_capacity import CapacityStore, CapacityRefusal
+        from otto.packs.delivery.dispatch_config import parse_admission
         from test_dispatch_admission import raw_manifest, verified_binding, POOL, OTHER_POOL
 
         source = DeclarationSourceMap(SRC, {})
@@ -542,7 +539,7 @@ class AdmissionCoordinatorConfigCases(unittest.TestCase):
 
     def test_admission_binding_registers_without_store_io_and_fails_closed(self):
         from otto.declarations import RuleRegistry
-        from otto.dispatch_ports import bind_capacity_store
+        from otto.packs.delivery.dispatch_ports import bind_capacity_store
         from pathlib import Path
         calls = []
         def unavailable(inv):

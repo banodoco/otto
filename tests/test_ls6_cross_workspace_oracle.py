@@ -17,8 +17,8 @@ Three claims are executed, and nothing else:
 
 1. **Identical neutral semantics.** The neutral typed-row grammar
    (``otto.views``), the supply read and ``FEED``/``DRAIN`` routing
-   (``otto.work_supply``, ``otto.checkin``) and trusted effective authority
-   (``otto.software_lifecycle`` over ``otto.permissions``) produce the declared
+   (``otto.packs.delivery.work_supply``, ``otto.packs.boards.checkin``) and trusted effective authority
+   (``otto.packs.delivery.software_lifecycle`` over ``otto.permissions``) produce the declared
    outcome on **every** witness. ``FEED`` is a non-authorizing signal,
    ``DRAIN`` wins, an unknown measurement authorizes nothing, a missing or
    unknown actor binding is refused, and a carried but unenrolled ledger is
@@ -51,14 +51,13 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from otto import checks, delivery_guards, permissions
-from otto.checkin import FLOW_DECISIONS
+from otto import checks, permissions
+from otto.packs.delivery import delivery_guards
+from otto.packs.boards.checkin import FLOW_DECISIONS
 from otto.config import load_workspace
-from otto.software_lifecycle import (LEAD_ACTIONS, Delegation, bounded_delegation,
-                                     trusted_delegation)
+from otto.packs.delivery.software_lifecycle import LEAD_ACTIONS, Delegation, bounded_delegation, trusted_delegation
 from otto.views import _DECISION_BINDINGS, _open_decisions
-from otto.work_supply import (ApprovedReference, SupplyCandidate, SupplyRead,
-                              read_order, read_supply, route_flow)
+from otto.packs.delivery.work_supply import ApprovedReference, SupplyCandidate, SupplyRead, read_order, read_supply, route_flow
 
 REPO = Path(__file__).resolve().parents[1]
 ORACLE_PATH = REPO / "tests/fixtures/ls6/oracle.toml"

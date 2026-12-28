@@ -12,10 +12,11 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from otto import adherence, cli, health
+from otto import adherence, cli
+from otto.packs.boards import health
 from otto.adherence import Tick, window_key
 from otto.config import load_workspace
-from otto.dispatch_types import BoardCoverage, Card, Finding, ScopeGraph, TaskState
+from otto.packs.delivery.dispatch_types import BoardCoverage, Card, Finding, ScopeGraph, TaskState
 from otto.idle_detection import assess_session_activity
 from otto.policies import BranchPolicy, BranchPolicySet
 from otto.pulse import build_pulse, pulse_slots, render_pulse

@@ -14,17 +14,17 @@ from unittest.mock import patch
 
 from otto.config import load_workspace
 from otto.declarations import ConfirmedResult, discover, validate_declarations
-from otto.delivery import RESOURCES
-from otto.delivery_guards import MergedProof, SoftwareBinding
-from otto.dispatch_capacity import PromotionTarget
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_review import ReviewReport, ReviewRequest
-from otto.dispatch_views import readiness_view
+from otto.packs.delivery.delivery import RESOURCES
+from otto.packs.delivery.delivery_guards import MergedProof, SoftwareBinding
+from otto.packs.delivery.dispatch_capacity import PromotionTarget
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_review import ReviewReport, ReviewRequest
+from otto.packs.delivery.dispatch_views import readiness_view
 from otto.records import load_records
-from otto.software_lifecycle import pack_revision
+from otto.packs.delivery.software_lifecycle import pack_revision
 from otto.templates import create_project, read_task_rows
-from otto.dispatch_ports import HBPort
-from otto.dispatch_types import ActorBinding
+from otto.packs.delivery.dispatch_ports import HBPort
+from otto.packs.delivery.dispatch_types import ActorBinding
 from otto.transitions import invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
 from test_dispatch_commands import FIXTURES, Authority, Fixture, HOLDER_KEY, ORCHESTRATOR
@@ -167,7 +167,7 @@ class ManifestSerialisationTests(unittest.TestCase):
 
     def test_the_dumped_manifest_parses_to_the_same_declarations(self):
         from otto.config import DeclarationSourceMap
-        from otto.dispatch_config import load_manifest, parse_manifest
+        from otto.packs.delivery.dispatch_config import load_manifest, parse_manifest
         fx = SoftwareWorkspace(self)
         raw = fx.raw
         path = fx.root / "transitions/dispatch/manifest.toml"
@@ -192,9 +192,9 @@ supplies the rig's domain ports -- the manifest's ``fixture.*`` bindings and
 the HB board reader -- so the packaged dispatch composition resolves over the
 rig without a per-workspace adapter reader.
 """
-from otto import boards
+from otto.packs.boards import boards
 from otto.declarations import RuleRegistry
-from otto.dispatch_ports import bind_capacity_store
+from otto.packs.delivery.dispatch_ports import bind_capacity_store
 from test_dispatch_commands import FIXTURES
 from test_dispatch_events import NativeTransport
 
@@ -494,7 +494,7 @@ class PackagedTaskCloseJoinTests(unittest.TestCase):
         f = self.fx
         f.history(closed=True)
         f.author_pack()
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             receipt = invoke(f.workspace, "task-close", ("alpha", "A-1"))
         self.assertTrue(receipt.ok, receipt.render())
         self.assertFalse(receipt.findings, receipt.render())
@@ -913,7 +913,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         """A TD snapshot with no MERGED event refuses the close."""
         f = self.fx
         f.history()
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             self.close_pack()
             # The packaged reader refuses at the accepted-terminal guard over an
             # unaccepted snapshot. The legacy fixture reached the same guard by
@@ -925,7 +925,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         """Every ``task-close`` guard refuses a pack that disagrees with TD."""
         f = self.fx
         f.history(closed=True)
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             self.close_pack()
             before = f.tasks.read_bytes()
             for label, bad, code, source in (

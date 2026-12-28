@@ -114,7 +114,7 @@ def pack_declarations(workspace: Workspace):
     module, runs no callback and writes nothing. A workspace that is not
     delivery-selected gets ``((), ())`` and keeps whatever it declares itself.
     """
-    from . import delivery_guards
+    from .packs.delivery import delivery_guards
     if not delivery_guards.delivery_selected(workspace):
         return (), ()
     from .declarations import discover_declarations
@@ -402,7 +402,7 @@ def workspace_registry(workspace: Workspace, *, composed=None,
                     f"transition {entry.name!r} is both declared in "
                     f"{registration.directory!r} and legacy-registered; "
                     "remove one registration")
-    from . import delivery_guards
+    from .packs.delivery import delivery_guards
     if not delivery_guards.delivery_selected(workspace):
         return entries
     common = delivery_guards.register_transitions(workspace, composed=composed)
@@ -410,7 +410,7 @@ def workspace_registry(workspace: Workspace, *, composed=None,
     local_names = {entry.name for entry in entries}
     entries = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
                     if entry.name in common_names else entry for entry in entries)
-    entries += tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+    entries += tuple(replace(entry, description=f"{entry.description} [package: otto.packs.delivery.delivery_guards]")
                      for entry in common if entry.name not in local_names)
     if _check_ids is None:
         _check_ids = {entry.id for entry in checks.workspace_registry(

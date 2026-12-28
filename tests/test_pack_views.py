@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from otto.adaptations import AdaptationRefused
 from otto.config import load_workspace
-from otto.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
+from otto.packs.delivery.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
 from otto.inventory import PackSelection, compose, compose_workspace
 from otto.pack_manifest import load_pack, pack_digest
 from otto.runtime.brief import parse_board_header

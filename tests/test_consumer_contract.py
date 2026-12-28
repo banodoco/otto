@@ -15,8 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from otto.cli import main
-from otto.consumer_contract import (ContractError, prove_contract, read_contract,
-                                    render_verdict, resolve_consumers, resolve_producers)
+from otto.packs.delivery.consumer_contract import ContractError, prove_contract, read_contract, render_verdict, resolve_consumers, resolve_producers
 
 
 def pair(**overrides):

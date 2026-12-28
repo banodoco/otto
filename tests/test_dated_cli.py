@@ -13,7 +13,7 @@ from unittest.mock import patch
 from otto.cli import main
 from otto.config import load_workspace
 from otto.records import load_records
-from otto.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
+from otto.packs.delivery.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/dated-work"

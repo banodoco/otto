@@ -10,7 +10,7 @@ GitHub writes use the safe-send attempt fence. The deployment must supply
 one durable authoritative operation database shared by every caller; a
 marker scan is discovery only, never proof that an attempt did not occur.
 
-The board grammar itself lives in exactly one place: the ``otto.boards``
+The board grammar itself lives in exactly one place: the ``otto.packs.boards.boards``
 codec owns parsing, formatting and validation of a board message, and this
 module imports its canonical markers and continuation grammar rather than
 re-deriving them. The public transport/credential seam for board I/O is
@@ -423,7 +423,7 @@ def software_run_citation(target, merged, receipt, original):
     A corrected readback must still identify the original operation and
     content. Never reissue the operation or copy a writer's proposed Progress.
     """
-    from .dispatch_capacity import _promotion_outcome
+    from .packs.delivery.dispatch_capacity import _promotion_outcome
 
     if _promotion_outcome(target, merged.event_id, receipt.writer) != "confirmed":
         raise ValueError("MERGED requires a confirmed integration readback")
@@ -1249,7 +1249,7 @@ def _body_digest(body):
 def create_issue(repo: str, title: str, body: str, marker: str, *,
                  labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
     """Native issue create; reserved rollover keys belong to the board writer."""
-    from . import boards
+    from .packs.boards import boards
     effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
     path, poster = board_binding()
     store = _BoardRoutingStore(path)
@@ -1281,7 +1281,7 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     A new raw native create must not bypass a registered board's capacity
     reservations. Both paths use the same writer lock and native send fence.
     """
-    from . import boards
+    from .packs.boards import boards
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
     repo = _repository_name(repo).lower()
     path, poster = board_binding()
@@ -1324,7 +1324,7 @@ def _root_declared_run(issue) -> str | None:
     unheaded fixtures compatible while preventing an ad-hoc comment carrying a
     different run from poisoning `board_routing`'s `root` row.
     """
-    from . import boards
+    from .packs.boards import boards
 
     body = issue.get("body") if isinstance(issue, dict) else None
     if not isinstance(body, str) or not body.strip():
@@ -1358,7 +1358,7 @@ def _root_declared_run(issue) -> str | None:
 
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
-        from . import boards
+        from .packs.boards import boards
         self.repo = _repository_name(repo).lower()
         if type(root) is not int or root < 1:
             raise ValueError("GitHub board root issue must be a positive integer")
@@ -1384,7 +1384,7 @@ class _BoardRouter:
         self.reconcile = reconcile
 
     def _reader(self, credentials):
-        from .boards import ConditionalBoardReader, FetchResult
+        from .packs.boards.boards import ConditionalBoardReader, FetchResult
         # Fresh reader per observation: never make a routing decision from a
         # memoized pre-mutation count or link. Use the same verified account
         # and fixed HTTPS authority as the native write adapter.
@@ -1430,7 +1430,7 @@ class _BoardRouter:
         return route, row, native
 
     def _snapshot(self):
-        from . import boards
+        from .packs.boards import boards
         if board_binding() != (self.path, self.poster):
             raise SendError("authorization")
         route, row, native = self._existing()
@@ -1467,7 +1467,7 @@ class _BoardRouter:
         return binding, segments, metadata, creds, route, row, target
 
     def _successor_spec(self, binding, predecessor):
-        from . import boards
+        from .packs.boards import boards
         key = boards.segment_key(self.repo, predecessor)
         marker = boards.successor_marker(self.repo, predecessor)
         back = boards.continuation_line("predecessor", key=key, board=binding["board"],
@@ -1519,7 +1519,7 @@ class _BoardRouter:
 
     def _observe(self, binding, segments, reader):
         """Check registered ownership and receipts against the reciprocal chain."""
-        from . import boards
+        from .packs.boards import boards
         metadata = {}
         for index, (number, issue) in enumerate(segments):
             key = boards.segment_key(self.repo, number)
@@ -1570,7 +1570,7 @@ class _BoardRouter:
         return metadata
 
     def _persist_snapshot(self, binding, metadata):
-        from . import boards
+        from .packs.boards import boards
         self.store.publish(("root", self.root_key, binding), *(
             ("segment", boards.segment_key(self.repo, number), record)
             for number, record in metadata.items()))
@@ -1598,7 +1598,7 @@ class _BoardRouter:
 
     def _successor(self, binding, predecessor, metadata, creds):
         """Create/recover one successor, journal its receipt, then link it."""
-        from . import boards
+        from .packs.boards import boards
         key = boards.segment_key(self.repo, predecessor)
         title, back, marker, _ = self._successor_spec(binding, predecessor)
         effect = _native_create_issue(self.repo, title, back, marker)
@@ -1647,7 +1647,7 @@ class _BoardRouter:
         # lost PATCH reply. It marks this prepared receipt linked durably.
 
     def _reserve(self, binding, metadata, issue, *, previous_send=False):
-        from . import boards
+        from .packs.boards import boards
         segment = metadata[issue]
         if not previous_send and segment["floor"] >= boards.COMMENTS_CAP:
             raise ValueError("board segment has no unreserved capacity")
@@ -1660,7 +1660,7 @@ class _BoardRouter:
                             dict(segment, floor=segment["floor"] + (not previous_send))))
 
     def apply(self):
-        from . import boards
+        from .packs.boards import boards
         with self.store.writer():
             binding, segments, metadata, creds, route, row, target = self._snapshot()
             if self.reconcile and row is None:
@@ -1730,7 +1730,7 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
     updating only `("root", "<repo>#<root>")["run"]` when the live GitHub root issue
     declares a canonical `run:` header and no continuation chain binds the old run.
     """
-    from . import boards
+    from .packs.boards import boards
 
     repo = _repository_name(repo).lower()
     if type(root) is not int or root < 1:

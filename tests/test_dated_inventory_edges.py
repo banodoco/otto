@@ -7,7 +7,7 @@ from otto.config import load_workspace
 from otto.dated_calendar import compare_calendar
 from otto.records import load_records
 from otto.templates import read_task_rows
-from otto.time_snapshot import build_snapshot, read_timed_outcomes
+from otto.packs.delivery.time_snapshot import build_snapshot, read_timed_outcomes
 from test_dated_calendar import REVISION, SCOPE, timed
 from test_dated_work import CLOCK, DOC, PROJECT, DatedCase
 

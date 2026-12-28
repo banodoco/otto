@@ -788,7 +788,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
     expose the same sections through guidance show and generated skills.
     """
     from .skills.documents import discover_documents
-    from .workstreams import role_sections
+    from .packs.guidance.workstreams import role_sections
 
     root = Path(root).resolve()
     source = root / config.source_root
@@ -1094,7 +1094,7 @@ def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None
     import datetime as _dt
 
     from .ids import LocatedError
-    from .lifecycle import parse_declared_date
+    from .packs.delivery.lifecycle import parse_declared_date
 
     unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
     text = raw.strip() if isinstance(raw, str) else raw
@@ -1582,7 +1582,7 @@ def load_views(workspace, *, composed=None, inventory=None,
         marker_prefix=registration.marker_prefix if registration else None,
         composed=composed)
     from .templates import vision_summary_view
-    from .delivery_navigation import delivery_views
+    from .packs.delivery.delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
                 + delivery_views(workspace)
                 + pack_views(workspace, inventory=inventory, dispatch=dispatch))

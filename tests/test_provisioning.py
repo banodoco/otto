@@ -15,7 +15,8 @@ from test_effects import FakeGitHub, ISSUES, REPO
 
 class ProvisioningTests(unittest.TestCase):
     def setUp(self):
-        from otto import effects, provisioning
+        from otto import effects
+        from otto.packs.boards import provisioning
         self.effects = effects
         self.provisioning = provisioning
         scratch = tempfile.TemporaryDirectory()

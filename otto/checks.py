@@ -23,7 +23,7 @@ from urllib.parse import unquote
 
 from .core.task_text import LINK
 from .core.documents import matches as _matches, FENCE as _FENCE
-from .lifecycle import COMPLETION_ASSESSMENT
+from .packs.delivery.lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
                             RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
@@ -426,9 +426,10 @@ def _software_changes(workspace, base, batch, name):
 
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
-    from . import lifecycle, records, templates
+    from . import records, templates
+    from .packs.delivery import lifecycle
     from .core.records import Record
-    from .delivery_guards import _project_done, _state
+    from .packs.delivery.delivery_guards import _project_done, _state
 
     base = templates._base_commit(workspace.root, context.base)
     context = replace(context, base=base)
@@ -532,7 +533,7 @@ def _planning_changed(kind, record, before, after):
 def _require_evidence(record, required):
     from .builtins import guard
     from .declarations import RecordHandle
-    from .delivery_guards import PLACEHOLDERS
+    from .packs.delivery.delivery_guards import PLACEHOLDERS
     from .markdown import is_placeholder
 
     source = record.source.path
@@ -546,7 +547,7 @@ def _require_evidence(record, required):
 
 
 def _review_amended(ref, before, after, reviews):
-    from .dispatch_review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
+    from .packs.delivery.dispatch_review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
 
     def ledger(documents):
         stops = reviews(ref, documents)
@@ -589,7 +590,7 @@ def _review_amended(ref, before, after, reviews):
 def _approval_errors(workspace, context, batch, approvals, required=None):
     from .builtins import guard
     from .declarations import DecisionEvidence, StateRead
-    from .delivery_guards import _present, _sha
+    from .packs.delivery.delivery_guards import _present, _sha
     from .templates import COMMON
 
     def observe():
@@ -939,11 +940,11 @@ def _validate_row(table, owner, row, document, workspace, refs, by_path):
                                         f"column {binding.name!r} value {value.strip()!r} is "
                                         "not a declared state word")
             elif binding.type == "date":
-                from .lifecycle import parse_declared_date
+                from .packs.delivery.lifecycle import parse_declared_date
                 parse_declared_date(value, roles=(binding.date_role,),
                                     unset=table.unset)
             elif binding.type == "date-range":
-                from .lifecycle import parse_declared_date_range
+                from .packs.delivery.lifecycle import parse_declared_date_range
                 parse_declared_date_range(value, unset=table.unset)
             elif binding.type == "ref":
                 tokens = _value_tokens(value)
@@ -3175,7 +3176,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         generic = _grandfather_registry(generic, grandfather_boundary)
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
-    from . import delivery_guards, transitions
+    from . import transitions
+    from .packs.delivery import delivery_guards
     if not delivery_guards.delivery_selected(workspace):
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
@@ -3185,7 +3187,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
                   if entry.id in common_ids else entry for entry in local)
-    common = tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+    common = tuple(replace(entry, description=f"{entry.description} [package: otto.packs.delivery.delivery_guards]")
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:

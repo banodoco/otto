@@ -17,31 +17,10 @@ from unittest import mock
 
 from otto import checks, templates
 from otto.config import load_workspace
-from otto.release_graph import capture_graph
-from otto.release_graph import dumps as graph_dumps
-from otto.release_graph import loads as graph_loads
-from otto.release_train import (
-    CONTRACT_GATE,
-    CORE_GATES,
-    DEFAULT_GATES,
-    GRAPH_GATE,
-    MANIFEST_NAME,
-    PACK_GATE,
-    SCOPE_GATE,
-    TRAIN_VERSION,
-    CycleError,
-    InvalidTrainError,
-    ManifestMutationError,
-    PackState,
-    digest_of,
-    dumps,
-    freeze,
-    loads,
-    ordering,
-    publish,
-    read_manifest,
-    write_manifest,
-)
+from otto.packs.delivery.release_graph import capture_graph
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_graph import loads as graph_loads
+from otto.packs.delivery.release_train import CONTRACT_GATE, CORE_GATES, DEFAULT_GATES, GRAPH_GATE, MANIFEST_NAME, PACK_GATE, SCOPE_GATE, TRAIN_VERSION, CycleError, InvalidTrainError, ManifestMutationError, PackState, digest_of, dumps, freeze, loads, ordering, publish, read_manifest, write_manifest
 
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Release Train Test",
@@ -362,9 +341,9 @@ class PublicationTests(TrainTestCase):
 
     def test_a_composed_gate_is_resolved_from_the_module_that_owns_it(self):
         manifest, text = self.frozen()
-        module = types.ModuleType("otto.landing_scope")
+        module = types.ModuleType("otto.packs.delivery.landing_scope")
         module.release_train_gate = lambda m, g: ["scope proof is not satisfied"]
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": module}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": module}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())
@@ -373,7 +352,7 @@ class PublicationTests(TrainTestCase):
 
     def test_a_module_without_the_provider_attribute_is_not_installed(self):
         manifest, text = self.frozen()
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": types.ModuleType("x")}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": types.ModuleType("x")}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())

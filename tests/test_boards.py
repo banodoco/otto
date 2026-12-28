@@ -15,18 +15,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards
-from otto.checkin import render_checkin
-from otto.boards import (
-    ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
-    FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-    INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage,
-    BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult,
-    RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
-    format_message, initial_delivery_state, interrupt_gate, issue_types,
-    load_delivery_state, parse_message, read_board, recipient_state,
-    save_delivery_state, validate_body_form, wake_decision, watch_board,
-)
+from otto.packs.boards import boards
+from otto.packs.boards.checkin import render_checkin
+from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, RecipientState, acknowledge, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
 
 
 MESSAGE = (
@@ -2087,7 +2078,8 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
             self.command = [entry]
         else:
             self.command = [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())"]
-            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parent.parent)
+            # otto/packs/boards/boards.py: parents[3] is the repository root.
+            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parents[3])
 
     def text(self, logical_id, **kwargs):
         return board_text(logical_id, **({"run": self.b.run, "to_role": self.b.actor,
@@ -2388,7 +2380,7 @@ sys.stdout.write('HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(payload))
         self.env = {**os.environ,
                     "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
                     "BROKER_BOARD_FIXTURE": str(self.board_file),
-                    "PYTHONPATH": str(Path(boards.__file__).resolve().parent.parent)}
+                    "PYTHONPATH": str(Path(boards.__file__).resolve().parents[3])}
         for name in ("GH_TOKEN", "GITHUB_TOKEN"):
             self.env.pop(name, None)
 

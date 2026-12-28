@@ -435,7 +435,7 @@ def effective_document(document: AgentDocument,
     A replaced original resolves to its replacement; an effective document
     resolves to itself. This is the one resolver the manifest reader
     (``otto.templates``), selection, validation and reverse navigation
-    (``otto.workstreams``) share, so they cannot disagree about which procedure
+    (``otto.packs.guidance.workstreams``) share, so they cannot disagree about which procedure
     an authored reference names (TM R1.6). ``by_id`` must be the inventory built
     with ``include_replaced=True``; a ``replaced_by`` target is present by
     construction, so a miss is a broken inventory and raises rather than
@@ -685,7 +685,7 @@ def read_document(root: Path, config: SkillConfig, identity: str, *,
     doc = _lookup(inventory, identity)
     from .builder import _rewrite_links
     if doc.kind == "role" and doc.effective:
-        from otto.workstreams import render_role_document
+        from ..packs.guidance.workstreams import render_role_document
         doc = replace(doc, body=render_role_document(doc, inventory, root=Path(root)))
     _rewrite_links(doc, doc.root, inventory=inventory)
     return doc
@@ -693,7 +693,7 @@ def read_document(root: Path, config: SkillConfig, identity: str, *,
 
 def validate_documents(root: Path, config: SkillConfig, *, composed=None) -> list[str]:
     """One fail-closed validation entry for repository checks."""
-    from otto.workstreams import guidance_uses
+    from ..packs.guidance.workstreams import guidance_uses
     try:
         inventory = discover_documents(root, config, composed=composed, include_replaced=True)
         guidance_uses(Path(root), config, inventory, composed=composed)

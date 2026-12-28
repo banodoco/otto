@@ -255,7 +255,7 @@ class _TemplateBindings:
         """Resolve an authored owner-relative reference to its effective document.
 
         The manifest must name the same procedure reverse navigation
-        (`otto.workstreams.guidance_uses`) resolves, or the two readers disagree
+        (`otto.packs.guidance.workstreams.guidance_uses`) resolves, or the two readers disagree
         about authority (TM R1.6). Both call `effective_document` -- the one
         replacement resolver -- so an authored reference and its replacement
         resolve identically across selection, validation and reverse navigation.
@@ -1125,7 +1125,7 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
-    from .delivery_navigation import LINKS, block, enabled, marked
+    from .packs.delivery.delivery_navigation import LINKS, block, enabled, marked
     if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
         lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)
@@ -1616,7 +1616,7 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
         for source, target in entry.copies:
             files[target] = (PACKAGE_ROOT / source).read_bytes()
         if selection.name == "software":
-            from .delivery_navigation import MAP, PROJECTS, block
+            from .packs.delivery.delivery_navigation import MAP, PROJECTS, block
             # These are fresh workspace seeds from the existing delivery/* inventory.
             # Older software@1 inventories remain readable during upgrade preview.
             delivery = PACKAGE_ROOT / "templates/delivery"
