@@ -123,7 +123,12 @@ cannot be read and are refused rather than guessed:
    list already applied. Measured on `banodoco/astrid-app`: 101 changes, 99 labelled
    `in-review`, of which **79 were already closed**; the hand count of open pull
    requests is 30.
-4. **Unbounded lists.** `reviews` now shows five and `+N more in review`; wide alert
+4. **A read of a scope the workspace does not declare cost the whole network pass first.**
+   `resolve_scope` is now the one home for the check and `read_pulse` calls it before any
+   surface or repository read, so `otto pulse lane:nope` refuses in the time it takes to load
+   the workspace instead of after every page. `test_an_unknown_scope_is_refused_before_anything_is_read`
+   fails the read outright to pin the order.
+5. **Unbounded lists.** `reviews` now shows five and `+N more in review`; wide alert
    fields collapse through `_short`.
 
 ## 6. Open findings, not fixed here
