@@ -73,10 +73,14 @@ function miss(t) {
   const bounce=impact<0 ? 0 : sin(clamp(impact/.225)*PI)
   const lift=ease(t,2.185,.49)
   const peak=sin(lift*PI)
+  // One cell to the right and a quarter turn put the foot on the
+  // apprentice and the short arm on Gold. Rock away from Gold on impact.
+  const [x,y,k,a]=stack.red
+  const pitch=100*k
   const red=[
-    490+98*turn+2*bounce-135*lift,
-    110+104*drop-8*wind+179*fall*fall-21*bounce-176*lift-22*peak,
-    1.02, -.058*(1-drop)+.105*wind-1.681*turn-.072*bounce+.067*lift-.15*peak,
+    x+pitch*turn-11*bounce-(pitch+37)*lift,
+    y+104*drop-8*wind+179*fall*fall-21*bounce-176*lift-22*peak,
+    k, a*(1-drop)+.105*(wind-turn)-PI/2*turn-.072*bounce+.062*lift-.15*peak,
   ]
   return {...stack,red}
 }
@@ -419,8 +423,8 @@ export function draw(p,s) {
   }
   diagram(p,f)
   const acting=gestures(s,pose)
-  // Draw the edges together to let the interlocked pieces occlude one
-  // another. Red is still in the air and casts its own silhouette.
+  // Every front in the stack covers the bevels behind it, including
+  // the lower edge of Red as it slides alongside Gold.
   const edge=name=>{
     scamper(p,name,blocks[name])
     place(name,true,()=>sides(p,name,blocks[name][3]))
@@ -432,11 +436,9 @@ export function draw(p,s) {
   })
   const paint=name=>{edge(name); plane(name); act(name)}
   if(u<.04){
-    const base=crew.slice(0,-1)
-    base.forEach(edge)
-    base.forEach(plane)
-    base.forEach(act)
-    paint('red')
+    crew.forEach(edge)
+    crew.forEach(plane)
+    crew.forEach(act)
   }else{
     ['apprentice','blue','builder','gold','red','courier'].forEach(paint)
   }

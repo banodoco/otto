@@ -24,6 +24,14 @@ const near=(x,y)=>assert(Math.abs(x-y)<1e-5,`${x} ≠ ${y}`)
 assert.equal(frame(state(.6)).pose.turn,0)
 assert.equal(frame(state(1.48)).pose.turn,1)
 const miss=frame(state(1.7)).blocks.red
+// Even turned the wrong way, Red shares both edges with the stack.
+for(const t of [1.405,1.63,2.95]){
+  const {red:[x,y,k,a],gold,apprentice}=frame(state(t)).blocks
+  near(a,-Math.PI/2)
+  near(x+50*k,gold[0]-100*gold[2])
+  near(y+50*k,gold[1]-100*gold[2])
+  near(y+150*k,apprentice[1]-150*apprentice[2])
+}
 for(const t of [1.73,2.2,2.49,2.63]){
   assert.deepEqual(frame(state(t)).blocks.red,miss,'The T is still wedged sideways')
   assert.equal(frame(state(t)).pose.annoyed,0,'Leave a beat before the reaction')

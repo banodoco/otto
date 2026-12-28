@@ -45,32 +45,28 @@ export function draw({show,ink,low,high,u,back}) {
       }
       footsteps(p,d)
     }
-    const drawActor = (who,solid=true)=>{
+    const drawActor = (who,pass='all')=>{
       const d = travel[who]
       const {seated,goal} = seats[d.name]
       if(u>d.end+(who==='gold'?.256:.139))return seated()
-      const mood = expression(low,who,f,crew.indexOf(who),origin)
-      d.look = glance(d,travel,letter)
-      if(solid)shoes(d)
+      if(pass==='all'||pass==='sides')shoes(d)
       p.group(d.x,d.y,0,1,()=>{
         p.ctx.scale(1+d.press,1-d.press)
         p.ctx.translate(-d.x,-d.y)
-        if(solid)body(p,d)
+        if(pass!=='act')body(p,d,pass)
+        if(pass==='sides'||pass==='front')return
+        const mood = expression(low,who,f,crew.indexOf(who),origin)
+        d.look = glance(d,travel,letter)
         animate(p,d,low,high,mood,letter,beat,goal)
       })
     }
     diagram(p,f,1-ease(u,0,.266))
     if(u>.04)floor(p,u<.77?shadow:null)
     if(u<.11 && f.pose.u<.04) {
-      // Match the opening stack where all five lower fronts interlock.
-      const base = crew.slice(0,-1)
-      for(const who of base){
-        shoes(travel[who])
-        body(p,travel[who],'sides')
+      // Keep the same depth order if a swipe starts during the landing.
+      for(const pass of ['sides','front','act']){
+        for(const who of crew)drawActor(who,pass)
       }
-      for(const who of base)body(p,travel[who],'front')
-      for(const who of base)drawActor(who,false)
-      drawActor('red')
     } else {
       const cast = !origin && u>.108 && u<.34 ? toss : u<.13 ? departing : order
       for(const who of cast)drawActor(who)

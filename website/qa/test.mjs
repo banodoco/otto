@@ -123,7 +123,23 @@ async function tour(browser,engine){
   assert.equal(await p.locator('a[target=_blank]:not([rel=noopener])').count(),0)
   await active(p,'org')
   const first=await digest(p)
-  await seek(p,5260)
+  await seek(p,2200)
+  // Sample the strip just inside Gold's left edge while Red is wedged.
+  // The positions can be correct even if Red's bevel paints over Gold.
+  assert.ok(await p.locator('.paper').evaluate(canvas=>{
+    const sheet=document.querySelector('#org .still').getBoundingClientRect()
+    const box=canvas.getBoundingClientRect(), scale=canvas.width/box.width
+    const k=Math.min(sheet.width/1000,sheet.height/800)
+    const x=(sheet.left+sheet.width/2-box.left+150*k)*scale
+    const y=(sheet.top+sheet.height/2-box.top+50*k)*scale
+    const pixels=canvas.getContext('2d').getImageData(x,y,10*k*scale,70*k*scale).data
+    let yellow=0
+    for(let i=0;i<pixels.length;i+=4){
+      if(pixels[i]>180&&pixels[i+1]>140&&pixels[i+2]<130)yellow++
+    }
+    return yellow>pixels.length/4*.9
+  }),"Red's tucked side should be hidden behind Gold")
+  await seek(p,3060)
   assert.ok(first!==await digest(p))
   // A light wheel movement must be visible before the commit threshold.
   // Don't select another chapter or leave a history entry for the preview.
