@@ -6,15 +6,21 @@ the pieces every supervisor needs and none of the policy a workspace owns:
 * :func:`acquire_flock` / :func:`release_flock` / :func:`flock` — the single
   writer lock. A lane takes one lock; only the holder may drive it.
 * :class:`CircuitBreaker` — pause a lane when it burns its ``usd_per_hour``
-  budget or spins on one identical failure ``repeat_fail_limit`` times.
+  budget or spins on one identical failure ``repeat_fail_limit`` times. It
+  ships in ``observe`` mode (``would_have_paused``, never a pause) until the
+  D5a observation week ends.
 * :class:`HostLimits` — the host-wide caps (``maxConcurrentLocalWorkers``,
   ``maxLocalWorkersPerLane``, ``minFreeDiskGib``) enforced *before* a wake.
 * :class:`LaneConfig` — the lane's identity and its declared budget/limits.
-* :func:`carry_usage` — the cumulative turns/tokens/USD to publish while a lane
-  is running, so a mid-tick status write can never reset a lane's spend to zero.
+* :func:`lane_spend` / :func:`parse_session_usage` / :func:`carry_usage` — a
+  lane's rolling spend and its cumulative turns/tokens/USD. All three read a
+  session *tree* through :mod:`otto.accounting.session_reader`, so a lane's
+  spend covers its nested subagents and advisors; an unreadable tree or an
+  unpriced row reads ``unknown``, never ``$0.00`` (``D5a``).
 
-Every observation is caller-supplied: no path, workspace, repository or
-operator command is named here, and no function reaches outside its arguments.
+Every observation is caller-supplied: no workspace, repository or operator
+command is named here. The one read this module performs is the session file
+its caller names, and it reaches no further than that tree.
 Standard library only (Python 3.11+).
 """
 
@@ -37,9 +43,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# The origin-lineage session-tree reader (``CA-2``). ``otto.runtime`` and
+# ``otto.accounting`` are one pack (``packs:runtime``), so this is a same-layer
+# import the strata DAG (§2) allows — not a sibling-pack backedge.
+from otto.accounting import session_reader
+
 __all__ = [
     "DEFAULT_BUDGET",
     "BREAKER_WINDOW_SECONDS",
+    "BREAKER_MODES",
+    "OBSERVE_MODE",
+    "ENFORCE_MODE",
+    "DEFAULT_BREAKER_MODE",
+    "OBSERVE_DAYS",
+    "BASIS_OMP_WRITETIME",
     "USAGE_KEYS",
     "COST_KEYS",
     "USAGE_FIELDS",
@@ -54,8 +71,9 @@ __all__ = [
     "parse_host_limits",
     "normalize_failure",
     "failure_fingerprint",
+    "parse_breaker_mode",
+    "lane_spend",
     "rolling_spend_usd",
-    "parse_session_usage",
     "carry_usage",
     "atomic_write_json",
     "acquire_flock",
@@ -71,12 +89,29 @@ __all__ = [
     "CommandNotifier",
     "add_arguments",
     "run_lanes_command",
+    "add_accounting_arguments",
+    "run_accounting_command",
 ]
 
 #: The default hourly budget and identical-failure streak limit, and the window
 #: over which the rolling spend is measured (one hour).
 DEFAULT_BUDGET: dict[str, float] = {"usd_per_hour": 3.0, "repeat_fail_limit": 3}
 BREAKER_WINDOW_SECONDS = 3600
+#: The breaker's two modes (``CA-2``). ``observe`` is what ships first: it logs
+#: ``would_have_paused`` and ``unpriced_share`` for the one-week rollout — whose
+#: clock starts only once ``CA-5`` seeds ``pricing.yaml`` — and pauses nothing on
+#: a budget or repeat-failure breach. ``enforce`` acts on the same verdicts. A
+#: missing or unpriced reader pauses the lane in **both** modes: fail closed is
+#: never optional (``D5a``).
+OBSERVE_MODE = "observe"
+ENFORCE_MODE = "enforce"
+BREAKER_MODES: tuple[str, ...] = (OBSERVE_MODE, ENFORCE_MODE)
+DEFAULT_BREAKER_MODE = OBSERVE_MODE
+#: The rollout window the card fixes for the observation week.
+OBSERVE_DAYS = 7
+#: The cost basis a lane's written amount is recorded under. ``CA-5`` adds
+#: ``otto_repriced`` beside it once ``pricing.yaml`` is seeded (``D5a``).
+BASIS_OMP_WRITETIME = session_reader.BASIS_OMP_WRITETIME
 USAGE_KEYS: tuple[str, ...] = ("input", "output", "cacheRead", "cacheWrite")
 COST_KEYS: tuple[str, ...] = ("input", "output", "cacheRead", "cacheWrite")
 #: The status fields carrying a lane's cumulative spend.
@@ -188,10 +223,16 @@ def _as_int(value: Any, default: int) -> int:
 
 @dataclass(frozen=True)
 class Budget:
-    """A lane's circuit-breaker budget: an hourly USD cap and a repeat-fail limit."""
+    """A lane's circuit-breaker budget: an hourly USD cap and a repeat-fail limit.
+
+    ``mode`` is the breaker's rollout mode (:data:`OBSERVE_MODE` by default):
+    it travels with the budget block the lane config already declares, so a
+    supervisor reaches it without a second configuration surface.
+    """
 
     usd_per_hour: float = DEFAULT_BUDGET["usd_per_hour"]
     repeat_fail_limit: int = int(DEFAULT_BUDGET["repeat_fail_limit"])
+    mode: str = DEFAULT_BREAKER_MODE
 
 
 def parse_budget(cfg: Mapping[str, Any] | None) -> Budget:
@@ -199,14 +240,17 @@ def parse_budget(cfg: Mapping[str, Any] | None) -> Budget:
 
     Missing or non-numeric fields fall back to :data:`DEFAULT_BUDGET`; the
     values are clamped so a typo can never disable the breaker
-    (``usd_per_hour >= 0``, ``repeat_fail_limit >= 1``).
+    (``usd_per_hour >= 0``, ``repeat_fail_limit >= 1``). A ``mode`` outside
+    :data:`BREAKER_MODES` is refused rather than read as the default, because
+    guessing it would mean guessing whether a lane may be paused.
     """
     raw = (cfg or {}).get("budget") or {}
     if not isinstance(raw, Mapping):
         raw = {}
     usd = _as_float(raw.get("usd_per_hour"), DEFAULT_BUDGET["usd_per_hour"])
     limit = _as_int(raw.get("repeat_fail_limit"), int(DEFAULT_BUDGET["repeat_fail_limit"]))
-    return Budget(usd_per_hour=max(0.0, usd), repeat_fail_limit=max(1, limit))
+    return Budget(usd_per_hour=max(0.0, usd), repeat_fail_limit=max(1, limit),
+                  mode=parse_breaker_mode(raw.get("mode")))
 
 
 @dataclass(frozen=True)
@@ -324,56 +368,30 @@ def failure_fingerprint(exit_code, stdout_tail: str = "", stderr_tail: str = "")
     return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
 
 
-def _session_samples(path: Path, fallback: datetime):
-    """Yield ``(timestamp, usd)`` for every assistant turn in one OMP JSONL."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if record.get("type") != "message":
-            continue
-        message = record.get("message") or {}
-        if message.get("role") != "assistant":
-            continue
-        usage = message.get("usage") or {}
-        cost = usage.get("cost") or {}
-        yield (_parse_ts(record.get("timestamp")) or fallback), _as_float(
-            (cost or {}).get("total"), 0.0)
+def lane_spend(session_dir, *, now: datetime | None = None,
+               window_seconds: int = BREAKER_WINDOW_SECONDS) -> session_reader.LaneSpend:
+    """A lane's spend over the last ``window_seconds``, or *unknown*.
+
+    Reads through :mod:`otto.accounting.session_reader`, so the window covers
+    the lane's whole session tree — the root transcript plus every subagent and
+    ``__advisor`` JSONL — and a fork, branch copy or retry of one attempt is
+    counted once. ``usd`` is ``None``, never a partial ``0.0``, as soon as a
+    tree cannot be read or a row is unpriced (``D5a``).
+    """
+    return session_reader.lane_spend(session_dir, now=now, window_seconds=window_seconds)
 
 
 def rolling_spend_usd(session_dir, *, now: datetime | None = None,
-                      window_seconds: int = BREAKER_WINDOW_SECONDS) -> float:
-    """Exact USD spent by a lane over the last ``window_seconds`` of its JSONL.
+                      window_seconds: int = BREAKER_WINDOW_SECONDS) -> float | None:
+    """The exact USD a lane spent in the window, or ``None`` when *unknown*.
 
-    Every ``*.jsonl`` under ``session_dir`` is scanned; a record without a
-    usable timestamp falls back to the file mtime, so a wake is never silently
-    dropped from the rolling total.
+    ``None`` is the honest answer for a window the reader could not price (a
+    missing/unreadable tree, a shape the pin refuses, a row with no written
+    cost) and it is **never** ``0.0``: an unknown spend must fail the caller
+    safe rather than read as free (``D5a``). Use :func:`lane_spend` for the
+    evidence beside it.
     """
-    moment = now or datetime.now(timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    session_dir = Path(session_dir)
-    if not session_dir.is_dir():
-        return 0.0
-    total = 0.0
-    for path in sorted(session_dir.glob("*.jsonl")):
-        try:
-            fallback = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
-        except OSError:
-            continue
-        for timestamp, usd in _session_samples(path, fallback):
-            age = (moment - timestamp).total_seconds()
-            if 0 <= age <= window_seconds:
-                total += usd
-    return round(total, 8)
+    return lane_spend(session_dir, now=now, window_seconds=window_seconds).usd
 
 
 @dataclass
@@ -390,6 +408,20 @@ class BreakerDecision:
                 "reason": self.reason, "reason_hash": self.reason_hash}
 
 
+def parse_breaker_mode(value: Any) -> str:
+    """Normalise a declared breaker mode to ``observe``/``enforce``.
+
+    ``observe`` is the default the card ships first; a word outside
+    :data:`BREAKER_MODES` is refused rather than silently read as the default,
+    because guessing here would mean guessing whether a lane may be paused.
+    """
+    if value is None:
+        return DEFAULT_BREAKER_MODE
+    if isinstance(value, str) and value.strip() in BREAKER_MODES:
+        return value.strip()
+    raise ValueError(f"breaker mode must be one of {', '.join(BREAKER_MODES)}: {value!r}")
+
+
 class CircuitBreaker:
     """Pause a lane when it burns its hourly budget or spins on one failure.
 
@@ -397,13 +429,27 @@ class CircuitBreaker:
     repeat_fail_limit``. The alert ``operation_id`` is
     ``breaker:<lane>:<reason_hash>``, so a repeated breach of the same kind is
     de-duplicated by a notifier's receipt store.
+
+    The breaker ships first in :data:`OBSERVE_MODE` (``CA-2``): a budget or
+    repeat-failure breach is recorded — ``would_have_paused: true`` — and
+    pauses nothing, which is how the one-week rollout is measured without
+    stopping real lanes. A spend the reader could not price is different: it is
+    ``loud-unknown``, it pauses the lane in **both** modes and it alerts on the
+    unpriced child (``D5a``) — an under-count is never allowed to continue.
     """
 
     def __init__(self, budget: Budget | Mapping[str, Any],
-                 *, session_root, window_seconds: int = BREAKER_WINDOW_SECONDS):
+                 *, session_root, window_seconds: int = BREAKER_WINDOW_SECONDS,
+                 mode: Any = None):
         self.budget = budget if isinstance(budget, Budget) else parse_budget({"budget": budget})
         self.session_root = Path(session_root)
         self.window_seconds = window_seconds
+        self.mode = self.budget.mode if mode is None else parse_breaker_mode(mode)
+
+    @property
+    def observes_only(self) -> bool:
+        """Whether a budget/repeat breach is logged rather than acted on."""
+        return self.mode != ENFORCE_MODE
 
     def session_dir(self, lane: str) -> Path:
         return self.session_root / lane
@@ -442,19 +488,46 @@ class CircuitBreaker:
             streak = prev_streak + 1
         else:
             streak = 1
-        spend = rolling_spend_usd(self.session_dir(lane), now=now,
-                                  window_seconds=self.window_seconds)
-        decision = self.decide(rolling_1h_usd=spend, failure_streak=streak)
+        spend = lane_spend(self.session_dir(lane), now=now,
+                           window_seconds=self.window_seconds)
+        # An unpriceable window is its own verdict, not a zero to then compare.
+        loud = None
+        if not spend.known:
+            loud = self._breach("loud-unknown", self._unknown_detail(spend))
+        decision = (self.decide(rolling_1h_usd=spend.usd, failure_streak=streak)
+                    if spend.known else BreakerDecision())
+        would_have_paused = bool(loud) or decision.breached
+        breached = bool(loud) or (decision.breached and not self.observes_only)
+        verdict = loud or decision
         return {
             "last_failure_hash": fingerprint,
             "failure_streak": streak,
-            "rolling_1h_usd": spend,
-            "breached": decision.breached,
-            "breaker_kind": decision.kind,
-            "pause_reason": decision.reason or None,
-            "reason_hash": decision.reason_hash,
+            "rolling_1h_usd": spend.usd,
+            "known": spend.known,
+            "basis": BASIS_OMP_WRITETIME,
+            "turns": spend.turns,
+            "unpriced": list(spend.unpriced),
+            "unpriced_share": spend.unpriced_share,
+            "unknown": list(spend.unknown),
+            "quarantined": [item.as_dict() for item in spend.quarantined],
+            "would_have_paused": would_have_paused,
+            "breaker_mode": self.mode,
+            "breached": breached,
+            "breaker_kind": verdict.kind,
+            "pause_reason": verdict.reason or None,
+            "reason_hash": verdict.reason_hash,
             "failure_hash": fingerprint,
         }
+
+    @staticmethod
+    def _unknown_detail(spend: session_reader.LaneSpend) -> str:
+        """Why this window cannot be priced, naming the unpriced rows."""
+        reason = "; ".join(spend.unknown) or "session spend is unknown"
+        if spend.unpriced:
+            children = ", ".join(spend.unpriced[:5])
+            more = "" if len(spend.unpriced) <= 5 else f" (+{len(spend.unpriced) - 5} more)"
+            reason = f"{reason}; unpriced child row(s): {children}{more}"
+        return reason
 
     def alert(self, notifier, lane: str, observation: Mapping[str, Any]) -> dict[str, Any]:
         """Send the idempotent urgent alert for a breach through ``notifier``."""
@@ -469,43 +542,37 @@ class CircuitBreaker:
 
 
 # --------------------------------------------------------------------------- #
-# session JSONL: turns + exact token/USD rollup (read-only)
+# session tree: turns + exact token/USD rollup (read-only)
 # --------------------------------------------------------------------------- #
-def parse_session_usage(session_path) -> dict[str, Any]:
-    """Roll up assistant turns and exact token/cost totals from an OMP JSONL."""
+def _usage_shell(path, *, exists: bool, unknown: Sequence[str] = ()) -> dict[str, Any]:
+    """A zero-turn rollup whose amount is *unknown*, never ``$0.00`` (D5a)."""
     tokens = {key: 0 for key in USAGE_KEYS}
     tokens["total"] = 0
     cost = {key: 0.0 for key in COST_KEYS}
-    cost["total"] = 0.0
-    turns = 0
+    cost["total"] = None
+    return {"sessionPath": str(path) if path else None, "exists": exists, "turns": 0,
+            "tokens": tokens, "cost": cost, "unpriced": [], "unpriced_share": 0.0,
+            "unknown": list(unknown)}
+
+
+def parse_session_usage(session_path) -> dict[str, Any]:
+    """Roll up one session *tree* — the root plus its subagents and advisors.
+
+    The reader is :mod:`otto.accounting.session_reader`, so a lane's spend
+    covers its children, a retry or fork of one attempt is counted once, and a
+    divergent collision is quarantined rather than summed. A missing or
+    unreadable file, and a shape the OMP 17.4.0 pin refuses, come back as
+    ``unknown`` — ``cost["total"] is None`` — never ``$0.00`` (``D5a``).
+    """
     path = Path(session_path) if session_path else None
-    if not path or not path.exists():
-        return {"sessionPath": str(path) if path else None, "exists": False,
-                "turns": 0, "tokens": tokens, "cost": cost}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if record.get("type") != "message":
-            continue
-        message = record.get("message") or {}
-        usage = message.get("usage")
-        if message.get("role") != "assistant" or not isinstance(usage, Mapping):
-            continue
-        turns += 1
-        for key in USAGE_KEYS:
-            tokens[key] += _as_int(usage.get(key), 0)
-        tokens["total"] += _as_int(usage.get("totalTokens"), 0)
-        section = usage.get("cost") or {}
-        for key in COST_KEYS:
-            cost[key] = round(cost[key] + _as_float((section or {}).get(key), 0.0), 8)
-        cost["total"] = round(cost["total"] + _as_float((section or {}).get("total"), 0.0), 8)
-    return {"sessionPath": str(path), "exists": True, "turns": turns,
-            "tokens": tokens, "cost": cost}
+    if path is None:
+        return _usage_shell(None, exists=False, unknown=("no session path recorded",))
+    try:
+        return session_reader.session_usage(path)
+    except session_reader.MissingReaderError as exc:
+        return _usage_shell(path, exists=False, unknown=(str(exc),))
+    except session_reader.SessionShapeError as exc:
+        return _usage_shell(path, exists=True, unknown=(str(exc),))
 
 
 def carry_usage(recorded: Mapping[str, Any], session_path) -> dict[str, Any]:
@@ -823,8 +890,24 @@ def _report(args, document: Mapping[str, Any], status_path: Path) -> None:
         state = row.get("state")
         exit_code = row.get("exitCode")
         detail = f"exit {exit_code}" if exit_code is not None else (row.get("admission") or {}).get("detail") or ""
-        ruling = f" — {row['breaker']['pause_reason']}" if row.get("breaker", {}).get("pause_reason") else ""
-        print(f"  {name}: {state}{(' (' + detail + ')') if detail else ''}{ruling}")
+        breaker = row.get("breaker") or {}
+        ruling = f" — {breaker['pause_reason']}" if breaker.get("pause_reason") else ""
+        print(f"  {name}: {state}{(' (' + detail + ')') if detail else ''}"
+              f"{_breaker_note(breaker)}{ruling}")
+
+
+def _breaker_note(breaker: Mapping[str, Any]) -> str:
+    """The observe-mode marker for one lane row, so nothing runs unrecorded."""
+    if not breaker:
+        return ""
+    notes = []
+    if breaker.get("would_have_paused") and not breaker.get("breached"):
+        notes.append("would-have-paused")
+    if breaker.get("unknown"):
+        notes.append("loud-unknown")
+    if breaker.get("unpriced_share"):
+        notes.append(f"unpriced {float(breaker['unpriced_share']):.0%}")
+    return f" [{', '.join(notes)}]" if notes else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -864,3 +947,21 @@ def add_arguments(commands) -> None:
     lanes.add_argument("--dry-run", action="store_true",
                        help="record the pass without running any lane")
     lanes.add_argument("--json", action="store_true")
+
+
+# --------------------------------------------------------------------------- #
+# ``otto accounting`` — the reader's argv surface (CA-2)
+# --------------------------------------------------------------------------- #
+# ``cli/`` may import only the seam it already holds — ``otto.runtime.lanes``,
+# the one lazy edge the P3-1 strata DAG baselines — and ``otto.runtime`` and
+# ``otto.accounting`` are one pack (``packs:runtime``), so the ``otto
+# accounting`` verbs are registered from here while the reader owns what they
+# mean (:mod:`otto.accounting.session_reader`).
+def add_accounting_arguments(commands) -> None:
+    """Register ``otto accounting`` — ``ingest-local`` and ``session-usage``."""
+    session_reader.add_arguments(commands)
+
+
+def run_accounting_command(args) -> int:
+    """Run ``otto accounting``; ``1`` when a read failed loudly, else ``0``."""
+    return session_reader.run_command(args)

@@ -48,6 +48,8 @@ from otto.runtime.brief import (
     resolve_pr_base,
 )
 from otto.runtime.lanes import (
+    ENFORCE_MODE,
+    OBSERVE_MODE,
     HostLimits,
     Budget,
     CircuitBreaker,
@@ -59,6 +61,7 @@ from otto.runtime.lanes import (
     flock,
     load_lane_config,
     parse_budget,
+    parse_breaker_mode,
     parse_host_limits,
     parse_session_usage,
     release_flock,
@@ -1084,7 +1087,8 @@ class CircuitBreakerTests(unittest.TestCase):
     def test_observe_counts_an_identical_streak_and_rolls_up_spend(self):
         lane_dir = self.root / "alpha"
         lane_dir.mkdir()
-        record = {"type": "message", "timestamp": (NOW - timedelta(minutes=5)).isoformat(),
+        record = {"type": "message", "id": "e1",
+                  "timestamp": (NOW - timedelta(minutes=5)).isoformat(),
                   "message": {"role": "assistant",
                               "usage": {"cost": {"total": 4.0}}}}
         (lane_dir / "s.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
@@ -1092,25 +1096,84 @@ class CircuitBreakerTests(unittest.TestCase):
                                      now=NOW)
         self.assertEqual(first["failure_streak"], 1)
         self.assertEqual(first["rolling_1h_usd"], 4.0)
-        self.assertTrue(first["breached"])
+        # The breaker ships in ``observe`` mode (``CA-2``): the budget breach is
+        # reported as ``would_have_paused`` and nothing is stopped.
+        self.assertEqual(first["breaker_mode"], OBSERVE_MODE)
+        self.assertTrue(first["would_have_paused"])
+        self.assertFalse(first["breached"])
         self.assertEqual(first["breaker_kind"], "budget")
         second = self.breaker.observe("alpha", exit_code=1, stderr_tail="boom 902",
                                       previous=first, now=NOW)
         self.assertEqual(second["failure_streak"], 2)
-        self.assertEqual(failure_fingerprint(1, "", "boom 901"),
-                         failure_fingerprint(1, "", "boom 902"))
         self.assertIsNone(failure_fingerprint(0, "ok", ""))
 
-    def test_streak_breaker_trips_without_spend(self):
-        previous = None
-        observation = None
-        for _ in range(3):
-            observation = self.breaker.observe("beta", exit_code=2, stderr_tail="same",
-                                               previous=previous, now=NOW)
-            previous = observation
-        self.assertEqual(observation["failure_streak"], 3)
-        self.assertTrue(observation["breached"])
-        self.assertEqual(observation["breaker_kind"], "repeat-failure")
+    def test_enforce_mode_acts_on_the_same_verdicts(self):
+        enforcing = CircuitBreaker(
+            Budget(usd_per_hour=3.0, repeat_fail_limit=3), session_root=self.root,
+            mode=ENFORCE_MODE)
+        lane_dir = self.root / "alpha"
+        lane_dir.mkdir()
+        record = {"type": "message", "id": "e1",
+                  "timestamp": (NOW - timedelta(minutes=5)).isoformat(),
+                  "message": {"role": "assistant",
+                              "usage": {"cost": {"total": 4.0}}}}
+        (lane_dir / "s.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        observed = enforcing.observe("alpha", exit_code=0, now=NOW)
+        self.assertEqual(observed["rolling_1h_usd"], 4.0)
+        self.assertTrue(observed["would_have_paused"])
+        self.assertTrue(observed["breached"])
+        self.assertEqual(observed["breaker_mode"], ENFORCE_MODE)
+
+    def test_streak_breaker_reports_the_repeat_failure_in_both_modes(self):
+        for mode, breached in ((None, False), (ENFORCE_MODE, True)):
+            breaker = CircuitBreaker(Budget(usd_per_hour=3.0, repeat_fail_limit=3),
+                                     session_root=self.root, mode=mode)
+            observation = None
+            for _ in range(3):
+                observation = breaker.observe("beta", exit_code=2, stderr_tail="same",
+                                              previous=observation, now=NOW)
+            self.assertEqual(observation["failure_streak"], 3)
+            self.assertEqual(observation["breaker_kind"], "repeat-failure")
+            self.assertTrue(observation["would_have_paused"])
+            self.assertEqual(observation["breached"], breached)
+
+    def test_an_unknown_shape_breaches_loudly_and_fails_closed(self):
+        lane_dir = self.root / "gamma"
+        lane_dir.mkdir()
+        (lane_dir / "s.jsonl").write_text(
+            json.dumps({"type": "mystery", "id": "x1", "timestamp": NOW.isoformat(),
+                        "usage": {"input": 1, "cost": {"total": 0.5}}}) + "\n",
+            encoding="utf-8")
+        observed = self.breaker.observe("gamma", exit_code=0, now=NOW)
+        # Unknown is its own verdict, and it holds in *both* modes: a read that
+        # failed is never published as a partial spend.
+        self.assertFalse(observed["known"])
+        self.assertIsNone(observed["rolling_1h_usd"])
+        self.assertEqual(observed["breaker_kind"], "loud-unknown")
+        self.assertTrue(observed["breached"])
+        self.assertIn("unknown OMP shape", observed["pause_reason"])
+
+    def test_an_unpriced_row_is_unknown_and_names_the_child(self):
+        lane_dir = self.root / "delta"
+        lane_dir.mkdir()
+        (lane_dir / "s.jsonl").write_text(
+            json.dumps({"type": "message", "id": "e1", "timestamp": NOW.isoformat(),
+                        "message": {"role": "assistant", "usage": {"input": 5}}}) + "\n",
+            encoding="utf-8")
+        observed = self.breaker.observe("delta", exit_code=0, now=NOW)
+        self.assertFalse(observed["known"])
+        self.assertIsNone(observed["rolling_1h_usd"])
+        self.assertEqual(observed["turns"], 1)
+        self.assertEqual(observed["unpriced_share"], 1.0)
+        self.assertIn("unpriced", observed["pause_reason"])
+
+    def test_the_breaker_mode_travels_with_the_budget_block(self):
+        self.assertEqual(parse_budget({"budget": {"mode": "enforce"}}).mode, ENFORCE_MODE)
+        self.assertEqual(parse_budget({}).mode, OBSERVE_MODE)
+        self.assertIs(CircuitBreaker({"mode": "enforce"},
+                                     session_root=self.root).mode, ENFORCE_MODE)
+        with self.assertRaises(ValueError):
+            parse_budget({"budget": {"mode": "sometimes"}})
 
 
 class CarryUsageTests(unittest.TestCase):
@@ -1136,29 +1199,69 @@ class CarryUsageTests(unittest.TestCase):
 
     def test_live_session_wins_while_running(self):
         session = self.root / "live.jsonl"
+        children = session.with_suffix("")
+        children.mkdir()
         records = [
-            {"type": "message", "timestamp": NOW.isoformat(),
+            {"type": "message", "id": "e1", "timestamp": NOW.isoformat(),
              "message": {"role": "assistant",
                          "usage": {"input": 10, "output": 5, "totalTokens": 15,
                                    "cost": {"input": 0.1, "output": 0.05, "total": 0.15}}}},
-            {"type": "message", "timestamp": NOW.isoformat(),
+            {"type": "message", "id": "e2", "timestamp": NOW.isoformat(),
              "message": {"role": "assistant",
                          "usage": {"input": 20, "output": 6, "totalTokens": 26,
                                    "cost": {"input": 0.2, "output": 0.06, "total": 0.26}}}},
-            {"type": "summary", "message": {"role": "assistant"}},
+            {"type": "message", "id": "u1", "timestamp": NOW.isoformat(),
+             "message": {"role": "user", "content": "go"}},
         ]
         session.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        # A nested subagent transcript belongs to the same session tree, so the
+        # live rollup covers it too (the three legacy copies read only the root).
+        (children / "agent-child.jsonl").write_text(json.dumps(
+            {"type": "message", "id": "e3", "timestamp": NOW.isoformat(),
+             "message": {"role": "assistant",
+                         "usage": {"input": 4, "output": 1, "totalTokens": 5,
+                                   "cost": {"input": 0.04, "output": 0.01, "total": 0.05}}}})
+            + "\n", encoding="utf-8")
         carried = carry_usage(self.recorded, session)
-        self.assertEqual(carried["turns"], 2)
-        self.assertEqual(carried["tokens"]["total"], 41)
-        self.assertEqual(carried["cost"]["total"], 0.41)
+        self.assertEqual(carried["turns"], 3)
+        self.assertEqual(carried["tokens"]["total"], 46)
+        self.assertEqual(carried["cost"]["total"], 0.46)
         self.assertEqual(carried["sessionPath"], str(session))
+
+    def test_an_unpriced_live_row_reads_unknown_and_never_a_stale_total(self):
+        session = self.root / "unpriced.jsonl"
+        session.write_text(json.dumps(
+            {"type": "message", "id": "e1", "timestamp": NOW.isoformat(),
+             "message": {"role": "assistant", "usage": {"input": 7}}}) + "\n",
+            encoding="utf-8")
+        parsed = parse_session_usage(session)
+        self.assertTrue(parsed["exists"])
+        self.assertEqual(parsed["turns"], 1)
+        self.assertIsNone(parsed["cost"]["total"])
+        self.assertEqual(parsed["unpriced_share"], 1.0)
+        # The live tree is what the lane's spend reads now, so an unpriced row
+        # is published as unknown — not as the stale total, and never ``$0.00``.
+        carried = carry_usage(self.recorded, session)
+        self.assertIsNone(carried["cost"]["total"])
+        self.assertEqual(carried["turns"], 1)
+        self.assertNotEqual(carried["cost"]["total"], 0.0)
 
     def test_parse_session_usage_reports_a_missing_file(self):
         parsed = parse_session_usage(self.root / "nope.jsonl")
         self.assertFalse(parsed["exists"])
         self.assertEqual(parsed["turns"], 0)
-        self.assertEqual(parsed["cost"]["total"], 0.0)
+        self.assertIsNone(parsed["cost"]["total"])
+        self.assertTrue(parsed["unknown"])
+
+    def test_parse_session_usage_refuses_an_unknown_shape_loudly(self):
+        session = self.root / "future.jsonl"
+        session.write_text(json.dumps(
+            {"type": "mystery", "id": "x1", "timestamp": NOW.isoformat(),
+             "usage": {"input": 1}}) + "\n", encoding="utf-8")
+        parsed = parse_session_usage(session)
+        self.assertTrue(parsed["exists"])
+        self.assertIsNone(parsed["cost"]["total"])
+        self.assertIn("unknown OMP shape", " ".join(parsed["unknown"]))
 
 
 class HostLimitsTests(unittest.TestCase):

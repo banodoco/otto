@@ -1037,8 +1037,12 @@ def _parser() -> argparse.ArgumentParser:
     from ..wake import add_arguments as add_wake_arguments
     add_wake_arguments(commands)
 
-    from ..runtime.lanes import add_arguments as add_lanes_arguments
+    from ..runtime.lanes import add_accounting_arguments, add_arguments as add_lanes_arguments
     add_lanes_arguments(commands)
+    # CA-2: ``otto accounting ingest-local`` / ``session-usage`` — registered from
+    # this module because ``cli``'s one legal lazy edge into the runtime pack is
+    # already ``otto.runtime.lanes`` (the P3-1 strata-DAG baseline).
+    add_accounting_arguments(commands)
 
     schedules = commands.add_parser(
         "schedules",
@@ -4864,6 +4868,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "lanes":
             from ..runtime.lanes import run_lanes_command
             return run_lanes_command(args)
+        if args.command == "accounting":
+            from ..runtime.lanes import run_accounting_command
+            return run_accounting_command(args)
         if args.command == "schedules":
             return _schedules_command(args)
         if args.command == "adherence":
