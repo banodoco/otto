@@ -441,6 +441,53 @@ class ContributionConfig:
     auto_merge: bool = False
 
 
+# The local-accounting enrolment (CA-1a, decisions D1-D8). This is a *closed*
+# block: the keys below are the whole vocabulary, and a workspace that declares
+# ``[accounting]`` owes every required one of them — nothing is defaulted except
+# ``public_summary``, whose safe default is the owner's ``none``.
+#
+# The *values* of the pricing bases and the credit pools belong to the
+# accounting pack: their one home is ``otto.accounting.schema`` (CA-1a.0), and
+# technical philosophy §2 forbids a ``workspace`` module importing a ``packs``
+# module, so this block holds the workspace's policy and never a second copy of
+# that schema's vocabulary. The pack that reads this block resolves the names
+# against the schema; the seam is pinned by ``tests/test_config_accounting.py``.
+ACCOUNTING_KEYS = frozenset({"bases", "credit_pools", "public_summary",
+                             "breaker", "backup"})
+#: The keys ``[accounting]`` must carry. Only ``public_summary`` is optional.
+ACCOUNTING_REQUIRED = ("bases", "credit_pools", "breaker", "backup")
+#: D2: the public visibility of a generated report. ``none`` is the owner's
+#: default — a public repository emits no comment and no issue-body block — and
+#: it is the only mode decided today, so any other word is refused rather than
+#: silently treated as "not none".
+DEFAULT_PUBLIC_SUMMARY = "none"
+PUBLIC_SUMMARY_MODES = ("none",)
+#: D5a: the live-spend breaker mode. ``observe`` logs ``would_have_paused`` and
+#: ``unpriced_share`` for the one-week rollout; ``enforce`` acts on them. Both
+#: fail safe on a missing or unpriced reader.
+BREAKER_MODES = ("observe", "enforce")
+
+
+@dataclass(frozen=True)
+class AccountingConfig:
+    """The workspace's declared local-accounting policy (CA-1a).
+
+    ``bases`` are the enabled cost bases, ``credit_pools`` the pools this
+    workspace's reports may draw on (empty is an explicit "none"), ``breaker``
+    the live-spend mode, and ``backup`` the off-machine ledger mirror. A
+    workspace that declares no ``[accounting]`` block is not enrolled and keeps
+    today's behaviour exactly; the local store paths (``~/.otto/pricing.yaml``,
+    ``~/.otto/accounting/``) stay operator-side, so nothing here names a cloud
+    account, endpoint or host and the checkout stays publishable (C8).
+    """
+
+    bases: tuple[str, ...]
+    credit_pools: tuple[str, ...]
+    breaker: str
+    backup: str
+    public_summary: str = DEFAULT_PUBLIC_SUMMARY
+
+
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
 #: message *kind*, never a tier, so this vocabulary stays exactly three wide.
 COMMS_TIERS = ("standard", "peer", "escalation")
@@ -624,6 +671,9 @@ class WorkspaceConfig:
     # The workspace's one pack selection (``[[packs]]``, PK-4a), in declared
     # order; order is never meaning, composition sorts by ``(kind, id)``.
     packs: tuple[PackSelection, ...] = ()
+    # The workspace's local-accounting enrolment (CA-1a); ``None`` is the
+    # unenrolled case, which keeps today's behaviour exactly.
+    accounting: AccountingConfig | None = None
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -737,6 +787,10 @@ class Workspace:
     @property
     def issue_inventory(self) -> tuple[str, ...] | None:
         return self.config.issue_inventory
+
+    @property
+    def accounting(self) -> AccountingConfig | None:
+        return self.config.accounting
 
     def export(self, name: str, *, declaration: KeyPath) -> Callable:
         """Resolve a callable in the already loaded, explicitly named module."""
@@ -1780,7 +1834,7 @@ class WorkspaceReader:
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
             "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "contribution",
-            "permissions", "packs"},
+            "permissions", "packs", "accounting"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1893,6 +1947,8 @@ class WorkspaceReader:
                                      data.get("orchestration", {})),
                                  contribution=self.contribution_declaration(
                                      data.get("contribution", {})),
+                                 accounting=self.accounting_declaration(
+                                     data.get("accounting")),
                                  repositories=self.repos_declaration(data.get("repos")),
                                  surfaces=self.surfaces_declaration(data.get("surfaces", [])),
                                  comms=self.comms_declaration(data.get("role"),
@@ -2118,6 +2174,57 @@ class WorkspaceReader:
                 self.fail(location,
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
+
+    def accounting_declaration(self, raw) -> AccountingConfig | None:
+        """Read the optional closed ``[accounting]`` block (CA-1a, D1-D8).
+
+        Absence is the unenrolled case and changes nothing. Presence is
+        fail-closed: the key set is exactly :data:`ACCOUNTING_KEYS`, every key in
+        :data:`ACCOUNTING_REQUIRED` must be authored (a missing one refuses,
+        never defaults), and the two policy words this block owns are checked
+        here — ``breaker`` against :data:`BREAKER_MODES` and ``public_summary``
+        against :data:`PUBLIC_SUMMARY_MODES`.
+
+        The bases, the credit pools and the backup target are held as authored
+        and resolved against the accounting schema by the pack that owns it
+        (technical philosophy §2 forbids a workspace module importing a pack
+        module); ``tests/test_config_accounting.py`` pins that seam.
+        """
+        if raw is None:
+            return None
+        key = ("accounting",)
+        table = self.table(raw, key, ACCOUNTING_KEYS, ACCOUNTING_REQUIRED)
+        bases = self.strings(table["bases"], key + ("bases",))
+        if not bases:
+            self.fail(key + ("bases",),
+                      "accounting.bases must enable at least one basis")
+        self._distinct(bases, key + ("bases",), "basis")
+        pools = self.strings(table["credit_pools"], key + ("credit_pools",),
+                             nonempty=False)
+        self._distinct(pools, key + ("credit_pools",), "credit pool")
+        breaker = self.string(table["breaker"], key + ("breaker",))
+        if breaker not in BREAKER_MODES:
+            self.fail(key + ("breaker",),
+                      f"accounting.breaker must be one of {', '.join(BREAKER_MODES)}")
+        backup = self.string(table["backup"], key + ("backup",))
+        summary = DEFAULT_PUBLIC_SUMMARY
+        if "public_summary" in table:
+            summary = self.string(table["public_summary"], key + ("public_summary",))
+            if summary not in PUBLIC_SUMMARY_MODES:
+                self.fail(key + ("public_summary",),
+                          "accounting.public_summary must be "
+                          f"{' or '.join(repr(mode) for mode in PUBLIC_SUMMARY_MODES)}")
+        return AccountingConfig(bases=tuple(bases), credit_pools=tuple(pools),
+                                breaker=breaker, backup=backup,
+                                public_summary=summary)
+
+    def _distinct(self, values, key: KeyPath, label: str) -> None:
+        """Refuse a repeated ``values`` entry, naming its authored location."""
+        seen = set()
+        for index, value in enumerate(values):
+            if value in seen:
+                self.fail(key + (index,), f"duplicate {label} {value!r}")
+            seen.add(value)
 
     def contribution_declaration(self, raw) -> ContributionConfig:
         """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.

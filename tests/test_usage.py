@@ -1,5 +1,12 @@
-"""HB-5: private append-only model-usage record and public summary."""
+"""HB-5: private append-only model-usage record and public summary.
+
+Covers the frozen v1 store row and the additive v2 leaf row (CA-1a) side by
+side. The pre-change v1 fixture -- its exact stored bytes and its SHA-256 --
+lives in one home, ``tests/accounting/test_schema.py``, and is re-verified here
+*inside a store that also carries v2 rows*.
+"""
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 import io
 import json
 import tempfile
@@ -7,6 +14,8 @@ import unittest
 from pathlib import Path
 
 from otto import cli, usage
+from otto.accounting import schema
+from tests.accounting.test_schema import V1_FIXTURE_LINE, V1_FIXTURE_SHA256, v1_event
 
 
 SECRET_PROVIDER = "secret-provider-xyz"
@@ -27,6 +36,23 @@ def record(**overrides):
     }
     values.update(overrides)
     return usage.make_record(**values)
+
+
+def v2_record(**overrides):
+    """One valid v2 leaf row built through the live HB-5 writer."""
+    values = {
+        "root_session_id": "root-1", "entry_id": "entry-1",
+        "session_timestamp": "2026-12-01T00:00:00Z",
+        "run": "run-1", "actor": "worker-1", "host_binding": "binding-1",
+        "observed_at": "2026-12-01T00:00:01Z", "route": "N", "role": "worker",
+        "task": "CA-1a", "basis": "runtime-observed", "evidence": SECRET_EVIDENCE,
+        "project": "otto", "workspace": "otto-dev", "lane": "live-improvement-loop",
+        "agent_type": "task",
+        "tokens": {"input": 10, "output": 5, "total": 15,
+                   "cache_read": 2, "cache_write": 1, "reasoning": 3},
+    }
+    values.update(overrides)
+    return usage.make_v2_record(**values)
 
 
 def run_cli(*args):
@@ -285,6 +311,146 @@ class UsageRecordTests(unittest.TestCase):
         self.assertIn("requires an evidence", error)
         self.assertFalse(self.store.exists())
 
+
+class V2LeafStoreTests(unittest.TestCase):
+    """CA-1a: v2 leaf rows are read beside the frozen v1 verifier."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="otto-usage-v2-")
+        self.addCleanup(temp.cleanup)
+        self.store = Path(temp.name) / "private" / "model-usage.jsonl"
+
+    def lines(self):
+        return self.store.read_text(encoding="utf-8").splitlines()
+
+    def write_lines(self, *events):
+        self.store.parent.mkdir(parents=True, exist_ok=True)
+        self.store.write_text("".join(
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
+            for event in events), encoding="utf-8")
+
+    def test_the_hashed_v1_fixture_re_verifies_byte_identically_beside_v2(self):
+        usage.append_record(self.store, v1_event())
+        usage.append_record(self.store, v2_record())
+        v1_line = self.lines()[0] + "\n"
+        self.assertEqual(v1_line, V1_FIXTURE_LINE)
+        self.assertEqual(sha256(v1_line.encode("utf-8")).hexdigest(),
+                         V1_FIXTURE_SHA256)
+        events, errors = usage.read_records(self.store)
+        self.assertEqual(errors, [])
+        self.assertEqual([event["schema"] for event in events], [1, 2])
+        self.assertEqual(events[0], v1_event())
+        self.assertEqual(events[0]["event_id"], v1_event()["event_id"])
+        summary = usage.summarize(self.store)
+        self.assertEqual((summary["schemas"], summary["total_invocations"]),
+                         ([1, 2], 2))
+
+    def test_v2_invocation_id_is_the_origin_lineage_identity(self):
+        row = v2_record()
+        self.assertEqual(row["invocation_id"], schema.canonical_invocation_id(
+            root_session_id="root-1", entry_id="entry-1",
+            session_timestamp="2026-12-01T00:00:00Z"))
+        # A copy or fork of one attempt collapses to one identity; a distinct
+        # attempt (a different entry in the same root session) stays distinct.
+        self.assertEqual(v2_record()["event_id"], row["event_id"])
+        self.assertNotEqual(v2_record(entry_id="entry-2")["invocation_id"],
+                            row["invocation_id"])
+
+    def test_an_identical_retry_appends_nothing(self):
+        first = usage.append_record(self.store, v2_record())
+        again = usage.append_record(self.store, v2_record())
+        self.assertTrue(first.created)
+        self.assertFalse(again.created)
+        self.assertEqual(again.event["event_id"], first.event["event_id"])
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_a_v1_row_declaring_v2_is_refused(self):
+        row = dict(v1_event())
+        row["schema"] = usage.SCHEMA_V2
+        self.write_lines(row)
+        events, errors = usage.read_records(self.store)
+        self.assertEqual(events, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing field", errors[0]["message"])
+        self.assertEqual(errors[0]["line"], 1)
+
+    def test_a_v2_row_declaring_v1_is_refused(self):
+        row = dict(v2_record())
+        row["schema"] = usage.SCHEMA
+        self.write_lines(row)
+        events, errors = usage.read_records(self.store)
+        self.assertEqual(events, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unknown field", errors[0]["message"])
+
+    def test_a_v2_row_cannot_be_built_from_a_v1_field_set(self):
+        with self.assertRaisesRegex(usage.UsageError, "required"):
+            usage.make_v2_record(**{key: value for key, value in record().items()
+                                    if key not in ("schema", "event_id")})
+
+    def test_a_v2_correction_supersedes_and_is_counted_once(self):
+        original = usage.append_record(self.store, v2_record()).event
+        correction = v2_record(route="X", task="CA-1a-b",
+                               supersedes=original["event_id"])
+        outcome = usage.append_record(self.store, correction)
+        self.assertTrue(outcome.created)
+        usage.append_record(self.store, correction)
+        self.assertEqual(len(self.lines()), 2)
+        summary = usage.summarize(self.store)
+        self.assertEqual(summary["coverage"], "complete")
+        self.assertEqual(summary["total_invocations"], 1)
+        self.assertEqual(summary["groups"][0]["route"], "X")
+
+    def test_corrections_in_a_mixed_store_are_version_agnostic(self):
+        v1_first = usage.append_record(self.store, record()).event
+        v2_first = usage.append_record(self.store, v2_record()).event
+        usage.append_record(self.store, v2_record(
+            route="X", supersedes=v2_first["event_id"]))
+        usage.append_record(self.store, record(
+            route="X", task="HB-5b", basis="self-reported", evidence=None,
+            reasoning_effort=None, tokens=None, supersedes=v1_first["event_id"]))
+        summary = usage.summarize(self.store)
+        self.assertEqual(summary["coverage"], "complete")
+        self.assertEqual(summary["total_invocations"], 2)
+        self.assertEqual(summary["schemas"], [1, 2])
+        self.assertEqual({group["route"] for group in summary["groups"]}, {"X"})
+
+    def test_the_v2_cache_and_reasoning_detail_is_reported_not_dropped(self):
+        usage.append_record(self.store, v2_record())
+        summary = usage.summarize(self.store)
+        tokens = summary["token_counts"]
+        self.assertEqual(
+            (tokens["cache_read"], tokens["cache_write"], tokens["reasoning"]),
+            (2, 1, 3))
+        for key in ("cache_read", "cache_write", "reasoning"):
+            self.assertEqual(tokens[f"{key}_state"], "complete")
+        self.assertIn("token detail: cache_read=2 (complete)", usage.render_summary(summary))
+
+    def test_a_v1_only_store_summarizes_exactly_as_before(self):
+        usage.append_record(self.store, record())
+        summary = usage.summarize(self.store)
+        # No v2 row: no version list, and exactly the v1 token keys.
+        self.assertNotIn("schemas", summary)
+        self.assertNotIn("token detail", usage.render_summary(summary))
+        self.assertEqual(sorted(summary["token_counts"]),
+                         sorted([*usage.TOKEN_KEYS,
+                                 *[f"{key}_state" for key in usage.TOKEN_KEYS],
+                                 "known_invocations", "unknown_invocations"]))
+
+    def test_an_unknown_v2_token_key_is_refused(self):
+        with self.assertRaisesRegex(usage.UsageError, "unknown token field"):
+            v2_record(tokens={"input": 1, "output": 1, "total": 2, "cache_hit": 9})
+
+    def test_the_v2_summary_keeps_the_v1_redactions(self):
+        usage.append_record(self.store, v2_record(provider=SECRET_PROVIDER,
+                                                  model=SECRET_MODEL,
+                                                  override=SECRET_OVERRIDE))
+        rendered = json.dumps(usage.summarize(self.store))
+        text = usage.render_summary(usage.summarize(self.store))
+        for secret in (SECRET_PROVIDER, SECRET_MODEL, SECRET_OVERRIDE,
+                       SECRET_EVIDENCE, "worker-1", "binding-1"):
+            self.assertNotIn(secret, rendered)
+            self.assertNotIn(secret, text)
 
 if __name__ == "__main__":
     unittest.main()
