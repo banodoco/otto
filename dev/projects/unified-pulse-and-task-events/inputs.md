@@ -35,6 +35,8 @@
 
 **Run start.** Pending — no lane appointment and no live change. Record the authorized scope, holder, review limits and actual base at start.
 
+**`UP-6` evidence.** [Round-2 shadow parity and rollback](evidence/up-6-round2-shadow-parity.md): output and review sets match hand counts, verdicts read `UNKNOWN`, and the legacy readers are kept. It rules nothing; `UP-D3` below is open.
+
 ## Owner decisions
 
 - [ ] **UP-D1 — One pulse read or two.** Reconcile this pack with [Momentum and stall visibility](../momentum-and-stall-visibility/plan.md): fold momentum's multi-window rates into this four-axis read, keep them separate, or let one pack own the surface. Recommend one reconciled read so no workspace ships two `pulse` readers.

@@ -19,7 +19,7 @@
 
 **Estimate:** TBD — six ordered cards (`UP-1`…`UP-6`) across `otto/surfaces.py`, one new reader (`otto/pulse.py`), one new event store (`otto/task_events.py`) and two consumer repositories (Otto dev and `astrid-dev`). Size `UP-1` before the rest; no card is startable without a lane brief and an owner ruling on `UP-D1`–`UP-D4` in [inputs.md](inputs.md#owner-decisions). These are planning estimates, not measured elapsed work.
 
-**Waiting on:** The owner's rulings on `UP-D1`–`UP-D4` in [inputs.md](inputs.md#owner-decisions) and a lane launch. Recording this plan authorizes no card: no card starts and no session launches until the owner rules and a lane brief carries the project. Task progress stays in [tasks](tasks.md); this document starts no card.
+**Waiting on:** Independent round-2 review of [#1036](https://github.com/banodoco/otto/pull/1036) on the [UP-6 shadow evidence](evidence/up-6-round2-shadow-parity.md), then the owner's rulings on `UP-D1`–`UP-D4` in [inputs.md](inputs.md#owner-decisions) and a lane launch. Recording this plan authorizes no card: no card starts and no session launches until the owner rules and a lane brief carries the project. Task progress stays in [tasks](tasks.md); this document starts no card.
 
 ## Outcome and scope
 
