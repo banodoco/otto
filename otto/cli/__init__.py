@@ -2565,13 +2565,15 @@ def _transitions_inspect(args) -> int:
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers."""
+    import os
     from datetime import datetime, timezone
     from functools import partial
-    from .. import adherence, gh
+    from .. import adherence, dispatch_types, gh
     from ..declarations import Invocation, load_rule_registry
     from ..dispatch_types import workspace_scope_graph
     from ..dispatch_views import Window
     from ..pulse import duration, read_pulse
+    from ..runtime.lanes import CONTROL_ENV
 
     end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
     current = Window.ending_at(end, duration(window))
@@ -2584,7 +2586,8 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
 
     return read_pulse(workspace, scope=scope, current=current, historical=at is not None,
                       sources=workspace_scope_graph(workspace), invoke=invoke,
-                      read=read or partial(gh.read, operation="pulse"), adherence=adherence)
+                      read=read or partial(gh.read, operation="pulse"), adherence=adherence,
+                      contracts=dispatch_types, control_dir=os.environ.get(CONTROL_ENV))
 
 
 #: The version of the ``otto pulse`` diagnostic document. ``LOAD FAILED`` shares

@@ -9,7 +9,9 @@ import io
 import json
 from contextlib import redirect_stdout
 from datetime import timedelta
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -75,7 +77,7 @@ class MultiRepoDeclarationTests(unittest.TestCase):
 
     def test_plain_read_has_no_changed_alert_but_an_explicit_at_diff_does(self):
         (self.root / 'film.md').write_text(
-            '# Film\n\n**Status:** published\n\n**Updated:** 2026-12-10T10:00:00Z\n')
+            '# Film\n\n**Status:** published\n\n**Updated:** 2026-12-10T08:00:00Z\n')
         workspace = self.load('''[kinds.film]
 name = "films"
 files = ["film.md"]
@@ -83,6 +85,10 @@ files = ["film.md"]
 kind = "film"
 steps = { published = "live" }
 ''')
+        env = dict(os.environ, GIT_COMMITTER_DATE='2026-12-10T08:00:00Z')
+        for args in (('init', '-q'), ('add', '-A'),
+                     ('-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'x')):
+            subprocess.run(['git', *args], cwd=self.root, env=env, check=True, capture_output=True)
         plain = read_pulse(workspace, window='3h', at=None)
         self.assertNotIn('Changed', [alert['name'] for alert in plain['alerts']])
         compared = read_pulse(workspace, window='3h', at=WINDOW.end)
@@ -172,11 +178,16 @@ steps = { approved = "accepted" }
             report = json.loads(out.getvalue())
         self.assertEqual(report['schema'], 'otto.pulse/1')
         self.assertEqual(set(report), {
-            'schema', 'window', 'scope', 'verdict', 'roots', 'alerts', 'coverage', 'output',
-            'reviews', 'flow', 'unexplained_waits', 'effort', 'children'})
+            'schema', 'window', 'scope', 'verdict', 'roots', 'alerts', 'checks', 'coverage', 'output',
+            'reviews', 'review_counts', 'flow', 'unexplained_waits', 'authored_waits', 'effort',
+            'children'})
         self.assertEqual(set(report['window']), {'start', 'end'})
         self.assertEqual(set(report['effort']),
-                         {'wakes', 'cost_usd', 'control_accepted', 'served', 'missed'})
+                         {'wakes', 'cost_usd', 'control_accepted', 'served', 'missed',
+                          'unscheduled', 'dark'})
+        self.assertEqual(set(report['coverage']),
+                         {'complete', 'output', 'attribution', 'flow', 'cause', 'effort',
+                          'effort_counts', 'effort_cost', 'errors', 'reasons'})
 
 
 if __name__ == '__main__':

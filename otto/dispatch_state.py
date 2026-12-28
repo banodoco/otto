@@ -3,6 +3,7 @@
 Transport, provider identity, card parsing and evidence verification remain
 in their registered ports. State, capacity and readiness are computed once.
 """
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
@@ -918,9 +919,13 @@ def read_dispatch(invocation, ports):
     for key, signal in list(signals.items()):
         if key.logical_board in uncertain:
             signals[key] = replace(signal, coverage="unknown")
+    board_scopes = defaultdict(set)
+    for binding in bindings:
+        board_scopes[binding.logical_board].update(
+            scope for scope in graph.scopes if _scope_ok(scope, binding, graph))
     return DispatchSnapshot(identity, coverage, capacity, projections, graph, actors,
                             tuple(accepted.values()), tuple(signals.values()), states, decisions,
-                            tuple(findings), retained)
+                            tuple(findings), retained, dict(board_scopes))
 
 
 def _snapshot(context):

@@ -249,6 +249,15 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(report["lanes"][0]["state"], SERVED)
         self.assertIn("artifact_unknown", report["lanes"][0]["reasons"])
 
+    def test_a_scheduled_lane_that_never_wrote_misses_every_completed_window(self):
+        start = datetime(2026, 1, 1, 9, 30, tzinfo=timezone.utc)
+        due = adherence.due_windows(start, start.replace(hour=13, minute=15), width_seconds=3600)
+        # 09:00 began before the range and 13:00 is still open, so neither is due.
+        self.assertEqual(due, ["2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "2026-01-01T12:00:00Z"])
+        report = adherence.evaluate([], lanes=["alpha"], windows=due, window_seconds=3600)
+        self.assertEqual(report["state"], adherence.MISSED)
+        self.assertEqual([cell["reason"] for cell in report["lanes"][0]["windows"]], ["missing"] * 3)
+
     def test_an_empty_grid_is_not_a_pass(self):
         # No lane is known, so nothing was checked: the grid must not read SERVED.
         report = evaluate([], lanes=[], windows=["w1"], window_seconds=WINDOW, now=NOW)
