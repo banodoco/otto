@@ -224,10 +224,11 @@ class PulseV2Contract(unittest.TestCase):
         self.assertEqual(PORTFOLIO_SCHEMA, 'otto.pulse.portfolio/1')
         self.assertEqual([field.name for field in fields(PortfolioWorkspaceRow)],
                          ['workspace', 'repo', 'status', 'verdict', 'merged_product', 'merged_records',
-                          'open_prs', 'asks_for_viewer', 'stalls', 'pieces_active', 'error', 'board'])
+                          'open_prs', 'asks_for_viewer', 'stalls', 'pieces_active', 'error', 'board',
+                          'boards_unread'])
         self.assertEqual([field.name for field in fields(PortfolioDocument)],
                          ['as_of', 'read_s', 'windows', 'viewer', 'complete', 'workspaces', 'asks',
-                          'stalls', 'gaps', 'omitted'])
+                          'stalls', 'gaps', 'omitted', 'inboxes_unread', 'watching'])
         workspaces = tuple(PortfolioWorkspaceRow(workspace=f'workspace:w{index}', repo='banodoco/otto',
                                                  status='ok', verdict='MOVING', merged_product=index)
                            for index in range(20))

@@ -1,0 +1,407 @@
+"""Workspace pin bumps: what moves, what is refused and what is left alone."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = spec_from_file_location("bump_workspace_pin", ROOT / "scripts/bump_workspace_pin.py")
+bump = module_from_spec(SPEC)
+# Its ``@dataclass`` resolves annotations through ``sys.modules``.
+sys.modules[SPEC.name] = bump
+SPEC.loader.exec_module(bump)
+
+REPO = "someone/hub"
+BOT = "github-actions[bot]"
+BOT_EMAIL = f"41898282+{BOT}@users.noreply.github.com"
+HUMAN = ("Peter", "peter@example.test")
+CHECKS = ("otto-check",)
+OLD_DIGEST, NEW_DIGEST = "1" * 64, "2" * 64
+
+
+def sh(repo, *args, author=HUMAN, committer=None):
+    name, email = author
+    committer_name, committer_email = committer or author
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+           "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+           "GIT_COMMITTER_NAME": committer_name, "GIT_COMMITTER_EMAIL": committer_email,
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, env=env,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo, message, files, **identity):
+    for path, text in files.items():
+        target = Path(repo) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    sh(repo, "add", "--all")
+    sh(repo, "commit", "--quiet", "--allow-empty", "-m", message, **identity)
+    return sh(repo, "rev-parse", "HEAD")
+
+
+def declaration(pin, organisation=False, tag=None):
+    text = ("# Declaration version.\nversion = 1\n\n# The pinned Otto.\n[otto]\n"
+            f'commit = "{pin}"  # moved by automation\n')
+    if tag:
+        text += f'tag = "{tag}"\n'
+    if organisation:
+        text += ('\n[organisation]\nname = "projects"\n'
+                 f'version = "1"   # catalogue version\nsha256 = "{OLD_DIGEST}"\n')
+    return text + '\n[workspace]\nname = "hub"\n'
+
+
+def run(name, conclusion="success", *, status="completed", number=1, app="github-actions"):
+    return {"id": number, "name": name, "status": status, "app": {"slug": app},
+            "conclusion": conclusion if status == "completed" else None}
+
+
+def green():
+    return [run(name) for name in bump.REQUIRED_CHECKS]
+
+
+class FakeGitHub:
+    def __init__(self, otto_runs=None, consumer_runs=(), pulls=()):
+        self.otto_runs = otto_runs or {}
+        self.consumer_runs = list(consumer_runs)
+        self.pulls = list(pulls)
+
+    def get(self, path):
+        if "/pulls?" in path:
+            return self.pulls
+        sha = path.split("/commits/")[1].split("/")[0]
+        runs = (self.otto_runs.get(sha, []) if "/banodoco/otto/" in path else self.consumer_runs)
+        return {"total_count": len(runs), "check_runs": runs}
+
+
+class PinBumpCase(unittest.TestCase):
+    """A real Otto history and consumer checkout; only GitHub and pip are faked."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        self.otto = self.repo("otto")
+        self.old = commit(self.otto, "old", {"guidance/a.md": "a\n", "guidance/gone.md": "g\n"})
+        self.middle = commit(self.otto, "middle", {"guidance/a.md": "changed\n"})
+        (self.otto / "guidance/gone.md").unlink()
+        self.new = commit(self.otto, "new", {"guidance/b.md": "b\n", "otto/x.py": "x\n"})
+        sh(self.otto, "update-ref", "refs/remotes/origin/main", self.new)
+        self.workspace = self.repo("workspace")
+        self.base = self.commit_workspace(declaration(self.old))
+
+    def repo(self, name):
+        path = self.tmp / name
+        path.mkdir()
+        sh(path, "init", "--quiet", "--initial-branch=main")
+        return path
+
+    def commit_workspace(self, text, extra=None):
+        head = commit(self.workspace, "workspace", {"otto.toml": text, **(extra or {})})
+        sh(self.workspace, "update-ref", "refs/remotes/origin/main", head)
+        return head
+
+    def branch(self, files, *, author=(BOT, BOT_EMAIL), committer=None, trailer=True):
+        """Leave ``origin/chore/otto-pin-bump`` one commit ahead of main."""
+        sh(self.workspace, "switch", "--quiet", "-c", "side")
+        message = "bump\n\nOtto-Pin-Bump: auto" if trailer else "bump"
+        head = commit(self.workspace, message, files, author=author, committer=committer)
+        sh(self.workspace, "update-ref", f"refs/remotes/origin/{bump.BRANCH}", head)
+        sh(self.workspace, "switch", "--quiet", "main")
+        sh(self.workspace, "branch", "--quiet", "-D", "side")
+        return head
+
+    def pull(self, head, body="", state="open", merged=False):
+        return {"number": 7, "state": state, "body": body, "head": {"sha": head},
+                "merged_at": "2026-01-01T00:00:00Z" if merged else None}
+
+    def prepare(self, github=None, commit_input="", prove="true", organisation=None):
+        request = bump.Request(
+            workspace=self.workspace, workspace_root=".", otto=self.otto, repository=REPO,
+            default_branch="main", commit=commit_input, prove=prove, checks=CHECKS,
+            out=self.tmp / "out", actor="peter")
+        self.installed = []
+
+        def install(otto, target, scratch):
+            self.installed.append(target)
+            return scratch / "venv"
+
+        return bump.prepare(
+            request, github or FakeGitHub({self.new: green()}), install=install,
+            organisation=organisation or (lambda venv, name: ("2", NEW_DIGEST)),
+            now=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc))
+
+    def reset_workspace(self):
+        sh(self.workspace, "reset", "--quiet", "--hard", "HEAD")
+        sh(self.workspace, "clean", "--quiet", "-fd")
+
+    def body(self):
+        return (self.tmp / "out/body.md").read_text(encoding="utf-8")
+
+    def patched(self):
+        """The files as the publish job will see them: the patch on a clean base."""
+        clone = self.tmp / "publish"
+        subprocess.run(["git", "clone", "--quiet", str(self.workspace), str(clone)], check=True)
+        sh(clone, "apply", "--index", "--binary", str(self.tmp / "out/changes.patch"))
+        return clone
+
+
+class EditTests(PinBumpCase):
+    def test_commit_only_edit_keeps_comments_and_layout(self):
+        plan = self.prepare()
+        self.assertEqual(plan["status"], "bump")
+        self.assertEqual(plan["title"], f"Otto pin: {self.old[:8]} → {self.new[:8]}")
+        self.assertEqual((self.patched() / "otto.toml").read_text(), declaration(self.new))
+        self.assertIn("Otto-Pin-Bump: auto", (self.tmp / "out/commit.txt").read_text())
+
+    def test_organisation_pin_moves_with_the_commit(self):
+        self.commit_workspace(declaration(self.old, organisation=True))
+        asked = []
+
+        def organisation(venv, name):
+            asked.append(name)
+            return "2", NEW_DIGEST
+
+        self.assertEqual(self.prepare(organisation=organisation)["status"], "bump")
+        expected = declaration(self.new, organisation=True).replace(
+            'version = "1"   #', 'version = "2"   #').replace(OLD_DIGEST, NEW_DIGEST)
+        self.assertEqual((self.workspace / "otto.toml").read_text(), expected)
+        self.assertEqual((asked, self.installed), (["projects"], [self.new]))
+
+    def test_target_that_cannot_select_the_organisation_is_blocked(self):
+        self.commit_workspace(declaration(self.old, organisation=True))
+
+        def organisation(venv, name):
+            raise ValueError("unknown organisation template 'projects'")
+
+        plan = self.prepare(organisation=organisation)
+        self.assertEqual(plan["status"], "blocked")
+        self.assertIn("unknown organisation template", self.body())
+
+    def test_tagged_pin_is_refused(self):
+        self.commit_workspace(declaration(self.old, tag="v0.1.0"))
+        with self.assertRaisesRegex(bump.PinBumpError, "tag"):
+            self.prepare()
+        self.assertEqual(self.installed, [])
+
+    def test_any_other_difference_is_refused(self):
+        data = bump.parse_declaration(declaration(self.old))[0]
+        edited = declaration(self.new).replace('name = "hub"', 'name = "other"')
+        with self.assertRaisesRegex(bump.PinBumpError, "more than otto.commit"):
+            bump.verify_only(data, edited, {("otto", "commit"): self.new})
+
+    def test_prove_sees_the_new_pin_and_no_token(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "secret", "GITHUB_ENV": "/tmp/env"}):
+            plan = self.prepare(
+                prove=f'test -z "${{GH_TOKEN:-}}${{GITHUB_ENV:-}}" && grep -q {self.new} otto.toml')
+        self.assertEqual(plan["status"], "bump", self.body())
+
+    def test_files_prove_regenerates_are_in_the_patch(self):
+        self.commit_workspace(declaration(self.old), {"view.md": "stale\n"})
+        self.prepare(prove="echo fresh > view.md && echo new > added.md")
+        clone = self.patched()
+        self.assertEqual((clone / "view.md").read_text(), "fresh\n")
+        self.assertEqual((clone / "added.md").read_text(), "new\n")
+
+
+class SelectionTests(PinBumpCase):
+    def test_walks_back_past_cancelled_tests_and_ignores_the_pinned_check(self):
+        cancelled = [run("unittest (3.11)", "cancelled"), run("unittest (3.13)", "cancelled"),
+                     run("check (source)")]
+        passing = green() + [run("check (pinned)", "failure"), run("review-limits", "failure")]
+        github = FakeGitHub({self.new: cancelled, self.middle: passing})
+        self.assertEqual(self.prepare(github)["target"], self.middle)
+
+    def test_needs_every_required_check_from_actions(self):
+        for runs in (green()[:2],
+                     green()[:2] + [run("check (source)", "failure")],
+                     green()[:2] + [run("check (source)", app="someone-else")],
+                     green()[:2] + [run("check (source)", status="in_progress")]):
+            with self.subTest(runs=runs):
+                self.assertEqual(self.prepare(FakeGitHub({self.new: runs}))["status"], "current")
+
+    def test_cancelled_rerun_does_not_hide_an_earlier_success(self):
+        runs = green() + [run("check (source)", "cancelled", number=9)]
+        self.assertEqual(self.prepare(FakeGitHub({self.new: runs}))["target"], self.new)
+
+    def test_never_moves_backwards_without_an_explicit_commit(self):
+        self.commit_workspace(declaration(self.new))
+        github = FakeGitHub({self.old: green(), self.middle: green()})
+        for commit_input in ("", "latest"):
+            self.assertEqual(self.prepare(github, commit_input)["status"], "current")
+        self.assertEqual(self.prepare(github, self.middle)["target"], self.middle)
+
+    def test_explicit_commit_must_be_on_otto_main(self):
+        sh(self.otto, "switch", "--quiet", "-c", "fork", self.old)
+        stray = commit(self.otto, "stray", {"stray": "s\n"})
+        with self.assertRaisesRegex(bump.PinBumpError, "not reachable"):
+            self.prepare(commit_input=stray)
+
+    def test_abbreviated_commit_is_refused(self):
+        with self.assertRaisesRegex(bump.PinBumpError, "40-character"):
+            self.prepare(commit_input=self.new[:8])
+
+
+class HoldTests(PinBumpCase):
+    def test_explicit_commit_writes_a_hold_that_stops_scheduled_runs(self):
+        self.commit_workspace(declaration(self.new))
+        self.assertEqual(self.prepare(commit_input=self.old)["status"], "bump")
+        clone = self.patched()
+        hold = (clone / ".otto/pin-hold").read_text()
+        self.assertIn(f'commit = "{self.old}"', hold)
+        self.assertIn("by peter", hold)
+        self.assertIn('held_at = "2026-01-02T03:04:05Z"', hold)
+        self.assertEqual((clone / "otto.toml").read_text(), declaration(self.old))
+
+        plan = self.prepare()  # the merged tree now carries the hold
+        self.assertEqual((plan["status"], self.installed), ("held", []))
+
+    def test_hold_is_committed_even_when_dot_otto_is_ignored(self):
+        self.commit_workspace(declaration(self.new), {".gitignore": ".otto/\n"})
+        self.prepare(commit_input=self.old)
+        self.assertTrue((self.patched() / ".otto/pin-hold").is_file())
+
+    def test_latest_clears_the_hold_and_resumes(self):
+        self.commit_workspace(declaration(self.old), {".otto/pin-hold": "commit = \"x\"\n"})
+        plan = self.prepare(commit_input="latest")
+        self.assertEqual((plan["status"], plan["target"]), ("bump", self.new))
+        self.assertFalse((self.patched() / ".otto/pin-hold").exists())
+
+    def test_latest_removes_the_hold_even_with_nothing_newer(self):
+        self.commit_workspace(declaration(self.new), {".otto/pin-hold": "commit = \"x\"\n"})
+        plan = self.prepare(commit_input="latest")
+        self.assertEqual(plan["status"], "bump")
+        self.assertFalse((self.patched() / ".otto/pin-hold").exists())
+
+    def test_unmerged_rollback_is_not_overwritten_by_a_scheduled_run(self):
+        head = self.branch({".otto/pin-hold": "commit = \"x\"\n"})
+        github = FakeGitHub({self.new: green()}, pulls=[self.pull(head)])
+        self.assertEqual(self.prepare(github)["status"], "held")
+        self.assertEqual(self.prepare(github, "latest")["status"], "bump")
+
+
+class BranchGuardTests(PinBumpCase):
+    def test_any_commit_a_person_touched_is_left_alone(self):
+        cases = {
+            "authored by a person": {"author": HUMAN},
+            "bot commit amended by a person": {"committer": HUMAN},
+            "bot identity without the trailer": {"trailer": False},
+        }
+        for label, options in cases.items():
+            with self.subTest(label):
+                head = self.branch({"fix.md": "mine\n"}, **options)
+                for commit_input in ("", "latest", self.middle):
+                    plan = self.prepare(FakeGitHub({self.new: green()}, pulls=[self.pull(head)]),
+                                        commit_input)
+                    self.assertEqual((plan["status"], self.installed), ("human_commits", []))
+
+    def test_automation_commits_may_be_replaced(self):
+        head = self.branch({"view.md": "v\n"})
+        github = FakeGitHub({self.new: green()}, pulls=[self.pull(head)])
+        plan = self.prepare(github)
+        self.assertEqual((plan["status"], plan["branch_sha"], plan["pr_number"]),
+                         ("bump", head, 7))
+
+    def test_a_branch_merged_by_hand_does_not_block_later_bumps(self):
+        head = self.branch({"fix.md": "mine\n"}, author=HUMAN)
+        github = FakeGitHub({self.new: green()},
+                            pulls=[self.pull(head, state="closed", merged=True)])
+        plan = self.prepare(github)
+        self.assertEqual((plan["status"], plan["pr_number"]), ("bump", None))
+
+
+class OpenPullRequestTests(PinBumpCase):
+    def test_running_checks_are_not_restarted(self):
+        head = self.branch({"view.md": "v\n"})
+        for status in ("queued", "in_progress"):
+            github = FakeGitHub({self.new: green()}, [run("otto-check", status=status)],
+                                [self.pull(head)])
+            self.assertEqual(self.prepare(github)["status"], "in_progress")
+            self.assertEqual(self.installed, [])
+        # An operator's explicit request does not wait for them.
+        self.assertEqual(self.prepare(github, self.middle)["status"], "bump")
+
+    def test_same_failure_is_silent_and_a_later_pass_clears_it(self):
+        failing = "echo broken in $PWD after 1.5s; false"
+        first = self.prepare(prove=failing)
+        self.assertEqual(first["status"], "blocked")
+        self.assertEqual(first["title"], f"Blocked: Otto {self.new[:8]} fails otto check")
+        body = self.body()
+        self.assertIn("broken in", body)
+        self.assertIn(f"compare/{self.old}...{self.new}", body)
+        self.reset_workspace()
+        head = self.branch({"view.md": "v\n"})
+        github = FakeGitHub({self.new: green()}, pulls=[self.pull(head, body)])
+
+        again = self.prepare(github, prove=failing.replace("1.5s", "9.25s"))
+        self.assertEqual(again["status"], "unchanged_blocked")
+        self.reset_workspace()
+        different = self.prepare(github, prove="echo something else; false")
+        self.assertEqual(different["status"], "blocked")
+        self.reset_workspace()
+        passed = self.prepare(github, prove="true")
+        self.assertEqual((passed["status"], passed["pr_number"]), ("bump", 7))
+        self.assertNotIn("Blocked", passed["title"])
+
+    def test_failed_required_checks_are_retried_only_when_something_moves(self):
+        plan = self.prepare()
+        title, body = bump.checks_failed(plan, self.body(), REPO, "f" * 40, "otto-check")
+        self.assertEqual(title, f"Blocked: Otto {self.new[:8]} fails otto-check")
+        self.reset_workspace()
+        head = self.branch({"view.md": "v\n"})
+        github = FakeGitHub({self.new: green()}, [run("otto-check", "failure")],
+                            [self.pull(head, body)])
+        self.assertEqual(self.prepare(github)["status"], "unchanged_blocked")
+        self.commit_workspace(declaration(self.old), {"fixed.md": "f\n"})
+        self.assertEqual(self.prepare(github)["status"], "bump")
+
+
+class CheckStateTests(unittest.TestCase):
+    def test_merge_gate(self):
+        names = ("documentation", "vision")
+        passed = [run("documentation"), run("vision")]
+        for runs, state in (
+                (passed, "success"),
+                ([run("documentation")], "pending"),
+                ([run("documentation"), run("vision", status="queued")], "pending"),
+                ([run("documentation"), run("vision", "failure")], "failure"),
+                ([run("documentation"), run("vision", "skipped")], "failure"),
+                ([run("documentation"), run("vision", "action_required")], "pending"),
+                (passed + [run("vision", "failure", number=2)], "failure")):
+            with self.subTest(runs=runs):
+                self.assertEqual(bump.check_state(runs, names)[0], state)
+
+    def test_command_reads_concatenated_pages(self):
+        pages = json.dumps([run("a")]) + "\n" + json.dumps([run("b", "failure")])
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/bump_workspace_pin.py"), "check-state",
+             "--checks", '["a","b"]'], input=pages, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), ["failure", "b"])
+
+
+class GuidanceTests(PinBumpCase):
+    def test_lists_added_changed_and_removed_guidance_only(self):
+        self.assertEqual(bump.guidance_changes(self.otto, self.old, self.new),
+                         ["M guidance/a.md", "A guidance/b.md", "D guidance/gone.md"])
+        self.prepare()
+        for line in ("`M guidance/a.md`", "`A guidance/b.md`", "`D guidance/gone.md`"):
+            self.assertIn(line, self.body())
+        self.assertNotIn("otto/x.py", self.body())
+
+    def test_an_explicit_commit_recovers_from_a_pin_otto_no_longer_holds(self):
+        self.commit_workspace(declaration("e" * 40))
+        with self.assertRaisesRegex(bump.PinBumpError, "explicit"):
+            self.prepare()
+        self.assertEqual(self.prepare(commit_input=self.new)["status"], "bump")
+        self.assertIn("guidance changes are unknown", self.body())
+
+
+if __name__ == "__main__":
+    unittest.main()

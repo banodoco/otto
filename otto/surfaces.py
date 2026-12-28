@@ -120,6 +120,8 @@ PAGE_SIZE = 100
 PAGE_CAP = 20
 #: Agent-run repositories keep thousands of branches; listing them is cheap, comparing is not.
 BRANCH_PAGE_CAP = 100
+#: GitHub's REST comparison lists no more changed files than this.
+COMPARE_FILE_CAP = 300
 #: Branches compared per repository: each costs reads from a shared hourly quota.
 COMPARE_CAP = 200
 #: Why one pull request's or branch's read can fail without failing the repository.
@@ -192,7 +194,7 @@ class RestSource:
     def open_pulls(self, page_cap):
         return self._every_row('pulls?state=open&sort=updated&direction=desc', page_cap)
 
-    def review_states(self, page_cap):
+    def review_states(self, page_cap, numbers):
         """``{number: row}`` of review state the pull rows lack; a REST listing has no more."""
         return {}
 
@@ -216,11 +218,13 @@ class RestSource:
         return self._every_row('branches', page_cap)
 
     def compare(self, comparisons):
-        """``[answer | Exception]`` for each ``(base, head sha, wants files)``."""
+        """``[{'ahead_by', 'files', 'truncated'} | Exception]`` for each
+        ``(base, head sha, wants files)``."""
         answers = []
         for base, head, _ in comparisons:
             try:
-                answers.append(self._get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}'))
+                found = self._get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}')
+                answers.append({**found, 'truncated': len(found.get('files') or ()) >= COMPARE_FILE_CAP})
             except _READ_ERRORS as exc:
                 answers.append(exc)
         return answers
@@ -303,7 +307,7 @@ def _narrowing(graph, scope):
 
 
 def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None,
-                       source=None, on_progress: Callable[[str], None] | None = None,
+                       source=None, zoom=None, on_progress: Callable[[str], None] | None = None,
                        scope=None, local_files=None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
@@ -315,6 +319,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     that share a repository. Return positive evidence even if some pages or file
     lists are unavailable. Never infer a push from the tip's author date: use
     commit time, explicitly.
+
+    A ``zoom`` scope reads the review state of only the open pull requests it
+    can show: its own and those no scope claims.
 
     A change is placed by the strongest evidence that names exactly one owner, in
     the order of :data:`ATTRIBUTION_BASES`; titles are never read, and a lane is
@@ -623,11 +630,14 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         if not complete:
             errors.append(f'{repo}: branches truncated at {BRANCH_PAGE_CAP} pages')
     unexamined = []
+    committed = {}
     for row in branches:
         try:
             branch, head = row['name'], row['commit']['sha']
             if branch != trunk and (branch, head) not in seen_heads and not integrates(branch):
                 unexamined.append((branch, head))
+                if date := row['commit'].get('date'):
+                    committed[head] = date
         except (KeyError, TypeError) as exc:
             errors.append(f'{repo}: {exc}')
     # A placement costs no read, so a branch the names prove is out of scope is
@@ -643,13 +653,12 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 placed_of[(branch, head)] = None  # reported here; never placed again
     tracked = unexamined if reading is None else [
         row for row in unexamined if keeps(placed_of.get(row), release_of('', row[0]))]
-    committed = {}
-    if tracked:
+    if undated := [head for _, head in tracked if head not in committed]:
         try:
-            committed = dates(repo, [head for _, head in tracked])
+            committed.update(dates(repo, undated))
         except (OSError, RuntimeError, ValueError) as exc:
             errors.append(str(exc))
-            tracked = []
+            tracked = [(branch, head) for branch, head in tracked if head in committed]
     pushed = []
     for branch, head in tracked:
         try:
@@ -687,8 +696,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             if isinstance(comparison, Exception):
                 raise comparison
             if comparison['ahead_by'] and at < end:
-                files = comparison['files'] if wants else ()
-                complete = len(files) < 300  # GitHub lists no more for a comparison
+                files, truncated = (comparison['files'], comparison['truncated']) if wants else ((), False)
+                complete = not truncated
                 if needs_paths and not complete:
                     errors.append(f'{repo}:{branch}: truncated file list')
                     continue
@@ -704,8 +713,18 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
     # Asked last: the open listing is slow and nothing above waits on it.
-    if any(change.step == 'in-review' and change.pr_number for change in changes):
-        states = source.review_states(PAGE_CAP)
+    open_reviews = [change for change in changes if change.step == 'in-review' and change.pr_number]
+    if open_reviews:
+        focus = None
+        if zoom and zoom != graph.workspace:
+            focus = graph.descendants(zoom) if zoom in graph.scopes else {graph.project_of(zoom)}
+
+        def shown(change):
+            placed = change.scope
+            return (focus is None or placed is None or change.release == zoom or
+                    (graph.project_of(placed) if placed.startswith('task:') else placed) in focus)
+
+        states = source.review_states(PAGE_CAP, [c.pr_number for c in open_reviews if shown(c)])
         changes = [replace(change, **_review_state(states[change.pr_number]))
                    if change.step == 'in-review' and change.pr_number in states else change
                    for change in changes]

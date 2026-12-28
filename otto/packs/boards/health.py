@@ -1314,12 +1314,12 @@ def settings_run_scope(observations, *, expected_run=None, logical_board=None):
     return scope
 
 
-def _superseded_by(observations, ask, settings):
+def _superseded_by(ordered, ask, settings):
     # Only an explicit supersession/withdrawal by the original asker, in a
     # declared supersession type, with exact actor, request and run scope
     # resolves an ask. Incidental supersession text in a STATUS (or any
-    # other message type) does not.
-    for other in _ordered(observations):
+    # other message type) does not. ``ordered`` is :func:`_ordered` output.
+    for other in ordered:
         if other.message is None or _order_key(other) <= _order_key(ask):
             continue
         if other.message.message_type not in settings.get("supersession_types"):
@@ -1335,13 +1335,14 @@ def _superseded_by(observations, ask, settings):
     return None
 
 
-def _answered_by(observations, ask, settings):
+def _answered_by(ordered, ask, settings):
     # Only a declared answer type from the exact addressed actor, replying
     # to the exact ask in the same run AND addressed back to the original
     # asker, answers it. An addressed actor's answer sent to an unrelated
     # participant does not discharge the asker's obligation, and
     # STATUS/progress with a matching reply_to is not an answer.
-    for other in _ordered(observations):
+    # ``ordered`` is :func:`_ordered` output.
+    for other in ordered:
         if other.message is None or _order_key(other) <= _order_key(ask):
             continue
         message = other.message
@@ -1389,13 +1390,14 @@ def ask_threads(observations, settings):
     drive ``_ask_findings`` decide which asks are discharged, so a caller never
     re-derives them. An observation with no parsed message is not an ask."""
     threads = []
-    for ask in _ordered(observations):
+    ordered = _ordered(observations)
+    for ask in ordered:
         message = ask.message
         if message is None or message.message_type not in settings.get("ask_types"):
             continue
         threads.append(AskThread(ask,
-                                 _answered_by(observations, ask, settings),
-                                 _superseded_by(observations, ask, settings)))
+                                 _answered_by(ordered, ask, settings),
+                                 _superseded_by(ordered, ask, settings)))
     return tuple(threads)
 
 
@@ -1404,13 +1406,14 @@ def _ask_findings(observations, settings, now):
     ask_types = set(settings.get("ask_types"))
     threshold_hours = settings.get("unanswered_ask_after_hours")
     threshold = f"unanswered_ask_after_hours={threshold_hours}"
-    for ask in _ordered(observations):
+    ordered = _ordered(observations)
+    for ask in ordered:
         message = ask.message
         if message is None or message.message_type not in ask_types:
             continue
-        if _superseded_by(observations, ask, settings) is not None:
+        if _superseded_by(ordered, ask, settings) is not None:
             continue
-        if _answered_by(observations, ask, settings) is not None:
+        if _answered_by(ordered, ask, settings) is not None:
             continue
         if ask.observed_at is None:
             coverage = "unknown"
@@ -2237,12 +2240,13 @@ def build_roster(members, observations, settings, now, *,
     for actor in uncertain_actors:
         entries[actor]["coverage"]["tick_slot"] = "unknown"
     # Pass 2: resolve waiting obligations against the complete roster.
-    for item in _ordered(observations):
+    ordered = _ordered(observations)
+    for item in ordered:
         message = item.message
         if message is None or message.message_type not in settings.get("ask_types"):
             continue
-        if _answered_by(observations, item, settings) is not None \
-                or _superseded_by(observations, item, settings) is not None:
+        if _answered_by(ordered, item, settings) is not None \
+                or _superseded_by(ordered, item, settings) is not None:
             continue
         key = (message.to_role, message.to_session)
         target = entries.get(key)

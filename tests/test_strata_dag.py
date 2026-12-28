@@ -166,7 +166,7 @@ FLAT_MODULES = {
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
                "plan plan_dates plan_changes "
                "task_events cadence"),
-    "adapters": "gh git github_budget shared_reads",
+    "adapters": "gh git git_mirror github_budget shared_reads",
     # P3-4 co-located ``guidance``, ``boards`` and ``delivery`` (with
     # ``dispatch_*``) under ``otto/packs/<id>/``.  ``classify`` places the real
     # implementations by PATH (``otto.packs.<id>``); the OLD flat paths stay as

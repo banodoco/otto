@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from functools import partial
+import fcntl
 import io
 import json
 import os
@@ -234,7 +235,7 @@ class ReadTests(Fixture):
         api = github()
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(portfolio, 'sync_checkout',
-                               lambda repo, *, cache: self.checkout(repo)), \
+                               lambda repo, **_: self.checkout(repo)), \
                 mock.patch.object(gh, 'read', api), redirect_stdout(out), redirect_stderr(err):
             status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio', '--json',
                                '--window', '24h'])
@@ -270,6 +271,25 @@ class TrustTests(Fixture):
         found = rows(self.read())
         self.assertIn('leaves the repository', found['escape'].error)
         self.assertEqual(found['alpha'].status, 'ok')
+
+    def test_checkouts_another_read_holds_are_unread_not_waited_on_forever(self):
+        self.standard()
+        cache = self.scratch / 'cache' / 'otto' / 'portfolio'
+        cache.mkdir(parents=True)
+        with open(cache / 'lock', 'w') as held, mock.patch.object(portfolio, 'LOCK_WAIT', 0.05), \
+                mock.patch.object(portfolio, 'sync_checkout') as sync:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result = portfolio.read_portfolio(
+                load_workspace(self.hub_root), read_member=cli._read_pulse,
+                load=partial(load_workspace, validate_registrations=False),
+                records=lambda workspace: workspace_scope_graph(workspace)[1], read=github(),
+                dates=lambda repo, shas: {}, viewer='owner', windows=WINDOWS, end=END)
+        sync.assert_not_called()
+        found = rows(result)
+        self.assertEqual(found['beta'].status, 'unread')
+        self.assertIn('holds the managed checkouts', found['beta'].error)
+        self.assertEqual(found['hub'].status, 'ok')
+        self.assertFalse(result.document.complete)
 
     def test_a_managed_checkout_holds_only_the_default_branch(self):
         remote = self.scratch / 'remote'
@@ -396,6 +416,56 @@ class CombineTests(Fixture):
         with self.assertRaises(UnknownViewer):
             self.read(read_member=nobody, viewer='zzz')
 
+    def test_every_topic_one_pull_request_carries_stays_its_own_obligation(self):
+        """Nine ``#125:R1.x`` obligations for one orchestrator are nine asks, not one."""
+        self.members('alpha')
+        topics = ('R1.1', 'R1.10', 'R1.11', 'R1.14', 'R1.2', 'R1.3', 'R1.4', 'R1.5', 'R1.6')
+
+        def asks(name):
+            return tuple(AskItem(owners=('owner', 'astrid-orchestrator'), scope='lane:astrid-dev',
+                                 subject='#125 R1 acceptance', action='land the R1 slice',
+                                 id=f'astrid-dev#125:{topic}', age_s=600) for topic in topics)
+
+        result = self.read(read_member=reader(asks=asks))
+        self.assertEqual(len(result.document.asks), 9)
+        self.assertEqual({row['id'] for row in result.document.asks},
+                         {f'astrid-dev#125:{topic}' for topic in topics})
+        self.assertEqual(rows(result)['alpha'].asks_for_viewer, 9)
+
+    def test_one_obligation_on_two_boards_keeps_the_earliest_deadline_and_every_watcher(self):
+        self.members('alpha', 'beta')
+
+        def asks(name):
+            first = AskItem(owners=('owner', 'alpha-orchestrator'), scope='lane:x',
+                            subject='the #125 pin', action='land it', age_s=600,
+                            id='astrid-dev#125:R1.4', deadline='2026-12-29T00:00:00+00:00')
+            second = AskItem(owners=('owner', 'beta-orchestrator'), scope='lane:x',
+                             subject='the #125 pin', action='land it', age_s=600,
+                             id='astrid-dev#125:R1.4', deadline='2026-12-28T13:00:00+00:00')
+            return (first,) if name == 'alpha' else (second,)
+
+        result = self.read(read_member=reader(asks=asks))
+        shown, = result.document.asks
+        self.assertEqual(shown['workspace'], 'alpha')
+        self.assertEqual(shown['owners'],
+                         ('owner', 'alpha-orchestrator', 'beta-orchestrator'))
+        self.assertEqual(shown['watchers'], ('alpha-orchestrator', 'beta-orchestrator'))
+        self.assertEqual(shown['deadline'], '2026-12-28T13:00:00+00:00')
+
+    def test_two_obligations_on_one_pull_request_are_never_read_as_one_post(self):
+        """A receipt alone is only where a post sits: two topics on it stay two asks."""
+        self.members('alpha')
+
+        def asks(name):
+            posted = 'https://github.com/acme/alpha/issues/1#issuecomment-7'
+            return tuple(AskItem(owners=('owner',), scope='lane:one', subject='R1 acceptance',
+                                 action='land it', receipt=posted, id=ident, age_s=600)
+                         for ident in ('astrid-dev#125:R1.4', 'astrid-dev#125:R1.10'))
+
+        result = self.read(read_member=reader(asks=asks))
+        self.assertEqual(sorted(row['id'] for row in result.document.asks),
+                         ['astrid-dev#125:R1.10', 'astrid-dev#125:R1.4'])
+
     def test_the_render_and_the_json_stay_inside_their_bounds_and_count_what_they_fold(self):
         names = [f'member-{index:02}' for index in range(12)]
         self.members(*names)
@@ -452,7 +522,8 @@ class ChairmanTests(Fixture):
         # The chairman moves one ask; the other eight only name it a watcher.
         self.assertEqual([row['subject'] for row in result.document.asks], ['the pin'])
         self.assertEqual(rows(result)['alpha'].asks_for_viewer, 1)
-        self.assertEqual(result.watching, 8)
+        self.assertEqual(result.document.watching, 8)
+        self.assertEqual(json.loads(portfolio.portfolio_json(result.document))['watching'], 8)
         title, = [line for line in portfolio.render_portfolio(result).splitlines()
                   if line.startswith('NEEDS YOU')]
         self.assertEqual(title, 'NEEDS YOU  1 ask \u00b7 watching 8')
@@ -514,6 +585,37 @@ class ChairmanTests(Fixture):
         self.assertEqual(row_of(cleared, 'alpha')[-3:], ['2', '0', '0'])
         self.assertIn('asks 0', cleared)
         self.assertNotIn('inbox', cleared)
+        self.assertIn('NEEDS YOU  nothing', cleared.splitlines())
+
+        self.assertNotIn('NEEDS YOU  nothing', text)
+        self.assertIn('NEEDS YOU  unread \u00b7 \u22650 asks', text.splitlines())
+        self.assertIn('portfolio \u00b7 UNKNOWN', text)
+        emitted = json.loads(portfolio.portfolio_json(unread.document))
+        self.assertEqual((emitted['complete'], emitted['inboxes_unread']), (False, 3))
+        self.assertEqual([row['boards_unread'] for row in emitted['workspaces']], [2, 2, 2])
+        # Every merge was read, so those counts are no floor.
+        self.assertIn('merged 3 / 3 / 3', text)
+
+    def test_one_obligation_read_twice_keeps_every_receipt_and_action_and_the_oldest_age(self):
+        self.members('alpha', 'beta')
+        home = 'https://github.com/acme/beta/issues/1#issuecomment-2'
+        other = 'https://github.com/acme/elsewhere/issues/1#issuecomment-1'
+
+        def asks(name):
+            facts = dict(owners=('owner',), scope='lane:x', subject='the pin')
+            if name == 'alpha':
+                return (AskItem(**facts, action='land it', receipt=other, id='Pin#1:go',
+                                since=stamp(5), age_s=5 * 3600),)
+            if name == 'beta':
+                return (AskItem(**facts, action='rule on it', receipt=home, id='pin#1:go',
+                                since=stamp(2), age_s=2 * 3600),)
+            return ()
+
+        shown, = self.read(read_member=reader(asks=asks)).document.asks
+        self.assertEqual(shown['workspace'], 'beta')
+        self.assertEqual((shown['receipt'], shown['sources']), (home, (home, other)))
+        self.assertEqual(shown['action'], 'rule on it \u00b7 land it')
+        self.assertEqual((shown['since'], shown['age_s']), (stamp(5), 5 * 3600))
 
 
 if __name__ == '__main__':

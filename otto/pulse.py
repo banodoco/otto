@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import lru_cache
 from itertools import groupby
 from pathlib import Path, PurePosixPath
@@ -44,6 +44,7 @@ import re
 from time import monotonic
 from types import SimpleNamespace
 
+from . import gh
 from .cadence import cadence_seconds, derive_slots
 from .core.documents import matches
 from .core.task_text import LocatedError, read_task_rows
@@ -57,9 +58,10 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            is_comment_url, login, named_pulls, prefetch_boards, project_of,
                            record_category, resolve_viewer, short)
 # Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
-from .pulse_events import PORTFOLIO_SCHEMA, PortfolioDocument, PortfolioWorkspaceRow
+from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocument as PortfolioDocument,
+                           PortfolioWorkspaceRow as PortfolioWorkspaceRow)
 # Re-exported: callers import the renderer from here as well as from its own module.
-from .pulse_render import render_pulse
+from .pulse_render import render_pulse as render_pulse
 from .surfaces import STEPS, Change, instant, repository_changes
 from .task_events import (REF_PREFIX, TaskEventStore, live_task_states, overlay_task_rows,
                           project_task_states)
@@ -813,13 +815,42 @@ def _jam(graph, item, opened, gone, replaced):
                and any(_under(graph, c.scope, scope) for scope in item.on_scopes)
                for key, c in opened.items()):
             return True, 'jammed'
-        named = tuple(proof.target for proof in item.proofs if proof.kind == 'pr')
+        named = tuple(proof.target for proof in item.proofs if proof.kind != 'card')
     if not named:
         return ()
     if any(key in opened and key not in replaced for key in named):
         return True, 'jammed'
     met = {proof.target for proof in item.proofs if proof.met}
     if all(key in gone or key in replaced or key in met for key in named):
+        return False, ''
+    return None, ''
+
+
+def _subjects(item, word, opened, gone, replaced) -> tuple[str, ...]:
+    """The pull requests whose own stall ``item`` is about, ``()`` when it is about
+    its scopes. A ``blocked`` stall is about those ``ref:``, ``stall:`` or
+    ``expect:`` names; an unnamed kind of stall only when ``ref:`` or ``stall:``
+    names one."""
+    if word != 'blocked' and word in _STALL_WORDS:
+        return ()
+    named = [key for key in named_pulls(item.ref) or named_pulls(item.stall)
+             if key in opened or key in gone or key in replaced]
+    if not named and word != 'blocked':
+        return ()
+    expected = (proof.target for proof in item.proofs if proof.kind != 'card')
+    return tuple(dict.fromkeys((*named, *expected)))
+
+
+def _stuck(item, subjects, opened, blockers, gone, replaced):
+    """``(present, what)`` for the stall of ``subjects``: still open, or named by an
+    unresolved block. Another block is not theirs; ``present`` is ``None`` when unread."""
+    if any(not b.resolved and not set(subjects).isdisjoint(
+            named_pulls(b.summary, b.ref.partition('#')[0])) for b in blockers):
+        return True, 'blocked'
+    if any(key in opened and key not in replaced for key in subjects):
+        return True, 'in review'
+    met = {proof.target for proof in item.proofs if proof.met}
+    if all(key in gone or key in replaced or key in met for key in subjects):
         return False, ''
     return None, ''
 
@@ -836,6 +867,8 @@ def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole
         stalled, still = True, 'in review'
     elif word == 'jammed' and (jam := _jam(graph, item, opened, gone, replaced)):
         stalled, still = jam
+    elif subjects := _subjects(item, word, opened, gone, replaced):
+        stalled, still = _stuck(item, subjects, opened, blockers, gone, replaced)
     else:
         posted = instant(item.posted_at)
         found = [_holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole, posted)
@@ -927,7 +960,6 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     # ``JAMMED`` asks for product merged over at least as long as a review may wait.
     landed_lately = [c for c in originals.values()
                      if c.role == 'deliverable' and c.at >= min(since, end - OVERDUE)]
-    by_id = {**opened, **merged}
     landed_by = {(lane, key) for lane, key in events.landed_by if key in merged}
 
     cards = {card.id: card for card in events.cards}
@@ -946,7 +978,6 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     mine = [ask for ask in events.asks if login(ask.lead) == login(viewer)]
     # What parks a scope: an unanswered request or block, a written wait, an open blocker.
     holds = {ask.receipt for ask in events.parked}
-    parked = [ask.scope for ask in events.parked] + list(blocked)
     # An owner holds what only they can move; another role holds any open review it is asked about.
     holding = events.awaiting if login(viewer) == DEFAULT_VIEWER else active
 
@@ -961,7 +992,9 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     if members is not None:
         projects = frozenset(graph.project_tasks) & members if selected in graph.scopes \
             else frozenset((project_of(graph, selected),))
-        concerns = lambda gap: _gap_concerns(graph, gap, projects, latest, events)
+        def concerns(gap):
+            return _gap_concerns(graph, gap, projects, latest, events)
+
         event_gaps = tuple(filter(concerns, event_gaps))
         errors_shown = tuple(filter(concerns, errors))
         gaps = tuple(filter(concerns, gaps))
@@ -1013,6 +1046,9 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             woke = woke if woke or listening else None
         times = [at for s, at in heard.items() if (scopes is None and s == spec.scope) or scopes and s in scopes]
         last_heard = max(times, default=None)
+        covering = [answered for _, held, answered in events.boards
+                    if scopes is None or not held.isdisjoint(scopes)]
+        heard_read = listening and bool(covering) and all(covering)
 
         attribution = spec.kind not in ('workspace', 'unplaced') and any(
             not c.scope and c.role == 'deliverable' and c.candidates
@@ -1046,12 +1082,17 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         asked = any(ask.ref in holding and ask.ref in open_ids for ask in mine) or (
             spec.scope in blocked and any(ask.scope == spec.scope for ask in mine)) or any(
             ask.receipt in holds and covers(spec, ask.scope) for ask in mine)
-        gated = any(covers(spec, value) for value in parked)
+        waits = [ask for ask in events.parked if covers(spec, ask.scope)]
+        held_up = any(covers(spec, value) for value in blocked)
+        # Waiting on nothing but its own orchestrator, which no read board shows, is silence.
+        missing = {role for lane, role in events.absent if lane == spec.scope}
+        absent = bool(waits and missing and heard_read and not held_up
+                      and all(ask.lead in missing for ask in waits))
+        gated = bool(waits or held_up) and not absent
         product = [c for c in matched if c.role == 'deliverable']
-        overdue = [key for key in open_ids if key in active and opened[key].role == 'deliverable'
-                   and end - opened[key].at > OVERDUE]
-        jammed_by = min(overdue, key=lambda key: (opened[key].at, key)) \
-            if overdue and not any(map(spec.counts, landed_lately)) else None
+        overdue = sorted((key for key in open_ids if key in active and opened[key].role == 'deliverable'
+                          and end - opened[key].at > OVERDUE), key=lambda key: (opened[key].at, key))
+        jammed_by = overdue[0] if overdue and not any(map(spec.counts, landed_lately)) else None
         open_tasks = None
         if tasks is not None and spec.projects and spec.projects <= observed:
             open_tasks = [state for key, state in tasks.items() if state.lifecycle == 'open'
@@ -1061,7 +1102,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             jammed=bool(jammed_by), readable=output_ok,
             complete=output_ok and not (lane_like and unread_boards), gated=gated,
             listening=listening and lane_like or bool(listening and woke),
-            heard=last_heard is not None and last_heard >= recent,
+            heard=not absent and last_heard is not None and last_heard >= recent,
             dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
             open_tasks=open_tasks)
         busy = force or bool(matched or seen or open_ids or in_progress or woke or landed or asked
@@ -1077,7 +1118,13 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             in_progress_cards=len(in_progress) if busy and spec.projects
             and (in_progress or not unknown_starts) else None,
             in_progress_card_ids=in_progress if busy else (),
-            jammed_by=jammed_by if state == 'JAMMED' else None)
+            jammed_by=jammed_by if state == 'JAMMED' else None,
+            overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in overdue)
+            if state == 'JAMMED' else (),
+            waiting_projects_count=len({project for ask in waits
+                                        if (project := project_of(graph, ask.scope))
+                                        and project.startswith('project:')}),
+            heard_read=heard_read)
 
     summary = row(rows_summary)
     children = tuple(map(row, rows_children))
@@ -1170,7 +1217,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                           for _, _, point in listed_points),
         gaps=tuple(dict.fromkeys((*errors_shown, *event_gaps, *gaps))), elapsed_s=elapsed_s,
         viewer=viewer, workspace=graph.workspace, interventions=tuple(judged),
-        boards_unread=boards_unread, started_known=started_known)
+        boards_unread=boards_unread, started_known=started_known, dropped=events.dropped)
     return document
 
 
@@ -1516,7 +1563,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         start = control_since if control_since and repo.role == 'control' else since
         return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
-                                  on_progress=progress, scope=narrowed,
+                                  zoom=scope, on_progress=progress, scope=narrowed,
                                   local_files=_local_files(workspace.root, repo.ref))
 
     # Repositories are independent reads; results keep the declared order.
@@ -1594,6 +1641,9 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             gaps.append('records changed since this instant: scopes and task tables are read as they are now')
     changes = [change for _, path, change in seen.surface_rows if not (moved and path in moved)]
     changes += seen.repo_changes
+    # A host whose ``gh`` refuses GraphQL lists pulls over REST, which names no conflict.
+    if not historical and gh._run in gh._NO_GRAPHQL:
+        gaps.append('REST fallback: PR merge-conflict state unread')
     if progress:
         progress('reading boards, task records and open reviews')
     events = collect_pulse_events(workspace, graph=graph, changes=changes, since=floor, end=end,
@@ -1628,7 +1678,7 @@ def _read_report(workspace, *, scope, current, historical, sources, invoke, read
                             historical=historical, sources=sources, invoke=invoke, read=read,
                             dates=dates, contracts=contracts, progress=progress, dispatched=True)
     graph, records, waits = seen.graph, seen.records, seen.waits
-    live, snapshot, stale, inventory = seen.live, seen.snapshot, seen.stale, seen.inventory
+    snapshot, stale, inventory = seen.snapshot, seen.stale, seen.inventory
     dispatch, dispatch_error, errors = seen.dispatch, seen.dispatch_error, seen.errors
     repo_changes, surface_rows, tips = seen.repo_changes, seen.surface_rows, seen.tips
     surfaces = workspace.config.surfaces

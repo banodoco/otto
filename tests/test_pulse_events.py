@@ -1,6 +1,7 @@
 """``otto.pulse/2``: what boards, records and repositories prove, cut into windows."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 import json
 import os
@@ -10,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from otto import adherence
+from otto import adherence, gh
 from otto.cli import _board_codec
 from otto.config import load_workspace
 from otto.packs.boards.boards import continuation_link
@@ -125,6 +126,16 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(rows(document([overdue], events=unread))['lane:alpha'].state, 'JAMMED')
         superseded = PulseEventsBundle(reviews=(('org/app#4', 'superseded'),))
         self.assertNotEqual(rows(document([overdue], events=superseded))['lane:alpha'].state, 'JAMMED')
+
+    def test_a_jammed_row_lists_every_overdue_review_oldest_first_with_its_base(self):
+        old = replace(review(7, 40), base='release/19/main')
+        changes = [review(4, 30), old, review(5, 2), review(6, 35, draft=True)]
+        lane = rows(document(changes))['lane:alpha']
+        self.assertEqual((lane.state, lane.jammed_by), ('JAMMED', 'org/app#7'))
+        self.assertEqual(lane.overdue_jams, ({'id': 'org/app#7', 'base_ref': 'release/19/main'},
+                                             {'id': 'org/app#4', 'base_ref': 'main'}))
+        moving = rows(document([*changes, merged(1, 1)]))['lane:alpha']
+        self.assertEqual(moving.overdue_jams, ())
 
     def test_release_lane_and_unplaced_rows_add_up_without_counting_twice(self):
         shared = ScopeGraph('workspace:w', {'release:r': ['lane:alpha'], 'release:s': ['lane:beta']},
@@ -306,7 +317,7 @@ def post(number, hours, body, *, author='agent-bot[bot]', association='NONE'):
 
 
 def message(sender, kind, body, *, reply_to='none', message_id=''):
-    head = [f'run: fixture', f'message_id: {message_id}', f'from: {sender}', 'to: otto-lead',
+    head = ['run: fixture', f'message_id: {message_id}', f'from: {sender}', 'to: otto-lead',
             f'type: {kind}', f'reply_to: {reply_to}']
     return '\n'.join(head) + '\n\n' + body
 
@@ -366,6 +377,15 @@ class Collected(unittest.TestCase):
         self.assertEqual(row.state, 'UNKNOWN')
         self.assertTrue(all(counts.partial for counts in row.windows))
 
+    def test_a_board_with_an_unreadable_comment_is_not_read_whole(self):
+        broken = dict(post(2, 1, 'CLAIM orchestrator@i-1 lane=alpha;'), updated_at='not a time')
+        _, events = self.collect(Reader({10: [post(1, 1, 'CLAIM orchestrator@i-1 lane=alpha;'), broken]}))
+        self.assertTrue(any(gap.startswith('board org/app#10: unreadable comment') for gap in events.gaps))
+        self.assertEqual(events.boards_unread, 1)
+        self.assertEqual([read for board, _, read in events.boards if board == 'org/app#10'], [False])
+        # The comments that did parse are still heard.
+        self.assertTrue(events.wakes)
+
     def test_wake_claims_are_wakes_never_task_claims(self):
         boards = {10: [post(1, 1, 'CLAIM orchestrator@i-1 lane=alpha; slot=slot:x'),
                        post(2, 2, 'CLAIM lead@i-2 lane=otto-default;'),
@@ -396,21 +416,66 @@ class Collected(unittest.TestCase):
             return message('otto-lead', 'STATUS', '\n'.join(lines))
 
         link = 'https://github.com/org/app/issues/10#issuecomment-9'
-        loop = lambda ref, state, owners, expect: (
-            f'LOOP: org/app#{ref} | {state} | owner={owners} | receipt={link} | expect={expect}')
+
+        def loop(ref, state, owners, expect):
+            return f'LOOP: org/app#{ref} | {state} | owner={owners} | receipt={link} | expect={expect}'
+
         boards = {10: [
             post(1, 5, ledger(loop(30, 'PENDING', 'otto-lead', 'old-ask@2026-12-10T10:00:00Z'))),
             post(2, 1, ledger(
-                loop(30, 'VERIFIED_MOVING', 'otto-lead', 'done@2026-12-10T10:00:00Z'),
+                loop(30, 'VERIFIED_MOVING', 'otto-lead', 'done@2026-12-10T13:00:00Z'),
                 loop(31, 'PENDING', '@boss;otto-lead', 'approve-the-plan@2026-12-10T15:00:00Z'),
-                loop(32, 'PENDING', 'alpha-orchestrator', 'dispatch-next-card@2026-12-10T13:00:00Z'))),
+                loop(32, 'PENDING', 'alpha-orchestrator', 'dispatch-next-card@2026-12-10T13:00:00Z'),
+                loop(33, 'VERIFIED_MOVING', 'otto-lead', 'deploy@2026-12-10T11:00:00Z'))),
         ]}
         _, events = self.collect(Reader(boards))
+        # Verified moving holds only until what it expected falls due.
         self.assertEqual([(a.ref, a.owners, a.scope, a.action, a.deadline, a.receipt) for a in events.asks], [
+            ('org/app#33', ('otto-lead',), None, 'deploy', '2026-12-10T11:00:00+00:00', link),
             ('org/app#32', ('alpha-orchestrator',), 'lane:alpha', 'dispatch next card',
              '2026-12-10T13:00:00+00:00', link),
             ('org/app#31', ('owner', 'otto-lead'), None, 'approve the plan',
              '2026-12-10T15:00:00+00:00', link)])
+
+    def test_one_issues_many_obligations_stay_distinct_and_cross_posts_merge(self):
+        topics = [f'R1.{n}' for n in (1, 2, 3, 4, 10, 11, 12, 13, 14)]
+
+        def line(topic, owners, expect, receipt=''):
+            return (f'LOOP: org/app#125:{topic} | PENDING | owner={owners} | expect={expect}'
+                    + (f' | receipt={receipt}' if receipt else ''))
+
+        boards = {10: [
+            post(1, 3, message('alpha-orchestrator', 'STATUS', '\n'.join(
+                line(t, 'alpha-orchestrator', 'dispatch@2026-12-10T15:00:00Z') for t in topics))),
+            # Another ledger repeats two of them: same topic and lead, spelled differently.
+            post(2, 1, message('beta-orchestrator', 'STATUS', '\n'.join((
+                line('r1.1', 'alpha-orchestrator+otto-lead', 'review@2026-12-10T13:00:00Z'),
+                line('R1.2', 'alpha-orchestrator', 'dispatch@2026-12-10T18:00:00Z'))))),
+            # A different lead on the same topic is a different obligation.
+            post(3, 1, message('otto-lead', 'STATUS', line('R1.3', 'otto-lead', 'rule'))),
+        ]}
+        _, events = self.collect(Reader(boards))
+        mine = {a.subject.casefold(): a for a in events.asks if a.lead == 'alpha-orchestrator'}
+        self.assertEqual(sorted(mine), sorted(t.casefold() for t in topics))
+        self.assertEqual(len(events.asks), len(topics) + 1)
+        self.assertEqual(len({a.id for a in events.asks}), len(events.asks))
+        first = mine['r1.1']
+        self.assertEqual((first.action, first.watchers, first.deadline, len(first.sources)),
+                         ('review \u00b7 dispatch', ('otto-lead',), '2026-12-10T13:00:00+00:00', 2))
+        self.assertEqual((mine['r1.2'].action, mine['r1.2'].deadline, mine['r1.4'].sources),
+                         ('dispatch', '2026-12-10T15:00:00+00:00', ()))
+
+    def test_copies_citing_one_receipt_merge_across_repository_spellings(self):
+        receipt = 'https://github.com/org/app/issues/10#issuecomment-9'
+
+        def line(ref):
+            return f'LOOP: {ref} | PENDING | owner=otto-lead | receipt={receipt} | expect=rule'
+
+        boards = {10: [post(1, 2, message('alpha-orchestrator', 'STATUS', line('elsewhere#7:pin'))),
+                       post(2, 1, message('beta-orchestrator', 'STATUS', '\n'.join((
+                           line('org/elsewhere#7:pin'), line('org/elsewhere#8:pin')))))]}
+        _, events = self.collect(Reader(boards))
+        self.assertEqual(sorted(a.ref for a in events.asks), ['org/elsewhere#7', 'org/elsewhere#8'])
 
     def test_the_owners_login_and_the_word_owner_are_one_reader(self):
         ledger = post(1, 2, message('release-19-lead', 'STATUS',
@@ -458,16 +523,23 @@ class Collected(unittest.TestCase):
         def ledger(sender, *lines):
             return message(sender, 'STATUS', '\n'.join(lines))
 
-        loop = lambda number, state='PENDING': (
-            f'LOOP: org/app#{number} | {state} | owner=otto-lead | expect=rule')
+        def loop(number, state='PENDING'):
+            return f'LOOP: org/app#{number} | {state} | owner=otto-lead | expect=rule'
+
         boards = {10: [post(1, 5, ledger('alpha-orchestrator', loop(31), loop(32), loop(33))),
                        post(2, 4, ledger('beta-orchestrator', loop(32))),
                        post(3, 1, ledger('alpha-orchestrator', loop(32, 'VERIFIED_MOVING'),
                                          'resolved: app#33'))]}
-        _, events = self.collect(Reader(boards))
+        scope_graph, events = self.collect(Reader(boards))
         self.assertEqual([a.ref for a in events.asks], ['org/app#32'])
-        self.assertEqual([gap.split(' (latest')[0] for gap in events.gaps if 'DROPPED' in gap],
-                         ['loop DROPPED: alpha-orchestrator left 1 unresolved out of its ledger: org/app#31'])
+        self.assertEqual([(d.sender, d.refs, d.summary.split(' (latest')[0]) for d in events.dropped], [
+            ('alpha-orchestrator', ('org/app#31',),
+             'loop DROPPED: alpha-orchestrator left 1 unresolved out of its ledger: org/app#31')])
+        # A compliance finding, never something that could not be read.
+        result = build_pulse(scope_graph, end=END, events=events, viewer='alpha-orchestrator')
+        self.assertFalse([gap for gap in result.gaps if 'DROPPED' in gap])
+        self.assertEqual(result.boards_unread, 0)
+        self.assertEqual(json.loads(result.to_json())['dropped'][0]['sender'], 'alpha-orchestrator')
 
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'
@@ -548,9 +620,25 @@ class Collected(unittest.TestCase):
         _, events = self.collect(Reader(), changes=[merged(1, 2, 'task:b/B-1')])
         self.assertEqual(events.asks, ())
         plan.write_text('# B\n\n**Status:** active\n\n**Waiting on:** the P1 release.\n')
-        scope_graph, events = self.collect(Reader())
+        heard = post(1, 1, message('beta-orchestrator', 'STATUS', 'check-in: ok | blocked=0'))
+        scope_graph, events = self.collect(Reader({20: [heard]}))
         lane = rows(build_pulse(scope_graph, end=END, events=events))['lane:beta']
         self.assertEqual((lane.state, lane.action.split(':')[0]), ('GATED', 'waiting on beta-orchestrator'))
+        self.assertEqual((lane.waiting_projects_count, lane.heard_read), (1, True))
+        # Parked only on its own orchestrator, which a board read whole never shows.
+        dispatched = post(1, 1, message('beta-dispatcher', 'STATUS', 'check-in: ok | blocked=0'))
+        for boards in ({}, {20: [dispatched]}):
+            with self.subTest(boards=boards):
+                scope_graph, events = self.collect(Reader(boards))
+                lane = rows(build_pulse(scope_graph, end=END, events=events))['lane:beta']
+                self.assertEqual((lane.state, lane.heard_read), ('SILENT', True))
+        # A board cut short proves nothing about who was heard.
+        full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
+        scope_graph, events = self.collect(Reader({20: full_page}))
+        lane = rows(build_pulse(scope_graph, end=END, events=events))['lane:beta']
+        self.assertEqual((lane.state, lane.heard_read), ('UNKNOWN', False))
+        self.assertNotIn('heard_read', json.loads(build_pulse(
+            scope_graph, end=END, events=events, scope='lane:beta').to_json())['summary'])
 
     def test_a_wait_on_a_merged_pull_request_is_stale(self):
         _, events = self.collect(Reader())
@@ -621,6 +709,19 @@ class WorkspaceBoard(unittest.TestCase):
 class EveryZoom(unittest.TestCase):
     """Documents read end to end obey the contract the renderer builds against."""
 
+    def test_a_host_that_refuses_graphql_says_conflicts_are_unread_once(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture(root)
+            workspace = load_workspace(root)
+            with mock.patch.object(gh, '_NO_GRAPHQL', {gh._run}):
+                result = read_pulse(workspace, end=END, sources=workspace_scope_graph(workspace),
+                                    invoke=None, read=Reader(), dates=lambda _, shas: {},
+                                    adherence=adherence, contracts=dispatch_types, control_dir=tmp,
+                                    board_codec=CODEC)
+        self.assertEqual([gap for gap in result.gaps if 'REST' in gap],
+                         ['REST fallback: PR merge-conflict state unread'])
+
     def test_one_read_of_the_widest_window_keeps_the_contract_at_every_zoom(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -644,6 +745,7 @@ class EveryZoom(unittest.TestCase):
                                     adherence=adherence, contracts=dispatch_types, control_dir=tmp,
                                     board_codec=CODEC)
                 documents[zoom] = json.loads(result.to_json())
+        self.assertFalse([gap for gap in documents['workspace']['gaps'] if 'REST' in gap])
         self.assertEqual({path.split('since=')[1].split('&')[0] for path in reader.paths if 'since=' in path},
                          {stamp(END - STATE_LOOKBACK)})
         workspace_row = documents['workspace']['summary']
