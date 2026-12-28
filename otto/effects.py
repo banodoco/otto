@@ -547,6 +547,13 @@ def github_api(method, endpoint, payload=None, *, credentials):
     token = dict(credentials.values).get("token")
     if not token:
         raise SendError("credentials")
+    if isinstance(payload, (dict, list)):
+        try:
+            payload = json.dumps(payload, ensure_ascii=True).encode("ascii")
+        except (TypeError, ValueError):
+            raise ValueError("invalid GitHub board request") from None
+    elif payload is not None and not isinstance(payload, (bytes, bytearray, str)):
+        raise ValueError("invalid GitHub board request")
     connection = None
     status = None
     body = None
