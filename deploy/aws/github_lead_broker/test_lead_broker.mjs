@@ -345,6 +345,8 @@ function world(opts = {}) {
       route = routes.token;
     } else if (/\/commits\/[0-9a-f]{40}\/check-runs\?/.test(url)) {
       route = listing(url, "check_runs", opt(opts, "checkRuns", [GREEN_RUN]));
+    } else if (/\/commits\/[0-9a-f]{40}\/check-suites\?/.test(url)) {
+      route = listing(url, "check_suites", opt(opts, "checkSuites", []));
     } else if (/\/commits\/[0-9a-f]{40}\/status\?/.test(url)) {
       route = listing(url, "statuses", opt(opts, "statuses", []));
     } else if (url.endsWith("/reviews")) {
@@ -1582,7 +1584,13 @@ test("a green release/19/* product pull request is merged directly at the pinned
   for (const baseRef of ["release/19/main", "release/19/plan-91"]) {
     const checkRuns = [GREEN_RUN, { name: "skipped", status: "completed", conclusion: "skipped" }];
     const { response, payload, stores, events } = await send(
-      { baseRef, checkRuns, statuses: [{ context: "ci/legacy", state: "success" }] },
+      {
+        baseRef,
+        checkRuns,
+        statuses: [{ context: "ci/legacy", state: "success" }],
+        // An installed app that never reports leaves a queued suite behind.
+        checkSuites: [{ app: { slug: "idle" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
+      },
       ASSUMED_C, request({ repo: PRODUCT }));
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(payload.github.state, "merged");
@@ -1607,6 +1615,10 @@ test("a release/19/* merge is refused unless every check is finished and green",
     { statuses: [{ context: "deploy", state: "error" }], retryable: false },
     { statuses: [{ context: "deploy", state: "pending" }], retryable: true },
     { checkRuns: [], retryable: true },
+    // A workflow still running, whose next job has no check run yet.
+    { checkSuites: [{ app: { slug: "actions" }, status: "in_progress", latest_check_runs_count: 1 }], retryable: true },
+    // A workflow that never started has a red suite and no check run.
+    { checkSuites: [{ app: { slug: "actions" }, status: "completed", conclusion: "startup_failure", latest_check_runs_count: 0 }], retryable: false },
     // A failure past the first page still counts.
     { checkRuns: [...late, { name: "last", status: "completed", conclusion: "failure" }], retryable: false },
   ];

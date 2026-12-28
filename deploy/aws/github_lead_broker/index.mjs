@@ -941,7 +941,10 @@ class GitHub {
   }
 
   /**
-   * Every check run and commit status on one commit.
+   * Every check run and commit status on one commit, plus each check suite
+   * the runs alone would miss: a workflow still running (a job waiting on
+   * `needs` has no check run yet) or one that ended red (a startup failure has
+   * none at all). A queued suite with no runs is an app that never reports.
    *
    * @param {string} repository
    * @param {string} sha
@@ -949,9 +952,10 @@ class GitHub {
    */
   async commitChecks(repository, sha) {
     const commit = `/repos/${repository}/commits/${sha}`;
-    const [runs, statuses] = await Promise.all([
+    const [runs, statuses, suites] = await Promise.all([
       this.listAll(`${commit}/check-runs`, "check_runs"),
       this.listAll(`${commit}/status`, "statuses"),
+      this.listAll(`${commit}/check-suites`, "check_suites"),
     ]);
     return [
       ...runs.map((run) => {
@@ -962,6 +966,12 @@ class GitHub {
       ...statuses.map((status) => {
         const state = String(status?.state ?? "unknown");
         return { name: String(status?.context), state, green: state === "success", pending: state === "pending" };
+      }),
+      ...suites.flatMap((suite) => {
+        const done = suite?.status === "completed";
+        const state = String((done ? suite.conclusion : suite?.status) ?? "unknown");
+        if (done ? GREEN_CONCLUSIONS.has(state) : !suite?.latest_check_runs_count) return [];
+        return [{ name: `${suite?.app?.slug ?? "unknown"} suite`, state, green: false, pending: !done }];
       }),
     ];
   }

@@ -173,10 +173,12 @@ queues reports `state: "queued_waiting_on_required_reviews_or_checks"`.
 
 A base listed in the role's `require_green_checks` (an exact branch or
 `prefix/*`) has no required check for auto-merge to wait on. There the broker
-is the gate: before approving it reads **every check run and commit status** of
-the pinned commit (all pages) and refuses `409 checks_not_green` unless there
-is at least one and every one has finished as `success`, `neutral` or
-`skipped`. It then reads the pull request again — same head, same base — and
+is the gate: before approving it reads **every check run, commit status and
+check suite** of the pinned commit (all pages) and refuses `409
+checks_not_green` unless there is at least one and every one has finished as
+`success`, `neutral` or `skipped`. A suite that is still running (a job waiting
+on `needs` has no check run yet) or ended red (a workflow that failed to start)
+refuses too. It then reads the pull request again — same head, same base — and
 merges directly, reporting `green_checks_merge: true`. A listing it cannot read
 refuses the merge. The check reads need no extra App permission on a public
 repository; a private one needs **Checks** and **Commit statuses: Read**.
