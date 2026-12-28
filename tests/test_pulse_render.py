@@ -21,6 +21,8 @@ from otto.pulse_render import HEIGHT, WIDTH, render_pulse
 from otto.surfaces import Change, instant
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text())
+#: The same zooms plus a release, with every additive field filled.
+HOLISTIC = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_holistic_sample.json').read_text())
 CLOCK = re.compile(r'\d{2}:\d{2}[.:]\d')
 #: The three ask headings, in the order the render prints them.
 SECTIONS = ('NEEDS YOU', 'WATCHING', 'OWED BY OTHERS')
@@ -194,6 +196,19 @@ class Density(unittest.TestCase):
                 with self.subTest(zoom=zoom, full=full):
                     for word in ('Bureaucracy', 'ratio=', 'holds ', 'frees ', 'wakes ·'):
                         self.assertNotIn(word, text)
+
+
+class Holistic(unittest.TestCase):
+    def test_every_zoom_of_the_enriched_sample_renders_within_budget(self):
+        for zoom in ('workspace', 'release', 'lane', 'project'):
+            for full in (False, True):
+                with self.subTest(zoom=zoom, full=full):
+                    text = render_pulse(HOLISTIC[zoom], full=full)
+                    self.assertNotIn('None', text)
+                    for line in lines(text):
+                        self.assertLessEqual(len(line), WIDTH, line)
+                    if not full:
+                        self.assertLessEqual(len(lines(text)), HEIGHT)
 
 
 class Headers(unittest.TestCase):

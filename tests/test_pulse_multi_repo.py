@@ -19,9 +19,9 @@ import unittest
 from otto import cli
 from otto.config import load_workspace
 from otto.pulse import render_pulse
-from otto.pulse_events import PulseV2
+from otto.pulse_events import OPTIONAL_DOCUMENT_KEYS, PulseV2
 from otto.repos import Repository
-from otto.surfaces import Change, classify
+from otto.surfaces import Change, RestSource, classify
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW
 from test_pulse import pulse, read_report as read_pulse, state, world
@@ -65,6 +65,10 @@ class MultiRepoDeclarationTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             read_pulse(workspace, read=read, scope='lane:nope', at=WINDOW.end, window='3h')
         self.assertEqual(str(caught.exception), 'unknown scope lane:nope')
+
+    def test_a_source_without_an_activity_log_never_claims_to_have_read_it(self):
+        snapshot = RestSource('org/app', lambda path: []).activity(WINDOW.start, 1)
+        self.assertEqual((snapshot.records, snapshot.complete), ((), False))
 
     def test_control_role_wins_even_when_its_paths_look_like_product(self):
         repo = Repository('org/plan', role='control', control=())
@@ -178,8 +182,12 @@ steps = { approved = "accepted" }
             self.assertEqual(code, 0)
             report = json.loads(out.getvalue())
         self.assertEqual(report['schema'], 'otto.pulse/2')
-        # ``dropped`` is emitted only when a ledger left an open loop out.
-        self.assertEqual(set(report), {'schema', *(field.name for field in fields(PulseV2))} - {'dropped'})
+        # Optional keys are emitted only when they say something, so a read with
+        # nothing new to say is the document older readers already know.
+        self.assertEqual(set(report), {'schema', *(field.name for field in fields(PulseV2))}
+                         - set(OPTIONAL_DOCUMENT_KEYS))
+        self.assertFalse({'flow', 'bottleneck_ids'} & set(report['summary']))
+        self.assertNotIn('merged_direct', report['summary']['windows'][0])
         self.assertEqual((report['scope'], report['windows']), ('project:first', ['3h']))
         self.assertEqual(report['summary']['windows'][0]['merged_product'], 1)
 

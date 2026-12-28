@@ -84,6 +84,16 @@ Document rules:
   and ``action_ids`` the interventions on it or, under it, not working.
 * ``boards_unread`` counts the scope's declared boards not read whole; ``None`` is
   that no board of it was read at all.
+* Every key below is additive to ``otto.pulse/2`` and omitted while empty, so
+  absent is "nothing to say or not computed" and never a counted zero: a row's
+  ``flow`` (:class:`CardFlow`) and ``bottleneck_ids``; a window's
+  ``merged_direct``; a change row's ``landing``; an open row's :class:`OpenPull`
+  keys; and the document's :data:`OPTIONAL_DOCUMENT_KEYS`.
+* ``bottlenecks`` says what a scope's movement hides. It is its own axis and
+  changes no row's ``state``. Each is stored once, in :func:`bottleneck_order`,
+  and every ``bottleneck_ids`` entry names one listed, in a trimmed copy too.
+* ``joins`` are maintenance merges between branches, kept apart from ``changes``:
+  they reach no merged, record, direct, card or path count.
 """
 from __future__ import annotations
 
@@ -99,6 +109,8 @@ import re
 import subprocess
 from typing import NamedTuple
 
+from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, ActivitySnapshot,
+                                BranchCheck, BranchChecksPort, CheckContext, JoinRecord)
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
@@ -134,6 +146,21 @@ OVERDUE = timedelta(hours=24)
 #: A role posts its ``LOOP:`` ledger at each wake; one older than this is stale.
 LEDGER_AGE = timedelta(hours=24)
 VERDICTS = ('ACCEPT', 'HOLD')
+#: What work queues behind while a scope still moves: one ``card``'s fan-out, a
+#: ``serial`` chain, ``ready`` cards nobody takes, one login's ``review``, a red
+#: ``base`` or a ``gate`` several lanes report.
+BOTTLENECK_KINDS = ('card', 'serial', 'ready', 'review', 'base', 'gate')
+#: Why a bottleneck is listed but not loud: its project is not worked (``idle``),
+#: its head has been in hand a day or less (``in_hand``), the head's last
+#: dependency only just cleared (``just_unblocked``), its plan declares it
+#: ``serial``, or a louder wait, block or stall already covers it
+#: (``explained``). ``''`` on every loud one.
+QUIET_REASONS = ('', 'idle', 'in_hand', 'just_unblocked', 'serial', 'explained')
+#: :class:`CardFlow`'s buckets, which a bottleneck's ``head_state`` also names.
+FLOW_BUCKETS = ('to_tick', 'review', 'running', 'parked', 'check', 'waiting', 'ready', 'idle')
+#: What a red head's failures are compared against: ``base`` also red on its base,
+#: ``own`` passed on it, ``''`` unproven.
+CHECK_BASES = ('', 'base', 'own')
 INTERVENTION_TYPE = 'INTERVENTION'
 #: ``pr`` a merge, ``closed`` a closure without one, ``card`` a start or landing.
 PROOF_KINDS = ('pr', 'closed', 'card')
@@ -156,10 +183,14 @@ WORKED_SHOWN = timedelta(hours=3)
 STALLED_STATES = ('JAMMED', 'SILENT', 'DARK', 'SPINNING')
 NO_ACTION = 'NO RECORDED ACTION'
 ACTION_UNKNOWN = 'acting: unknown'
-#: A serialised :class:`Change` (every field a reader shows) plus its ``owner``.
+#: A serialised :class:`Change` (every field a reader shows) plus its ``owner``. A
+#: row carries ``landing`` beside them only when the change has one.
 CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'owner', 'role',
                    'branch', 'base', 'release', 'author', 'merger', 'draft', 'promoted',
                    'attribution_basis')
+#: Document keys emitted only when they say something.
+OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
+                          'tool_faults_24h')
 
 
 @dataclass(frozen=True)
@@ -322,12 +353,140 @@ class StaleWait:
 
 
 @dataclass(frozen=True)
+class CardFlow:
+    """Where a row's open cards stand at ``generated_at``, each in exactly one
+    bucket of :data:`FLOW_BUCKETS`; completed and removed cards are in none.
+
+    A card of a queued, paused or finished project is ``idle`` and nothing else.
+    ``ready`` means startable by the task table. ``running_floor`` marks
+    ``running`` a lower bound, card starts being unread. ``unread_projects``
+    names the projects whose task table could not be read: while it names any,
+    every count is a lower bound.
+    """
+
+    ready: int = 0
+    running: int = 0
+    review: int = 0
+    waiting: int = 0
+    check: int = 0
+    to_tick: int = 0
+    parked: int = 0
+    idle: int = 0
+    running_floor: bool = False
+    unread_projects: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Bottleneck:
+    """One thing work queues behind. ``id`` is ``<kind>:<subject>``, the same at
+    every zoom; a portfolio tells workspaces apart by ``workspace``.
+
+    ``scope`` is the one scope that owns it and ``subject`` what holds, with
+    ``held`` what waits behind it:
+
+    ========= ================================== ======================================
+    kind      subject (``scope``)                 ``held`` · ``refs``
+    ========= ================================== ======================================
+    card      head ``task:<project>/<card>``      open cards behind it · evidence
+    serial    head ``task:<project>/<card>``      open cards behind it · evidence
+    ready     the scope                           ready cards · the cards taken in 24h
+    review    ``<scope>@<login>``                 live PRs waiting on it · their ids
+    base      ``<repo>@<branch>``                 live PRs targeting it · their ids
+    gate      ``<release or workspace>|<key>``    lanes reporting it · their receipts
+    ========= ================================== ======================================
+
+    ``frees_now`` names the cards that start the moment the head lands, ``steps``
+    the longest chain counting the head (``0`` for a kind with no chain) and
+    ``joint_gate`` that cards wait behind it but none starts on it alone.
+    ``head_state`` is the head card's :data:`FLOW_BUCKETS` bucket and
+    ``head_age_s`` how long it has stood (for a ``base``, since it was seen red);
+    ``None`` is unread. ``merged_on_path`` counts the widest window's product
+    landings on the head or a card behind it, a lower bound while
+    ``merged_on_path_incomplete``. ``provisional`` rests on unread evidence.
+    Only a ``loud`` one is advice to act on; ``quiet_reason`` says why another
+    is not.
+    """
+
+    id: str
+    kind: str
+    scope: str
+    subject: str
+    held: int = 0
+    frees_now: tuple[str, ...] = ()
+    steps: int = 0
+    head_state: str = ''
+    head_age_s: int | None = None
+    merged_on_path: int = 0
+    merged_on_path_incomplete: bool = False
+    joint_gate: bool = False
+    provisional: bool = False
+    loud: bool = False
+    quiet_reason: str = ''
+    refs: tuple[str, ...] = ()
+    workspace: str = ''
+
+    def __post_init__(self):
+        if (self.kind not in BOTTLENECK_KINDS or self.id != f'{self.kind}:{self.subject}'
+                or self.head_state not in ('', *FLOW_BUCKETS)
+                or self.quiet_reason not in QUIET_REASONS or self.loud and self.quiet_reason):
+            raise ValueError(f'invalid bottleneck {self.id}')
+
+
+#: Which kind reads first among bottlenecks equally loud: a red base and a shared
+#: gate stop the most work.
+_KIND_RANK = ('base', 'gate', 'card', 'serial', 'review', 'ready')
+
+
+def bottleneck_order(row) -> tuple:
+    """The sort key of a listed bottleneck, as a mapping: loud first, then kind,
+    then the most held."""
+    return (not row['loud'], _KIND_RANK.index(row['kind']), -row['held'],
+            row.get('workspace', ''), row['id'])
+
+
+@dataclass(frozen=True)
+class UnownedScope:
+    """A project with work and nobody carrying it: active with no lane or owner,
+    or queued with pull requests open. ``status`` is its record's."""
+
+    scope: str
+    status: str
+    open_prs: int = 0
+
+
+@dataclass(frozen=True)
+class OpenPull:
+    """What an ``open_prs`` row says beyond its change, ``note`` and
+    ``review_state``; each key is omitted while empty.
+
+    ``checks`` is the head commit's CI, not merge eligibility; ``None`` is unread
+    or no check reported. ``checks_basis`` (:data:`CHECK_BASES`) is set only on a
+    ``FAILURE`` naming ``failing_contexts``: ``base`` when the complete failing
+    set also fails on the base, ``own`` when one of them passed there. It never
+    says whose fault a failure is. ``head_committed_at`` is the head commit's own
+    time. ``pushed_at`` is set only from a push event matched to that head.
+    """
+
+    checks: str | None = None
+    checks_basis: str = ''
+    failing_contexts: tuple[str, ...] = ()
+    head_committed_at: str | None = None
+    pushed_at: str | None = None
+
+    def __post_init__(self):
+        if (self.checks not in CHECK_STATES or self.checks_basis not in CHECK_BASES
+                or self.checks_basis and (self.checks != 'FAILURE' or not self.failing_contexts)):
+            raise ValueError(f'invalid open pull request checks {self.checks!r} {self.checks_basis!r}')
+
+
+@dataclass(frozen=True)
 class WindowCounts:
     """One scope's counts in one window.
 
     ``merged_product`` and ``merged_records`` are deliverable and control merges.
     ``merged_main`` and ``merged_release`` split ``merged_product`` by whether it
-    reached the trunk. Cards count distinct checkpoint cards; verdicts count
+    reached the trunk, and ``merged_direct`` is the part of it pushed without a
+    pull request. Cards count distinct checkpoint cards; verdicts count
     checkpoint rows. ``partial`` makes every number a lower bound.
     """
 
@@ -343,6 +502,11 @@ class WindowCounts:
     verdicts_hold: int
     wakes: int | None
     partial: bool = False
+    merged_direct: int = 0
+
+    def __post_init__(self):
+        if not 0 <= self.merged_direct <= self.merged_product:
+            raise ValueError(f'{self.window}: merged_direct is not a part of merged_product')
 
 
 @dataclass(frozen=True)
@@ -373,10 +537,22 @@ class ChildRow:
     overdue_jams: tuple[dict, ...] = ()
     waiting_projects_count: int = 0
     heard_read: bool = False
+    #: ``None`` is not computed; a computed row of zeros is kept.
+    flow: CardFlow | None = None
+    #: The ``bottlenecks`` this row shows, its own and those it inherits.
+    bottleneck_ids: tuple[str, ...] = ()
 
 
 #: Row and ask keys emitted only when they say something.
-_OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read')
+_OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read', 'flow',
+                      'bottleneck_ids')
+
+
+def _drop_zero_direct(row):
+    """A serialised row's windows name ``merged_direct`` only where something was pushed."""
+    for counts in row.get('windows', ()):
+        if not counts.get('merged_direct'):
+            counts.pop('merged_direct', None)
 
 
 @dataclass(frozen=True)
@@ -457,12 +633,22 @@ class PulseV2:
     #: How many rows each trimming step of :meth:`to_json` dropped, per table.
     omitted: dict[str, int] = field(default_factory=dict)
     dropped: tuple[DroppedRow, ...] = ()
+    #: In :func:`bottleneck_order`.
+    bottlenecks: tuple[Bottleneck, ...] = ()
+    #: Red first, then the most ``live_prs``.
+    base_checks: tuple[BranchCheck, ...] = ()
+    #: Newest first.
+    joins: tuple[JoinRecord, ...] = ()
+    #: The most ``open_prs`` first.
+    unowned: tuple[UnownedScope, ...] = ()
+    #: ``TOOL-FAULT`` posts in the 24 hours to ``generated_at``, never merged across hosts.
+    tool_faults_24h: int = 0
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
         document = dict(schema=PULSE_SCHEMA_V2, **asdict(self))
         for row in (document, *document['asks'], *document['blockers'], *document['checkpoints'],
-                    *document['interventions']):
+                    *document['interventions'], *document['bottlenecks']):
             if not row['workspace']:
                 del row['workspace']
         for row in document['asks']:
@@ -474,8 +660,10 @@ class PulseV2:
             for key in _OPTIONAL_ROW_KEYS:
                 if not row[key]:
                     del row[key]
-        if not document['dropped']:
-            del document['dropped']
+            _drop_zero_direct(row)
+        for key in OPTIONAL_DOCUMENT_KEYS:
+            if not document[key]:
+                del document[key]
         return document
 
     def to_json(self, *, full: bool = False) -> str:
@@ -484,7 +672,9 @@ class PulseV2:
         document = self
         for step in (None, *_SHRINK):
             if step:
-                document = step(document)
+                if (shrunk := step(document)) is document:
+                    continue  # nothing of its kind to trim, so the size stands
+                document = shrunk
             text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
             if full or len(text.encode()) < SIZE_LIMIT:
                 break
@@ -551,10 +741,27 @@ class PortfolioDocument:
     watching: int = 0
     interventions: tuple[dict, ...] = ()
     interventions_unread: tuple[str, ...] = ()
+    #: Each member's ``bottlenecks`` rows with their ``workspace``, in
+    #: :func:`bottleneck_order`; omitted while empty.
+    bottlenecks: tuple[dict, ...] = ()
 
     def to_dict(self) -> dict:
-        """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays."""
-        return dict(schema=PORTFOLIO_SCHEMA, **asdict(self))
+        """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays.
+
+        A stall row names only the bottlenecks this document lists for its workspace.
+        """
+        document = dict(schema=PORTFOLIO_SCHEMA, **asdict(self))
+        listed = {(row['workspace'], row['id']) for row in document['bottlenecks']}
+        for row in document['stalls']:
+            if not row.get('flow'):
+                row.pop('flow', None)
+            if named := row.pop('bottleneck_ids', ()):
+                if kept := [i for i in named if (row['workspace'], i) in listed]:
+                    row['bottleneck_ids'] = kept
+            _drop_zero_direct(row)
+        if not document['bottlenecks']:
+            del document['bottlenecks']
+        return document
 
     def to_json(self, max_bytes: int = SIZE_LIMIT) -> str:
         """The document as emitted: compact, inside ``max_bytes`` when the rows allow.
@@ -563,12 +770,14 @@ class PortfolioDocument:
         table's loss in ``omitted``; the workspace rows themselves are always kept.
         """
         document = self
-        text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
-        for table, keep in _PORTFOLIO_SHRINK:
+        for step in (None, *_PORTFOLIO_SHRINK):
+            if step:
+                if (shrunk := step(document)) is document:
+                    continue
+                document = shrunk
+            text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
             if len(text.encode()) < max_bytes:
                 break
-            document = _drop_rows(document, table, keep)
-            text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
         return text
 
 
@@ -581,11 +790,54 @@ def _drop_rows(document, table, keep):
                    **{table: rows[:keep]})
 
 
-#: How an emitted portfolio shrinks, in order: the less urgent interventions, then
-#: the viewer's asks and the stalls, each table down to its most urgent few, then
-#: away altogether.
-_PORTFOLIO_SHRINK = (('interventions', 60), ('asks', 20), ('stalls', 20), ('interventions', 20),
-                     ('interventions', 0), ('asks', 0), ('stalls', 0))
+#: How many ids or check names a trimmed copy keeps in one row's list.
+_LIST_KEPT = 5
+#: How many bottlenecks a trimmed copy keeps before it drops them all.
+_BOTTLENECKS_KEPT = 12
+
+
+def _over(values) -> int:
+    return max(0, len(values) - _LIST_KEPT)
+
+
+def _keep_portfolio_bottlenecks(document, kept):
+    if len(kept) == len(document.bottlenecks):
+        return document
+    return replace(document, bottlenecks=kept,
+                   omitted=_omitted(document, 'bottlenecks', len(document.bottlenecks) - len(kept)))
+
+
+def _drop_quiet_portfolio_bottlenecks(document):
+    return _keep_portfolio_bottlenecks(document,
+                                       tuple(row for row in document.bottlenecks if row['loud']))
+
+
+def _fold_portfolio_bottlenecks(document, keep):
+    return _keep_portfolio_bottlenecks(document,
+                                       tuple(sorted(document.bottlenecks, key=bottleneck_order)[:keep]))
+
+
+def _trim_portfolio_lists(document):
+    dropped = sum(_over(row['frees_now']) + _over(row['refs']) for row in document.bottlenecks)
+    if not dropped:
+        return document
+    return replace(document, omitted=_omitted(document, 'bottleneck_refs', dropped),
+                   bottlenecks=tuple({**row, 'frees_now': row['frees_now'][:_LIST_KEPT],
+                                      'refs': row['refs'][:_LIST_KEPT]}
+                                     for row in document.bottlenecks))
+
+
+#: How an emitted portfolio shrinks, in order: quiet bottlenecks and long id lists,
+#: then the less urgent interventions, the viewer's asks, the stalls and the
+#: bottlenecks, each table down to its most urgent few, then away altogether.
+_PORTFOLIO_SHRINK = (
+    _drop_quiet_portfolio_bottlenecks, _trim_portfolio_lists,
+    lambda d: _drop_rows(d, 'interventions', 60), lambda d: _drop_rows(d, 'asks', 20),
+    lambda d: _drop_rows(d, 'stalls', 20),
+    lambda d: _fold_portfolio_bottlenecks(d, _BOTTLENECKS_KEPT),
+    lambda d: _drop_rows(d, 'interventions', 20), lambda d: _drop_rows(d, 'interventions', 0),
+    lambda d: _fold_portfolio_bottlenecks(d, 0),
+    lambda d: _drop_rows(d, 'asks', 0), lambda d: _drop_rows(d, 'stalls', 0))
 
 
 def _trim_rows(rows, keys, limit, keep=0):
@@ -724,7 +976,8 @@ def _strip_row_workspace(document):
                      for row in rows)
 
     return replace(document, asks=bare(document.asks), blockers=bare(document.blockers),
-                   checkpoints=bare(document.checkpoints), interventions=bare(document.interventions))
+                   checkpoints=bare(document.checkpoints), interventions=bare(document.interventions),
+                   bottlenecks=bare(document.bottlenecks))
 
 
 #: A row nothing moved in, holding nothing and in one of these states, says only its name.
@@ -734,7 +987,7 @@ _DROPPABLE_STATES = frozenset({'QUIET', 'IDLE', 'DRY', 'UNKNOWN'})
 def _drop_quiet_rows(document):
     kept = tuple(row for row in document.children
                  if row.active or row.state not in _DROPPABLE_STATES or row.open_prs or row.card_ids
-                 or row.action or row.action_ids or row.kind == 'release')
+                 or row.action or row.action_ids or row.bottleneck_ids or row.kind == 'release')
     if len(kept) == len(document.children):
         return document
     return replace(document, children=kept,
@@ -818,18 +1071,104 @@ def _fold_changes(document, keep):
                          f'size bound: {len(document.changes) - len(kept)} older merges not listed'))
 
 
+def _compact_checks(document):
+    """A base keeps its verdict and failing names, not every context."""
+    dropped = sum(len(check.contexts) for check in document.base_checks)
+    if not dropped:
+        return document
+    return replace(document, omitted=_omitted(document, 'check_contexts', dropped),
+                   base_checks=tuple(replace(check, contexts=()) for check in document.base_checks))
+
+
+def _keep_bottlenecks(document, kept):
+    """``document`` listing only ``kept``; no row names a bottleneck not listed."""
+    if len(kept) == len(document.bottlenecks):
+        return document
+    ids = {item.id for item in kept}
+
+    def pruned(r):
+        return replace(r, bottleneck_ids=tuple(i for i in r.bottleneck_ids if i in ids))
+
+    return replace(document, bottlenecks=kept, summary=pruned(document.summary),
+                   children=tuple(map(pruned, document.children)),
+                   omitted=_omitted(document, 'bottlenecks', len(document.bottlenecks) - len(kept)))
+
+
+def _drop_quiet_bottlenecks(document):
+    return _keep_bottlenecks(document, tuple(b for b in document.bottlenecks if b.loud))
+
+
+def _fold_bottlenecks(document, keep):
+    ranked = sorted(document.bottlenecks, key=lambda item: bottleneck_order(vars(item)))
+    return _keep_bottlenecks(document, tuple(ranked[:keep]))
+
+
+def _trim_lists(document):
+    """A bottleneck, base or open pull request names its first few ids and checks."""
+    ids = sum(_over(b.frees_now) + _over(b.refs) for b in document.bottlenecks)
+    names = (sum(_over(check.failing) for check in document.base_checks)
+             + sum(_over(row.get('failing_contexts', ())) for row in document.open_prs))
+    if not ids and not names:
+        return document
+    omitted = dict(document.omitted)
+    for table, dropped in (('bottleneck_refs', ids), ('failing_checks', names)):
+        if dropped:
+            omitted[table] = omitted.get(table, 0) + dropped
+    return replace(
+        document, omitted=omitted,
+        bottlenecks=tuple(replace(b, frees_now=b.frees_now[:_LIST_KEPT], refs=b.refs[:_LIST_KEPT])
+                          for b in document.bottlenecks),
+        base_checks=tuple(replace(c, failing=c.failing[:_LIST_KEPT]) for c in document.base_checks),
+        open_prs=tuple({**row, 'failing_contexts': row['failing_contexts'][:_LIST_KEPT]}
+                       if _over(row.get('failing_contexts', ())) else row for row in document.open_prs))
+
+
+def _drop_flow(document):
+    held = sum(r.flow is not None for r in (document.summary, *document.children))
+    if not held:
+        return document
+    return replace(document, summary=replace(document.summary, flow=None),
+                   children=tuple(replace(r, flow=None) for r in document.children),
+                   omitted=_omitted(document, 'flow', held))
+
+
 #: How an emitted copy shrinks, in order: record merges and inactive pull requests
-#: lose their text, then resolved blocks go, then other reader text, then those
-#: rows, quiet cards and the counts of rows nothing moved, then ask text, the
-#: quiet scope rows and card evidence; the least urgent interventions and the
-#: oldest product merges go last.
-_SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _shorten_reader_text,
+#: lose their text, then resolved blocks, check contexts and quiet bottlenecks go,
+#: then other reader text, then those rows, quiet cards and the counts of rows
+#: nothing moved, then long id lists and all but the leading bottlenecks, joins,
+#: unowned scopes and bases, then ask text, the quiet scope rows and card
+#: evidence; the least urgent interventions and the oldest product merges go
+#: next, and card flow and the new tables last.
+_SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compact_checks,
+           _drop_quiet_bottlenecks, _shorten_reader_text,
            _drop_merge_detail, _drop_merge_titles, _shorten_action_text, _compact_jams, _drop_records,
-           _drop_inactive, _drop_quiet_cards, _strip_row_workspace, _fold_still_rows,
+           _drop_inactive, _drop_quiet_cards, _strip_row_workspace, _fold_still_rows, _trim_lists,
+           lambda d: _fold_bottlenecks(d, _BOTTLENECKS_KEPT),
+           lambda d: _drop_rows(d, 'joins', 40), lambda d: _drop_rows(d, 'unowned', 20),
+           lambda d: _drop_rows(d, 'base_checks', 20),
            _shorten_ask_text, _drop_quiet_rows, _drop_card_evidence,
            *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
            *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 20, 10, 0)),
+           _drop_flow, lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
+           lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
            lambda d: _fold_interventions(d, 0))
+
+
+@dataclass(frozen=True)
+class PostEvidence:
+    """What one board post says beyond its header, for the gate and fault reads.
+
+    ``check_in`` marks a valid check-in, whose ``gates`` replace that role's
+    earlier ones, so one naming none clears them. ``gates`` are its ``gate:``
+    correlation keys: the text before the first ``" | "`` or ``" — "``,
+    normalised as ``checkin.normalize_identity`` does. A key only correlates
+    posts; it is never a gate a provider can verify. ``tool_faults`` counts the
+    post's ``TOOL-FAULT`` reports.
+    """
+
+    check_in: bool = False
+    gates: tuple[str, ...] = ()
+    tool_faults: int = 0
 
 
 @dataclass(frozen=True)
@@ -842,8 +1181,10 @@ class BoardCodec:
     ``intervention`` is ``checkin.parse_intervention`` and ``waiting(posts, role=,
     run=, now=)`` maps each ``REQUEST`` that ``role`` still waits on at ``now``,
     by id, to its receipt, as ``correspondence.outstanding`` reads them; without
-    them no intervention is read, or none reads ``asked``. The parsers live above
-    this module, so importing them would close an import cycle.
+    them no intervention is read, or none reads ``asked``. ``evidence`` reads one
+    post body into :class:`PostEvidence`; without it no gate or tool fault is
+    read. The parsers live above this module, so importing them would close an
+    import cycle.
     """
 
     entry: Callable[..., dict | None]
@@ -853,6 +1194,7 @@ class BoardCodec:
     routes: Callable[..., dict]
     intervention: Callable[..., dict] | None = None
     waiting: Callable[..., dict] | None = None
+    evidence: Callable[[str], PostEvidence] | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -965,7 +1307,16 @@ def change_row(change: Change, *, owner: str | None = None) -> dict:
     """``change`` as a ``changes`` or ``open_prs`` row."""
     row = {key: owner if key == 'owner' else getattr(change, key) for key in CHANGE_ROW_KEYS}
     row['at'] = change.at.isoformat()
+    if change.landing:
+        row['landing'] = change.landing
     return row
+
+
+def open_pull_row(change: Change, *, owner: str | None = None, note: str = '',
+                  review_state: str = '', facts: OpenPull = OpenPull()) -> dict:
+    """``change`` as an ``open_prs`` row, with what ``facts`` adds."""
+    return {**change_row(change, owner=owner), 'note': note, 'review_state': review_state,
+            **{key: value for key, value in asdict(facts).items() if value}}
 
 
 #: A board page, and how many pages one board read may spend.
