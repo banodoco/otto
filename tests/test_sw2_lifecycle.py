@@ -958,10 +958,13 @@ class PackagedLifecycleTests(unittest.TestCase):
                 "| --- | --- | --- | --- | --- |\n| R Final review, one round | S | — | R | verdict |\n")
 
         def readers():
+            # The ledger counts the spent round; the fleet reader separates the
+            # spent round (``review_consumed``) from dependency satisfaction
+            # (``done``). A HOLD spends the one round and releases nothing.
             reviews = review_limits.recorded_reviews("alpha", f.root)
             used = review_limits.parse(inputs, tasks, spec, reviews)["R"][0]
-            done = fleet_tasks.inventory(f.root)[0]["done"]
-            return used, done
+            card = fleet_tasks.inventory(f.root)[0]
+            return used, card["review_consumed"], card["done"]
 
         def git(command, *args):
             if command == "show":
@@ -977,16 +980,16 @@ class PackagedLifecycleTests(unittest.TestCase):
 
         request = dict(project="alpha", row="R", round=1, reviewer="reviewer-3",
                        base="b" * 40, head=HEAD)
-        self.assertEqual(readers(), (0, False))
+        self.assertEqual(readers(), (0, False, False))
         self.success(self.run_command("review-start", "alpha", "R"))
-        self.assertEqual(readers(), (0, False))
+        self.assertEqual(readers(), (0, False, False))
         f.report = ReviewReport(f.request, "HOLD", receipt)
         f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"), tasks=tasks,
                       inputs=_doc("inputs.md", **labels, Verdict="HOLD", Report=receipt,
                                   Dispositions="fix R.1",
                                   Progress=f"[ ] [HOLD 1/1]({receipt})"))
         self.success(self.run_command("review-verdict", "alpha", "R"))
-        self.assertEqual(readers(), (1, True))
+        self.assertEqual(readers(), (1, True, False))
         with patch.object(review_budget, "git", side_effect=git):
             with self.assertRaisesRegex(ValueError, "used 1 of 1"):
                 review_budget.authority(request, fresh=True)
