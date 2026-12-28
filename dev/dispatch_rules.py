@@ -501,6 +501,7 @@ def register_rules(workspace):
                        ("otto-dev.slots", _slots_table),
                        ("otto-dev.command-store", _unprovisioned("command-store")),
                        ("otto-dev.command-inputs", _unprovisioned("command-inputs")),
+                       ("otto-dev.projection", _unprovisioned("projection")),
                        ("otto-dev.promotion", _unprovisioned("promotion")),
                        ("otto-dev.decision-authority", _unprovisioned("decision-authority")),
                        ("otto-dev.command-authority", lambda invocation: True)):

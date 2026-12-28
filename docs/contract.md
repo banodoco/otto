@@ -1610,7 +1610,8 @@ workspace. There is no separate runner. The workspace registers the command
 decision adapters before `bind_dispatch_rules`, then calls
 `bind_command_rules` on that registry. Its manifest names distinct trusted
 `command_inputs`, `command_store`, `promotion`, and
-`decision_authority` bindings. The command reader composes the existing
+`decision_authority` bindings (a `projection` binding from an earlier release
+is accepted and never called). The command reader composes the existing
 `dispatch.snapshot`; fresh reads under the shared guard use the same
 invocation-local factory. Command arguments name the exact task, session,
 operation or attempt, and a workspace request reference. Arguments do not

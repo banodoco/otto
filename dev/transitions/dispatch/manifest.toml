@@ -9,6 +9,8 @@ proofs = "otto-dev.proofs"
 capacity_observer = "otto-dev.capacity"
 command_store = "otto-dev.command-store"
 command_inputs = "otto-dev.command-inputs"
+# Read only by the pinned release; the current source records task events instead.
+projection = "otto-dev.projection"
 promotion = "otto-dev.promotion"
 decision_authority = "otto-dev.decision-authority"
 [scope]
