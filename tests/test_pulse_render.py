@@ -2,9 +2,12 @@
 
 Every assertion reads ``tests/fixtures/pulse_v2_sample.json`` — the same document the
 contract test round-trips — so the layouts are proved against the frozen shape rather
-than a hand-written report. A ``None`` field must never come back as ``0``, no line may
-exceed :data:`otto.pulse_render.WIDTH` columns, every view must carry its own header and
-name its columns, and the ``otto.pulse/1`` layout must keep reading exactly as it did.
+than a hand-written report. ``tests/fixtures/pulse_v2_holistic_sample.json`` is the same
+document with every additive field of the holistic ``otto.pulse/2`` filled, one zoom
+each, and proves the new lines the same way. A ``None`` field must never come back as
+``0``, no line may exceed :data:`otto.pulse_render.WIDTH` columns, every view must carry
+its own header and name its columns, and the ``otto.pulse/1`` layout must keep reading
+exactly as it did.
 """
 from __future__ import annotations
 
@@ -39,6 +42,26 @@ def lines(text):
 def copy(zoom):
     """A mutable copy of one sample document."""
     return json.loads(json.dumps(SAMPLE[zoom]))
+
+
+def holistic(zoom):
+    """A mutable copy of one zoom of the enriched sample, a release included."""
+    return json.loads(json.dumps(HOLISTIC[zoom]))
+
+
+def bottleneck(kind, subject, **overrides):
+    """One ``bottlenecks`` row, self-contained so no fixture edit can move what it reads."""
+    row = {'id': f'{kind}:{subject}', 'kind': kind, 'scope': 'workspace:otto-dev',
+           'subject': subject, 'held': 0, 'frees_now': (), 'steps': 0, 'head_state': '',
+           'head_age_s': None, 'merged_on_path': 0, 'merged_on_path_incomplete': False,
+           'joint_gate': False, 'provisional': False, 'loud': True, 'quiet_reason': '',
+           'refs': ()}
+    return {**row, **overrides}
+
+
+def slots(text, label):
+    """One summary line of a view, or the empty string when it never printed."""
+    return next((line for line in lines(text) if line.startswith(label)), '')
 
 
 def asks(text, name='NEEDS YOU'):
@@ -199,16 +222,207 @@ class Density(unittest.TestCase):
 
 
 class Holistic(unittest.TestCase):
+    """The additive ``otto.pulse/2`` fields: flow, bottlenecks, base CI and the rest."""
+
+    def documents(self):
+        """Every document this class renders: the enriched zooms and the synthesized task."""
+        task = holistic('project')
+        task['scope'] = task['summary']['scope'] = 'task:lead-work-supply/LS-R'
+        task['summary']['kind'] = 'task'
+        task['bottlenecks'] = [bottleneck('card', 'task:lead-work-supply/LS-R', held=12,
+                                          frees_now=('task:lead-work-supply/LS-RS1',
+                                                     'task:lead-work-supply/LS-1',
+                                                     'task:lead-work-supply/LS-2'),
+                                          steps=5, head_state='ready')]
+        return {'workspace': holistic('workspace'), 'release': holistic('release'),
+                'lane': holistic('lane'), 'project': holistic('project'), 'task': task}
+
     def test_every_zoom_of_the_enriched_sample_renders_within_budget(self):
-        for zoom in ('workspace', 'release', 'lane', 'project'):
+        for zoom, document in self.documents().items():
             for full in (False, True):
                 with self.subTest(zoom=zoom, full=full):
-                    text = render_pulse(HOLISTIC[zoom], full=full)
+                    text = render_pulse(document, full=full)
                     self.assertNotIn('None', text)
                     for line in lines(text):
                         self.assertLessEqual(len(line), WIDTH, line)
                     if not full:
                         self.assertLessEqual(len(lines(text)), HEIGHT)
+
+    def test_the_workspace_names_the_flow_the_direct_landings_and_the_unowned_work(self):
+        workspace = holistic('workspace')
+        text = render_pulse(workspace)
+        self.assertIn('Cards now         20 ready \u00b7 \u22654 running \u00b7 3 review \u00b7 25 waiting'
+                      ' \u00b7 2 to tick \u00b7 1 parked \u00b7 1 check', text)
+        self.assertNotIn('Cards now (\u2265 all)', text)
+        # ``running_floor`` is a lower bound; the buckets beside it are exact counts.
+        self.assertIn('Cards started         \u2013     \u2013     \u2013   landed 29 \u00b7 ticked \u2013', text)
+        self.assertIn('\u00b7 2 direct', slots(text, 'Merged product'))
+        self.assertIn('milestones-calendar (queued, 2 open PRs)', slots(text, 'UNOWNED'))
+        self.assertIn('1 active project has no lane or owner', slots(text, 'UNOWNED'))
+        self.assertIn('5 in 24h', slots(text, 'Tool faults'))
+
+    def test_a_row_whose_task_table_could_not_be_read_marks_every_count_a_floor(self):
+        workspace = holistic('workspace')
+        workspace['summary']['flow']['unread_projects'] = ['lead-work-supply']
+        line = slots(render_pulse(workspace), 'Cards now')
+        self.assertTrue(line.startswith('Cards now (\u2265 all)'), line)
+        # The label carries the whole floor, so no bucket is pushed past the width.
+        self.assertIn('20 ready', line)
+        self.assertIn('\u22654 running', line)
+        self.assertIn('25 waiting', line)
+        self.assertIn('1 check', line)
+
+    def test_a_base_read_mixed_or_unfinished_never_reads_as_all_green(self):
+        workspace = holistic('workspace')
+        green = {**workspace['base_checks'][0], 'state': 'SUCCESS', 'failing': [],
+                 'observed_red_at': None, 'complete': True}
+        for states, expected in ((('FAILURE', None), 'mixed: 1 red \u00b7 0 pending \u00b7 1 unread'),
+                                 (('FAILURE', 'PENDING'), 'mixed: 1 red \u00b7 1 pending \u00b7 0 unread'),
+                                 (('PENDING', None), 'mixed: 0 red \u00b7 1 pending \u00b7 1 unread'),
+                                 (('SUCCESS', 'SUCCESS'), 'all green (2)'),
+                                 ((None, None), 'unread (2)'),
+                                 (('SUCCESS', None), 'mixed: 0 red \u00b7 0 pending \u00b7 1 unread')):
+            with self.subTest(states=states):
+                workspace['base_checks'] = [{**green, 'state': state} for state in states]
+                line = slots(render_pulse(workspace), 'Base CI')
+                self.assertEqual(line, f'Base CI           {expected}', line)
+                if 'all green' not in expected:
+                    self.assertNotIn('all green', line)
+
+    def test_a_base_only_red_names_the_branch_the_repository_and_how_long(self):
+        workspace = holistic('workspace')
+        workspace['base_checks'] = [row for row in workspace['base_checks']
+                                    if row['state'] == 'FAILURE']
+        line = slots(render_pulse(workspace), 'Base CI')
+        # The age is the earliest failing check on the current head, so it is a floor.
+        self.assertEqual(line, 'Base CI           1 red: main on otto \u22656h6m', line)
+
+    def test_a_document_that_never_carried_the_base_read_prints_no_line_for_it(self):
+        for zoom in ('release', 'lane', 'project'):
+            with self.subTest(zoom=zoom):
+                self.assertNotIn('base_checks', HOLISTIC[zoom])
+                self.assertNotIn('Base CI', render_pulse(holistic(zoom)))
+
+    def test_the_workspace_names_the_three_loudest_and_counts_the_rest(self):
+        text = render_pulse(holistic('workspace'))
+        self.assertIn('workspace:otto-dev \u00b7 MOVING \u00b7 4 bottlenecks \u00b7 as of', header(text))
+        self.assertIn('BOTTLENECKS  4 \u00b7 still moving, but work queues behind one thing', text)
+        self.assertIn('  BASE    banodoco/otto@main red \u22656h5m \u00b7 5 live PRs behind it'
+                      ' \u2192 repair the base first', text)
+        self.assertIn('  GATE    native-consumer \u00b7 2 lanes report it 5h0m'
+                      ' \u2192 one fix frees 2 lanes', text)
+        self.assertIn('  CARD    interoperable-packs/PK-15 \u00b7 8 cards wait, 3 start at once'
+                      ' \u00b7 in review \u2192 staff or split it', text)
+        # The fourth loud one is counted, never silently lost.
+        self.assertIn('+1 more (--full)', text)
+        self.assertIn('  READY   lane:templates', render_pulse(holistic('workspace'), full=True))
+
+    def test_a_lane_carries_the_evidence_under_its_bottleneck_and_a_release_does_not(self):
+        lane = render_pulse(holistic('lane'))
+        self.assertIn('          frees PK-18, PK-19, PK-20 \u00b7 longest run behind it: 4 cards',
+                      lane)
+        self.assertNotIn('frees PK-18', render_pulse(holistic('release')))
+
+    def test_a_project_shows_the_quiet_one_and_its_serial_reason(self):
+        project = holistic('project')
+        project['bottlenecks'] = [
+            bottleneck('serial', 'task:p3-strata-cli-and-pack-composition/P3-6', held=10,
+                       frees_now=('task:p3-strata-cli-and-pack-composition/P3-7',), steps=8,
+                       head_state='running', merged_on_path=2, merged_on_path_incomplete=True,
+                       loud=False, quiet_reason='serial')]
+        text = render_pulse(project)
+        self.assertIn('BOTTLENECKS  1', text)
+        self.assertIn('quiet Serial: planned order', slots(text, '  SERIAL'))
+        self.assertNotIn('\u2192', slots(text, '  SERIAL'))
+        self.assertIn('\u22652 merged in 24h \u00b7 running: P3-6 (nothing waits on it)', text)
+
+    def test_a_task_reads_its_head_as_a_fact_and_never_as_an_alarm(self):
+        text = render_pulse(self.documents()['task'])
+        self.assertIn('BOTTLENECKS  1', text)
+        self.assertIn('  Holds 12 cards \u00b7 3 start when it lands', text)
+        self.assertNotIn('\u2192', slots(text, '  Holds'))
+
+    def test_a_joint_gate_says_the_shared_prerequisite_and_never_to_staff_it(self):
+        for row in (bottleneck('card', 'task:x/head', held=7, frees_now=(), steps=6,
+                               head_state='ready', joint_gate=True),
+                    bottleneck('card', 'task:x/head', held=7, frees_now=(), steps=6,
+                               head_state='ready')):
+            with self.subTest(joint_gate=row['joint_gate']):
+                workspace = holistic('workspace')
+                workspace['bottlenecks'] = [row]
+                text = render_pulse(workspace)
+                self.assertIn('\u2192 clear the shared prerequisite first', text)
+                self.assertNotIn('staff or split it', text)
+
+    def test_a_head_that_landed_but_was_never_ticked_reads_tick_it(self):
+        workspace = holistic('workspace')
+        workspace['bottlenecks'] = [bottleneck('card', 'task:x/head', held=7,
+                                               frees_now=('task:x/next',), steps=6,
+                                               head_state='to_tick')]
+        self.assertIn('\u2192 tick it', render_pulse(workspace))
+
+    def test_a_provisional_bottleneck_says_the_evidence_is_incomplete(self):
+        workspace = holistic('workspace')
+        workspace['bottlenecks'] = [bottleneck('ready', 'lane:templates', held=14,
+                                               provisional=True)]
+        line = next(line for line in lines(render_pulse(workspace)) if 'READY' in line)
+        self.assertIn('14 ready, 0 seen taken in 24h (provisional)', line)
+        self.assertIn('\u2192 add takers or find the gate', line)
+
+    def test_a_bottleneck_the_header_cannot_name_is_left_off_rather_than_cut(self):
+        workspace = holistic('workspace')
+        workspace['scope'] = workspace['summary']['scope'] = 'w' * 30
+        line = header(render_pulse(workspace))
+        self.assertTrue(line.endswith('1h / 3h / 24h'), line)
+        self.assertNotIn('bottleneck', line)
+        workspace['scope'] = workspace['summary']['scope'] = 'workspace:otto-dev'
+        self.assertIn('4 bottlenecks', header(render_pulse(workspace)))
+
+    def test_a_bottleneck_and_the_evidence_under_it_never_fold_apart(self):
+        """A deep run of warnings folds a whole entry, never the ``frees`` line alone."""
+        lane = holistic('lane')
+        lane['asks'] = []
+        lane['bottlenecks'] = [bottleneck('card', f'task:x/head-{index}', held=9,
+                                          frees_now=('task:x/next',), steps=6,
+                                          head_state='ready') for index in range(40)]
+        text = lines(render_pulse(lane))
+        self.assertLessEqual(len(text), HEIGHT)
+        self.assertIn('FOLDED', '\n'.join(text))
+        for index, line in enumerate(text):
+            if 'frees next' not in line:
+                continue
+            self.assertTrue(text[index - 1].startswith('  CARD'), line)
+
+    def test_a_lane_names_the_head_commit_and_the_checks_of_each_pull_request(self):
+        lane = render_pulse(holistic('lane'))
+        # ``head_committed_at`` is commit time: never read as a push that proves activity.
+        self.assertIn('untouched 4h43m superseded', lane)
+        self.assertIn('checks pending \u00b7 head committed 4h44m ago', lane)
+        self.assertNotIn('pushed 4h44m', lane)
+        # A matched push event *is* proof, and then the line says so.
+        self.assertIn('checks green \u00b7 pushed 3h54m ago', lane)
+        self.assertNotIn('head committed 3h54m', lane)
+
+    def test_a_red_pull_request_says_also_red_on_base_only_when_that_was_proven(self):
+        lane = holistic('lane')
+        row = {**lane['changes'][0], 'id': 'banodoco/otto#900', 'pr_number': 900,
+               'review_state': '', 'note': '', 'checks': 'FAILURE',
+               'failing_contexts': ['unit']}
+        lane['open_prs'] = [row]
+        for basis, expected in (('base', 'checks red (also red on base)'),
+                                ('own', 'checks red'),
+                                ('', 'checks red'),
+                                (None, 'checks red')):
+            with self.subTest(basis=basis):
+                row['checks_basis'] = basis
+                line = next(line for line in lines(render_pulse(lane))
+                            if line.startswith('  #900'))
+                self.assertIn(expected, line)
+                self.assertEqual('(also red on base)' in line, basis == 'base', line)
+
+    def test_a_pull_request_line_is_never_read_as_a_review_nobody_answered(self):
+        lane = holistic('lane')
+        self.assertNotIn('waiting', render_pulse(lane).split('OPEN')[1].split('GAPS')[0])
 
 
 class Headers(unittest.TestCase):

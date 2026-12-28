@@ -29,6 +29,18 @@ The dense layouts obey the vocabulary of the document they read:
 * What is being done about a stall prints directly under its row, block, pull request or
   card. A compact workspace or lane layout stays within :data:`HEIGHT` lines: late and
   unknown actions are kept longest and what it folds is counted.
+* ``BOTTLENECKS`` says what the movement hides: the one thing work queues behind, in the
+  words the read supports — ``tick it`` for a head that landed unticked, a shared
+  prerequisite rather than staffing when nothing starts on the head alone, and
+  ``provisional`` while the evidence behind it is not whole. A workspace and a release
+  name their loudest few and count the rest; a project also names the quiet ones, so an
+  intentional ``Serial:`` phase is visible rather than silent.
+* A base's CI is never silent and never a false green: ``N red``, ``all green (N)``,
+  ``unread (N)`` or a ``mixed`` count. A pull request says ``checks red``, adding
+  ``(also red on base)`` only when its complete failure set was proved to fail there, and
+  names its commit time ``head committed`` unless a matched push event proves otherwise.
+  Its review age reads ``untouched`` rather than ``waiting``, because no read here can
+  prove when a reviewer was first asked.
 """
 from __future__ import annotations
 
@@ -39,8 +51,8 @@ from datetime import datetime, timezone
 
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
-                           WORKED_SHOWN, PulseV2, acting_known, age_text, intervention_order,
-                           intervention_phrase, intervention_urgency, login)
+                           WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
+                           intervention_order, intervention_phrase, intervention_urgency, login)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
@@ -74,6 +86,29 @@ STATE_W, SCOPE_W, MERGED_W, WIP_W, OPEN_W, WAKES_W, HEARD_W = 9, 40, 3, 4, 4, 9,
 MERGED_LABEL_W = 6
 #: The label column of a pull request line.
 LABEL_W = 24
+#: The label column of a ``BOTTLENECKS`` line, so the excluded scopes and reasons line up.
+KIND_W = 8
+#: The label column of an enriched pull request line: its review age, named.
+WHEN_W = 15
+#: How many of a workspace's or release's loud bottlenecks a compact layout names.
+BOTTLENECK_LIMIT = 3
+#: The buckets of a row's :class:`otto.pulse_events.CardFlow`, in the order a reader
+#: acts on them: what is startable first, what merely waits last. ``idle`` is left out
+#: of the line because a card in an unworked project is not work anyone can take.
+FLOW_ORDER = (('ready', 'ready'), ('running', 'running'), ('review', 'review'),
+              ('waiting', 'waiting'), ('to_tick', 'to tick'), ('parked', 'parked'),
+              ('check', 'check'))
+#: One plain word per ``quiet_reason``, so a bottleneck held back says why. ``serial``
+#: keeps its plan-header name, because that is the field the reader has to look at.
+QUIET_WORDS = {'idle': 'not being worked', 'in_hand': 'in hand a day or less',
+               'just_unblocked': 'just unblocked', 'serial': 'Serial: planned order',
+               'explained': 'already explained by a louder wait'}
+#: One plain word per ``checks`` state, so a red head is named as its own problem rather
+#: than left to the review state it happens to sit under.
+CHECK_WORDS = {'FAILURE': 'checks red', 'PENDING': 'checks pending', 'SUCCESS': 'checks green'}
+#: What a failing check is compared against, as the reader is told it: only a
+#: ``base`` basis is evidenced, and only then is the remark added.
+CHECK_BASIS_WORDS = {'base': ' (also red on base)'}
 #: A row in one of these states is a stall, whoever is acting on it.
 LOUD_STATES = ('NEEDS YOU', 'BLOCKED', *STALLED_STATES)
 #: The scope word each depth's table lists, so a header names what its rows are.
@@ -423,15 +458,25 @@ def _group(entries, group):
 # --- the seeks and the facts both dense views share ----------------------------------
 
 def _view_header(doc):
-    """Scope, state, ``as of``, what the read cost and the windows it counted."""
+    """Scope, state, what queues behind one thing, ``as of``, read cost and windows.
+
+    The bottleneck count prints only while the whole header still fits
+    :data:`WIDTH`: a count that pushed ``as of`` off the line would cost more than
+    it tells.
+    """
     summary = doc.get('summary') or {}
     elapsed = doc.get('elapsed_s')
-    parts = [str(doc.get('scope') or ''), str(summary.get('state') or 'UNKNOWN').upper(),
-             f'as of {_stamp(doc.get("generated_at"))}',
-             f'read in {round(elapsed)}s' if elapsed is not None else f'read in {DASH}']
+    head = [str(doc.get('scope') or ''), str(summary.get('state') or 'UNKNOWN').upper()]
+    tail = [f'as of {_stamp(doc.get("generated_at"))}',
+            f'read in {round(elapsed)}s' if elapsed is not None else f'read in {DASH}']
     if _windows(doc):
-        parts.append(' / '.join(_windows(doc)))
-    return _clip(' · '.join(parts))
+        tail.append(' / '.join(_windows(doc)))
+    stuck = sum(1 for row in doc.get('bottlenecks') or () if row.get('loud'))
+    if stuck:
+        counted = ' · '.join([*head, plural(stuck, 'bottleneck'), *tail])
+        if len(counted) <= WIDTH:
+            return counted
+    return _clip(' · '.join([*head, *tail]))
 
 
 def _ask_lines(doc, viewer, full):
@@ -803,6 +848,7 @@ def _workspace_view(doc, *, full, viewer):
     entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
+    entries.extend(_bottleneck_entries(doc, _kind(doc), full))
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
@@ -812,19 +858,34 @@ def _workspace_view(doc, *, full, viewer):
 
 
 def _summary_block(doc, *, merged=True):
-    """The view's own totals: every window side by side, and nothing unread as zero."""
+    """The view's own totals: every window side by side, and nothing unread as zero.
+
+    ``Cards now`` replaces the row of dashes a read with no start evidence used to
+    print, and carries what the document's :class:`otto.pulse_events.CardFlow`
+    holds; the starts, landings and ticks stay on the line below it, so replacing
+    the old line never drops them.
+    """
     summary = doc.get('summary') or {}
     widest = _widest_counts(doc)
     known = bool(doc.get('started_known', True))
     partial = bool(widest.get('partial'))
+    flow = summary.get('flow') or {}
     lines = []
     if merged:
         lines.append(_field('Merged product', _cells(_series(summary, 'merged_product'))
                             + f"   records {' / '.join(_series(summary, 'merged_records'))}"
-                            + _split_text(summary)))
+                            + _split_text(summary) + _direct_text(summary)))
+    if flow:
+        # Where every bucket is a lower bound the line says so once, in the label: seven
+        # ``≥`` marks would push the last buckets past :data:`WIDTH` and lose them.
+        floor = bool(flow.get('unread_projects'))
+        lines.append(_field('Cards now (\u2265 all)' if floor else 'Cards now', _flow_text(flow)))
+        landed = f'landed {_value(widest.get("cards_landed"), partial)}'
+    else:
+        landed = (f'in progress {_bound(summary.get("in_progress_cards"), known)}'
+                  f' · landed {_value(widest.get("cards_landed"), partial)}')
     lines.append(_field('Cards started', _cells(_started(summary, known))
-                        + f'   in progress {_bound(summary.get("in_progress_cards"), known)}'
-                          f' · landed {_value(widest.get("cards_landed"), partial)}'
+                        + f'   {landed}'
                           f' · ticked {_value(widest.get("cards_ticked"), partial)}'))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
@@ -833,10 +894,290 @@ def _summary_block(doc, *, merged=True):
                                          for counts in summary.get('windows') or ()])
                         + f'   last heard {_heard_text(doc, summary)}'))
     lines.append(_field('Open PRs now', _open_summary(doc)))
+    base = _base_summary(doc)
+    if base:
+        lines.append(_field('Base CI', base))
     lines.append(_field('Blockers', _blocked_summary(doc)))
     lines.append(_field('Interventions', interventions_text(doc.get('interventions') or (),
                                                            _interventions_unread(doc))))
+    unowned = _unowned_text(doc)
+    if unowned:
+        lines.append(_field('UNOWNED', unowned))
+    faults = _faults_text(doc)
+    if faults:
+        lines.append(_field('Tool faults', faults))
     return lines
+
+
+def _flow_text(flow) -> str:
+    """``20 ready · ≥4 running · …``: where a row's open cards stand, one bucket each.
+
+    ``running_floor`` marks ``running`` a lower bound. A whole unread read is said in
+    the label rather than bucket by bucket, because the marks it would print are wider
+    than the buckets they qualify.
+    """
+    parts = []
+    for key, label in FLOW_ORDER:
+        count = int(flow.get(key) or 0)
+        mark = '\u2265' if key == 'running' and count and flow.get('running_floor') else ''
+        parts.append(f'{mark}{count} {label}')
+    return ' \u00b7 '.join(parts)
+
+
+def _direct_text(summary) -> str:
+    """``· 4 direct``: the product that landed without a pull request, or nothing.
+
+    It is part of ``merged_product``, never beside it, so the total is never read
+    twice.
+    """
+    direct = sum(int(counts.get('merged_direct') or 0) for counts in summary.get('windows') or ())
+    return f'   \u00b7 {direct} direct' if direct else ''
+
+
+def _checks_bucket(state) -> str:
+    """``red``, ``pending``, ``green`` or ``unread`` for one observed check state."""
+    return {'FAILURE': 'red', 'PENDING': 'pending', 'SUCCESS': 'green'}.get(
+        str(state or ''), 'unread')
+
+
+def _repo_name(repo) -> str:
+    """``banodoco/otto`` reads as ``otto``, so a base line names which repository."""
+    return str(repo or '').rpartition('/')[2] or str(repo or '')
+
+
+def _base_summary(doc) -> str:
+    """``Base CI``: one plain count per state, never silence and never a false green.
+
+    A mixed or partly unread read says so rather than claiming ``all green``, and a
+    wholly unread one still says ``unread``, so an absent line can only mean the
+    document never carried the read.
+    """
+    rows = list(doc.get('base_checks') or ())
+    if not rows:
+        return ''
+    counts = Counter(_checks_bucket(row.get('state')) for row in rows)
+    red, pending, green, unread = (counts['red'], counts['pending'], counts['green'],
+                                   counts['unread'])
+    if red and not pending and not unread:
+        return f'{red} red: {_base_detail(doc, rows)}'
+    if not red and not pending and not unread:
+        return f'all green ({green})'
+    if unread and not red and not pending and not green:
+        return f'unread ({unread})'
+    return f'mixed: {red} red \u00b7 {pending} pending \u00b7 {unread} unread'
+
+
+def _base_detail(doc, rows) -> str:
+    """Which branches are red and how long, from the earliest failing check each saw."""
+    by_branch = OrderedDict()
+    for row in rows:
+        if _checks_bucket(row.get('state')) == 'red':
+            by_branch.setdefault(str(row.get('branch') or ''), []).append(row)
+    parts = []
+    for branch, group in by_branch.items():
+        repos = list(OrderedDict.fromkeys(_repo_name(row.get('repo')) for row in group))
+        where = repos[0] if len(repos) == 1 else plural(len(repos), 'repo')
+        ages = [seconds for seconds in (_elapsed(doc.get('generated_at'), row.get('observed_red_at'))
+                                       for row in group) if seconds is not None]
+        seen = f' \u2265{age_text(min(ages))}' if ages else ''
+        parts.append(f'{branch} on {where}{seen}')
+    return ' \u00b7 '.join(parts)
+
+
+def _unowned_text(doc) -> str:
+    """``UNOWNED``: work with nobody carrying it, named with what it is holding.
+
+    A queued project is not quiet just because nobody is working it: open pull requests
+    under it still have to be carried by someone.
+    """
+    rows = list(doc.get('unowned') or ())
+    if not rows:
+        return ''
+    shown = rows[:2]
+    names = []
+    for row in shown:
+        scope = str(row.get('scope') or '')
+        name = scope.partition(':')[2] or scope
+        open_prs = int(row.get('open_prs') or 0)
+        note = str(row.get('status') or 'unknown') + (f', {plural(open_prs, "open PR")}'
+                                                      if open_prs else '')
+        names.append(f'{name} ({note})')
+    more = f' \u00b7 +{len(rows) - len(shown)} more' if len(rows) > len(shown) else ''
+    verb = 'has' if len(rows) == 1 else 'have'
+    return (f'{plural(len(rows), "active project")} {verb} no lane or owner: '
+            f'{", ".join(names)}{more}')
+
+
+def _faults_text(doc) -> str:
+    """``TOOL-FAULT`` posts seen in the last day, or nothing when none were read."""
+    faults = doc.get('tool_faults_24h')
+    return f'{int(faults)} in 24h' if faults else ''
+
+
+# --- what work queues behind, while the scope still moves ----------------------------
+
+def _bottleneck_entries(doc, kind, full):
+    """The ``BOTTLENECKS`` section: what holds work, and the evidence under it.
+
+    A workspace and a release name no more than :data:`BOTTLENECK_LIMIT` of the loud
+    ones and count the rest; a lane names its own. A project names every one it
+    computed, a quiet one included, because ``Serial:`` is a decision the reader has
+    to be able to see. Each warning and the line of evidence under it share one fold
+    group, so no fold can leave a ``frees`` line standing under another row.
+    """
+    rows = sorted(doc.get('bottlenecks') or (), key=bottleneck_order)
+    if not rows:
+        return []
+    everything = kind in ('project', 'task')
+    shown = rows if everything else [row for row in rows if row.get('loud')]
+    if not shown:
+        return []
+    counted = len(rows) if everything else len(shown)
+    tagline = '' if everything else ' \u00b7 still moving, but work queues behind one thing'
+    kept = shown if full or kind not in ('workspace', 'release', 'unplaced') \
+        else shown[:BOTTLENECK_LIMIT]
+    entries = [(_URGENT, _clip(f'BOTTLENECKS  {counted}{tagline}'), 'bottleneck')]
+    for index, row in enumerate(kept):
+        group = ('bottleneck', index)
+        entries.append((_URGENT, _clip(_bottleneck_line(doc, row, kind)), 'bottleneck', group))
+        evidence = _bottleneck_evidence(doc, row) if kind in ('lane', 'project') else ''
+        if evidence:
+            entries.append((_URGENT, _clip(evidence), 'bottleneck evidence', group))
+    if len(shown) > len(kept):
+        entries.append((_URGENT, f'  +{len(shown) - len(kept)} more (--full)', 'bottleneck'))
+    return entries
+
+
+def _bottleneck_line(doc, row, kind) -> str:
+    """One bottleneck: its kind, what it holds, and the one move it suggests.
+
+    At task zoom it is a fact rather than an alarm — the head card is the task being
+    read, so there is nobody to advise about it.
+    """
+    if kind == 'task':
+        frees = len(tuple(row.get('frees_now') or ()))
+        verb = 'starts' if frees == 1 else 'start'
+        return (f'  Holds {plural(int(row.get("held") or 0), "card")} '
+                f'\u00b7 {frees} {verb} when it lands')
+    return f'  {str(row.get("kind") or "").upper():<{KIND_W}}{_bottleneck_body(doc, row)}'
+
+
+def _bottleneck_body(doc, row) -> str:
+    """``PK-15 · 8 cards wait, 3 start at once · in review → staff or split it``."""
+    kind = str(row.get('kind') or '')
+    held = int(row.get('held') or 0)
+    frees = tuple(row.get('frees_now') or ())
+    head = ''
+    if kind == 'base':
+        facts, waits = f'{row.get("subject")} red{_aged(row.get("head_age_s"), floor=True)}', \
+            f'{plural(held, "live PR")} behind it'
+        move = 'repair the base first'
+    elif kind == 'gate':
+        facts = (f'{_gate_key(row.get("subject"))} \u00b7 {plural(held, "lane")} report it'
+                 f'{_aged(row.get("head_age_s"))}')
+        waits, move = '', f'one fix frees {plural(held, "lane")}'
+    elif kind == 'ready':
+        facts = (f'{row.get("subject")} \u00b7 {held} ready,'
+                 f' {len(tuple(row.get("refs") or ()))} seen taken in 24h')
+        waits, move = '', 'add takers or find the gate'
+    elif kind == 'review':
+        facts, waits = f'{_review_subject(row.get("subject"))} \u00b7 {plural(held, "live PR")} wait', ''
+        move = 'review or delegate'
+    elif kind == 'serial':
+        facts = f'{_card_scope(row.get("subject"))} heads {int(row.get("steps") or 0)} in a row'
+        waits = f'{plural(held, "card")} wait'
+        move = 'reorder or overlap'
+    else:
+        facts = _card_scope(row.get('subject'))
+        waits = f'{plural(held, "card")} wait' + (f', {len(frees)} start at once' if frees else '')
+        move = 'staff or split it'
+    if kind in ('card', 'serial'):
+        if str(row.get('head_state') or '') == 'to_tick':
+            move = 'tick it'
+        elif row.get('joint_gate') or not frees:
+            # Nothing starts on the head alone, so staffing it frees nothing: the gate
+            # several cards share is what has to clear.
+            move = 'clear the shared prerequisite first'
+        head = _head_phrase(doc, row)
+    if not row.get('loud') and row.get('quiet_reason'):
+        # A held-back one is not advice: it says why it is not being raised, and stops
+        # there, so the reason is never the clause a long line has to drop.
+        reason = QUIET_WORDS.get(str(row['quiet_reason']), row['quiet_reason'])
+        return f'{facts} \u00b7 quiet {reason}'
+    body = ' \u00b7 '.join(part for part in (facts, waits, head) if part)
+    if row.get('provisional'):
+        body += ' (provisional)'
+    return f'{body} \u2192 {move}'
+
+
+def _bottleneck_evidence(doc, row) -> str:
+    """The indented line under a lane's or project's bottleneck, or ``''`` for none.
+
+    It answers the question the warning raises: what has moved under the scope while
+    this one thing stood still, and which card starts the moment it lands.
+    """
+    kind = str(row.get('kind') or '')
+    frees = tuple(row.get('frees_now') or ())
+    parts = []
+    if kind == 'card' and frees:
+        # A fan-out says which cards start the moment the head lands; a chain does not,
+        # because a chain's next card starts only after the one before it.
+        parts.append('frees ' + ', '.join(_card_name(ref) or ref for ref in frees[:4]))
+    if kind == 'card' and int(row.get('steps') or 0) > 1:
+        parts.append(f'longest run behind it: {plural(int(row["steps"]), "card")}')
+    merged = _merged_on_path(doc, row)
+    if merged:
+        parts.append(merged)
+    if kind == 'serial' and str(row.get('head_state') or '') == 'running':
+        parts.append(f'running: {_card_name(row.get("subject"))} (nothing waits on it)')
+    if not parts:
+        return ''
+    dot = ' \u00b7 '
+    return ' ' * (2 + KIND_W) + dot.join(parts)
+
+
+def _merged_on_path(doc, row) -> str:
+    """``≥2 merged in 24h``: the product that did land under a scope that is not moving."""
+    windows = _windows(doc)
+    count = int(row.get('merged_on_path') or 0)
+    if not windows or not count and not row.get('merged_on_path_incomplete'):
+        return ''
+    shown = f'\u2265{count}' if row.get('merged_on_path_incomplete') else str(count)
+    return f'{shown} merged in {windows[-1]}'
+
+
+def _head_phrase(doc, row) -> str:
+    """Where the head card stands, in the words the read can actually support."""
+    starts_known = bool(doc.get('started_known', True))
+    words = {'to_tick': 'landed, not ticked', 'review': 'in review', 'running': 'in hand',
+             'ready': 'not started' if starts_known else 'not seen started',
+             'parked': 'parked', 'check': 'waiting on a check', 'waiting': 'waiting',
+             'idle': 'idle'}
+    return words.get(str(row.get('head_state') or ''), '')
+
+
+def _aged(seconds, *, floor=False) -> str:
+    """`` 6h5m``, a ``≥`` when the age is only a lower bound, ``''`` when never read."""
+    if seconds is None:
+        return ''
+    shown = age_text(int(seconds))
+    return f' \u2265{shown}' if floor else f' {shown}'
+
+
+def _card_scope(subject) -> str:
+    """``task:interoperable-packs/PK-15`` reads as ``interoperable-packs/PK-15``."""
+    return str(subject or '').removeprefix('task:')
+
+
+def _gate_key(subject) -> str:
+    """``release:extensions|native-consumer`` reads as ``native-consumer``."""
+    return str(subject or '').rpartition('|')[2]
+
+
+def _review_subject(subject) -> str:
+    """``lane:pack-integration@peteromallet`` reads as ``lane:pack-integration @peteromallet``."""
+    scope, found, who = str(subject or '').rpartition('@')
+    return f'{scope} @{who}' if found else str(subject or '')
 
 
 def interventions_text(rows, unread: str, *, zeros: bool = True) -> str:
@@ -1086,6 +1427,7 @@ def _lane_view(doc, *, full, viewer):
     entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
+    entries.extend(_bottleneck_entries(doc, 'lane', full))
     entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
     entries.extend(_open_entries(doc, full, actions))
@@ -1135,10 +1477,14 @@ def _open_entries(doc, full, actions):
     if not rows:
         return [(_KEEP, 'OPEN  none', '')]
     entries = [(_KEEP, f'OPEN  {plural(len(rows), "pull request")}', '')]
+    # A document that carries the head commit and CI of its pull requests is read
+    # with the ages named, so a review age is never mistaken for a review request.
+    enriched = any(row.get(field) for row in rows
+                   for field in ('checks', 'head_committed_at', 'pushed_at'))
     shown = rows if full else rows[:OPEN_LIMIT]
     for index, row in enumerate(shown):
         group = ('pull request', index)
-        entries.append((_ROW, _open_line(doc, row), 'pull request', group))
+        entries.append((_ROW, _open_line(doc, row, enriched), 'pull request', group))
         under, _ = actions.about(lambda item, ref=row.get('id'): ref == item['ref'] or any(
             proof['kind'] == 'pr' and proof['target'] == ref for proof in item['proofs']), '    ')
         entries.extend(_group(under, group))
@@ -1147,11 +1493,43 @@ def _open_entries(doc, full, actions):
     return entries
 
 
-def _open_line(doc, row):
-    """One pull request: its age, its one plain label, and the rest of its own note."""
+def _open_line(doc, row, enriched=False):
+    """One pull request: its age, its one plain label, and the rest of its own note.
+
+    A document carrying the newer fields names the age ``untouched`` — it counts
+    from the later of the pull request being opened and its head last moving, so
+    nobody reads it as time a reviewer has been sitting on it — and adds the head
+    commit and the CI read for it.
+    """
     age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
-    return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {_review_label(row):<{LABEL_W}}'
-                 f' {_note_rest(row)}', WIDTH - 2)
+    if not enriched:
+        return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {_review_label(row):<{LABEL_W}}'
+                     f' {_note_rest(row)}', WIDTH - 2)
+    line = (f'  {_short_ref(row.get("id")):<7} {"untouched " + age:<{WHEN_W}}'
+            f' {_review_label(row):<{LABEL_W}}')
+    body = ' \u00b7 '.join(part for part in (_open_extras(doc, row), _note_rest(row)) if part)
+    return _clip(f'{line} {body}'.rstrip(), WIDTH - 2)
+
+
+def _open_extras(doc, row) -> str:
+    """``checks red (also red on base) · head committed 10h ago``, or ``''`` for neither."""
+    parts = []
+    checks = _checks_text(row)
+    if checks:
+        parts.append(checks)
+    committed = row.get('pushed_at') or row.get('head_committed_at')
+    if committed:
+        word = 'pushed' if row.get('pushed_at') else 'head committed'
+        parts.append(f'{word} {_age(committed, doc.get("generated_at"))}')
+    return ' \u00b7 '.join(parts)
+
+
+def _checks_text(row) -> str:
+    """What the head commit's CI reads, and never a comparison it did not prove."""
+    word = CHECK_WORDS.get(str(row.get('checks') or ''), '')
+    if not word:
+        return ''
+    return word + CHECK_BASIS_WORDS.get(str(row.get('checks_basis') or ''), '')
 
 
 def _review_label(row):
@@ -1282,6 +1660,7 @@ def _project_view(doc, *, full, viewer):
     lines = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
              _own_row(doc, table, summary, str(doc.get('scope') or ''))]
     lines.extend(_summary_block(doc, merged=False))
+    lines.extend(entry[1] for entry in _bottleneck_entries(doc, _kind(doc), full))
     cards = list(doc.get('cards') or ())
     watched = {scope for item in actions.rows.values() for scope in item['on_scopes']}
     shown = cards if full else [card for card in cards
