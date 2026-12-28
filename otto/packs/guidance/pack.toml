@@ -23,3 +23,44 @@ capabilities = ["checks", "workstreams"]
 # rename or drop any of these; nothing in Core hardcodes them.
 [contributes.roles.facilitator]
 description = "Keeps the operating contract, the role directory and the workstream index current."
+
+# --- The ``projects`` workspace template (P3-4a) -----------------------------
+#
+# A workspace template is a **named pack selection plus starter values**: the
+# ``projects`` selection ships here, beside the guidance it inherits, and Core
+# reads it through the one PK-S loader (``otto/pack_manifest.py``) instead of
+# holding the values itself. The universal base template therefore hosts on the
+# universal pack, and a third-party ``git`` pack that declares this same
+# contribution ships its own template with zero Core change.
+#
+# Every declared path resolves against the composed layers — this pack's own
+# tree first, then the wheel's resource root — exactly as every other PK-S
+# reader resolves its inputs. Nothing here activates on load: the entry is data
+# a workspace names in ``[organisation]``.
+[contributes.organisation_templates.projects]
+version = "1"
+project_templates = ["standard", "loop"]
+# The starter resources a fresh workspace receives, read from the starter tree.
+starter_paths = [
+    "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+    "agent-tests/README.md", "agent-tests/golden-path.md",
+    "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+]
+# The inherited operating procedures the selection reads and digests.
+documents = ["guidance/**/*.md"]
+# The per-operation override inventory, read by the configuration reader, the
+# guidance renderer and ``otto upgrade`` from this one place.
+replaceable = ["otto:workstreams/plan", "otto:workstreams/iterate"]
+
+# The positive quantities a reader of a named procedure may override.
+[[contributes.organisation_templates.projects.settings]]
+anchor = "check-in-cadence"
+default = 60
+unit = "minutes"
+consumer = "otto:workstreams/check-in#report-by-role"
+
+[[contributes.organisation_templates.projects.settings]]
+anchor = "status-size"
+default = 10
+unit = "lines"
+consumer = "otto:workstreams/check-in#report-by-role"

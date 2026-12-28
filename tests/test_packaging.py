@@ -96,6 +96,24 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(found, expected)
         return found
 
+    def manifest_paths(self):
+        """The pack manifests ``otto.packs`` declares as package data."""
+        with (SOURCE / "pyproject.toml").open("rb") as stream:
+            settings = tomllib.load(stream)["tool"]["setuptools"]
+        found = set()
+        for pattern in settings["package-data"]["otto.packs"]:
+            matches = {p.relative_to(SOURCE)
+                       for p in (SOURCE / "otto/packs").glob(pattern) if p.is_file()}
+            self.assertTrue(matches, pattern)
+            found.update(matches)
+        # Every pack the catalogue walks ships its own manifest, so an installed
+        # wheel reads the same packs as the checkout rather than refusing one.
+        expected = {p.relative_to(SOURCE)
+                    for p in (SOURCE / "otto/packs").glob("*/pack.toml")}
+        self.assertTrue(expected)
+        self.assertEqual(found, expected)
+        return found
+
     def test_locator_distinguishes_checkout_and_installed_package(self):
         checkout = self.root / "checkout"
         module = self.write(checkout / "otto/templates.py", "")
@@ -134,6 +152,11 @@ class PackagingTests(unittest.TestCase):
             target = site / source.relative_to(SOURCE)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+        # The pack manifests travel beside the modules that read them.
+        for relative in self.manifest_paths():
+            target = site / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SOURCE / relative, target)
 
         # A separate workspace contains two real packs and misleading sibling
         # assets. Neither the CWD nor site-packages' root may replace built-ins.
