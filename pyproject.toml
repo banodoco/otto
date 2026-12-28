@@ -12,7 +12,11 @@ license = {file = "LICENSE"}
 dependencies = []
 
 [project.scripts]
-otto = "otto.cli:main"
+# One door, one epilogue: ``console`` runs ``main`` through ``otto.exits.run``
+# (the module door ``python -m otto.cli`` reaches the same function). Pointing
+# the script at ``main`` would leave setuptools' own ``sys.exit(main())`` as a
+# second status decision beside the helper.
+otto = "otto.cli:console"
 
 [tool.setuptools]
 # The authored resource tree stays at the checkout root. Install only the
