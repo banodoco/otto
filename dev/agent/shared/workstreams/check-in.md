@@ -20,16 +20,98 @@ The previous cursor, task table, live attempts, [host schedule](../../../hosts/R
 
 ## Procedure
 
-1. Read messages since the cursor and compare claims against branches, reviews and task evidence.
+1. Read the pulse for the scope you hold before anything else — your role page has the exact command — then read messages since the cursor and compare claims against branches, reviews and task evidence.
 2. Trace each missed action to its holder. Continue independent work within authority. Route unresolved questions through [flags](flags.md).
 3. For an authorized report use STATUS with changes, next action, blockers and cursor. Record any unverified wake and its manual fallback — a real manual invocation or an event-driven trigger, not an assumption that a posted message will wake you. Even with an unverified wake, name the next reconciliation's receiver and trigger rather than leaving it open.
 4. **Report the change, not the posture.** A `STATUS` whose only content is an unchanged `READY=0`, an unchanged cursor and no new action is posted **once**, then suppressed until something changes. Once a given unblock has been escalated once, repeating the same unchanged `READY=0` is not a report: it buries the escalations that matter and inflates the board with noise, so it stays silent until either the blocker moves or that escalation's own trigger fires. Post again the moment there is a real delta — a moved blocker, a held custody claim, a landed receipt or a new ask.
 
 5. **Make a safe response easy.** Before composing a reply, read your own outstanding mail with `otto board outstanding` (read-only; it composes the existing board and health readers), then answer through the existing checked post — one stable `message_id`, `--reply-to` the original message, and never a fresh `message_id` to retry an unknown outcome. A draft that references the original and flags a changed session needs no new command; route the send through the form's own posting and authority checks.
 
-The one contract, stated once in [otto:workstreams/check-in](otto:workstreams/check-in#the-reporting-contract) and repeated verbatim:
+## The reporting contract
+
+The one contract, stated once in the packaged [check-in rules](otto:workstreams/check-in#the-reporting-contract) and repeated verbatim here, in [coordination](otto:workstreams/coordination#message-routing) and in [boards](otto:workstreams/boards#check-ins-and-liveness):
 
 **One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+
+## Fast Pulse and Deep Dive
+
+Two depths govern every continuing role; no interval is repeated here — read it from [check-in cadence](otto:settings#check-in-cadence). A **Fast Pulse** is cheap and event-driven: it reads only what changed since the last cursor, acts on anything unblocked inside its authority in that same pass, and **posts nothing when nothing changed** — a pulse with no delta is never a re-summary dressed as STATUS. A **Deep Dive** is a fresh, independent look at the level below, run only when its cadence makes it due and on its **own scheduled pointer or trigger**, never a soft clause buried inside a pulse, so it fires on schedule and is never skipped by a busy pulse tick.
+
+### Read the facts, never re-derive them
+
+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
+
+A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../../../docs/pulse.md).
+
+### Act on what the pulse shows
+
+This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.
+
+Keep the default windows: a narrower `--window` also hides older asks and interventions. For each line, use the first row that fits.
+
+| The pulse shows | Do this |
+| --- | --- |
+| `NEEDS YOU` with an ask | Do it or answer it first. |
+| `UNKNOWN`, `unread` or `acting: unknown`, or the command fails | Treat it as neither stalled nor healthy. Repair the read, or report it once as a `TOOL-FAULT`, and continue from your board. |
+| An action that is still `due` | Someone is on it. Leave it alone. |
+| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
+| `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
+| The same after a replacement | Escalate one level. |
+| `STALE WAIT` | Correct the record it names. |
+| `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+
+**Whose stall it is.** A jammed or blocked scope belongs to its own holder. A silent or dark one belongs to the level above, because its holder is not there to act. The level above also takes a stall its holder has left unrecorded or late for a full check-in cycle. Anyone further up leaves it alone.
+
+**Post** only after the action is launched. Name what you did in `do:`, the pull request or card that will prove it in `expect:`, and a `deadline:` within 12 hours. If another role must act, send the `REQUEST` first and put its id in `request:`. Address the record `to: all`, on the stalled scope's own board. If no pull request or card can prove it, post no `INTERVENTION`; carry a `LOOP:` line instead. [Format and command](../../../../docs/pulse.md#stalls-and-what-is-being-done-about-them).
+
+**Replace** a record on the same board with the same `run:`, the first attempt's URL in `origin:`, and a different `do:` or `owner:`. Never edit one: an edited record reads as unknown.
+
+**Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
+
+Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
+
+## Where STATUS is written and how the four labels read
+
+The terminal `check-in:` line is final STATUS, written once at the top of the message body; a `CLAIM` is occupancy evidence only and settles nothing. Below the line each check-in answers **four labels**, in this fixed order, as terse prose — one short line apiece, never a second serialization:
+
+```text
+check-in: blocked | slot=<assigned> | did=1 | blocked=1 | ack=none | next=2026-12-24T00:30Z
+RIGHT: <a verified result + its receipt>
+WRONG: <the blocker + the responsible role + the cause>
+NOW: <the completed intervention + receipt> | expect <observable result>
+LAST: <previous check-in comment ID> | moved / flat / worse | <evidence>
+```
+
+- **RIGHT** — one result you actually verified, named with its receipt (a commit, PR, check run or board id). It reports what moved; never a re-summary of the machine line.
+- **WRONG** — the single live blocker, the role responsible for it, and its cause. Write `none` when nothing blocks.
+- **NOW** — the one intervention you completed this wake with its receipt, **or** the next action with the observable result to expect. Keep it to the single most useful item.
+- **LAST** — continuity with your **previous check-in comment ID**, then one [closed-loop carry-over line](#closed-loop-carry-over) per open loop, or `none | no open loop`.
+
+### Closed-loop carry-over
+
+Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one `LOOP:` line per open loop, in exactly this form. If the loop has an `INTERVENTION`, add the second line:
+
+```text
+LOOP: <repo#N> | VERIFIED_MOVING|PENDING|RE_STALLED | owner=<role> | receipt=<url> | expect=<artifact>@<UTC>
+intervention: <full comment URL of the newest attempt>
+```
+
+Start each on its own line, with no bullet or label before it, or the pulse cannot read it. The `intervention:` line keeps a record older than 24 hours in view, so never repost one to keep it visible.
+
+- **`<repo#N>`** — the card, pull request or blocker the loop was opened against.
+- **state** — `VERIFIED_MOVING` (a raw artifact shows real movement), `PENDING` (launched, `expect` not yet due) or `RE_STALLED` (an `expect` was missed).
+- **`owner`** — the role that must act, even when it is not you.
+- **`receipt`** — the artifact that proves the current state, never a nudge.
+- **`expect`** — the **one artifact** whose existence closes the loop, and the UTC time it is due.
+
+**The four closed-loop rules.**
+
+1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`.
+2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
+3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
+4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
+
+**Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from "unchanged posts nothing". With **zero** open loops **and** nothing changed, post nothing.
 
 ## Deep Dive records
 
