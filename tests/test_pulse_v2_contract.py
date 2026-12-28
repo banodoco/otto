@@ -8,9 +8,9 @@ from pathlib import Path
 import unittest
 
 from otto.pulse import duration
-from otto.pulse_events import (CHANGE_ROW_KEYS, CHECKPOINT_STATES, SCOPE_KINDS, STATES, VERDICTS,
-                               BlockerItem, CardCheckpoint, ChildRow, OwnerNeed, PulseV2, StaleWait,
-                               WindowCounts, change_row)
+from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, SCOPE_KINDS, STATES,
+                               VERDICTS, AskItem, BlockerItem, CardCheckpoint, CardRow, ChildRow,
+                               PulseV2, StaleWait, WindowCounts, change_row)
 from otto.surfaces import Change, instant
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text(encoding='utf-8'))
@@ -23,8 +23,8 @@ def change(row):
 
 
 def child(row):
-    return ChildRow(**{**row, 'windows': tuple(WindowCounts(**counts) for counts in row['windows']),
-                       'landed_for_others': tuple(row['landed_for_others'])})
+    ids = {key: tuple(row[key]) for key in ('landed_for_others', 'card_ids', 'in_progress_card_ids')}
+    return ChildRow(**{**row, **ids, 'windows': tuple(WindowCounts(**counts) for counts in row['windows'])})
 
 
 def parse(document):
@@ -34,11 +34,17 @@ def parse(document):
         summary=child(values['summary']), children=tuple(map(child, values['children'])),
         changes=tuple(change_row(change(row), owner=row['owner']) for row in values['changes']),
         open_prs=tuple({**change_row(change(row), owner=row['owner']), 'note': row['note']}
-                       for row in values['open_prs']))
-    for table, kind in (('needs_you', OwnerNeed), ('blockers', BlockerItem),
-                        ('stale_waits', StaleWait), ('checkpoints', CardCheckpoint)):
+                       for row in values['open_prs']),
+        asks=tuple(AskItem(**{**row, 'owners': tuple(row['owners'])}) for row in values['asks']))
+    for table, kind in (('blockers', BlockerItem), ('stale_waits', StaleWait), ('cards', CardRow),
+                        ('checkpoints', CardCheckpoint)):
         values[table] = tuple(kind(**row) for row in values[table])
     return PulseV2(**values)
+
+
+def card_id(point):
+    """The ``cards`` id a checkpoint moves."""
+    return f"task:{point['project'].removeprefix('project:')}/{point['card']}"
 
 
 def project_of(scope):
@@ -65,9 +71,10 @@ class PulseV2Contract(unittest.TestCase):
         self.assertEqual(set(SAMPLE), {'workspace', 'lane', 'project'})
         for zoom, document in SAMPLE.items():
             with self.subTest(zoom=zoom):
-                self.assertEqual(json.loads(json.dumps(parse(document).to_dict())), document)
+                emitted = parse(document).to_json()
+                self.assertEqual(json.loads(emitted), document)
                 self.assertEqual(document['summary']['scope'], document['scope'])
-                self.assertLess(len(json.dumps(document).encode()), 100_000)
+                self.assertLess(len(emitted.encode()), 100_000)
 
     def test_rows_use_the_declared_vocabulary_and_window_order(self):
         for zoom, document in SAMPLE.items():
@@ -77,7 +84,8 @@ class PulseV2Contract(unittest.TestCase):
                 with self.subTest(zoom=zoom, scope=row['scope']):
                     self.assertIn(row['state'], STATES)
                     self.assertIn(row['kind'], SCOPE_KINDS)
-                    self.assertEqual([w['window'] for w in row['windows']], document['windows'])
+                    self.assertEqual([w['window'] for w in row['windows']],
+                                     document['windows'] if row['active'] else [])
                     for narrow, wide in zip(row['windows'], row['windows'][1:]):
                         for key, value in narrow.items():
                             if isinstance(value, int) and not isinstance(value, bool):
@@ -110,6 +118,8 @@ class PulseV2Contract(unittest.TestCase):
         for zoom, document in SAMPLE.items():
             end = instant(document['generated_at'])
             for row in (document['summary'], *document['children']):
+                if not row['active']:
+                    self.assertFalse([c for c in document['changes'] if counts_for(document, row, c)])
                 for counts in row['windows']:
                     since = end - timedelta(seconds=duration(counts['window']))
                     merged = [c for c in document['changes']
@@ -120,21 +130,33 @@ class PulseV2Contract(unittest.TestCase):
                         self.assertEqual(counts['merged_records'], len(merged) - len(product))
                         self.assertEqual(counts['merged_main'] + counts['merged_release'], len(product))
 
-    def test_workspace_and_project_counts_reconcile_with_the_checkpoints(self):
-        for zoom in ('workspace', 'project'):
-            document = SAMPLE[zoom]
+    def test_every_row_opens_to_its_cards_without_another_read(self):
+        for zoom, document in SAMPLE.items():
+            cards = {card['id']: card for card in document['cards']}
+            self.assertEqual(len(cards), len(document['cards']))
+            self.assertLessEqual({card['state'] for card in cards.values()}, set(CARD_STATES))
+            self.assertLessEqual({card_id(point) for point in document['checkpoints']}, set(cards))
             end = instant(document['generated_at'])
-            for counts in document['summary']['windows']:
-                since = end - timedelta(seconds=duration(counts['window']))
-                seen = [p for p in document['checkpoints'] if since <= instant(p['at']) < end]
-                with self.subTest(zoom=zoom, window=counts['window']):
-                    for state in ('started', 'landed', 'ticked'):
-                        if counts[f'cards_{state}'] is not None:
-                            self.assertEqual(counts[f'cards_{state}'], len(
-                                {(p['project'], p['card']) for p in seen if p['state'] == state}))
-                    for verdict in VERDICTS:
-                        self.assertEqual(counts[f'verdicts_{verdict.lower()}'],
-                                         sum(p['verdict'] == verdict for p in seen))
+            for row in (document['summary'], *document['children']):
+                with self.subTest(zoom=zoom, scope=row['scope']):
+                    self.assertLessEqual(set(row['card_ids']), set(cards))
+                    running = [key for key in row['card_ids'] if cards[key]['state'] == 'in_progress']
+                    if row['in_progress_cards'] is None:
+                        self.assertEqual(row['in_progress_card_ids'], [])
+                    else:
+                        self.assertEqual(row['in_progress_card_ids'], running)
+                        self.assertEqual(row['in_progress_cards'], len(running))
+                    for counts in row['windows']:
+                        since = end - timedelta(seconds=duration(counts['window']))
+                        seen = [p for p in document['checkpoints']
+                                if since <= instant(p['at']) < end and card_id(p) in row['card_ids']]
+                        for state in ('started', 'landed', 'ticked'):
+                            if counts[f'cards_{state}'] is not None:
+                                self.assertEqual(counts[f'cards_{state}'], len(
+                                    {card_id(p) for p in seen if p['state'] == state}), state)
+                        for verdict in VERDICTS:
+                            self.assertEqual(counts[f'verdicts_{verdict.lower()}'],
+                                             sum(p['verdict'] == verdict for p in seen), verdict)
 
     def test_a_change_refuses_an_unknown_attribution_basis(self):
         with self.assertRaises(ValueError):

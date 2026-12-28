@@ -10,9 +10,11 @@ Document rules:
 * Instants are ISO-8601 with an offset; ages are whole seconds at
   ``generated_at``. ``None`` is unread or unknown, never ``0``.
 * ``windows`` names the columns, narrowest first, each ending at
-  ``generated_at``; every row's ``windows`` follows that order.
-* A change, open pull request or signal is stored once, in its top-level table;
-  rows refer to changes by ``id``. ``changes`` holds the merges of the widest
+  ``generated_at``; every row's ``windows`` follows that order. An
+  ``active=False`` row moved nothing in any of them and carries none.
+* A workspace document stays under 100 KB: emit :meth:`PulseV2.to_json`.
+* A change, open pull request, card or signal is stored once, in its top-level
+  table; rows refer to changes and cards by ``id``. ``changes`` holds the merges of the widest
   window, newest first; ``open_prs`` the pull requests open at
   ``generated_at``, oldest first. Both use :data:`CHANGE_ROW_KEYS`; an open row
   adds ``note``, why it is still open (empty when nothing is known).
@@ -24,28 +26,41 @@ Document rules:
   (``parent`` ``None``), then, in a workspace, one ``unplaced`` row when anything
   is unplaced. For a lane, its projects, then one row per other owner's project it
   landed work for, whose ``parent`` is not this lane and which counts only that
-  work. A project or task has no children: its cards are its ``checkpoints``.
+  work. A project or task has no children: its rows are its cards.
 * Children need not sum to ``summary``: a lead's wakes belong to no child, and a
   lane's work for others is not in the lane's own counts.
-* ``checkpoints`` holds one row per card transition, oldest first. A card reads
-  as its latest row other than ``ticked``.
+* ``cards`` holds every card that is in progress or has a checkpoint in the
+  document, and at project and task zoom every card. A row's ``card_ids`` are the
+  ones it covers, owned as changes are, so a reader opens any row down to its
+  cards without another read.
+* ``checkpoints`` holds one row per card transition, oldest first; a card's
+  latest row other than ``ticked`` carries its evidence and verdict.
+* ``asks`` holds every open ask of any role, most urgent first. An ask naming
+  ``viewer`` among its ``owners`` needs the viewer; the rest wait on their owners.
+  ``owners`` are role names as posted, the owner's handle reading ``owner``.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime
+import json
 
 from .surfaces import Change
 
 PULSE_SCHEMA_V2 = 'otto.pulse/2'
 #: The default columns, narrowest first.
 WINDOWS = ('1h', '3h', '24h')
-#: A row's one-word reading. ``NEEDS YOU`` outranks the rest; ``IDLE`` was heard
-#: from but merged nothing lately; ``SILENT`` has not been heard from.
+#: Whose asks read ``NEEDS YOU`` unless a reader names another role.
+DEFAULT_VIEWER = 'owner'
+#: A row's one-word reading. ``NEEDS YOU`` (an ask of the viewer holds its work)
+#: outranks the rest; ``IDLE`` was heard from but merged nothing lately;
+#: ``SILENT`` has not been heard from.
 STATES = ('NEEDS YOU', 'JAMMED', 'MOVING', 'SILENT', 'DARK', 'SPINNING', 'GATED', 'QUIET',
           'IDLE', 'DRY', 'UNKNOWN')
 SCOPE_KINDS = ('workspace', 'release', 'lane', 'project', 'task', 'unplaced')
 CHECKPOINT_STATES = ('started', 'landed', 'reviewed', 'ticked')
+#: Where a card stands now; ``in_progress`` is started and neither landed nor reviewed.
+CARD_STATES = ('todo', 'in_progress', 'landed', 'reviewed')
 VERDICTS = ('ACCEPT', 'HOLD')
 #: A serialised :class:`Change` (every field a reader shows) plus its ``owner``.
 CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'owner', 'role',
@@ -54,15 +69,32 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 
 
 @dataclass(frozen=True)
-class OwnerNeed:
-    """Something only the owner can move: ``effect`` is what their action does."""
+class AskItem:
+    """Something named roles must move. ``subject`` is what it is about and
+    ``action`` what moves it; ``receipt`` is where it was posted and ``ref`` the
+    pull request or issue it concerns. ``age_s`` counts from ``since``."""
 
-    ref: str
-    summary: str
-    age_s: int | None
-    effect: str
-    source: str
-    scope: str | None = None
+    owners: tuple[str, ...]
+    scope: str | None
+    subject: str
+    action: str
+    since: str | None = None
+    deadline: str | None = None
+    receipt: str | None = None
+    ref: str = ''
+    age_s: int | None = None
+
+
+@dataclass(frozen=True)
+class CardRow:
+    """One card as it stands. ``id`` is its ``task:<project>/<card>`` scope;
+    ``ticked`` is ``None`` when the task record was not read."""
+
+    id: str
+    project: str
+    state: str
+    ticked: bool | None = None
+    title: str = ''
 
 
 @dataclass(frozen=True)
@@ -130,7 +162,9 @@ class WindowCounts:
 @dataclass(frozen=True)
 class ChildRow:
     """One scope's row. ``wakes`` covers the widest window, ``open_prs`` the pull
-    requests it owns; ``active=False`` rows are folded away unless asked for."""
+    requests it owns; ``active=False`` rows are folded away unless asked for.
+    ``in_progress_cards`` counts the cards in progress at ``generated_at``,
+    whenever they started; ``None``, with no ids, when unread."""
 
     scope: str
     kind: str
@@ -142,21 +176,26 @@ class ChildRow:
     last_heard_s: int | None
     landed_for_others: tuple[str, ...] = ()
     active: bool = True
+    card_ids: tuple[str, ...] = ()
+    in_progress_cards: int | None = None
+    in_progress_card_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class PulseEventsBundle:
     """What one read of boards, ticks and task records observed.
 
-    ``checkpoints`` is every transition read, oldest first. ``wakes`` is one
+    ``cards`` is every card read and ``checkpoints`` every transition read,
+    oldest first. ``wakes`` is one
     ``(lane scope, instant)`` per wake, or ``None`` when no wake source was read;
     ``last_heard`` is ``(scope, instant)`` of each scope's latest post. ``gaps``
     names what could not be read.
     """
 
-    needs_you: tuple[OwnerNeed, ...] = ()
+    asks: tuple[AskItem, ...] = ()
     blockers: tuple[BlockerItem, ...] = ()
     stale_waits: tuple[StaleWait, ...] = ()
+    cards: tuple[CardRow, ...] = ()
     checkpoints: tuple[CardCheckpoint, ...] = ()
     wakes: tuple[tuple[str, str], ...] | None = None
     last_heard: tuple[tuple[str, str], ...] = ()
@@ -165,8 +204,8 @@ class PulseEventsBundle:
 
 @dataclass(frozen=True)
 class PulseV2:
-    """One ``otto.pulse/2`` document. ``cards_total`` is set for a project's cards;
-    ``elapsed_s`` is what the read cost."""
+    """One ``otto.pulse/2`` document, read for ``viewer``. ``elapsed_s`` is what
+    the read cost."""
 
     scope: str
     generated_at: str
@@ -175,17 +214,22 @@ class PulseV2:
     children: tuple[ChildRow, ...] = ()
     changes: tuple[dict, ...] = ()
     open_prs: tuple[dict, ...] = ()
-    needs_you: tuple[OwnerNeed, ...] = ()
+    asks: tuple[AskItem, ...] = ()
     blockers: tuple[BlockerItem, ...] = ()
     stale_waits: tuple[StaleWait, ...] = ()
+    cards: tuple[CardRow, ...] = ()
     checkpoints: tuple[CardCheckpoint, ...] = ()
     gaps: tuple[str, ...] = ()
-    cards_total: int | None = None
     elapsed_s: float | None = None
+    viewer: str = DEFAULT_VIEWER
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
         return dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+
+    def to_json(self) -> str:
+        """The document as emitted: compact, so it stays within its size bound."""
+        return json.dumps(self.to_dict(), ensure_ascii=False, separators=(',', ':'))
 
 
 def change_row(change: Change, *, owner: str | None = None) -> dict:
