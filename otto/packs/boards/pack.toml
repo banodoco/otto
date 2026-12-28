@@ -1,0 +1,20 @@
+# ``boards`` — the first-party boards pack (P3-4).
+#
+# The typed board message vocabulary, the checked sender, the inbox read and the
+# correspondence lines are the ``boards/`` family co-located here by P3-4. The
+# pack is inert until a workspace names it in its own ``[[packs]]`` selection:
+# ``otto.packs.boards.*`` is reached only through the one PK-S loader, and
+# nothing in the pack runs on import. No network, no host and no spend.
+version = 1
+id = "boards"
+name = "Boards"
+
+applies_to = "*"
+
+[requires]
+capabilities = ["boards"]
+
+# The declared role the board reads and writes name. A workspace renames it by
+# declaring its own role; the pack never hardcodes one.
+[contributes.roles.board-reader]
+description = "Reads and posts the typed board messages a checked send needs."

@@ -8,8 +8,8 @@ import unittest
 from otto import checks, transitions
 from otto.config import load_workspace
 from otto.declarations import DecisionEvidence, StateRead
-from otto.delivery import RESOURCES, _new_records
-from otto.dispatch_types import TaskState
+from otto.packs.delivery.delivery import RESOURCES, _new_records
+from otto.packs.delivery.dispatch_types import TaskState
 from otto.ids import RecordRef
 from otto.records import load_records
 from otto.templates import create_project

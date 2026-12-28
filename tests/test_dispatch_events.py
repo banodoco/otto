@@ -10,17 +10,11 @@ from unittest.mock import patch, Mock
 from otto import boards
 from otto.config import DeclarationSourceMap
 from otto.declarations import Invocation
-from otto.dispatch_config import parse_manifest
-from otto.dispatch_events import FormError, SCOPE_KINDS, EVENT_KINDS
-from otto.dispatch_ports import (
-    AuthorityGrant, EvidenceGrant, CardObservation, DispatchPorts, HBPort,
-    prepare_dispatch_post,
-)
-from otto.dispatch_state import read_dispatch
-from otto.dispatch_types import (
-    ActorKey, ActorBinding, BoardBinding, Card, CapacityObservation, CapacityReceipt,
-    DispatchIdentity, ScopeGraph, EventRef, utc,
-)
+from otto.packs.delivery.dispatch_config import parse_manifest
+from otto.packs.delivery.dispatch_events import FormError, SCOPE_KINDS, EVENT_KINDS
+from otto.packs.delivery.dispatch_ports import AuthorityGrant, EvidenceGrant, CardObservation, DispatchPorts, HBPort, prepare_dispatch_post
+from otto.packs.delivery.dispatch_state import read_dispatch
+from otto.packs.delivery.dispatch_types import ActorKey, ActorBinding, BoardBinding, Card, CapacityObservation, CapacityReceipt, DispatchIdentity, ScopeGraph, EventRef, utc
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures/task_dispatch/contract.json").read_text())
 CASES = {row["id"]: row for row in FIXTURES["cases"]}

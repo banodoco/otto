@@ -28,7 +28,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .boards import ACTIONABLE
+from .packs.boards.boards import ACTIONABLE
 
 __all__ = [
     "ACTIONABLE", "IDLE", "UNKNOWN",

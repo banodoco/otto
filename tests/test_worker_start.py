@@ -42,8 +42,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from otto.dispatch_admission import OperationIds, card_admission
-from otto.dispatch_ports import resolve_actor
+from otto.packs.delivery.dispatch_admission import OperationIds, card_admission
+from otto.packs.delivery.dispatch_ports import resolve_actor
 from otto.hosts import omp_controller, session_index
 from otto.hosts.base import Binding, BindingStore, DeliveryStatus
 from test_dispatch_admission import DISPATCHER, Rig, card

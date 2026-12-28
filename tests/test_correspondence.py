@@ -19,15 +19,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from otto import boards, effects
-from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
-                         FetchResult)
+from otto.packs.boards.boards import ACTIONABLE, BoardMessage, ConditionalBoardReader, FetchResult
 from otto.cli import main
-from otto.correspondence import (
-    REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions,
-    held_checkins, message_semantics, outstanding, render_directory,
-    render_outstanding, reroute_chain, rerouted_entries, resolve_line,
-    role_directory)
-from otto.health import ObservedMessage, collect_from_board, health_settings
+from otto.packs.boards.correspondence import REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions, held_checkins, message_semantics, outstanding, render_directory, render_outstanding, reroute_chain, rerouted_entries, resolve_line, role_directory
+from otto.packs.boards.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
@@ -788,7 +783,7 @@ class RenderedCommandTests(unittest.TestCase):
                           if r["group"] == "needs-reply"], ["delivery-1"])
 
     def test_a_ref_conflicting_with_flags_is_refused(self):
-        from otto.correspondence import _resolve_board_target
+        from otto.packs.boards.correspondence import _resolve_board_target
         args = type("A", (), {"ref": "banodoco/otto#176", "repo": "other/repo",
                               "issue": 1})()
         with self.assertRaises(CorrespondenceError):

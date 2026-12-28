@@ -13,8 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.contribution import EvidenceError
-from otto.contribution_auto_merge import PlanningActor, _trusted_target, inspect_pull, workflow_main
+from otto.packs.delivery.contribution import EvidenceError
+from otto.packs.delivery.contribution_auto_merge import PlanningActor, _trusted_target, inspect_pull, workflow_main
 from test_contribution import BASE, FakeRead, entry, fixture, permission, tree_response
 
 

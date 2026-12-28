@@ -1323,8 +1323,8 @@ def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
     machinery over the workspace's declared manifest, so a workspace can
     declare dispatch without an adapter module of its own.
     """
-    from .dispatch_commands import bind_command_rules, register_command_decisions
-    from .dispatch_ports import bind_dispatch_rules
+    from .packs.delivery.dispatch_commands import bind_command_rules, register_command_decisions
+    from .packs.delivery.dispatch_ports import bind_dispatch_rules
 
     if workspace.config.dispatch is None:
         return RuleRegistry()
@@ -1411,13 +1411,13 @@ def _packaged_software_rules(workspace: Workspace, composed=None, *,
     ``dispatch``; the packaged lifecycle reader is then bound to that
     registry's snapshot instead of a second composition.
     """
-    from .software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
+    from .packs.delivery.software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
 
     if dispatch is None:
         dispatch = RuleRegistry()
         if workspace.config.dispatch is not None:
-            from .dispatch_commands import bind_command_rules, register_command_decisions
-            from .dispatch_ports import bind_dispatch_rules
+            from .packs.delivery.dispatch_commands import bind_command_rules, register_command_decisions
+            from .packs.delivery.dispatch_ports import bind_dispatch_rules
             supplied = _adapter_dispatch_registry(workspace)
             dispatch = bind_command_rules(
                 bind_dispatch_rules(workspace, register_command_decisions(supplied),
@@ -1446,7 +1446,7 @@ def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
     snapshot or an unreadable one it fabricates nothing, so a declaration that
     needs trusted state refuses on the absent value rather than passing.
     """
-    from .software_lifecycle import POLICY_EXPORT
+    from .packs.delivery.software_lifecycle import POLICY_EXPORT
     module = getattr(workspace, "_module", None)
     export = getattr(module, POLICY_EXPORT, None) if module is not None else None
     if not callable(export):
@@ -1458,8 +1458,7 @@ def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
         # session it did not get raises, and the read above fails closed.
         if snapshot_reader is None:
             return None
-        from .dispatch_commands import (CapacityStore, CommandInputs, Session,
-                                        command_port)
+        from .packs.delivery.dispatch_commands import CapacityStore, CommandInputs, Session, command_port
         value = snapshot_reader(invocation)
         ports = value.values["dispatch_ports"]
         inputs = command_port(ports, invocation, "command_inputs", CommandInputs)

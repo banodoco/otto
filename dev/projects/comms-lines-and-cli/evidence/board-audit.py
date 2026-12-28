@@ -74,8 +74,8 @@ _REPO_ROOT = _repo_root()
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from otto.boards import INTERRUPT_TYPES, BoardFormatError, parse_message  # noqa: E402
-from otto.checkin import parse_checkin  # noqa: E402
+from otto.packs.boards.boards import INTERRUPT_TYPES, BoardFormatError, parse_message
+from otto.packs.boards.checkin import parse_checkin
 
 __all__ = ["analyse", "classify", "main", "S1_RECORDED"]
 

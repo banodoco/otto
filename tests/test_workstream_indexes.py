@@ -8,7 +8,7 @@ from pathlib import Path
 from otto.config import load_workspace
 from otto.skills import SkillConfig
 from otto.views import check_registered, load_views, sync, workstream_index_views
-from otto.workstreams import search_workstreams
+from otto.packs.guidance.workstreams import search_workstreams
 
 ROLE = """---
 description: Own an assigned outcome.

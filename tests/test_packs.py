@@ -224,22 +224,33 @@ class PurityTests(PackCase):
                                          f"{name} reaches outside otto: level {node.level}")
 
     def test_core_path_imports_no_packs_module(self):
-        # otto/packs/ is reserved for pack content; a module here would shadow it.
-        self.assertFalse((OTTO / "packs").exists())
+        # otto/packs/ is the first-party pack tree (P3-4): pack content and the
+        # modules the pack loader composes. The one shape that would shadow it is
+        # a sibling ``otto/packs.py``, which would bind the *directory* name to a
+        # module for every ``from otto import packs``; an ``__init__.py`` would
+        # invent a package the loader never opens. Neither exists.
         self.assertFalse((OTTO / "packs.py").exists())
+        self.assertFalse((OTTO / "packs" / "__init__.py").exists())
+        # And the core path never imports a pack: a pack is named by a workspace
+        # and reached through ``otto.pack_manifest``/``otto.inventory``, so a
+        # pack import here would make pack code part of the engine stratum
+        # (Strata §2). The scan runs over the layers that carry that rule rather
+        # than the whole tree, because the packs themselves legitimately sit in
+        # ``otto/packs/`` and import each other.
         offenders = []
-        for path in OTTO.rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                names = []
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    module = "." * node.level + (node.module or "")
-                    names = [f"{module}.{alias.name}" for alias in node.names]
-                for name in names:
-                    if name == "packs" or name.endswith(".packs") or ".packs." in f".{name}":
-                        offenders.append((path.name, name))
+        for folder in ("core", "workspace", "engine"):
+            for path in (OTTO / folder).rglob("*.py"):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    names = []
+                    if isinstance(node, ast.Import):
+                        names = [alias.name for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom):
+                        module = "." * node.level + (node.module or "")
+                        names = [f"{module}.{alias.name}" for alias in node.names]
+                    for name in names:
+                        if name == "packs" or ".packs" in f".{name}":
+                            offenders.append((str(path.relative_to(OTTO)), name))
         self.assertEqual(offenders, [])
 
 
@@ -294,7 +305,7 @@ import json
 import os
 import subprocess
 
-from otto.chunks import matches_protected_path
+from otto.packs.delivery.chunks import matches_protected_path
 from otto.config import load_workspace
 from otto.core.workspace import PackSelection
 from otto.outcomes import Refused

@@ -23,8 +23,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from .. import boards
-from ..boards import BoardMessage
+from ..packs.boards import boards
+from ..packs.boards.boards import BoardMessage
 
 #: The machinery owner: a typed ``TOOL-FAULT`` is routed here.
 CHAIRMAN = "chairman"

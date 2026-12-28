@@ -5,8 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.dispatch_review import (MultiRepositoryReviewRequest, ReviewRange,
-                                  ReviewReport, ReviewRequest)
+from otto.packs.delivery.dispatch_review import MultiRepositoryReviewRequest, ReviewRange, ReviewReport, ReviewRequest
 from scripts import fleet_review_budget as adapter
 
 ROOT = Path(__file__).resolve().parents[1]

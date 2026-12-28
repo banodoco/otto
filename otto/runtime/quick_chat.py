@@ -50,7 +50,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping
 
-from .. import boards, comms
+from ..packs.boards import boards, comms
 from ..wake import JOB_ABSENT, JOB_UNKNOWN, WakeRoute
 from .github_authority import COORDINATOR, WORKER, lease_key
 

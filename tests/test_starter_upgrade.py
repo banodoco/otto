@@ -55,10 +55,10 @@ OLD_DELTAS = (
      '        elif row.task_id in seen:\n'
      '            report(f"duplicate task ID {row.task_id!r}")\n',
      ""),
-    ("otto/boards.py",
+    ("otto/packs/boards/boards.py",
      r'    separator = re.search(r"\r?\n\r?\n", text)',
      r'    separator = re.search(r"\n\n", text)'),
-    ("otto/agent_tests.py",
+    ("otto/packs/guidance/agent_tests.py",
      '    if not report:\n'
      '        raise EmptyActorReport(f"{case.id}: empty actor report; no behavioral verdict")\n',
      ""),

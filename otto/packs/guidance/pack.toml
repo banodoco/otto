@@ -1,0 +1,25 @@
+# ``guidance`` — the first-party guidance pack (P3-4).
+#
+# The role vocabulary, the workstream procedures and the operating guidance an
+# organisation names live *here*, never in Core (philosophy §1, RS0-4). The pack
+# ships in the wheel, is inert until a workspace names it in its own ``[[packs]]``
+# selection, and holds no executable authority: every declaration below is data
+# the one PK-S loader (``otto/pack_manifest.py`` + ``otto/inventory.py``) reads.
+# Nothing here starts a host, reads the network or spends money.
+version = 1
+id = "guidance"
+name = "Guidance"
+
+# Any organisation template may host the first-party guidance pack.
+applies_to = "*"
+
+[requires]
+# Host-template capabilities the pack actually consumes: the declared check
+# registry and the workstream index. A host that cannot provide one fails closed
+# at selection time rather than silently downgrading the pack.
+capabilities = ["checks", "workstreams"]
+
+# The declared role vocabulary a workspace selects. A workspace is free to
+# rename or drop any of these; nothing in Core hardcodes them.
+[contributes.roles.facilitator]
+description = "Keeps the operating contract, the role directory and the workstream index current."

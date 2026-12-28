@@ -8,7 +8,7 @@ import hashlib
 import unittest
 
 from otto import boards
-from otto.boards import BoardFormatError, BoardMessage, fault_key, parse_message
+from otto.packs.boards.boards import BoardFormatError, BoardMessage, fault_key, parse_message
 from otto.runtime import sweep
 
 EXTRA = {"TOOL-FAULT": "A machinery fault.", "ACK": "Acknowledge.",

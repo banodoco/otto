@@ -8,12 +8,12 @@ stateless, and that a non-Finding is refused.
 """
 import unittest
 
-from otto.dispatch_types import Finding as DispatchFinding
-from otto.health import Finding as HealthFinding
-from otto.health import project_finding
+from otto.packs.delivery.dispatch_types import Finding as DispatchFinding
+from otto.packs.boards.health import Finding as HealthFinding
+from otto.packs.boards.health import project_finding
 
-import otto.dispatch_types as dispatch_types_module
-import otto.health as health_module
+from otto.packs.delivery.dispatch_types import dispatch_types as dispatch_types_module
+from otto.packs.boards.health import health as health_module
 
 
 def _health_finding():

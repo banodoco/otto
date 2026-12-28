@@ -8,8 +8,7 @@ fail-closed case is proved too, since an unprovable path must never pass.
 """
 import unittest
 
-from otto.landing_scope import (ScopeError, matches_scope, prove_scope,
-                                resolve_changes, resolve_scope)
+from otto.packs.delivery.landing_scope import ScopeError, matches_scope, prove_scope, resolve_changes, resolve_scope
 
 
 class MatchesScopeTests(unittest.TestCase):

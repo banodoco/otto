@@ -52,13 +52,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from otto import checks, delivery_guards, permissions
-from otto.checkin import FLOW_DECISIONS
+from otto.packs.boards.checkin import FLOW_DECISIONS
 from otto.config import load_workspace
-from otto.software_lifecycle import (LEAD_ACTIONS, Delegation, bounded_delegation,
-                                     trusted_delegation)
+from otto.packs.delivery.software_lifecycle import LEAD_ACTIONS, Delegation, bounded_delegation, trusted_delegation
 from otto.views import _DECISION_BINDINGS, _open_decisions
-from otto.work_supply import (ApprovedReference, SupplyCandidate, SupplyRead,
-                              read_order, read_supply, route_flow)
+from otto.packs.delivery.work_supply import ApprovedReference, SupplyCandidate, SupplyRead, read_order, read_supply, route_flow
 
 REPO = Path(__file__).resolve().parents[1]
 ORACLE_PATH = REPO / "tests/fixtures/ls6/oracle.toml"

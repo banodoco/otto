@@ -745,7 +745,7 @@ class RestEffectsTests(unittest.TestCase):
         from contextlib import redirect_stdout, redirect_stderr
         from io import StringIO
         from otto.cli import main
-        from otto.boards import BoardMessage, format_message
+        from otto.packs.boards.boards import BoardMessage, format_message
 
         message = BoardMessage(run="run-1", message_id="wf2-example", from_role="worker",
                                from_session="worker-session", to_role="manager",

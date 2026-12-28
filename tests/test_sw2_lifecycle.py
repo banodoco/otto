@@ -14,17 +14,17 @@ from unittest.mock import patch
 
 from otto.config import load_workspace
 from otto.declarations import ConfirmedResult, discover, validate_declarations
-from otto.delivery import RESOURCES
-from otto.delivery_guards import MergedProof, SoftwareBinding
-from otto.dispatch_capacity import PromotionTarget
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_review import ReviewReport, ReviewRequest
-from otto.dispatch_views import readiness_view
+from otto.packs.delivery.delivery import RESOURCES
+from otto.packs.delivery.delivery_guards import MergedProof, SoftwareBinding
+from otto.packs.delivery.dispatch_capacity import PromotionTarget
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_review import ReviewReport, ReviewRequest
+from otto.packs.delivery.dispatch_views import readiness_view
 from otto.records import load_records
-from otto.software_lifecycle import pack_revision
+from otto.packs.delivery.software_lifecycle import pack_revision
 from otto.templates import create_project, read_task_rows
-from otto.dispatch_ports import HBPort
-from otto.dispatch_types import ActorBinding
+from otto.packs.delivery.dispatch_ports import HBPort
+from otto.packs.delivery.dispatch_types import ActorBinding
 from otto.transitions import invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
 from test_dispatch_commands import FIXTURES, Authority, Fixture, HOLDER_KEY, ORCHESTRATOR
@@ -167,7 +167,7 @@ class ManifestSerialisationTests(unittest.TestCase):
 
     def test_the_dumped_manifest_parses_to_the_same_declarations(self):
         from otto.config import DeclarationSourceMap
-        from otto.dispatch_config import load_manifest, parse_manifest
+        from otto.packs.delivery.dispatch_config import load_manifest, parse_manifest
         fx = SoftwareWorkspace(self)
         raw = fx.raw
         path = fx.root / "transitions/dispatch/manifest.toml"

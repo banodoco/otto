@@ -27,7 +27,7 @@ from unittest.mock import patch
 
 from otto import health
 from otto.builtins import Refusal
-from otto.health import HealthError
+from otto.packs.boards.health import HealthError
 from otto.ids import LocatedError, SourceLocation
 from otto.outcomes import CODES, CodeRegistry, Outcome, REQUIRED_CODES, Refused
 from otto.transitions import Gate
@@ -228,7 +228,7 @@ class HealthExitTests(unittest.TestCase):
         return code, json.loads(buf.getvalue())
 
     def test_unevaluable_load_exits_nonzero(self):
-        from otto.boards import BoardMessage, format_message
+        from otto.packs.boards.boards import BoardMessage, format_message
         # An untimed observation cannot be placed in the load window, so load
         # is unevaluable -- never measured healthy -- and the command exits 1:
         # `int(load_state == 'unevaluable' or bool(findings))`.

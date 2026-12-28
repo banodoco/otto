@@ -59,7 +59,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol, Sequence
 
-from . import boards
+from .packs.boards import boards
 from .hosts import worker_checkpoint, worker_health
 from .shared_reads import EventRejected, verify_event
 from .runtime.brief import LAYER_TITLES
@@ -1632,7 +1632,7 @@ class LaunchOnWake:
         reads as ``queue`` -- delivered, never woken. The recipient's own
         :func:`otto.boards.wake_decision` may only downgrade this further.
         """
-        from . import comms as comms_module
+        from .packs.boards import comms as comms_module
 
         body = getattr(getattr(comment, "message", None), "body", None)
         if not body:

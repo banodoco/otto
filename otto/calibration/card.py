@@ -36,7 +36,7 @@ _RUN_SECTIONS_FALLBACK: tuple[str, ...] = (
 def run_sections() -> tuple[str, ...]:
     """The Otto run-sheet sections, read from their single home when importable."""
     try:  # pragma: no cover - exercised through the integration path
-        from otto.agent_tests import RUN_SECTIONS
+        from ..packs.guidance.agent_tests import RUN_SECTIONS
 
         return tuple(RUN_SECTIONS)
     except Exception:  # pragma: no cover - defensive fallback

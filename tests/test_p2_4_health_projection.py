@@ -21,9 +21,8 @@ from types import MappingProxyType
 from unittest import mock
 
 from otto import checks, health
-from otto.boards import BoardMessage
-from otto.health import (BoardState, Finding, ObservedMessage, board_health,
-                         health_checks, health_settings)
+from otto.packs.boards.boards import BoardMessage
+from otto.packs.boards.health import BoardState, Finding, ObservedMessage, board_health, health_checks, health_settings
 
 NOW = "2026-12-10T12:00:00+00:00"
 OBSERVED = "2026-12-08T00:00:00+00:00"

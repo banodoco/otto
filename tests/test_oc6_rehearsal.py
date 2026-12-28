@@ -25,12 +25,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from otto.boards import (
-    BoardMessage, BoardReadError, ConditionalBoardReader, FetchResult,
-    format_message, read_board)
-from otto.correspondence import (
-    CorrespondenceError, Line, Recipient, outstanding, resolve_line)
-from otto.health import collect_from_board, health_settings
+from otto.packs.boards.boards import BoardMessage, BoardReadError, ConditionalBoardReader, FetchResult, format_message, read_board
+from otto.packs.boards.correspondence import CorrespondenceError, Line, Recipient, outstanding, resolve_line
+from otto.packs.boards.health import collect_from_board, health_settings
 from otto.ids import SourceLocation
 
 REPO = "banodoco/otto"

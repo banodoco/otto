@@ -14,7 +14,7 @@ from pathlib import Path
 
 import otto
 from otto import cli as ocli
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 
 repo, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 label, mode, route = sys.argv[3], sys.argv[4], sys.argv[5]

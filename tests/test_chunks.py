@@ -13,11 +13,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from otto.chunks import (CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS,
-                         ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256,
-                         classify_chunk, matches_protected_path, recheck_pr_diff,
-                         recheck_pr_scope,
-                         resolve_protected_paths, verify_chunk_admission)
+from otto.packs.delivery.chunks import CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS, ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256, classify_chunk, matches_protected_path, recheck_pr_diff, recheck_pr_scope, resolve_protected_paths, verify_chunk_admission
 from otto.config import load_workspace
 from otto.declarations import (EFFECT_BUILTINS, GUARD_BUILTINS, discover_declarations,
                                validate_declarations)

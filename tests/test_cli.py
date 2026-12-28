@@ -11,9 +11,9 @@ from unittest.mock import patch
 from skills.empty_package import empty_package
 
 from otto import __version__, boards
-from otto.boards import BoardMessage
+from otto.packs.boards.boards import BoardMessage
 from otto.cli import main
-from otto.comms_inbox import RESOLVED, UNREAD, read_row
+from otto.packs.boards.comms_inbox import RESOLVED, UNREAD, read_row
 from otto.hosts.base import BindingStore
 
 
@@ -520,7 +520,7 @@ generation = 1
                             to_role="lead", message_type="STATUS", reply_to=None, body=body)
 
     def _prior(self):
-        from otto.comms import render_checkin
+        from otto.packs.boards.comms import render_checkin
 
         return (render_checkin(state="blocked", slot="s0", blocked=1,
                                next_at="2026-12-23T00:00Z") + "\ngate: banodoco/otto#935\n")
@@ -552,7 +552,7 @@ generation = 1
 
     def test_the_live_reader_reads_the_prerequisite_page_and_normalizes_it(self):
         from otto.cli import _gate_observer
-        from otto.comms import parse_gate_reference
+        from otto.packs.boards.comms import parse_gate_reference
 
         seen = {}
 
@@ -568,7 +568,7 @@ generation = 1
 
     def test_the_live_reader_renders_unknown_on_a_failed_read(self):
         from otto.cli import _gate_observer
-        from otto.comms import evaluate_gate, parse_gate_reference
+        from otto.packs.boards.comms import evaluate_gate, parse_gate_reference
 
         failures = {"api error": RuntimeError("gh api GET ... failed (exit 1)"),
                     "missing page": ValueError("gh api GET ... failed (exit 1)"),
@@ -583,7 +583,7 @@ generation = 1
 
     def test_a_silent_pulse_still_reports_a_cleared_gate(self):
         """The obligation exists from the recorded gate: no post, no refusal."""
-        from otto.comms import render_checkin
+        from otto.packs.boards.comms import render_checkin
 
         prior = self._prior()
         records = ((BoardMessage(run="r-1", message_id="checkin:comms:orchestrator:s0",

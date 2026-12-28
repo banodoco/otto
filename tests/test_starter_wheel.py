@@ -61,7 +61,7 @@ class StarterWheelTests(unittest.TestCase):
                         and "__pycache__" not in p.parts and p.suffix != ".pyc"}
             with zipfile.ZipFile(wheel) as archive:
                 files = set(archive.namelist())
-                self.assertIn("otto/delivery_guards.py", files)
+                self.assertIn("otto/packs/delivery/delivery_guards.py", files)
                 self.assertFalse(any(name.endswith("dev/delivery.py") for name in files))
                 self.assertEqual({name for name in files
                                   if name.startswith("otto/starter/") and not name.endswith("/")},

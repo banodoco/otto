@@ -20,26 +20,10 @@ import unittest
 from otto import adaptations as A
 from otto import config, pack_cli, release_train as R, templates, tool_runner, wake
 from otto.config import load_workspace
-from otto.delivery_guards import MILESTONES, _qualification_policy
+from otto.packs.delivery.delivery_guards import MILESTONES, _qualification_policy
 from otto.pack_manifest import load_pack, pack_digest
-from otto.release_graph import dumps as graph_dumps
-from otto.release_train import (
-    CORE_GATES,
-    DEFAULT_GATES,
-    GRAPH_GATE,
-    MILESTONE_HEADERS,
-    PACK_GATE,
-    RETIRING,
-    SCOPE_GATE,
-    InvalidTrainError,
-    PackState,
-    adapted_packs,
-    insert_milestones,
-    milestone_rows,
-    pack_states,
-    packs_adapted_gate,
-    publish,
-)
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_train import CORE_GATES, DEFAULT_GATES, GRAPH_GATE, MILESTONE_HEADERS, PACK_GATE, RETIRING, SCOPE_GATE, InvalidTrainError, PackState, adapted_packs, insert_milestones, milestone_rows, pack_states, packs_adapted_gate, publish
 from tests.test_release_train import OWNER, TrainTestCase
 
 RELEASE_RECORD = templates.PACKAGE_ROOT / "templates" / "delivery" / "release.md"

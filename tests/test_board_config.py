@@ -5,8 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.boards import (BoardFormatError, board_types, body_form_registry,
-                         format_message, issue_types, parse_message, validate_body_form)
+from otto.packs.boards.boards import BoardFormatError, board_types, body_form_registry, format_message, issue_types, parse_message, validate_body_form
 from otto.config import load_skill_config, load_workspace, read_declaration
 from otto.ids import LocatedError
 

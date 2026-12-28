@@ -16,7 +16,8 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from . import agent_tests, checks, views
+from . import checks, views
+from .packs.guidance import agent_tests
 from .core import documents
 from .config import load_workspace
 

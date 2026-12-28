@@ -10,7 +10,7 @@ from pathlib import Path
 
 from otto import cli, runs
 from otto.config import load_workspace
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto.templates import create_project
 
 

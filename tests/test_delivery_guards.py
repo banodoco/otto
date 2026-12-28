@@ -13,11 +13,11 @@ import unittest
 from unittest.mock import patch
 
 from otto import cli, delivery_guards
-from otto.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
+from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto.config import load_workspace
-from otto.delivery_guards import resolve_card_evidence
+from otto.packs.delivery.delivery_guards import resolve_card_evidence
 from otto.task_events import TaskEventStore, new_event
 from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions

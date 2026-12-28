@@ -15,19 +15,14 @@ import unittest
 from otto import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry, RuleEntry, StateRead, ConfirmedResult
-from otto.dispatch_admission import PostBinding, OperationIds, checked_post_spec
-from otto.dispatch_capacity import (CapacityStore, CapacityRefusal, PromotionTarget,
-    acceptance_event_id, chatless_event_id, release_event_id)
-from otto.dispatch_commands import (CommandInputs, ProofReceipt, PromotionSelection,
-    bind_command_rules, register_command_decisions, Session, claim_plan,
-    checked_request, wire_event, repository_gate)
-from otto.dispatch_decisions import (SUBJECTS, GATE_PREFIX, RunObservation,
-    no_new_failures_subject, forward_subject, claims_digest)
-from otto.dispatch_events import FormError, plain, validate_payload
-from otto.dispatch_ports import (AuthorityGrant, DecisionAuthorityPort, PromotionPort,
-    ProofPortAdapter, bind_capacity_store, read_wire_payload)
-from otto.dispatch_state import read_dispatch
-from otto.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
+from otto.packs.delivery.dispatch_admission import PostBinding, OperationIds, checked_post_spec
+from otto.packs.delivery.dispatch_capacity import CapacityStore, CapacityRefusal, PromotionTarget, acceptance_event_id, chatless_event_id, release_event_id
+from otto.packs.delivery.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection, bind_command_rules, register_command_decisions, Session, claim_plan, checked_request, wire_event, repository_gate
+from otto.packs.delivery.dispatch_decisions import SUBJECTS, GATE_PREFIX, RunObservation, no_new_failures_subject, forward_subject, claims_digest
+from otto.packs.delivery.dispatch_events import FormError, plain, validate_payload
+from otto.packs.delivery.dispatch_ports import AuthorityGrant, DecisionAuthorityPort, PromotionPort, ProofPortAdapter, bind_capacity_store, read_wire_payload
+from otto.packs.delivery.dispatch_state import read_dispatch
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
 from otto.transitions import Effect, invoke

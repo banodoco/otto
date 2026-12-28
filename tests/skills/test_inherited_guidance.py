@@ -21,7 +21,7 @@ from otto.skills.installer import install_packages
 from otto.templates import PACKAGE_ROOT
 from otto.views import check_registered, load_views, sync
 from otto.config import load_workspace
-from otto.workstreams import search_workstreams
+from otto.packs.guidance.workstreams import search_workstreams
 from skills.empty_package import empty_package
 
 

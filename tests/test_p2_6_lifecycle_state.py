@@ -29,7 +29,7 @@ from otto.config import load_workspace
 from otto.declarations import (EveryValue, Invocation, LIFECYCLE_COMMANDS, StateRead,
                                _resolve_inputs, _trusted_lifecycle_state,
                                declaration_stems, load_rule_registry)
-from otto.delivery_guards import delivery_selected
+from otto.packs.delivery.delivery_guards import delivery_selected
 from otto.transitions import DELIVERY_LIFECYCLE, invoke, resolve_packed
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]

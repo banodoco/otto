@@ -7,18 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from otto.dispatch_ports import (
-    HB4HealthPort, HealthObservation, health_observation_from_report,
-)
-from otto.dispatch_types import (
-    ActorKey, AllocationCharge, BoardCoverage, CapacityObservation,
-    CapacityProjection, Card, DispatchEvent, DispatchIdentity, DispatchSnapshot,
-    EventEvidence, EventRef, Finding, NativeRef, ScopeGraph, TaskState, utc,
-)
-from otto.dispatch_views import (
-    Window, count_events, duration_samples, flow_view, pulse_view,
-    readiness_view, task_flags, view_to_dict,
-)
+from otto.packs.delivery.dispatch_ports import HB4HealthPort, HealthObservation, health_observation_from_report
+from otto.packs.delivery.dispatch_types import ActorKey, AllocationCharge, BoardCoverage, CapacityObservation, CapacityProjection, Card, DispatchEvent, DispatchIdentity, DispatchSnapshot, EventEvidence, EventRef, Finding, NativeRef, ScopeGraph, TaskState, utc
+from otto.packs.delivery.dispatch_views import Window, count_events, duration_samples, flow_view, pulse_view, readiness_view, task_flags, view_to_dict
 from test_dispatch_events import CASES, TASK, World, fixture_card
 
 RUN = "fixture-run"
@@ -291,7 +282,7 @@ class ContractViews(unittest.TestCase):
         self.assertIn("schedule-coverage-unknown", {f.code for f in pulse.findings})
 
     def test_health_port_adapts_landed_hb4_report(self):
-        from otto.health import board_health, health_settings
+        from otto.packs.boards.health import board_health, health_settings
         report = board_health([], health_settings(), now=utc(END), expected_run=RUN)
         observation = health_observation_from_report(report)
         self.assertEqual(observation.coverage, "complete")
@@ -307,7 +298,7 @@ class ContractViews(unittest.TestCase):
 
 
 def _render(pulse):
-    from otto.dispatch_views import render_pulse
+    from otto.packs.delivery.dispatch_views import render_pulse
     return render_pulse(pulse)
 
 

@@ -5,10 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from otto.dispatch_review import (
-    MultiRepositoryReviewRequest, ReviewRange, ReviewReport, admitted_repairs,
-    record_verdict, start_review,
-)
+from otto.packs.delivery.dispatch_review import MultiRepositoryReviewRequest, ReviewRange, ReviewReport, admitted_repairs, record_verdict, start_review
 from test_dispatch_admission import Rig, card, raw_manifest
 from test_review_budget import REPORT, budget as review_budget
 

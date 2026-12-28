@@ -52,7 +52,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterable, Mapping, Sequence
 
-from .boards import ACTIVITY_IDLE, ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL
+from .packs.boards.boards import ACTIVITY_IDLE, ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL
 from .hosts.worker_health import HealthState, WorkerHealth
 from .ready import IDLE as READY_IDLE, UNKNOWN as READY_UNKNOWN
 

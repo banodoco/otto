@@ -59,7 +59,7 @@ from .context import (
     resolve_check_in_policy,
 )
 
-from ..comms_inbox import inbox_view, render_inbox
+from ..packs.boards.comms_inbox import inbox_view, render_inbox
 from ..task_events import REF_PREFIX, TaskState, live_task_states, overlay_brief_rows
 
 __all__ = [

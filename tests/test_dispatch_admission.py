@@ -14,18 +14,12 @@ import unittest
 from otto import boards, cli
 from otto.config import DeclarationSourceMap
 from otto.declarations import Invocation, RuleRegistry, RuleEntry, ConfirmedResult
-from otto.dispatch_admission import (
-    AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec,
-    evaluate_admission, commit_admission,
-)
-from otto.dispatch_capacity import (
-    CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id, release_event_id,
-    acceptance_event_id, PromotionTarget,
-)
-from otto.dispatch_config import parse_manifest
-from otto.dispatch_ports import SlotFact, bind_capacity_store, bind_dispatch_rules
-from otto.dispatch_state import read_dispatch
-from otto.dispatch_types import AllocationCharge, CapacityProjection, ScopeGraph, utc
+from otto.packs.delivery.dispatch_admission import AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec, evaluate_admission, commit_admission
+from otto.packs.delivery.dispatch_capacity import CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id, release_event_id, acceptance_event_id, PromotionTarget
+from otto.packs.delivery.dispatch_config import parse_manifest
+from otto.packs.delivery.dispatch_ports import SlotFact, bind_capacity_store, bind_dispatch_rules
+from otto.packs.delivery.dispatch_state import read_dispatch
+from otto.packs.delivery.dispatch_types import AllocationCharge, CapacityProjection, ScopeGraph, utc
 from otto.transitions import Effect
 from otto.send import Credentials, Destination, SendSpec, Confirmation, NotSent, safe_send, content_digest
 from test_dispatch_events import (

@@ -17,31 +17,10 @@ from unittest import mock
 
 from otto import checks, templates
 from otto.config import load_workspace
-from otto.release_graph import capture_graph
-from otto.release_graph import dumps as graph_dumps
-from otto.release_graph import loads as graph_loads
-from otto.release_train import (
-    CONTRACT_GATE,
-    CORE_GATES,
-    DEFAULT_GATES,
-    GRAPH_GATE,
-    MANIFEST_NAME,
-    PACK_GATE,
-    SCOPE_GATE,
-    TRAIN_VERSION,
-    CycleError,
-    InvalidTrainError,
-    ManifestMutationError,
-    PackState,
-    digest_of,
-    dumps,
-    freeze,
-    loads,
-    ordering,
-    publish,
-    read_manifest,
-    write_manifest,
-)
+from otto.packs.delivery.release_graph import capture_graph
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_graph import loads as graph_loads
+from otto.packs.delivery.release_train import CONTRACT_GATE, CORE_GATES, DEFAULT_GATES, GRAPH_GATE, MANIFEST_NAME, PACK_GATE, SCOPE_GATE, TRAIN_VERSION, CycleError, InvalidTrainError, ManifestMutationError, PackState, digest_of, dumps, freeze, loads, ordering, publish, read_manifest, write_manifest
 
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Release Train Test",

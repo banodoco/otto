@@ -24,10 +24,11 @@ from . import gh as gh_handler
 from . import graph as graph_handler
 from . import schedule as schedule_handler
 from . import transitions as transitions_handler
-from .. import __version__, agent_tests, checks, exits, transitions, views
+from .. import __version__, checks, exits, transitions, views
+from ..packs.guidance import agent_tests
 from ..pack_cli import compose_workspace
 from ..config import load_skill_config, load_workspace
-from ..workstreams import render_workstreams, search_workstreams
+from ..packs.guidance.workstreams import render_workstreams, search_workstreams
 from ..pipelines import list_pipelines, show_pipeline
 from ..skills.builder import build_packages
 from ..skills.installer import install_packages
@@ -430,12 +431,12 @@ def _parser() -> argparse.ArgumentParser:
 
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
-    from ..health import add_arguments as add_health_arguments
+    from ..packs.boards.health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
 
     board_outstanding = board_commands.add_parser(
         "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
-    from ..correspondence import add_arguments as add_outstanding_arguments
+    from ..packs.boards.correspondence import add_arguments as add_outstanding_arguments
     add_outstanding_arguments(board_outstanding)
 
     comms = commands.add_parser(
@@ -2396,7 +2397,7 @@ def _new_project(args) -> int:
     if not (root / "otto.toml").is_file():
         raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
     template = args.template or "standard"
-    from ..delivery_navigation import enabled, refresh_after_creation
+    from ..packs.delivery.delivery_navigation import enabled, refresh_after_creation
     workspace = load_workspace(root)
     # One composition for this command, so a pack-declared template resolves
     # exactly as ``otto check`` resolves it (PK-5b).
@@ -2568,10 +2569,11 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     import os
     from datetime import datetime, timezone
     from functools import partial
-    from .. import adherence, dispatch_types, gh
+    from .. import adherence, gh
+    from ..packs.delivery import dispatch_types
     from ..declarations import Invocation, load_rule_registry
-    from ..dispatch_types import workspace_scope_graph
-    from ..dispatch_views import Window
+    from ..packs.delivery.dispatch_types import workspace_scope_graph
+    from ..packs.delivery.dispatch_views import Window
     from ..pulse import duration, read_pulse
     from ..runtime.lanes import CONTROL_ENV
 
@@ -2692,10 +2694,8 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     in. The headline's git reads are the workspace repository's: the dispatch
     record supplies the lanes, git supplies the cards and the silence.
     """
-    from ..dispatch_types import canonical_scope, utc
-    from ..dispatch_views import (Window, flow_view, pulse_view, readiness_view,
-                                  render_executive, render_flow, render_pulse,
-                                  render_readiness, view_to_dict)
+    from ..packs.delivery.dispatch_types import canonical_scope, utc
+    from ..packs.delivery.dispatch_views import Window, flow_view, pulse_view, readiness_view, render_executive, render_flow, render_pulse, render_readiness, view_to_dict
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
         emitter.err("task views require a dispatch-opted workspace ([dispatch] in otto.toml)")
@@ -2725,8 +2725,8 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         end = utc(args.at) if args.at else snapshot.identity.observed_at
         window = Window.ending_at(end, window_seconds)
         if snapshot_provider is None and args.task_command == "pulse":
-            from ..dispatch_config import load_manifest
-            from ..dispatch_ports import read_command_schedule
+            from ..packs.delivery.dispatch_config import load_manifest
+            from ..packs.delivery.dispatch_ports import read_command_schedule
             manifest = load_manifest(workspace.root / workspace.config.dispatch.manifest)
             schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
             next_mover_opportunities = schedule.next_mover_counts()
@@ -2747,7 +2747,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         if scope == snapshot.scope.workspace:
             executive = _executive_headline(workspace, snapshot, window, window_seconds, end)
         elif not scope.startswith("project:"):
-            from ..dispatch_views import executive_lanes, executive_view
+            from ..packs.delivery.dispatch_views import executive_lanes, executive_view
             executive = executive_view(workspace=scope, hours=window_seconds / 3600, now=end,
                                        lanes=executive_lanes(snapshot, window, scope=scope))
         text = render_pulse(result) if args.full or executive is None else render_executive(executive)
@@ -2763,7 +2763,7 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
 
 def _executive_headline(workspace, snapshot, window, window_seconds, end):
     """One window's headline: the record gives the lanes, git the cards and silence."""
-    from ..dispatch_views import executive_lanes, executive_view
+    from ..packs.delivery.dispatch_views import executive_lanes, executive_view
     from ..runtime.lead_digest import card_delta, repo_window, silent_repos
 
     hours = window_seconds / 3600.0
@@ -2787,8 +2787,8 @@ def _executive_headline(workspace, snapshot, window, window_seconds, end):
 def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
     """Read one registered snapshot and verified slot context; never reserve."""
     from ..declarations import Invocation, load_rule_registry
-    from ..dispatch_admission import evaluate_admission, plan_to_dict, render_admission
-    from ..dispatch_types import canonical_scope, utc
+    from ..packs.delivery.dispatch_admission import evaluate_admission, plan_to_dict, render_admission
+    from ..packs.delivery.dispatch_types import canonical_scope, utc
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
         emitter.err("task admission requires a dispatch-opted workspace ([dispatch] in otto.toml)")
@@ -2827,9 +2827,9 @@ def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context
 def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None,
                          obligations_provider=None) -> int:
     """`otto task queue`: one snapshot read, then TD-6b role queues."""
-    from ..dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
-    from ..dispatch_types import canonical_scope, utc
-    from ..dispatch_views import Window
+    from ..packs.delivery.dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
+    from ..packs.delivery.dispatch_types import canonical_scope, utc
+    from ..packs.delivery.dispatch_views import Window
 
     if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
         emitter.err("task queue requires a dispatch-opted workspace ([dispatch] in otto.toml)")
@@ -2844,7 +2844,7 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
             snapshot, health = snapshot_provider(workspace), None
             if getattr(workspace.config, "dispatch", None) is not None:
                 from ..declarations import load_rule_registry
-                from ..dispatch_config import load_manifest
+                from ..packs.delivery.dispatch_config import load_manifest
                 manifest = load_manifest(
                     workspace.root / workspace.config.dispatch.manifest)
                 known_red_declaration = manifest.known_red
@@ -2856,7 +2856,7 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
                             {name: entry.func for name, entry in collection.items()})
         else:
             from ..declarations import load_rule_registry
-            from ..dispatch_config import load_manifest
+            from ..packs.delivery.dispatch_config import load_manifest
             manifest_path = workspace.root / workspace.config.dispatch.manifest
             manifest = load_manifest(manifest_path)
             obligations = manifest.other.get("obligations") or {}
@@ -2906,7 +2906,7 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
             known_red_deciders = deciders
         schedule = None
         if snapshot_provider is None:
-            from ..dispatch_ports import read_command_schedule
+            from ..packs.delivery.dispatch_ports import read_command_schedule
             schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
         view = build_queue(snapshot, obligations, now=end, health=health,
                            window=window, invocation=inv_value,
@@ -3011,7 +3011,7 @@ def _dispatch(args, workspace) -> int:
 def _guidance(args, composed=None) -> int:
     from ..skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from ..skills.builder import _real_anchors
-    from ..workstreams import guidance_uses, render_guidance, selected_settings
+    from ..packs.guidance.workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
     inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
@@ -3088,7 +3088,7 @@ def _guidance(args, composed=None) -> int:
 
 def _graph(args) -> int:
     """`otto graph resolve|capture`: read-only reads against the configured remotes."""
-    from .. import release_graph
+    from ..packs.delivery import release_graph
 
     return graph_handler.run(args, out=emitter.out, err=emitter.err,
                              release_graph=release_graph)
@@ -3096,7 +3096,7 @@ def _graph(args) -> int:
 
 def _contract(args) -> int:
     """`otto contract verify`: prove a producer's exports against its consumers."""
-    from .. import consumer_contract
+    from ..packs.delivery import consumer_contract
 
     return contract_handler.run(args, out=emitter.out,
                                 consumer_contract=consumer_contract)
@@ -3112,7 +3112,7 @@ def _docs_command(args) -> int:
 
 def _broker_command(args) -> int:
     """`otto broker`: verify a server-side custody decision offline (C12-2)."""
-    from .. import broker
+    from ..packs.delivery import broker
 
     return broker_handler.run(args, out=emitter.out, err=emitter.err, broker=broker)
 
@@ -3188,7 +3188,7 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
     proving the downstream task complete, and an API failure, a missing page or
     insufficient permission is ``unknown`` — never ``cleared``.
     """
-    from .. import comms as comms_module
+    from ..packs.boards import comms as comms_module
 
     log = workspace.config.deep_dive_log if workspace is not None else None
     comms_module.require_log_home(message.message_type, target, log)
@@ -3207,8 +3207,8 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
 
 
 def _board_post(args) -> int:
-    from .. import boards
-    from ..boards import parse_message, post_message
+    from ..packs.boards import boards
+    from ..packs.boards.boards import parse_message, post_message
 
     workspace = (load_workspace(args.root, validate_registrations=False)
                  if (args.root / "otto.toml").is_file() else None)
@@ -3262,7 +3262,7 @@ def _board_post(args) -> int:
 
 def _board_ensure(args) -> int:
     """HB-11: bind one scope to its board, creating it at most once."""
-    from ..provisioning import ensure_board
+    from ..packs.boards.provisioning import ensure_board
 
     result = ensure_board(args.scope, args.bindings, args.repo, args.title,
                           body=args.body, reconcile=args.reconcile)
@@ -3275,7 +3275,7 @@ def _board_ensure(args) -> int:
 
 def _board_repair_root(args) -> int:
     """Reconcile a conflicting local `board_routing` `root` row against the root issue body."""
-    from ..boards import repair_board_root_run
+    from ..packs.boards.boards import repair_board_root_run
 
     result = repair_board_root_run(args.repo, args.issue, run=args.run, dry_run=args.dry_run)
     if args.json:
@@ -3287,7 +3287,7 @@ def _board_repair_root(args) -> int:
 
 def _board_reset_reserved(args) -> int:
     """Clear one orphaned pre-attempt `reserved` row in the shared board send store."""
-    from ..boards import reset_board_reserved
+    from ..packs.boards.boards import reset_board_reserved
 
     result = reset_board_reserved(
         args.operation_id,
@@ -3546,9 +3546,9 @@ def _comms_command(args) -> int:
     """CL-2: the sender's declared lines, and one validated send with its receipt."""
     from dataclasses import asdict
 
-    from .. import comms as comms_module
-    from ..boards import BoardMessage, post_message
-    from ..correspondence import binding_for_session
+    from ..packs.boards import comms as comms_module
+    from ..packs.boards.boards import BoardMessage, post_message
+    from ..packs.boards.correspondence import binding_for_session
 
     workspace = load_workspace(args.root, validate_registrations=False)
     config = workspace.config.comms
@@ -3677,8 +3677,8 @@ def _comms_lifecycle(args, config):
     is authenticated against its own addressee (role and session).  The local
     ``hosts.json`` row is a disposable projection keyed by the message id and the
     binding generation."""
-    from ..comms_inbox import acknowledge, resolve
-    from ..correspondence import binding_for_session
+    from ..packs.boards.comms_inbox import acknowledge, resolve
+    from ..packs.boards.correspondence import binding_for_session
     from ..hosts.base import BindingStore
 
     binding = binding_for_session(config, args.session)
@@ -3728,8 +3728,8 @@ def _comms_inbox(args, config):
     calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
     the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
     dropped and the order is overdue-first, then oldest."""
-    from ..comms_inbox import inbox_view
-    from ..correspondence import binding_for_session
+    from ..packs.boards.comms_inbox import inbox_view
+    from ..packs.boards.correspondence import binding_for_session
     from ..hosts.base import BindingStore
 
     binding = binding_for_session(config, args.session)
@@ -3771,7 +3771,7 @@ def _comms_dive_brief(args, workspace) -> int:
     among the operational ``--board`` values *before* the renderer is called, so
     the exclusion is enforced at the caller and not merely withheld from the
     renderer. Pass 2 links the log."""
-    from ..comms import canonical_issue_ref, render_dive_brief
+    from ..packs.boards.comms import canonical_issue_ref, render_dive_brief
 
     log = workspace.config.deep_dive_log
     if args.pass_no == 1:
@@ -3803,9 +3803,9 @@ def _comms_dive_record(args, workspace, config) -> int:
     -- so a record can only be written to its one declared home. The write is
     reconciled against GitHub's ``message_id`` marker before any retry, so a
     crash after GitHub accepted the comment never posts a second record."""
-    from ..boards import BoardMessage, post_message
+    from ..packs.boards.boards import BoardMessage, post_message
 
-    from ..comms import plan_dive_record, reconcile_posted
+    from ..packs.boards.comms import plan_dive_record, reconcile_posted
 
     log = workspace.config.deep_dive_log
     raw = (sys.stdin.read() if args.body_file == Path("-")
@@ -3871,7 +3871,7 @@ def _gate_observer():
 
     def observe(reference):
         from .. import gh
-        from ..comms import gate_observation
+        from ..packs.boards.comms import gate_observation
 
         try:
             payload = gh.read(
@@ -3903,9 +3903,9 @@ def _comms_check_in(args, workspace, config) -> int:
     pulse never hides a cleared gate. A ``cleared`` gate makes the next action
     *due* without proving the downstream task complete.
     """
-    from ..boards import BoardMessage, post_message
+    from ..packs.boards.boards import BoardMessage, post_message
 
-    from ..comms import gate_report, plan_checkin, reconcile_posted
+    from ..packs.boards.comms import gate_report, plan_checkin, reconcile_posted
 
     fields = {"state": args.state, "slot": args.slot, "did": args.did,
               "blocked": args.blocked, "ack": args.ack, "next": args.next_at}
@@ -3995,7 +3995,7 @@ def _answer_posted(args, reply_to, *, ask_id=None):
     ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
-    from ..comms import RESOLUTION_MESSAGE_TYPES
+    from ..packs.boards.comms import RESOLUTION_MESSAGE_TYPES
 
     for message, _ in _comms_records(args):
         if message.message_id != reply_to:
@@ -4029,7 +4029,7 @@ def _comms_records(args):
     transport the board write uses, so ``--for-ask`` and the ``reply due by``
     receipt both read the board's own authoritative timestamps, never a local
     clock."""
-    from ..boards import default_board_reader, read_messages
+    from ..packs.boards.boards import default_board_reader, read_messages
 
     root = getattr(args, "root", None)
     workspace = (load_workspace(root, validate_registrations=False)
@@ -4065,7 +4065,7 @@ def _check_for_ask(config, binding, plan, args):
     elapsed (a send at the deadline is allowed; one instant before it refuses)."""
     from datetime import datetime, timezone
 
-    from .. import comms as comms_module
+    from ..packs.boards import comms as comms_module
 
     index = comms_module.build_ask_index(_comms_records(args))
     ask = index.get(args.for_ask)
@@ -4082,7 +4082,7 @@ def _check_for_ask(config, binding, plan, args):
 
 def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
-    from .. import boards
+    from ..packs.boards import boards
 
     reader = boards.default_board_reader(
         cache_dir=args.cache_dir,
@@ -4121,7 +4121,7 @@ def _board_command(args) -> int:
         messages, proposed_scan = _tail_view(result, args.tail)
         unparsed_requests = None
         if args.fail_on_unparsed_requests:
-            from .. import contribution
+            from ..packs.delivery import contribution
             unparsed_requests = contribution.count_unparsed_request_comments(result.messages)
         if args.json:
             payload = {
@@ -4733,7 +4733,7 @@ def _launch_permission_resolver(root, role):
     declares no workspace at all.
     """
     from ..config import load_workspace
-    from ..correspondence import resolve_declared_line
+    from ..packs.boards.correspondence import resolve_declared_line
 
     if not (Path(root) / "otto.toml").is_file():
         return None
@@ -4916,10 +4916,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.board_command == "reset-reserved":
                 return _board_reset_reserved(args)
             if args.board_command == "health":
-                from ..health import run_health_command
+                from ..packs.boards.health import run_health_command
                 return run_health_command(args)
             if args.board_command == "outstanding":
-                from ..correspondence import run_outstanding_command
+                from ..packs.boards.correspondence import run_outstanding_command
                 return run_outstanding_command(args)
             return _board_command(args)
         if args.command == "comms":

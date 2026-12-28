@@ -335,7 +335,7 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
         raise ValueError(f"{doc.relative}: not opted in as a skill")
     if doc.kind in {"role", "workstream"}:
         from otto.config import load_skill_config
-        from otto.workstreams import render_guidance
+        from ..packs.guidance.workstreams import render_guidance
         root = Path(root).resolve()
         if config is None and (root / "otto.toml").is_file():
             config = load_skill_config(root)
@@ -384,7 +384,7 @@ def expected_packages(root: Path, config: SkillConfig, *,
             # Reverse links depend on the complete inventory, not on this
             # workstream. Rebuild once per invocation so edits stay visible.
             if doc.kind == "workstream" and not doc.replaced_by and use_index is None:
-                from otto.workstreams import guidance_uses
+                from ..packs.guidance.workstreams import guidance_uses
                 use_index = guidance_uses(root, config, inventory, composed=composed)
             source = doc.source_path + "\n"
             if doc.origin == "otto":

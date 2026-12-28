@@ -34,10 +34,7 @@ from otto import templates
 from otto.config import load_workspace, upgrade_declaration
 from otto.declarations import Invocation, load_rule_registry
 from otto.permissions import parse_source, rule_content_hash
-from otto.software_lifecycle import (DECISION_AUTHORITY, LEAD_ROLE, OWNER_ROLE,
-                                     bounded_delegation, invocation_scope,
-                                     owner_decision_findings, read_lifecycle,
-                                     trusted_delegation)
+from otto.packs.delivery.software_lifecycle import DECISION_AUTHORITY, LEAD_ROLE, OWNER_ROLE, bounded_delegation, invocation_scope, owner_decision_findings, read_lifecycle, trusted_delegation
 from otto.transitions import invoke
 from otto.views import _open_decisions, render_now_lifecycle
 

@@ -8,14 +8,13 @@ from unittest.mock import patch
 
 from otto.declarations import (ConfirmedResult, Invocation, RecordHandle, RuleEntry,
                                RuleRegistry, StateRead, discover_declarations, invoke_declared)
-from otto.delivery_guards import (MergedProof, SoftwareBinding, software_close_state,
-                                  software_draft)
-from otto.dispatch_capacity import PromotionTarget
-from otto.dispatch_commands import ProofReceipt, Session
-from otto.dispatch_config import DecisionKind
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_ports import DecisionAuthorityPort, ProofPortAdapter
-from otto.dispatch_types import EventRef
+from otto.packs.delivery.delivery_guards import MergedProof, SoftwareBinding, software_close_state, software_draft
+from otto.packs.delivery.dispatch_capacity import PromotionTarget
+from otto.packs.delivery.dispatch_commands import ProofReceipt, Session
+from otto.packs.delivery.dispatch_config import DecisionKind
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_ports import DecisionAuthorityPort, ProofPortAdapter
+from otto.packs.delivery.dispatch_types import EventRef
 from otto.ids import RecordRef, SourceLocation
 from otto.core.records import Record
 from otto.transitions import Decision

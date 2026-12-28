@@ -7,7 +7,7 @@ from pathlib import Path
 import otto
 from otto.config import load_workspace
 from otto.templates import create_project
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto import cli as ocli
 
 OUT = Path(sys.argv[1]).resolve()

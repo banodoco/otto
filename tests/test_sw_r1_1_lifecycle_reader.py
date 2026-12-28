@@ -23,14 +23,11 @@ from types import SimpleNamespace
 
 from otto.config import load_workspace
 from otto.declarations import Invocation, StateRead, load_rule_registry
-from otto.dispatch_commands import CommandInputs, role_pair
-from otto.dispatch_types import ActorBinding, ActorKey
+from otto.packs.delivery.dispatch_commands import CommandInputs, role_pair
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey
 from otto.ids import RecordRef, SourceLocation
 from otto.core.records import Record
-from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
-                                     is_placeholder, normalise_pack,
-                                     owner_decision_findings, pack_revision,
-                                     read_lifecycle, software_lifecycle_reader)
+from otto.packs.delivery.software_lifecycle import _STARTER_BOILERPLATE, bold_fields, is_placeholder, normalise_pack, owner_decision_findings, pack_revision, read_lifecycle, software_lifecycle_reader
 from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
                             _SOFTWARE_TRANSITIONS, create_project,
                             organisation_selection)
@@ -679,7 +676,7 @@ class TaskCloseJoinTests(unittest.TestCase):
         self.assertNotIn("merged", state.values)
 
     def test_task_close_without_the_proofs_export_refuses_closure(self):
-        from otto.software_lifecycle import software_lifecycle_reader
+        from otto.packs.delivery.software_lifecycle import software_lifecycle_reader
         # A bound snapshot with no ``software_proofs`` export still fails closed.
         reader = software_lifecycle_reader(self.workspace, snapshot_reader=lambda _: None)
         state = reader(self.invocation("task-close", project="alpha", task="A-1"))
@@ -730,8 +727,7 @@ class InstalledReleaseCompositionTests(unittest.TestCase):
 
     def test_sw4_checks_and_sw5_release_compose_with_the_reader(self):
         from otto import checks, transitions
-        from otto.delivery_guards import (delivery_selected, register_checks,
-                                          register_transitions)
+        from otto.packs.delivery.delivery_guards import delivery_selected, register_checks, register_transitions
         self.assertTrue(delivery_selected(self.workspace))
         # SW-4 decision checks are automatically active through the delivery seam.
         self.assertLessEqual({"delivery-invariants", "delivery-qualification-policy"},
@@ -877,7 +873,7 @@ class AttestedSourceTests(unittest.TestCase):
         self.pack.mkdir(parents=True)
         for name in ("plan.md", "inputs.md", "tasks.md"):
             (self.pack / name).write_text(f"# alpha {name}\n", encoding="utf-8")
-        from otto.dispatch_capacity import CapacityStore
+        from otto.packs.delivery.dispatch_capacity import CapacityStore
         # The policy export is called with a TD ``Session``; only the store
         # port's type identity is read here, so an uninitialised instance is
         # enough to satisfy ``command_port``'s isinstance check.

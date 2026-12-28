@@ -23,7 +23,7 @@ def save_state(state_file: Path, state: dict) -> None:
 
 def board_run(workspace, board_body: str) -> str:
     """The run recorded in the board issue body, read with the pinned parser."""
-    from otto.boards import parse_message
+    from otto.packs.boards.boards import parse_message
 
     extra = workspace.config.board_type_extensions
     return parse_message(board_body, extra_types=extra).run
@@ -35,7 +35,7 @@ def message_id(run: str, kind: str, marker: str) -> str:
 
 def envelope(workspace, *, run, kind, from_role, from_session, to_role, to_session,
              body, reply_to=None, logical_id=None) -> str:
-    from otto.boards import BoardMessage, format_message
+    from otto.packs.boards.boards import BoardMessage, format_message
 
     extra = workspace.config.board_type_extensions
     return format_message(BoardMessage(

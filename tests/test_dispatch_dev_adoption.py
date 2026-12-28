@@ -25,18 +25,12 @@ from unittest.mock import patch
 from otto import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry
-from otto.dispatch_capacity import CapacityStore, PromotionTarget
-from otto.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection
-from otto.dispatch_config import load_manifest
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_ports import (
-    CardObservation, DecisionAuthorityPort, ProofPortAdapter, PromotionPort,
-    bind_capacity_store,
-)
-from otto.dispatch_types import (
-    ActorBinding, ActorKey, BoardBinding, Card, DispatchEvent,
-    DispatchIdentity, EventEvidence, EventRef, NativeRef, ScopeGraph, utc,
-)
+from otto.packs.delivery.dispatch_capacity import CapacityStore, PromotionTarget
+from otto.packs.delivery.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection
+from otto.packs.delivery.dispatch_config import load_manifest
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_ports import CardObservation, DecisionAuthorityPort, ProofPortAdapter, PromotionPort, bind_capacity_store
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, BoardBinding, Card, DispatchEvent, DispatchIdentity, EventEvidence, EventRef, NativeRef, ScopeGraph, utc
 from otto.send import (
     Confirmation, Credentials, Destination, SendSpec, safe_send, content_digest,
 )
@@ -171,7 +165,7 @@ class State:
                           {PROJECT: [LANE], "project:declared-transitions": [LANE]})
 
     def make_store(self):
-        from otto.dispatch_capacity import CoordinatorBinding
+        from otto.packs.delivery.dispatch_capacity import CoordinatorBinding
         root = self.workspace.root
         guard = root / "state/dispatch-custody"
         guard.mkdir(parents=True, exist_ok=True)
@@ -214,8 +208,8 @@ class State:
             lambda inv, reference, snap: self.proof_refs.get(reference))
 
     def capacity(self, invocation):
-        from otto.dispatch_admission import AdmissionContext, ServedTick
-        from otto.dispatch_ports import SlotFact
+        from otto.packs.delivery.dispatch_admission import AdmissionContext, ServedTick
+        from otto.packs.delivery.dispatch_ports import SlotFact
         slot = SlotFact("manager", 1, "td5a-slot-1", utc("2026-12-10T10:12:00Z"),
                         None, "schedule-v1")
         tick = ServedTick("manager", 1, "td5a-slot-1", "schedule-v1",
@@ -398,8 +392,8 @@ class State:
 
     def snapshot(self):
         invocation = Invocation("fixture", self.workspace.root, {})
-        from otto.dispatch_state import read_dispatch
-        from otto.dispatch_ports import DispatchPorts
+        from otto.packs.delivery.dispatch_state import read_dispatch
+        from otto.packs.delivery.dispatch_ports import DispatchPorts
         ports = DispatchPorts(
             self.manifest, self.read_cards, self.read_actors, self.board_readers,
             self.authority, self.read_proofs, self.observe, self.prepare,
@@ -407,7 +401,7 @@ class State:
         return read_dispatch(invocation, ports)
 
     def observe(self, binding):
-        from otto.dispatch_ports import HBPort
+        from otto.packs.delivery.dispatch_ports import HBPort
         hb = HBPort(self.hb_reader(), self.extra, self.manifest.forms)
         return hb.observe(binding)
 
@@ -616,9 +610,9 @@ class DevAdoptionTests(unittest.TestCase):
         from dataclasses import replace
         from datetime import datetime, timedelta, timezone
         from otto.declarations import Invocation
-        from otto.dispatch_ports import DispatchPorts, HBPort
-        from otto.dispatch_state import read_dispatch
-        from otto.dispatch_views import Window, executive_lanes
+        from otto.packs.delivery.dispatch_ports import DispatchPorts, HBPort
+        from otto.packs.delivery.dispatch_state import read_dispatch
+        from otto.packs.delivery.dispatch_views import Window, executive_lanes
 
         module = self.workspace._module
         module.DISPATCH_EXTERNAL = None

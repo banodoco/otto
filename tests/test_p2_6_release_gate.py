@@ -15,8 +15,8 @@ from unittest import mock
 import importlib.util as importlib_util
 
 from otto import release_train
-from otto.release_graph import dumps as graph_dumps
-from otto.release_train import GRAPH_GATE, SCOPE_GATE, dumps, publish
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_train import GRAPH_GATE, SCOPE_GATE, dumps, publish
 from tests.test_release_train import TrainTestCase
 
 

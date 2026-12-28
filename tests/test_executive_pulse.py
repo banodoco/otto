@@ -25,13 +25,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from otto.dispatch_views import (
-    EXECUTIVE_MAX_LINES,
-    LaneEvidence,
-    executive_view,
-    lane_state,
-    render_executive,
-)
+from otto.packs.delivery.dispatch_views import EXECUTIVE_MAX_LINES, LaneEvidence, executive_view, lane_state, render_executive
 from otto.runtime.lead_digest import card_delta, silent_repos
 
 NOW = datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc)

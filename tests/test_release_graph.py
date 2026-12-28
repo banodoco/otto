@@ -14,24 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from otto.cli import main
-from otto.release_graph import (
-    ENV_EXIT_CODE,
-    GRAPH_VERSION,
-    ForgedBranchError,
-    GraphEnvironmentError,
-    InvalidGraphError,
-    ancestry_ok,
-    capture_graph,
-    dumps,
-    loads,
-    read_graph,
-    read_remote_branches,
-    read_remote_ref,
-    render_resolution,
-    resolve_graph,
-    validate_branch,
-    write_graph,
-)
+from otto.packs.delivery.release_graph import ENV_EXIT_CODE, GRAPH_VERSION, ForgedBranchError, GraphEnvironmentError, InvalidGraphError, ancestry_ok, capture_graph, dumps, loads, read_graph, read_remote_branches, read_remote_ref, render_resolution, resolve_graph, validate_branch, write_graph
 
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Release Graph Test",

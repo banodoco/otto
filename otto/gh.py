@@ -253,7 +253,7 @@ def _cache_scope(scope: str | None) -> str:
     """
     if scope:
         return scope
-    from .boards import BoardReadError, board_credential_scope
+    from .packs.boards.boards import BoardReadError, board_credential_scope
     key = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     label = _CACHE_SCOPES.get(key)
     if label is None:
@@ -277,7 +277,7 @@ def _credential(scope: str | None):
     quota.
     """
     if scope is None:
-        from .boards import board_credential_scope
+        from .packs.boards.boards import board_credential_scope
         scope = board_credential_scope()
     return budget.for_credential(scope)
 

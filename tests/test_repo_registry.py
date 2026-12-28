@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from otto import boards, contribution
-from otto.boards import FetchResult
+from otto.packs.boards.boards import FetchResult
 from otto.repos import (
     REF_PATTERN,
     RepositoryRegistry,

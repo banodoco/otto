@@ -833,11 +833,20 @@ def _refuse_escapes(manifest: PackManifest) -> None:
                 f"{manifest.id}: declared path escapes the pack root: {rel}")
 
 
+#: Byte-code caches are never pack bytes. A first-party pack ships Python beside
+#: its ``pack.toml``, so importing it would otherwise put a machine- and
+#: run-dependent ``__pycache__`` under the pack root and move ``pack_digest``.
+_CACHE_DIR = "__pycache__"
+
+
 def _walk(root: Path) -> list[tuple[str, bool]]:
     """Every entry under ``root`` as ``(relative posix path, is_dir)``, sorted.
 
     Refuses any symlink — Otto never resolves a pack path outside the pack — and
-    never follows one, so a link into another tree cannot contribute bytes.
+    never follows one, so a link into another tree cannot contribute bytes. The
+    interpreter's own byte-code cache is skipped for the same reason it is not
+    authored: it is derived, machine-dependent, and would make a pack's digest
+    depend on who imported it.
     """
     rows: list[tuple[str, bool]] = []
     stack: list[tuple[str, Path]] = [("", root)]
@@ -849,9 +858,11 @@ def _walk(root: Path) -> list[tuple[str, bool]]:
                 if entry.is_symlink():
                     raise PackRefused("symlink", f"symlink in pack tree: {rel}")
                 if entry.is_dir(follow_symlinks=False):
+                    if entry.name == _CACHE_DIR:
+                        continue
                     rows.append((rel, True))
                     stack.append((f"{rel}/", Path(entry.path)))
-                else:
+                elif not entry.name.endswith(".pyc"):
                     rows.append((rel, False))
     return sorted(rows)
 
