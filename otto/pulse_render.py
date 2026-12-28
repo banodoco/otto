@@ -1055,10 +1055,10 @@ def _bottleneck_line(doc, row, kind) -> str:
     read, so there is nobody to advise about it.
     """
     if kind == 'task':
-        frees = len(tuple(row.get('frees_now') or ()))
-        verb = 'starts' if frees == 1 else 'start'
+        starts = len(tuple(row.get('frees_now') or ()))
+        verb = 'starts' if starts == 1 else 'start'
         return (f'  Holds {plural(int(row.get("held") or 0), "card")} '
-                f'\u00b7 {frees} {verb} when it lands')
+                f'\u00b7 {starts} {verb} when it lands')
     return f'  {str(row.get("kind") or "").upper():<{KIND_W}}{_bottleneck_body(doc, row)}'
 
 
@@ -1069,8 +1069,8 @@ def _bottleneck_body(doc, row) -> str:
     frees = tuple(row.get('frees_now') or ())
     head = ''
     if kind == 'base':
-        facts, waits = f'{row.get("subject")} red{_aged(row.get("head_age_s"), floor=True)}', \
-            f'{plural(held, "live PR")} behind it'
+        facts = f'{row.get("subject")} red{_aged(row.get("head_age_s"), floor=True)}'
+        waits = f'{plural(held, "live PR")} behind it'
         move = 'repair the base first'
     elif kind == 'gate':
         facts = (f'{_gate_key(row.get("subject"))} \u00b7 {plural(held, "lane")} report it'
@@ -1081,7 +1081,8 @@ def _bottleneck_body(doc, row) -> str:
                  f' {len(tuple(row.get("refs") or ()))} seen taken in 24h')
         waits, move = '', 'add takers or find the gate'
     elif kind == 'review':
-        facts, waits = f'{_review_subject(row.get("subject"))} \u00b7 {plural(held, "live PR")} wait', ''
+        facts = f'{_review_subject(row.get("subject"))} \u00b7 {plural(held, "live PR")} wait'
+        waits = ''
         move = 'review or delegate'
     elif kind == 'serial':
         facts = f'{_card_scope(row.get("subject"))} heads {int(row.get("steps") or 0)} in a row'
@@ -1525,10 +1526,15 @@ def _open_extras(doc, row) -> str:
 
 
 def _checks_text(row) -> str:
-    """What the head commit's CI reads, and never a comparison it did not prove."""
-    word = CHECK_WORDS.get(str(row.get('checks') or ''), '')
-    if not word:
-        return ''
+    """What the head commit's CI reads, and never a comparison it did not prove.
+
+    The ``(also red on base)`` remark belongs to a failure and to nothing else: no
+    other state carries a failure set to compare.
+    """
+    state = str(row.get('checks') or '')
+    word = CHECK_WORDS.get(state, '')
+    if state != 'FAILURE':
+        return word
     return word + CHECK_BASIS_WORDS.get(str(row.get('checks_basis') or ''), '')
 
 
