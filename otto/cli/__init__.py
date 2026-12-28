@@ -208,7 +208,7 @@ def _parser() -> argparse.ArgumentParser:
     body.add_argument("--event", type=Path)
     body.add_argument("--body-file", type=Path)
 
-    from . import project_ci
+    from .. import project_ci
     project_ci.add_arguments(commands.add_parser("ci", help="plan or run project checks at a Git root"))
     impact = commands.add_parser("impact", help="describe affected proof in shadow mode")
     from ..impact import add_arguments
@@ -4867,7 +4867,7 @@ def main(argv: list[str] | None = None) -> int:
             emitter.out(render_workstreams(result, args.format), end="")
             return 0
         if args.command == "ci":
-            from . import project_ci
+            from .. import project_ci
             return project_ci.run(args.root, args)
         if args.command == "impact":
             from ..impact import run

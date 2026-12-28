@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records VERBCOUNT verb paths including the root, the `board repair-root` and `board reset-reserved` additions, UP-5's `task-events sync|emit|show`, and project CI.
+This table records 165 verb paths including the root, the `board repair-root` and `board reset-reserved` additions, UP-5's `task-events sync|emit|show`, and project CI.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
