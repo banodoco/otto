@@ -108,8 +108,12 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
 | `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
 | The same after a replacement | Escalate one level. |
-| `STALE WAIT` | Correct the record it names. |
+| `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
 | `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+
+**Correct a `STALE WAIT` in the same pass.** A `STALE WAIT` names the record — usually a project's `plan.md` — whose `**Waiting on:**` line still names a pull request that has already merged. The correction is one line inside your own authority, so make it here: open the **tiny records pull request** that rewrites the line, and treat its merge as the receipt. Bouncing a one-line record fix to the owner, or carrying it as an open loop, spends the owner's attention on an edit the reader already told you how to make, and the next read reports the same stale wait until it is fixed.
+
+**Write what is still awaited first.** The reader finds a wait by its **wording**, never by its position, and it needs the word adjacent to the reference it qualifies: a wait word such as `waits on`, `waiting on`, `merge of`, `review of`, `awaiting`, `until`, `after`, `pending` or `blocked on` in the 40 characters of prose immediately before it, containing no `.`, `;`, `,` or `#`, or `to merge`, `to land`, `merges` or `lands` within 30 characters after it. Prose between the wait word and the reference — the habitual list of what has already landed — breaks that adjacency, and the live wait then reads as **no wait at all**: silent, not merely imprecise. So lead with what is still awaited and keep the word beside its reference, then append the completed context: write "`Waiting on:` #456 to land; #123 merged 27 Dec", never "`Waiting on:` #123 merged 27 Dec, and then #456".
 
 **Whose stall it is.** A jammed or blocked scope belongs to its own holder. A silent or dark one belongs to the level above, because its holder is not there to act. The level above also takes a stall its holder has left unrecorded or late for a full check-in cycle. Anyone further up leaves it alone.
 
@@ -216,10 +220,12 @@ intervention: <full comment URL of the newest attempt>
 Start each on its own line, with no bullet or label before it, or the pulse cannot read it. The `intervention:` line keeps a record older than 24 hours in view, so never repost one to keep it visible.
 
 - **`<repo#N>`** — the card, pull request or blocker the loop was opened against.
-- **state** — `VERIFIED_MOVING` (a raw artifact shows real movement), `PENDING` (launched, `expect` not yet due) or `RE_STALLED` (an `expect` was missed).
+- **state** — `PENDING` (launched, and someone must still act), `VERIFIED_MOVING` (a raw artifact shows real movement, with **no unfulfilled external ask**) or `RE_STALLED` (an `expect` was missed).
 - **`owner`** — the role that must act, even when it is not you.
 - **`receipt`** — the artifact that proves the current state, never a nudge.
 - **`expect`** — the **one artifact** whose existence closes the loop, and the UTC time it is due.
+
+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for "a merged pull request is waiting on someone". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.
 
 **The four closed-loop rules.**
 
@@ -227,6 +233,20 @@ Start each on its own line, with no bullet or label before it, or the pulse cann
 2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
+
+**Closing a loop: write the `resolved:` line.** A loop lives in its `LOOP:` line, so a loop whose work is done and which is then dropped from the next ledger you post is indistinguishable from one you walked away from. Close it explicitly, on its own line in the same post, with no bullet or label before it:
+
+```text
+resolved: <repo#N>
+```
+
+`otto/pulse_events.py` reads that line with `^\W{0,4}resolved:\s*(\S+)`, case-insensitively, and canonicalises the ref it captures exactly as it canonicalises a `LOOP:` ref, so the spelling matters:
+
+- **Write the ref exactly as the `LOOP:` line carried it.** A loop opened against a topic keeps the topic: `resolved: my-org/app#41:deploy` closes `LOOP: my-org/app#41:deploy | …`, while `resolved: my-org/app#41` closes nothing, because the two refs canonicalise to different keys.
+- **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).
+- **Put the ref first and alone on the line.** The pattern takes the first run of non-space characters, so trailing prose is ignored rather than parsed.
+
+Any sender may close any ref — `resolved:` clears it for every ledger, not only yours — and a loop closed this way stops being an ask and is no longer reported when a later ledger omits it. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. Write `resolved:` whenever you drop a line whose artifact has arrived.
 
 **Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from "unchanged posts nothing". With **zero** open loops **and** nothing changed, post nothing.
 

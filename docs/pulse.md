@@ -57,13 +57,36 @@ roll-up upward:
 | **Owner** | the workspace, or one release | every ask addressed to the owner, `NEEDS YOU`, over all hands |
 | **Chairman** | the portfolio (`otto --root <hub> pulse portfolio --for chairman`), above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
 | **Initiative Lead** | `workspace:<name>`, above one or more Release Leads | cross-release conflicts and the releases that are not moving |
-| **Release Lead** | `release:<id>` | lane handoffs, base drift and failing CI inside one release |
+| **Release Lead** | `release:<id>` | its lanes' flow, the reviews its open pull requests are waiting on, and the failing or pending checks on the trunk `main` they land on |
 | **Lane Orchestrator** | `lane:<id>` | the lane's cross-project flow and any stalled card |
 | **Project Manager** | `project:<slug>` (and one card at `task:<project>/<card>`) | the cards it owns and the one unblock that frees the most work |
 
 A role reads the level below it from the already-reduced `children` a read
 carries, never by re-reading the boards below — see [Check in](../guidance/workstreams/check-in.md)
 for how a role folds the read into its cadence.
+
+**Which logins read as `owner`.** The owner's seat is filled from the
+repository's `CODEOWNERS` (`.github/CODEOWNERS`, `CODEOWNERS` or
+`docs/CODEOWNERS`) or, in a workspace that has none, from the workspace's own
+declaration: every `[bindings.<assignment>]` whose `role` is `"owner"` names its
+logins in `trusted`. A binding has to name a declared role, and a role with no
+line policy of its own is declared with an empty `lines` list:
+
+```toml
+[role.owner]
+lines = []
+
+[bindings.owner]
+role = "owner"
+trusted = ["peteromallet"]     # every login that reads as `owner`
+```
+
+Logins are compared through one normalisation — `@x`, `x[bot]` and `app/x` all
+read as `x` — so a declared owner needs no post at all to be recognised: the ask
+is led by `owner`, and `--for @peteromallet` reads that same seat. With neither
+source no login resolves to `owner`: a green pull request waiting on a code owner
+then reads `waiting_on_review` instead of an owner ask, and `owner=<login>` in a
+`LOOP:` line is not folded into the owner's seat.
 
 A scope the workspace does not declare is refused as `unknown scope …` (exit 1)
 before a single network read is spent. Grouping coarser than the scope is refused
@@ -112,7 +135,11 @@ otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
 - `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post) or
   `card:<project>/<card>` (started or landed after it, as a task event or a
   repository change shows; a board post does not count). Several are comma
-  separated, and all must happen. `ci:`, `placed:` and `tag:` are not accepted.
+  separated, and all must happen. Those two are the only proof kinds: `ci:`,
+  `placed:` and `tag:` are refused as unverified, and so is
+  `closed:<owner/repo#N>` — the close line a task-close flow posts — which no
+  reader proves yet. A record naming one is refused at post time, and one that
+  reached the board unchecked appears under `GAPS`.
 - `deadline` is at most 12 hours ahead. Two minutes after it the action reads
   `LATE`.
 - Optional: `owner:`; `ref:` (the block's comment URL, or the pull request the
@@ -127,6 +154,25 @@ has come true **and** the stall is gone; if the stall remains, it reads
 unknown. After a missed deadline, a repeat must change `do:` or `owner:`, and the
 third attempt is warned about. A check-in line `intervention: <comment URL>`
 keeps a loop older than the read in view.
+
+A record past its `deadline`, a repeat reached through `origin:` links, or one
+whose lineage could not be followed prints its **attempt count** — `try 2`, or
+`try 2+ (lineage unknown)` — so a reader knows whether to replace the record or
+escalate it without counting the board itself. Attempts are counted from the
+records already on the board, never from anything the author declares.
+
+**The loop ledger.** A role carries its open loops as `LOOP:` lines in the
+check-in `LAST` label, and the read follows those lines, never the prose beside
+them. `resolved: <repo#N>` closes the loop it names, for any sender, and is the
+line to write when a `LOOP:` line is dropped because its work is done. A `STATUS`
+that carries a new ledger and leaves an open loop out of it instead reads
+`loop DROPPED: <role> left N unresolved out of its ledger: …` under `GAPS`,
+unless the pull request the loop named has since merged and its `expect` asked
+for nothing past the merge; a `STATUS` carrying no `LOOP:` line at all is not
+read as a ledger and closes nothing. Only `PENDING` and
+`RE_STALLED` count as open, so a loop written `VERIFIED_MOVING` stops being an
+ask, and ledgers older than 24 hours are outside the read entirely. The form and
+the four rules: [closed-loop carry-over](../guidance/workstreams/check-in.md#closed-loop-carry-over).
 
 A lane whose own work is moving still shows each project under it whose
 intervention is late or not working. The compact workspace, release and lane
