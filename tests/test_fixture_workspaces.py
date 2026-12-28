@@ -20,7 +20,8 @@ GENERIC = (
     "markdown-links", "link-anchors", "pack-shape", "relationship-validity",
     "pipeline-conformance", "skill-packages-current", "generated-views",
     "shrinkage", "model-routing", "allocation-valid", "permissions-ledger",
-    "packs-current", "packs-ratchet", "executable-prose", "agent-test-coverage-floor",
+    "packs-current", "packs-ratchet", "packs-isolation", "adapt-facts",
+    "executable-prose", "agent-test-coverage-floor",
 )
 LAUNCH = "projects/launch-note/plan.md"
 CAMPAIGN = "campaigns/sample-week.md"
@@ -55,12 +56,14 @@ class FixtureWorkspaceTests(unittest.TestCase):
         status, output, stderr = self.invoke("list")
         self.assertEqual((status, stderr), (0, ""))
         self.assertEqual(tuple(line.split()[0] for line in output.splitlines()), expected)
-        # The one dispatched check (`shrinkage`) is `pr`; every other generic
-        # check runs `always`.
-        self.assertEqual({line.split()[0]: line.split()[1] for line in output.splitlines()}
-                         .get("shrinkage"), "pr")
-        self.assertTrue(all(line.split()[1] == "always"
-                            for line in output.splitlines() if line.split()[0] != "shrinkage"))
+        # The dispatched checks (`shrinkage`, `packs-isolation`, `adapt-facts`)
+        # are `pr`; every other generic check runs `always`.
+        triggers = {line.split()[0]: line.split()[1] for line in output.splitlines()}
+        dispatched = ("shrinkage", "packs-isolation", "adapt-facts")
+        for name in dispatched:
+            self.assertEqual(triggers.get(name), "pr")
+        self.assertTrue(all(trigger == "always" for name, trigger in triggers.items()
+                            if name not in dispatched))
 
     def prepare_marketing(self):
         self.copy_fixture("marketing")
