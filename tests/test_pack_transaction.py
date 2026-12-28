@@ -5,8 +5,10 @@ multi-file transaction committed through ``otto.application.apply``. The card's
 proofs live here: the deselect lands before a single byte is released, a stale
 preview is refused without writing, a failure after each write or delete step
 resumes to a complete state, an interrupted retirement of one of two packs
-finishes, competing writers serialize on the one ledger, and a pack that still
-owes Semantic adaptation is refused by name until ``PK-4b-semantic`` exists.
+finishes, competing writers serialize on the one ledger, and a removal unwinds
+every pass that still owns workspace bytes — reverting exactly its own intent
+spans, then releasing the pack — before it releases a single byte
+(``PK-4b-semantic``).
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +28,7 @@ from otto import config as otto_config
 from otto import transitions as otto_transitions
 from otto.cli import main
 from otto.config import load_workspace
-from otto.pack_manifest import pack_digest, plan_remove, verify_selection
+from otto.pack_manifest import PackRefused, pack_digest, plan_remove, verify_selection
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'version = 1\n[workspace]\nname = "demo"\nskill_namespace = "demo-"\n'
@@ -76,6 +78,32 @@ class TransactionCase(unittest.TestCase):
             pack=pack_id, semantic=semantic, state=state,
             prior_revision="before", prior_digest="a" * 64,
             target_revision="after", approval="owner-approved"))
+
+    def own(self, root: Path, pack_id: str, semantic: str, *, state: str = "applied",
+            target: str = "docs/guide.md", prior: str = "Prior prose.\n",
+            edited: str = "Adapted prose.\n") -> "adaptations.OwnedSpan":
+        """Append one owned markdown span for ``pack_id`` to ``target`` and record it.
+
+        The target keeps human prose around the pack's span, and a second call
+        for another pack adds its span after the first — the sibling-pack bytes a
+        removal must leave alone.
+        """
+        path = root / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        key = adaptations.OwnershipKey(pack_id, semantic, "main", "1", "0")
+        text = (path.read_text(encoding="utf-8") if path.is_file()
+                else "# Guide\n\nHuman prose stays.\n\n")
+        text += f"<!-- otto:span {key} -->\n{edited}<!-- otto:end {key} -->\n"
+        path.write_text(text, encoding="utf-8")
+        span = next(located for located in adaptations.adapter_for("markdown").spans(text)
+                    if located.key == str(key))
+        owned = adaptations.OwnedSpan(key, target, span.start, span.end, prior, edited,
+                                      "markdown")
+        adaptations.write_shard(root, adaptations.Shard(
+            pack=pack_id, semantic=semantic, state=state, prior_revision="before",
+            prior_digest="a" * 64, target_revision="after", approval="owner-approved",
+            spans=(owned,)))
+        return owned
 
     def invoke(self, root: Path, *argv: str):
         out, err = io.StringIO(), io.StringIO()
@@ -209,22 +237,144 @@ class RemoveTransactionTests(TransactionCase):
         self.assertTrue((root / ".otto" / "provenance" / "one" / "skipped.toml").is_file())
         self.assert_released(root, "one")
 
-    def test_a_pack_that_still_owes_semantic_adaptation_is_refused_by_name(self):
+    def test_a_pack_that_still_owes_semantic_adaptation_is_unwound_not_refused(self):
+        """PK-4b-semantic retires the Stage A refusal: the pass is unwound, then released."""
         root = self.workspace(("one",))
-        self.shard(root, "one", "adapt-one", "selected")
+        self.own(root, "one", "adapt-one", state="selected",
+                 prior="The guide explains the contract.\n",
+                 edited="The guide explains the contract, adapted.\n")
+        guide = root / "docs" / "guide.md"
+
+        preview, out, _ = self.invoke(root, "remove", "one")
+        self.assertEqual(preview, 0, out)
+        self.assertIn("unwind: write docs/guide.md", out)
+        self.assertNotIn("PK-4b-semantic", out)
+        status, out, err = self.invoke(root, "remove", "one", "--apply", "--json")
+
+        self.assertEqual(status, 0, err)
+        payload = json.loads(out)
+        self.assertIn("unwind:docs/guide.md", payload["committed"])
+        # The prose comes back before the shard and the pack's bytes go.
+        self.assertLess(payload["committed"].index("unwind:docs/guide.md"),
+                        payload["committed"].index(
+                            "finalize:.otto/provenance/one/adapt-one.toml"))
+        text = guide.read_text(encoding="utf-8")
+        self.assertIn("The guide explains the contract.\n", text)
+        self.assertNotIn("adapted", text)
+        self.assert_released(root, "one")
+        self.assertFalse((root / ".otto" / "provenance" / "one").exists())
+
+    def test_the_unwind_leaves_human_prose_and_a_sibling_packs_span_byte_identical(self):
+        root = self.workspace(("one", "two"))
+        self.own(root, "one", "adapt-one", prior="HUMAN ONE.\n", edited="PACK ONE.\n")
+        self.own(root, "two", "adapt-two", prior="HUMAN TWO.\n", edited="PACK TWO.\n")
+        guide = root / "docs" / "guide.md"
+        adapted = guide.read_text(encoding="utf-8")
+
+        status, out, err = self.invoke(root, "remove", "one", "--apply", "--json")
+
+        self.assertEqual(status, 0, err)
+        # Exactly pack one's own bytes moved: its span is reverted and nothing
+        # else in the file differs — pack two's span is byte-identical.
+        self.assertEqual(guide.read_text(encoding="utf-8"),
+                         adapted.replace("PACK ONE.\n", "HUMAN ONE.\n"))
+        self.assertIn("PACK TWO.\n", guide.read_text(encoding="utf-8"))
+        self.assertTrue((root / ".otto" / "packs" / "two" / "pack.toml").is_file())
+        self.assertTrue((root / ".otto" / "provenance" / "two" / "adapt-two.toml").is_file())
+
+    def test_a_retirement_refuses_to_release_a_span_that_is_not_yet_unwound(self):
+        """A span that matches neither its record nor its prior bytes is refused, never released."""
+        root = self.workspace(("one",))
+        self.own(root, "one", "adapt-one", prior="HUMAN.\n", edited="PACK.\n")
+        guide = root / "docs" / "guide.md"
+        guide.write_text(guide.read_text(encoding="utf-8").replace("PACK.\n", "TAMPERED.\n"),
+                         encoding="utf-8")
         before = self.snapshot(root)
 
         preview, out, _ = self.invoke(root, "remove", "one")
         self.assertEqual(preview, 1)
-        self.assertIn("adapt-one", out)
-        self.assertIn("PK-4b-semantic", out)
+        self.assertIn("not yet unwound", out)
         status, out, err = self.invoke(root, "remove", "one", "--apply")
 
         self.assertEqual(status, 1)
-        self.assertIn("refused", err)
-        self.assertIn("PK-4b-semantic", err)
+        self.assertIn("not yet unwound", err)
+        self.assertIn("refusing to release", err)
+        # Nothing is released, even partly: the whole transaction is refused.
         self.assertEqual(self.snapshot(root), before)
         self.assertEqual(self.journal(root), [])
+        self.assertTrue((root / ".otto" / "packs" / "one" / "pack.toml").is_file())
+        self.assertTrue((root / ".otto" / "provenance" / "one" / "adapt-one.toml").is_file())
+
+    def test_a_retirement_refuses_when_an_owned_span_target_is_absent(self):
+        root = self.workspace(("one",))
+        self.own(root, "one", "adapt-one")
+        (root / "docs" / "guide.md").unlink()
+        before = self.snapshot(root)
+
+        status, _, err = self.invoke(root, "remove", "one", "--apply")
+        self.assertEqual(status, 1)
+        self.assertIn("refusing to release", err)
+        self.assertIn("not yet unwound", err)
+        self.assertEqual(self.snapshot(root), before)
+
+    def test_the_release_refusal_is_structured_and_named(self):
+        """The refusal is a named ``PackRefused`` on the one channel, never a silent skip."""
+        root = self.workspace(("one",))
+        self.own(root, "one", "adapt-one", prior="HUMAN.\n", edited="PACK.\n")
+        guide = root / "docs" / "guide.md"
+        guide.write_text(guide.read_text(encoding="utf-8").replace("PACK.\n", "TAMPERED.\n"),
+                         encoding="utf-8")
+        workspace = load_workspace(root, validate_registrations=False)
+        plan = plan_remove(root, workspace.config.packs, "one", vendor=".otto/packs/one")
+        transaction = pack_cli.remove_transaction(root, plan, otto_config)
+
+        self.assertEqual(len(transaction.refusals), 1)
+        self.assertIn("not yet unwound", transaction.refusals[0])
+        with self.assertRaises(PackRefused) as caught:
+            pack_cli.run_pack_transaction(root, workspace, transaction,
+                                          commit_boundary=otto_transitions)
+        self.assertEqual(caught.exception.code, "semantic-unwind")
+        self.assertIn("not yet unwound", caught.exception.detail)
+
+    def test_the_unwind_lands_through_the_one_reviewed_transaction(self):
+        root = self.workspace(("one", "two"), queue=[("one", "adapt-one"), ("two", "adapt-two")])
+        self.own(root, "one", "adapt-one", prior="HUMAN.\n", edited="PACK.\n")
+
+        status, out, _ = self.invoke(root, "remove", "one", "--json")
+
+        self.assertEqual(status, 0)
+        plan = json.loads(out)
+        self.assertEqual(plan["transaction"]["phases"],
+                         ["deselect", "regenerate", "unwind", "finalize"])
+        status, out, err = self.invoke(root, "remove", "one", "--apply",
+                                       "--expect", plan["preview"], "--json")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out)["preview"], plan["preview"])
+        self.assert_released(root, "one")
+
+    def test_an_interrupted_unwind_resumes_without_reverting_twice(self):
+        root = self.workspace(("one", "two"), queue=[("one", "adapt-one"), ("two", "adapt-two")])
+        self.own(root, "one", "adapt-one", prior="HUMAN.\n", edited="PACK.\n")
+        guide = root / "docs" / "guide.md"
+        expected = guide.read_text(encoding="utf-8").replace("PACK.\n", "HUMAN.\n")
+        steps = self.preview_steps(root, "one")
+        unwind = steps.index("unwind:docs/guide.md")
+
+        # Fail the step right after the revert lands: the prose is already back.
+        status, out, _ = self.fail_step(root, unwind + 1)
+
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(out)["committed"], steps[:unwind + 1])
+        self.assertEqual(guide.read_text(encoding="utf-8"), expected)
+
+        status, out, err = self.invoke(root, "remove", "one", "--apply", "--json")
+
+        self.assertEqual(status, 0, err)
+        # The revert is idempotent, so the resumed plan re-derives it as done
+        # rather than restoring the prior bytes a second time.
+        self.assertEqual(guide.read_text(encoding="utf-8"), expected)
+        self.assert_released(root, "one", stranded=len(steps[:unwind + 1]) - 1)
+        self.assertTrue((root / ".otto" / "packs" / "two" / "pack.toml").is_file())
 
     def test_a_stale_preview_is_refused_without_writing(self):
         root = self.workspace(("one",))

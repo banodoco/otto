@@ -130,9 +130,11 @@ def add_arguments(parser) -> None:
         description="Preview what removing a pack would touch and refuse, or "
                     "--apply it. The apply is one multi-file transaction through "
                     "the commit boundary: deselect (drop the [[packs]] table), "
-                    "regenerate the derived state and release the pack's bytes "
-                    "land together, and the bytes go last, only while no pass "
-                    "still owes unwinding.")
+                    "regenerate the derived state, unwind every pass that still "
+                    "owns workspace bytes and release the pack's bytes land "
+                    "together, in that order — the bytes go last, and a span "
+                    "that is not yet unwound is refused by name rather than "
+                    "released.")
     remove.add_argument("id", help="the pack id")
     remove.add_argument("--apply", action="store_true",
                         help="commit the transaction (default: preview only)")
@@ -1307,11 +1309,14 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
 # different steps: a set of files, each bound to its canonical target and to the
 # content identity either side of the change, committed once through
 # ``application.apply`` — P2's commit boundary — and never by a second writer.
-# A removal's three phases land together and in this order: **deselect** (drop
+# A removal's four phases land together and in this order: **deselect** (drop
 # the ``[[packs]]`` table from ``otto.toml``), **regenerate** the derived state
-# the composition recomputes, and **finalize** (release the pack's bytes). The
-# bytes are released only while no pass still owes unwinding, so the vendor tree
-# stays present until the last provenance shard is empty (plan principle 9).
+# the composition recomputes, **unwind** every pass that still owns workspace
+# bytes (revert its owned intent spans and release it), and **finalize**
+# (release the pack's bytes). The unwind is what lets the bytes go: the vendor
+# tree stays present until the last provenance shard is empty (plan principle
+# 9), and a span the record cannot prove reverted is refused by name rather than
+# released — a retirement never releases a span that is not yet unwound.
 #
 # Nothing here re-implements staging, identity recheck, atomic replacement or
 # recovery: a step's probe is re-read from the tree, each write lands through
@@ -1324,8 +1329,8 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
 SELECTION_PATH = "otto.toml"
 #: The schema of the runtime state a transaction regenerates.
 QUEUE_SCHEMA = "queue-toml-v1"
-#: Pass states that still owe unwinding: they hold their pack's bytes (Stage A
-#: refuses them until ``PK-4b-semantic`` can release the spans).
+#: Pass states that still own workspace bytes, so a removal must unwind them
+#: before it releases anything (contract §12; plan principle 9).
 OWING_STATES = ("selected", "applied", "retiring")
 #: The workspace's reserved namespace (``otto.config.RESERVED_NAMESPACE``). A
 #: transaction may leave it empty but never removes it: ``.otto/`` holds the
@@ -1335,7 +1340,7 @@ RESERVED_NAMESPACE = ".otto"
 
 
 def remove_transaction(root: Path, plan: dict, config) -> PackTransaction:
-    """The one removal transaction: deselect, regenerate, then release the bytes.
+    """The one removal transaction: deselect, regenerate, unwind, release the bytes.
 
     ``plan`` is :func:`otto.pack_manifest.plan_remove`'s preview — the one
     description of what a removal touches — so the steps and the preview cannot
@@ -1352,9 +1357,10 @@ def remove_transaction(root: Path, plan: dict, config) -> PackTransaction:
         steps.append(_write_step(root, "deselect", SELECTION_PATH, edited.encode("utf-8"),
                                  schema=SELECTION_SCHEMA, span=f"packs/{pack_id}"))
     steps.extend(_regenerate_steps(root, pack_id))
-    steps.extend(_release_steps(root, plan))
-    return PackTransaction("remove", pack_id, tuple(steps),
-                           tuple(_adaptation_refusals(root, pack_id)))
+    unwind, released, refusals = _unwind_steps(root, pack_id)
+    steps.extend(unwind)
+    steps.extend(_release_steps(root, plan, released=released))
+    return PackTransaction("remove", pack_id, tuple(steps), tuple(refusals))
 
 
 def update_transaction(root: Path, selections, config, *, pack_id: str, commit: str,
@@ -1417,7 +1423,7 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     """
     root = Path(root)
     if transaction.refusals:
-        raise PackRefused("semantic-adaptation", "; ".join(transaction.refusals))
+        raise PackRefused("semantic-unwind", "; ".join(transaction.refusals))
     if expect is not None and expect != transaction.preview:
         raise PackRefused(
             "stale-preview",
@@ -1520,26 +1526,112 @@ def _regenerate_steps(root: Path, pack_id: str) -> list[FileStep]:
                         schema=QUEUE_SCHEMA)]
 
 
-def _release_steps(root: Path, plan: dict) -> list[FileStep]:
+def _release_steps(root: Path, plan: dict, *, released: tuple[str, ...] = ()) -> list[FileStep]:
     """The ``finalize`` phase: release the shards, then the pack's own bytes.
 
     The order is the plan's: a released (``superseded``) span is no longer
     evidence and goes first, the vendored tree follows, and the pack's override
-    file last. ``bindings/<pack>/`` is the workspace's own answer and is never
+    file last. ``released`` names the shards the ``unwind`` phase has just
+    emptied, so they leave in the same commit as the prose they described —
+    only after the unwind lands may the shard file and the pack's bytes be
+    released. ``bindings/<pack>/`` is the workspace's own answer and is never
     released; a ``declined`` shard is a visible skip, not work owed, so it stays.
     """
     steps = [_delete_step(root, "finalize", _relative(root, path))
              for path in _released_shards(root, plan["id"])]
+    steps.extend(_delete_step(root, "finalize", path) for path in released)
     steps.extend(_delete_step(root, "finalize", path) for path in plan["would_delete"])
     if plan["would_delete_override"]:
         steps.append(_delete_step(root, "finalize", plan["would_delete_override"]))
     return steps
 
 
+def _unwind_steps(root: Path, pack_id: str) -> tuple[list[FileStep], tuple[str, ...], list[str]]:
+    """The ``unwind`` phase: revert every pass that still owns workspace bytes (§12).
+
+    Each provenance shard whose state still owns workspace bytes (``selected``,
+    ``applied``, ``retiring``) has its owned intent spans reverted to their
+    ``before`` bytes in every target it edited, and only then is the pass
+    released — ``retiring --release--> superseded`` — so the ``finalize`` phase
+    that follows may release the shard file and the pack's bytes. Only bytes
+    *inside* an owned span move, so human prose and a sibling pack's spans are
+    byte-identical afterwards.
+
+    Returns the steps, the shard files this phase released, and any refusal. A
+    span the record cannot prove — its target absent, or its live bytes matching
+    neither the recorded edit nor its prior bytes — is refused by name: a
+    retirement never releases a span that is not yet unwound, and never partly.
+    """
+    root = Path(root)
+    owing = _owing_shards(root, pack_id)
+    targets: dict[str, list["adaptations.OwnedSpan"]] = {}
+    for shard in owing:
+        for owned in shard.spans:
+            targets.setdefault(owned.target, []).append(owned)
+    steps: list[FileStep] = []
+    refusals: list[str] = []
+    for target in sorted(targets):
+        reverted, failure = _reverted_target(root, pack_id, target, targets[target])
+        if failure is not None:
+            refusals.append(failure)
+        elif reverted is not None:
+            steps.append(_write_step(root, "unwind", target, reverted, span=f"packs/{pack_id}"))
+    released: list[str] = []
+    for shard in owing:
+        failure = _releasable(pack_id, shard)
+        if failure is not None:
+            refusals.append(failure)
+            continue
+        released.append(_relative(root, adaptations.shard_path(root, pack_id, shard.semantic)))
+    return steps, tuple(released), refusals
+
+
+def _reverted_target(root: Path, pack_id: str, target: str,
+                     spans: list["adaptations.OwnedSpan"]) -> tuple[bytes | None, str | None]:
+    """One target's unwound bytes — ``(None, None)`` when it is already unwound.
+
+    A refusal keeps the pack's bytes in place: the whole transaction is refused,
+    so nothing is released even partly.
+    """
+    path = root / target
+    if not path.is_file():
+        return None, (f"{pack_id}: {target} still owns intent spans and the target is "
+                      "absent; refusing to release a span that is not yet unwound")
+    text = path.read_text(encoding="utf-8")
+    try:
+        reverted = adaptations.unwind_text(text, spans)
+    except adaptations.AdaptationRefused as exc:
+        return None, (f"{pack_id}: {exc.detail}; refusing to release a span that is "
+                      "not yet unwound")
+    return (reverted.encode("utf-8") if reverted != text else None), None
+
+
+def _releasable(pack_id: str, shard: "adaptations.Shard") -> str | None:
+    """Why one shard may not be released, or ``None``.
+
+    A removal *retires* the pass and *releases* its spans — ``retiring --release
+    --> superseded`` — and the closed machine refuses a state that can reach
+    neither, so a shard whose record is not a pass state is named here rather
+    than left behind beside the deleted bytes.
+    """
+    try:
+        adaptations.released_state(shard.state)
+    except adaptations.AdaptationRefused as exc:
+        return f"{pack_id}/{shard.semantic}: {exc.detail}"
+    return None
+
+
 def _released_shards(root: Path, pack_id: str) -> list[Path]:
     """The pack's released (``superseded``) provenance shards, in stable order."""
     return [path for path in _shard_paths(root, pack_id)
             if _shard_state(root, pack_id, path) == "superseded"]
+
+
+def _owing_shards(root: Path, pack_id: str) -> list["adaptations.Shard"]:
+    """The pack's provenance shards whose state still owns workspace bytes (§12)."""
+    return [adaptations.load_shard(root, pack_id, path.name[: -len(".toml")])
+            for path in _shard_paths(root, pack_id)
+            if _shard_state(root, pack_id, path) in OWING_STATES]
 
 
 def _shard_paths(root: Path, pack_id: str) -> list[Path]:
@@ -1550,25 +1642,6 @@ def _shard_paths(root: Path, pack_id: str) -> list[Path]:
 def _shard_state(root: Path, pack_id: str, path: Path) -> str:
     """One shard's recorded state, verified the way every reader verifies it."""
     return adaptations.load_shard(root, pack_id, path.name[: -len(".toml")]).state
-
-
-def _adaptation_refusals(root: Path, pack_id: str) -> list[str]:
-    """Why a pack with unwound work outstanding may not release its bytes.
-
-    A pass that has not been released still owns prose in the workspace, and
-    releasing its pack's bytes before ``PK-4b-semantic`` exists would leave
-    links into an absent tree. The refusal names the pack and the passes, so the
-    operator sees exactly what Stage B must unwind.
-    """
-    states = {path.name[: -len(".toml")]: _shard_state(root, pack_id, path)
-              for path in _shard_paths(root, pack_id)}
-    outstanding = sorted(name for name, state in states.items() if state in OWING_STATES)
-    if not outstanding:
-        return []
-    owing = ", ".join(sorted({states[name] for name in outstanding}))
-    return [f"{pack_id}: pass(es) {', '.join(outstanding)} still owe unwinding "
-            f"(states {owing}); a pack that needs Semantic adaptation is refused "
-            "until PK-4b-semantic exists"]
 
 
 def _transaction_keys(name: str, pack_id: str, steps, commit_boundary) -> tuple:
