@@ -40,6 +40,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/programme-triage", "workstreams/sync-guidance",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/manage-packs", "workstreams/author-pack",
+    "workstreams/adapt-pack", "workstreams/rebase-pack",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/amend-plan", "workstreams/dated-work", "workstreams/sense-check",
@@ -92,6 +93,7 @@ PACKAGE_SKILLS = {
     "otto-technical-philosophy",
     "otto-programme-triage", "otto-sync-guidance",
     "otto-manage-packs", "otto-author-pack",
+    "otto-adapt-pack", "otto-rebase-pack",
 }
 DECLARATION = """version = 1
 [workspace]

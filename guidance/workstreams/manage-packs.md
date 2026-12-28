@@ -50,12 +50,12 @@ A pin alone is never execution authority. Execution needs a **named authority pl
 1. Run `otto packs status`. It recomputes the durable queue from the trusted tree (the triggers are select, update, base, fact, binding, drift and missing-history), routes each due obligation to exactly one owner as the generic `adaptation-due` obligation, and lists the declines that stay visible. The queue is recomputed from the tree, never a second ledger.
 2. Execute each pass on its declared route; a pass records its inputs and lands its tracked provenance shard. A binding re-opens only when an input it recorded changed, so unchanged inputs mean no work.
 3. Record the one legal skip with `otto packs decline <id> <pass> --authority <ref>` — a visible `declined` shard whose authority is named — and return it with `otto packs reopen <id> <pass>`. A declined pass stays visible until it is reopened.
-4. A pass that rewrites existing prose needs the Semantic-PR path, which is **Stage B**: it is refused until `PK-4b-semantic` exists (the `adapt-pack` and `rebase-pack` workstreams). Stage A carries the deterministic declared changes, their shard and their review.
+4. A pass that rewrites existing prose needs the Semantic-PR path — [Adapt a pack](adapt-pack.md) — which is **Stage B**: it is refused until `PK-4b-semantic` exists. A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). Stage A carries the deterministic declared changes, their shard and their review.
 
 ### Remove
 
 1. Preview with `otto packs remove <id>`. The preview names what the removal would touch and refuse, in step order.
-2. Commit with `otto packs remove <id> --apply --expect <token>`: deselect (drop the `[[packs]]` table), regenerate the derived state, and release the pack's bytes as **one** multi-file transaction. The bytes go last and only while no pass still owes unwinding, so link checks stay green until the last provenance shard is empty. A pack whose spans are not yet unwound is refused until the Stage B `PK-4b-semantic` path exists.
+2. Commit with `otto packs remove <id> --apply --expect <token>`: deselect (drop the `[[packs]]` table), regenerate the derived state, and release the pack's bytes as **one** multi-file transaction. The bytes go last and only while no pass still owes unwinding, so link checks stay green until the last provenance shard is empty. A pack whose spans are not yet unwound is refused until the Stage B path ([Adapt a pack](adapt-pack.md)) exists.
 
 ### Clear the release gate
 

@@ -43,6 +43,8 @@ Follow each procedure the change requires.
 | Declare a guarded command | [Declare a command](declare-a-command.md) | Prefer built-in declarations. Prove dry-run, apply, refusal and idempotent retry. |
 | Select, upgrade or remove a pack | [Manage packs](manage-packs.md) | Preview first; commit only the reviewed pin, vendored tree and generated views. Prove the declared tools are trusted. |
 | Author a pack | [Author a pack](author-pack.md) | Prove `otto packs check` and offline determinism with the Git source absent. |
+| Adapt a selected pack's prose (the Semantic-PR path) | [Adapt a pack](adapt-pack.md) | One pass, one record, one proof of scope; `otto check --base <ref>` green and the chunk and Facts digests signed by the independent route. |
+| Take upstream changes onto a customised connected workspace | [Rebase a pack](rebase-pack.md) | Record the 3-way checklist as the pass's shard; advance the override target-version stamps only on an approved checklist. |
 | Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |
 
 ### Author a template
