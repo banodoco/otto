@@ -1560,10 +1560,17 @@ def load_views(workspace, *, composed=None, inventory=None,
     index views that read guidance; without it those readers take the
     wheel-plus-workspace path. ``inventory`` is an already-composed
     :class:`otto.inventory.Inventory` and ``dispatch`` its built queue
-    snapshot; both default to ``None`` so a workspace with no pack selection
-    keeps today's registry byte for byte.
+    snapshot. A caller that holds the composition already carries its
+    ``inventory``, so ``inventory=None`` falls back to ``composed.inventory``:
+    the ``block:packs`` region then renders from the same composition every
+    other reader consumes, and a stale or hand-edited pack block fails
+    ``generated-views`` instead of being invisible. With no composition at all
+    both stay ``None``, so a workspace with no pack selection keeps today's
+    registry byte for byte.
     """
     registration = workspace.config.views
+    if inventory is None and composed is not None:
+        inventory = getattr(composed, "inventory", None)
     provider = getattr(workspace, "_declared_provider", None)
 
     def bind(views):

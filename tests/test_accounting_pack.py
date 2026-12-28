@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 import unittest
 
-from otto import adaptations, checks
+from otto import adaptations, checks, pack_cli
 from otto.cli import main
 from otto.config import load_workspace
 from otto.inventory import compose_workspace
@@ -245,6 +245,29 @@ class HubTests(FixtureCase):
             self.assertEqual(entry["role"], "accountant")
             self.assertTrue(entry["clear"])
 
+    def test_the_raised_queue_carries_both_obligations_to_the_accountant(self) -> None:
+        """The inventory is not the proof: the *queue* is what schedules work.
+
+        §15's claim is about what ``otto packs status`` raises and routes, so the
+        Hub asserts on that queue — the same one ``release_train.pack_states``
+        reads — and not only on the composed contributions.
+        """
+        workspace = self.workspace()
+        raised = pack_cli._raised_obligations(self.root, workspace.config.packs,
+                                              workspace.config)
+        self.assertEqual([(item.semantic, item.role, item.state) for item in raised],
+                         [("reconcile-daily", "accountant", "selected"),
+                          ("review-weekly", "accountant", "selected")])
+        status, out, err = self.invoke("packs", "status", "--json")
+        self.assertEqual(status, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(sorted(entry["obligation_id"] for entry in payload["entries"]),
+                         ["obligation:cost-accounting:reconcile-daily:daily",
+                          "obligation:cost-accounting:review-weekly:weekly"])
+        self.assertEqual([entry["owner_role"] for entry in payload["entries"]],
+                         ["accountant", "accountant"])
+        self.assertEqual(payload["held"], [])
+
     def test_a_period_aware_due_rule_is_declared_and_never_installed(self) -> None:
         """The declared periods are period-aware; the host planner is not.
 
@@ -317,6 +340,26 @@ class SoloRepoTests(FixtureCase):
                           if d.origin.startswith("pack:")],
                          ["pack:cost-accounting:workstreams/capture-receipts"])
 
+    def test_the_raised_queue_schedules_no_second_portfolio_accountant(self) -> None:
+        """§15 on the queue itself: the solo selection raises *nothing*.
+
+        The inventory proof above is not enough — ``_declared_obligations`` read
+        every row of the manifest and the declared schedule reached ``otto packs
+        status`` anyway, so the queue is what has to be asserted.
+        """
+        workspace = self.workspace()
+        raised = pack_cli._raised_obligations(self.root, workspace.config.packs,
+                                              workspace.config)
+        self.assertEqual([(item.semantic, item.role, item.state) for item in raised], [])
+        status, out, err = self.invoke("packs", "status", "--json")
+        self.assertEqual(status, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["entries"], [])
+        self.assertEqual(payload["held"], [])
+        self.assertEqual(payload["escalated"], [])
+        self.assertNotIn("reconcile-daily", out)
+        self.assertNotIn("review-weekly", out)
+
     def test_the_pack_is_vendored_but_unselected_is_a_different_thing(self) -> None:
         """Adding the pack without selecting it changes nothing at all."""
         text = (self.root / "otto.toml").read_text(encoding="utf-8")
@@ -329,6 +372,69 @@ class SoloRepoTests(FixtureCase):
         self.assertEqual(composed.contributions("cost-accounting"), ())
         self.assertFalse([d for d in self.documents(workspace, composed)
                           if d.origin.startswith("pack:")])
+
+
+#: A pack that declares an obligation whose owner role no contribution provides:
+#: the RA's own negative case ("an obligation naming role ``auditor``, never
+#: contributed"). It declares no ``contributes.roles`` at all.
+AUDIT_ONLY = """version = 1
+id = "audit-only"
+name = "Audit only"
+applies_to = "*"
+bindings = []
+
+[[contributes.obligations]]
+id = "audit-daily"
+role = "auditor"
+due = "daily"
+clear = "audit-recorded"
+"""
+
+
+class UnboundRoleTests(FixtureCase):
+    """Contract §14 ("absent role binding") on the queue: an obligation nobody
+    provides a role for is parked ``held`` by name, never routed to nobody."""
+
+    fixture = HUB
+
+    def setUp(self) -> None:
+        super().setUp()
+        pack = self.root / ".otto" / "packs" / "audit-only"
+        pack.mkdir(parents=True)
+        (pack / "pack.toml").write_text(AUDIT_ONLY, encoding="utf-8")
+        with (self.root / "otto.toml").open("a", encoding="utf-8") as handle:
+            handle.write('\n[[packs]]\nid = "audit-only"\norigin = "local"\n'
+                         'path = ".otto/packs/audit-only"\n')
+
+    def test_an_uncontributed_role_is_raised_held_by_name(self) -> None:
+        workspace = self.workspace()
+        raised = pack_cli._raised_obligations(self.root, workspace.config.packs,
+                                              workspace.config)
+        held = [item for item in raised if item.state == adaptations.HELD]
+        self.assertEqual([(item.pack, item.semantic, item.role) for item in held],
+                         [("audit-only", "audit-daily", "auditor")])
+        # Only the unbound route moves: the packs whose roles *are* contributed
+        # raise exactly what they raised before.
+        self.assertEqual(sorted((item.pack, item.semantic) for item in raised
+                                if item.state != adaptations.HELD),
+                         [("cost-accounting", "reconcile-daily"),
+                          ("cost-accounting", "review-weekly")])
+
+    def test_the_status_ledger_shows_the_held_route_and_routes_it_to_nobody(self) -> None:
+        status, out, err = self.invoke("packs", "status", "--json")
+        self.assertEqual(status, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["held"],
+                         [{"pack": "audit-only", "obligation": "audit-daily",
+                           "role": "auditor"}])
+        self.assertEqual(sorted(entry["obligation_id"] for entry in payload["entries"]),
+                         ["obligation:cost-accounting:reconcile-daily:daily",
+                          "obligation:cost-accounting:review-weekly:weekly"])
+        self.assertNotIn("audit-daily", json.dumps(payload["entries"]))
+        status, out, err = self.invoke("packs", "status")
+        self.assertEqual(status, 0, err)
+        self.assertIn("held (no contribution provides the named role):", out)
+        self.assertIn("audit-only/audit-daily names role 'auditor': not routed", out)
 
 
 class CommandAndCheckTests(FixtureCase):

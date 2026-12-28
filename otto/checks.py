@@ -2417,10 +2417,18 @@ def import_scores(document: str, *, rounds: CandidateRounds | None = None
 
 
 def _pack_bytes_root(root: Path, selection) -> Path:
-    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
-    if selection.origin == "wheel":
-        return Path(__file__).resolve().parent / "packs" / selection.id
-    return root / (selection.vendor or f".otto/packs/{selection.id}")
+    """Where one selected pack's bytes live — the one canonical resolver's answer.
+
+    :func:`otto.inventory.resolve_pack` is the resolver every reader uses
+    (PK-5b): a ``wheel`` pack's bytes are ``<package_root>/packs/<id>`` (via
+    :data:`otto.templates.PACKAGE_ROOT`) and a ``git``/``local`` pack's are
+    vendored under its recorded workspace-relative path. ``<otto package
+    dir>/otto/packs/<id>`` names nothing and is never consulted.
+    """
+    from .inventory import resolve_pack
+    from .templates import PACKAGE_ROOT
+
+    return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
 
 
@@ -2484,18 +2492,22 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
     and a ``for_each`` check fans out over its own recorded per-file directory.
     """
     from . import permissions
-    from .pack_manifest import declared_checks, load_pack
+    from .pack_manifest import PackRefused, declared_checks, load_pack
 
     root = workspace.root
     state, findings = ratchet_state(root)
     base_floors = _base_ratchet(root, base or "")
     changed = None
     for selection in workspace.config.packs:
-        pack_root = _pack_bytes_root(root, selection)
         try:
-            manifest = load_pack(pack_root)
-        except (OSError, ValueError):
-            continue  # ``packs-current`` reports a bad or unvendored pack
+            manifest = load_pack(_pack_bytes_root(root, selection))
+        except PackRefused as exc:
+            # A selected pack whose bytes cannot be resolved is a *finding*, never
+            # a skip: the bytes are exactly what the selection promised, and a
+            # wheel pack resolved through the canonical root must be read here
+            # (contract §3). ``exc`` already names the reason.
+            findings.append(f"{selection.id}: {exc.detail or exc.code} [{exc.code}]")
+            continue
         selected = set(selection.select or ())
         for decl in declared_checks(manifest.contributes, pack=manifest.id):
             if selected and decl.id not in selected:

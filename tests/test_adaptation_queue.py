@@ -600,6 +600,12 @@ id = "cost-accounting"
 name = "Cost accounting"
 applies_to = "*"
 
+# The pack declares the role its obligations name: contract §14 refuses an
+# obligation whose role no contribution provides, so a fixture that omitted
+# ``[contributes.roles.accountant]`` would describe a held, not a routed, route.
+[contributes.roles.accountant]
+description = "Portfolio cost reconciliation."
+
 [[contributes.obligations]]
 id = "reconcile-daily"
 role = "accountant"
