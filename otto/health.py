@@ -542,7 +542,8 @@ def project_finding(finding) -> dict:
 
     Both framework ``Finding`` records project through this single function:
     :class:`Finding` (health signals) and the ``otto.dispatch_types.Finding``
-    named carrier kept until ``P3-4`` migrates it onto ``Outcome``/``Refused``.
+    dispatch diagnostic — terminal at ``P3-4``: the dispatch record reads
+    through this one projection rather than becoming a second ``Outcome``.
     Pure and stateless: no registry, cache, clock or I/O, and no second record
     shape is invented. Each record keeps its own serialized field names, so a
     downstream reader (``render_report``, a raw ``to_dict()`` consumer) is

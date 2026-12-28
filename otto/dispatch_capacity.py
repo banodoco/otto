@@ -1365,9 +1365,10 @@ class CapacityStore:
         """
         from . import boards
         from .dispatch_ports import read_wire_payload
-        from .dispatch_state import _event, _task_event, Refusal
+        from .dispatch_state import _event, _task_event
         from .dispatch_types import EventEvidence, EventRef, NativeRef
         from .dispatch_events import validate_payload
+        from .outcomes import Refused
 
         try:
             current_ports, fresh, current, authority, proofs = self._fresh_held(
@@ -1435,7 +1436,7 @@ class CapacityStore:
                 self._register(task, marker)
         except CapacityRefusal:
             raise
-        except Refusal as exc:
+        except Refused as exc:
             raise CapacityRefusal(exc.code, str(exc)) from exc
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact held move") from exc
@@ -1627,8 +1628,9 @@ class CapacityStore:
         from . import boards
         from .dispatch_events import validate_payload
         from .dispatch_ports import read_wire_payload, resolve_actor
-        from .dispatch_state import _event, _task_event, Refusal
+        from .dispatch_state import _event, _task_event
         from .dispatch_types import EventEvidence, EventRef, NativeRef
+        from .outcomes import Refused
 
         try:
             event_id = acceptance_event_id(self.binding.workspace, expected.identity.run, task, attempt)
@@ -1789,7 +1791,7 @@ class CapacityStore:
             return AcceptanceIntent(marker, record, receipt, False, selected_effect, closure_to_post)
         except CapacityRefusal:
             raise
-        except Refusal as exc:
+        except Refused as exc:
             raise CapacityRefusal(exc.code, str(exc)) from exc
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact held acceptance") from exc

@@ -1714,11 +1714,6 @@ def check_diagnostics(workspace: Workspace) -> list[str]:
     return out
 
 
-class _GateFailure(Exception):
-    def __init__(self, gate):
-        self.gate = gate
-
-
 def _get_state(values, path: str):
     current = values
     for part in path.split("."):
@@ -1976,12 +1971,9 @@ def _field_value(handle, field):
 
 def _builtin_effects(workspace, decl, entry, bound, env, source):
     from . import builtins as _builtins
-    try:
-        effects = _builtins.effect_for(
-            entry["builtin"], root=workspace.root, workspace=workspace,
-            bound=bound, source=source, list_join=entry.get("list_join"))
-    except _builtins.Refusal as exc:
-        raise _GateFailure(exc.gate) from exc
+    effects = _builtins.effect_for(
+        entry["builtin"], root=workspace.root, workspace=workspace,
+        bound=bound, source=source, list_join=entry.get("list_join"))
     return effects, True
 
 
@@ -2119,6 +2111,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own for a declaration resolved from packaged code; see
     :func:`validate_declarations`.
     """
+    from . import builtins as _builtins
     from .checks import Context as CheckContext
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
@@ -2311,8 +2304,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                     rfields = declared_fields
             if len({e.name for e in effs}) != len(effs):
                 raise ValueError("duplicate effect name")
-        except _GateFailure as gf:
-            prep_gates.append(gf.gate)
+        except _builtins.Refusal as exc:
+            prep_gates.append(exc.gate)
             continue
         except Exception as exc:
             errors.append(f"{entry_spec.get('id')}: cannot prepare effect: {exc}")
@@ -2601,10 +2594,7 @@ def _run_effects(item, workspace, handles, env, changed, posted, skipped, result
 
 def _record_effects(workspace, target, values, description):
     from . import builtins as _builtins
-    try:
-        return _builtins.record_result(workspace.root, target, values, description)
-    except _builtins.Refusal as exc:
-        raise ValueError(exc.gate.message) from exc
+    return _builtins.record_result(workspace.root, target, values, description)
 
 
 def _builtin_guard(name, bound, source, actor=None, root=None):
