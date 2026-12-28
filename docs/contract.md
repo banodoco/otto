@@ -1942,13 +1942,11 @@ override, a board reference, evidence — is appended to one Git ref per plan,
 never a committed `tasks.md` cell, so routine progress opens no review and
 cancels no `main` CI. `otto pulse` folds exactly these events.
 
-| Verb | Effect |
-| --- | --- |
-| `emit` | Appends one typed event: `--plan`, `--task`, `--kind` (`claim`, `tick`, `untick`, `hold`, `unhold`, `route_override`, `board_ref`, `evidence`) and `--actor` are required; `--commit`, `--route`, `--reason`, `--board` and `--meta` carry the kind's payload; `--remote` pushes under a force-with-lease and otherwise only the local ref is written |
-| `sync` | Brings the remote ref into the local one and pushes nothing; a card the remote has moved since is kept under `refs/otto/superseded/` rather than overwritten |
-| `show` | Prints the projected per-task state — `done`, `held`, `claimer`, `route`, `board_ref`, `commit`, last event time — with `--json` adding the raw events |
-
-`--repo` selects the repository holding the ref (`--root` by default) and
-`--json` selects the structured form on every verb. Every command that records
-card state checks the repository, the remote and its push access before its
-first effect, so a command that cannot record posts nothing.
+`otto task-events emit|sync|show` is the whole command surface: `emit` appends
+one typed event (`--plan`, `--task`, `--kind`, `--actor`, with `--commit`,
+`--route`, `--reason`, `--board`, `--meta` carrying the kind's payload), `sync`
+brings the remote ref into the local one and pushes nothing, and `show` prints
+the projected per-task state, with `--json` adding the raw events on every verb.
+`--repo` selects the repository holding the ref (`--root` by default).
+Publication, authority and the refusal rules are "Task event publication" in
+§20 above; the kinds are declared in `otto/task_events.py`.

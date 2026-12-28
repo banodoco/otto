@@ -37,7 +37,7 @@ the record stems the workspace declares; a `task:` scope is
 | Zoom | Scope | Reads | Children |
 | --- | --- | --- | --- |
 | Initiative | no scope at all (the default), or `workspace:<name>` | every release, lane and project | each release, plus any lane or project no release names |
-| Release | `release:<id>` | the release's lanes, their projects and cards | its lanes |
+| Release | `release:<id>` | its lanes, every project it names directly and their cards | its lanes, plus any named project no lane carries |
 | Orchestrator / lane | `lane:<id>` | the lane's projects and cards | its projects |
 | Project / manager | `project:<slug>` | the project's cards | its cards |
 | Card | `task:<project>/<card>` | one card | none |
