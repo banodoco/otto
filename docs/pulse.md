@@ -129,12 +129,22 @@ otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
 
 `--actor` and `--actor-session` must match `from:` and `from_session:`. A plain GitHub comment is not checked, and a malformed one appears only under `GAPS`. For when to post, see [Act on what the pulse shows](../guidance/workstreams/check-in.md#act-on-what-the-pulse-shows).
 
-- `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`
-  or `blocked` when it is one of those; any other stall holds until the scope
-  reads `MOVING`. A `blocked` stall that names pull requests — in `ref:`,
-  `stall:` or `expect:` — is judged about **those** pull requests alone: it
-  clears once they have merged, closed or been replaced, and a block naming none
-  of them no longer holds it.
+- `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`,
+  `blocked` or `bottleneck` when it is one of those; for the first four any other
+  word holds until the scope reads `MOVING`. A `blocked` stall that names pull
+  requests — in `ref:`, `stall:` or `expect:` — is judged about **those** pull
+  requests alone: it clears once they have merged, closed or been replaced, and a
+  block naming none of them no longer holds it.
+- A `bottleneck` stall is judged against the **entry it names**, and is the one
+  case that holds while its scope reads `MOVING`. Write the exact id after the
+  word — `stall: bottleneck card:task:interoperable-packs/PK-15` — with `on:`
+  naming the scope that entry belongs to: it is present while the read lists that
+  id, cleared once the read stops listing it, and unread when the bottleneck could
+  not be computed, whatever the scope's own verdict. It prints beneath the entry
+  it names rather than under the row, and, like every `INTERVENTION`, it is never
+  counted as hearing from the scope: posting one is how a role records what it is
+  doing about the thing the movement hides; see
+  [Act on a bottleneck](../guidance/workstreams/check-in.md#act-on-a-bottleneck).
 - `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post),
   `closed:<owner/repo#N>` (closed without merging after the post, and still
   closed — a merged or reopened pull request does not prove it) or
@@ -325,6 +335,175 @@ Each scope reads as exactly one verdict, decided first-match-wins in this order:
 
 `UNKNOWN` is never a failure of nerve: it means the read cannot support a
 verdict, and `coverage.reasons` names the source, the owner and the repair action.
+
+## Moving but bottlenecked
+
+A verdict says how a scope stands; it never says what its movement hides. A lane
+can merge all day and still queue everything behind one card, one login or one red
+base, so the read carries a second and independent axis: `BOTTLENECKS`. It
+changes no row's `state` — `MOVING` stays `MOVING` — and none of it is a stall, so
+nothing reads `NO RECORDED ACTION` for one. Each entry has one id,
+`<kind>:<subject>`, the same at every zoom, is stored once, and is listed on a row
+as `bottleneck_ids` in `otto.pulse/2`, so a workspace, the lane it names and the
+project under it agree about the same fact.
+
+```text
+BOTTLENECKS  3 · still moving, but work queues behind one thing
+  BASE    astrid-agent release/19/main red ≥6h · 6 live PRs behind it → repair the base first
+  CARD    81/PB-7b · 8 cards wait, 3 start at once · not seen started → staff or split it
+  READY   lane:agent-green · 14 ready, 0 seen taken in 24h → add takers or find the gate
+```
+
+### Card flow — where every open card stands
+
+`Cards now` counts a row's open cards, each in exactly one bucket, first match
+wins, and a card that is completed or removed is in none:
+
+| Bucket | A card is counted here when |
+| --- | --- |
+| `to_tick` | it has landed, the record is not ticked, and nothing newer is outstanding — a live deliverable pull request or later work keeps it out of this bucket |
+| `review` | its work is a live, non-draft deliverable pull request |
+| `running` | it is claimed (readiness `HELD`), or otherwise seen in progress |
+| `parked` | a project or card hold names it |
+| `check` | an unresolved dependency or an unknown task state is all the records prove |
+| `waiting` | another open card is ahead of it |
+| `ready` | nothing open is ahead of it |
+| `idle` | its project is queued, paused or finished — counted once, and not work to take |
+
+`READY` means startable **by the task table**, and nothing more: a card whose plan
+says in prose that it waits on another project's review still counts as ready, so
+read the prose too. Prose waits are reported separately, by the wait reader — a
+`STALE WAIT` names one — and are never folded into this count.
+
+`running` carries a `≥`, and `running_floor` says why, when card starts were not
+observed for every project the read covers; when any project's task table could
+not be read the line reads `Cards now (≥ all)`, and `flow.unread_projects` names
+it, so while that list is nonempty every bucket is a lower bound rather than a
+zero.
+
+### The six kinds
+
+| Kind | Fires when | The move it names |
+| --- | --- | --- |
+| `CARD` | one head holds **7 or more** open cards, spread **1.5 or more abreast** per step behind it | staff or split it |
+| `SERIAL` | a chain **7 or more** steps long, thinner than 1.5 abreast | reorder or overlap |
+| `READY` | **10 or more** ready cards, and ready is at least **10×** what was taken in the last 24h | add takers or find the gate |
+| `REVIEW` | **5 or more** live pull requests wait on one login, and they are at least half the scope's live pull requests | review or delegate |
+| `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
+| `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | one fix frees N lanes |
+
+*Taken* means the cards running, in review, or positively started or landed in the
+last 24 hours, counted once each however they were seen, and an unread taker
+population makes a `READY` entry provisional rather than a proven shortage. A
+head several cards all wait on, where none of them starts on it alone, is a
+**joint gate**: the line says `clear the shared prerequisite first`, because
+staffing a card that frees nothing by landing is not a move. A head that landed
+and was never ticked always names `tick it`, the cheapest unblock there is.
+
+Each zoom computes its own and inherits what is below it:
+
+| Zoom | Computes | Names |
+| --- | --- | --- |
+| Card | nothing | one fact: `Holds 12 cards · 3 start when it lands` |
+| Project | `CARD`, `SERIAL` | every one it computed, the quiet ones included |
+| Lane | `READY`, `REVIEW`, and its projects' | its own, with one evidence line under each |
+| Release | `BASE`, `GATE`, and its lanes' | three loud ones at most, and a count of the rest |
+| Workspace | nothing new | its three loudest, and a count |
+| Portfolio | nothing | a count per workspace, and the worst one |
+
+An entry the read holds back is not an ask, and says why: `not being worked`,
+`in hand a day or less`, `just unblocked`, `Serial: planned order`, or
+`already explained by a louder wait`. A project nobody is working never alarms,
+however long the chain behind its head.
+
+### Planned order: a plan's `**Serial:**` field
+
+A single-writer phase is a decision, not a stall, so declare it in the plan's own
+header rather than in an intervention, which expires within 12 hours:
+
+```text
+**Serial:** PK-4b-core — one writer owns the pack resolver until it lands
+```
+
+The field names **one head** and requires a **nonempty reason**, and it retires by
+itself when that head closes, so it is scoped to the head and never a blanket mute
+for the project. At project zoom the entry then reads `quiet Serial: planned
+order`, so the decision is visible rather than silent, and it never suppresses an
+unrelated fan-out or another kind. It is a `plan.md` header field beside
+`**Waiting on:**`, read from the record's own bold field.
+
+### `gate:` keys — one shared prerequisite, read across lanes
+
+A `GATE` is built from what roles already publish. Core reads each role's latest
+check-in and takes the `gate:` line's key — the text before the first ` | ` or
+` — `, normalised as an identity — and two or more lanes naming one key is a
+`GATE`:
+
+```text
+gate: native-consumer | owner=astrid-lead | receipt=<url> | expect=<url>
+```
+
+The key is a **correlation, never a proven cause**: Core does not interpret it, so
+a shared key says two lanes report the same thing and never that one fix frees all
+of them; the fix is owed by whoever owns the shared prerequisite. Lanes are
+counted once each and dropped from the count once inactive, and a newer check-in
+that names no gate clears the observation rather than adding to it. Only published
+facts are visible: permits and files on a dispatcher's disk are not read.
+
+## Red CI, churn and landings without a pull request
+
+**Head CI is not merge eligibility.** An enriched open pull request line reports
+the head commit's checks — `checks red`, `checks pending`, `checks green` — and
+adds `(also red on base)` only when the complete set of its failing checks was
+proved to fail on its base as well. That remark says where a failure was seen,
+never whose it is: `own`-basis and unproven reds print plainly, a comparison is
+drawn only from a complete list, a check the base never ran leaves the basis empty
+rather than assumed, and a truncated list can prove red but never green. So a red
+head is named as its own problem, and a green one never stands in for a review or
+an approval.
+
+**`head committed`, not `pushed`.** GitHub's `committedDate` is the commit's own
+time, `pushedDate` is deprecated and `updated_at` moves with comments, so the line
+names the head commit's own time as `head committed` and calls it `pushed` only
+where a matched push event proves it. An old commit pushed today therefore reads
+its true commit age.
+
+**`untouched`, not `waiting`.** A review age counts from the later of the pull
+request being opened and its head last moving. The time a reviewer has actually
+been asked needs a timeline read per pull request, so the line says `untouched`
+and means only that nothing moved.
+
+**Churn** is a count, not a state: red, not `also red on base`, open over a day,
+and its head pushed within that day. Reds whose basis could not be proved are
+counted apart from it.
+
+**Base CI.** One line per base read — the trunk of each deliverable repository,
+the bases the policy's `[default]` names, and any base with five or more live pull
+requests — reading `N red`, `all green (N)`, `unread (N)` or `mixed: …`, so a base
+is never silent and never a false green. A red base names its branches, the
+repository that reads it, and `≥` how long it has been red, from the earliest
+failing check seen on the current head: the age is a floor, because an earlier
+head may have been red too. Silence means the document carried no base read.
+
+**Direct landings.** Product that reached an integration branch without a pull
+request counts in `merged_product` and prints beside it as `· N direct`. It is
+credited to a card only when the activity log shows the task branch held that hash
+before the push, so a branch freshly cut from the integration tip is not mistaken
+for one that landed, and one push is one landing however many commits it carries.
+**The number is not comparable with earlier reads**: a release that fast-forwards
+its cards directly steps up on the day the read starts counting them, so compare
+like with like.
+
+**On a broker or a mirror.** A broker `gh` serves REST only and has no repository
+activity log, so direct landings are unread there and a mirror tip is never
+counted as one: the read says what it can prove and no more. Base CI is a bounded
+side read — a dozen requests at most, two at a time, `/check-runs` first and
+`/status` only when no run failed — and it never holds up the document: when the
+board reads finish, queued calls are cancelled, at most the two in flight are
+waited for, and the rest read `unread`. Reading either surface needs the worker
+App's **Checks: read** and **Commit statuses: read**; where they are not granted a
+base reads `unread` rather than green, and the App is never widened without the
+owner's decision.
 
 ## Coverage, honesty and alerts
 
