@@ -39,7 +39,8 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(parse_message(MESSAGE), message)
         self.assertEqual(format_message(message), MESSAGE)
         self.assertEqual(set(board_types()),
-                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "DEEP"})
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "DEEP",
+                          "INTERVENTION"})
         for name in board_types():
             with self.subTest(name=name):
                 candidate = replace(message, message_type=name)
@@ -73,7 +74,7 @@ class BoardTests(unittest.TestCase):
                     validate_body_form(replace(message,
                                                body=body.replace(f"{field}: ", "unknown: ", 1)))
         self.assertEqual(set(board_types()) - {"DEEP"},
-                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED"})
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "INTERVENTION"})
 
     def test_extended_type_round_trips(self):
         extra = {"READY-PROOF": "The author's exact candidate and proof."}

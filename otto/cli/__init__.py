@@ -2618,6 +2618,38 @@ def _supported(func, **candidates):
     return {name: value for name, value in candidates.items() if name in parameters}
 
 
+def _board_codec(workspace):
+    """The board parsers ``otto.pulse/2`` reads posts with, bound from the board pack."""
+    from ..packs.boards.boards import BoardFormatError, continuation_link, parse_message
+    from ..packs.boards.comms import (RESOLUTION_MESSAGE_TYPES, parse_field_block,
+                                      parse_intervention)
+    from ..packs.boards.correspondence import outstanding
+    from ..packs.boards.health import ObservedMessage, health_settings
+    from ..pulse_events import BoardCodec
+    from ..runtime.lead_digest import comment_entry
+    from ..runtime.schedules import derive_routes
+
+    def waiting(posts, *, role, run, now):
+        """``request id -> receipt`` for what ``role`` still waits on, as ``board outstanding``."""
+        observations = []
+        for post in posts:
+            try:
+                message = parse_message(post.body,
+                                        extra_types=workspace.config.board_type_extensions)
+            except BoardFormatError:
+                continue
+            observations.append(ObservedMessage(
+                message=message, comment_id=post.comment_id,
+                segment_issue=int(post.board.rpartition("#")[2]), author=post.author or None,
+                observed_at=post.at, url=post.url, body=message.body))
+        report = outstanding(observations, health_settings(), role=role, run=run, now=now)
+        return {row["message_id"]: row["root_ref"] for row in report["rows"]
+                if row["group"] == "waiting"}
+
+    return BoardCodec(comment_entry, parse_field_block, continuation_link,
+                      RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting)
+
+
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
                 windows=None, viewer=None, progress=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers.
@@ -2631,17 +2663,12 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     from datetime import datetime, timezone
     from functools import partial
     from .. import adherence, gh
-    from ..packs.boards.boards import continuation_link
-    from ..packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
     from ..packs.delivery import dispatch_types
     from ..declarations import Invocation, load_rule_registry
     from ..packs.delivery.dispatch_types import workspace_scope_graph
     from ..packs.delivery.dispatch_views import Window
     from ..pulse import duration, read_pulse
-    from ..pulse_events import BoardCodec
     from ..runtime.lanes import CONTROL_ENV
-    from ..runtime.lead_digest import comment_entry
-    from ..runtime.schedules import derive_routes
 
     spans = tuple(windows) if windows else ((window,) if isinstance(window, str) else tuple(window))
     end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
@@ -2659,8 +2686,7 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         dates=dates or partial(gh.commit_dates, operation="branch-tips"),
         adherence=adherence, contracts=dispatch_types,
         control_dir=os.environ.get(CONTROL_ENV), progress=progress,
-        board_codec=BoardCodec(comment_entry, parse_field_block, continuation_link,
-                               RESOLUTION_MESSAGE_TYPES, derive_routes))
+        board_codec=_board_codec(workspace))
     if "windows" in inspect.signature(read_pulse).parameters:
         return read_pulse(workspace, scope=scope, windows=spans,
                           viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)
@@ -2762,13 +2788,20 @@ def _pulse_command(args) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         return _pulse_load_failure(args, exc)
     progress(f"reading {args.scope or 'the workspace'} for {viewer} over {','.join(windows)}")
-    report = _read_pulse(workspace, scope=args.scope, windows=windows, at=args.at,
-                         viewer=viewer, progress=progress)
+    from ..pulse_events import UnknownViewer
+    try:
+        report = _read_pulse(workspace, scope=args.scope, windows=windows, at=args.at,
+                             viewer=viewer, progress=progress)
+    except UnknownViewer as exc:
+        emitter.err(f"otto pulse: {exc}")
+        return 2
     if args.json:
         document = report.to_json() if hasattr(report, "to_json") \
             else json.dumps(report, indent=2, sort_keys=True)
         emitter.out(document)
         return 0
+    # The reader resolved an alias to its role; render for that role, not the spelling.
+    viewer = getattr(report, "viewer", viewer)
     emitter.out(render_pulse(report, **_supported(render_pulse, full=args.full, viewer=viewer)))
     return 0
 
@@ -3246,11 +3279,45 @@ def _tail_view(result, tail: int):
     return messages, proposed
 
 
+def _intervention_history(repo: str, issue: int, message, extra_types) -> list:
+    """The records already on the board for this repeat's loop, for its write-time check."""
+    from datetime import datetime
+    from .. import gh
+    from ..packs.boards.comms import intervention_history, parse_field_block
+
+    origin = parse_field_block(message.body).get("origin", "").strip("`<>")
+    if not origin:
+        return []  # a first attempt has no history
+    comments = []
+    try:
+        for page in range(1, 11):
+            rows = gh.read(f"/repos/{repo}/issues/{issue}/comments?per_page=100&page={page}")
+            comments.extend(rows)
+            if len(rows) < 100:
+                break
+        if not any(row.get("html_url") == origin for row in comments):
+            linked = re.fullmatch(
+                r"https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+#issuecomment-(\d+)", origin)
+            if linked:
+                comments.append(gh.read(f"/repos/{linked[1]}/issues/comments/{linked[2]}"))
+    except (OSError, RuntimeError, ValueError) as exc:
+        emitter.err(f"otto: intervention warning: earlier attempts unread, not checked: {exc}")
+        return []
+    return intervention_history(
+        [(row.get("body") or "", row.get("html_url") or "",
+          datetime.fromisoformat(row["created_at"]))
+         for row in comments
+         if row.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
+         or row.get("performed_via_github_app")],
+        run=message.run, origin=origin, extra_types=extra_types)
+
+
 def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
                          observe=None) -> tuple[str, ...]:
     """Refuse a malformed authored body **before** any write, and evaluate its gates.
 
-    Four checks, all on human-authored bodies only: a ``DEEP`` record must go to
+    An ``INTERVENTION`` is refused when :func:`otto.packs.boards.checkin.lint_intervention`
+    finds a problem. Four further checks, all on human-authored bodies only: a ``DEEP`` record must go to
     the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
     ``FLOW:`` lines must be well-formed, an authored check-in body must be
     structurally sound (:func:`otto.packs.boards.comms.lint_authored_checkin` — a malformed
@@ -3275,6 +3342,7 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
     proving the downstream task complete, and an API failure, a missing page or
     insufficient permission is ``unknown`` — never ``cleared``.
     """
+    from datetime import datetime, timezone
     from ..packs.boards import comms as comms_module
 
     log = workspace.config.deep_dive_log if workspace is not None else None
@@ -3288,6 +3356,17 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
             raise ValueError("REFUSED: malformed check-in — " + "; ".join(problems))
         emitter.err(f"otto: check-in lint warning (advisory; {message.message_type} posted anyway) — "
               + "; ".join(problems))
+    if message.message_type == comms_module.INTERVENTION_TYPE:
+        repo, _, issue = target.rpartition("#")
+        prior = _intervention_history(
+            repo, int(issue), message,
+            workspace.config.board_type_extensions if workspace else None)
+        problems, warnings = comms_module.lint_authored_intervention(
+            message, now=datetime.now(timezone.utc), prior=prior)
+        if problems:
+            raise ValueError("REFUSED: malformed INTERVENTION — " + "; ".join(problems))
+        for warning in warnings:
+            emitter.err(f"otto: intervention warning: {warning}")
     if not gate_facts:
         return ()
     return comms_module.gate_report(gate_facts, observe=observe)

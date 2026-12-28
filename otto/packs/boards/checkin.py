@@ -36,15 +36,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
-from datetime import datetime, timezone
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 __all__ = [
     "CHECK_IN", "CHECK_IN_FIELDS", "DEEP_FIELDS", "EVIDENCE_FIELDS", "EVIDENCE_LINE",
-    "FLOW", "FLOW_DECISIONS", "blocker_identities", "is_unchanged",
-    "lint_checkin", "lint_flow_lines", "normalize_identity", "parse_checkin",
-    "parse_evidence", "parse_flow", "parse_pulse", "render_checkin",
+    "FLOW", "FLOW_DECISIONS", "INTERVENTION_DEADLINE_MAX", "INTERVENTION_FIELDS",
+    "blocker_identities", "is_unchanged", "lint_checkin", "lint_flow_lines",
+    "lint_intervention", "normalize_identity", "parse_checkin", "parse_evidence",
+    "parse_flow", "parse_intervention", "parse_pulse", "render_checkin",
     "render_dive_brief", "render_flow",
 ]
 
@@ -414,3 +415,98 @@ def render_dive_brief(*, pass_no: int, scope: str, boards, window: str,
             "Git/GitHub record before writing the one DEEP record.",
         ]
     return "\n".join(lines)
+
+
+# --- INTERVENTION: an action launched on a stall, with the proof it expects ---
+
+#: The fields an ``INTERVENTION`` body must carry; ``owner``, ``ref``, ``receipt``,
+#: ``request`` and ``origin`` are optional.
+INTERVENTION_FIELDS = ("on", "stall", "do", "expect", "deadline")
+#: How far ahead of its post a deadline may be set.
+INTERVENTION_DEADLINE_MAX = timedelta(hours=12)
+#: Scopes and proofs one record may name.
+_INTERVENTION_LIST_MAX = 5
+_SCOPE = re.compile(r"(?:workspace|release|lane|project):[\w.-]+|task:[\w.-]+/[\w.-]+")
+#: The proofs a reader can check independently of whoever posted the record.
+_PROOF = re.compile(r"pr:([\w.-]+/[\w.-]+#[1-9]\d*)|card:([\w.-]+/[\w.-]*\w)")
+_DEFERRED_PROOF = re.compile(r"(ci|placed|tag):")
+
+
+def _tokens_of(value: str) -> list[str]:
+    return [token for token in re.split(r"[,\s]+", value.strip()) if token]
+
+
+def parse_intervention(fields: Mapping[str, str], posted_at: datetime, *,
+                       skew: timedelta = timedelta()) -> dict:
+    """One ``INTERVENTION`` field block, typed, or ``ValueError`` saying why not.
+
+    ``on`` is one or more scopes; ``expect`` one or more of
+    ``pr:<owner/repo#N>`` (that pull request merges) and
+    ``card:<project>/<card>`` (that card starts or lands), all of which must
+    come true; ``deadline`` an instant with an offset, after ``posted_at`` and
+    within :data:`INTERVENTION_DEADLINE_MAX` of it (``skew`` forgives a reader
+    whose clock differs from the writer's).
+    """
+    missing = [name for name in INTERVENTION_FIELDS if not fields.get(name, "").strip()]
+    if missing:
+        raise ValueError("missing " + ", ".join(f"{name}:" for name in missing))
+    scopes = _tokens_of(fields["on"])
+    if not 0 < len(scopes) <= _INTERVENTION_LIST_MAX or not all(map(_SCOPE.fullmatch, scopes)):
+        raise ValueError(f"on: {fields['on']!r} must name up to {_INTERVENTION_LIST_MAX} scopes "
+                         "(lane:x, project:y, task:y/Z)")
+    proofs = []
+    for token in _tokens_of(fields["expect"]):
+        match = _PROOF.fullmatch(token)
+        if match is None:
+            if _DEFERRED_PROOF.match(token):
+                raise ValueError(f"expect: {token!r}: ci:, placed: and tag: proofs are not "
+                                 "verified yet; use pr: or card:")
+            raise ValueError(f"expect: {token!r} is not pr:<owner/repo#N> or card:<project>/<card>")
+        proofs.append(("pr", match[1]) if match[1] else ("card", match[2]))
+    if not 0 < len(proofs) <= _INTERVENTION_LIST_MAX:
+        raise ValueError(f"expect: must name 1 to {_INTERVENTION_LIST_MAX} proofs")
+    text = fields["deadline"].strip()
+    try:
+        deadline = datetime.fromisoformat(text)
+    except ValueError:
+        deadline = None
+    if deadline is None or deadline.tzinfo is None:
+        raise ValueError(f"deadline: {text!r} is not an instant with an offset "
+                         "(YYYY-MM-DDTHH:MMZ)")
+    deadline = deadline.astimezone(timezone.utc)
+    if deadline <= posted_at - skew:
+        raise ValueError(f"deadline: {text} is not after the post")
+    if deadline - posted_at > INTERVENTION_DEADLINE_MAX + skew:
+        hours = int(INTERVENTION_DEADLINE_MAX.total_seconds() // 3600)
+        raise ValueError(f"deadline: {text} is more than {hours}h ahead")
+    optional = {name: fields.get(name, "").strip().strip("`<>")
+                for name in ("owner", "ref", "receipt", "request", "origin")}
+    return {"on": tuple(dict.fromkeys(scopes)), "stall": fields["stall"].strip(),
+            "do": fields["do"].strip(), "proofs": tuple(dict.fromkeys(proofs)),
+            "deadline": deadline, **optional}
+
+
+def lint_intervention(fields: Mapping[str, str], *, now: datetime,
+                      prior: Sequence[Mapping] = ()) -> tuple[list[str], list[str]]:
+    """``(problems, warnings)`` for an ``INTERVENTION`` about to be posted at ``now``.
+
+    ``prior`` holds the parsed records already on the board for the same run and
+    ``origin``, oldest first. Once one has passed its deadline, a repeat must
+    change ``do:`` or ``owner:``; the third attempt is warned about. Attempts are
+    counted from those records, never from anything the author declares.
+    """
+    try:
+        record = parse_intervention(fields, now)
+    except ValueError as exc:
+        return [str(exc)], []
+    problems, warnings = [], []
+    if prior:
+        last = prior[-1]
+        same = all(normalize_identity(record[key]) == normalize_identity(last[key])
+                   for key in ("do", "owner"))
+        if same and last["deadline"] < now:
+            problems.append("the last attempt missed its deadline: change do: or owner: "
+                            "instead of repeating it")
+    if len(prior) >= 2:
+        warnings.append(f"attempt {len(prior) + 1} on this stall: consider escalating it")
+    return problems, warnings

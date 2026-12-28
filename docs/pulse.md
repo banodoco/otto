@@ -29,9 +29,13 @@ console script installed.
   spends a single network read.
 - **`--for <role>`** names the reader: `owner` (the default), `chairman`, an
   initiative, release or lane lead, a project manager, or `@login` for a person.
+  A lane id (`--for templates`) reads as that lane's orchestrator, and a code
+  owner's `@login` as `owner`. A name no role could answer to is refused with
+  exit 2 before anything is read from GitHub.
   The read is personal, not generic — a row whose open ask is the viewer's reads
   **`NEEDS YOU`**, and every other row reads **`WAITING ON`** its own owner, so
-  each role sees the line that is actually theirs to move first.
+  each role sees the line that is actually theirs to move first. When a board was
+  not read whole, it says `NEEDS YOU  unread (N boards)`, never `nothing`.
 - **`--full`** asks for every row the compact layout folds away, so a reader can
   drill the whole way down instead of the first few rows per section.
 - **`--json`** emits the machine document (`schema = "otto.pulse/2"`), the same
@@ -65,6 +69,58 @@ A scope the workspace does not declare is refused as `unknown scope …` (exit 1
 before a single network read is spent. Grouping coarser than the scope is refused
 and a leaf scope returns itself. A workspace with no declared deliverable
 repository reads `UNKNOWN`, never a fabricated verdict.
+
+## Stalls and what is being done about them
+
+A stalled row, an open block and a stale wait each show what is recorded about
+them directly underneath, or `NO RECORDED ACTION`. When a board was not read
+whole, or an older intervention could not be followed, they read
+`acting: unknown` instead.
+
+To record an action, post an `INTERVENTION` to a board. It is informational, so
+it asks nobody for anything, and it never counts as hearing from a stalled scope.
+
+```text
+run: <run>
+message_id: <id>
+from: <role>
+to: all
+type: INTERVENTION
+reply_to: none
+
+on: lane:templates
+stall: silent
+do: restart the lane orchestrator
+expect: pr:my-org/my-app#41
+deadline: 2027-01-05T18:00Z
+```
+
+- `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`
+  or `blocked` when it is one of those; any other stall holds until the scope
+  reads `MOVING`.
+- `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post) or
+  `card:<project>/<card>` (started or landed after it, as a task event or a
+  repository change shows; a board post does not count). Several are comma
+  separated, and all must happen. `ci:`, `placed:` and `tag:` are not accepted.
+- `deadline` is at most 12 hours ahead. Two minutes after it the action reads
+  `LATE`.
+- Optional: `owner:`; `ref:` (the block's comment URL, or the pull request the
+  stall is about); `receipt:` (a pull request, commit, workflow run or task that
+  proves the action was launched); `request:` (the `REQUEST` that delegated it);
+  `origin:` (the first attempt's comment URL, on a repeat).
+
+The line reads `acted` with a verified launch receipt, `asked` with an open
+routed `REQUEST`, and otherwise `reported`. It reads `WORKED` only when the proof
+has come true **and** the stall is gone; if the stall remains, it reads
+`fix landed … ago, still silent · NO RECORDED ACTION`. An edited post reads as
+unknown. After a missed deadline, a repeat must change `do:` or `owner:`, and the
+third attempt is warned about. A check-in line `intervention: <comment URL>`
+keeps a loop older than the read in view.
+
+A lane whose own work is moving still shows each project under it whose
+intervention is late or not working. The compact workspace, release and lane
+layouts stay within 45 lines: late and unknown actions are kept longest, and a
+last line counts what was folded.
 
 ## Five zoom levels
 
@@ -145,7 +201,7 @@ Each scope reads as exactly one verdict, decided first-match-wins in this order:
 | --- | --- |
 | `UNKNOWN` | A required source is missing or incomplete; the positive evidence that was read stays listed |
 | `JAMMED` | A review has waited past twice the cadence and nothing has been accepted |
-| `MOVING` | Something advanced in this window (rendered `MOVING, NOTHING LANDED` when nothing reached `accepted` or `live`) |
+| `MOVING` | Something advanced in this window (rendered `MOVING, NOTHING LANDED` when nothing reached `accepted` or `live`). In `otto.pulse/2` a lane or release needs a merge within 3h, or within the narrowest window when that is wider |
 | `DRY` | Nothing is waiting on anything and nothing is actionable |
 | `GATED` | Work is waiting, and every wait names an owner and an action |
 | `QUIET` | Actionable work exists but is not moving, or fewer than three wakes served it |

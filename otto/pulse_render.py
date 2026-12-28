@@ -16,6 +16,9 @@ The dense layouts obey the vocabulary of the document they read:
   prints a microsecond timestamp.
 * Detail is folded, not dropped: ``full=True`` expands quiet scopes, every gap and
   each active row down to its cards, all from the one document already read.
+* What is being done about a stall prints directly under its row, block, pull
+  request or card. A compact workspace or lane layout stays within :data:`HEIGHT`
+  lines: late and unknown actions are kept longest and what it folds is counted.
 """
 from __future__ import annotations
 
@@ -23,11 +26,17 @@ from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .pulse_events import DEFAULT_VIEWER, PULSE_SCHEMA_V2, PulseV2
+from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, NO_ACTION, PULSE_SCHEMA_V2, WORKED_SHOWN,
+                           PulseV2, acting_known, age_text, intervention_phrase,
+                           intervention_urgency)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
 WIDTH = 100
+#: The most lines a compact workspace, release or lane layout takes.
+HEIGHT = 45
+#: How readily a line folds past :data:`HEIGHT`: never, then the higher first.
+_KEEP, _ASK, _URGENT, _ROW, _ACTION, _DETAIL = range(6)
 #: ``None`` reads as this, never as ``0``.
 DASH = '\u2013'
 #: Where a card's tick state was never read.
@@ -101,28 +110,6 @@ def _stamp(value, *, date=True):
     if at is None:
         return DASH
     return at.strftime('%d %b %H:%MZ' if date else '%H:%MZ')
-
-
-def _age(seconds):
-    """``3h54m``: whole seconds, rounded to the two units a human reads."""
-    if seconds is None:
-        return DASH
-    days, rest = divmod(int(seconds), 86400)
-    hours, rest = divmod(rest, 3600)
-    minutes, secs = divmod(rest, 60)
-    if days:
-        hours += 1 if minutes >= 30 else 0
-        if hours == 24:
-            days, hours = days + 1, 0
-        return f'{days}d{hours}h'
-    if hours:
-        minutes += 1 if secs >= 30 else 0
-        if minutes == 60:
-            hours, minutes = hours + 1, 0
-        return f'{hours}h{minutes}m'
-    if minutes:
-        return f'{minutes}m'
-    return f'{secs}s'
 
 
 def _value(value, partial=False):
@@ -204,31 +191,43 @@ def _ask_lines(doc, viewer, full):
     asks = list(doc.get('asks') or ())
     needs = [ask for ask in asks if viewer in (ask.get('owners') or ())]
     waits = [ask for ask in asks if viewer not in (ask.get('owners') or ())]
-    lines = [f'NEEDS YOU  {_plural(len(needs), "ask")}' if needs else 'NEEDS YOU  nothing']
+    unread = _unread(doc)
+    if needs:
+        lines = [f'NEEDS YOU  {_plural(len(needs), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
+    else:
+        lines = [f'NEEDS YOU  {unread or "nothing"}']
     shown = needs if full else needs[:ASK_LIMIT]
     for ask in shown:
         lines.append('  ' + _ask_text(ask))
     if len(needs) > len(shown):
         lines.append(f'  +{len(needs) - len(shown)} more (--full)')
-    lines.append(_waiting_line(waits, viewer, full))
+    lines.append(_waiting_line(waits, viewer, full, unread))
     return lines
+
+
+def _unread(doc) -> str:
+    """Empty when every board was read, so that no ask can be read as no ask."""
+    count = doc.get('boards_unread', 0)
+    if count == 0:
+        return ''
+    return f'unread ({_plural(count, "board")})' if count else 'unread (no board read)'
 
 
 def _ask_text(ask):
     subject = ask.get('subject') or ''
     action = ask.get('action') or ''
-    return _clip(f'{_short_ref(ask.get("ref"))}  {subject} · {_age(ask.get("age_s"))}'
+    return _clip(f'{_short_ref(ask.get("ref"))}  {subject} · {age_text(ask.get("age_s"))}'
                  f'  \u2192  {action}', WIDTH - 2)
 
 
-def _waiting_line(waits, viewer, full):
+def _waiting_line(waits, viewer, full, unread):
     owed = Counter()
     for ask in waits:
         for owner in sorted(set(ask.get('owners') or ())):
             if owner != viewer:
                 owed[owner] += 1
     if not owed:
-        return 'WAITING ON  nothing owed by other roles'
+        return f'WAITING ON  {unread or "nothing owed by other roles"}'
     ranked = sorted(owed.items(), key=lambda item: (-item[1], item[0]))
     shown = ranked if full else ranked[:ROLE_LIMIT]
     body = ' · '.join(f'{role} {count}' for role, count in shown)
@@ -274,16 +273,97 @@ def _short_gap(gap):
     return str(gap).split(':')[0].strip()
 
 
+# --- what is being done, and the line budget ----------------------------------------
+
+def _entries(lines, priority=_KEEP, kind='', head=1):
+    """``lines`` as budget entries; the first ``head`` are never folded."""
+    return [(_KEEP if index < head else priority, line, kind) for index, line in enumerate(lines)]
+
+
+def _fit(entries, full):
+    """The lines of ``entries`` within :data:`HEIGHT`, saying what was folded."""
+    if full or len(entries) <= HEIGHT:
+        return [line for _, line, _ in entries]
+    foldable = sorted((index for index, entry in enumerate(entries) if entry[0] != _KEEP),
+                      key=lambda index: (-entries[index][0], -index))
+    folded = set(foldable[:len(entries) - HEIGHT + 1])
+    counts = Counter(entries[index][2] for index in sorted(folded))
+    lines = [entry[1] for index, entry in enumerate(entries) if index not in folded]
+    lines.append('FOLDED  ' + ' \u00b7 '.join(_plural(n, f'{kind} line'.lstrip()) for kind, n in counts.items())
+                 + ' (--full)')
+    return lines
+
+
+class _Actions:
+    """The document's interventions, each printed once, where it is most use."""
+
+    def __init__(self, doc, full):
+        self.full = full
+        self.rows = {row['id']: row for row in doc.get('interventions') or ()}
+        self.printed = set()
+        # Ones naming a listed block or stale wait exactly print there, not under its scope's row.
+        blocks = {b.get('receipt') for b in doc.get('blockers') or () if not b.get('resolved')} - {None, ''}
+        waits = {(w.get('ref'), w.get('scope')) for w in doc.get('stale_waits') or ()}
+        self.elsewhere = {iid for iid, item in self.rows.items() if item['ref'] in blocks
+                          or any((item['ref'], scope) in waits for scope in item['on_scopes'])}
+        self.missing = NO_ACTION if acting_known(doc.get('boards_unread', 0),
+                                                 doc.get('gaps') or ()) else ACTION_UNKNOWN
+
+    def line(self, iid, indent, scope=None):
+        """The entry for ``iid``; one bubbled up to ``scope`` says where it is stuck."""
+        item = self.rows.get(iid)
+        if item is None or iid in self.printed or not self.full and item['state'] == 'WORKED' \
+                and item['fixed_ago_s'] > WORKED_SHOWN.total_seconds():
+            return []
+        self.printed.add(iid)
+        text = intervention_phrase(item)
+        bubbled = bool(scope) and scope not in item['on_scopes']
+        if bubbled:
+            if not (item['fixed_ago_s'] is not None and item['still']):
+                text = f"still {item['still'] or 'stalled'} \u00b7 {text}"
+            text = f"{', '.join(item['on_scopes'])} {text}"
+        # A parent's own movement never outranks what is stuck under it.
+        priority = _URGENT if bubbled or intervention_urgency(item) <= 2 else _ACTION
+        return [(priority, _clip(f'{indent}\u21b3 {text}'), 'action')]
+
+    def under(self, row, indent):
+        """What prints under one summary or child row."""
+        entries = []
+        if row.get('action') in (NO_ACTION, ACTION_UNKNOWN):
+            priority = _ACTION if row['action'] == NO_ACTION else _URGENT
+            entries.append((priority, f'{indent}\u21b3 {row["action"]}', 'action'))
+        scope = row.get('scope')
+        for iid in row.get('action_ids') or ():
+            if iid not in self.elsewhere or scope not in self.rows.get(iid, {}).get('on_scopes', (scope,)):
+                entries.extend(self.line(iid, indent, scope))
+        return entries
+
+    def about(self, matches, indent):
+        """What prints under a block, wait, pull request or card: ``(entries, any recorded)``."""
+        found = [iid for iid, item in self.rows.items() if matches(item)]
+        return [entry for iid in found for entry in self.line(iid, indent)], bool(found)
+
+    def about_stall(self, matches, indent):
+        entries, recorded = self.about(matches, indent)
+        if recorded:
+            return entries
+        priority = _ACTION if self.missing == NO_ACTION else _URGENT
+        return [(priority, f'{indent}\u21b3 {self.missing}', 'action')]
+
+
 # --- workspace / release / unplaced -------------------------------------------------
 
 def _workspace_view(doc, *, full, viewer):
-    lines = [_workspace_header(doc)]
-    lines.extend(_summary_block(doc))
-    lines.extend(_ask_lines(doc, viewer, full))
-    lines.extend(_rollup_lines(doc, full))
-    lines.extend(_landed_lines(doc, full))
-    lines.extend(_gap_lines(doc, full))
-    return _finish(lines)
+    actions = _Actions(doc, full)
+    entries = _entries([_workspace_header(doc), *_summary_block(doc)], head=9)
+    entries.extend(actions.under(doc.get('summary') or {}, '  '))
+    entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
+    entries.extend(_rollup_entries(doc, full, actions))
+    entries.extend(_blocked_entries(doc, full, actions))
+    entries.extend(_stale_entries(doc, actions))
+    entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
+    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    return _finish(_fit(entries, full))
 
 
 def _workspace_header(doc):
@@ -341,11 +421,11 @@ def _open_summary(doc):
         parts.append(f'stale backlog {stale}')
     if ages:
         row, age = max(ages, key=lambda item: item[1])
-        parts.append(f'oldest #{row.get("pr_number")} {_age(age)}')
+        parts.append(f'oldest #{row.get("pr_number")} {age_text(age)}')
     return ' · '.join(parts)
 
 
-def _rollup_lines(doc, full):
+def _rollup_entries(doc, full, actions):
     """The release/lane rollup: active rows first, quiet scopes folded."""
     children = list(doc.get('children') or ())
     groups = OrderedDict()
@@ -354,33 +434,38 @@ def _rollup_lines(doc, full):
             groups.setdefault(str(row.get('parent') or 'no lane'), []).append(row)
     projects = [row for row in children
                 if row.get('kind') in ('project', 'unplaced')]
-    lines = ['RELEASE / LANE']
+    entries = [(_KEEP, 'RELEASE / LANE', '')]
     for release, rows in groups.items():
-        lines.extend(_group_lines(doc, release, rows, full))
+        entries.extend(_group_entries(doc, release, rows, full, actions))
     if projects:
-        lines.extend(_group_lines(doc, 'no lane', projects, full))
-    return lines
+        entries.extend(_group_entries(doc, 'no lane', projects, full, actions))
+    return entries
 
 
-def _group_lines(doc, label, rows, full):
+def _group_entries(doc, label, rows, full, actions):
     active = [row for row in rows if row.get('active', True)]
     quiet = [row for row in rows if not row.get('active', True)]
-    lines = []
     if not active:
-        return [_clip(f'{label}   {_plural(len(quiet), "quiet scope")} (--full)')]
-    lines.append(_clip(_group_header(label, active)))
+        return [(_DETAIL, _clip(f'{label}   {_plural(len(quiet), "quiet scope")} (--full)'), 'quiet-scope')]
+    entries = []
     for row in active:
-        lines.append(_row_line(row))
+        under = actions.under(row, '      ')
+        # A row is never folded before what is printed under it.
+        priority = min([_ROW, *(entry[0] for entry in under)])
+        entries.append((priority, _row_line(row), 'row'))
         if row.get('landed_for_others'):
             others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
-            lines.append(_clip(f'      landed for others: {others}'))
-        lines.extend(_card_lines(doc, row, full, indent='      '))
+            entries.append((_DETAIL, _clip(f'      landed for others: {others}'), 'landed-for-others'))
+        entries.extend((_DETAIL, line, 'card') for line in _card_lines(doc, row, full, indent='      '))
+        entries.extend(under)
+    header = (min(entry[0] for entry in entries if entry[2] == 'row'),
+              _clip(_group_header(label, active)), 'release')
     if quiet:
         if full:
-            lines.extend(_row_line(row) for row in quiet)
+            entries.extend((_DETAIL, _row_line(row), 'row') for row in quiet)
         else:
-            lines.append(f'  +{_plural(len(quiet), "quiet scope")} (--full)')
-    return lines
+            entries.append((_DETAIL, f'  +{_plural(len(quiet), "quiet scope")} (--full)', 'quiet-scope'))
+    return [header, *entries]
 
 
 def _group_header(label, rows):
@@ -406,7 +491,7 @@ def _row_line(row, indent='  '):
     return _clip(f'{indent}{str(row.get("state") or "?"):<9} {str(row.get("scope") or ""):<36}'
                  f' {merged}  {_value(row.get("in_progress_cards")):>3}'
                  f' {_value(row.get("open_prs")):>4} {_value(row.get("wakes")):>5}'
-                 f'  {_age(row.get("last_heard_s"))}')
+                 f'  {age_text(row.get("last_heard_s"))}')
 
 
 def _card_lines(doc, row, full, indent=''):
@@ -430,20 +515,24 @@ def _card_lines(doc, row, full, indent=''):
 
 def _lane_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
-    lines = [_lane_header(doc)]
-    lines.append(_field('Merged', _cells(_series(summary, 'merged_product'))
-                        + f"   records {' / '.join(_series(summary, 'merged_records'))}"))
-    lines.append(_field('Wakes', _cells([_value(counts.get('wakes'), bool(counts.get('partial')))
-                                         for counts in summary.get('windows') or ()])
-                        + f'   last heard {_age(summary.get("last_heard_s"))}'
-                          f'   WIP {_value(summary.get("in_progress_cards"))}'))
-    lines.extend(_ask_lines(doc, viewer, full))
-    lines.extend(_project_rows(doc, full))
-    lines.extend(_landed_lines(doc, full))
-    lines.extend(_open_lines(doc, full))
-    lines.extend(_blocked_lines(doc, full))
-    lines.extend(_gap_lines(doc, full))
-    return _finish(lines)
+    actions = _Actions(doc, full)
+    entries = _entries([
+        _lane_header(doc),
+        _field('Merged', _cells(_series(summary, 'merged_product'))
+               + f"   records {' / '.join(_series(summary, 'merged_records'))}"),
+        _field('Wakes', _cells([_value(counts.get('wakes'), bool(counts.get('partial')))
+                                for counts in summary.get('windows') or ()])
+               + f'   last heard {age_text(summary.get("last_heard_s"))}'
+                 f'   WIP {_value(summary.get("in_progress_cards"))}')], head=3)
+    entries.extend(actions.under(summary, '  '))
+    entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
+    entries.extend(_project_entries(doc, full, actions))
+    entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
+    entries.extend(_open_entries(doc, full, actions))
+    entries.extend(_blocked_entries(doc, full, actions))
+    entries.extend(_stale_entries(doc, actions))
+    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    return _finish(_fit(entries, full))
 
 
 def _lane_header(doc):
@@ -453,17 +542,20 @@ def _lane_header(doc):
                  f' · as of {_stamp(doc.get("generated_at"), date=False)}')
 
 
-def _project_rows(doc, full):
+def _project_entries(doc, full, actions):
     rows = [row for row in doc.get('children') or () if row.get('kind') == 'project']
-    lines = ['PROJECT']
+    entries = [(_KEEP, 'PROJECT', '')]
     if not rows:
-        return lines + ['  nothing']
+        return entries + [(_KEEP, '  nothing', '')]
     active = [row for row in rows if row.get('active', True)]
     for row in (rows if full else active):
-        lines.append(_project_row(doc, row))
+        under = actions.under(row, '      ')
+        entries.append((min([_ROW, *(entry[0] for entry in under)]), _project_row(doc, row), 'row'))
+        entries.extend(under)
     if len(rows) > len(active) and not full:
-        lines.append(f'  +{_plural(len(rows) - len(active), "quiet scope")} (--full)')
-    return lines
+        entries.append((_DETAIL, f'  +{_plural(len(rows) - len(active), "quiet scope")} (--full)',
+                        'quiet-scope'))
+    return entries
 
 
 def _project_row(doc, row):
@@ -480,37 +572,45 @@ def _project_row(doc, row):
                  f' · HOLD {widest.get("verdicts_hold", 0)}')
 
 
-def _open_lines(doc, full):
+def _open_entries(doc, full, actions):
     rows = list(doc.get('open_prs') or ())
     if not rows:
-        return ['OPEN  none']
-    lines = [f'OPEN  {_plural(len(rows), "pull request")}']
+        return [(_KEEP, 'OPEN  none', '')]
+    entries = [(_KEEP, f'OPEN  {_plural(len(rows), "pull request")}', '')]
     shown = rows if full else rows[:LANDED_LIMIT]
     for row in shown:
-        age = _age(_elapsed(doc.get('generated_at'), row.get('at')))
+        age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
         flags = ' draft' if row.get('draft') else ''
-        lines.append(_clip(f'  {_short_ref(row.get("id"))}  {age:<7}{flags}'
-                           f'  {row.get("note") or "waiting"}', WIDTH - 2))
+        entries.append((_ROW, _clip(f'  {_short_ref(row.get("id"))}  {age:<7}{flags}'
+                                    f'  {row.get("note") or "waiting"}', WIDTH - 2), 'pull request'))
+        under, _ = actions.about(lambda item: row.get('id') == item['ref'] or any(
+            p['kind'] == 'pr' and p['target'] == row.get('id') for p in item['proofs']), '    ')
+        entries.extend(under)
     if len(rows) > len(shown):
-        lines.append(f'  +{len(rows) - len(shown)} more (--full)')
-    return lines
+        entries.append((_DETAIL, f'  +{len(rows) - len(shown)} more (--full)', ''))
+    return entries
 
 
-def _blocked_lines(doc, full):
+def _blocked_entries(doc, full, actions):
     rows = list(doc.get('blockers') or ())
     if not rows:
         return []
     open_rows = [row for row in rows if not row.get('resolved')]
     resolved = len(rows) - len(open_rows)
     if not open_rows and not full:
-        return [f'BLOCKED  none open   ({resolved} resolved)']
-    lines = [f'BLOCKED  {_plural(len(open_rows), "open block")}'
-             + (f'   ({resolved} resolved)' if resolved else '')]
+        return [(_DETAIL, f'BLOCKED  none open   ({resolved} resolved)', '')]
+    entries = [(_KEEP, f'BLOCKED  {_plural(len(open_rows), "open block")}'
+                       + (f'   ({resolved} resolved)' if resolved else ''), '')]
     for row in (rows if full else open_rows):
         mark = '  [resolved]' if row.get('resolved') else ''
-        lines.append(_clip(f'  {_short_ref(row.get("ref"))}  {row.get("scope") or "-"}'
-                           f'  {row.get("summary")}{mark}', WIDTH - 2))
-    return lines
+        line = _clip(f'  {_short_ref(row.get("ref"))}  {row.get("scope") or "-"}'
+                     f'  {row.get("summary")}{mark}', WIDTH - 2)
+        receipt = row.get('receipt')
+        under = [] if row.get('resolved') else actions.about_stall(
+            lambda item: bool(receipt) and item['ref'] == receipt, '    ')
+        entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'block'))
+        entries.extend(under)
+    return entries
 
 
 # --- project / task ------------------------------------------------------------------
@@ -528,27 +628,39 @@ def _project_view(doc, *, full, viewer):
                  f'   In progress {_value(summary.get("in_progress_cards"))}'
                  f'   Open PRs {_value(summary.get("open_prs"))}'
                  f'   Blockers {blocked}')
+    actions = _Actions(doc, full)
+    cards = list(doc.get('cards') or ())
+    watched = {s for item in actions.rows.values() for s in item['on_scopes']}
+    shown = cards if full else [card for card in cards
+                                if card.get('state') != 'landed' or card.get('id') in watched] or cards
+    # What concerns one card prints under it; the rest sits under the head.
+    ids = {card.get('id') for card in shown}
+    elsewhere = {**summary, 'action_ids': [
+        iid for iid in summary.get('action_ids') or ()
+        if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
+    lines.extend(line for _, line, _ in actions.under(elsewhere, '  '))
     lines.extend(_ask_lines(doc, viewer, full))
-    lines.extend(_checkpoint_table(doc, full))
-    lines.extend(_stale_lines(doc))
+    lines.extend(_checkpoint_table(doc, shown, actions))
+    lines.extend(line for _, line, _ in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))
-    lines.extend(_blocked_lines(doc, full))
+    lines.extend(line for _, line, _ in _blocked_entries(doc, full, actions))
     lines.extend(_gap_lines(doc, full))
     return _finish(lines)
 
 
-def _checkpoint_table(doc, full):
+def _checkpoint_table(doc, shown, actions):
     cards = list(doc.get('cards') or ())
     lines = ['CARD / STATE / EVIDENCE']
     if not cards:
         return lines + [f'  nothing read   Ticked {UNKNOWN}']
     latest = _evidence(doc)
-    shown = cards if full else [card for card in cards if card.get('state') != 'landed'] or cards
     for card in shown:
         point = (latest.get(card.get('id')) or [{}])[-1]
         verdict = f'  {point["verdict"]}' if point.get('verdict') else ''
         lines.append(_clip(f'  {_card_name(card.get("id")):<14} {str(card.get("state") or "?"):<12}'
                            f' {point.get("evidence") or DASH}{verdict}'))
+        under, _ = actions.about(lambda item: card.get('id') in item['on_scopes'], '    ')
+        lines.extend(line for _, line, _ in under)
     if len(cards) > len(shown):
         lines.append(f'  +{len(cards) - len(shown)} landed (--full)')
     lines.append(f'Ticked {_ticked(doc)}')
@@ -562,18 +674,22 @@ def _ticked(doc):
     return f'{sum(1 for card in cards if card.get("ticked"))}/{len(cards)}'
 
 
-def _stale_lines(doc):
+def _stale_entries(doc, actions):
     """Authored waits on pull requests that have since merged."""
-    lines = []
+    entries = []
     for wait in doc.get('stale_waits') or ():
         scope = str(wait.get('scope') or '')
         prefix = '' if scope == doc.get('scope') else f'{scope} '
         source = str(wait.get('source') or '')
         name = source.rpartition('/')[2] or source or 'the record'
-        lines.append(_clip(f'STALE WAIT  {prefix}{name} still waits on'
-                           f' {_short_ref(wait.get("ref"))},'
-                           f' merged {_stamp(wait.get("merged_at"))} \u2192 update record'))
-    return lines
+        line = _clip(f'STALE WAIT  {prefix}{name} still waits on'
+                     f' {_short_ref(wait.get("ref"))},'
+                     f' merged {_stamp(wait.get("merged_at"))} \u2192 update record')
+        under = actions.about_stall(
+            lambda item: item['ref'] == wait.get('ref') and scope in item['on_scopes'], '    ')
+        entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'stale wait'))
+        entries.extend(under)
+    return entries
 
 
 # --- otto.pulse/1: the layout before the dense ones ----------------------------------

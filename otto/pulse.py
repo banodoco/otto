@@ -48,9 +48,11 @@ from .core.documents import matches
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, trusted_policies
-from .pulse_events import (BACKLOG_NOTE, DEFAULT_VIEWER, WINDOWS, ChildRow, PulseEventsBundle,
-                           PulseV2, WindowCounts, change_owner, change_row, collect_pulse_events,
-                           login, project_of, short)
+from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, STALLED_STATES,
+                           WINDOWS, WORKED_SHOWN, ChildRow, PulseEventsBundle, PulseV2,
+                           WindowCounts, acting_known, change_owner, change_row, collect_pulse_events,
+                           intervention_phrase, intervention_state, intervention_urgency, login,
+                           project_of, resolve_viewer, short)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse
 from .surfaces import STEPS, Change, instant, repository_changes
@@ -659,6 +661,78 @@ def _verdict_state(kind, *, needs, lately, moved, complete, jammed, listening, h
     return 'GATED' if all(state.readiness == 'WAITING' for state in open_tasks) else 'QUIET'
 
 
+def _under(graph, scope, above) -> bool:
+    """Whether ``scope`` is ``above`` or inside it."""
+    if above in (scope, graph.workspace):
+        return True
+    return above in graph.scopes and project_of(graph, scope) in graph.descendants(above)
+
+
+#: A lane moves on a merge this recent, or within the narrowest window when that is wider.
+MOVING_WITHIN = timedelta(hours=3)
+#: ``stall:`` words that name one kind of stall; any other holds until the scope moves.
+_STALL_WORDS = ('silent', 'dark', 'jammed', 'blocked')
+
+
+def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole):
+    """``(present, what)`` for one scope's stall; ``present`` is ``None`` when unread."""
+    if word == 'blocked':
+        if any(not b.resolved and b.scope and _under(graph, b.scope, scope) for b in blockers):
+            return True, 'blocked'
+        return (False if boards_whole else None), ''
+    if scope.startswith('task:'):
+        card = cards.get(scope)
+        if card is None:
+            return None, ''
+        return (True, 'not started') if card.state == 'todo' else (False, '')
+    row = row_for(scope)
+    if word in ('silent', 'dark') and row.kind != 'project':
+        if not boards_whole or row.state == 'UNKNOWN':
+            return None, ''
+        if row.state in ('SILENT', 'DARK'):
+            return True, row.state.lower()
+        # An open ask outranks silence in the row's one word.
+        unheard = row.last_heard_s is None or row.last_heard_s > recent_s
+        return (True, 'silent') if row.state == 'NEEDS YOU' and unheard else (False, '')
+    if row.state == 'UNKNOWN' or word == 'jammed' and row.state == 'NEEDS YOU':
+        return None, ''
+    if word == 'jammed':
+        return (True, 'jammed') if row.state == 'JAMMED' else (False, '')
+    return (False, '') if row.state == 'MOVING' else (True, row.state.lower())
+
+
+def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole):
+    """``item`` with its state settled against the stall as the scopes show it."""
+    joined = [b for b in blockers if item.ref and b.receipt == item.ref]
+    words = item.stall.casefold().split()
+    word = words[0].strip('.,:;') if words else ''
+    if joined:
+        held = not all(b.resolved for b in joined)
+        stalled, still = held, 'blocked' if held else ''
+    elif word not in _STALL_WORDS and item.ref in opened:
+        stalled, still = True, 'in review'
+    else:
+        found = [_holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole)
+                 for scope in item.on_scopes]
+        stalled, still = next((hit for hit in found if hit[0]), (False, ''))
+        if not stalled and any(present is None for present, _ in found):
+            stalled = None
+    return replace(item, still=still, state=intervention_state(item.proofs, item.due_in_s,
+                                                              stalled, item.edited))
+
+
+def _headline(row, own, known) -> str:
+    """What is recorded about ``row`` itself."""
+    for item in own:
+        if not (item.state == 'WORKED' and item.fixed_ago_s > WORKED_SHOWN.total_seconds()):
+            return intervention_phrase(vars(item))
+    if row.kind in ('workspace', 'unplaced'):
+        return ''
+    if not known:
+        return ACTION_UNKNOWN if row.state in (*STALLED_STATES, 'UNKNOWN') else ''
+    return NO_ACTION if row.state in STALLED_STATES else ''
+
+
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), cadence=10800, tasks=None,
               observed=frozenset(), slots=None, elapsed_s=None):
@@ -669,8 +743,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     windows = tuple(sorted(dict.fromkeys(windows), key=duration))
     spans = [(name, end - timedelta(seconds=duration(name))) for name in windows]
     since = spans[-1][1]
-    #: The second column, when there is one: what "moving" means for a lane.
-    recent = spans[min(1, len(spans) - 1)][1]
+    # A fixed span, never a column's position: the columns are the reader's choice.
+    recent = max(since, end - max(MOVING_WITHIN, end - spans[0][1]))
 
     latest, originals, live, promoted = {}, {}, set(), set()
     for change in changes:
@@ -711,13 +785,13 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     mine = [ask for ask in events.asks if login(viewer) in map(login, ask.owners)]
     # An owner holds what only they can move; another role holds any open review it is asked about.
     holding = events.awaiting if login(viewer) == DEFAULT_VIEWER else active
-    unread_boards = any(gap.startswith('board ') for gap in events.gaps)
+    unread_boards = any(gap.startswith(('board ', 'no board declared')) for gap in events.gaps)
     unread_changes = {m[1] for error in errors if (m := _PR_ERROR.match(error))}
     unread_repos = any(not _PR_ERROR.match(error) for error in errors)
     rows_summary, rows_children = _rows(graph, selected, (*merged.values(), *opened.values()),
                                         landed_by)
 
-    def row(spec):
+    def row(spec, force=False):
         matched = [c for c in merged.values() if spec.counts(c)]
         open_ids = [key for key, c in opened.items() if spec.counts(c)] if spec.only is None or \
             spec.kind == 'task' else []
@@ -789,7 +863,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             heard=last_heard is not None and last_heard >= recent,
             dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
             open_tasks=open_tasks)
-        busy = bool(matched or seen or open_ids or running or woke or last_heard or landed or asked
+        busy = force or bool(matched or seen or open_ids or running or woke or last_heard or landed or asked
                     or state in ('SILENT', 'DARK') or spec.scope == selected)
         return ChildRow(
             scope=spec.scope, kind=spec.kind, parent=spec.parent, state=state,
@@ -802,18 +876,50 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
 
     summary = row(rows_summary)
     children = tuple(map(row, rows_children))
+    computed = {r.scope: r for r in (summary, *children)}
 
-    listed = {key for r in (summary, *children) for key in r.landed_for_others}
-    shown = sorted((c for c in merged.values() if rows_summary.counts(c) or c.id in listed),
-                   key=lambda c: (c.at, c.id), reverse=True)
-    reviews = sorted((c for c in opened.values() if rows_summary.counts(c)), key=lambda c: (c.at, c.id))
-    shown_cards = sorted({key for r in (summary, *children) for key in r.card_ids})
+    def row_for(name):
+        if name not in computed:
+            computed[name] = row(_rows(graph, name, (), set())[0])
+        return computed[name]
+
+    recent_s = (end - recent).total_seconds()
+    boards_whole = events.boards_unread == 0
+    known = acting_known(events.boards_unread, events.gaps)
+    judged = sorted((_judge(graph, item, opened, row_for, events.blockers, cards, recent_s,
+                            boards_whole) for item in events.interventions),
+                    key=lambda item: (intervention_urgency(vars(item)), item.acted_ago_s))
     members = None if selected == graph.workspace else graph.descendants(selected) \
         if selected in graph.scopes else frozenset((selected,))
 
     def within(value):
         return members is None or value in members or bool(value) and project_of(graph, value) in members
 
+    judged = [item for item in judged if any(map(within, item.on_scopes))]
+    placed = {item.id for item in judged for r in children
+              if any(_under(graph, s, r.scope) for s in item.on_scopes)}
+
+    def acted(spec, current, is_summary=False):
+        own = [item for item in judged
+               if current.scope in item.on_scopes or is_summary and item.id not in placed]
+        # A parent may read MOVING on a sibling's merges; what is failing under it still shows.
+        below = [] if is_summary else [
+            item for item in judged if item not in own
+            and (item.state == 'MISSED' or item.state != 'WORKED' and item.still)
+            and any(_under(graph, s, current.scope) for s in item.on_scopes)]
+        action = _headline(current, own, known)
+        if (action or own or below) and not current.active:
+            current = row(spec, force=True)
+        return replace(current, action=action, action_ids=tuple(item.id for item in (*own, *below)))
+
+    summary = acted(rows_summary, summary, True)
+    children = tuple(map(acted, rows_children, children))
+
+    listed = {key for r in (summary, *children) for key in r.landed_for_others}
+    shown = sorted((c for c in merged.values() if rows_summary.counts(c) or c.id in listed),
+                   key=lambda c: (c.at, c.id), reverse=True)
+    reviews = sorted((c for c in opened.values() if rows_summary.counts(c)), key=lambda c: (c.at, c.id))
+    shown_cards = sorted({key for r in (summary, *children) for key in r.card_ids})
     open_refs = {c.id for c in reviews}
     asks = sorted((ask for ask in events.asks if within(ask.scope) or ask.ref in open_refs),
                   key=lambda ask: (login(viewer) not in map(login, ask.owners), ask.deadline or '~',
@@ -831,12 +937,43 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         checkpoints=tuple(point if point.pr in (None, *shown_ids) else replace(point, pr=None)
                           for key, _, point in checkpoints if key in kept),
         gaps=tuple(dict.fromkeys((*errors, *events.gaps, *gaps))), elapsed_s=elapsed_s,
-        viewer=viewer, workspace=graph.workspace)
+        viewer=viewer, workspace=graph.workspace, interventions=tuple(judged),
+        boards_unread=events.boards_unread)
     return _bounded(document)
 
 
+def _fold_interventions(document, keep):
+    """Keep the ``keep`` most urgent interventions and say how many were dropped."""
+    dropped = len(document.interventions) - keep
+    if dropped <= 0:
+        return document
+    kept = document.interventions[:keep]  # already most urgent first
+    ids = {item.id for item in kept}
+    trimmed = lambda r: replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
+    return replace(document, interventions=kept, summary=trimmed(document.summary),
+                   children=tuple(map(trimmed, document.children)),
+                   gaps=(*document.gaps, f'size bound: {dropped} interventions folded'))
+
+
+def _fold_changes(document, keep):
+    """Keep the ``keep`` newest merges, and any a row names as landed for others."""
+    named = {key for r in (document.summary, *document.children) for key in r.landed_for_others}
+    kept = tuple(row for index, row in enumerate(document.changes)
+                 if index < keep or row['id'] in named)
+    if len(kept) == len(document.changes):
+        return document
+    ids = {row['id'] for row in (*kept, *document.open_prs)}
+    return replace(document, changes=kept,
+                   checkpoints=tuple(point if point.pr is None or point.pr in ids
+                                     else replace(point, pr=None) for point in document.checkpoints),
+                   gaps=(*document.gaps,
+                         f'size bound: {len(document.changes) - len(kept)} older merges not listed'))
+
+
 def _bounded(document):
-    """Shorten reader text, never a count or a row, until the document fits."""
+    """Shorten reader text until the document fits, then drop whole entries, a gap
+    saying how many: the least urgent interventions first, then the oldest merges.
+    No count and no scope row is ever lost."""
     def trim(rows, keys, limit, keep=0):
         return tuple(row if index < keep else {**row, **{key: short(row[key], limit) if limit else ''
                                                           for key in keys}}
@@ -850,7 +987,18 @@ def _bounded(document):
              lambda d: replace(d, changes=trim(d.changes, ('url', 'branch', 'base', 'author', 'merger'),
                                                0, keep=40),
                                cards=tuple(replace(c, title='') for c in d.cards)),
-             lambda d: replace(d, changes=trim(d.changes, ('title',), 0, keep=40)))
+             lambda d: replace(d, changes=trim(d.changes, ('title',), 0, keep=40)),
+             lambda d: replace(d, interventions=tuple(replace(i, do=short(i.do, 48),
+                                                              stall=short(i.stall, 24))
+                                                      for i in d.interventions),
+                               summary=replace(d.summary, action=short(d.summary.action, 80)),
+                               children=tuple(replace(r, action=short(r.action, 80))
+                                              for r in d.children),
+                               blockers=tuple(replace(b, summary=short(b.summary, 48))
+                                              for b in d.blockers)),
+             *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
+             *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 0)),
+             lambda d: _fold_interventions(d, 0))
     for step in steps:
         if len(document.to_json().encode()) < SIZE_LIMIT:
             return document
@@ -1212,6 +1360,8 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
     card states and waits from records, event refs and recent board posts.
     """
     started = monotonic()
+    # Refuse an unknown reader before spending a single network read on it.
+    viewer = resolve_viewer(workspace, sources[0], sources[1], board_codec, viewer)
     since = end - timedelta(seconds=max(map(duration, windows)))
     seen = _observe_sources(workspace, scope=scope, end=end, since=since, historical=historical,
                             sources=sources, invoke=invoke, read=read, dates=dates, contracts=contracts,

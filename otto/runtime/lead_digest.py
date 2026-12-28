@@ -92,7 +92,8 @@ ASK_TYPES: tuple[str, ...] = ("REQUEST", "ASK", "BLOCKED", "HOLD", "ESCALATION",
                               "OWNER DECISION")
 #: Informational types: addressed *to* the Lead but reporting, not asking.
 INFORMATIONAL_TYPES: tuple[str, ...] = ("STATUS", "PROGRESS", "READY-PROOF",
-                                        "READY-REVIEW", "MERGED", "DONE", "INFO")
+                                        "READY-REVIEW", "MERGED", "DONE", "INFO",
+                                        "INTERVENTION")
 #: Words in a ``to:`` value that make a post the Lead's or the owner's business.
 LEAD_TOKENS: tuple[str, ...] = ("lead", "owner")
 #: Types synthesised for comments with no RFC-822 header block.
