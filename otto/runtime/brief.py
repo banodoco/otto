@@ -49,13 +49,8 @@ from typing import Any
 
 from . import routing as _routing
 
+from . import context as _context
 from .context import (
-    BRIEF_ROLES,
-    COORDINATING_ROLES,
-    DEFAULT_BRIEF_ROLE,
-    LANE_ROLES,
-    RELEASE_RUBRIC_CADENCE,
-    ROLE_LADDER,
     ExecutionContext,
     HostDisk,
     authors_card,
@@ -149,12 +144,36 @@ LAYER_TITLES: dict[str, str] = {
     "contract": "Proof & stop contract (layer 4)",
 }
 
-#: Structural role → route-name defaults only, read from the declared role ladder
-#: (:mod:`otto.runtime.context`) rather than held as a Core literal. The concrete
-#: model id for each route lives in a workspace's ``model-routing.yaml``, never in
-#: core: call :func:`resolve_model` (or :func:`load_model_routes`) to read it.
-DEFAULT_ROUTE_BY_ROLE: Mapping[str, str] = MappingProxyType(
-    {role: entry.route for role, entry in ROLE_LADDER.items() if entry.route})
+#: The two mappings Core derives from the declared role ladder
+#: (:mod:`otto.runtime.context`): ``DEFAULT_ROUTE_BY_ROLE`` (structural role →
+#: route-name default; the concrete model id for each route lives in a
+#: workspace's ``model-routing.yaml``, never in Core) and ``FALLBACK_ROLES``
+#: (the declared prose a bare launch renders). Both resolve through
+#: :func:`__getattr__` on first access, so importing this module reads no pack
+#: (RS3 finding 5).
+_DERIVED_LADDER = frozenset({"DEFAULT_ROUTE_BY_ROLE", "FALLBACK_ROLES"})
+
+
+def _derived_ladder(name: str) -> Mapping[str, str]:
+    """One mapping this module derives from the declared role ladder."""
+    ladder = _context.ROLE_LADDER
+    if name == "DEFAULT_ROUTE_BY_ROLE":
+        return MappingProxyType({role: entry.route for role, entry in ladder.items()
+                                 if entry.route})
+    if name == "FALLBACK_ROLES":
+        return MappingProxyType({role: entry.prose for role, entry in ladder.items()
+                                 if entry.prose})
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __getattr__(name: str) -> Mapping[str, str]:
+    """Resolve a declared-ladder name on first access, never at import."""
+    if name in _DERIVED_LADDER:
+        value = _derived_ladder(name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: The inferred focused-test command for an otto-style workspace. A focused
 #: file pattern, never a whole-suite ``unittest discover -s tests`` run.
@@ -206,11 +225,6 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
 )
 
-#: Concise built-in fallbacks used only when the caller supplies no role prose —
-#: the declared ladder's own prose, never a Core literal.
-FALLBACK_ROLES: Mapping[str, str] = MappingProxyType(
-    {role: entry.prose for role, entry in ROLE_LADDER.items() if entry.prose})
-
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
 #: names no operator tool: a workspace overrides these with its own.
 DEFAULT_COMMANDS: dict[str, str] = {
@@ -260,15 +274,19 @@ def load_model_routes(*, routing=None, path=None, workspace=None, env=None) -> d
     return {name: entry["model"] for name, entry in table["routes"].items()}
 
 
-def resolve_model(route: str | None, *, role: str = DEFAULT_BRIEF_ROLE, model: str | None = None,
+def resolve_model(route: str | None, *, role: str | None = None, model: str | None = None,
                   routing=None, routing_path=None, workspace=None, env=None) -> str:
     """The exact model id for ``route``, read from the workspace's ``model-routing.yaml``.
 
     An explicit ``model`` wins: it resolves through the file's aliases/routes
     when it names one, and is otherwise taken as the concrete model id. Fails
     closed — an unknown route raises ``ValueError``, and no routing file at all
-    raises ``FileNotFoundError``; nothing is silently substituted.
+    raises ``FileNotFoundError``; nothing is silently substituted. ``role`` is
+    the declared brief role when the caller names one, and the ladder's
+    ``default_role`` otherwise (resolved here, not at import).
     """
+    if role is None:
+        role = _context.DEFAULT_BRIEF_ROLE
     return _routing.resolve_model(route, role=role, model=model, routing=routing,
                                   path=routing_path, workspace=workspace, env=env)
 
@@ -863,7 +881,7 @@ def _render_context_scope(*, role, context: ExecutionContext, role_bindings,
     trusted entrypoint are refused earlier, so this never renders an unbacked
     programmatic policy.
     """
-    coordinates = canonical_role(role) in COORDINATING_ROLES
+    coordinates = canonical_role(role) in _context.COORDINATING_ROLES
     lines = [
         "## Execution context — scoped policy",
         "",
@@ -1119,7 +1137,7 @@ class LeadRubric:
     lanes: tuple[ReleaseLane, ...] = ()
     holds: tuple[str, ...] = ()
     conditions: tuple[str, ...] = ()
-    cadence: str = RELEASE_RUBRIC_CADENCE
+    cadence: str | None = None
     machine_class: str = LEAD_MACHINE_CLASS
     machine_type: str = LEAD_MACHINE_TYPE
     machine_running: str = LEAD_MACHINE_RUNNING_COST
@@ -1256,8 +1274,14 @@ def parse_release_conditions(text: str) -> tuple[str, ...]:
 
 def build_lead_rubric(*, workspace: str, target: str, release: str,
                       page: ReleasePage | None, holds: Sequence[str] = (),
-                      cadence: str = RELEASE_RUBRIC_CADENCE) -> LeadRubric:
-    """Assemble the Lead rubric from one release page and its lane briefs."""
+                      cadence: str | None = None) -> LeadRubric:
+    """Assemble the Lead rubric from one release page and its lane briefs.
+
+    ``cadence`` defaults to the declared release-rubric role's cadence, resolved
+    from the pack on demand rather than installed at import (RS3 finding 5).
+    """
+    if cadence is None:
+        cadence = _context.RELEASE_RUBRIC_CADENCE
     if page is None:
         return LeadRubric(workspace=workspace, target=target, release=release,
                           lanes=(), holds=tuple(holds), conditions=(),
@@ -1618,7 +1642,7 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
 # --------------------------------------------------------------------------- #
 def render_brief(
     *,
-    role: str = DEFAULT_BRIEF_ROLE,
+    role: str | None = None,
     route: str | None = None,
     model: str | None = None,
     binding: Mapping[str, Any] | None = None,
@@ -1757,6 +1781,10 @@ def render_brief(
     identical inputs, including those events, give an identical brief and an
     identical :func:`brief_sha256`.
     """
+    if role is None:
+        # The declared default role, resolved from the pack on demand rather
+        # than installed at import (RS3 finding 5).
+        role = _context.DEFAULT_BRIEF_ROLE
     routing_table = _routing.optional_routing(routing=routing, path=routing_path,
                                               workspace=workspace or otto_dir, env=env)
     if binding is not None:
@@ -1774,7 +1802,7 @@ def render_brief(
             # No routing document anywhere: report the binding as unbound instead
             # of naming a model that no workspace accepted. An unknown route still
             # raises, because that is a real configuration error.
-            resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
+            resolved_route = route or _derived_ladder("DEFAULT_ROUTE_BY_ROLE").get(role, "")
             resolved_model = str(model) if model else ""
         else:
             # The label the file chose (``defaults_by_role`` → ``default_route``).
@@ -1850,7 +1878,7 @@ def render_brief(
         rubric = build_lead_rubric(
             workspace=otto_dir, target=str(release or lane or otto_dir),
             release=str(release or ""), page=release_page,
-            holds=owner_holds, cadence=cadence or RELEASE_RUBRIC_CADENCE)
+            holds=owner_holds, cadence=cadence or _context.RELEASE_RUBRIC_CADENCE)
         scope = (scope.rstrip("\n") + "\n\n"
                  + render_lead_rubric(
                      rubric, schedule_template=(commands or {}).get("schedule_add")))
