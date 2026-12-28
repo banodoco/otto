@@ -19,7 +19,7 @@ Choose one home under `projects/<slug>/`.
   Use the [planning workstream](../../guidance/workstreams/plan.md#procedure)
   to scope the tasks and their proof. Keep the folder free of a piece README.
 - For repeated work select `**Template:** loop` and follow
-  [Live loops](../../guidance/workstreams/iterate.md#live-loops).
+  [Run a live loop](../../guidance/workstreams/live-loop.md).
   In `rounds.md` name one real standing task in `tasks.md`, establish
   the baseline, method and stop rule, then record each round. The sample
   task ID alone supplies no task. Keep campaign membership in the local

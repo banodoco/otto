@@ -11,13 +11,15 @@ import unittest
 from unittest import mock
 
 from otto import adherence
+from otto.cli import _board_codec
 from otto.config import load_workspace
 from otto.packs.boards.boards import continuation_link
 from otto.packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
 from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
-from otto.pulse_events import AskItem, BoardCodec, PulseEventsBundle, collect_pulse_events
+from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle,
+                               collect_pulse_events)
 from otto.runtime.lead_digest import comment_entry
 from otto.runtime.schedules import derive_routes
 from otto.surfaces import Change, instant
@@ -74,7 +76,7 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(partial.summary.state, 'MOVING')
         self.assertTrue(all(counts.partial for counts in partial.summary.windows))
         self.assertEqual(rows(document(errors=offline))['workspace:w'].state, 'UNKNOWN')
-        old = review(2, 9)
+        old = review(2, 30)
         self.assertEqual(rows(document([old], errors=offline))['lane:alpha'].state, 'UNKNOWN')
         self.assertEqual(rows(document([old]))['lane:alpha'].state, 'JAMMED')
 
@@ -108,8 +110,45 @@ class Verdicts(unittest.TestCase):
                           ('org/app#2', 'deliverable', True, ''),
                           ('org/app#3', 'control', False, '')})
         self.assertEqual(result.summary.open_prs, 3)
-        waiting = document([ancient, draft, records, review(4, 8)], events=events)
-        self.assertEqual(rows(waiting)['lane:alpha'].state, 'JAMMED')
+        waiting = document([ancient, draft, records, review(4, 30)], events=events)
+        self.assertEqual((rows(waiting)['lane:alpha'].state, rows(waiting)['lane:alpha'].jammed_by),
+                         ('JAMMED', 'org/app#4'))
+
+    def test_a_row_that_merged_product_is_not_jammed_however_narrow_the_window(self):
+        overdue = review(4, 30)
+        for windows in (('1h',), ('1h', '3h', '24h')):
+            with self.subTest(windows=windows):
+                lane = rows(document([overdue, merged(1, 6)], windows=windows))['lane:alpha']
+                self.assertEqual((lane.state == 'JAMMED', lane.jammed_by), (False, None))
+        unread = PulseEventsBundle(gaps=('board org/app#10: unread: offline',), boards_unread=1)
+        self.assertEqual(rows(document([overdue], events=unread))['lane:alpha'].state, 'JAMMED')
+        superseded = PulseEventsBundle(reviews=(('org/app#4', 'superseded'),))
+        self.assertNotEqual(rows(document([overdue], events=superseded))['lane:alpha'].state, 'JAMMED')
+
+    def test_release_lane_and_unplaced_rows_add_up_without_counting_twice(self):
+        shared = ScopeGraph('workspace:w', {'release:r': ['lane:alpha'], 'release:s': ['lane:beta']},
+                            {'lane:alpha': ['project:a'], 'lane:beta': ['project:a', 'project:b']},
+                            {'project:a': ['task:a/A-1'], 'project:b': [], 'project:c': []})
+        changes = [merged(1, 0.5, release='release:r'), merged(2, 0.5, release='release:s'),
+                   merged(3, 0.5), merged(4, 0.5, 'project:b'), merged(5, 0.5, 'project:c'),
+                   merged(6, 0.5, None), review(7, 1), review(8, 1, 'lane:beta')]
+        for scope in (None, 'release:r', 'release:s', 'lane:alpha', 'lane:beta'):
+            with self.subTest(scope=scope):
+                result = build_pulse(shared, end=END, changes=changes, scope=scope)
+                children = [row for row in result.children if row.kind != 'release']
+                self.assertEqual(sum(row.windows[-1].merged_product for row in children if row.windows),
+                                 result.summary.windows[-1].merged_product)
+                self.assertEqual(sum(row.open_prs for row in children), result.summary.open_prs)
+        workspace = build_pulse(shared, end=END, changes=changes)
+        by_scope = rows(workspace)
+        # Each release's own lane wins; with two open lanes and no release, neither does.
+        self.assertEqual([row['owner'] for row in sorted(workspace.changes, key=lambda r: r['id'])],
+                         ['lane:alpha', 'lane:beta', None, 'lane:beta', 'project:c', None])
+        self.assertEqual({key for key in by_scope if key.startswith('unplaced')}, {'unplaced'})
+        self.assertEqual(by_scope['release:s'].windows[-1].merged_product, 2)
+        closed = PulseEventsBundle(inactive_lanes=frozenset({'lane:beta'}))
+        sole = build_pulse(shared, end=END, changes=[merged(3, 0.5)], events=closed)
+        self.assertEqual(sole.changes[0]['owner'], 'lane:alpha')
 
     def test_work_landed_for_another_lane_is_listed_but_counted_by_its_owner(self):
         events = PulseEventsBundle(landed_by=(('lane:alpha', 'org/app#7'),))
@@ -133,6 +172,30 @@ class Verdicts(unittest.TestCase):
         self.assertLess(len(result.to_json().encode()), 100_000)
         self.assertEqual(result.summary.windows[-1].merged_product, 220)
         self.assertEqual(len(result.changes), 220)
+
+    def test_record_merges_shrink_before_any_product_merge_and_full_drops_nothing(self):
+        text = dict(title='A long title about one change ' * 4, url='https://github.com/org/app/pull/1',
+                    branch='records/something-long', author='app/worker', merger='app/lead')
+        changes = [merged(n, n / 40, **text) for n in range(1, 81)]
+        changes += [merged(n, n / 400, role='control', **text) for n in range(1000, 1400)]
+        result = document(changes)
+        emitted = json.loads(result.to_json())
+        self.assertLess(len(result.to_json().encode()), 100_000)
+        self.assertEqual(emitted['summary']['windows'][-1]['merged_records'], 400)
+        self.assertEqual(sum(row['role'] == 'deliverable' for row in emitted['changes']), 80)
+        self.assertEqual(emitted['omitted']['record_details'], 400)
+        self.assertEqual(len(emitted['changes']) + emitted['omitted'].get('changes', 0), 480)
+        whole = json.loads(result.to_json(full=True))
+        self.assertEqual((len(whole['changes']), whole['omitted']), (480, {}))
+
+    def test_a_gap_about_another_project_stays_out_of_a_scoped_read(self):
+        promotion = 'org/app#99: promotion of release/1/plan-78: constituents are unknown'
+        graph_ = ScopeGraph('workspace:w', {}, {}, {'project:55-x': [], 'project:78-y': []})
+        for scope, shown in ((None, True), ('project:55-x', False), ('project:78-y', True)):
+            with self.subTest(scope=scope):
+                result = build_pulse(graph_, end=END, scope=scope, errors=[promotion, 'org/app: offline'])
+                self.assertEqual((promotion in result.gaps, 'org/app: offline' in result.gaps),
+                                 (shown, True))
 
 
 BRIEF = '''# {name}
@@ -250,15 +313,23 @@ def message(sender, kind, body, *, reply_to='none', message_id=''):
 class Reader:
     """A budgeted GitHub GET over canned boards and pull requests."""
 
-    def __init__(self, boards=None, pulls=(), runs=()):
-        self.boards, self.pulls, self.runs, self.paths = boards or {}, list(pulls), list(runs), []
+    def __init__(self, boards=None, pulls=(), comments=()):
+        self.boards, self.pulls, self.paths = boards or {}, list(pulls), []
+        self.comments = list(comments)
 
     def __call__(self, path):
         self.paths.append(path)
+        if '/issues/comments?' in path:
+            return self.comments
         if '/comments?' in path:
-            return self.boards.get(int(path.split('/issues/')[1].split('/')[0]), [])
-        if '/check-runs' in path:
-            return {'check_runs': self.runs}
+            rows = self.boards.get(int(path.split('/issues/')[1].split('/')[0]), [])
+            if 'since=' not in path:  # a numbered page of the whole board
+                page = int(path.rpartition('page=')[2])
+                return rows[(page - 1) * 100:page * 100]
+            since = path.split('since=')[1].split('&')[0]
+            return [row for row in rows if row['created_at'] >= since]
+        if '/issues/' in path:
+            return {'comments': len(self.boards.get(int(path.rpartition('/')[2]), []))}
         if '/branches?' in path:
             return []
         if '/pulls?' in path:
@@ -277,13 +348,13 @@ class Collected(unittest.TestCase):
         self.root.mkdir()
         fixture(self.root)
 
-    def collect(self, reader, *, changes=(), root=None):
+    def collect(self, reader, *, changes=(), root=None, since=SINCE):
         workspace = load_workspace(root or self.root)
         scope_graph, records, _ = workspace_scope_graph(workspace)
         scope_graph = ScopeGraph('workspace:w', scope_graph.release_lanes,
                                  scope_graph.lane_projects, graph().project_tasks)
         return scope_graph, collect_pulse_events(
-            workspace, graph=scope_graph, changes=list(changes), since=SINCE, end=END,
+            workspace, graph=scope_graph, changes=list(changes), since=since, end=END,
             read=reader, records=records, board_codec=CODEC)
 
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
@@ -342,17 +413,86 @@ class Collected(unittest.TestCase):
 
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'
-        opened = dict(number=7, title='Pin the tool', html_url=url, draft=False,
-                      updated_at=stamp(ago(1)), head={'sha': 'h7'},
-                      requested_reviewers=[{'login': 'boss'}])
-        green = [{'status': 'completed', 'conclusion': 'success'}]
-        _, events = self.collect(Reader(pulls=[opened], runs=green), changes=[review(7, 4, role='control')])
+        waiting = dict(requested_reviewers=('boss',), title='Pin the tool', url=url, updated_at=ago(1))
+        _, events = self.collect(Reader(), changes=[review(7, 4, role='control', checks='SUCCESS',
+                                                           **waiting)])
         self.assertEqual(events.awaiting, {'org/app#7'})
         self.assertEqual([(a.owners, a.scope, a.ref, a.receipt, a.age_s) for a in events.asks],
                          [(('owner',), 'lane:alpha', 'org/app#7', url, 4 * 3600)])
-        red = [{'status': 'completed', 'conclusion': 'failure'}]
-        _, events = self.collect(Reader(pulls=[opened], runs=red), changes=[review(7, 4)])
+        self.assertEqual(dict(events.reviews), {'org/app#7': 'waiting_on_owner'})
+        _, events = self.collect(Reader(), changes=[review(7, 4, checks='FAILURE', **waiting)])
         self.assertEqual((events.awaiting, events.asks), (frozenset(), ()))
+
+    def test_only_an_exact_statement_supersedes_a_pull_request(self):
+        said = ('`#58` stays superseded/unmerged until `#60` lands.\n'
+                '`#60` is not superseded; its asks are superseded by the ruling.\n'
+                'Closed superseded conflicting `app#61`. **#62** cleanly closed as superseded.\n'
+                'If `#63` is superseded we re-scope. `#65` superseded `#64`.')
+        changes = [review(n, 4, checks='SUCCESS', requested_reviewers=('boss',), updated_at=ago(1))
+                   for n in range(58, 66)]
+        comment = dict(body='`#59` superseded by #65', created_at=stamp(ago(1)),
+                       user={'login': 'boss'}, author_association='MEMBER')
+        _, events = self.collect(Reader({10: [post(1, 3, said)]}, comments=[comment]), changes=changes)
+        superseded = {key for key, state in events.reviews if state == 'superseded'}
+        self.assertEqual(superseded, {f'org/app#{n}' for n in (58, 59, 61, 62, 64)})
+        self.assertEqual(events.awaiting, {f'org/app#{n}' for n in (60, 63, 65)})
+
+    def test_where_a_card_stands_does_not_depend_on_the_window(self):
+        boards = {10: [post(1, 36, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
+        scope_graph, events = self.collect(Reader(boards), since=END - STATE_LOOKBACK)
+        for window in ('1h', '24h'):
+            with self.subTest(window=window):
+                result = build_pulse(scope_graph, window, end=END, events=events)
+                self.assertEqual(rows(result)['lane:alpha'].in_progress_card_ids, ('task:a/A-2',))
+                self.assertEqual(rows(result)['lane:alpha'].windows[0].cards_started, None)
+                self.assertFalse(result.started_known)
+                evidence = [p.evidence for p in result.checkpoints if p.card == 'A-2']
+                self.assertEqual(evidence, ['GO on #10'])
+        self.assertIsNone(rows(result)['lane:beta'].in_progress_cards)
+
+    def test_a_ticked_card_with_an_open_pull_request_is_in_review_not_landed(self):
+        scope_graph, events = self.collect(Reader(), changes=[review(260, 100, updated_at=ago(1))])
+        result = build_pulse(scope_graph, '1h', end=END, events=events,
+                             changes=[review(260, 100, updated_at=ago(1))])
+        card = next(card for card in result.cards if card.id == 'task:a/A-1')
+        self.assertEqual((card.state, card.ticked), ('in_review', True))
+        self.assertEqual([p.evidence for p in result.checkpoints if p.card == 'A-1' and p.state != 'ticked'],
+                         ['open PR #260'])
+
+    def test_an_old_unanswered_request_parks_its_lane_with_its_age(self):
+        asked = message('alpha-orchestrator', 'REQUEST', 'Pick the adoption release for SW-9',
+                        message_id='r1').replace('to: otto-lead', 'to: @boss; otto-lead')
+        boards = {10: [post(1, 24 * 12, asked)]}
+        scope_graph, events = self.collect(Reader(boards), since=END - STATE_LOOKBACK)
+        result = build_pulse(scope_graph, end=END, events=events)
+        [asked_of_owner] = result.asks
+        self.assertEqual((asked_of_owner.lead, asked_of_owner.watchers, asked_of_owner.subject,
+                          asked_of_owner.age_s, asked_of_owner.scope),
+                         ('owner', ('otto-lead',), 'Pick the adoption release for SW-9', 12 * 86400,
+                          'lane:alpha'))
+        self.assertEqual(rows(result)['lane:alpha'].state, 'NEEDS YOU')
+        other = build_pulse(scope_graph, end=END, events=events, viewer='chairman')
+        self.assertEqual(rows(other)['lane:alpha'].state, 'GATED')
+        answer = post(2, 24, message('owner', 'DECISION', 'Release 20', reply_to='r1'),
+                      author='boss', association='MEMBER')
+        _, events = self.collect(Reader({10: [*boards[10], answer]}), since=END - STATE_LOOKBACK)
+        self.assertEqual(events.asks, ())
+
+    def test_a_written_wait_parks_a_project_that_merged_nothing(self):
+        plan = self.root / 'projects/b/plan.md'
+        plan.write_text('# B\n\n**Status:** active\n\n**Waiting on:** the owner\'s ruling on D1.\n')
+        git(self.root, 'commit', '-qam', 'wait', at=ago(24 * 5))
+        scope_graph, events = self.collect(Reader())
+        [wait] = events.asks
+        self.assertEqual((wait.lead, wait.scope, wait.age_s), ('owner', 'project:b', 5 * 86400))
+        result = build_pulse(scope_graph, end=END, events=events)
+        self.assertEqual(rows(result)['lane:beta'].state, 'NEEDS YOU')
+        _, events = self.collect(Reader(), changes=[merged(1, 2, 'task:b/B-1')])
+        self.assertEqual(events.asks, ())
+        plan.write_text('# B\n\n**Status:** active\n\n**Waiting on:** the P1 release.\n')
+        scope_graph, events = self.collect(Reader())
+        lane = rows(build_pulse(scope_graph, end=END, events=events))['lane:beta']
+        self.assertEqual((lane.state, lane.action.split(':')[0]), ('GATED', 'waiting on beta-orchestrator'))
 
     def test_a_wait_on_a_merged_pull_request_is_stale(self):
         _, events = self.collect(Reader())
@@ -363,7 +503,7 @@ class Collected(unittest.TestCase):
         git(self.temp, 'clone', '-q', str(self.root), 'full')
         scope_graph, events = self.collect(Reader(), root=self.temp / 'full')
         self.assertEqual([(p.card, p.state, p.evidence) for p in events.checkpoints],
-                         [('A-1', 'ticked', '#3 10:00')])
+                         [('A-1', 'ticked', '#3')])
         self.assertIn('task-event refs not on remote: card starts are unread', events.gaps)
         counts = rows(build_pulse(scope_graph, end=END, events=events))['lane:alpha'].windows
         self.assertEqual([(c.cards_started, c.cards_ticked) for c in counts],
@@ -374,6 +514,50 @@ class Collected(unittest.TestCase):
         self.assertEqual(events.ticks_unread, {'project:a', 'project:b'})
         result = build_pulse(scope_graph, end=END, events=events)
         self.assertEqual({c.cards_ticked for c in rows(result)['workspace:w'].windows} or {None}, {None})
+
+
+HUB = MINIMAL.replace('[workspace]', 'repos=["org/app"]\n[workspace]') + '''
+[kinds.project]
+name = "projects"
+folder = "projects"
+[role.lead]
+lines = []
+[bindings.lead]
+role = "lead"
+board = "org/app#10"
+trusted = ["agent-bot"]
+'''
+
+
+class WorkspaceBoard(unittest.TestCase):
+    def test_a_workspace_without_lanes_reads_the_board_its_binding_declares(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'otto.toml').write_text(HUB)
+            (root / 'projects/a').mkdir(parents=True)
+            (root / 'projects/a/plan.md').write_text('# A\n\n**Status:** active\n')
+            git(root, 'init', '-q', '-b', 'main')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-qm', 'base', at=ago(48))
+            record = ('on: project:a\nstall: silent\ndo: restart it\nexpect: pr:org/app#5\n'
+                      'deadline: 2026-12-10T15:00Z')
+            posts = [post(1, 1, 'CLAIM lead@i-1 lane=none;'),
+                     post(2, 2, message('lead', 'REQUEST', 'Approve the spend', message_id='r1')
+                          .replace('to: otto-lead', 'to: owner')),
+                     post(3, 1, message('lead', 'INTERVENTION', record, message_id='i1'),
+                          author='boss', association='MEMBER')]
+            for index, row in enumerate(posts, 1):
+                row['html_url'] = f'https://github.com/org/app/issues/10#issuecomment-{index}'
+            workspace = load_workspace(root)
+            scope_graph, records, _ = workspace_scope_graph(workspace)
+            events = collect_pulse_events(
+                workspace, graph=scope_graph, changes=[], since=SINCE, end=END,
+                read=Reader({10: posts}), records=records, board_codec=_board_codec(workspace))
+        self.assertEqual(events.boards_unread, 0)
+        self.assertEqual([scope for scope, _ in events.wakes], [scope_graph.workspace])
+        self.assertEqual([(a.lead, a.subject) for a in events.asks], [('owner', 'Approve the spend')])
+        self.assertEqual([item.on_scopes for item in events.interventions], [('project:a',)])
+        self.assertFalse([gap for gap in events.gaps if 'board' in gap])
 
 
 class EveryZoom(unittest.TestCase):
@@ -402,7 +586,8 @@ class EveryZoom(unittest.TestCase):
                                     adherence=adherence, contracts=dispatch_types, control_dir=tmp,
                                     board_codec=CODEC)
                 documents[zoom] = json.loads(result.to_json())
-        self.assertTrue(all(f'since={stamp(SINCE)}' in path for path in reader.paths if '/comments?' in path))
+        self.assertEqual({path.split('since=')[1].split('&')[0] for path in reader.paths if 'since=' in path},
+                         {stamp(END - STATE_LOOKBACK)})
         workspace_row = documents['workspace']['summary']
         self.assertEqual([c['merged_product'] for c in workspace_row['windows']], [1, 2, 2])
         self.assertEqual(documents['workspace']['workspace'], 'workspace:sample')

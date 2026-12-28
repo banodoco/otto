@@ -1,0 +1,16 @@
+# The declared scoring scope for the ``desloppify`` pack's own tool.
+#
+# This is *workspace-selected input*, not engine state: the tool reads it from
+# its declared state directory and nowhere else, so no ambient ``.desloppify``
+# policy is consulted and no workspace engine state is written. A changed scope
+# is an approved, measured rebaseline, never a silent re-score (inputs.md line 54).
+[scoring]
+# The zones that are scored. ``test`` is scored here rather than excluded, per
+# the plan's own upgrade of the ``test`` zone.
+zones = ["mechanical", "subjective", "holistic", "test"]
+# The declared threshold this pack's ratchet floor was measured at.
+threshold = 80.0
+# The declared weight of one finding in each zone. A heavier zone moves the
+# score more, so a subjective or holistic regression cannot hide behind a
+# large mechanical backlog.
+weights = { mechanical = 1, subjective = 3, holistic = 5, test = 2 }

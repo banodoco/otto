@@ -1011,7 +1011,8 @@ def _parser() -> argparse.ArgumentParser:
     pulse = commands.add_parser(
         "pulse", help="read output, flow, causes and effort for one scope, for one viewer")
     pulse.add_argument("scope", nargs="?",
-                       help="workspace:, release:, lane:, project: or task:project/id")
+                       help="workspace:, release:, lane:, project: or task:project/id; "
+                            "`portfolio` reads every workspace a Hub lists")
     pulse.add_argument("--window", default=DEFAULT_PULSE_WINDOWS, type=_pulse_windows,
                        help="one duration or a comma-separated list, e.g. 30m, 24h, 7d "
                             f"or 1h,3h,24h (default {DEFAULT_PULSE_WINDOWS})")

@@ -108,8 +108,8 @@ class BuiltinTemplateTests(unittest.TestCase):
                          PACKAGE_ROOT / "guidance/workstreams/plan.md")
         self.assertEqual(inventory["standard"].anchor, "procedure")
         loop = inventory["loop"]
-        self.assertEqual(loop.workstream, PACKAGE_ROOT / "guidance/workstreams/iterate.md")
-        self.assertEqual(loop.anchor, "live-loops")
+        self.assertEqual(loop.workstream, PACKAGE_ROOT / "guidance/workstreams/live-loop.md")
+        self.assertEqual(loop.anchor, "procedure")
         self.assertEqual(len(loop.documents), 1)
         rounds = loop.documents[0]
         self.assertEqual(rounds.path, "rounds.md")
