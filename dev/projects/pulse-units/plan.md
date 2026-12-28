@@ -65,7 +65,10 @@ Nothing else is added. The pack **stops before `PU-1` starts and again at each a
                    "scope": "workspace:astrid-marketing"},
                   {"unit": "post/pom-x/creative-work", "kind": "post", "raw_status": "posted",
                    "step": "live", "at": "2026-12-20T09:03:00Z", "commit": "<sha>",
-                   "scope": "workspace:astrid-marketing"}],
+                   "scope": "workspace:astrid-marketing"},
+                  {"unit": "post/notes-launch/x", "kind": "post", "raw_status": "posted",
+                   "step": "live", "at": "2026-12-18T07:45:00Z", "commit": "<sha>",
+                   "scope": null}],
   "coverage": "complete",
   "omitted": {"inventory": 0, "transitions": 0}
 }
