@@ -60,8 +60,13 @@ def counts_for(document, row, change_row):
     scope, kind = row['scope'], row['kind']
     if kind == 'workspace':
         return True
+    if kind == 'release':  # a subtotal of the rows placed under it
+        return any(counts_for(document, child_row, change_row) for child_row in document['children']
+                   if child_row['parent'] == scope)
     if kind == 'unplaced':
-        return change_row['owner'] is None
+        releases = {r['scope'] for r in document['children'] if r['kind'] == 'release'}
+        named = change_row['release'] if change_row['release'] in releases else None
+        return change_row['owner'] is None and (not releases or named == row['parent'])
     if kind == 'project' and (scope != document['scope'] or change_row['owner'] != scope):
         return project_of(change_row['scope']) == scope
     return change_row['owner'] == scope
@@ -104,8 +109,8 @@ class PulseV2Contract(unittest.TestCase):
                 self.assertEqual(len(by_id), len(rows))
                 self.assertEqual(document['summary']['open_prs'], len(document['open_prs']))
                 if document['children']:
-                    self.assertEqual(sum(row['open_prs'] for row in document['children']),
-                                     len(document['open_prs']))
+                    self.assertEqual(sum(row['open_prs'] for row in document['children']
+                                         if row['kind'] != 'release'), len(document['open_prs']))
                 merged_at = [instant(row['at']) for row in document['changes']]
                 self.assertEqual(merged_at, sorted(merged_at, reverse=True))
                 for point in document['checkpoints']:
