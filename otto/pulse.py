@@ -207,16 +207,21 @@ def _children(graph, scope):
         scope, graph.project_tasks.get(scope, ()))))
 
 
-def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(),
-                slots=None, faults=(), cadence=10800, errors=(), effort_known=True, previous=None):
-    """Project one immutable observation. ``previous`` is another projection, never saved."""
+def resolve_scope(graph, scope):
+    """The scope to read, or ``ValueError``. Never widen a scope the workspace lacks."""
     scope = scope or graph.workspace
     if scope.startswith('task:'):
-        project = graph.project_of(scope)
-        if scope not in graph.project_tasks.get(project, ()):
+        if scope not in graph.project_tasks.get(graph.project_of(scope), ()):
             raise ValueError(f'unknown task {scope}')
     elif scope not in graph.scopes:
         raise ValueError(f'unknown scope {scope}')
+    return scope
+
+
+def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(),
+                slots=None, faults=(), cadence=10800, errors=(), effort_known=True, previous=None):
+    """Project one immutable observation. ``previous`` is another projection, never saved."""
+    scope = resolve_scope(graph, scope)
     states = {task: state for task, state in (snapshot.tasks.items() if snapshot else ())
               if state.lifecycle == 'open'}
     slots = slots or {}
@@ -386,6 +391,8 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
     snapshot = dispatch(end)
     if snapshot:
         graph = snapshot.scope
+    # Refuse a scope this workspace does not declare before spending a single read on it.
+    resolve_scope(graph, scope)
     for surface in surfaces:
         try:
             rows = (invoke(surface.reader, end, previous.start)['changes'] if surface.reader

@@ -53,6 +53,16 @@ class MultiRepoDeclarationTests(unittest.TestCase):
                          [change for step in report['output'].values() for change in step])
         self.assertEqual(report['effort']['control_accepted'], 1)
 
+    def test_an_unknown_scope_is_refused_before_anything_is_read(self):
+        workspace = self.load('repos = [{ref="org/app"}]')
+
+        def read(path):
+            raise AssertionError(f'read spent on an unknown scope: {path}')
+
+        with self.assertRaises(ValueError) as caught:
+            read_pulse(workspace, read=read, scope='lane:nope', at=WINDOW.end, window='3h')
+        self.assertEqual(str(caught.exception), 'unknown scope lane:nope')
+
     def test_control_role_wins_even_when_its_paths_look_like_product(self):
         repo = Repository('org/plan', role='control', control=())
         self.assertEqual(classify(repo, ['src/feature.py', 'dev/plan.md']), 'control')
