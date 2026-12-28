@@ -41,6 +41,16 @@ Document rules:
 * ``asks`` holds every open ask of any role, most urgent first. An ask naming
   ``viewer`` among its ``owners`` needs the viewer; the rest wait on their owners.
   ``owners`` are role names as posted, the owner's handle reading ``owner``.
+  ``lead`` is the first named owner, who moves the ask, and ``watchers`` the
+  others, who are told; both are read off ``owners`` when a reader leaves them out.
+* An open pull request's ``review_state`` is one of :data:`REVIEW_STATES`, the
+  empty string until a reader can record one, and a row's ``jammed_by`` the change
+  ``id`` holding it ``JAMMED``.
+* ``started_known`` is ``False`` when card starts were not observed for every
+  project the document covers, so its summary's ``cards_started`` is a lower bound;
+  ``omitted`` counts the rows :meth:`PulseV2.to_json` dropped, per table.
+* An ``otto.pulse.portfolio/1`` document (:class:`PortfolioDocument`) is one row per
+  workspace read, plus the viewer's asks and the stalls across them.
 * ``workspace`` names the workspace on the document and on every signal row, so a
   hub merging documents can tell them apart. An ask's ``id``, else its ``receipt``,
   identifies it across reads. An empty ``workspace`` or ``id`` is omitted.
@@ -57,7 +67,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -73,7 +83,10 @@ from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, 
                           project_task_states, workspace_remote)
 
 PULSE_SCHEMA_V2 = 'otto.pulse/2'
-#: An emitted ``otto.pulse/2`` document stays under this many bytes.
+#: The cross-workspace document: one row per workspace, plus its asks and stalls.
+PORTFOLIO_SCHEMA = 'otto.pulse.portfolio/1'
+#: An emitted ``otto.pulse/2`` or ``otto.pulse.portfolio/1`` document stays under
+#: this many bytes.
 SIZE_LIMIT = 100_000
 #: The default columns, narrowest first.
 WINDOWS = ('1h', '3h', '24h')
@@ -116,7 +129,12 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 class AskItem:
     """Something named roles must move. ``subject`` is what it is about and
     ``action`` what moves it; ``receipt`` is where it was posted and ``ref`` the
-    pull request or issue it concerns. ``age_s`` counts from ``since``."""
+    pull request or issue it concerns. ``age_s`` counts from ``since``.
+
+    ``owners`` is the named roles as posted; ``lead`` is the first of them, who
+    moves it, and ``watchers`` the others, who are told. A reader naming ``lead``
+    or ``watchers`` itself keeps them, and ``owners`` is kept as posted either way.
+    """
 
     owners: tuple[str, ...]
     scope: str | None
@@ -131,6 +149,16 @@ class AskItem:
     #: The whole ``LOOP:`` obligation key; ``ref`` is only what it concerns, and
     #: several obligations may share that and a receipt.
     id: str = ''
+    #: The first named owner, and the owners beyond it.
+    lead: str = ''
+    watchers: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        """Read ``lead`` and ``watchers`` off ``owners`` for whoever left them out."""
+        if not self.lead and self.owners:
+            object.__setattr__(self, 'lead', self.owners[0])
+        if not self.watchers:
+            object.__setattr__(self, 'watchers', tuple(o for o in self.owners if o != self.lead))
 
 
 @dataclass(frozen=True)
@@ -148,12 +176,16 @@ class CardRow:
 @dataclass(frozen=True)
 class CardCheckpoint:
     """One card transition. ``state`` is one of :data:`CHECKPOINT_STATES`, ``verdict``
-    one of :data:`VERDICTS` on a ``reviewed`` row, and ``pr`` a change ``id``."""
+    one of :data:`VERDICTS` on a ``reviewed`` row, and ``pr`` a change ``id``.
+
+    ``at`` is the transition's own instant, which a reader ages from; ``evidence``
+    is what was recorded about it, never a clock reading.
+    """
 
     card: str
     project: str
     state: str
-    evidence: str
+    evidence: str = ''
     at: str | None = None
     pr: str | None = None
     verdict: str | None = None
@@ -282,6 +314,8 @@ class ChildRow:
     in_progress_card_ids: tuple[str, ...] = ()
     action: str = ''
     action_ids: tuple[str, ...] = ()
+    #: The change ``id`` holding this row ``JAMMED``, ``None`` when it is not.
+    jammed_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -342,6 +376,11 @@ class PulseV2:
     workspace: str = ''
     interventions: tuple[InterventionRow, ...] = ()
     boards_unread: int | None = 0
+    #: Whether card starts were observed for every project this document covers, so
+    #: the summary's ``cards_started`` reads as a count rather than a lower bound.
+    started_known: bool = True
+    #: How many rows each trimming step of :meth:`to_json` dropped, per table.
+    omitted: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -366,6 +405,89 @@ class PulseV2:
             if len(text.encode()) < SIZE_LIMIT:
                 break
         return text
+
+
+@dataclass(frozen=True)
+class PortfolioWorkspaceRow:
+    """One workspace's row in an ``otto.pulse.portfolio/1`` document.
+
+    ``status`` is how the read of that workspace ended (``ok``, ``unread`` or
+    ``error``), ``verdict`` the state word its own summary carries, and ``error``
+    why it could not be read. The counts are that summary's widest window;
+    ``asks_for_viewer`` counts the asks naming ``viewer``, ``stalls`` its rows in a
+    stalled state, ``pieces_active`` its active rows, and ``board`` the board the
+    read trusts for it.
+    """
+
+    workspace: str
+    repo: str = ''
+    status: str = ''
+    verdict: str = ''
+    merged_product: int = 0
+    merged_records: int = 0
+    open_prs: int = 0
+    asks_for_viewer: int = 0
+    stalls: int = 0
+    pieces_active: int = 0
+    error: str = ''
+    board: str = ''
+
+
+@dataclass(frozen=True)
+class PortfolioDocument:
+    """One ``otto.pulse.portfolio/1`` document: every workspace read for ``viewer``.
+
+    ``as_of`` is the read's instant and ``read_s`` what it cost; ``windows`` names
+    the columns the rows' counts were read in, narrowest first. ``complete`` is
+    ``False`` while any workspace is unread or errored, which ``gaps`` explains.
+    ``asks`` and ``stalls`` are the ``otto.pulse/2`` rows themselves, each carrying
+    the ``workspace`` it came from, and ``omitted`` counts what :meth:`to_json`
+    dropped, per table.
+    """
+
+    as_of: str
+    read_s: float | None = None
+    windows: tuple[str, ...] = ()
+    viewer: str = DEFAULT_VIEWER
+    complete: bool = False
+    workspaces: tuple[PortfolioWorkspaceRow, ...] = ()
+    asks: tuple[dict, ...] = ()
+    stalls: tuple[dict, ...] = ()
+    gaps: tuple[str, ...] = ()
+    omitted: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays."""
+        return dict(schema=PORTFOLIO_SCHEMA, **asdict(self))
+
+    def to_json(self, max_bytes: int = SIZE_LIMIT) -> str:
+        """The document as emitted: compact, inside ``max_bytes`` when the rows allow.
+
+        A copy over the bound drops the least urgent table rows first, counting each
+        table's loss in ``omitted``; the workspace rows themselves are always kept.
+        """
+        document = self
+        text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
+        for table, keep in _PORTFOLIO_SHRINK:
+            if len(text.encode()) < max_bytes:
+                break
+            document = _drop_rows(document, table, keep)
+            text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
+        return text
+
+
+def _drop_rows(document, table, keep):
+    """``document`` with all but the first ``keep`` rows of ``table``, counted in ``omitted``."""
+    rows = getattr(document, table)
+    if len(rows) <= keep:
+        return document
+    return replace(document, omitted=_omitted(document, table, len(rows) - keep),
+                   **{table: rows[:keep]})
+
+
+#: How an emitted portfolio shrinks, in order: the viewer's asks and the stalls
+#: first, each down to the most urgent few, then away altogether.
+_PORTFOLIO_SHRINK = (('asks', 20), ('stalls', 20), ('asks', 0), ('stalls', 0))
 
 
 def _trim_rows(rows, keys, limit, keep=0):
@@ -401,6 +523,11 @@ def _shorten_action_text(document):
                    blockers=tuple(replace(b, summary=short(b.summary, 48)) for b in document.blockers))
 
 
+def _omitted(document, table, dropped):
+    """``document``'s ``omitted`` counts with ``dropped`` more rows of ``table``."""
+    return {**document.omitted, table: document.omitted.get(table, 0) + dropped}
+
+
 def _fold_interventions(document, keep):
     """Keep the ``keep`` most urgent interventions and say how many were dropped."""
     dropped = len(document.interventions) - keep
@@ -411,6 +538,7 @@ def _fold_interventions(document, keep):
     trimmed = lambda r: replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
     return replace(document, interventions=kept, summary=trimmed(document.summary),
                    children=tuple(map(trimmed, document.children)),
+                   omitted=_omitted(document, 'interventions', dropped),
                    gaps=(*document.gaps, f'size bound: {dropped} interventions folded'))
 
 
@@ -425,6 +553,7 @@ def _fold_changes(document, keep):
     return replace(document, changes=kept,
                    checkpoints=tuple(point if point.pr is None or point.pr in ids
                                      else replace(point, pr=None) for point in document.checkpoints),
+                   omitted=_omitted(document, 'changes', len(document.changes) - len(kept)),
                    gaps=(*document.gaps,
                          f'size bound: {len(document.changes) - len(kept)} older merges not listed'))
 
@@ -567,6 +696,13 @@ STALE_WAIT_READS = 20
 #: An open pull request untouched this long is backlog, never an active review.
 STALE_REVIEW = timedelta(days=7)
 BACKLOG_NOTE = 'stale_backlog'
+#: Where a pull request under review stands. ``''`` is one no reader recorded;
+#: ``ready`` is green with nothing outstanding, ``inactive`` nothing moved for
+#: :data:`STALE_REVIEW`, ``superseded`` a newer pull request replaced it,
+#: ``waiting_on_owner`` only the owner can move it and ``waiting_on_review`` a
+#: named reviewer must.
+REVIEW_STATES = ('', 'ready', 'draft', 'inactive', 'conflicts', 'superseded',
+                 'changes_requested', 'waiting_on_owner', 'waiting_on_review')
 SUMMARY_LIMIT = 160
 TITLE_LIMIT = 80
 
