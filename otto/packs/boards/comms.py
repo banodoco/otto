@@ -35,8 +35,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, is_unchanged, lint_checkin,
-                      lint_flow_lines, parse_evidence, parse_pulse, render_checkin,
+from .boards import parse_message
+from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, INTERVENTION_DEADLINE_MAX, is_unchanged,
+                      lint_checkin, lint_flow_lines, lint_intervention, parse_evidence,
+                      parse_intervention, parse_pulse, render_checkin,
                       render_dive_brief as render_dive_brief)
 from .correspondence import CorrespondenceError as CorrespondenceError
 from .correspondence import resolve_declared_line
@@ -538,6 +540,37 @@ def lint_authored_request(kind: str, body: str) -> list[str]:
     that merely carries a ``FLOW`` value is never rewritten or refused.
     """
     return lint_flow_lines(body) if kind == REQUEST_TYPE else []
+
+
+INTERVENTION_TYPE = "INTERVENTION"
+
+
+def intervention_history(comments, *, run: str, origin: str, extra_types=None) -> list[dict]:
+    """The parsed ``INTERVENTION`` records of ``run`` sharing ``origin``, oldest first.
+
+    ``comments`` are ``(body, url, created_at)``; the first record of a loop is
+    the one whose own URL is ``origin``, its repeats name it in ``origin:``.
+    """
+    found = {}
+    for body, url, created_at in sorted(comments, key=lambda row: row[2]):
+        try:
+            message = parse_message(body, extra_types=extra_types)
+            if message.message_type != INTERVENTION_TYPE or message.run != run:
+                continue
+            fields = parse_field_block(message.body)
+            record = parse_intervention(fields, created_at, skew=INTERVENTION_DEADLINE_MAX)
+        except ValueError:
+            continue
+        if origin in (url, record["origin"]):
+            found[message.message_id] = record
+    return list(found.values())
+
+
+def lint_authored_intervention(message, *, now, prior=()) -> tuple[list[str], list[str]]:
+    """``(problems, warnings)`` for an authored message; other types pass untouched."""
+    if message.message_type != INTERVENTION_TYPE:
+        return [], []
+    return lint_intervention(parse_field_block(message.body), now=now, prior=prior)
 
 
 def lint_authored_checkin(body: str) -> list[str]:

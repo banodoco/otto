@@ -38,6 +38,9 @@ DEFAULT_BOARD_TYPES = MappingProxyType({
     # One Deep Dive record, posted only to the workspace Deep Dive log.
     "DEEP": ("One Deep Dive record, posted only to the workspace Deep Dive log.\n"
              "@body-fields: window, pattern, evidence, change made, escalation"),
+    # An action launched on a stall, read by ``otto pulse``. Informational.
+    "INTERVENTION": ("Record an action launched on a stall, the proof expected and its deadline.\n"
+                     "@body-fields: on, stall, do, expect, deadline"),
 })
 
 _ISSUE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -547,7 +550,7 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
 # adapter seam; no host adapter ships here (HB-3 owns that).
 
 COMMENTS_CAP = 2500
-_INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK"})
+_INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK", "INTERVENTION"})
 # OTTO-WR-4: a NACK rejects a DECISION and is wake-worthy; an ACK only
 # acknowledges receipt and is not.
 _DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})

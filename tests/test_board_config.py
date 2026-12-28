@@ -117,8 +117,8 @@ class BoardConfigTests(unittest.TestCase):
     def test_hb2c_dev_declares_only_selected_message_forms(self):
         root = Path(__file__).resolve().parents[1] / "dev"
         forms = body_form_registry(load_workspace(root).config.board_type_extensions)
-        # The packaged defaults (DEEP) supply forms; ``dev`` adds only these.
-        self.assertEqual(set(forms) - {"DEEP"},
+        # The packaged defaults (DEEP, INTERVENTION) supply forms; ``dev`` adds only these.
+        self.assertEqual(set(forms) - {"DEEP", "INTERVENTION"},
                          {"GO", "RESERVE", "READY-PROOF", "MERGED", "RELEASE"})
         self.assertEqual(body_form_registry()["DEEP"].required_fields,
                          ("window", "pattern", "evidence", "change made", "escalation"))

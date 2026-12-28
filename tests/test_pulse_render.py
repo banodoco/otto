@@ -172,7 +172,8 @@ class Roles(unittest.TestCase):
         self.assertIn('owner', text[text.index('WAITING ON'):])
 
     def test_full_lists_every_ask_of_the_viewer(self):
-        text = render('workspace', viewer='owner', full=True)
+        text = head(render('workspace', viewer='owner', full=True))
+        text = text[text.index('NEEDS YOU'):]
         self.assertNotIn('more (--full)', text)
         for ref in ('#133', '#176', '#1045'):
             self.assertIn(ref, text)
