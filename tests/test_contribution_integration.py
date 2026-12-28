@@ -185,7 +185,7 @@ for shape in (fixture(), fixture(marketing=True)):
         installation_repository_ids=(rid,), no_bypass=True,
         credential_names=FUTURE_CREDENTIAL_NAMES,
     )
-    with patch("otto.cli._verify_release_pin", return_value=None):
+    with patch("otto.engine.repo_setup._verify_release_pin", return_value=None):
         package = cli._setup_package(pin)
         assert package["qualification"] == "candidate", package
         assert package["installed_vcs_commit"] is None, package

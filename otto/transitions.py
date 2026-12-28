@@ -33,6 +33,19 @@ from .core.effect import Effect, _line
 from .outcomes import Refused
 
 
+_REGISTRY_FACTORY = None
+
+
+def register_registry_factory(factory) -> None:
+    """Declare the workspace check registry guard selection reads.
+
+    §2 forbids ``engine`` from importing ``bootstrap``, which composes the packs
+    the registry needs, so the composition root hands it over at import time.
+    """
+    global _REGISTRY_FACTORY
+    _REGISTRY_FACTORY = factory
+
+
 def _name(value, label):
     if not isinstance(value, str) or not value or any(c.isspace() for c in value):
         raise ValueError(f"{label} must be a nonempty token")
@@ -66,11 +79,13 @@ class Guard:
             raise ValueError("check context factory must be callable")
 
         def run(workspace, args):
-            # Import at selection time: cli imports transitions for dispatch.
-            from .cli import _workspace_registry
+            # Registered by the composition root (``bootstrap``): the registry
+            # composes packs, and §2 forbids ``engine`` importing ``bootstrap``.
+            if _REGISTRY_FACTORY is None:
+                raise RuntimeError("no workspace check registry is registered")
 
-            registry = _workspace_registry(workspace, include_prerequisite_errors=True,
-                                           composed=composed)
+            registry = _REGISTRY_FACTORY(workspace, include_prerequisite_errors=True,
+                                         composed=composed)
             entry = next((entry for entry in registry if entry.id == check_id), None)
             if entry is None:
                 return [f"unknown check {check_id!r}"]

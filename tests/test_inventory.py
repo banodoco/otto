@@ -721,7 +721,7 @@ class UpgradeObligationsTests(ReaderCase):
         return root, load_workspace(root, validate_registrations=False)
 
     def test_a_pack_owned_generated_package_is_accepted_by_upgrade(self):
-        from otto import cli as cli_module
+        from otto.bootstrap import workspace_setup
 
         root, workspace = self.fixture()
         composed = compose_workspace(root, workspace)
@@ -732,7 +732,7 @@ class UpgradeObligationsTests(ReaderCase):
 
         # Pre-fix the un-composed reader did not expect ``alpha-audit``, read it as
         # stale and refused it: ``ValueError: invalid ownership marker``.
-        obligations = cli_module._upgrade_obligations(workspace, root, frozenset())
+        obligations = workspace_setup._upgrade_obligations(workspace, root, frozenset())
         self.assertEqual(obligations["generated_refresh"], {})
 
 
