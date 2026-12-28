@@ -18,12 +18,12 @@ from pathlib import Path
 from otto.templates import read_task_rows
 
 
-def _git(root, *args):
+def _git(root, *args, stdin=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
                GIT_NO_LAZY_FETCH="1")
     try:
         return subprocess.run(
-            ["git", "-C", str(root), *args], env=env, check=True,
+            ["git", "-C", str(root), *args], env=env, check=True, input=stdin,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30).stdout
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"advertised planning source cannot be verified ({args[0]})") from exc
@@ -40,7 +40,6 @@ def _git(root, *args):
 DISPATCH_EXTERNAL = None
 DISPATCH_RUN = "otto-organisations-2026-12"
 DISPATCH_REPOSITORY = "banodoco/otto"
-DISPATCH_PROJECTS = ("declared-transitions", "task-dispatch-and-flow")
 DISPATCH_BOARDS = (
     ("board:transitions-and-dispatch", 175, "lane:transitions-and-dispatch"),
     ("board:declared-transitions", 131, "project:declared-transitions"),
@@ -174,6 +173,15 @@ def _planning_revision(workspace, ref):
     raise ValueError(f"advertised planning source cannot be verified ({ref})")
 
 
+def _dispatch_graph(workspace):
+    from otto.dispatch_config import load_manifest
+    from otto.dispatch_types import workspace_scope_graph
+
+    scope = load_manifest(workspace.root / workspace.config.dispatch.manifest).scope
+    graph, _, _ = workspace_scope_graph(workspace, declaration=scope)
+    return graph
+
+
 def _planning_records(workspace):
     """Closure receipts recorded in the advertised planning source.
 
@@ -185,9 +193,18 @@ def _planning_records(workspace):
     _, ref, _, prefix = _planning_source(workspace)
     commit = _planning_revision(workspace, ref)
     receipts = {}
-    for slug in DISPATCH_PROJECTS:
-        path = f"projects/{slug}/tasks.md"
-        text = _git(workspace.root, "show", f"{commit}:{prefix}{path}").decode("utf-8")
+    slugs = [p.removeprefix("project:") for p in _dispatch_graph(workspace).project_tasks]
+    request = "".join(f"{commit}:{prefix}projects/{slug}/tasks.md\n" for slug in slugs)
+    blobs = _git(workspace.root, "cat-file", "--batch", stdin=request.encode())
+    offset = 0
+    for slug in slugs:
+        newline = blobs.index(b"\n", offset)
+        header = blobs[offset:newline].split()
+        if len(header) != 3 or header[1] != b"blob":
+            raise ValueError(f"unverified planning source for project:{slug}")
+        start = newline + 1
+        offset = start + int(header[2]) + 1
+        text = blobs[start:offset - 1].decode("utf-8")
         for row in read_task_rows(text):
             if not row.well_formed or not row.task_id:
                 continue
@@ -224,8 +241,7 @@ def _dispatch_actor_keys(workspace):
 def _dispatch_actors(workspace):
     from otto.dispatch_types import ActorBinding
     keys = _dispatch_actor_keys(workspace)
-    scopes = ("lane:transitions-and-dispatch", "project:declared-transitions",
-              "project:task-dispatch-and-flow", "release:dispatch-mechanism")
+    scopes = tuple(scope for _, _, scope in DISPATCH_BOARDS)
     result = []
     for role, key in keys.items():
         header = "orchestrator" if role == "orchestrator" else "manager"
@@ -246,8 +262,10 @@ def _dispatch_cards(workspace):
         source_sha = "0" * 40
     identity = DispatchIdentity("workspace:otto-dev", DISPATCH_REPOSITORY, source_sha,
                                 DISPATCH_RUN, datetime.now(_timezone.utc), "workspace-clock")
+    graph = _dispatch_graph(workspace)
     cards, project_tasks = [], {}
-    for slug in DISPATCH_PROJECTS:
+    for project in graph.project_tasks:
+        slug = project.removeprefix("project:")
         path = f"projects/{slug}/tasks.md"
         text = (workspace.root / path).read_text(encoding="utf-8")
         digest = _sha256(text.encode()).hexdigest()
@@ -283,11 +301,8 @@ def _dispatch_cards(workspace):
                               keys["manager"], keys["manager"], deps, (),
                               (), row.progress.startswith("[x]"), terminal_evidence, None, "connector",
                               fields))
-    graph = ScopeGraph("workspace:otto-dev",
-                       {"release:dispatch-mechanism": ["lane:transitions-and-dispatch"]},
-                       {"lane:transitions-and-dispatch": [f"project:{s}" for s in DISPATCH_PROJECTS]},
-                       project_tasks,
-                       {f"project:{s}": ["lane:transitions-and-dispatch"] for s in DISPATCH_PROJECTS})
+    graph = ScopeGraph(graph.workspace, graph.release_lanes, graph.lane_projects,
+                       project_tasks, graph.operational_owners)
     return CardObservation(identity, graph, tuple(cards))
 
 
@@ -412,10 +427,8 @@ def _dispatch_boards(workspace):
     for logical, root_issue, scope in DISPATCH_BOARDS:
         result.append(BoardBinding(logical, DISPATCH_REPOSITORY, root_issue, DISPATCH_RUN,
                                    scope, "manager", keys["manager"].session_ref, (),
-                                   tuple(s for s in (
-                                       "project:declared-transitions",
-                                       "project:task-dispatch-and-flow",
-                                       "lane:transitions-and-dispatch") if s != scope)))
+                                   tuple(s for _, _, s in DISPATCH_BOARDS
+                                         if s != scope and not s.startswith("release:"))))
     return tuple(result)
 
 
@@ -454,7 +467,7 @@ def register_rules(workspace):
         external = _external("owner")
         if external is not None:
             return external(workspace)
-        return {f"project:{slug}": ["lane:transitions-and-dispatch"] for slug in DISPATCH_PROJECTS}
+        return _dispatch_graph(workspace).operational_owners
     def _capacity(workspace):
         external = _external("capacity")
         return external(workspace) if external is not None else _UnavailableCapacity()

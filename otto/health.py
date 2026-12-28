@@ -1458,7 +1458,13 @@ def session_activity_findings(sessions, *, now=None, assess=None):
     findings = []
     for subject, health, progress in sessions:
         assessment = assess(health=health, progress=tuple(progress), now=epoch)
-        if assessment.state != "stalled-chatter":
+        if assessment.state == "unknown":
+            findings.append(Finding(
+                "no-output-delta", str(subject), "session activity", assessment.reason,
+                "material output inside the window", "otto/idle_detection.py",
+                "warning", tuple(), "unknown", "lead", "observe session activity"))
+            continue
+        if assessment.progress != "no-output-delta":
             continue
         kind = "records-only chatter" if assessment.records_only_chatter \
             else "zero product output"
@@ -2268,7 +2274,7 @@ SIGNAL_NAMES = ("quiet", "unanswered-ask", "load", "merge-without-review",
                 "closed-line", "moved-dependency", "no-output-delta")
 
 
-def _signal_coverage(findings, observations, settings, dependencies):
+def _signal_coverage(findings, observations, settings, dependencies, *, activity_measured):
     """Per-signal measured/unevaluable state for both output formats."""
     timed = sum(1 for o in observations if o.observed_at is not None)
     untimed = len(observations) - timed
@@ -2282,7 +2288,8 @@ def _signal_coverage(findings, observations, settings, dependencies):
         elif own:
             state = "measured-unhealthy"
             cov = "partial" if untimed else "complete"
-        elif name == "moved-dependency" and dependencies is None:
+        elif ((name == "moved-dependency" and dependencies is None)
+              or (name == "no-output-delta" and not activity_measured)):
             state, cov = "unevaluable", "unknown"
         else:
             state = "measured-healthy"
@@ -2545,7 +2552,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                 in checks.evaluate(state, health_checks(state))]
     findings.sort(key=lambda f: (f.signal, f.subject))
     signal_coverage = _signal_coverage(
-        findings, eligible, settings, canonical_dependencies)
+        findings, eligible, settings, canonical_dependencies,
+        activity_measured=bool(state.activity_samples and activity_assessor is not None))
     return {"schema": 1, "observed_at": now.isoformat(),
             "settings": {name: {"value": settings.get(name), "source": settings.source(name)}
                          for name in sorted(settings.values)},

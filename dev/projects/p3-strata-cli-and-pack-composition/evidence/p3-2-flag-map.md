@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records 147 verb paths including the root and the `board repair-root` and `board reset-reserved` additions.
+This table records 148 verb paths including the root and the `board repair-root` and `board reset-reserved` additions.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
@@ -138,6 +138,7 @@ The mechanical allowlist checks the full current parser.
 | `transitions` | — | — | — |
 | `transitions list` | — | — | — |
 | `transitions show` | `name` | — | — |
+| `pulse` | `scope` | `--at`, `--json`, `--window` | output |
 | `task` | — | — | — |
 | `task ready` | `scope` | `--at`, `--free`, `--json`, `--window-seconds` | output |
 | `task flow` | `scope` | `--at`, `--json`, `--window-seconds` | output |

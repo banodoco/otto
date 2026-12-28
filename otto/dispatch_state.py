@@ -854,8 +854,9 @@ def read_dispatch(invocation, ports):
     candidates, aliases, disputed, retained = _collect_candidates(
         ports, graph, identity, observed, retained, findings)
     states, accepted, signals = {}, {}, {}
+    workspace_tasks = graph.tasks_for(graph.workspace)
     for card in observation.cards:
-        if card.task in states or card.task not in graph.tasks_for(graph.workspace):
+        if card.task in states or card.task not in workspace_tasks:
             raise ValueError(f"duplicate or unbound card {card.task}")
         state = TaskState(card.task, card, state=observation.initial_status)
         states[card.task] = _status(ports, state, state, None)

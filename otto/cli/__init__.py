@@ -1022,6 +1022,12 @@ def _parser() -> argparse.ArgumentParser:
         "show", help="show one declared transition source")
     transitions_show.add_argument("name", help="declared transition name")
 
+    pulse = commands.add_parser("pulse", help="read output, flow, causes and effort for one scope")
+    pulse.add_argument("scope", nargs="?", help="workspace:, release:, lane:, project: or task:project/id")
+    pulse.add_argument("--window", default="24h", help="duration, e.g. 30m, 24h or 7d")
+    pulse.add_argument("--at", help="ISO window end; compare with the preceding window")
+    pulse.add_argument("--json", action="store_true")
+
     _task_views_parser(commands)
     _task_admission_parser(commands)
     _task_queue_parser(commands)
@@ -1059,9 +1065,9 @@ def _parser() -> argparse.ArgumentParser:
         epilog=("Reads the record the supervisor appends to (one line per lane tick) "
                 "and reports, for an independent grid of windows the caller names, "
                 "whether each lane wrote exactly one valid record per window, carries "
-                "the prompt digests the rendered brief produces, and produced a real "
-                "artifact recently enough. A missing, duplicated or gapped (lane, "
-                "window) reads RED; an unreadable record reads UNKNOWN. This verb "
+                 "the prompt digests the rendered brief produces, and reports artifact "
+                 "age separately. A missing, duplicated or gapped (lane, "
+                 "window) reads MISSED; an unreadable record reads UNKNOWN. This verb "
                 "installs nothing, wakes nothing and calls no model."))
     adherence.add_argument("--record", type=Path, default=None, metavar="PATH",
                            help="the adherence record (default: control/adherence.jsonl)")
@@ -1073,7 +1079,7 @@ def _parser() -> argparse.ArgumentParser:
     adherence.add_argument("--windows", type=int, default=8, metavar="N",
                            help="how many trailing windows to check (default: 8)")
     adherence.add_argument("--artifact-windows", type=int, default=2, metavar="N",
-                           help="windows without a new artifact before a lane reads RED "
+                            help="windows without a new artifact before a stale warning "
                                 "(default: 2; 0 disables the check)")
     adherence.add_argument("--now", default=None, metavar="ISO",
                            help="the instant to read the grid at (default: now)")
@@ -2547,6 +2553,30 @@ def _transitions_inspect(args) -> int:
                                    declarations=declarations)
 
 
+def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
+    """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers."""
+    from datetime import datetime, timezone
+    from functools import partial
+    from .. import adherence, gh
+    from ..declarations import Invocation, load_rule_registry
+    from ..dispatch_types import workspace_scope_graph
+    from ..dispatch_views import Window
+    from ..pulse import duration, read_pulse
+
+    end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
+    current = Window.ending_at(end, duration(window))
+    readers = load_rule_registry(workspace).readers
+
+    def invoke(name, when, since):
+        arguments = {"at": when.isoformat(), "since": since.isoformat()}
+        invocation = Invocation("pulse", workspace.root, arguments, workspace=workspace)
+        return readers[name].func(invocation).values
+
+    return read_pulse(workspace, scope=scope, current=current, historical=at is not None,
+                      sources=workspace_scope_graph(workspace), invoke=invoke,
+                      read=read or partial(gh.read, operation="pulse"), adherence=adherence)
+
+
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
     """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view.
 
@@ -2583,6 +2613,8 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         if health_provider is not None:
             health = health_provider(workspace)
         scope = canonical_scope(args.scope or snapshot.scope.workspace)
+        if scope not in snapshot.scope.scopes:
+            raise ValueError(f"unknown scope {scope}")
         end = utc(args.at) if args.at else snapshot.identity.observed_at
         window = Window.ending_at(end, window_seconds)
         if snapshot_provider is None and args.task_command == "pulse":
@@ -2603,12 +2635,15 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         result = flow_view(snapshot, scope, window, health=health_value, invocation=inv_value)
         text = render_flow(result)
     else:
-        result = pulse_view(snapshot, window, health=health_value, invocation=inv_value,
+        result = pulse_view(snapshot, window, scope=scope, health=health_value, invocation=inv_value,
                             next_mover_opportunities=next_mover_opportunities)
-        text = render_pulse(result)
-        executive = _executive_headline(workspace, snapshot, window, window_seconds, end)
-        if not args.full:
-            text = render_executive(executive)
+        if scope == snapshot.scope.workspace:
+            executive = _executive_headline(workspace, snapshot, window, window_seconds, end)
+        elif not scope.startswith("project:"):
+            from ..dispatch_views import executive_lanes, executive_view
+            executive = executive_view(workspace=scope, hours=window_seconds / 3600, now=end,
+                                       lanes=executive_lanes(snapshot, window, scope=scope))
+        text = render_pulse(result) if args.full or executive is None else render_executive(executive)
     if args.json:
         payload = view_to_dict(result)
         if executive is not None:
@@ -4370,7 +4405,7 @@ def _adherence_command(args) -> int:
     """
     from datetime import datetime, timedelta, timezone
 
-    from ..adherence import evaluate, read_ticks, window_key, window_start
+    from ..adherence import SERVED, evaluate, read_ticks, window_key, window_start
 
     record = Path(args.record).expanduser() if args.record else Path("control/adherence.jsonl")
     window_seconds = args.window_seconds
@@ -4400,12 +4435,17 @@ def _adherence_command(args) -> int:
                       artifact_windows=int(args.artifact_windows), now=moment)
     if error:
         report["state"] = "UNKNOWN"
+        report["counts"] = {"served": 0, "missed": 0, "unknown": len(lanes)}
         report["read_error"] = error
+        for lane in report["lanes"]:
+            lane.update(state="UNKNOWN", reasons=["unreadable"])
+            for cell in lane["windows"]:
+                cell.update(state="UNKNOWN", reason="unreadable")
     report["record"] = str(record)
 
     if args.json:
         emitter.out(json.dumps(report, indent=2, sort_keys=True))
-        return 0 if report["state"] == "GREEN" else 1
+        return 0 if report["state"] == SERVED else 1
 
     emitter.out(f"otto adherence: {report['state']} — {len(lanes)} lane(s), "
           f"{len(windows)} window(s) of {window_seconds}s (record: {record})")
@@ -4424,7 +4464,7 @@ def _adherence_command(args) -> int:
             workers = f" workers={peak}" if peak is not None else ""
             emitter.out(f"    {cell['window']} {cell['state']} "
                   f"{cell.get('outcome') or '-'} {body}{workers}{reason}")
-    return 0 if report["state"] == "GREEN" else 1
+    return 0 if report["state"] == SERVED else 1
 
 
 def _routing_command(args) -> int:
@@ -4785,6 +4825,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "usage":
             from ..usage import run_usage_command
             return run_usage_command(args)
+        if args.command == "pulse":
+            from ..pulse import render_pulse
+            workspace = load_workspace(args.root, validate_registrations=False)
+            report = _read_pulse(workspace, scope=args.scope, window=args.window, at=args.at)
+            emitter.out(json.dumps(report, indent=2, sort_keys=True) if args.json else render_pulse(report))
+            return 0
         if args.command == "task":
             workspace = load_workspace(args.root, validate_registrations=False)
             if args.task_command == "queue":

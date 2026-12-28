@@ -1002,8 +1002,8 @@ class DigestOpenQueueTests(unittest.TestCase):
         self.assertEqual(set(report["summary"]), set(SUMMARY_KEYS))
         self.assertEqual(report["open_pr_queue"]["total_open"], 2)
         scoped = self._digest(lane="alpha", open_pulls=[
-            _open_pr(40, title="alpha/x work", sha="s40"),
-            _open_pr(41, title="unrelated"),
+            dict(_open_pr(40, title="work", sha="s40"), head_ref="alpha/x"),
+            dict(_open_pr(41, title="alpha/x work"), head_ref="alphabet/x"),
         ])
         self.assertEqual(scoped["open_pr_queue"]["total_open"], 1)
 

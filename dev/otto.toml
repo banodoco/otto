@@ -159,6 +159,14 @@ type = "text"
 type = "text"
 
 [[relation_kinds]]
+name = "waits-on"
+sources = ["release", "lane", "project"]
+targets = ["release", "lane", "project", "gap"]
+roles = ["blocking"]
+per_source = "any"
+per_target = "any"
+
+[[relation_kinds]]
 name = "bridges-gap"
 sources = ["project"]
 targets = ["gap"]

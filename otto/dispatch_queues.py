@@ -261,7 +261,7 @@ def build_queue(snapshot, obligations=None, *, flags=None, now=None,
     The ordinary command's elapsed_opportunities resolver counts the declared
     deadline role at the opening anchor. Explicit maps remain supported.
     """
-    from .dispatch_views import Window, pulse_view
+    from .dispatch_views import Window, queue_flags
 
     moment = utc(now) if now is not None else utc(snapshot.identity.observed_at)
     router = _Router(obligations)
@@ -344,9 +344,9 @@ def build_queue(snapshot, obligations=None, *, flags=None, now=None,
     caller_flags = flags
     if flags is None:
         effective_window = window or Window.ending_at(moment)
-        flags = pulse_view(snapshot, effective_window, health=health,
-                           invocation=invocation, queued_projects=queued_projects,
-                           next_mover_opportunities=next_mover_opportunities).flags
+        flags = queue_flags(snapshot, effective_window, health=health,
+                            invocation=invocation, queued_projects=queued_projects,
+                            next_mover_opportunities=next_mover_opportunities)
     flag_subjects = set()
     for flag in flags:
         flag_id = flag.identity[3]
