@@ -218,7 +218,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             changes.append(change)
             if accepted and accepted < end:
                 if base != trunk and not integrates(base):
-                    errors.append(f'{key}: undeclared integration base {base}')
+                    if accepted >= since:  # an older merge is missing from no window read here
+                        errors.append(f'{key}: undeclared integration base {base}')
                     continue
                 step = 'live' if base == trunk else 'accepted'
                 change = replace(change, step=step, at=accepted, closed_at=None)

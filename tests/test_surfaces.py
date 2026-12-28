@@ -218,6 +218,13 @@ class Integration(unittest.TestCase):
         self.assertEqual(output(changes)['output']['accepted'], ['org/app#2', 'org/app#5'])
         self.assertFalse(output(changes, 'task:beta/X')['coverage']['attribution'])
 
+    def test_an_undeclared_base_merged_before_the_window_costs_no_coverage(self):
+        old = pull(6, 'int/r1', 'feat/stack', merged='2026-12-08T09:00:00Z', updated='09:30')
+        changes, errors = observe(read_pages([old]), policies=shared_trains())
+        self.assertEqual(errors, [])
+        self.assertEqual([c.id for c in changes if c.step != 'in-review'], [])
+        self.assertEqual(output(changes)['reviews'], [])
+
     def test_promotion_makes_pre_window_acceptances_live_once(self):
         changes, errors = observe(read_pages([self.PROMOTION, self.NEW, self.OLD]),
                                   policies=shared_trains())
