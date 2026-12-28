@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, NO_ACTION, PULSE_SCHEMA_V2, STALE_REVIEW,
                            STALLED_STATES, STATES, WORKED_SHOWN, PulseV2, acting_known, age_text,
-                           intervention_phrase, intervention_urgency)
+                           intervention_phrase, intervention_urgency, login)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
@@ -47,9 +47,11 @@ WIDTH = 100
 #: The most lines a compact workspace, release or lane layout takes.
 HEIGHT = 45
 #: How readily a line folds past :data:`HEIGHT`, from never folded to folded first: the
-#: header, the asks, what is stuck, the rows, what was quietly folded, what is being
-#: done about a row that is moving, and the detail behind it all.
-_KEEP, _ASK, _URGENT, _ROW, _QUIET, _ACTION, _DETAIL = range(7)
+#: header, the asks, what is stuck unanswered, what carries it, the rows, what was
+#: quietly folded, what is being done about a row that is moving, and the detail behind
+#: it all. ``_STALL`` sits above ``_URGENT`` so that no run of routine waits can push an
+#: unresolved stall off the page.
+_KEEP, _ASK, _STALL, _URGENT, _ROW, _QUIET, _ACTION, _DETAIL = range(8)
 #: ``None`` reads as this, never as ``0``.
 DASH = '\u2013'
 #: Where a card's tick state was never read.
@@ -203,7 +205,7 @@ def _field(label, body=''):
     return f'{label:<{FIELD}}{body}'.rstrip()
 
 
-def _plural(count, word):
+def plural(count, word):
     return f'{count} {word}' + ('' if count == 1 else 's')
 
 
@@ -366,6 +368,20 @@ def _partition(rows):
     return loud, quiet
 
 
+def _row_priority(state) -> int:
+    """How readily a row folds: a row that stalls outranks every routine one.
+
+    However many parked waits a workspace has, the lanes that are jammed, silent or
+    dark must be read first, so no run of routine rows can push them off the page.
+    """
+    return _STALL if str(state or '').upper() in LOUD_STATES else _ROW
+
+
+def _group(entries, group):
+    """``entries`` bound to ``group``, so :func:`_fit` folds them as one indivisible entry."""
+    return [(priority, line, kind, group) for priority, line, kind in entries]
+
+
 # --- the seeks and the facts both dense views share ----------------------------------
 
 def _view_header(doc):
@@ -383,14 +399,12 @@ def _view_header(doc):
 def _ask_lines(doc, viewer, full):
     """The viewer's asks, then what they watch, then what they owe nobody but another."""
     asks = list(doc.get('asks') or ())
-    needs = [ask for ask in asks if _leads(ask, viewer)]
-    watching = [ask for ask in asks
-                if not _leads(ask, viewer) and viewer in (ask.get('watchers') or ())]
-    others = [ask for ask in asks
-              if not _leads(ask, viewer) and viewer not in (ask.get('watchers') or ())]
-    unread = _unread(doc)
+    needs = [ask for ask in asks if leads(ask, viewer)]
+    watching = [ask for ask in asks if watches(ask, viewer)]
+    others = [ask for ask in asks if not leads(ask, viewer) and not watches(ask, viewer)]
+    unread = boards_unread_text(doc)
     if needs:
-        lines = [f'NEEDS YOU  {_plural(len(needs), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
+        lines = [f'NEEDS YOU  {plural(len(needs), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
     else:
         lines = [f'NEEDS YOU  {unread or "nothing"}']
     shown = needs if full else needs[:ASK_LIMIT]
@@ -403,22 +417,41 @@ def _ask_lines(doc, viewer, full):
     return lines
 
 
-def _leads(ask, viewer) -> bool:
-    """Whether ``viewer`` is the role that moves ``ask``."""
-    return _lead(ask) == viewer
+def _named(document, key, default=None):
+    """One field of a document, whether it was handed over as a mapping or a record."""
+    return document.get(key, default) if isinstance(document, Mapping) \
+        else getattr(document, key, default)
 
 
-def _lead(ask) -> str:
+def lead_of(ask) -> str:
     """The role a posted ask names first, whoever moves it."""
-    return str(ask.get('lead') or next(iter(ask.get('owners') or ()), ''))
+    return str(_named(ask, 'lead') or next(iter(_named(ask, 'owners') or ()), ''))
 
 
-def _unread(doc) -> str:
+def leads(ask, viewer) -> bool:
+    """Whether ``viewer`` is the role that moves ``ask``.
+
+    Compared as one spelling, and only ever against the ask's own lead: a role named
+    a watcher is told about the ask, never handed it. One rule, so that a portfolio
+    and the view it renders count the same asks as the same roles'.
+    """
+    named = login(viewer)
+    return bool(named) and login(lead_of(ask)) == named
+
+
+def watches(ask, viewer) -> bool:
+    """Whether ``viewer`` is told about ``ask`` without being the one to move it."""
+    named = login(viewer)
+    return bool(named) and not leads(ask, viewer) \
+        and named in map(login, _named(ask, 'watchers') or ())
+
+
+def boards_unread_text(document) -> str:
     """Empty when every board was read, so that no ask can be read as no ask."""
-    count = doc.get('boards_unread', 0)
+    count = _named(document, 'boards_unread', 0)
     if count == 0:
         return ''
-    return f'unread ({_plural(count, "board")})' if count else 'unread (no board read)'
+    return f'unread ({plural(count, "board")})' if count else 'unread (no board read)'
 
 
 def _ask_text(ask):
@@ -432,7 +465,7 @@ def _watching_lines(watching, unread, full):
     """The asks naming the viewer as a watcher: told, never theirs to move."""
     if not watching:
         return [f'WATCHING  {unread or "nothing"}']
-    lines = [f'WATCHING  {_plural(len(watching), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
+    lines = [f'WATCHING  {plural(len(watching), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
     shown = watching if full else watching[:ASK_LIMIT]
     for ask in shown:
         lines.append('  ' + _ask_text(ask))
@@ -443,7 +476,7 @@ def _watching_lines(watching, unread, full):
 
 def _owed_line(others, unread, full):
     """``OWED BY OTHERS  otto-lead: 4`` — never ``WAITING ON otto-lead``, read backwards."""
-    owed = Counter(_lead(ask) for ask in others)
+    owed = Counter(lead_of(ask) for ask in others)
     owed.pop('', None)
     if not owed:
         return f'OWED BY OTHERS  {unread or "nothing owed by other roles"}'
@@ -525,15 +558,40 @@ def _entries(lines, priority=_KEEP, kind='', head=1):
 
 
 def _fit(entries, full):
-    """The lines of ``entries`` within :data:`HEIGHT`, saying what was folded."""
-    if full or len(entries) <= HEIGHT:
-        return [line for _, line, _ in entries]
-    foldable = sorted((index for index, entry in enumerate(entries) if entry[0] != _KEEP),
-                      key=lambda index: (-entries[index][0], -index))
-    folded = set(foldable[:len(entries) - HEIGHT + 1])
-    counts = Counter(entries[index][2] for index in sorted(folded))
-    lines = [entry[1] for index, entry in enumerate(entries) if index not in folded]
-    lines.append('FOLDED  ' + ' \u00b7 '.join(_plural(count, f'{kind} line'.lstrip())
+    """The lines of ``entries`` within :data:`HEIGHT`, saying what was folded.
+
+    An entry's fourth field names the group it folds with. A row and everything
+    printed under it share one group, so folding can never leave a ``jammed by #993``
+    standing under the row above it; and a group folds at its most urgent member's
+    priority, so an unresolved stall is never swept away to keep a routine wait on
+    screen, however many routine rows there are.
+    """
+    items = [(entry[0], entry[1], entry[2], entry[3] if len(entry) > 3 else None)
+             for entry in entries]
+    if full or len(items) <= HEIGHT:
+        return [line for _, line, _, _ in items]
+    groups: dict = OrderedDict()
+    for index, entry in enumerate(items):
+        groups.setdefault((index,) if entry[3] is None else entry[3], []).append(index)
+    # A row folds with everything under it — never on its own — while the lines below it
+    # may fold one at a time, so a row is never lost to a fold the details survived.
+    candidates = []
+    for indices in groups.values():
+        candidates.append((min(items[i][0] for i in indices), max(indices), indices))
+        candidates.extend((items[i][0], i, [i]) for i in indices[1:])
+    folded: set = set()
+    remaining = len(items)
+    for rank, _, indices in sorted(candidates, key=lambda item: (-item[0], -item[1])):
+        if remaining <= HEIGHT - 1:
+            break
+        if rank == _KEEP:
+            continue
+        members = [index for index in indices if index not in folded]
+        folded.update(members)
+        remaining -= len(members)
+    counts = Counter(items[index][2] for index in sorted(folded))
+    lines = [line for index, (_, line, _, _) in enumerate(items) if index not in folded]
+    lines.append('FOLDED  ' + ' \u00b7 '.join(plural(count, f'{kind} line'.lstrip())
                                                  for kind, count in counts.items()) + ' (--full)')
     return lines
 
@@ -567,7 +625,7 @@ class _Actions:
                 text = f"still {item['still'] or 'stalled'} \u00b7 {text}"
             text = f"{', '.join(item['on_scopes'])} {text}"
         # A parent's own movement never outranks what is stuck under it.
-        priority = _URGENT if bubbled or intervention_urgency(item) <= 2 else _ACTION
+        priority = _STALL if bubbled or intervention_urgency(item) <= 2 else _ACTION
         return [(priority, _clip(f'{indent}\u21b3 {text}'), 'action')]
 
     def under(self, row, indent):
@@ -576,8 +634,8 @@ class _Actions:
         action = str(row.get('action') or '')
         recorded = action in (NO_ACTION, ACTION_UNKNOWN)
         if recorded:
-            entries.append((_ACTION if action == NO_ACTION else _URGENT,
-                            f'{indent}\u21b3 {action}', 'action'))
+            # A stall nobody has acted on is a fact about it, never detail behind it.
+            entries.append((_STALL, f'{indent}\u21b3 {action}', 'action'))
         scope = row.get('scope')
         for iid in row.get('action_ids') or ():
             if iid not in self.elsewhere or scope not in self.rows.get(iid, {}).get('on_scopes', (scope,)):
@@ -585,7 +643,8 @@ class _Actions:
         if action and not recorded and not entries and str(row.get('state') or '').upper() == 'GATED':
             # A row parked behind another scope's ask has no intervention to print, so the
             # wait the row was computed from is named here rather than read as no reason.
-            entries.append((_URGENT, _clip(f'{indent}\u21b3 {action}'), 'action'))
+            # A wait is routine: it prints under its own row, and folds with it.
+            entries.append((_ROW, _clip(f'{indent}\u21b3 {action}'), 'action'))
         return entries
 
     def about(self, matches, indent):
@@ -602,7 +661,7 @@ class _Actions:
         entries, recorded = self.about(matches, indent)
         if recorded:
             return entries
-        return [(_URGENT, f'{indent}\u21b3 {self.missing}', 'action')]
+        return [(_STALL, f'{indent}\u21b3 {self.missing}', 'action')]
 
 
 # --- workspace / release / unplaced -------------------------------------------------
@@ -732,22 +791,24 @@ def _group_entries(doc, table, label, rows, own, full, actions):
     root = label == str(doc.get('scope') or '')
     loud, quiet = _partition(rows)
     if own is None and not loud and not full:
-        return [(_ACTION, _clip(f'{label}   {_plural(len(quiet), "quiet scope")} (--full)'),
+        return [(_ACTION, _clip(f'{label}   {plural(len(quiet), "quiet scope")} (--full)'),
                  'quiet-scope')]
     indent = '' if root else '  '
     entries = []
     if not root:
-        entries.append((_ROW, _release_row(doc, table, label, rows, own), 'release'))
-    for row in (rows if full else loud):
-        under = actions.under(row, indent + '    ')
-        # A row is never folded before what is printed under it.
-        priority = min([_ROW, *(entry[0] for entry in under)])
-        entries.append((priority, _own_row(doc, table, row, str(row.get('scope') or ''), indent),
-                        'row'))
-        entries.extend(_row_detail(doc, row, full, indent))
-        entries.extend(under)
+        state = own.get('state') if own is not None else _group_state(rows)
+        entries.append((_row_priority(state), _release_row(doc, table, label, rows, own), 'release'))
+    for index, row in enumerate(rows if full else loud):
+        # A row, the pull request jamming it and what is being done about it are one
+        # entry: folding the row can never leave its own detail behind.
+        group = ('scope', label, index)
+        entries.append((_row_priority(row.get('state')),
+                        _own_row(doc, table, row, str(row.get('scope') or ''), indent), 'row',
+                        group))
+        entries.extend(_group(_row_detail(doc, row, full, indent), group))
+        entries.extend(_group(actions.under(row, indent + '    '), group))
     if quiet and not full:
-        entries.append((_ACTION, f'{indent}+{_plural(len(quiet), "quiet scope")} (--full)',
+        entries.append((_ACTION, f'{indent}+{plural(len(quiet), "quiet scope")} (--full)',
                         'quiet-scope'))
     return entries
 
@@ -756,7 +817,7 @@ def _row_detail(doc, row, full, indent):
     """What the columns cannot carry: the pull request jamming a row, and borrowed work."""
     entries = []
     if row.get('jammed_by'):
-        entries.append((_URGENT, _clip(f'{indent}  jammed by {_short_ref(row["jammed_by"])}'),
+        entries.append((_STALL, _clip(f'{indent}  jammed by {_short_ref(row["jammed_by"])}'),
                         'jammed'))
     if row.get('landed_for_others'):
         others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
@@ -816,14 +877,14 @@ def _project_entries(doc, table, full, actions):
     if not rows:
         return entries + [(_KEEP, '  nothing under this lane', '')]
     loud, quiet = _partition(rows)
-    for row in (rows if full else loud):
-        under = actions.under(row, '      ')
-        entries.append((min([_ROW, *(entry[0] for entry in under)]), _project_row(doc, table, row),
-                        'row'))
-        entries.append((_DETAIL, _project_detail(doc, row), 'detail'))
-        entries.extend(under)
+    for index, row in enumerate(rows if full else loud):
+        group = ('project', index)
+        entries.append((_row_priority(row.get('state')), _project_row(doc, table, row), 'row',
+                        group))
+        entries.append((_DETAIL, _project_detail(doc, row), 'detail', group))
+        entries.extend(_group(actions.under(row, '      '), group))
     if quiet and not full:
-        entries.append((_QUIET, f'  +{_plural(len(quiet), "quiet scope")} (--full)', 'quiet-scope'))
+        entries.append((_QUIET, f'  +{plural(len(quiet), "quiet scope")} (--full)', 'quiet-scope'))
     return entries
 
 
@@ -848,13 +909,14 @@ def _open_entries(doc, full, actions):
     rows = list(doc.get('open_prs') or ())
     if not rows:
         return [(_KEEP, 'OPEN  none', '')]
-    entries = [(_KEEP, f'OPEN  {_plural(len(rows), "pull request")}', '')]
+    entries = [(_KEEP, f'OPEN  {plural(len(rows), "pull request")}', '')]
     shown = rows if full else rows[:OPEN_LIMIT]
-    for row in shown:
-        entries.append((_ROW, _open_line(doc, row), 'pull request'))
+    for index, row in enumerate(shown):
+        group = ('pull request', index)
+        entries.append((_ROW, _open_line(doc, row), 'pull request', group))
         under, _ = actions.about(lambda item, ref=row.get('id'): ref == item['ref'] or any(
             proof['kind'] == 'pr' and proof['target'] == ref for proof in item['proofs']), '    ')
-        entries.extend(under)
+        entries.extend(_group(under, group))
     if len(rows) > len(shown):
         entries.append((_DETAIL, f'  +{len(rows) - len(shown)} more (--full)', 'pull request'))
     return entries
@@ -902,17 +964,19 @@ def _blocked_entries(doc, full, actions):
     resolved = len(rows) - len(open_rows)
     if not open_rows and not full:
         return [(_DETAIL, f'BLOCKED  none open   ({resolved} resolved)', '')]
-    entries = [(_KEEP, f'BLOCKED  {_plural(len(open_rows), "open block")}'
+    entries = [(_KEEP, f'BLOCKED  {plural(len(open_rows), "open block")}'
                        + (f'   ({resolved} resolved)' if resolved else ''), '')]
-    for row in (rows if full else open_rows):
+    for index, row in enumerate(rows if full else open_rows):
         mark = '  [resolved]' if row.get('resolved') else ''
         line = _clip(f'  {_short_ref(row.get("ref"))}  {row.get("scope") or "-"}'
                      f'  {row.get("summary")}{mark}', WIDTH - 2)
         receipt = row.get('receipt')
         under = [] if row.get('resolved') else actions.about_stall(
             lambda item, ref=receipt: bool(ref) and item['ref'] == ref, '    ')
-        entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'block'))
-        entries.extend(under)
+        # A block still standing ranks with the stalls, however quiet its row reads.
+        group = ('block', index)
+        entries.append((_STALL, line, 'block', group))
+        entries.extend(_group(under, group))
     return entries
 
 
@@ -934,13 +998,13 @@ def _project_view(doc, *, full, viewer):
     elsewhere = {**summary, 'action_ids': [
         iid for iid in summary.get('action_ids') or ()
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
-    lines.extend(line for _, line, _ in actions.under(elsewhere, '  '))
+    lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
     lines.extend(_ask_lines(doc, viewer, full))
     lines.extend(_checkpoint_table(doc, shown, actions))
-    lines.extend(line for _, line, _ in _stale_entries(doc, actions))
+    lines.extend(entry[1] for entry in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))
-    lines.extend(line for _, line, _ in _open_entries(doc, full, actions))
-    lines.extend(line for _, line, _ in _blocked_entries(doc, full, actions))
+    lines.extend(entry[1] for entry in _open_entries(doc, full, actions))
+    lines.extend(entry[1] for entry in _blocked_entries(doc, full, actions))
     lines.extend(_gap_lines(doc, full))
     return _finish(lines)
 
@@ -973,7 +1037,7 @@ def _ticked(doc):
 def _stale_entries(doc, actions):
     """Authored waits on pull requests that have since merged."""
     entries = []
-    for wait in doc.get('stale_waits') or ():
+    for index, wait in enumerate(doc.get('stale_waits') or ()):
         scope = str(wait.get('scope') or '')
         prefix = '' if scope == doc.get('scope') else f'{scope} '
         source = str(wait.get('source') or '')
@@ -984,8 +1048,10 @@ def _stale_entries(doc, actions):
         under = actions.about_stall(
             lambda item, ref=wait.get('ref'), scope=scope: item['ref'] == ref
             and scope in item['on_scopes'], '    ')
-        entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'stale wait'))
-        entries.extend(under)
+        # A wait on merged work repairs a record, so it is never folded behind one.
+        group = ('stale wait', index)
+        entries.append((_STALL, line, 'stale wait', group))
+        entries.extend(_group(under, group))
     return entries
 
 

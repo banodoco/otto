@@ -43,7 +43,8 @@ from typing import NamedTuple
 from .git import git_result, git_show
 from .pulse import duration
 from .pulse_events import (NO_ACTION, STALLED_STATES, PortfolioDocument, PortfolioWorkspaceRow,
-                           UnknownViewer, age_text, login, short)
+                           UnknownViewer, age_text, intervention_urgency, short)
+from .pulse_render import boards_unread_text, leads, plural, watches
 from .repos import REF_PATTERN
 from .surfaces import RestSource
 
@@ -58,6 +59,8 @@ _NOBODY = 'portfolio-backstop'
 #: Editorial pieces still in hand.
 _PIECE_STATES = ('active', 'queued')
 _AT_LEAST, _DASH = '\u2265', '\u2013'
+#: What a workspace's ask column reads while its own board was never read whole.
+_INBOX = 'unread'
 #: Media no reader opens; left out so a member checkout stays small and quick.
 _SPARSE = '/*\n' + ''.join(f'!*.{ext}\n' for ext in (
     'mp4 mov webm mkv png jpg jpeg gif webp psd wav flac mp3 m4a zip pdf astrid').split())
@@ -83,11 +86,15 @@ class Member(NamedTuple):
 
 
 class Portfolio(NamedTuple):
-    """The emitted document, and each read workspace's ``merged_product`` per window
-    as ``(count, is_lower_bound)``, narrowest first, which the render tabulates."""
+    """The emitted document, each read workspace's ``merged_product`` per window as
+    ``(count, is_lower_bound)``, narrowest first, which the render tabulates, the phrase
+    each workspace's ask column must carry while its board is unread, and how many asks
+    name the viewer a watcher rather than the lead who moves them."""
 
     document: PortfolioDocument
     merged: dict
+    inbox: dict
+    watching: int
 
 
 def repository_of(value: str) -> str:
@@ -414,19 +421,64 @@ def _ask_key(ask):
     return (ask.receipt, ask.id) if ask.receipt and ask.id else (ask.scope, ask.subject, ask.action)
 
 
+def _missed(item) -> bool:
+    """Whether an attempt on a stall failed: reported missed, an edited record, or overdue."""
+    facts = vars(item)
+    return str(facts.get('state') or '') == 'MISSED' or intervention_urgency(facts) <= 2
+
+
+def _stalled_rows(name, document) -> list[dict]:
+    """One member's stalls: the children that stall, and the children a failed attempt names.
+
+    A workspace whose own summary reads ``MOVING`` still shows the lane whose fix was
+    missed, edited or is past its deadline: a reader is looking for what is stuck, and a
+    verdict never speaks for the row under it.
+    """
+    missed: dict = {}
+    for item in document.interventions:
+        if _missed(item):
+            for scope in item.on_scopes:
+                missed.setdefault(scope, item)
+
+    def shown(row):
+        base = {**asdict(row), 'workspace': name}
+        attempt = missed.get(row.scope)
+        if row.state not in STALLED_STATES and attempt is not None:
+            # The row reads as its own state; what put it here is the attempt that missed.
+            base['action'] = short(f'{attempt.state} \u00b7 {attempt.still or attempt.do}',
+                                   _ERROR_LIMIT)
+        return base
+
+    rows = [shown(row) for row in document.children
+            if row.state in STALLED_STATES or row.scope in missed]
+    summary = document.summary
+    if not rows and (summary.state in STALLED_STATES or summary.scope in missed):
+        rows.append(shown(summary))
+    return rows
+
+
+def _stall_rank(state) -> int:
+    """Where one row's state sorts among the stalls: a stall word first, an attempt's last."""
+    return STALLED_STATES.index(state) if state in STALLED_STATES else len(STALLED_STATES)
+
+
 def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s) -> Portfolio:
     seen: dict = {}
+    watched: dict = {}
     for member in members:
         document = documents.get(member.name)
         for ask in document.asks if document else ():
-            if login(document.viewer) not in map(login, ask.owners):
-                continue
-            # The workspace whose repository holds the board owns a shared ask.
-            home = bool(member.repo) and f'github.com/{member.repo}/'.casefold() in (
-                ask.receipt or '').casefold()
             key = _ask_key(ask)
-            if key not in seen or home and not seen[key][2]:
-                seen[key] = member.name, ask, home
+            # Only the ask's own lead moves it. A role merely told about one is counted
+            # as watching it, never owed it, however many boards named it too.
+            if leads(ask, document.viewer):
+                # The workspace whose repository holds the board owns a shared ask.
+                home = bool(member.repo) and f'github.com/{member.repo}/'.casefold() in (
+                    ask.receipt or '').casefold()
+                if key not in seen or home and not seen[key][2]:
+                    seen[key] = member.name, ask, home
+            elif watches(ask, document.viewer):
+                watched.setdefault(key, member.name)
     asks = []
     for name, ask, _ in sorted(seen.values(), key=lambda item: (
             item[1].deadline or '~', item[1].since or '~', item[0], item[1].ref)):
@@ -436,7 +488,7 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         asks.append(row)
     asked = [name for name, _, _ in seen.values()]
 
-    rows, stalls, unread, gaps, merged = [], [], [], [], {}
+    rows, stalls, unread, gaps, merged, inbox = [], [], [], [], {}, {}
     for member in members:
         name = member.name
         document = documents.get(name)
@@ -447,9 +499,12 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
                 pieces_active=pieces.get(name, 0), error=errors[name], board=member.board))
             continue
         summary = document.summary
-        stalled = [r for r in document.children if r.state in STALLED_STATES] or (
-            [summary] if summary.state in STALLED_STATES else [])
-        stalls += [{**asdict(r), 'workspace': name} for r in stalled]
+        stalled = _stalled_rows(name, document)
+        stalls += stalled
+        if phrase := boards_unread_text(document):
+            # A board nobody read can hold asks, so the column says so rather than zero.
+            inbox[name] = phrase
+            gaps.append(f'{name}: inbox {phrase}: its asks are a floor, not none')
         merged[name] = tuple((w.merged_product, w.partial) for w in summary.windows)
         widest = summary.windows[-1]
         rows.append(PortfolioWorkspaceRow(
@@ -458,13 +513,13 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             open_prs=summary.open_prs, asks_for_viewer=asked.count(name), stalls=len(stalled),
             pieces_active=pieces.get(name, 0), board=member.board))
         gaps += [f'{name}: {gap}' for gap in document.gaps]
-    stalls.sort(key=lambda r: (r['action'] != NO_ACTION, STALLED_STATES.index(r['state']),
+    stalls.sort(key=lambda r: (r['action'] != NO_ACTION, _stall_rank(r['state']),
                                r['workspace'], r['scope']))
     complete = not errors and not any(low for counts in merged.values() for _, low in counts)
     return Portfolio(PortfolioDocument(
         as_of=end.isoformat(), read_s=read_s, windows=windows, viewer=viewer, complete=complete,
         workspaces=tuple(rows), asks=tuple(asks), stalls=tuple(stalls),
-        gaps=(*unread, *gaps)), merged)
+        gaps=(*unread, *gaps)), merged, inbox, len(watched))
 
 
 def portfolio_json(document: PortfolioDocument, *, full: bool = False) -> str:
@@ -490,9 +545,11 @@ def _verdict(document: PortfolioDocument) -> str:
 
 def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     """The human read: at most :data:`HEIGHT` lines of :data:`WIDTH` unless ``full``."""
-    document, merged = portfolio
+    document, merged = portfolio.document, portfolio.merged
     rows, windows = document.workspaces, document.windows
     bound = '' if document.complete else _AT_LEAST
+    # An inbox nobody read can hold asks, so the ask figures are a floor too.
+    asked = _AT_LEAST if bound or portfolio.inbox else ''
     at = datetime.fromisoformat(document.as_of).astimezone(timezone.utc)
     header = [f'portfolio \u00b7 {_verdict(document)} \u00b7 as of {at:%d %b %H:%MZ} \u00b7 '
               f'read in {age_text(document.read_s)} \u00b7 {" / ".join(windows)}']
@@ -501,13 +558,17 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     unread = sum(row.status != 'ok' for row in rows)
     pieces = sum(row.pieces_active for row in rows)
     header.append(f'merged {totals} \u00b7 records {bound}{sum(r.merged_records for r in rows)} \u00b7 '
-                  f'open {bound}{sum(r.open_prs for r in rows)} \u00b7 asks {bound}{len(document.asks)}'
+                  f'open {bound}{sum(r.open_prs for r in rows)} \u00b7 asks {asked}{len(document.asks)}'
                   f' \u00b7 stalls {bound}{len(document.stalls)}'
+                  + (f' \u00b7 watching {portfolio.watching}' if portfolio.watching else '')
                   + (f' \u00b7 pieces {pieces}' if pieces else '')
                   + (f' \u00b7 {unread} unread' if unread else ''))
 
-    title = f'NEEDS YOU  {bound}{len(document.asks)} asks' if document.asks else (
+    title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}' if document.asks else (
         'NEEDS YOU  nothing' + ('' if document.complete else ' read; some sources unread'))
+    if portfolio.watching:
+        # Told, never owed: a watcher's asks are named here and never counted above.
+        title += f' \u00b7 watching {portfolio.watching}'
     # Each part is clipped on its own, so a long action cannot push the subject off the line.
     asks = ['  ' + ' \u00b7 '.join((a['workspace'], a['scope'] or _DASH, short(a['action'], 44),
                                   short(a['subject'], 28), age_text(a['age_s'])))
@@ -518,7 +579,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
 
     table = ['WORKSPACES',
              f'  {"STATE":<9}  {"WORKSPACE":<22} {"MERGED " + windows[0]:>10}'
-             + ''.join(f' {w:>5}' for w in windows[1:]) + f'  {"OPEN":>5} {"ASKS":>5} {"STALLS":>6}']
+             + ''.join(f' {w:>5}' for w in windows[1:]) + f'  {"OPEN":>5} {"ASKS":>6} {"STALLS":>6}']
     for row in rows:
         counts = merged.get(row.workspace)
         cells = [(_AT_LEAST if low else '') + str(n) for n, low in counts] if counts \
@@ -526,9 +587,11 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
         low = _AT_LEAST if counts and counts[-1][1] else ''
         tail = [f'{low}{v}' if counts else _DASH
                 for v in (row.open_prs, row.asks_for_viewer, row.stalls)]
+        # A workspace whose board was not read says so, and is never counted as no asks.
+        asks = _INBOX if row.workspace in portfolio.inbox else tail[1]
         table.append(f'  {row.verdict:<9}  {row.workspace:<22} {cells[0]:>10}'
                      + ''.join(f' {c:>5}' for c in cells[1:])
-                     + f'  {tail[0]:>5} {tail[1]:>5} {tail[2]:>6}'
+                     + f'  {tail[0]:>5} {asks:>6} {tail[2]:>6}'
                      + (f'  pieces {row.pieces_active}' if row.pieces_active else ''))
         if row.error:
             table.append(f'      unread: {row.error}')
