@@ -741,9 +741,21 @@ def _recorded_shards(root: Path, entry) -> list["adaptations.Shard"]:
 
 
 def _recorded_inputs(shard) -> tuple:
-    """Every input one shard's pass relied on (contract §6)."""
-    return shard.facts + tuple(item for binding in shard.bindings
-                               for item in binding.inputs)
+    """Every input one shard's pass relied on, canonically named (contract §6).
+
+    A shard's ``facts`` table records its facts *unprefixed* — ``name = "facts"``,
+    ``name = "chunk"`` (§12) — while its bindings' inputs already carry their
+    ``binding:`` class. Every name is resolved through
+    :func:`otto.adaptations.canonical_input_name`, so the pass and the trusted
+    state it is evaluated against (:func:`_update_workspace`) spell the same
+    inputs the same way; left bare, those two facts land in no table and read as
+    a permanent ``drift`` obligation for an already-applied pass.
+    """
+    recorded = shard.facts + tuple(item for binding in shard.bindings
+                                   for item in binding.inputs)
+    return tuple(adaptations.Input(adaptations.canonical_input_name(item.name),
+                                   item.digest)
+                 for item in recorded)
 
 
 def _reopened_item(shard) -> "adaptations.QueueItem":
@@ -1162,8 +1174,7 @@ def _reopened_passes(root: Path, entry, candidates) -> list[dict]:
     rows = []
     for path in sorted(directory.glob("*.toml")):
         shard = adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
-        recorded = shard.facts + tuple(
-            item for binding in shard.bindings for item in binding.inputs)
+        recorded = _recorded_inputs(shard)
         pass_ = adaptations.Pass(shard.pack, shard.semantic, shard.state, recorded)
         due = adaptations.evaluate(pass_, _update_workspace(entry, recorded, candidates))
         if due.due and set(due.triggers) & {"update", "base"}:
@@ -1173,16 +1184,24 @@ def _reopened_passes(root: Path, entry, candidates) -> list[dict]:
 
 
 def _update_workspace(entry, recorded, candidates) -> "adaptations.Workspace":
-    """The trusted state a pin move is evaluated against: recorded inputs, moved pin."""
+    """The trusted state a pin move is evaluated against: recorded inputs, moved pin.
+
+    Names are read through :func:`otto.adaptations.canonical_input_name`, the one
+    spelling :meth:`otto.adaptations.Workspace.current` keys the trusted state by,
+    so an input a shard records unprefixed (its ``facts`` and ``chunk``, §12)
+    lands in the ``fact:`` table beside every other recorded fact instead of in
+    none at all.
+    """
     by_prefix = {
         "fact:": {},
         "target:": {},
         "binding:": {},
     }
     for item in recorded:
+        name = adaptations.canonical_input_name(item.name)
         for prefix, table in by_prefix.items():
-            if item.name.startswith(prefix):
-                table[item.name[len(prefix):]] = item.digest
+            if name.startswith(prefix):
+                table[name[len(prefix):]] = item.digest
     return adaptations.Workspace(
         revisions={entry.id: candidates[entry.id]},
         facts=by_prefix["fact:"], targets=by_prefix["target:"],

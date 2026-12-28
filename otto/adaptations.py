@@ -81,7 +81,7 @@ __all__ = [
     "STATES", "EVENTS", "TRANSITIONS", "advance", "released_state",
     "HELD", "QUEUE_STATES",
     "TRIGGERS", "DUE_MATRIX", "due_matrix",
-    "Input", "BindingInputs", "Workspace", "Pass", "Due",
+    "Input", "BindingInputs", "Workspace", "Pass", "Due", "canonical_input_name",
     "changed_inputs", "evaluate",
     "Shard", "shard_path", "shard_digest", "render_shard", "parse_shard",
     "verify_shard", "write_shard", "load_shard",
@@ -335,6 +335,21 @@ class Workspace:
         for binding_id, declaration in self.declarations.items():
             out[f"binding:{binding_id}"] = declaration
         return out
+
+
+def canonical_input_name(name: str) -> str:
+    """The canonical spelling of one recorded input name.
+
+    A recorded input name carries its class — ``base:<pack>``, ``pack:<pack>``,
+    ``fact:<name>``, ``binding:<id>``, ``target:<path>`` — which is exactly the
+    vocabulary :meth:`Workspace.current` keys the trusted state by. A shard's
+    ``facts`` table is the one writer that records a name *unprefixed*
+    (``name = "facts"``, ``name = "chunk"``: the Facts-block and chunk digests,
+    §12), so an unprefixed name is canonically a fact name: it resolves to the
+    ``fact:`` key the matching trusted state serves rather than to no key at
+    all, which would read as permanent drift.
+    """
+    return name if ":" in name else f"fact:{name}"
 
 
 @dataclass(frozen=True)

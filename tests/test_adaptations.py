@@ -3,7 +3,8 @@
 Covers the closed per-pass state machine, the one due matrix (``select``,
 ``update``, ``base``, ``fact``, ``binding``, ``remove``, ``drift``,
 ``missing-history``), the lossless ownership map, the per-format target
-adapters, the byte-checked Facts block and the module's purity.
+adapters, the byte-checked Facts block, the canonical spelling of a shard's
+unprefixed ``facts``/``chunk`` inputs (PK-15-F1) and the module's purity.
 """
 from __future__ import annotations
 
@@ -152,6 +153,59 @@ class DueMatrixTests(unittest.TestCase):
         self.assertEqual(due.triggers, ("update",))
         self.assertEqual(tuple(due.triggers),
                          tuple(t for t in A.TRIGGERS if t in due.triggers))
+
+
+class RecordedFactInputTests(unittest.TestCase):
+    """PK-15-F1: a shard records ``facts``/``chunk`` unprefixed, and the due core
+    keys a trusted fact as ``fact:<name>``.
+
+    ``otto.pack_cli`` resolves every recorded name through
+    :func:`otto.adaptations.canonical_input_name` before it reaches the due core,
+    so these prove the resolution cannot hide movement: a changed fact, a changed
+    chunk and a vanished input each still re-open the pass.
+    """
+
+    def inputs(self):
+        return tuple(A.Input(A.canonical_input_name(name), "d" * 64)
+                     for name in (A.FACTS_FACT, A.CHUNK_FACT))
+
+    def pass_(self):
+        return A.Pass("desloppify", "adopt-desloppify", state="applied",
+                      inputs=self.inputs())
+
+    def workspace(self, **facts):
+        return A.Workspace(facts=facts, selected=frozenset({"desloppify"}))
+
+    def test_a_bare_name_is_the_fact_class_and_a_classed_name_is_kept(self):
+        self.assertEqual(A.canonical_input_name(A.FACTS_FACT), "fact:facts")
+        self.assertEqual(A.canonical_input_name(A.CHUNK_FACT), "fact:chunk")
+        for name in ("pack:delivery", "base:software", "binding:cost-drivers",
+                     "target:docs/costs.md"):
+            self.assertEqual(A.canonical_input_name(name), name)
+
+    def test_unchanged_recorded_facts_make_no_work(self):
+        due = A.evaluate(self.pass_(), self.workspace(facts="d" * 64, chunk="d" * 64))
+        self.assertFalse(due.due)
+        self.assertEqual(due.triggers, ())
+        self.assertEqual(due.state, "applied")
+
+    def test_a_changed_fact_digest_reopens_the_pass(self):
+        due = A.evaluate(self.pass_(), self.workspace(facts="moved", chunk="d" * 64))
+        self.assertTrue(due.due)
+        self.assertIn("fact", due.triggers)
+        self.assertEqual(due.changed, ("fact:facts",))
+
+    def test_a_changed_chunk_digest_reopens_the_pass(self):
+        due = A.evaluate(self.pass_(), self.workspace(facts="d" * 64, chunk="moved"))
+        self.assertTrue(due.due)
+        self.assertIn("fact", due.triggers)
+        self.assertEqual(due.changed, ("fact:chunk",))
+
+    def test_a_vanished_recorded_input_reopens_the_pass(self):
+        due = A.evaluate(self.pass_(), self.workspace(facts="d" * 64))
+        self.assertTrue(due.due)
+        self.assertIn("fact", due.triggers)
+        self.assertEqual(due.changed, ("fact:chunk",))
 
 
 class SpanMapTests(unittest.TestCase):
