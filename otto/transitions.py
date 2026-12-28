@@ -66,11 +66,11 @@ class Guard:
             raise ValueError("check context factory must be callable")
 
         def run(workspace, args):
-            # Import at selection time: cli imports transitions for dispatch.
-            from .cli import _workspace_registry
+            # Import at selection time: the registry composes packs that import transitions.
+            from .bootstrap.workspace_registry import workspace_registry
 
-            registry = _workspace_registry(workspace, include_prerequisite_errors=True,
-                                           composed=composed)
+            registry = workspace_registry(workspace, include_prerequisite_errors=True,
+                                          composed=composed)
             entry = next((entry for entry in registry if entry.id == check_id), None)
             if entry is None:
                 return [f"unknown check {check_id!r}"]

@@ -1667,8 +1667,8 @@ def validate_declarations(workspace: Workspace, declarations, *,
             if "check" in g:
                 if check_ids is None:
                     try:
-                        from .cli import _workspace_registry
-                        check_ids = {e.id for e in _workspace_registry(workspace)}
+                        from .bootstrap.workspace_registry import workspace_registry
+                        check_ids = {e.id for e in workspace_registry(workspace)}
                     except Exception as exc:
                         check_ids = set()
                         errors.append(workspace.source_map.error(

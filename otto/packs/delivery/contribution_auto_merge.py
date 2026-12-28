@@ -17,7 +17,8 @@ from typing import Callable
 from urllib.parse import quote
 from uuid import uuid4
 
-from ... import cli, exits
+from ... import exits
+from ...engine import repo_setup
 from ...config import Workspace, _read_validator
 from .contribution import (
     EvidenceError, PullIdentity, Target, _branch, _identity, _inspect, _number,
@@ -346,12 +347,12 @@ def _trusted_target(repo_root, repository_id, repository, base_ref, source_commi
     _sha(source_commit)
     if workspace_root != ".":
         _path(workspace_root)
-    repo_root = cli._setup_root(repo_root)
-    root = cli._setup_root(repo_root / workspace_root)
+    repo_root = repo_setup._setup_root(repo_root)
+    root = repo_setup._setup_root(repo_root / workspace_root)
     if (not root.is_relative_to(repo_root)
-            or Path(cli._setup_git(root, "rev-parse", "--show-toplevel")).resolve() != repo_root
-            or cli._setup_git(repo_root, "rev-parse", "HEAD") != source_commit
-            or cli._setup_git(repo_root, "status", "--porcelain", "--untracked-files=all")):
+            or Path(repo_setup._setup_git(root, "rev-parse", "--show-toplevel")).resolve() != repo_root
+            or repo_setup._setup_git(repo_root, "rev-parse", "HEAD") != source_commit
+            or repo_setup._setup_git(repo_root, "status", "--porcelain", "--untracked-files=all")):
         raise EvidenceError("trusted source checkout identity unavailable or dirty")
     if _repo(get(f"/repos/{repository}")) != (repository_id, repository):
         raise EvidenceError("configured repository identity mismatch")
@@ -361,7 +362,7 @@ def _trusted_target(repo_root, repository_id, repository, base_ref, source_commi
         _path(path)
         repo_path = path if workspace_root == "." else workspace_root + "/" + path
         sha = _plain(entries, repo_path)
-        local = cli._setup_path(root, path)
+        local = repo_setup._setup_path(root, path)
         if not local.is_file() or local.is_symlink() or local.resolve() != local.absolute():
             raise EvidenceError("trusted source path is not a plain file")
         if local.stat().st_size > 1024 * 1024 or _text_sha(local.read_bytes()) != sha:
@@ -408,10 +409,10 @@ def workflow_main(env=None, *, request=None, disposable=None):
         source_commit = _sha(env["GITHUB_SHA"])
         commit, tag = _sha(env["OTTO_CODE_PIN"]), env["OTTO_CODE_TAG"]
         checkout = Path(env["GITHUB_WORKSPACE"]) / "_otto-source"
-        if cli._setup_git(checkout, "rev-parse", "HEAD") != commit:
+        if repo_setup._setup_git(checkout, "rev-parse", "HEAD") != commit:
             raise EvidenceError("Otto source pin mismatch")
         # Use the foundation's release-pin verification; no moving ref install.
-        cli._verify_release_pin(commit, tag)
+        repo_setup._verify_release_pin(commit, tag)
         raw = json.loads(env["OTTO_EDITORIAL_SECTIONS"])
         if not isinstance(raw, dict) or any(not isinstance(value, list) for value in raw.values()):
             raise EvidenceError("invalid explicit editorial sections")
@@ -452,7 +453,7 @@ def workflow_main(env=None, *, request=None, disposable=None):
         if expected_head and (report.identity is None or report.identity.head_sha != expected_head):
             raise EvidenceError("inspected head differs from caller")
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError,
-            cli.subprocess.CalledProcessError):
+            subprocess.CalledProcessError):
         # Do not log environment, raw Git stderr, exception text or API data.
         print("Refused: trusted caller, pin, source or scoped read evidence unavailable; planning writes disabled.")
         return 1

@@ -2085,8 +2085,8 @@ PROSE_SOURCES = ("guidance", "templates")
 
 
 def _otto_parser():
-    """The live argparse tree. Imported lazily: ``otto.cli`` imports this module."""
-    from .cli import _parser
+    """The live argparse tree. Imported lazily: the tree's builders import this module."""
+    from .bootstrap.command_tree import _parser
     return _parser()
 
 

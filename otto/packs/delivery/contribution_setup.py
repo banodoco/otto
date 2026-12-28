@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Mapping
 
-from ... import cli
+from ...engine import repo_setup
 from ...config import read_declaration
 from .contribution import EvidenceError, _branch, _number, _path, _repo, _sha
 from .contribution_auto_merge import PlanningActor
@@ -159,7 +159,7 @@ def preview_contribution_setup(repo_root: Path, workspace_root: Path, *,
     qualification. The existing preview re-observes it and owns protection,
     custody, paths, no-overwrite and rollback. No apply entrypoint exists.
     """
-    repo_root, workspace_root = cli._setup_root(repo_root), cli._setup_root(workspace_root)
+    repo_root, workspace_root = repo_setup._setup_root(repo_root), repo_setup._setup_root(workspace_root)
     if not workspace_root.is_relative_to(repo_root):
         raise EvidenceError("workspace must be within its repository root")
     relative = workspace_root.relative_to(repo_root).as_posix()
@@ -170,7 +170,7 @@ def preview_contribution_setup(repo_root: Path, workspace_root: Path, *,
     caller = render_caller(repository_id=repository_id, repository=repository, base_ref=base_ref,
                            workspace_root=relative, commit=pin["commit"], tag=pin["tag"],
                            editorial_sections=editorial_sections or {}, actor=actor)
-    preview = cli.preview_setup(
+    preview = repo_setup.preview_setup(
         repo_root, workspace_root, {CALLER_PATH: caller}, owner=owner, intake=intake, package=package,
         context={"capability": "planning inspection only; writes disabled",
                  "repository_id": repository_id, "repository": repository,
@@ -179,7 +179,7 @@ def preview_contribution_setup(repo_root: Path, workspace_root: Path, *,
     )
     # F-3 has already checked the declaration's containment and protected-path
     # policy. Use its existing declaration reader; never load the local adapter.
-    declaration_path = cli._setup_path(workspace_root, "otto.toml")
+    declaration_path = repo_setup._setup_path(workspace_root, "otto.toml")
     if declaration_path.is_symlink():
         raise EvidenceError("workspace declaration must be a plain file")
     declaration, _ = read_declaration(declaration_path)
