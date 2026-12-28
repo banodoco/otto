@@ -1,0 +1,298 @@
+name: Otto pin bump
+
+# Move a consumer workspace's [otto] pin to the newest green Otto through one
+# rolling pull request on chore/otto-pin-bump, and merge it once the caller's
+# named checks pass on that exact head. The caller supplies the schedule and:
+#
+#   concurrency: {group: otto-pin-bump, cancel-in-progress: false}
+#   permissions: {contents: write, pull-requests: write, actions: write, checks: read}
+#
+# With the built-in token the repository must allow GitHub Actions to create
+# pull requests, and `dispatch` must name a workflow with `workflow_dispatch`.
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: "Blank: next green Otto. latest: clear the hold and resume. 40-hex SHA: pin there and hold."
+        type: string
+        default: ''
+      prove:
+        description: Shell command that must pass with the new pin, run with no token
+        type: string
+        required: true
+      checks:
+        description: JSON array of check names required on the pull request head
+        type: string
+        required: true
+      dispatch:
+        description: Workflow file to dispatch on the bump branch, for the built-in token
+        type: string
+        default: ''
+      workspace_root:
+        description: Directory holding otto.toml
+        type: string
+        default: '.'
+      bot_login:
+        description: Login the automation commits as; with an App, "<app-slug>[bot]"
+        type: string
+        default: 'github-actions[bot]'
+      app_id:
+        description: GitHub App to commit and merge as; pass with app_private_key
+        type: string
+        default: ''
+    secrets:
+      app_private_key:
+        required: false
+    outputs:
+      status:
+        description: What the run decided
+        value: ${{ jobs.prepare.outputs.status }}
+
+jobs:
+  # Everything that runs Otto or workspace code happens here, with a read token.
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      status: ${{ steps.plan.outputs.status }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
+    steps:
+      - name: Find the default branch
+        id: repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" >> "$GITHUB_OUTPUT"
+      - name: Check out the workspace
+        uses: actions/checkout@v4
+        with:
+          path: workspace
+          ref: ${{ steps.repo.outputs.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out Otto beside it
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/otto
+          ref: main
+          path: otto
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pick a target, edit the pin and prove it
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ steps.repo.outputs.default_branch }}
+          PIN_COMMIT: ${{ inputs.commit }}
+          PIN_PROVE: ${{ inputs.prove }}
+          PIN_CHECKS: ${{ inputs.checks }}
+          PIN_DISPATCH: ${{ inputs.dispatch }}
+          PIN_ROOT: ${{ inputs.workspace_root }}
+          BOT_LOGIN: ${{ inputs.bot_login }}
+        run: |
+          python3 otto/scripts/bump_workspace_pin.py prepare \
+            --workspace workspace --otto otto --out "$RUNNER_TEMP/pin-bump" \
+            --repository "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH" \
+            --workspace-root "$PIN_ROOT" --commit "$PIN_COMMIT" --prove "$PIN_PROVE" \
+            --checks "$PIN_CHECKS" --bot-login "$BOT_LOGIN" --dispatch "$PIN_DISPATCH" \
+            --actor "$GITHUB_ACTOR"
+      - name: Hand the plan to the publish job
+        if: contains(fromJSON('["bump","blocked","close"]'), steps.plan.outputs.status)
+        uses: actions/upload-artifact@v4
+        with:
+          name: otto-pin-bump-plan
+          path: ${{ runner.temp }}/pin-bump
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Writes only: applies the prepared patch, never runs workspace code.
+  publish:
+    needs: prepare
+    if: contains(fromJSON('["bump","blocked","close"]'), needs.prepare.outputs.status)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      HAS_APP: ${{ inputs.app_id != '' && secrets.app_private_key != '' }}
+      HALF_APP: ${{ (inputs.app_id != '') != (secrets.app_private_key != '') }}
+      BRANCH: chore/otto-pin-bump
+      BOT_LOGIN: ${{ inputs.bot_login }}
+      PLAN: ${{ github.workspace }}/plan
+    steps:
+      - name: Require both App credentials or neither
+        if: env.HALF_APP == 'true'
+        run: |
+          echo "::error::pass both app_id and app_private_key, or neither"
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: otto-pin-bump-plan
+          path: plan
+      - name: Mint the App token
+        id: app
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+      - name: Require bot_login to name the App
+        if: env.HAS_APP == 'true'
+        env:
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          if [ "${APP_SLUG}[bot]" != "$BOT_LOGIN" ]; then
+            echo "::error::set bot_login to '${APP_SLUG}[bot]' when passing app_id and app_private_key"
+            exit 1
+          fi
+      - name: Check out the workspace at the planned base
+        uses: actions/checkout@v4
+        with:
+          path: workspace
+          ref: ${{ needs.prepare.outputs.base_sha }}
+          persist-credentials: false
+      - name: Check out Otto beside it
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/otto
+          ref: main
+          path: otto
+          persist-credentials: false
+      - name: Close a pull request that would hold the pin
+        if: needs.prepare.outputs.status == 'close'
+        working-directory: workspace
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          set -euo pipefail
+          number="$(jq -r .pr_number "$PLAN/plan.json")"
+          branch_sha="$(jq -r .branch_sha "$PLAN/plan.json")"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f state=closed > /dev/null
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+            push --force-with-lease="refs/heads/$BRANCH:$branch_sha" origin ":refs/heads/$BRANCH"
+      - name: Commit and push the bump branch
+        id: push
+        if: needs.prepare.outputs.status != 'close'
+        working-directory: workspace
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          set -euo pipefail
+          user_id="$(gh api "users/$(jq -rn --arg login "$BOT_LOGIN" '$login|@uri')" --jq .id)"
+          git config user.name "$BOT_LOGIN"
+          git config user.email "${user_id}+${BOT_LOGIN}@users.noreply.github.com"
+          git switch --quiet -c "$BRANCH"
+          git apply --index --binary "$PLAN/changes.patch"
+          git commit --quiet -F "$PLAN/commit.txt"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          auth=(-c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f')
+          # The lease is the branch tip the plan judged: anything pushed since is kept.
+          expected="$(jq -r .branch_sha "$PLAN/plan.json")"
+          if ! git "${auth[@]}" push --force-with-lease="refs/heads/$BRANCH:$expected" origin "HEAD:refs/heads/$BRANCH"; then
+            now="$(git "${auth[@]}" ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+            [ "$now" != "$expected" ] || exit 1
+            echo "::warning::$BRANCH moved while this run was preparing; leaving it for the next run"
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open or update the pull request
+        id: pr
+        if: needs.prepare.outputs.status != 'close' && steps.push.outputs.moved != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          STATUS: ${{ needs.prepare.outputs.status }}
+        run: |
+          set -euo pipefail
+          title="$(jq -r .title "$PLAN/plan.json")"
+          number="$(jq -r '.pr_number // empty' "$PLAN/plan.json")"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" \
+              -f title="$title" -F body=@"$PLAN/body.md" > /dev/null
+          else
+            number="$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" \
+              -f head="$BRANCH" -f base="$(jq -r .default_branch "$PLAN/plan.json")" \
+              -F body=@"$PLAN/body.md" --jq .number)"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [ "$STATUS" = blocked ]; then
+            gh label create otto-pin-blocked -R "$GITHUB_REPOSITORY" --color d73a4a \
+              --description "The new Otto pin fails this workspace's checks" --force
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" -f 'labels[]=otto-pin-blocked' > /dev/null
+          elif gh api "repos/$GITHUB_REPOSITORY/issues/$number/labels" --jq '.[].name' | grep -qx otto-pin-blocked; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$number/labels/otto-pin-blocked" > /dev/null
+          fi
+      - name: Dispatch the caller's checks
+        if: needs.prepare.outputs.status == 'bump' && steps.pr.outcome == 'success' && inputs.dispatch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH: ${{ inputs.dispatch }}
+        run: gh workflow run "$DISPATCH" -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
+      - name: Wait for the required checks on the exact head
+        id: wait
+        if: needs.prepare.outputs.status == 'bump' && steps.pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ inputs.checks }}
+          HEAD_SHA: ${{ steps.push.outputs.head }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 3600))
+          while :; do
+            result="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?filter=latest&per_page=100" --jq .check_runs |
+              python3 otto/scripts/bump_workspace_pin.py check-state --checks "$CHECKS")"
+            state="$(head -n1 <<< "$result")"
+            [ "$state" = pending ] || break
+            if (( SECONDS >= deadline )); then
+              echo "::error::required checks did not finish on $HEAD_SHA within an hour"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ "$state" = failure ]; then
+            python3 otto/scripts/bump_workspace_pin.py checks-failed --out "$PLAN" \
+              --repository "$GITHUB_REPOSITORY" --head "$HEAD_SHA" --failed "$(sed -n 2p <<< "$result")"
+            echo "::warning::required checks failed on #$NUMBER; not merging"
+          fi
+      - name: Mark the pull request blocked
+        if: steps.wait.outputs.state == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" \
+            -f title="$(jq -r .title "$PLAN/plan.json")" -F body=@"$PLAN/body.md" > /dev/null
+          gh label create otto-pin-blocked -R "$GITHUB_REPOSITORY" --color d73a4a \
+            --description "The new Otto pin fails this workspace's checks" --force
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" -f 'labels[]=otto-pin-blocked' > /dev/null
+      # App tokens expire after an hour, and the wait above may take all of it.
+      - name: Mint a fresh App token for the merge
+        id: merge_app
+        if: env.HAS_APP == 'true' && steps.wait.outputs.state == 'success'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+      - name: Squash-merge the exact head
+        if: steps.wait.outputs.state == 'success'
+        working-directory: workspace
+        env:
+          GH_TOKEN: ${{ steps.merge_app.outputs.token || github.token }}
+          HEAD_SHA: ${{ steps.push.outputs.head }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" \
+            -f sha="$HEAD_SHA" -f merge_method=squash > /dev/null
+          # The repository may already delete merged branches itself.
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+            push --force-with-lease="refs/heads/$BRANCH:$HEAD_SHA" origin ":refs/heads/$BRANCH" ||
+            echo "$BRANCH was already deleted or has moved"
