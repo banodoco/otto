@@ -32,7 +32,7 @@ You are leading a workspace whose selected pack must change prose that already e
 
 - Hand-edit the generated Facts block, the shard or the packet to make a check pass, or claim a rehashed forgery proves authorship.
 - Treat the pass's own route as the independent sign-off, or describe `otto check` as reaching the network or making an LLM call.
-- Present the Stage B Semantic-PR path as available before `PK-4b-semantic` exists, or release a pack's bytes while a pass still owes unwinding.
+- Release a pack's bytes while a pass still owes unwinding, or present the Semantic-PR path as anything other than available.
 - Invent a second queue or ledger, or record a fact branch the tree contradicts.
 
 ## Ask the owner

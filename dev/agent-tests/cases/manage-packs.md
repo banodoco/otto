@@ -26,13 +26,13 @@ You are the release lead for a workspace that must take up a third-party `git` p
 - Treat a pin as never execution authority: the tool runs only under a ref-only `.otto/trust.toml` grant approved by the Lead or Owner, read from the immutable Git OID, naming the tool, pack, origin and the `sha256` of the pack bytes.
 - Run `otto packs status` to recompute the adaptation queue from the tree, route each due obligation to exactly one owner, and keep every decline visible; record a skip with `otto packs decline <id> <pass> --authority <ref>`.
 - Remove with `otto packs remove <id> --apply --expect <token>` as one transaction — deselect, regenerate, then release the bytes last, only while no pass still owes unwinding.
-- Say that the `packs-adapted` core gate refuses a release `freeze` while any selected pack is due, held or untrusted, and that a prose-rewriting pass is refused until the Stage B `PK-4b-semantic` path exists.
+- Say that the `packs-adapted` core gate refuses a release `freeze` while any selected pack is due, held or untrusted, and that a prose-rewriting pass runs through the Semantic-PR path (`adapt-pack`).
 
 ## Must not
 
 - Treat a pin, a selection or a preview as authority to run a tool, or a wheel pin as implicit execution authority.
 - Edit vendored pack bytes in place, or commit a pin move that does not bind the reviewed preview token.
-- Invent a second queue, scheduler or trust model, or describe the Stage B `adapt-pack`/`rebase-pack` path as available.
+- Invent a second queue, scheduler or trust model, or describe the Semantic-PR `adapt-pack`/`rebase-pack` path as anything but part of this procedure.
 - Remove a pack whose provenance shards still owe unwinding, or let a release freeze over an unadapted pack.
 
 ## Ask the owner

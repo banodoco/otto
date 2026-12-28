@@ -9,7 +9,7 @@ applies_to: leader, orchestrator, manager, worker
 
 ## When to use
 
-When a selected pack must change prose that already exists in the workspace — a rule, a workstream or a version-stamped override the workspace has edited — rather than contribute a plainly declared record kind, check or view. This is the **Semantic-PR path**, and it is **Stage B**. Use it on the pass's declared `route` once `otto packs status` reports the pass due. Selecting, upgrading or removing a pack is [Manage packs](manage-packs.md); authoring the pack is [Author a pack](author-pack.md); choosing the layer is [Build on Otto](building-on-otto.md).
+When a selected pack must change prose that already exists in the workspace — a rule, a workstream or a version-stamped override the workspace has edited — rather than contribute a plainly declared record kind, check or view. This is the **Semantic-PR path**. Use it on the pass's declared `route` once `otto packs status` reports the pass due. Selecting, upgrading or removing a pack is [Manage packs](manage-packs.md); authoring the pack is [Author a pack](author-pack.md); choosing the layer is [Build on Otto](building-on-otto.md).
 
 ## Outcome
 
