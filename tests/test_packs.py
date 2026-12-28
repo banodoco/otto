@@ -295,7 +295,8 @@ import os
 import subprocess
 
 from otto.chunks import matches_protected_path
-from otto.config import load_workspace, PackSelection
+from otto.config import load_workspace
+from otto.core.workspace import PackSelection
 from otto.outcomes import Refused
 from otto.pack_manifest import plan_remove, verify_selection
 

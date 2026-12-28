@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 
-from otto.config import CommsBinding, CommsConfig, CommsLine
+from otto.core.workspace import CommsBinding, CommsConfig, CommsLine
 from otto.correspondence import resolve_declared_line
 from otto.permissions import (DigestStore, ESCALATION_KIND, FLAG_ID_LENGTH, FlagStore,
                               PermissionError, escalation_for, flag_for_act, flag_id,

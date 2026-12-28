@@ -393,7 +393,7 @@ def resolve_pack(root: Path | str, selection: Any, *,
                  package_root: Path | None = None) -> ResolvedPack:
     """Resolve one ``[[packs]]`` entry to the pack directory it names.
 
-    ``selection`` is an ``otto.config.PackSelection``, read by attribute so this
+    ``selection`` is an ``otto.core.workspace.PackSelection``, read by attribute so this
     engine layer never imports the workspace layer. A ``wheel`` pack's bytes are
     pinned by Otto's own release and live under ``<package_root>/packs/<id>``, so
     that origin always needs its caller to name the Otto package root; a ``git``

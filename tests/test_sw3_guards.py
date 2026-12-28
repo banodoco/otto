@@ -17,7 +17,7 @@ from otto.dispatch_decisions import RunObservation
 from otto.dispatch_ports import DecisionAuthorityPort, ProofPortAdapter
 from otto.dispatch_types import EventRef
 from otto.ids import RecordRef, SourceLocation
-from otto.records import Record
+from otto.core.records import Record
 from otto.transitions import Decision
 from test_dispatch_events import BOARD, CASES, TASK, World
 

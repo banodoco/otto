@@ -669,7 +669,7 @@ def plan(target) -> Outcome:
     """
     workspace = target
     if isinstance(target, (str, Path)):
-        from .workspace import resolve
+        from .config import resolve
         resolution = resolve(target)
         if not resolution.ok:
             return resolution
@@ -1276,7 +1276,7 @@ def calendar_entries(items, *, date_of, unset=None, allow_empty_unset=False,
     supply the canonical batch; the context-free chronology primitive
     remains available without it.
     """
-    from .records import Record
+    from .core.records import Record
     from .tables import LocatedRow
 
     entries = []

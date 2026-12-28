@@ -11,12 +11,14 @@ import hashlib
 from pathlib import Path
 import unittest
 
-from otto.config import DeclarationSourceMap, RecordKind, Workspace, WorkspaceConfig
+from otto.config import DeclarationSourceMap, Workspace, WorkspaceConfig
+from otto.core.workspace import RecordKind
 from otto.contribution import (
     EvidenceError, Target, decide, file_inventory, inventory, _pages,
 )
 from otto.ids import IdPolicy, RecordRef, SourceLocation
-from otto.records import Record, RecordBatch
+from otto.core.records import Record
+from otto.records import RecordBatch
 
 
 BASE = "a" * 40

@@ -121,7 +121,8 @@ class LinkAnchorTests(unittest.TestCase):
 
 # --- DS-4a: declared checks and validated emission ---------------------------
 
-from otto.config import FieldBinding, load_workspace
+from otto.config import load_workspace
+from otto.core.workspace import FieldBinding
 from otto.ids import RecordRef
 from otto.records import load_records
 from otto.relationships import RelationshipIndex, RelationshipSchema
@@ -552,7 +553,7 @@ class DeclaredTableTests(unittest.TestCase):
         # declarations into this workspace's registry.
         self.write("local_policy.py", LOCAL_POLICY + '''
 from otto.checks import DeclaredTable, RowRelation
-from otto.config import FieldBinding
+from otto.core.workspace import FieldBinding
 from otto.records import RecordBatch
 
 def read_records(workspace):
