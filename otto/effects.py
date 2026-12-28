@@ -1508,13 +1508,25 @@ class _BoardRouter:
         # Reserve each unobserved prior confirmation and every ambiguous
         # native attempt conservatively.
         visible = set()
-        for page in range(1, 10001):
-            items = reader.get_comments_page(self.repo, number, page)
+
+        def collect(items):
             for item in items:
                 native = item.get("id") if isinstance(item, dict) else None
                 if type(native) is not int or native < 1:
                     raise ValueError("malformed native comment during board enrollment")
                 visible.add(str(native))
+
+        if board_transport_mode() == "gh":
+            # Scan all pages in one broker subprocess (one token mint) instead
+            # of N sequential subprocesses that cross command deadlines and
+            # leave board enrollment uncommitted on high-volume boards.
+            for items in _github_cli_api_pages(endpoint + "?per_page=100"):
+                collect(items)
+            return max(issue["comments"], len(visible)) + sum(
+                native is None or native not in visible for native in legacy)
+        for page in range(1, 10001):
+            items = reader.get_comments_page(self.repo, number, page)
+            collect(items)
             if len(items) < 100:
                 return max(issue["comments"], len(visible)) + sum(
                     native is None or native not in visible for native in legacy)
