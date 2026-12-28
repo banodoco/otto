@@ -31,10 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from otto.boards import (ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL,
-                         BoardFormatError, BoardMessage, format_message,
-                         parse_message)
-from otto.health import SIGNAL_NAMES
+from otto.packs.boards.boards import ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL, BoardFormatError, BoardMessage, format_message, parse_message
+from otto.packs.boards.health import SIGNAL_NAMES
 from otto.hosts.worker_health import (Child, HealthState, Observation,
                                       RoleWait, Source, Task, WorkerHealth, assess)
 from otto.idle_detection import (

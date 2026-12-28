@@ -2132,7 +2132,7 @@ from otto.ids import RecordRef
 from otto.records import load_records
 from otto.tables import select_table
 from otto.views import View, list_view, backlinks_view
-from otto.milestones import MilestoneTable, milestone_view
+from otto.packs.delivery.milestones import MilestoneTable, milestone_view
 
 NONE = {"", "—", "-", "none"}
 URL = re.compile(r"https?://\S+|\[[^\]]+\]\(https?://[^)]+\)")

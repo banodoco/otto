@@ -1,0 +1,71 @@
+version = 1
+name = "submit"
+description = "File one board document in its declared format on the project's plan board"
+arguments = [
+  { name = "format", type = "string", position = 1, required = true, choices = ["board", "ready-proof", "verdict"] },
+  { name = "file", type = "string", position = 2, required = true },
+  { name = "project", type = "string", flags = ["--project"], required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "as", type = "string", flags = ["--as"], required = true, choices = ["worker", "manager", "reviewer", "orchestrator", "lead"] },
+  { name = "card", type = "string", flags = ["--card"] },
+]
+
+# P2-5: the submit section is a board post, not a third document grammar. The
+# three formats the section carries are the argument's own declared choices and
+# the document text is state the workspace resolves; the envelope is written by
+# the one board writer.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["worker", "manager", "reviewer", "orchestrator", "lead"]
+source = "templates/delivery/transitions/submit.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/delivery/transitions/submit.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/delivery/transitions/submit.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "document"
+builtin = "field-present"
+source = "templates/delivery/transitions/submit.toml#document"
+inputs = { record = { state = "evidence" }, field = { literal = "document" } }
+
+[[guards]]
+id = "recorded-format"
+builtin = "field-in"
+source = "templates/delivery/transitions/submit.toml#recorded-format"
+inputs = { record = { state = "evidence" }, field = { literal = "format" }, values = [{ arg = "format" }] }
+
+[[guards]]
+id = "sender"
+builtin = "field-in"
+source = "templates/delivery/transitions/submit.toml#sender"
+inputs = { record = { state = "evidence" }, field = { literal = "sender" }, values = [{ arg = "as" }] }
+
+[[guards]]
+id = "document-file"
+builtin = "path-exists"
+source = "templates/delivery/transitions/submit.toml#document-file"
+inputs = { path = { arg = "file" } }
+
+[[effects]]
+id = "document-post"
+builtin = "board-comment"
+inputs = { repo = { state = "board.repository" }, number = { state = "board.number" }, body = { state = "evidence.record.fields.document" }, marker = { state = "evidence.record.fields.project" } }

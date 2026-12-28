@@ -94,6 +94,23 @@ def usage_event(**overrides):
     return usage.make_record(**values)
 
 
+def v2_event(**overrides):
+    """One valid v2 leaf row (CA-1a) built through the live HB-5 writer."""
+    values = {
+        "root_session_id": "root-1", "entry_id": "entry-1",
+        "session_timestamp": "2026-12-01T00:00:00Z",
+        "run": "run-1", "actor": "worker-1", "host_binding": "binding-a",
+        "observed_at": "2026-12-01T00:00:01Z", "route": "N", "role": "worker",
+        "task": "proj/T-1", "basis": "runtime-observed", "evidence": "receipt-1",
+        "project": "otto", "workspace": "otto-dev",
+        "lane": "live-improvement-loop", "agent_type": "task",
+        "tokens": {"input": 10, "output": 5, "total": 15,
+                   "cache_read": 2, "cache_write": 1, "reasoning": 3},
+    }
+    values.update(overrides)
+    return usage.make_v2_record(**values)
+
+
 def write_store(path, events):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,6 +494,78 @@ class CliTests(unittest.TestCase):
             "--run", "run-1", "--task", "proj/T-1")
         self.assertEqual(code, 3)
         self.assertIn("index errors", err)
+
+
+class MixedVersionUsageTests(unittest.TestCase):
+    """CA-1a: the index consumes a mixture of v1 and v2 usage rows.
+
+    A v2 row joins by the same ``invocation_id``/``run``/``task``/
+    ``host_binding`` fields a v1 row does, so history and the agent tree are
+    unchanged for v1; it additionally carries the placement the fleet reader
+    needs, which is reported beside the v1 rollup. A divergent collision -- one
+    origin lineage, two contents -- is quarantined and reported, never summed.
+    """
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="otto-sr1-mixed-")
+        self.addCleanup(temp.cleanup)
+        self.store = Path(temp.name) / "usage.jsonl"
+
+    def stored_events(self):
+        events, errors = usage.read_records(self.store)
+        self.assertEqual(errors, [])
+        return events
+
+    def test_a_mixed_store_joins_both_versions_and_counts_each_once(self):
+        manifests = [
+            manifest(attempt_id="att-v1", launch_id="att-v1",
+                     host_binding="binding-v1"),
+            manifest(attempt_id="att-v2", launch_id="att-v2",
+                     host_binding="binding-v2"),
+        ]
+        write_store(self.store, [
+            usage_event(invocation_id="inv-v1", host_binding="binding-v1"),
+            v2_event(host_binding="binding-v2"),
+        ])
+        index = session_index.build_index(
+            [(f"m{i}.json", item) for i, item in enumerate(manifests)],
+            self.stored_events())
+        self.assertEqual(index.errors, ())
+        self.assertEqual({attempt.attempt_id for attempt in index.attempts},
+                         {"att-v1", "att-v2"})
+        history = session_index.resolve_history(index, task="proj/T-1")
+        self.assertEqual(history.usage["total_invocations"], 2)
+        self.assertEqual(history.usage["by_project"], {"otto": 1})
+        self.assertEqual(history.usage["by_lane"], {"live-improvement-loop": 1})
+        self.assertEqual(history.usage["by_agent_type"], {"task": 1})
+        self.assertIn("by project: otto (1)", session_index.render_history(history))
+
+    def test_a_v1_only_history_reports_exactly_what_it_did(self):
+        write_store(self.store, [usage_event()])
+        index = session_index.build_index([("m.json", manifest())],
+                                          self.stored_events())
+        history = session_index.resolve_history(index, task="proj/T-1")
+        self.assertEqual(history.usage["total_invocations"], 1)
+        self.assertEqual(sorted(history.usage),
+                         ["by_basis", "by_role", "by_route", "tokens",
+                          "total_invocations"])
+        rendered = session_index.render_history(history)
+        self.assertNotIn("by project", rendered)
+        self.assertNotIn("by lane", rendered)
+
+    def test_a_divergent_v2_collision_is_quarantined_not_summed(self):
+        first = v2_event()
+        second = v2_event(tokens={"input": 99, "output": 5, "total": 104,
+                                  "cache_read": 0, "cache_write": 0, "reasoning": 0})
+        # One origin lineage, two contents (``fork_dedupe_v1``).
+        self.assertEqual(first["invocation_id"], second["invocation_id"])
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        write_store(self.store, [first, second])
+        index = session_index.build_index([("m.json", manifest())],
+                                          self.stored_events())
+        self.assertEqual(index.receipts, {})
+        self.assertTrue(any("does not supersede" in error
+                            for error in index.errors))
 
 
 if __name__ == "__main__":

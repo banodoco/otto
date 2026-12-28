@@ -2,13 +2,21 @@
 
 A workspace declares, once, **what each role may do without asking**. The ledger
 lives at ``.otto/permissions.toml`` and is read only from a trusted source - a
-git checkout resolved to **one immutable commit** (``origin/main`` when the
-checkout has it, else its ``HEAD``) or an explicit git ref such as
+git checkout resolved to **one immutable commit** or an explicit git ref such as
 ``origin/main`` - never from the dirty working tree a session is editing, which
 could widen its own authority mid-run. Both paths read the committed blob with
 ``git show <commit>:<path>``, so the bytes and the reported commit always agree.
 It is the second instance of the pattern :mod:`otto.policies` already proves for
 branch policy: an input that cannot be trusted is refused, never defaulted.
+
+The trusted identity is one fact, never a ref name a session can move. A
+checkout that already has ``origin/main`` reads **that** branch, and an enrolment
+its protected branch does not carry is **refused**, never silently fallen back to
+the checkout's own ``HEAD``. A host or broker may additionally attest the exact
+commit with a **pin** (``--trusted-commit`` on this module's CLI, the environment
+variable :data:`TRUSTED_COMMIT_ENV` on ``otto permissions``): the pinned commit
+is read immutably, and a local ``origin/main`` that has moved away from it is
+refused rather than trusted.
 
 ``.otto/permissions.toml`` is the **role-action** ledger only; a workspace's
 **pack admission** stays in ``.otto/trust.toml``. The two boundaries share this
@@ -66,9 +74,11 @@ Invoke it without the ``otto`` command surface::
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 import argparse
 import hashlib
 import json
@@ -84,6 +94,8 @@ from .core.documents import matches as _matches
 
 DEFAULT_PERMISSIONS_PATH = ".otto/permissions.toml"
 DEFAULT_PERMISSIONS_REF = "origin/main"
+#: The host/broker-verified commit pin a trusted host attests for the ledger.
+TRUSTED_COMMIT_ENV = "OTTO_TRUSTED_PERMISSIONS_COMMIT"
 #: The pack-admission boundary; role actions never live here.
 TRUST_PATH = ".otto/trust.toml"
 PERMISSIONS_KEY = "permissions"
@@ -113,15 +125,106 @@ PRECEDENCE = {DENY: 4, OWNER_ONLY: 3, ASK_CHAIRMAN: 2, ASK_LEAD: 1, GO: 0}
 #: visible even where a broader rule would have covered it silently.
 NOTIFY_RANK = {INTERRUPT: 2, DAILY_FLAG: 1, SILENT: 0}
 
-#: The nested pyramid, lowest first: ``worker < orchestrator < lead < chairman <
-#: owner``. The rank decides self-resolution - an ``ask_*`` addressed to the
-#: actor's own level or below is not an escalation.
-ROLES = ("worker", "orchestrator", "lead", "chairman", "owner")
-RANK = {role: index for index, role in enumerate(ROLES)}
 ANY = "*"
 
-#: The level each ``ask_*`` decision addresses.
-ASK_LEVEL = {ASK_LEAD: "lead", ASK_CHAIRMAN: "chairman"}
+#: The nested pyramid, lowest first: ``worker < orchestrator < lead < chairman <
+#: owner``. The rank decides self-resolution - an ``ask_*`` addressed to the
+#: actor's own level or below is not an escalation. These are the **shipped,
+#: trusted** defaults: a caller may hand a ledger its own :class:`RoleVocabulary`
+#: (so an organisation that names its roles differently resolves correctly), but
+#: nothing a workspace can *select* may redefine authorization. The precedence
+#: order (:data:`PRECEDENCE`), the four gates (:data:`GATES`) and this default
+#: stay module constants, so an alternative vocabulary can only rename the
+#: ladder - never re-rank it, widen it, or move a gate.
+DEFAULT_ROLES = ("worker", "orchestrator", "lead", "chairman", "owner")
+#: The level each ``ask_*`` decision addresses, in the shipped vocabulary.
+DEFAULT_ASK_LEVEL = {ASK_LEAD: "lead", ASK_CHAIRMAN: "chairman"}
+#: The rank each ``ask_*`` decision addresses in the shipped ladder. A rename
+#: keeps them, so this is the one fact an alternative vocabulary must preserve.
+DEFAULT_ASK_RANK = MappingProxyType(
+    {decision: DEFAULT_ROLES.index(role) for decision, role in DEFAULT_ASK_LEVEL.items()})
+
+
+@dataclass(frozen=True)
+class RoleVocabulary:
+    """The ordered role ladder one ledger resolves actors against.
+
+    ``roles`` is lowest → highest; ``ask_level`` names the role each ``ask_*``
+    decision addresses, and the top role holds owner custody. The declared
+    *guidance* vocabulary a brief renders is a different fact, owned by the
+    ``guidance`` pack (``otto.runtime.context``'s declared role ladder); this is
+    the *authorization* vocabulary, and it deliberately never comes from a
+    selectable pack. A vocabulary can only **rename** the ladder - a one-to-one
+    relabelling that keeps every role's rank and, above all, the rank each
+    ``ask_*`` addresses: re-ranking the ladder (swapping the escalation targets)
+    or collapsing its custody (addressing an ``ask_*`` at the owner, or reshaping
+    the ladder) is refused here. The precedence order, the four gates and the
+    shipped defaults are not fields of it.
+    """
+    roles: tuple[str, ...] = DEFAULT_ROLES
+    ask_level: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_ASK_LEVEL))
+
+    def __post_init__(self):
+        roles = tuple(self.roles)
+        if not roles or not all(isinstance(role, str) and role and role != ANY for role in roles):
+            raise ValueError("role vocabulary must be a non-empty list of plain role names")
+        if len(set(roles)) != len(roles):
+            raise ValueError(f"role vocabulary repeats a role: {roles}")
+        ask_level = dict(self.ask_level)
+        if set(ask_level) != {ASK_LEAD, ASK_CHAIRMAN}:
+            raise ValueError(
+                f"role vocabulary must name the role {ASK_LEAD!r} and {ASK_CHAIRMAN!r} "
+                f"address: {sorted(ask_level)}")
+        for decision, target in ask_level.items():
+            if target not in roles:
+                raise ValueError(
+                    f"role vocabulary: {decision!r} addresses {target!r}, which is not one "
+                    f"of {roles}")
+        if len(roles) != len(DEFAULT_ROLES):
+            raise ValueError(
+                "role vocabulary must rename the shipped ladder, not reshape it: "
+                f"expected the {len(DEFAULT_ROLES)} roles {DEFAULT_ROLES}, got {roles}")
+        for decision, target in ask_level.items():
+            if roles.index(target) != DEFAULT_ASK_RANK[decision]:
+                raise ValueError(
+                    f"role vocabulary: {decision!r} addresses {target!r} at rank "
+                    f"{roles.index(target)}, but the shipped ladder addresses it at rank "
+                    f"{DEFAULT_ASK_RANK[decision]} ({DEFAULT_ASK_LEVEL[decision]!r}): a "
+                    "rename may never re-rank or collapse the escalation")
+        object.__setattr__(self, "roles", roles)
+        object.__setattr__(self, "ask_level", MappingProxyType(ask_level))
+
+    @property
+    def rank(self) -> Mapping[str, int]:
+        """Lowest → highest rank per role — the one home of the order."""
+        return MappingProxyType({role: index for index, role in enumerate(self.roles)})
+
+    @property
+    def owner(self) -> str:
+        """The role holding owner custody: the top of the ladder."""
+        return self.roles[-1]
+
+    def rank_of(self, role: str) -> int:
+        """A role's rank; an undeclared actor ranks below the lowest, never above."""
+        return self.rank.get(role, -1)
+
+    def known(self, role) -> bool:
+        return role in self.rank
+
+    def rendered(self) -> str:
+        """The vocabulary as prose, for a refusal that must name it."""
+        return ", ".join(self.roles)
+
+
+#: The one trusted shipped vocabulary. Every default below reads it, and a
+#: caller that declares its own roles hands it to :func:`parse_permissions`.
+SHIPPED_VOCABULARY = RoleVocabulary()
+#: The shipped role ladder, lowest first (``RoleVocabulary.roles``).
+ROLES: tuple[str, ...] = SHIPPED_VOCABULARY.roles
+#: The shipped rank per role (``RoleVocabulary.rank``).
+RANK: Mapping[str, int] = SHIPPED_VOCABULARY.rank
+#: The shipped level each ``ask_*`` decision addresses.
+ASK_LEVEL: Mapping[str, str] = SHIPPED_VOCABULARY.ask_level
 
 #: The four genuine high-stakes gates, as action globs. ``owner_only`` appears at
 #: exactly these and nowhere else in the shipped defaults.
@@ -151,6 +254,7 @@ ACTION_SET = frozenset(ACTIONS)
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _HASH = re.compile(r"[0-9a-f]{64}")
+_COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 _RULE_FIELDS = {"id", "actor", "action", "decision", "notify",
                 "expires", "ceiling", "supersedes", "supersedes_hash", "revision"}
 _TOP_FIELDS = {"schema", "default", "rules"}
@@ -259,9 +363,16 @@ def rule_content_hash(rule: "PermissionRule") -> str:
 
 @dataclass(frozen=True)
 class PermissionLedger:
-    """A whole declaration: the fallback ``default`` and the declared rules."""
+    """A whole declaration: the fallback ``default`` and the declared rules.
+
+    ``vocabulary`` is the role ladder the rules were read against — the trusted
+    shipped default unless a caller declared its own. It travels with the ledger
+    so a later resolution, or a ledger a mutation derived, ranks actors exactly
+    as the declaration did.
+    """
     default: str
     rules: tuple[PermissionRule, ...]
+    vocabulary: RoleVocabulary = SHIPPED_VOCABULARY
 
     def _by_id(self):
         return {rule.id: rule for rule in self.rules}
@@ -323,7 +434,7 @@ class PermissionLedger:
 
     def resolve(self, actor, action, *, amount=None, at=None) -> "Decision":
         """Resolve one ``(actor, action)`` pair through the one strict order."""
-        actor = _known_actor(actor)
+        actor = _known_actor(actor, self.vocabulary)
         action = _known_action(action)
         at = at or datetime.now(timezone.utc)
 
@@ -350,13 +461,15 @@ class PermissionLedger:
         # authority, so it is a ``go`` for the owner and a refusal for everyone
         # else. An ``ask_*`` addressed to the actor's own level or below is not
         # an escalation.
+        vocabulary = self.vocabulary
         if decision == OWNER_ONLY:
-            if actor == "owner":
+            if actor == vocabulary.owner:
                 decision, notify = GO, SILENT
                 reason = "owner_only gate, resolved for the owner"
             else:
                 notify = SILENT
-        elif decision in ASK_LEVEL and RANK[actor] >= RANK[ASK_LEVEL[decision]]:
+        elif (decision in vocabulary.ask_level
+              and vocabulary.rank_of(actor) >= vocabulary.rank_of(vocabulary.ask_level[decision])):
             decision, notify = GO, DAILY_FLAG
             reason = "ask_* addressed to the actor's own level or below; not an escalation"
 
@@ -398,15 +511,17 @@ class Decision:
 def _outcome(decision, notify):
     if decision in (DENY, OWNER_ONLY):
         return "NO-GO"
-    if decision in ASK_LEVEL:
+    if decision in (ASK_LEAD, ASK_CHAIRMAN):
         return "ESCALATE"
     return "ACT+FLAG" if notify == DAILY_FLAG else "GO"
 
 
-def _known_actor(actor):
-    if actor not in RANK:
+def _known_actor(actor, vocabulary=None):
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
+    if not vocabulary.known(actor):
         raise PermissionError(
-            f"actor {actor!r} is outside the declared role vocabulary {ROLES}")
+            f"actor {actor!r} is outside the declared role vocabulary "
+            f"{vocabulary.rendered()}")
     return actor
 
 
@@ -433,8 +548,15 @@ def _rule_source_lines(text):
     return lines
 
 
-def parse_permissions(data, *, source_text=None) -> PermissionLedger:
-    """Read a declaration table, refusing anything unknown or malformed."""
+def parse_permissions(data, *, source_text=None, vocabulary=None) -> PermissionLedger:
+    """Read a declaration table, refusing anything unknown or malformed.
+
+    ``vocabulary`` is the role ladder the declaration's ``actor`` fields are read
+    against; ``None`` is the trusted shipped default. A caller that declares its
+    own roles passes its :class:`RoleVocabulary`, and the ledger carries it so
+    resolution ranks actors identically.
+    """
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
     if not isinstance(data, dict):
         raise PermissionError("permission ledger must be a TOML table")
     unknown = set(data) - _TOP_FIELDS
@@ -456,7 +578,7 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
     rules = []
     seen = {}
     for index, entry in enumerate(raw_rules):
-        rule = _rule(entry, f"rules[{index}]", lines)
+        rule = _rule(entry, f"rules[{index}]", lines, vocabulary)
         if rule.id in seen:
             raise PermissionError(f"duplicate rule id {rule.id!r}")
         seen[rule.id] = rule
@@ -483,10 +605,10 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
                 f"rule {rule.id!r} supersedes {rule.supersedes!r} bound to hash "
                 f"{rule.supersedes_hash!r}, but its canonical content hash is {expected!r}: "
                 "the base rule changed, refusing rather than widening the grant")
-    return PermissionLedger(default, tuple(rules))
+    return PermissionLedger(default, tuple(rules), vocabulary)
 
 
-def _rule(entry, label, lines):
+def _rule(entry, label, lines, vocabulary=None):
     if not isinstance(entry, dict):
         raise PermissionError(f"{label} must be a table")
     unknown = set(entry) - _RULE_FIELDS
@@ -497,9 +619,10 @@ def _rule(entry, label, lines):
             raise PermissionError(f"{label}: missing required field {required!r}")
     rule_id = _slug(entry["id"], f"{label}.id")
     actor = entry["actor"]
-    if actor != ANY and actor not in RANK:
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
+    if actor != ANY and not vocabulary.known(actor):
         raise PermissionError(
-            f"{label}.actor must be a role in {ROLES} or {ANY!r}: {actor!r}")
+            f"{label}.actor must be a role in {vocabulary.rendered()} or {ANY!r}: {actor!r}")
     action = _action_pattern(entry["action"], f"{label}.action")
     decision = entry["decision"]
     if decision not in DECISIONS:
@@ -622,42 +745,80 @@ def _read_local(root, path):
             f"trusted permission ledger cannot be read at {target}: {exc}") from exc
 
 
-def _trusted_ref(root, blob):
-    """The protected default branch this checkout trusts, else its ``HEAD``.
+def _commit_for(root, rev):
+    """The immutable commit ``rev`` names, or ``None`` when it names none."""
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet",
+                             f"{rev}^{{commit}}"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() if not result.returncode else None
 
-    ``origin/main`` is preferred only when its tree **actually carries** the
-    declared ``blob``. A workspace that enrols a ledger in the change under test
-    has not landed it on ``origin/main`` yet, so preferring the branch blindly
-    would refuse every such change as a missing ledger; the checkout's own
-    ``HEAD`` - the commit the author is on - is the trusted source in that case.
-    The working tree is still never consulted: either way the blob is read with
-    ``git show <commit>:<blob>``.
 
-    Returns ``None`` when the work tree carries **no commit at all** - a freshly
-    ``git init``-ed checkout with an unborn ``HEAD`` - so the caller reads the
-    declared file directly: there is no committed source to protect and no dirty
-    tree a session could widen from.
+def _carries(root, commit, blob):
+    """Whether ``commit`` actually carries ``blob`` in its tree."""
+    result = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{commit}:{blob}"],
+                            capture_output=True, text=True, check=False)
+    return result.returncode == 0
+
+
+def trusted_commit_pin(value=None):
+    """The host/broker-verified commit pin, from the argument or the environment.
+
+    A pin is an **immutable commit id**, never a ref name a session can move: it
+    is the identity a trusted host or broker attests for the ledger, so a
+    checkout reads the exact commit it was told to trust rather than the ref its
+    own ``origin/main`` now names. ``None`` (or an empty value) means no pin was
+    supplied; a value that is not a commit id is refused, never guessed at.
     """
-    for candidate in (DEFAULT_PERMISSIONS_REF, "HEAD"):
-        try:
-            commit = _git(root, "rev-parse", "--verify", "--quiet",
-                          f"{candidate}^{{commit}}").strip()
-        except PermissionError:
-            continue
-        try:
-            _git(root, "cat-file", "-e", f"{commit}:{blob}")
-        except PermissionError:
-            continue
-        return candidate
-    # Neither ref carries the blob. Distinguish the two cases the caller must
-    # treat differently: a ``HEAD`` that resolves is still the trusted commit to
-    # refuse *against* (an enrolment not yet committed), while a work tree with
-    # no commit has nothing to refuse against.
-    try:
-        _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-    except PermissionError:
+    if value is None:
+        value = os.environ.get(TRUSTED_COMMIT_ENV)
+    if value is None:
         return None
-    return "HEAD"
+    value = str(value).strip()
+    if not value:
+        return None
+    if not _COMMIT_ID.fullmatch(value):
+        raise PermissionError(
+            f"the trusted commit pin must be an immutable commit id: {value!r}")
+    return value
+
+
+def _resolve_commit(root, blob, pinned):
+    """``(commit, where)`` - the one immutable commit this ledger is read from.
+
+    A checkout that already has ``origin/main`` reads **that** protected branch
+    and never silently falls back to its own ``HEAD``: an enrolment the branch
+    does not carry is refused, naming the branch, rather than read from the ref
+    the session is standing on. A **pin** (:func:`trusted_commit_pin`) is the
+    identity a trusted host or broker attests: it reads that exact commit and
+    refuses a local ``origin/main`` that has moved away from it.
+
+    Returns ``(None, "")`` when the work tree carries **no commit at all** - a
+    freshly ``git init``-ed checkout with an unborn ``HEAD`` - so the caller
+    reads the declared file directly: there is no committed source to protect
+    and no dirty tree a session could widen from.
+    """
+    protected = _commit_for(root, DEFAULT_PERMISSIONS_REF)
+    if pinned is not None:
+        commit = _commit_for(root, pinned)
+        if commit is None:
+            raise PermissionError(
+                f"the pinned trusted commit {pinned!r} names no commit in this checkout")
+        if protected is not None and protected != commit:
+            raise PermissionError(
+                f"refused: {DEFAULT_PERMISSIONS_REF} resolves to {protected}, not the "
+                f"pinned trusted commit {commit}; a moved local ref is never trusted")
+        return commit, f"{pinned}:{blob}"
+    if protected is not None:
+        if not _carries(root, protected, blob):
+            raise PermissionError(
+                f"trusted permission ledger is missing at "
+                f"{DEFAULT_PERMISSIONS_REF}:{blob}")
+        return protected, f"{DEFAULT_PERMISSIONS_REF}:{blob}"
+    head = _commit_for(root, "HEAD")
+    if head is None:
+        return None, ""
+    if not _carries(root, head, blob):
+        raise PermissionError(f"trusted permission ledger is missing at HEAD:{blob}")
+    return head, f"HEAD:{blob}"
 
 
 def _show_blob(root, commit, blob, *, where):
@@ -672,7 +833,8 @@ def _show_blob(root, commit, blob, *, where):
         raise
 
 
-def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
+def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH,
+                            trusted_commit=None):
     """Return ``(text, commit)`` read from a trusted checkout or git ref.
 
     ``source`` is a trusted checkout root (read from its protected default
@@ -680,10 +842,14 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
     ``origin/main`` (read relative to ``repo``). Either way the commit is
     resolved **once** and the blob read at that immutable commit with ``git
     show``: the working tree is never consulted, so a session that edits the
-    ledger - or moves the local ref its checkout calls ``origin/main`` - still
-    resolves the committed answer, and a caller can pin the returned commit.
+    ledger still resolves the committed answer. A checkout that already has
+    ``origin/main`` is never silently fallen back to its own ``HEAD``, and an
+    optional ``trusted_commit`` pin - the commit a trusted host or broker attests
+    - is read immutably, refusing a local ``origin/main`` that has moved away
+    from it rather than trusting the ref name.
     """
     path = permissions_path(path)
+    pinned = trusted_commit_pin(trusted_commit)
     root = _as_root(source)
     if root is not None:
         if not _work_tree(root):
@@ -696,22 +862,33 @@ def read_source_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH)
             return _read_local(root, path), ""
         _, prefix = _checkout(root)
         blob = f"{prefix}{path}"
-        ref = _trusted_ref(root, blob)
-        if ref is None:
+        commit, where = _resolve_commit(root, blob, pinned)
+        if commit is None:
             # The work tree has no commit at all (``git init`` and nothing
             # else), so there is no protected branch and no committed blob to
             # refuse against; the declared file is read directly, exactly as for
             # an installed workspace, and a missing one is still refused.
             return _read_local(root, path), ""
-        commit = _git(root, "rev-parse", f"{ref}^{{commit}}").strip()
-        return _show_blob(root, commit, blob, where=f"{ref}:{blob}"), commit
+        return _show_blob(root, commit, blob, where=where), commit
     ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
     if base is None:
         raise PermissionError(
             f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
     _, prefix = _checkout(base)
-    commit = _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    commit = _commit_for(base, ref)
+    if commit is None:
+        raise PermissionError(f"cannot read trusted permission ledger at {ref!r}: no such ref")
+    if pinned is not None:
+        pin = _commit_for(base, pinned)
+        if pin is None:
+            raise PermissionError(
+                f"the pinned trusted commit {pinned!r} names no commit in {base}")
+        if pin != commit:
+            raise PermissionError(
+                f"refused: {ref} resolves to {commit}, not the pinned trusted commit "
+                f"{pin}; a moved local ref is never trusted")
+        commit = pin
     blob = f"{prefix}{path}"
     return _show_blob(base, commit, blob, where=f"{ref}:{blob}"), commit
 
@@ -726,39 +903,47 @@ def git_commit_time(root, commit) -> datetime:
                       "commit time")
 
 
-def parse_source(text) -> PermissionLedger:
-    """Parse ledger text read from a trusted source."""
+def parse_source(text, *, vocabulary=None) -> PermissionLedger:
+    """Parse ledger text read from a trusted source, against one role vocabulary."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise PermissionError(f"trusted permission ledger is not valid TOML: {exc}") from exc
-    return parse_permissions(data, source_text=text)
+    return parse_permissions(data, source_text=text, vocabulary=vocabulary)
 
 
-def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH):
+def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH, trusted_commit=None,
+                     vocabulary=None):
     """Parse the ledger read from the trusted checkout or ref."""
-    text, ledger_commit = read_source_permissions(source, repo=repo, path=path)
-    return parse_source(text), ledger_commit
+    text, ledger_commit = read_source_permissions(source, repo=repo, path=path,
+                                                  trusted_commit=trusted_commit)
+    return parse_source(text, vocabulary=vocabulary), ledger_commit
 
 
-def load_workspace_permissions(root, *, declaration=None, ref=None):
+def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_commit=None,
+                               vocabulary=None):
     """Resolve a workspace's ledger: packaged defaults, or its enrolled file.
 
     ``declaration`` is the parsed workspace declaration (a mapping with an
     optional top-level ``permissions`` key). An **unenrolled** workspace - one
     with no such key - resolves the packaged defaults. An **enrolled** workspace
     whose declared ledger is missing, malformed or unreadable is refused.
+    ``trusted_commit`` is the optional host/broker-verified pin the read is bound
+    to (:func:`trusted_commit_pin`). ``vocabulary`` is the role ladder the
+    declaration is read against; ``None`` is the trusted shipped default, which a
+    workspace can never widen by declaring packs.
     """
     root = Path(root)
     if declaration is None:
         declaration = _read_declaration(root)
     enrolled = declaration_source(declaration)
     if enrolled is None:
-        return packaged_permissions(), None
+        return packaged_permissions(vocabulary=vocabulary), None
     if ref is not None:
-        return load_permissions(ref, repo=root, path=enrolled)
-    text, commit = read_source_permissions(root, path=enrolled)
-    return parse_source(text), commit
+        return load_permissions(ref, repo=root, path=enrolled, trusted_commit=trusted_commit,
+                                vocabulary=vocabulary)
+    text, commit = read_source_permissions(root, path=enrolled, trusted_commit=trusted_commit)
+    return parse_source(text, vocabulary=vocabulary), commit
 
 
 def _read_declaration(root):
@@ -779,7 +964,7 @@ def coverage_findings(ledger) -> tuple:
     workspace keeps resolving while an author tightens the ledger.
     """
     findings = []
-    for role in ROLES:
+    for role in ledger.vocabulary.roles:
         for action in ACTIONS:
             explicit = any(rule.action == action and rule.actor in (role, ANY)
                            for rule in ledger.rules)
@@ -915,9 +1100,37 @@ notify = "interrupt"
 """
 
 
-def packaged_permissions() -> PermissionLedger:
-    """The shipped defaults: the nested pyramid, parsed from the packaged text."""
-    return parse_source(PACKAGED_PERMISSIONS_TOML)
+def _renamed_packaged(vocabulary):
+    """The packaged declaration table with each actor renamed to *vocabulary*'s own.
+
+    The packaged text names the **shipped** ladder's roles (``worker`` …
+    ``owner``). A trusted :class:`RoleVocabulary` is a one-to-one rename of that
+    ladder, so the same policy is read by resolving each shipped actor as the role
+    at the equivalent rank - never by re-authoring the ledger. ``RoleVocabulary``
+    has already refused any vocabulary that is not such a rename.
+    """
+    data = tomllib.loads(PACKAGED_PERMISSIONS_TOML)
+    rename = dict(zip(DEFAULT_ROLES, vocabulary.roles))
+    for entry in data.get("rules", ()):
+        if entry["actor"] != ANY:
+            entry["actor"] = rename[entry["actor"]]
+    return data
+
+
+def packaged_permissions(*, vocabulary=None) -> PermissionLedger:
+    """The shipped defaults: the nested pyramid, parsed from the packaged text.
+
+    ``vocabulary`` is the trusted role ladder the policy is read under; ``None``
+    is the shipped default, byte-for-byte. A caller that renamed its ladder hands
+    its :class:`RoleVocabulary`, and the *same* packaged policy is read as that
+    ladder's one-to-one rename: every actor resolves to the role holding the
+    equivalent rank, so the packaged ledger - not a second, separately authored
+    one - is exercised under the rename.
+    """
+    if vocabulary is None or vocabulary is SHIPPED_VOCABULARY:
+        return parse_source(PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
+    return parse_permissions(_renamed_packaged(vocabulary),
+                             source_text=PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
 
 
 def owner_only_gates(ledger) -> tuple:
@@ -937,7 +1150,7 @@ def who_decides_what(ledger) -> str:
     def cell(items):
         return ", ".join(f"`{item}`" for item in items) or "-"
 
-    for role in ROLES:
+    for role in ledger.vocabulary.roles:
         go, flag, gates = [], [], []
         for rule in ledger.rules:
             if rule.actor not in (ANY, role):
@@ -1067,7 +1280,7 @@ def escalation_for(ledger, *, actor, config=None, resolve=None, amount=None, at=
     The ledger decides that an escalation exists; the comms side decides to whom
     it goes. ``config`` is the workspace's comms declaration, read duck-typed so
     this module imports nothing from the comms stratum; ``resolve`` is the comms
-    side's own resolver - ``otto.correspondence.resolve_declared_line``, bound by
+    side's own resolver - ``otto.packs.boards.correspondence.resolve_declared_line``, bound by
     the caller to the same config, role and binding - called with the line name
     this join selects. A role with no ``ask_*`` act returns ``None``; a role whose
     escalating line is undeclared, unbound or ambiguous returns an unresolved
@@ -1470,7 +1683,8 @@ def _rule_from_request(ledger, request, *, label=None):
         entry["supersedes"] = request.supersedes
         entry["supersedes_hash"] = rule_content_hash(base)
         entry["revision"] = request.revision
-    return _rule(entry, label or f"{request.kind} {request.rule_id}", {})
+    return _rule(entry, label or f"{request.kind} {request.rule_id}", {},
+                 ledger.vocabulary)
 
 
 def _raises_ceiling(ledger, request):
@@ -1503,16 +1717,26 @@ def _touches_owner_only(ledger, request):
     return False
 
 
-def _check_owner_write(ledger, request, approval, *, at, approval_store):
-    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+def verify_owner_approval(approval, *, action, scope, revision, at,
+                          approval_store=None):
+    """S1: verify one independently authenticated owner approval for one act.
+
+    The **one home** of the owner-approval rules. ``mutate`` calls this for a
+    ledger write; the packs-ratchet check calls it for a floor change, so an
+    approval is honoured only when the ledger's own owner-check would accept it:
+    broker ``custody`` names the same human the record claims, the approval is
+    live at the trusted instant ``at``, its ``action``/``scope``/``revision`` bind
+    it to exactly this act (``revision`` being the exact head SHA for a ratchet
+    lowering, D-1), and its single-use ``token`` is not already spent.
+    """
     if approval is None:
         raise PermissionError(
-            "refused (owner): an owner_only write needs an independently authenticated "
+            "refused (owner): an owner_only act needs an independently authenticated "
             "human approval; a bare shared GitHub login never authenticates one")
     if not approval.custody:
         raise PermissionError(
             "refused (owner): broker custody is not verified; a shared GitHub login "
-            "alone never authenticates an owner_only write (S1)")
+            "alone never authenticates an owner_only act (S1)")
     if approval.custody != approval.owner:
         raise PermissionError(
             f"refused (owner): broker custody names {approval.custody!r}, but the "
@@ -1520,22 +1744,79 @@ def _check_owner_write(ledger, request, approval, *, at, approval_store):
     if not approval.live(at):
         raise PermissionError(
             f"refused (owner): the approval expired at {approval.expires.isoformat()}")
-    if approval.action != request.action:
+    if approval.action != action:
         raise PermissionError(
             f"refused (owner): the approval is bound to action {approval.action!r}, "
-            f"not {request.action!r}")
-    if approval.scope != request.rule_id:
+            f"not {action!r}")
+    if approval.scope != scope:
         raise PermissionError(
             f"refused (owner): the approval is bound to scope {approval.scope!r}, "
-            f"not {request.rule_id!r}")
-    if approval.revision != request.policy_revision:
+            f"not {scope!r}")
+    if approval.revision != revision:
         raise PermissionError(
             f"refused (owner): the approval is bound to policy revision "
-            f"{approval.revision!r}, not {request.policy_revision!r}")
+            f"{approval.revision!r}, not {revision!r}")
     if approval_store is not None and approval.token in approval_store.spent():
         raise PermissionError(
             f"refused (owner): the approval token {approval.token!r} has already been "
             "spent (single-use replay guard)")
+
+
+#: The out-of-band channel a host/broker attests a verified ratchet approval on.
+#: The **host's obligation**: point it at a record the host produced (or a
+#: location the pull request cannot write). A record that resolves inside the
+#: workspace root is the pull request's own bytes and is refused (B1), so a
+#: repository-relative path — the shape the neighbouring ``--approval-file``
+#: surface takes — re-opens the spoof by misconfiguration. The record is a JSON
+#: :class:`Approval` bound to the exact action, scope and head SHA.
+RATCHET_APPROVAL_ENV = "OTTO_TRUSTED_RATCHET_APPROVAL"
+
+
+def head_revision(root) -> str:
+    """The exact commit a checkout stands on (the D-1 head binding), or ``""``."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
+                                text=True, capture_output=True, check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def verified_ratchet_approval(root, *, action, scope):
+    """The broker-verified owner approval for exactly this scoped act, or ``None``.
+
+    The one home for the out-of-band ratchet channel, read by **both** the
+    ``packs-ratchet`` check and the ``otto packs ratchet`` verb so the two can
+    never drift: a floor change is written or honoured only when a record the
+    host attests on ``OTTO_TRUSTED_RATCHET_APPROVAL`` passes
+    :func:`verify_owner_approval` against the exact ``action``, ``scope`` and
+    head SHA. A missing channel, a record that resolves inside the workspace, an
+    unreadable record or a failed binding is a plain refusal, never a fallback.
+    """
+    path = os.environ.get(RATCHET_APPROVAL_ENV)
+    if not path:
+        return None
+    try:
+        record_path = Path(path).resolve()
+        workspace = Path(root).resolve()
+        if record_path == workspace or workspace in record_path.parents:
+            return None  # inside the tree is the pull request's own bytes, not a host attestation
+        record = Approval.from_dict(
+            json.loads(record_path.read_text(encoding="utf-8")))
+        verify_owner_approval(
+            record, action=action, scope=scope, revision=head_revision(workspace),
+            at=datetime.now(timezone.utc),
+            approval_store=ApprovalStore(workspace / DEFAULT_APPROVAL_STORE))
+    except (OSError, ValueError):
+        return None
+    return record
+
+
+def _check_owner_write(ledger, request, approval, *, at, approval_store):
+    """S1: an ``owner_only`` write needs broker custody and a bound approval."""
+    verify_owner_approval(approval, action=request.action, scope=request.rule_id,
+                          revision=request.policy_revision, at=at,
+                          approval_store=approval_store)
 
 
 def _check_chairman_write(ledger, request, *, at):
@@ -1553,7 +1834,11 @@ def _check_chairman_write(ledger, request, *, at):
             "refused (chairman): the Chairman may not revoke a rule")
     if request.kind == "tighten":
         raise PermissionError("refused (chairman): the Chairman may not tighten a rule")
-    if request.actor == ANY or RANK.get(request.actor, len(ROLES)) >= RANK["chairman"]:
+    vocabulary = ledger.vocabulary
+    # (the chairman is the role an ``ask_chairman`` escalates to, never a name)
+    if (request.actor == ANY
+            or vocabulary.rank_of(request.actor)
+            >= vocabulary.rank_of(vocabulary.ask_level[ASK_CHAIRMAN])):
         raise PermissionError(
             f"refused (chairman): may not grant to itself ({request.actor!r}); a "
             "Chairman grant must be to a strictly lower role")
@@ -1588,18 +1873,43 @@ def _check_chairman_write(ledger, request, *, at):
 
 
 def _check_bounded_write(ledger, request, *, by, at):
-    """A worker/orchestrator/lead write: never above its own rank, never wider."""
+    """A worker/orchestrator/lead write: never above its own rank, never wider.
+
+    A mutation may only ever **narrow** the writer's own effective authority (the
+    plan's invariant). A ``revoke`` of a restrictive rule is refused - matching
+    :func:`_check_chairman_write`, which never lets the Chairman revoke one - and
+    any ``revoke`` that would leave the writer a wider answer than it holds at the
+    trusted base is refused too, so a write can widen authority by no route.
+    """
     if request.kind == "revoke":
         target = ledger._by_id().get(request.rule_id)
         if target is None:
             raise PermissionError(f"refused ({by}): no rule {request.rule_id!r} to revoke")
-        if target.actor != ANY and RANK[target.actor] > RANK[by]:
+        vocabulary = ledger.vocabulary
+        if target.actor != ANY and vocabulary.rank_of(target.actor) > vocabulary.rank_of(by):
             raise PermissionError(
                 f"refused ({by}): may not revoke a rule written for the higher role "
                 f"{target.actor!r}")
+        if target.decision in (DENY, OWNER_ONLY):
+            raise PermissionError(
+                f"refused ({by}): may not revoke the restrictive rule "
+                f"{request.rule_id!r} ({target.decision})")
+        kept = PermissionLedger(ledger.default,
+                                tuple(rule for rule in ledger.rules if rule.id != target.id),
+                                vocabulary)
+        for action in _matched_actions(target.action):
+            before = ledger.resolve(by, action, at=at)
+            after = kept.resolve(by, action, at=at)
+            if PRECEDENCE[after.decision] < PRECEDENCE[before.decision]:
+                raise PermissionError(
+                    f"refused ({by}): revoking {request.rule_id!r} would widen {by}'s "
+                    f"own effective authority for {action!r} "
+                    f"({before.decision!r} -> {after.decision!r}); a write may only "
+                    "ever narrow")
         return
     proposed = _rule_from_request(ledger, request)
-    if proposed.actor != ANY and RANK[proposed.actor] > RANK[by]:
+    if (proposed.actor != ANY
+            and ledger.vocabulary.rank_of(proposed.actor) > ledger.vocabulary.rank_of(by)):
         raise PermissionError(
             f"refused ({by}): may not write a rule for the higher role {proposed.actor!r}")
     for action in _matched_actions(proposed.action):
@@ -1629,26 +1939,31 @@ def _check_authority(ledger, request, *, by, approval, at, approval_store):
     if request.kind not in MUTATIONS:
         raise PermissionError(
             f"unknown mutation {request.kind!r}: expected one of {MUTATIONS}")
-    _known_actor(by)
+    _known_actor(by, ledger.vocabulary)
     request = _normalize(ledger, request)
+    # Custody levels are read from the ledger's own vocabulary, never a name: the
+    # owner holds custody and the chairman is the role ``ask_chairman`` escalates
+    # to, so renaming the ladder renames both without moving an authority.
+    owner = ledger.vocabulary.owner
+    chairman = ledger.vocabulary.ask_level[ASK_CHAIRMAN]
 
     # Moving a trusted ref is owner-only, whatever the mutation is.
-    if request.trusted_ref is not None and by != "owner":
+    if request.trusted_ref is not None and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may move the trusted ref "
             f"{DEFAULT_PERMISSIONS_REF!r} (to {request.trusted_ref!r})")
 
-    if _raises_ceiling(ledger, request) and by != "owner":
+    if _raises_ceiling(ledger, request) and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may raise a declared ceiling")
-    if _touches_owner_only(ledger, request) and by != "owner":
+    if _touches_owner_only(ledger, request) and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may write, revoke or loosen an owner_only rule")
 
-    if by == "owner":
+    if by == owner:
         _check_owner_write(ledger, request, approval, at=at, approval_store=approval_store)
         return
-    if by == "chairman":
+    if by == chairman:
         _check_chairman_write(ledger, request, at=at)
         return
     _check_bounded_write(ledger, request, by=by, at=at)
@@ -1672,7 +1987,7 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
     at = at or datetime.now(timezone.utc)
     _check_authority(ledger, request, by=by, approval=approval, at=at,
                      approval_store=approval_store)
-    if by == "owner" and approval is not None and approval_store is not None:
+    if by == ledger.vocabulary.owner and approval is not None and approval_store is not None:
         if not approval_store.spend(approval.token):
             raise PermissionError(
                 f"refused (owner): the approval token {approval.token!r} has already "
@@ -1687,13 +2002,14 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
             raise PermissionError(
                 f"refused: rule {proposed.id!r} already exists with different content; "
                 "a grant is idempotent, not additive")
-        return PermissionLedger(ledger.default, ledger.rules + (proposed,)), "applied"
+        return PermissionLedger(ledger.default, ledger.rules + (proposed,),
+                                ledger.vocabulary), "applied"
 
     if request.kind == "revoke":
         kept = tuple(rule for rule in ledger.rules if rule.id != request.rule_id)
         if len(kept) == len(ledger.rules):
             raise PermissionError(f"refused: no rule {request.rule_id!r} to revoke")
-        return PermissionLedger(ledger.default, kept), "applied"
+        return PermissionLedger(ledger.default, kept, ledger.vocabulary), "applied"
 
     base = ledger._by_id().get(request.rule_id)
     if base is None:
@@ -1722,7 +2038,7 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
         tightened.notify, expires=tightened.expires, ceiling=tightened.ceiling,
         line=base.line)
     replaced = tuple(tightened if rule.id == base.id else rule for rule in ledger.rules)
-    return PermissionLedger(ledger.default, replaced), "applied"
+    return PermissionLedger(ledger.default, replaced, ledger.vocabulary), "applied"
 
 
 def render_ledger(ledger, *, note=None):
@@ -1752,9 +2068,15 @@ def render_ledger(ledger, *, note=None):
 
 
 def apply_mutation_text(text, request, *, by, approval=None, approval_store=None,
-                        at=None, note=None):
-    """Read ``text``, apply one mutation, and return ``(new_text, status)``."""
-    ledger = parse_source(text)
+                        at=None, note=None, vocabulary=None):
+    """Read ``text``, apply one mutation, and return ``(new_text, status)``.
+
+    ``vocabulary`` is the trusted role ladder ``text`` is written in; ``None`` is
+    the shipped default. A caller whose ladder is renamed passes it so the text is
+    reparsed - and the mutation authorized - under that same rename, never the
+    default.
+    """
+    ledger = parse_source(text, vocabulary=vocabulary)
     new_ledger, status = mutate(ledger, request, by=by, approval=approval,
                                 approval_store=approval_store, at=at)
     return render_ledger(new_ledger, note=note), status
@@ -1796,8 +2118,14 @@ def verify_fences(ledger, *, platform, broker):
     A source that is unavailable, or a rule outside every source's declared
     coverage, is refused rather than guessed at, so offline fixture validation
     stays separate from an authenticated live check.
+
+    The comparison is read under the **ledger's own** vocabulary: the packaged
+    default is resolved as the same one-to-one rename, and a wildcard rule's
+    fallback is the lowest role of that ladder (``worker`` in the shipped one) -
+    never the shipped default and never a literal ``worker``.
     """
     findings = []
+    vocabulary = ledger.vocabulary
     sources = (platform, broker)
     for source in sources:
         if not source.available:
@@ -1807,7 +2135,7 @@ def verify_fences(ledger, *, platform, broker):
     if findings:
         return tuple(findings)
 
-    packaged = packaged_permissions()
+    packaged = packaged_permissions(vocabulary=vocabulary)
     for rule in ledger.rules:
         if rule.supersedes is not None:
             continue
@@ -1830,7 +2158,8 @@ def verify_fences(ledger, *, platform, broker):
                         f"rule {rule.id!r} grants {action!r}, which {blocking[0].name} "
                         "actually blocks"))
         for action in matched:
-            default = packaged.resolve(rule.actor if rule.actor != ANY else "worker", action)
+            fallback = vocabulary.roles[0]
+            default = packaged.resolve(rule.actor if rule.actor != ANY else fallback, action)
             if (default.decision == GO and rule.decision != GO
                     and rule.decision != OWNER_ONLY):
                 findings.append(FenceFinding(
@@ -1848,6 +2177,8 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("--source", default=DEFAULT_PERMISSIONS_REF)
     show.add_argument("--repo")
     show.add_argument("--path", default=DEFAULT_PERMISSIONS_PATH)
+    show.add_argument("--trusted-commit",
+                      help="the host/broker-verified commit this read is pinned to")
     show.add_argument("--json", action="store_true")
     check = commands.add_parser("check", help="resolve one (actor, action) pair")
     check.add_argument("--actor", required=True)
@@ -1856,6 +2187,8 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--source", default=DEFAULT_PERMISSIONS_REF)
     check.add_argument("--repo")
     check.add_argument("--path", default=DEFAULT_PERMISSIONS_PATH)
+    check.add_argument("--trusted-commit",
+                       help="the host/broker-verified commit this read is pinned to")
     check.add_argument("--json", action="store_true")
     return parser
 
@@ -1864,7 +2197,8 @@ def main(argv=None) -> int:
     """Entry point: print the ledger or one verdict, exit 0 on ``go``/``show``."""
     args = _parser().parse_args(argv)
     try:
-        ledger, commit = load_permissions(args.source, repo=args.repo, path=args.path)
+        ledger, commit = load_permissions(args.source, repo=args.repo, path=args.path,
+                                          trusted_commit=args.trusted_commit)
     except PermissionError as exc:
         print(str(exc), file=sys.stderr)
         return 2

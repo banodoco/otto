@@ -5,8 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.dispatch_review import (MultiRepositoryReviewRequest, ReviewRange,
-                                  ReviewReport, ReviewRequest)
+from otto.packs.delivery.dispatch_review import MultiRepositoryReviewRequest, ReviewRange, ReviewReport, ReviewRequest
 from scripts import fleet_review_budget as adapter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +25,7 @@ class FleetReviewTests(unittest.TestCase):
         self.reviewer = self.stops[PROJECT, "R"]["binding"]
         self.enterContext(patch.object(adapter, "bindings", return_value=self.stops))
         for stop in self.stops.values():
-            stop.update(done=False, waiting=[])
+            stop.update(done=False, consumed=False, waiting=[])
 
     def git(self, *args):
         if args[-1] == "--git-common-dir":
@@ -77,10 +76,28 @@ class FleetReviewTests(unittest.TestCase):
 
     def test_open_dependencies_and_closed_stop(self):
         stop = self.stops[PROJECT, "R"]
-        for done, waiting in [(False, ["task:shared-github-reads/GH-2"]), (True, [])]:
-            stop.update(done=done, waiting=waiting)
-            with self.assertRaisesRegex(ValueError, "blocked"):
+        for consumed, waiting in ((False, ["task:shared-github-reads/GH-2"]), (True, [])):
+            stop.update(consumed=consumed, waiting=waiting)
+            with self.assertRaisesRegex(ValueError, "blocked|consumed"):
                 self.start(self.request)
+        self.assertFalse(self.sent)
+        # An untouched stop opens its one round.
+        stop.update(consumed=False, waiting=[])
+        self.start(self.request)
+        self.assertEqual(self.sent, [self.request])
+
+    def test_a_consumed_hold_spends_the_round_and_refuses_a_second_review(self):
+        # R2-4: an open HOLD releases nobody. It is not ``done``, yet its round
+        # is spent, so the adapter must refuse a second review over it.
+        stop = self.stops[PROJECT, "R"]
+        stop.update(done=False, consumed=True, waiting=[])
+        with self.assertRaisesRegex(ValueError, "consumed"):
+            self.start(self.request)
+        self.assertFalse(self.sent)
+        # A verified ACCEPT is released as well as spent, and still refuses.
+        stop.update(done=True)
+        with self.assertRaisesRegex(ValueError, "consumed"):
+            self.start(self.request)
         self.assertFalse(self.sent)
 
     def test_one_round_across_retries_and_fresh_reviewer_per_stop(self):

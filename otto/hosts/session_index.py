@@ -6,6 +6,12 @@ It maps versioned archive references and HB-5 invocation IDs to attempts
 so a replacement can find a task's root, children and attempts across
 machines after the original worker is gone.
 
+The usage store is read as one mixed v1/v2 stream (``otto/usage.py``): a v1
+row joins by ``invocation_id``/``run``/``task``/``host_binding`` exactly as
+before, and a v2 row joins by the same fields while also carrying the placement
+(``project``, ``lane``, ``agent_type``) the fleet reader needs. v1 semantics
+are unchanged: a v1-only history reports exactly what it always did.
+
 The index holds references only. Transcripts, prompts, patches, provider
 receipts and raw token counts stay in their private stores; the index
 never copies them. A lookup is read-only and refuses an ambiguous match
@@ -24,6 +30,10 @@ from .. import usage as usage_module
 
 SCHEMA = 1
 SUPPORTED_MANIFEST_VERSIONS = (1,)
+
+#: The v2 leaf row's placement, rolled up beside the v1 grouping fields. A v1
+#: row carries none of them, so the rollup appears only for a mixed or v2 store.
+_PLACEMENT_KEYS = ("agent_type", "lane", "project")
 
 _ISSUE_URL = re.compile(
     r"^https?://github\.com/(?P<repo>[^/\s]+/[^/\s]+)/issues/"
@@ -807,7 +817,15 @@ def _missing_evidence(index, attempts):
 
 
 def _usage_summary(receipts):
+    """The public usage rollup for a resolved history.
+
+    v1 fields are grouped exactly as before. A v2 row additionally carries the
+    placement the fleet reader joins on (``project``, ``lane``, ``agent_type``),
+    so that rollup is reported *beside* the v1 one — and only when a v2 row is
+    present, so a v1-only history reports exactly what it always did.
+    """
     by_basis, by_route, by_role = {}, {}, {}
+    placement = {}
     tokens = {"input": 0, "output": 0, "total": 0, "unknown": 0}
     for event in receipts:
         basis = event.get("basis") or "unknown"
@@ -816,6 +834,12 @@ def _usage_summary(receipts):
         by_route[route] = by_route.get(route, 0) + 1
         role = event.get("role") or "unknown"
         by_role[role] = by_role.get(role, 0) + 1
+        if event.get("schema") == usage_module.SCHEMA_V2:
+            for name in _PLACEMENT_KEYS:
+                value = event.get(name)
+                if value:
+                    counts = placement.setdefault(name, {})
+                    counts[value] = counts.get(value, 0) + 1
         token = event.get("tokens")
         if not token:
             tokens["unknown"] += 1
@@ -824,13 +848,15 @@ def _usage_summary(receipts):
             value = token.get(key)
             if isinstance(value, int) and not isinstance(value, bool):
                 tokens[key] += value
-    return {
+    summary = {
         "total_invocations": len(receipts),
         "by_basis": by_basis,
         "by_route": by_route,
         "by_role": by_role,
         "tokens": tokens,
     }
+    summary.update({f"by_{name}": counts for name, counts in sorted(placement.items())})
+    return summary
 
 
 def resolve_history(index, *, repo=None, issue=None, run=None, task=None):
@@ -928,6 +954,12 @@ def render_history(history):
             for child in history.children.get(attempt.attempt_id, ()):
                 lines.append(f"    child: {child}")
         lines.append(f"usage: {history.usage['total_invocations']} invocation(s)")
+        placement = [name for name in _PLACEMENT_KEYS
+                     if f"by_{name}" in history.usage]
+        for name in placement:
+            counts = history.usage[f"by_{name}"]
+            lines.append(f"  by {name}: " + ", ".join(
+                f"{value} ({count})" for value, count in sorted(counts.items())))
     if history.missing:
         lines.append("missing evidence:")
         for item in history.missing:

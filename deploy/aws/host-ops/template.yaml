@@ -1,0 +1,519 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+# otto-host-ops — deterministic, broker-only host operations for the Astrid
+# fleet (design #1 + #2).
+#
+# One Lambda ("the broker") that owns three fixed, non-negotiable operations:
+#   * expand a host's root volume 50 -> 100 -> 150 GiB with a recorded step,
+#   * stop a genuinely orphaned host, after a double sweep 24h apart, and
+#   * report numbers/enums only about the fleet.
+#
+# The broker is deliberately narrow. It is granted only Describe*, a
+# tag-conditioned ModifyVolume, a tag+launch-template-version-conditioned
+# StopInstances, the ability to run two pinned SSM documents, the receipts
+# table and the kill switch. It can NEVER RunInstances, TerminateInstances,
+# CreateTags, PassRole, run AWS-RunShellScript or invoke the fleet controller —
+# those are denied explicitly below. Nothing here names an account, region or
+# secret: every ARN is composed from AWS::Partition / AWS::Region /
+# AWS::AccountId, and every input arrives as a parameter.
+#
+# Deploy with `aws cloudformation package` (the broker's `Code` is packaged
+# from this directory) followed by `aws cloudformation deploy`; see the deploy
+# checklist in the pull request. This stack is NOT applied by the tooling.
+
+Description: >-
+  otto-host-ops broker: a least-privilege Lambda that expands Astrid host root
+  volumes through fixed steps and stops only double-swept orphans, with an SSM
+  kill switch, a receipts/reservations table and two parameterless SSM
+  documents. No provisioning, no termination, no privilege passing.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Broker function
+        Parameters:
+          - ReservedConcurrency
+          - LambdaLogRetentionDays
+      - Label:
+          default: State
+        Parameters:
+          - ReceiptsTableName
+          - OwnersBucketName
+          - OwnersKey
+
+Parameters:
+  ReceiptsTableName:
+    Type: String
+    Default: OttoHostReceipts
+    MinLength: 3
+    MaxLength: 255
+    Description: DynamoDB table holding growth reservations and stop receipts.
+  OwnersBucketName:
+    Type: String
+    MinLength: 3
+    MaxLength: 63
+    Description: >-
+      Bucket holding fleet-owners.json (steward / retire_after / scheduled /
+      canary / protected flags). Learn this name from the OMP stack.
+  OwnersKey:
+    Type: String
+    Default: workspace/personal-relay/fleet-owners.json
+    Description: >-
+      Object key of the owners document inside OwnersBucketName. Kept in
+      lockstep with the OWNERS_KEY fallback in handler.py; the live fleet
+      writes its stewards here.
+  ReservedConcurrency:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    MaxValue: 10
+    Description: Reserved concurrency; the broker serialises growth anyway.
+  LambdaLogRetentionDays:
+    Type: Number
+    Default: 14
+    MinValue: 1
+    MaxValue: 3653
+
+Resources:
+
+  # ------------------------------------------------------------------ state #
+
+  Receipts:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref ReceiptsTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
+  KillSwitch:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /otto/fleet/paused
+      Type: String
+      Value: "false"
+      Description: >-
+        otto-host-ops kill switch. Set to "true" to refuse every mutating
+        action (expand, stop-orphan). Read actions keep working.
+
+  # -------------------------------------------------------- pinned documents #
+  # Parameterless. OttoHostProbe runs as ec2-user and returns compact JSON
+  # counts/enums only; OttoHostGrowRoot grows the root partition and verifies.
+
+  ProbeDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: OttoHostProbe
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: Replace
+      Content:
+        schemaVersion: "2.2"
+        description: >-
+          Read-only otto-host probe. Runs as ec2-user (never root) and prints
+          compact JSON: disk percentage, dirty/unpushed worktree counts, live
+          process enums and lease state. No file, path or branch name leaves
+          the host.
+        mainSteps:
+          - action: aws:runShellScript
+            name: Probe
+            inputs:
+              runCommand:
+                - |
+                  exec runuser -u ec2-user -- /usr/bin/python3 -I - <<'PYTHON'
+                  import json, os, shutil, subprocess
+
+                  HOME = "/home/ec2-user"
+
+                  def run(args, cwd):
+                      try:
+                          p = subprocess.run(args, cwd=cwd, capture_output=True,
+                                             text=True, timeout=20)
+                          return p.returncode, p.stdout
+                      except Exception:
+                          return 1, ""
+
+                  def repos():
+                      roots = [HOME, os.path.join(HOME, "Documents"),
+                               os.path.join(HOME, "src"), os.path.join(HOME, "work"),
+                               os.path.join(HOME, "astrid")]
+                      found = set()
+                      for root in roots:
+                          if not os.path.isdir(root):
+                              continue
+                          try:
+                              entries = list(os.scandir(root))
+                          except OSError:
+                              continue
+                          for entry in entries:
+                              if entry.is_dir(follow_symlinks=False) and \
+                                      os.path.isdir(os.path.join(entry.path, ".git")):
+                                  found.add(entry.path)
+                      return sorted(found)
+
+                  def running(name):
+                      try:
+                          return subprocess.run(["pgrep", "-x", name],
+                                                capture_output=True).returncode == 0
+                      except Exception:
+                          return False
+
+                  def main():
+                      dirty = unpushed = 0
+                      for repo in repos():
+                          rc, out = run(["git", "status", "--porcelain"], repo)
+                          if rc == 0 and out.strip():
+                              dirty += 1
+                          rc, out = run(["git", "log", "--oneline", "@{u}..HEAD"], repo)
+                          if rc == 0 and out.strip():
+                              unpushed += 1
+                      usage = shutil.disk_usage("/")
+                      pct = int(round(usage.used * 100 / usage.total))
+                      lease = os.path.exists("/run/omp-lease") or running("omp-job")
+                      print(json.dumps({
+                          "disk_used_pct": pct,
+                          "dirty_worktrees": dirty,
+                          "unpushed_worktrees": unpushed,
+                          "processes": {
+                              "ssm": running("amazon-ssm-agent") or running("ssm-agent-worker"),
+                              "omp": running("omp"),
+                              "codex": running("codex"),
+                          },
+                          "active_lease": bool(lease),
+                      }))
+
+                  try:
+                      main()
+                  except Exception:
+                      print(json.dumps({"disk_used_pct": 0, "dirty_worktrees": 0,
+                                        "unpushed_worktrees": 0,
+                                        "processes": {"ssm": True, "omp": True, "codex": True},
+                                        "active_lease": True}))
+                  PYTHON
+
+  GrowDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: OttoHostGrowRoot
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: Replace
+      Content:
+        schemaVersion: "2.2"
+        description: >-
+          Grow the root partition to fill its (already resized) volume, then
+          verify. Idempotent: growing an already-grown filesystem is a no-op.
+        mainSteps:
+          - action: aws:runShellScript
+            name: GrowRoot
+            inputs:
+              runCommand:
+                - |
+                  set -eu
+                  export TMPDIR=/run
+                  part="$(findmnt -no SOURCE /)"
+                  dev="$(printf '%s' "$part" | sed 's/[0-9]*$//')"
+                  num="$(printf '%s' "$part" | grep -o '[0-9]*$')"
+                  growpart "$dev" "$num" || true
+                  resize2fs "$part"
+                  size="$(df -BG --output=size / | tail -1 | tr -dc '0-9')"
+                  printf '{"df_gib": %s}\n' "$size"
+
+  # ------------------------------------------------------------- broker role #
+
+  BrokerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: OttoHostOpsLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !GetAtt BrokerLogGroup.Arn
+              - Sid: Inspect
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeVolumes
+                  - ec2:DescribeInstanceTypes
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref "AWS::Region"
+              - Sid: ReadKillSwitch
+                Effect: Allow
+                Action: ["ssm:GetParameter"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/otto/fleet/paused"
+              # Only ever grows an *Astrid* volume. Fixed target sizes of 100
+              # and 150 GiB live in the broker code (GROW_STEPS_GIB), so the
+              # caller cannot name a size. Precondition: the launch template
+              # tags the root volume with OmpFleet=astrid (see the
+              # fleet-baseline note).
+              #
+              # Deliberately no size-condition key here: IAM's
+              # `ec2:Attribute/Size` / `ec2:VolumeSize` are listed for
+              # ModifyVolume, but `simulate-principal-policy` honours *any*
+              # context key (so a simulation pass proves nothing about what
+              # EC2 actually sends), and `ec2:VolumeSize` is reported to
+              # evaluate the volume's *current* size, not the requested
+              # target. The deterministic, auditable guardrail is the fixed
+              # step list in broker code plus this resource-tag condition; a
+              # size condition would risk blocking a legitimate 100 -> 150
+              # step. Verified live: ModifyVolume on a tagged fleet volume is
+              # ALLOWED and on an untagged volume is implicitDeny.
+              - Sid: ModifyAstridVolume
+                Effect: Allow
+                Action: ["ec2:ModifyVolume"]
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"
+                Condition:
+                  StringEquals:
+                    ec2:ResourceTag/OmpFleet: astrid
+              - Sid: StopOnlyVersionOneAstridHosts
+                Effect: Allow
+                Action: ["ec2:StopInstances"]
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+                Condition:
+                  StringEquals:
+                    ec2:ResourceTag/OmpFleet: astrid
+                    ec2:ResourceTag/aws:ec2launchtemplate:version: "1"
+              - Sid: OnlyPinnedDocuments
+                Effect: Allow
+                Action: ["ssm:SendCommand"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${ProbeDocument}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${GrowDocument}"
+              - Sid: OnlyAstridTargets
+                Effect: Allow
+                Action: ["ssm:SendCommand"]
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"
+                Condition:
+                  StringEquals:
+                    ssm:resourceTag/OmpFleet: astrid
+              - Sid: ReadJobState
+                Effect: Allow
+                Action: ["ssm:GetCommandInvocation", "ssm:DescribeInstanceInformation"]
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref "AWS::Region"
+              - Sid: Receipts
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:DescribeTable
+                Resource: !GetAtt Receipts.Arn
+              - Sid: ReadOwners
+                Effect: Allow
+                Action: ["s3:GetObject"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/${OwnersKey}"
+              # Explicit, belt-and-braces denials. The broker must never
+              # provision, destroy, retag, pass a role or reach the fleet
+              # controller; keeping these denies makes the intent auditable
+              # even if an allow statement is widened later.
+              - Sid: NeverProvisionDestroyOrRetag
+                Effect: Deny
+                Action:
+                  - ec2:RunInstances
+                  - ec2:TerminateInstances
+                  - ec2:CreateTags
+                  - ec2:DeleteTags
+                  - ec2:DeleteVolume
+                  - ec2:AttachVolume
+                  - ec2:DetachVolume
+                  - iam:PassRole
+                Resource: "*"
+              - Sid: NeverInvokeAnythingOrRunShellScript
+                Effect: Deny
+                Action:
+                  - lambda:InvokeFunction
+                  - ssm:StartSession
+                Resource: "*"
+              - Sid: NeverRunShellScriptDocument
+                Effect: Deny
+                Action: ["ssm:SendCommand"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/AWS-RunShellScript"
+
+  BrokerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # Literal, not !Sub "/aws/lambda/${Broker}": referencing the function
+      # here closes a cycle (BrokerRole -> BrokerLogGroup -> Broker ->
+      # BrokerRole) that CloudFormation rejects. Keep this in lockstep with
+      # Broker.Properties.FunctionName below.
+      LogGroupName: /aws/lambda/otto-host-ops
+      RetentionInDays: !Ref LambdaLogRetentionDays
+
+  # ----------------------------------------------------------- broker lambda #
+
+  Broker:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: otto-host-ops
+      Handler: handler.handler
+      Runtime: python3.13
+      Architectures: [arm64]
+      # 256 MB OOM-killed the function on the live fleet (boto3 + a
+      # describe_instances/volumes page peaked at the limit -> Runtime
+      # "signal: killed"). 512 MB leaves real headroom.
+      MemorySize: 512
+      Timeout: 60
+      ReservedConcurrentExecutions: !Ref ReservedConcurrency
+      Role: !GetAtt BrokerRole.Arn
+      # `aws cloudformation package` uploads this directory and rewrites the
+      # path into S3Bucket/S3Key. handler.py is the single entry point.
+      Code: ./
+      Environment:
+        Variables:
+          RECEIPTS_TABLE: !Ref ReceiptsTableName
+          OWNERS_BUCKET: !Ref OwnersBucketName
+          OWNERS_KEY: !Ref OwnersKey
+
+  # -------------------------------------------- chairman host identity (snippet)
+  # A dedicated identity for the Chairman's own host so the broker can
+  # recognise and protect it. It carries the *same* runtime policies the
+  # Chairman host already holds on omp-astrid-HostRole (Bedrock, Vertex
+  # federation, the codex/github brokers, workspace S3) so swapping its
+  # instance profile is a drop-in identity change, and gains exactly one new
+  # grant: invoke the otto-host-ops broker. It can never invoke the fleet
+  # controller — no statement names it — and the `otto-gcp-vertex` role tag is
+  # what OttoVertexFederationRole's trust policy (account root +
+  # aws:PrincipalTag/otto-gcp-vertex=true) requires.
+
+  ChairmanHostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: otto-chairman-host
+      Tags:
+        - Key: otto-gcp-vertex
+          Value: "true"
+        - Key: Application
+          Value: omp-astrid
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: OmpRuntime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ExcludeParameterStoreReadsFromManagedPolicy
+                Effect: Deny
+                Action: ["ssm:GetParameter", "ssm:GetParameters"]
+                Resource: "*"
+              - Sid: InvokeBedrock
+                Effect: Allow
+                Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+                Resource: "*"
+              - Sid: InvokeMantle
+                Effect: Allow
+                Action: ["bedrock-mantle:CreateInference"]
+                Resource: !Sub "arn:${AWS::Partition}:bedrock-mantle:${AWS::Region}:${AWS::AccountId}:project/*"
+              - Sid: AllowShortLivedMantleAuth
+                Effect: Allow
+                Action: ["bedrock-mantle:CallWithBearerToken"]
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref "AWS::Region"
+              - Sid: ReadProviderSecret
+                Effect: Allow
+                Action: ["secretsmanager:GetSecretValue"]
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:omp/mycelial/providers-??????"
+              - Sid: ReadSetup
+                Effect: Allow
+                Action: ["s3:GetObject"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/setup/omp-setup.sh"
+              - Sid: ListWorkspace
+                Effect: Allow
+                Action: ["s3:ListBucket"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}"
+                Condition:
+                  StringLike:
+                    s3:prefix: "workspace/*"
+              - Sid: ReadWriteWorkspace
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/*"
+        - PolicyName: InvokeCodexAndGithubBrokers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["lambda:InvokeFunction"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:omp-astrid-codex"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:omp-astrid-github"
+        - PolicyName: OttoVertexFederationAssumeRole
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AssumeOttoVertexFederationRole
+                Effect: Allow
+                Action: ["sts:AssumeRole"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/OttoVertexFederationRole"
+        - PolicyName: DenyPersonalRelayWrites
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DenyPersonalRelayWrites
+                Effect: Deny
+                Action: ["s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/personal-relay/*"
+        - PolicyName: InvokeHostOpsBrokerOnly
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["lambda:InvokeFunction"]
+                Resource: !GetAtt Broker.Arn
+
+  ChairmanHostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: otto-chairman-host
+      Roles:
+        - !Ref ChairmanHostRole
+
+Outputs:
+  BrokerFunctionArn:
+    Description: The ONLY function the otto-host CLI may invoke.
+    Value: !GetAtt Broker.Arn
+  BrokerFunctionName:
+    Value: !Ref Broker
+  ReceiptsTable:
+    Value: !Ref Receipts
+  KillSwitchParameter:
+    Description: Set this to "true" to pause every mutating action.
+    Value: /otto/fleet/paused
+  ProbeDocumentName:
+    Value: !Ref ProbeDocument
+  GrowDocumentName:
+    Value: !Ref GrowDocument
+  ChairmanHostProfileName:
+    Value: !Ref ChairmanHostProfile

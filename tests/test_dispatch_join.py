@@ -16,15 +16,13 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from otto.dispatch_capacity import CapacityRefusal
-from otto.dispatch_config import ObligationDeclaration
-from otto.dispatch_holders import charge_totals, project_holder
-from otto.dispatch_known_red import entry_from_mapping, evaluate_known_red
-from otto.dispatch_queues import build_queue, role_queue
-from otto.dispatch_types import AllocationCharge, Finding, utc
-from otto.dispatch_views import (
-    Window, flow_view, pulse_view, readiness_view, task_flags,
-)
+from otto.packs.delivery.dispatch_capacity import CapacityRefusal
+from otto.packs.delivery.dispatch_config import ObligationDeclaration
+from otto.packs.delivery.dispatch_holders import charge_totals, project_holder
+from otto.packs.delivery.dispatch_known_red import entry_from_mapping, evaluate_known_red
+from otto.packs.delivery.dispatch_queues import build_queue, role_queue
+from otto.packs.delivery.dispatch_types import AllocationCharge, Finding, utc
+from otto.packs.delivery.dispatch_views import Window, flow_view, pulse_view, readiness_view, task_flags
 from otto.transitions import invoke
 from test_dispatch_admission import POOL, Rig, card, raw_manifest
 from test_dispatch_commands import Fixture, raw_commands
@@ -379,7 +377,7 @@ class ContractFixtures(unittest.TestCase):
         self.assertEqual(fixture.venue.heads["fixture/one"], "a" * 40)
         self.assertEqual(fixture.snapshot().tasks[TASK].lifecycle, "done")
         self.assertTrue(fixture.runs[run_key].red)
-        from otto.dispatch_known_red import KnownRedObservation
+        from otto.packs.delivery.dispatch_known_red import KnownRedObservation
         observation = KnownRedObservation(
             "fixture/one", "windows-install", ("test_install_old",),
             "install-old-signature", TASK, "proof-result/fixture/one",
@@ -484,7 +482,7 @@ class ContractFixtures(unittest.TestCase):
                         "record-owner", "task:alpha/A"),
              ]), "lane:alpha", {}),
         ]
-        from otto.dispatch_ports import HealthObservation
+        from otto.packs.delivery.dispatch_ports import HealthObservation
         emitted = {}
         for snap, scope, extra in scenarios:
             flags = task_flags(snap, scope, WINDOW,

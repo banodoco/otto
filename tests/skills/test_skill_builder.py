@@ -808,8 +808,8 @@ b.build_packages(root, CONFIG)
         with _build_lock(output.parent.resolve(), CONFIG):
             with self.assertRaisesRegex(RuntimeError, "another skill build"):
                 build_packages(self.root, CONFIG)
-        def change_source(stage, expected, config):
-            result = _build_output(stage, expected, config)
+        def change_source(stage, expected, config, **kwargs):
+            result = _build_output(stage, expected, config, **kwargs)
             source.write_text(source.read_text() + "\nLater.\n")
             return result
         with patch("otto.skills.builder._build_output", side_effect=change_source):
@@ -976,8 +976,8 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
     def test_unexpected_output_during_first_build_is_preserved(self):
         from otto.skills.builder import _build_output
         output = self.root / ".generated" / "skills"
-        def foreign_appears(stage, expected, config):
-            actions = _build_output(stage, expected, config)
+        def foreign_appears(stage, expected, config, **kwargs):
+            actions = _build_output(stage, expected, config, **kwargs)
             output.mkdir()
             (output / "foreign").write_text("keep")
             return actions
@@ -1032,9 +1032,9 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
         build_packages(self.root, CONFIG)
         source = self.root / "agent" / "start.md"
         source.write_text(source.read_text() + "\nChanged.\n")
-        def assert_private(stage, expected, config):
+        def assert_private(stage, expected, config, **kwargs):
             self.assertEqual(stage.stat().st_mode & 0o777, 0o700)
-            return _build_output(stage, expected, config)
+            return _build_output(stage, expected, config, **kwargs)
         with patch("otto.skills.builder._build_output", side_effect=assert_private):
             build_packages(self.root, CONFIG)
         self.assertEqual(check_packages(self.root, CONFIG), [])
@@ -1108,8 +1108,8 @@ import otto.skills.builder as b
 from otto.skills import SkillConfig
 CONFIG = SkillConfig("astrid-dev-", Path("agent"), Path(".generated/skills"))
 original = b._build_output
-def pause(stage, expected, config):
-    result = original(stage, expected, config)
+def pause(stage, expected, config, **kwargs):
+    result = original(stage, expected, config, **kwargs)
     print('staged', flush=True)
     sys.stdin.read(1)
     return result

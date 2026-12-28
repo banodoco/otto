@@ -1,0 +1,86 @@
+# Derived declaration: banodoco/astrid-dev @ 6641fd2447ee5e53f801bd7a043694daf1f10947.
+#
+# This is the second real software workspace, made reproducible. Every value
+# below is astrid-dev's own declaration at that revision, narrowed to the
+# surfaces the LS-6 cross-workspace oracle reads and re-expressed with the
+# package's native declaration schema, because astrid-dev's declaration
+# delegates its records to workspace-local code (`scripts/otto_dev.py`, pinned
+# to a different Otto revision) that is not part of the semantics under test.
+# See PROVENANCE.md beside this file for the exact file list and derivation.
+
+version = 1
+
+[otto]
+# Verbatim from astrid-dev's declaration at the recorded revision.
+commit = "d0eb3775714513accd155825ba89aaab6acbc8ee"
+
+[workspace]
+# Verbatim.
+name = "astrid-dev"
+skill_namespace = "astrid-dev-"
+
+[paths]
+# The subset of astrid-dev's declared paths this fixture carries. The paths
+# whose directories are not carried (agent, skills_output, vision, gaps) are
+# dropped; every carried path keeps astrid-dev's own value.
+pipelines = "pipelines"
+templates = "templates/project"
+pack_templates = "templates/project"
+projects = "plans"
+releases = "releases"
+
+[ids.project]
+# astrid-dev declares policy "NN-slug" with ``source = "adapter"``; the source
+# is re-expressed as the native ``parent`` (one pack folder per project).
+policy = "NN-slug"
+source = "parent"
+
+[ids.release]
+policy = "regex"
+source = "stem"
+pattern = '\d+'
+
+[ids.lane]
+policy = "regex"
+source = "stem"
+pattern = '[a-z0-9][a-z0-9-]*'
+
+[[record_kinds]]
+# astrid-dev declares six kinds (goal, gap, project, release, lane, issue);
+# the three the oracle reads are carried, with the adapter reader re-expressed
+# as the package's native ``headers`` reader.
+name = "project"
+root = "projects"
+files = ["*/plan.md"]
+reader = "headers"
+pack = true
+
+[[record_kinds]]
+name = "release"
+root = "releases"
+files = ["[0-9]*.md"]
+reader = "headers"
+
+[[record_kinds]]
+name = "lane"
+root = "releases"
+files = ["*/briefs/*.md"]
+reader = "headers"
+
+[[relation_kinds]]
+# Verbatim: the canonical delivery pair the software organisation template
+# selects, which is what makes this a *delivery-selected* workspace.
+name = "has-lane"
+sources = ["release"]
+targets = ["lane"]
+roles = ["delivery"]
+per_source = "any"
+per_target = "one-or-more"
+
+[[relation_kinds]]
+name = "includes-project"
+sources = ["lane"]
+targets = ["project"]
+roles = ["included"]
+per_source = "one-or-more"
+per_target = "any"

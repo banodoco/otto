@@ -11,6 +11,11 @@ The transport is trusted adapter code: it sends exactly the supplied bytes
 follows redirects itself, and verifies the actual provider identity, target
 and content before constructing a Confirmation. A list miss is not proof.
 No provider, consent policy, credential retrieval or clock is built into Otto.
+
+The typed port carries a payload and an operation identity produced by the
+calling codec — for boards that is ``otto.packs.boards.boards`` (its canonical envelope
+and ``message_marker``) as the first-party codec behind the Commit contract.
+This module never parses or formats a provider's message grammar itself.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from typing import Callable, ClassVar, Mapping, Protocol
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from .transitions import Effect
+from .core.effect import Effect
 
 
 _MESSAGES = {
@@ -296,6 +301,107 @@ class SQLiteStore:
     def release(self, spec, attempt_id):
         self._advance(spec, attempt_id, "reserved", "ready")
 
+    def reset_reserved(self, operation_id: str, attempt_id: str, *, evidence: str) -> SendRecord:
+        """Explicitly clear one orphaned pre-attempt reservation.
+
+        A row in ``reserved`` state with ``confirmation IS NULL`` was committed
+        strictly before ``attempt()`` and before any transport call. Refuses
+        any missing, non-reserved, confirmed or attempt-mismatched row so an
+        ``attempted`` or ``confirmed`` fence can never be cleared.
+        """
+        _public(operation_id)
+        _public(attempt_id)
+        _public(evidence)
+        with self._write() as db:
+            row = self._row(db, operation_id)
+            if (row is None or row[1] != "reserved" or row[2] != attempt_id
+                    or row[3] is not None):
+                raise SendError("custody")
+            count = db.execute(
+                "DELETE FROM sends "
+                "WHERE operation_id=? AND state='reserved' AND attempt_id=? "
+                "AND confirmation IS NULL",
+                (operation_id, attempt_id),
+            ).rowcount
+            if count != 1:
+                raise SendError("custody")
+        binding, state, row_attempt, _result, row_evidence = row
+        fields = json.loads(binding)
+        fields["destination"] = Destination(**fields["destination"])
+        return SendRecord(SendSpec(**fields), state, row_attempt, None, row_evidence)
+
+    def canonicalise_unconfirmed_bot_poster(
+        self,
+        *,
+        provider: str,
+        target: str,
+        bare_poster: str,
+        bot_poster: str,
+        dry_run: bool = False,
+    ) -> tuple[str, ...]:
+        """One-way bare App slug -> canonical ``<slug>[bot]`` repair for unconfirmed rows.
+
+        Rewrites only ``destination.account`` and ``destination.poster`` on
+        unconfirmed (``confirmation IS NULL``, state in ``ready/reserved/attempted``)
+        rows matching the exact provider, target and bare App slug. Preserves
+        ``state``, ``attempt_id``, ``content_digest``, ``confirmation`` and
+        ``evidence`` intact so an ``attempted`` fence never resends and can be
+        confirmed via ``--reconcile``. Never touches confirmed or foreign rows.
+        """
+        _public(provider)
+        _public(target)
+        _public(bare_poster)
+        _public(bot_poster)
+        if type(dry_run) is not bool:
+            raise SendError("invalid-spec")
+        if not bot_poster.endswith("[bot]") or bare_poster.lower() != bot_poster[:-5].lower():
+            raise SendError("invalid-spec")
+        if not self.path.exists():
+            return ()
+
+        def _collect(db):
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='sends'"
+            ).fetchone() is None:
+                return []
+            rows = db.execute(
+                "SELECT operation_id, binding, state FROM sends "
+                "WHERE state IN ('ready', 'reserved', 'attempted') AND confirmation IS NULL "
+                "ORDER BY operation_id"
+            ).fetchall()
+            updates = []
+            for operation_id, binding, state in rows:
+                fields = json.loads(binding)
+                dest = fields.get("destination")
+                if not isinstance(dest, dict):
+                    raise SendError("store")
+                if (dest.get("provider") != provider or dest.get("target") != target
+                        or not isinstance(dest.get("account"), str)
+                        or not isinstance(dest.get("poster"), str)
+                        or dest["account"].lower() != bare_poster.lower()
+                        or dest["poster"].lower() != bare_poster.lower()):
+                    continue
+                updated_dest = Destination(provider, target, bot_poster, bot_poster)
+                updated_spec = SendSpec(**{**fields, "destination": updated_dest})
+                updates.append((operation_id, binding, state, self._binding(updated_spec)))
+            return updates
+
+        if dry_run:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                return tuple(op_id for op_id, _, _, _ in _collect(db))
+        with self._write() as db:
+            updates = _collect(db)
+            for operation_id, old_binding, state, new_binding in updates:
+                count = db.execute(
+                    "UPDATE sends SET binding=? "
+                    "WHERE operation_id=? AND binding=? AND state=? AND confirmation IS NULL",
+                    (new_binding, operation_id, old_binding, state),
+                ).rowcount
+                if count != 1:
+                    raise SendError("custody")
+        return tuple(op_id for op_id, _, _, _ in updates)
+
     def attempt(self, spec, attempt_id):
         self._advance(spec, attempt_id, "reserved", "attempted")
 
@@ -507,7 +613,7 @@ def safe_send(spec: SendSpec, payload: bytes, *, store: Store, transport: Transp
             _authorize(authorize_send, spec, payload)
             creds = _credentials(credentials, spec.destination)
             _authorize(authorize_send, spec, payload)
-        except SendError:
+        except BaseException:
             # No transport call has been made, so releasing this reservation
             # is safe. If release fails, retain uncertain custody.
             _call("store", store.release, spec, attempt_id)

@@ -18,12 +18,21 @@ never as zero.
 invocation. This module validates that such a reference is present; it does
 not authenticate the claim, and a planned route or model setting is never
 evidence that an invocation ran.
+The store is versioned. Schema 1 (HB-5 v1) is frozen: its field sets, its
+canonical ``event_id``, its retry/correction rules and its public summary's
+redactions above must not move. Schema 2 is the additive leaf record that adds
+the cache and reasoning token detail and the placement the fleet reader needs
+(``otto.accounting.schema``, CA-1a.0). One store may carry both; each line is
+read against the version it declares, so a v1 row can never be read as a v2 row
+nor the reverse, and a correction still supersedes one invocation's current
+event whatever version wrote it.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+from .accounting import schema as accounting
 
 
 SCHEMA = 1
@@ -40,6 +49,24 @@ OPTIONAL_FIELDS = ("reasoning_effort", "evidence", "tokens",
                    "provider", "model", "override")
 EVENT_FIELDS = REQUIRED_FIELDS + OPTIONAL_FIELDS + ("supersedes",)
 STORED_FIELDS = EVENT_FIELDS + ("schema", "event_id")
+
+# -- the v2 evolution (CA-1a) ------------------------------------------------ #
+#
+# v2 is additive and its shapes have one home, ``otto.accounting.schema``
+# (CA-1a.0): the field sets and token keys below are that module's, re-exported
+# rather than declared a second time, so v1 and v2 can be read beside each other
+# without a second schema to drift.
+SCHEMA_V2 = accounting.SCHEMA_V2
+V2_IDENTITY_FIELDS = accounting.V2_IDENTITY_FIELDS
+V2_REQUIRED_FIELDS = accounting.V2_LEAF_REQUIRED_FIELDS
+V2_OPTIONAL_FIELDS = accounting.V2_LEAF_OPTIONAL_FIELDS
+V2_EVENT_FIELDS = accounting.V2_LEAF_EVENT_FIELDS
+V2_STORED_FIELDS = accounting.V2_LEAF_STORED_FIELDS
+V2_TOKEN_KEYS = accounting.V2_TOKEN_KEYS
+SCHEMAS = (SCHEMA, SCHEMA_V2)
+#: The fields only a v2 record carries, so a raw record's version can be read
+#: from its own shape without guessing.
+_V2_ONLY_FIELDS = frozenset(set(V2_EVENT_FIELDS) - set(EVENT_FIELDS))
 
 
 class UsageError(ValueError):
@@ -155,6 +182,21 @@ def make_record(*, invocation_id, run, actor, host_binding, route, role, task,
     return {"schema": SCHEMA, "event_id": _event_id(normalised), **normalised}
 
 
+def make_v2_record(**fields):
+    """Build one normalised v2 leaf event ready for append_record.
+
+    The shape is CA-1a.0's (:func:`otto.accounting.schema.make_v2_row`), and so
+    is every refusal: the canonical ``invocation_id`` is derived from the
+    immutable origin-lineage ``(root_session_id, entry_id, session_timestamp)``
+    triple, so a copy, a fork or a retry of one attempt collapses to one row,
+    and a v1 field set is refused rather than silently upgraded.
+    """
+    try:
+        return accounting.make_v2_row(**fields)
+    except accounting.SchemaError as exc:
+        raise UsageError(f"usage record: {exc}") from None
+
+
 def _error(path, line, message):
     return {"location": f"{path}:{line}" if line else str(path),
             "path": str(path), "line": line, "message": message}
@@ -170,8 +212,19 @@ def _unique_pairs(pairs):
 
 
 def _validate_stored(event):
+    """Verify one stored row against the version it declares, or raise.
+
+    A v2 row is verified by CA-1a.0's own reader; every other row keeps the
+    frozen v1 reader below, byte for byte. Each version's reader refuses the
+    other's fields, so a v1 row can never be read as a v2 row nor the reverse.
+    """
     if not isinstance(event, dict):
         raise UsageError("usage record must be a JSON object")
+    if event.get("schema") == SCHEMA_V2 and not isinstance(event.get("schema"), bool):
+        try:
+            return accounting.validate_v2_row(event)
+        except accounting.SchemaError as exc:
+            raise UsageError(f"usage record: {exc}") from None
     unknown = sorted(set(event) - set(STORED_FIELDS))
     if unknown:
         raise UsageError(f"usage record: unknown field(s): {', '.join(unknown)}")
@@ -219,7 +272,12 @@ def _read_entries(path):
 
 
 def read_records(path):
-    """Return (events, errors); malformed lines keep their location."""
+    """Return (events, errors); malformed lines keep their location.
+
+    v1 and v2 rows may share one store. Each event keeps the ``schema`` it
+    declares, and a row is verified by its own version's reader, so a v1 row is
+    never read as v2 nor the reverse.
+    """
     entries, errors = _read_entries(path)
     return [event for _, event in entries], errors
 
@@ -261,14 +319,38 @@ def _effective(entries, path):
 
 
 def _normalise_event(record):
-    """Accept a make_record event or a raw record dict; return the event."""
+    """Accept a make_record/make_v2_record event or a raw record dict.
+
+    A raw record's version is read from its declared ``schema``, or from its own
+    shape when none is declared: only a v2 record carries a v2 field, so a v1
+    field set stays v1 and the two versions never absorb each other.
+    """
     if not isinstance(record, dict):
         raise UsageError("usage record must be a JSON object")
+    declared = record.get("schema")
+    if isinstance(declared, bool) or declared not in (None, *SCHEMAS):
+        raise UsageError(f"usage record: unsupported schema {declared!r}")
+    if declared == SCHEMA_V2 or (declared is None and set(record) & _V2_ONLY_FIELDS):
+        return _normalise_v2_event(record)
     candidate = dict(record)
     candidate.pop("schema", None)
     candidate.pop("event_id", None)
     normalised = validate_record(candidate)
     return {"schema": SCHEMA, "event_id": _event_id(normalised), **normalised}
+
+
+def _normalise_v2_event(record):
+    """Return the v2 event ``record`` names, re-verifying a supplied ``event_id``."""
+    candidate = dict(record)
+    candidate.pop("schema", None)
+    declared = candidate.pop("event_id", None)
+    try:
+        event = accounting.make_v2_row(**candidate)
+    except accounting.SchemaError as exc:
+        raise UsageError(f"usage record: {exc}") from None
+    if declared is not None and declared != event["event_id"]:
+        raise UsageError("usage record: event_id does not match record content")
+    return event
 
 
 def append_record(path, record):
@@ -277,7 +359,10 @@ def append_record(path, record):
     A new invocation appends directly. A changed payload for a known
     invocation must supersede its current event ID, otherwise it refuses
     and nothing is written. An identical retry returns the stored event
-    with created=False and appends nothing.
+    with created=False and appends nothing. A v1 (``make_record``) or v2
+    (``make_v2_record``) event may be appended; the row keeps the version it
+    declares, and a correction supersedes its invocation's current event
+    whatever version wrote it.
     """
     path = Path(path)
     event = _normalise_event(record)
@@ -342,9 +427,21 @@ def append_record(path, record):
         os.close(descriptor)
 
 
+def _token_keys(events):
+    """The frozen v1 token keys, plus v2's detail when a v2 row is present.
+
+    A store with no v2 row reports exactly ``TOKEN_KEYS``, so the v1 public
+    summary does not move; a v2 row's cache/reasoning detail is reported rather
+    than silently dropped.
+    """
+    if any(event["schema"] == SCHEMA_V2 for event in events):
+        return V2_TOKEN_KEYS
+    return TOKEN_KEYS
+
+
 def _token_summary(events):
     result = {"known_invocations": 0, "unknown_invocations": 0}
-    for key in TOKEN_KEYS:
+    for key in _token_keys(events):
         known = [event["tokens"][key] for event in events
                  if event["tokens"] and key in event["tokens"]]
         if events and len(known) == len(events):
@@ -385,7 +482,7 @@ def summarize(path):
     by_basis = {basis: 0 for basis in BASES}
     for event in effective:
         by_basis[event["basis"]] += 1
-    return {
+    summary = {
         "schema": SCHEMA,
         "coverage": "incomplete" if errors else "complete",
         "errors": errors,
@@ -395,6 +492,12 @@ def summarize(path):
         "groups": [groups[key] for key in sorted(groups)],
         "token_counts": _token_summary(effective),
     }
+    # One version is the v1 summary, unchanged; a mixture says which versions it
+    # carries rather than reporting one and hiding the other.
+    versions = sorted({event["schema"] for event in effective})
+    if versions != [SCHEMA]:
+        summary["schemas"] = versions
+    return summary
 
 
 def render_summary(summary):
@@ -422,6 +525,13 @@ def render_summary(summary):
         f"total={tokens['total']} ({tokens['total_state']}); "
         f"known invocations {tokens['known_invocations']}, "
         f"unknown invocations {tokens['unknown_invocations']}")
+    detail = [key for key in tokens
+              if key not in TOKEN_KEYS and not key.endswith("_state")
+              and key not in ("known_invocations", "unknown_invocations")]
+    if detail:
+        lines.append("token detail: " + ", ".join(
+            f"{key}={tokens[key]} ({tokens[f'{key}_state']})"
+            for key in sorted(detail)))
     return "\n".join(lines) + "\n"
 
 

@@ -1,0 +1,191 @@
+# ``guidance`` — the first-party guidance pack (P3-4).
+#
+# The role vocabulary, the workstream procedures and the operating guidance an
+# organisation names live *here*, never in Core (philosophy §1, RS0-4). The pack
+# ships in the wheel, is inert until a workspace names it in its own ``[[packs]]``
+# selection, and holds no executable authority: every declaration below is data
+# the one PK-S loader (``otto/pack_manifest.py`` + ``otto/inventory.py``) reads.
+# Nothing here starts a host, reads the network or spends money.
+version = 1
+id = "guidance"
+name = "Guidance"
+
+# Any organisation template may host the first-party guidance pack.
+applies_to = "*"
+
+[requires]
+# Host-template capabilities the pack actually consumes: the declared check
+# registry and the workstream index. A host that cannot provide one fails closed
+# at selection time rather than silently downgrading the pack.
+capabilities = ["checks", "workstreams"]
+
+# The declared role vocabulary ``otto packs`` lists (read by
+# ``otto/pack_cli.py``; briefs do NOT read this table). It is separate from the
+# ``role_ladder`` table below, which is the one the brief renderer reads.
+[contributes.roles.facilitator]
+description = "Keeps the operating contract, the role directory and the workstream index current."
+
+# --- the declared role briefs (P3-5; the capability is still named ``role_ladder``) ---
+#
+# This is the table the brief renderer reads (``otto.runtime.context``); it is
+# separate from ``[contributes.roles.*]`` above, which only ``otto packs``
+# lists. The order carries NO rank: authorization rank lives only in
+# ``otto/permissions.py``, and "ladder" here is a historical name for an
+# unranked list of role briefs.
+#
+# Each role's id, the brief's alias for it, its check-in cadence and window,
+# whether it coordinates rather than authors, the lane scope it takes, the
+# default route letter it resolves to, the document a lane brief orients on and
+# the launch prose it falls back to live *here* as data (philosophy §1, RS0-4);
+# ``otto.runtime.context`` derives its taxonomies from it.
+#
+# What is true today: the base table is read once, from the wheel's own packs,
+# and cached. A selected pack that declares the same capability can shadow or
+# add a role, but cannot drop one. It is NOT yet true that a workspace can
+# rename or drop a role with zero Core change: ``otto launch`` still hardcodes
+# its five ``--role`` names (``otto/cli/__init__.py``) and
+# ``otto/runtime/launch.py`` still branches on "leader"/"orchestrator"/"manager".
+# No scheduled card owns closing that gap yet; it is recorded as finding B2 in
+# dev/projects/p3-strata-cli-and-pack-composition/evidence/rt1-round-1.md.
+#
+# Nothing here activates on load and nothing here grants authority: the table is
+# inert data that starts no host, reads no network and spends nothing. The
+# *authorization* vocabulary (who may do what) is a different, trusted fact and
+# deliberately does **not** live in a selectable pack: see ``otto/permissions.py``.
+#
+# Field meanings:
+#   id              the role id a brief is rendered for (``BRIEF_ROLES``)
+#   canonical       the guidance role id (defaults to ``id``); what ``id`` aliases
+#   cadence/scope   the check-in contract, for a role that continues
+#   lane            this role may take lane scope (``LANE_ROLES``)
+#   lane_always     lane scope even when the caller supplies reference docs
+#   coordinates     this role coordinates rather than authors one card
+#   route           the default route letter when no routing document resolves
+#   lane_orientation  the workspace-relative docs a lane brief orients on
+#   prose           the launch prose rendered when the caller supplies none
+#   release_rubric  this role's brief carries the release launch rubric
+#   default_role    a bare launch renders this role when the caller names none
+#   authors         this role works one card and opens its PR
+#   read_only       this role's brief is read-only
+#   escalation      the role a typed ``TOOL-FAULT`` escalation is addressed to
+#                   (the brief's fail-fast rule names it; first marked wins)
+
+[[contributes.role_ladder]]
+id = "lead"
+canonical = "leader"
+cadence = "3h"
+scope = "release and workspace throughput, cross-lane bottlenecks, systemic fixes and owner rulings"
+lane = true
+coordinates = true
+release_rubric = true
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: lead
+
+Own the release end-to-end: keep its lanes moving, rule on the decisions
+only the lead can make, and report throughput, bottlenecks and next movers.
+"""
+
+[[contributes.role_ladder]]
+id = "orchestrator"
+cadence = "1h"
+scope = "cross-project lane flow, dispatch and lane friction"
+lane = true
+lane_always = true
+coordinates = true
+route = "N"
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: orchestrator
+
+Own the lane end-to-end: keep the never-slips work moving, unblock green
+cards, delegate, and report where each project stands and who acts next.
+"""
+
+[[contributes.role_ladder]]
+id = "manager"
+cadence = "1h"
+scope = "the assigned project's cards, workers and pull requests"
+lane = true
+coordinates = true
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: manager
+
+Own one assignment end-to-end: judge scope and evidence, unblock its cards,
+and deliver a verified candidate with its proof attached.
+"""
+
+[[contributes.role_ladder]]
+id = "worker"
+default_role = true
+authors = true
+route = "N"
+prose = """
+# Role: worker
+
+Execute one focused, well-scoped task end-to-end inside your isolated
+worktree, prove it with the focused tests, and open one focused PR.
+"""
+
+[[contributes.role_ladder]]
+id = "reviewer"
+read_only = true
+route = "review"
+prose = """
+# Role: reviewer
+
+Read-only. Inspect the diff and the evidence; judge against the contract.
+Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.
+"""
+
+[[contributes.role_ladder]]
+id = "chairman"
+escalation = true
+prose = """
+# Role: chairman
+
+Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the
+fleet and its lanes honest, and rule on the decisions no lane can make.
+"""
+
+# --- The ``projects`` workspace template (P3-4a) -----------------------------
+#
+# A workspace template is a **named pack selection plus starter values**: the
+# ``projects`` selection ships here, beside the guidance it inherits, and Core
+# reads it through the one PK-S loader (``otto/pack_manifest.py``) instead of
+# holding the values itself. The universal base template therefore hosts on the
+# universal pack, and a third-party ``git`` pack that declares this same
+# contribution ships its own template with zero Core change.
+#
+# Every declared path resolves against the composed layers — this pack's own
+# tree first, then the wheel's resource root — exactly as every other PK-S
+# reader resolves its inputs. Nothing here activates on load: the entry is data
+# a workspace names in ``[organisation]``.
+[contributes.organisation_templates.projects]
+version = "1"
+project_templates = ["standard", "loop"]
+# The starter resources a fresh workspace receives, read from the starter tree.
+starter_paths = [
+    "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+    "agent-tests/README.md", "agent-tests/golden-path.md",
+    "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+]
+# The inherited operating procedures the selection reads and digests.
+documents = ["guidance/**/*.md"]
+# The per-operation override inventory, read by the configuration reader, the
+# guidance renderer and ``otto upgrade`` from this one place.
+replaceable = ["otto:workstreams/plan", "otto:workstreams/iterate"]
+
+# The positive quantities a reader of a named procedure may override.
+[[contributes.organisation_templates.projects.settings]]
+anchor = "check-in-cadence"
+default = 60
+unit = "minutes"
+consumer = "otto:workstreams/check-in#report-by-role"
+
+[[contributes.organisation_templates.projects.settings]]
+anchor = "status-size"
+default = 10
+unit = "lines"
+consumer = "otto:workstreams/check-in#report-by-role"

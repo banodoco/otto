@@ -10,7 +10,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from otto.contribution import file_inventory, planning_precheck, with_verified_author
+from otto.packs.delivery.contribution import file_inventory, planning_precheck, with_verified_author
 
 
 class _FixtureSettings:

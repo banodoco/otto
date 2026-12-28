@@ -445,6 +445,17 @@ class ShapeTests(TemplateFixture):
         self.assertEqual(self.check(base_packs={}), [
             f"{PLAN_PATH}:1: common pack: missing required document inputs.md"])
 
+    def test_blank_line_under_the_task_header_is_refused_at_its_offending_row(self):
+        # Red control: the same file read as no rows at all before the fix.
+        self.pack()
+        self.write("items/alpha/tasks.md",
+                   "# Tasks\n\n| Task | State |\n| --- | --- |\n\n"
+                   "| **LOOP-1** standing | Open |\n")
+        self.assertEqual(self.check(base_packs={}), [
+            "items/alpha/tasks.md:6: orphan table row in items/alpha/tasks.md: the "
+            "header at line 3 is separated from its rows by a blank line, which "
+            "would silently read as an empty table; remove the blank line"])
+
     def test_fenced_task_header_is_not_the_first_live_table(self):
         self.pack()
         self.write("items/alpha/tasks.md", (
@@ -526,6 +537,16 @@ class GitHistoryTests(TemplateFixture):
         self.assertEqual(self.git("status", "--porcelain"), before_status)
         self.assertEqual(self.git("diff", "--cached", "--binary"), before_diff)
 
+    def test_a_new_pack_may_not_commit_a_status_column(self):
+        self.pack()
+        base = self.init()
+        self.pack("beta")
+        self.write("items/beta/tasks.md",
+                   "# Tasks\n\n| Task | State | Progress |\n| --- | --- | --- |\n"
+                   "| **LOOP-1** standing | Open | [ ] |\n")
+        (error,) = self.check(base=base)
+        self.assertIn("items/beta/tasks.md:3: new Progress column", error)
+
     def test_same_path_removed_selector_and_explicit_switch(self):
         self.pack(template="loop", rounds=True)
         base = self.init()
@@ -577,7 +598,8 @@ class GitHistoryTests(TemplateFixture):
         base = self.init()
         self.write("reader.py", (
             "from otto.ids import RecordRef, SourceLocation\n"
-            "from otto.records import Record, RecordBatch\n"
+            "from otto.core.records import Record\n"
+            "from otto.records import RecordBatch\n"
             "def read(workspace):\n"
             "    return RecordBatch(tuple(Record(RecordRef('project', 'stable'), SourceLocation(path, 2))\n"
             "                             for path in workspace.sources['project']))\n"))

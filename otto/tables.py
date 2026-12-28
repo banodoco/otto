@@ -3,7 +3,7 @@
 One selector resolves a declared logical table and its rows in a document.
 Reads and row-effect writes call the same selector, so a write can never
 land in the wrong section. Physical table parsing reuses the frozen
-readers in ``otto/templates.py`` (``_tables``, ``_cells``, ``_task_cell``)
+readers in ``otto/core/task_text.py`` (``_tables``, ``_cells``, ``_task_cell``)
 read-only; their semantics are preserved, not forked.
 
 The located result always carries provenance independent of row count: the
@@ -20,10 +20,10 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Mapping
 
+from .core.records import Record
+from .core.task_text import _cells, _tables, _task_cell, live_lines
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
-from .records import Record, live_lines
-from .templates import _cells, _tables, _task_cell
 
 
 @dataclass(frozen=True)
@@ -355,10 +355,13 @@ def _build_rows(ref, source, table, canonical, heading, scope_location,
         if markdown_heading_anchors(live[index]):
             context = None
             continue
-        if index not in consumed and context is not False and _cells(live[index]) is not None:
+        if (index not in consumed and context is not False
+                and live[index].lstrip().startswith("|")
+                and _cells(live[index]) is not None):
             # A prose break ends selected-table contiguity; a continuation
             # of an omitted table stays attributed to that omitted table
-            # until a heading resets context.
+            # until a heading resets context. Prose lines with inline pipes
+            # (for example union types or CLI choices) do not start with '|'.
             raise LocatedError(
                 SourceLocation(canonical, index + 1),
                 f"orphan table row in {canonical} (scope {scope_text}, "

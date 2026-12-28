@@ -24,6 +24,8 @@ Fix machinery inside the Otto source and the shared fleet, within the accepted a
 
 Each of those is one decision for the owner, brought with a recommendation under [authority and permission](../operating-contract.md#authority-and-permission). Selecting this procedure grants no new authority ([roles and authority](../stand-up.md#roles-and-authority)).
 
+**One bounded standing grant is carved out, and only one.** Through the deterministic `otto-host-ops` broker Lambda alone — never a hand-issued AWS API call — the Chairman may read fleet host status (`otto-host status`), expand a host's root EBS disk along the fixed `50 → 100 → 150 GiB` ladder (`otto-host expand <id>`: at most one step per host per 7 days, three hosts per day, 500 GiB per month), stop a proven orphan (`otto-host stop-orphan <id>`: at most one per day, only after the double-sweep invariant), and read the receipts table (`otto-host receipts`) — **at most one mutating host-op per Chairman pass**. Everything else stays owner-only: instance termination, instance-type changes, IAM, protected lists, and any change to those caps or the fleet ceiling. The grant is written in the Hub's standing-permission ledger, so it is Tier 1 (`ACT SILENTLY`) rather than a general spend authority.
+
 **Flow prompts stop at the lane boundary.** A `FEED` or `DRAIN` prompt lists accepted, dependency-free packs **unranked** — never a priority order, a chosen pack or a ranked queue — so the accountable Lead, not the Chairman, chooses which accepted work to start. A `FEED` prompt therefore names the eligible set and the Lead decides from it. A new lane, or a project no Lead has accepted, travels `Lead → Owner` and is never opened, staffed or accepted by the Chairman. A `DRAIN` is a **recommendation** and never a Chairman hold: it asks the Lead to finish the queue first, and the Lead may decline it and keep feeding, because the Chairman may not stop accepted work. The prompt carries the evidence and the ask; the authority over accepted work stays with the Lead, and `FEED`/`DRAIN` is computed from the pass's own measurements, never from a lane's summary.
 
 **Own, escalate, or hand to Peter.** Every finding ends at exactly one of three destinations, read from the decision's **kind** and never from the sender's altitude ([the canonical table](../workstreams/chairman-meta-checkin.md#own-vs-escalate-to-proxy-vs-peter-only)):
@@ -60,6 +62,13 @@ The Chairman **never deploys `personal-relay` itself** — it merges the review-
 - **Hold one portfolio board.** Across the portfolio the Chairman keeps a single board, distinct from personal owner intake. Initiative, Release and lane holders keep their own; the Chairman reads across them, refers a product or UX call to the Lead whose scope owns it, and replaces none.
 
 - **Funnel, do not accumulate.** Every finding ends as either a machinery fix you own, one next action for the Lead who owns it, or a single owner decision with a recommendation. Leave no finding unattended and no Lead waiting on you for something already in their scope.
+
+At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the Chairman:
+
+- **RIGHT** — which **fault you closed and verified** since the last check-in, with the machine receipt that proves the fix (the commit, the check run, the next clean pass).
+- **WRONG** — the **dead roles or your own queue**: which role has stopped waking, and which fault sits on the Chairman's own queue unactioned, with its age.
+- **NOW** — the one **permitted intervention** you took this pass, named against the [authority](#authority) it sits inside; an act outside it is a finding, not an intervention.
+- **LAST** — the **verified subsequent movement** from your previous intervention — did the fault stay fixed and the role resume — with the evidence.
 
 ## Escalation boundary
 

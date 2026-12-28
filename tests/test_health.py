@@ -6,12 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from otto.boards import (BoardMessage, ConditionalBoardReader, FetchResult,
-                         format_message)
+from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.cli import main
-from otto.health import (DEFAULT_SETTINGS, CanonicalDependency, HealthError,
-                         ObservedMessage, board_health, collect_from_board,
-                         health_settings, load_fixture, load_settings)
+from otto.packs.boards.health import DEFAULT_SETTINGS, CanonicalDependency, HealthError, ObservedMessage, board_health, collect_from_board, health_settings, load_fixture, load_settings
 
 NOW = "2026-12-10T12:00:00+00:00"
 EXTRA_TYPES = {"MERGED": "Accepted task integrated.", "REVIEW": "Review round.",

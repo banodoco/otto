@@ -13,7 +13,7 @@ Bumping one pin brings a workspace every change to Otto's guidance, checks, engi
 ## Present reality
 
 - astrid-dev pins v0.2.0, behind v0.3.0, and carries its own copies of generic guidance and templates, which a bump would not change ([astrid-dev adoption](../projects/astrid-dev-adoption/plan.md)).
-- Templates are copied into a workspace when it is created; there is no inheritance and no upgrade command with a preview ([`otto/cli.py`](../../otto/cli.py)).
+- Templates are copied into a workspace when it is created; there is no inheritance and no upgrade command with a preview ([`otto/cli.py`](../../otto/cli/__init__.py)).
 
 ## The gap
 

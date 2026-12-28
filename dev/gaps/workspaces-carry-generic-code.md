@@ -37,3 +37,5 @@ Generic behaviour lives in a workspace, so every other workspace either copies i
 - [Workspace environments](../projects/workspace-environments/plan.md) compares machine preparation across consumers before extracting any additional shared behaviour.
 - [Contribution automation](../projects/contribution-automation/plan.md), running: contribution bots without copying astrid-dev's.
 - [Software development template](../projects/software-development-template/plan.md): the astrid-dev cutover (SW-9) that leaves only the product binding.
+- [Composable record operations](../projects/composable-record-operations/plan.md) lets a new author use one checked edit contract across different workflows.
+- [Linked records and conversations](../projects/linked-records/plan.md) tests that contract through real citations and corrections across clients.

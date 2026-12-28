@@ -39,26 +39,38 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from . import routing as _routing
 
+from . import context as _context
 from .context import (
-    BRIEF_ROLES,
-    COORDINATING_ROLES,
-    LANE_ROLES,
     ExecutionContext,
+    HostDisk,
+    authors_card,
     canonical_role,
+    carries_release_rubric,
+    escalation_role,
+    fallback_role_prose,
+    lane_orientation_for,
+    lane_scope_for,
     match_predicate,
     parse_when_predicate,
+    read_only_role,
+    release_row_label,
     resolve_check_in_policy,
 )
 
-from ..comms_inbox import inbox_view, render_inbox
+from ..packs.boards.comms_inbox import inbox_view, render_inbox
+from ..task_events import (DEFAULT_REMOTE, REF_PREFIX, TaskEventUnavailableError, TaskState,
+                           is_complete, live_task_states, overlay_brief_rows, releases,
+                           workspace_remote)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -73,7 +85,8 @@ __all__ = [
     "LANE_ROLES",
     "COORDINATING_ROLES",
     "SAFETY_BOUNDARIES",
-    "CANONICAL_TOOLS",
+    "TOOL_RULES",
+    "render_tool_rules",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
     "LEAD_MACHINE_CLASS",
@@ -133,14 +146,36 @@ LAYER_TITLES: dict[str, str] = {
     "contract": "Proof & stop contract (layer 4)",
 }
 
-#: Structural role → route-name defaults only. The concrete model id for each
-#: route lives in a workspace's ``model-routing.yaml``, never in core: call
-#: :func:`resolve_model` (or :func:`load_model_routes`) to read that file.
-DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
-    "worker": "N",
-    "orchestrator": "N",
-    "reviewer": "review",
-}
+#: The two mappings Core derives from the declared role ladder
+#: (:mod:`otto.runtime.context`): ``DEFAULT_ROUTE_BY_ROLE`` (structural role →
+#: route-name default; the concrete model id for each route lives in a
+#: workspace's ``model-routing.yaml``, never in Core) and ``FALLBACK_ROLES``
+#: (the declared prose a bare launch renders). Both resolve through
+#: :func:`__getattr__` on first access, so importing this module reads no pack
+#: (RS3 finding 5).
+_DERIVED_LADDER = frozenset({"DEFAULT_ROUTE_BY_ROLE", "FALLBACK_ROLES"})
+
+
+def _derived_ladder(name: str) -> Mapping[str, str]:
+    """One mapping this module derives from the declared role ladder."""
+    ladder = _context.ROLE_LADDER
+    if name == "DEFAULT_ROUTE_BY_ROLE":
+        return MappingProxyType({role: entry.route for role, entry in ladder.items()
+                                 if entry.route})
+    if name == "FALLBACK_ROLES":
+        return MappingProxyType({role: entry.prose for role, entry in ladder.items()
+                                 if entry.prose})
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __getattr__(name: str) -> Mapping[str, str]:
+    """Resolve a declared-ladder name on first access, never at import."""
+    if name in _DERIVED_LADDER:
+        value = _derived_ladder(name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: The inferred focused-test command for an otto-style workspace. A focused
 #: file pattern, never a whole-suite ``unittest discover -s tests`` run.
@@ -163,21 +198,23 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
     "Work happens inside your isolated worktree only; never edit outside it.",
 )
 
-#: The canonical tool surface and its fail-fast rule, rendered verbatim into the
-#: contract layer of **every** role's brief (chairman, lead, orchestrator,
-#: manager, worker) so no role has to guess a command, and no role may quietly
-#: work around a broken one. The spellings are the shipped ones;
+#: The five operating rules rendered into the contract layer of **every** role's
+#: brief, so no role has to guess a command and none may quietly work around a
+#: broken one. These are rules, not a list of tools. Two tokens are filled by
+#: :func:`render_tool_rules` from declared data, never from a literal:
+#: ``<board_read>`` (the board-read rule's command, from the same command table
+#: the envelope layer renders) and ``<escalation>`` (the declared escalation
+#: recipient). Everything else is the shipped spelling;
 #: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
-CANONICAL_TOOLS: tuple[str, ...] = (
-    "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
-    "--run <run> --to <role> --tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
-    "never a raw `gh api …?per_page=10` read.",
-    "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
+TOOL_RULES: tuple[str, ...] = (
+    "**Board reading:** <board_read> — never a raw `gh api …?per_page=10` read.",
+    "**Board posting and activity:** one structured `STATUS` comment "
     "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
     "declare `idle` when no actionable work remains, so the host can drain and "
     "stop cleanly; declare `waiting` only with a verifiable dependency and its "
     "expiry; never claim progress you cannot evidence, and never fake it over "
-    "missing telemetry.",
+    "missing telemetry. A redemption posts its machine-readable "
+    "`<!-- otto:claim:<id> -->` record, not a `CLAIM`/`STATUS` comment.",
     "**Role lifecycle:** `otto launch`; `otto claim --appointment <id>`; "
     "`otto ready` for zero-token actionability.",
     "**Durable check-ins:** on a live Linux/EC2 host, `otto schedule "
@@ -185,48 +222,16 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "stopped host never replays a missed timer); for a stopped EC2 host, the "
     "central `relay-cli schedule add`.",
     "**Fail fast on a tooling, auth or quota fault:** emit one structured "
-    "`TOOL-FAULT` escalation upward (`to: chairman`) naming the exact failing "
+    "`TOOL-FAULT` escalation upward<escalation> naming the exact failing "
     "command, its exit code and the smallest source fix — never silently "
     "downgrade to an unauthenticated anonymous REST call, and never guess over "
     "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
 )
 
-#: Concise built-in fallbacks used only when the caller supplies no role prose.
-FALLBACK_ROLES: dict[str, str] = {
-    "worker": (
-        "# Role: worker\n\n"
-        "Execute one focused, well-scoped task end-to-end inside your isolated\n"
-        "worktree, prove it with the focused tests, and open one focused PR.\n"
-    ),
-    "reviewer": (
-        "# Role: reviewer\n\n"
-        "Read-only. Inspect the diff and the evidence; judge against the contract.\n"
-        "Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.\n"
-    ),
-    "orchestrator": (
-        "# Role: orchestrator\n\n"
-        "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
-        "cards, delegate, and report where each project stands and who acts next.\n"
-    ),
-    "lead": (
-        "# Role: lead\n\n"
-        "Own the release end-to-end: keep its lanes moving, rule on the decisions\n"
-        "only the lead can make, and report throughput, bottlenecks and next movers.\n"
-    ),
-    "manager": (
-        "# Role: manager\n\n"
-        "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
-        "and deliver a verified candidate with its proof attached.\n"
-    ),
-    "chairman": (
-        "# Role: chairman\n\n"
-        "Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the\n"
-        "fleet and its lanes honest, and rule on the decisions no lane can make.\n"
-    ),
-}
-
-#: The caller's own command spellings, rendered verbatim into layer 3. Core
-#: names no operator tool: a workspace overrides these with its own.
+#: The caller's own command spellings, rendered verbatim into layer 3. A
+#: workspace overrides these with its own. The shipped defaults are not
+#: tool-neutral: ``schedule_add`` still names ``relay-cli`` (its retirement is
+#: owned by P4-7/P4-7a).
 DEFAULT_COMMANDS: dict[str, str] = {
     "board_read": "otto board read {ref} --run <run> --to <role> --tail 15",
     "board_post": (
@@ -252,6 +257,33 @@ DEFAULT_COMMANDS: dict[str, str] = {
 }
 
 
+#: The shipped board-read rule: the long form with its relay alternative. A
+#: workspace that overrides ``commands["board_read"]`` replaces both.
+_DEFAULT_BOARD_READ_RULE = (
+    "`otto board read --repo <owner/repo> --issue <N> --run <run> --to <role> --tail <K>` "
+    "(or `relay-cli board read <owner/repo#N> --tail <K>`)"
+)
+
+
+def render_tool_rules(*, commands: Mapping[str, str] | None = None,
+                      board_ref: str | None = None) -> tuple[str, ...]:
+    """:data:`TOOL_RULES` with its tokens filled from declared data.
+
+    The board-read rule shows ``commands["board_read"]`` when the caller
+    overrides it (the same spelling the envelope layer renders), else the
+    shipped rule. The escalation recipient is the role the declared role
+    briefs mark ``escalation`` (:func:`otto.runtime.context.escalation_role`);
+    a vocabulary that marks none renders the rule without a recipient.
+    """
+    override = (commands or {}).get("board_read")
+    board_read = (f"`{override.format(ref=board_ref or '<ref>')}`" if override
+                  else _DEFAULT_BOARD_READ_RULE)
+    target = escalation_role()
+    escalation = f" (`to: {target}`)" if target else ""
+    return tuple(rule.replace("<board_read>", board_read).replace("<escalation>", escalation)
+                 for rule in TOOL_RULES)
+
+
 # --------------------------------------------------------------------------- #
 # small helpers
 # --------------------------------------------------------------------------- #
@@ -274,15 +306,19 @@ def load_model_routes(*, routing=None, path=None, workspace=None, env=None) -> d
     return {name: entry["model"] for name, entry in table["routes"].items()}
 
 
-def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None,
+def resolve_model(route: str | None, *, role: str | None = None, model: str | None = None,
                   routing=None, routing_path=None, workspace=None, env=None) -> str:
     """The exact model id for ``route``, read from the workspace's ``model-routing.yaml``.
 
     An explicit ``model`` wins: it resolves through the file's aliases/routes
     when it names one, and is otherwise taken as the concrete model id. Fails
     closed — an unknown route raises ``ValueError``, and no routing file at all
-    raises ``FileNotFoundError``; nothing is silently substituted.
+    raises ``FileNotFoundError``; nothing is silently substituted. ``role`` is
+    the declared brief role when the caller names one, and the ladder's
+    ``default_role`` otherwise (resolved here, not at import).
     """
+    if role is None:
+        role = _context.DEFAULT_BRIEF_ROLE
     return _routing.resolve_model(route, role=role, model=model, routing=routing,
                                   path=routing_path, workspace=workspace, env=env)
 
@@ -298,7 +334,7 @@ def _read_text(path) -> str | None:
 
 
 def _repo_from_ref(ref: str | None) -> str | None:
-    """``banodoco/otto#174`` → ``banodoco/otto``."""
+    """``owner/repo#174`` → ``owner/repo`` (the caller supplies the ref)."""
     if not ref:
         return None
     match = re.match(r"^([\w.-]+/[\w.-]+)", str(ref).strip())
@@ -438,7 +474,7 @@ def parse_tasks_table(text: str) -> dict[str, dict]:
             "scope": cells[3] if len(cells) > 3 else "",
             "proof": cells[4] if len(cells) > 4 else "",
             "raw_status": status_cell,
-            "done": "[x]" in status_cell.lower(),
+            "done": is_complete(status_cell.lower()),
         }
     return rows
 
@@ -509,27 +545,32 @@ def cross_dep_status(
     integration_base: str | None = None,
     cross_dep_commits: Mapping[str, str] | None = None,
     producer: str | None = None,
+    event_states: Mapping[str, TaskState] | None = None,
 ) -> str:
     """``"missing"`` | ``"open"`` | ``"off-base"`` | ``"ok"`` for a cross-project dep.
 
-    A producer card that is ``[x]`` is only *usable* once its commit is proven
-    to be an ancestor of the consumer's integration base (``pr_base``): a
-    dependency "done" on a branch the consumer cannot see is not done for the
-    consumer. An unprovable SHA fails closed (``"off-base"``).
+    A producer card whose review round ended in ``HOLD`` stays open until its
+    fix rows are ticked. A producer card that is ``[x]`` is only *usable* once
+    its commit is proven to be an ancestor of the consumer's integration base
+    (``pr_base``): a dependency "done" on a branch the consumer cannot see is
+    not done for the consumer. An unprovable SHA fails closed (``"off-base"``).
     """
     if producer_tasks_text is None:
         return "missing"
-    row = parse_tasks_table(producer_tasks_text).get(card)
+    rows = parse_tasks_table(producer_tasks_text)
+    if event_states:
+        rows = overlay_brief_rows(rows, event_states, producer or "")
+    row = rows.get(card)
     if row is None:
         return "missing"
-    if not row.get("done"):
+    if not releases({key: value["raw_status"] for key, value in rows.items()}, card):
         return "open"
     sha = None
     if cross_dep_commits:
         sha = (cross_dep_commits.get(f"{producer}:{card}") if producer else None) \
             or cross_dep_commits.get(card)
     if not sha:
-        sha = _card_commit(producer_tasks_text, card)
+        sha = row.get("commit") or _card_commit(producer_tasks_text, card)
     if not sha or not integration_base:
         return "off-base"
     return "ok" if is_ancestor(repo_dir, sha, integration_base) else "off-base"
@@ -555,7 +596,7 @@ def _render_layer_role_posture(role: str, route: str, role_text: str | None,
         parts = [_strip_frontmatter(role_text).rstrip("\n")]
         applied.append("role:inline")
     else:
-        parts = [FALLBACK_ROLES.get(role, FALLBACK_ROLES["worker"]).rstrip("\n")]
+        parts = [fallback_role_prose(role).rstrip("\n")]
     if posture_text is not None:
         prose = _strip_frontmatter(posture_text).rstrip("\n")
         parts.append(f"# Posture `{route}`\n\n{prose}")
@@ -583,14 +624,43 @@ def _project_path(projects_root, project: str, name: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def _task_event_home(projects_root) -> tuple[Path | None, str | None]:
+    """The planning checkout holding ``projects_root`` and its task event remote.
+
+    The nearest ``otto.toml`` up to the repository root declares the remote
+    (``None``: local only); a checkout without one uses the default remote.
+    """
+    if not projects_root:
+        return None, None
+    start = Path(projects_root).resolve()
+    for root in (start, *start.parents):
+        if (root / "otto.toml").is_file():
+            from ..config import load_workspace
+            return root, workspace_remote(load_workspace(root, validate_registrations=False))
+        if (root / ".git").exists():
+            return root, DEFAULT_REMOTE
+    return None, None
+
+
+def _current_states(projects_root, project, remote, reasons) -> dict[str, TaskState]:
+    """``project``'s states as ``remote`` holds them now, failing closed."""
+    try:
+        return live_task_states(projects_root, project, remote=remote) or {}
+    except TaskEventUnavailableError as exc:
+        reasons.append(f"task events for {project} cannot be verified: {exc}")
+        return {}
+
+
 def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held_cards,
                   allow_unmet_deps, override_hold, worktree, allow_dirty, repo_dir=None,
                   integration_base=None, cross_dep_commits=None,
-                  producer_tasks=None) -> tuple[str, dict, list[str]]:
+                  producer_tasks=None, events_remote=None) -> tuple[str, dict, list[str]]:
     """Render layer 2 for worker/reviewer mode. Returns ``(text, task_info, reasons)``."""
     reasons: list[str] = []
     tasks_path = _project_path(projects_root, project, "tasks.md")
-    row = tasks.get(task) if tasks else None
+    states = _current_states(projects_root, project, events_remote, reasons)
+    tasks = overlay_brief_rows(tasks or {}, states, project)
+    row = tasks.get(task)
 
     if row is None:
         reasons.append(f"card {task!r} not found in tasks.md for project {project!r}")
@@ -602,6 +672,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     # commit proven an ancestor of this brief's integration base (``pr_base``).
     unmet: list[str] = []
     off_base: list[str] = []
+    cells = {key: value.get("raw_status", "") for key, value in tasks.items()}
     for dep in dep_ids(row.get("deps", "")):
         cross = _CROSS_DEP_RE.match(dep)
         if cross:
@@ -612,14 +683,14 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
             status = cross_dep_status(
                 text, card, repo_dir=repo_dir, integration_base=integration_base,
                 cross_dep_commits=cross_dep_commits, producer=producer,
+                event_states=_current_states(projects_root, producer, events_remote, reasons),
             )
             if status == "off-base":
                 off_base.append(dep)
             elif status != "ok":
                 unmet.append(dep)
             continue
-        dep_row = tasks.get(dep) if tasks else None
-        if dep_row is None or not dep_row.get("done"):
+        if dep not in cells or not releases(cells, dep, task):
             unmet.append(dep)
     if unmet and not allow_unmet_deps:
         reasons.append(f"unmet dependencies for {task}: {', '.join(unmet)}")
@@ -629,6 +700,11 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     # Fail closed: explicitly held card.
     if held_cards and task in set(held_cards) and not override_hold:
         reasons.append(f"card {task} is held (owner hold) and override_hold is not set")
+    state = states.get(task)
+    if state is not None and state.held and not override_hold:
+        reasons.append(f"card {task} is held on {REF_PREFIX}{project}"
+                       + (f" ({state.hold_reason})" if state.hold_reason else "")
+                       + " and override_hold is not set")
 
     # Fail closed: dirty worktree.
     if worktree and worktree_dirty(worktree) and not allow_dirty:
@@ -653,6 +729,10 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
                        ("inputs.md", "inputs"), ("lane brief", "lane_brief")):
         path = paths.get(key)
         lines.append(f"- **{label}:** `{path}`" if path else f"- **{label}:** _(not found)_")
+    if row.get("claimer"):
+        lines.append(f"- **Claimed by:** `{row['claimer']}`")
+    if row.get("board_ref"):
+        lines.append(f"- **Board:** {row['board_ref']}")
     if row.get("scope"):
         lines.append(f"- **Scope:** {row['scope']}")
     if row.get("proof"):
@@ -679,7 +759,7 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
     hold_items = list(owner_holds) or ["(none recorded)"]
     focus_lines = "\n".join(f"  - {item}" for item in focus_items)
     hold_lines = "\n".join(f"  - {item}" for item in hold_items)
-    guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
+    guidance = list(role_guidance) or list(lane_orientation_for(role))
 
     parts = [
         f"You are the {role} for lane `{lane}`.",
@@ -833,7 +913,7 @@ def _render_context_scope(*, role, context: ExecutionContext, role_bindings,
     trusted entrypoint are refused earlier, so this never renders an unbacked
     programmatic policy.
     """
-    coordinates = canonical_role(role) in COORDINATING_ROLES
+    coordinates = canonical_role(role) in _context.COORDINATING_ROLES
     lines = [
         "## Execution context — scoped policy",
         "",
@@ -1089,7 +1169,7 @@ class LeadRubric:
     lanes: tuple[ReleaseLane, ...] = ()
     holds: tuple[str, ...] = ()
     conditions: tuple[str, ...] = ()
-    cadence: str = "3h"
+    cadence: str | None = None
     machine_class: str = LEAD_MACHINE_CLASS
     machine_type: str = LEAD_MACHINE_TYPE
     machine_running: str = LEAD_MACHINE_RUNNING_COST
@@ -1175,7 +1255,7 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
         if not row or not row[0]:
             continue
         lane = _first_code(row[0]) or row[0].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+        if not lane or lane.lower() == release_row_label() or lane in table:
             continue
         table[lane] = LaneRef(
             lane=lane,
@@ -1189,7 +1269,7 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
         if len(row) < 2 or row[0].strip() != "has-lane":
             continue
         lane = row[1].split(":", 1)[-1].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+        if not lane or lane.lower() == release_row_label() or lane in table:
             continue
         table[lane] = LaneRef(lane=lane)
         order.append(lane)
@@ -1226,8 +1306,14 @@ def parse_release_conditions(text: str) -> tuple[str, ...]:
 
 def build_lead_rubric(*, workspace: str, target: str, release: str,
                       page: ReleasePage | None, holds: Sequence[str] = (),
-                      cadence: str = "3h") -> LeadRubric:
-    """Assemble the Lead rubric from one release page and its lane briefs."""
+                      cadence: str | None = None) -> LeadRubric:
+    """Assemble the Lead rubric from one release page and its lane briefs.
+
+    ``cadence`` defaults to the declared release-rubric role's cadence, resolved
+    from the pack on demand rather than installed at import (RS3 finding 5).
+    """
+    if cadence is None:
+        cadence = _context.RELEASE_RUBRIC_CADENCE
     if page is None:
         return LeadRubric(workspace=workspace, target=target, release=release,
                           lanes=(), holds=tuple(holds), conditions=(),
@@ -1470,7 +1556,7 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
                            standing_grant, lead_board, rulings, board, lane, model,
                            commands=None, run_id=None, directory_rows=(),
                            delivery_state=None, held=(), inbox_block=None,
-                           permission_block=None) -> str:
+                           permission_block=None, host_disk=None) -> str:
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
@@ -1512,6 +1598,13 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
         # declares no ledger passes nothing, so its envelope is byte-identical.
         lines.append(permission_block.rstrip("\n"))
         lines.append("")
+    if host_disk is not None:
+        # Disk hygiene: the host-disk facts the wake observed, rendered where a
+        # role reads them before starting work. ``None`` (no facts supplied)
+        # leaves the envelope byte-identical, so a workspace that observes no
+        # disk is unaffected.
+        lines.append(host_disk.render().rstrip("\n"))
+        lines.append("")
     lines.append(render_directory(directory_rows, delivery_state).rstrip("\n"))
     lines.append("")
     lines.append(render_held_check_ins(held).rstrip("\n"))
@@ -1522,7 +1615,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
 # Layer 4 — proof & stop contract
 # --------------------------------------------------------------------------- #
 def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, lane,
-                           pr_base=None, branch_policy=None, worker=False) -> str:
+                           pr_base=None, branch_policy=None, worker=False,
+                           project=None, task=None, events_root=None, commands=None) -> str:
     open_pr = "`gh pr create" + (f" -R {repo}" if repo else "") \
         + (f" --base {pr_base}`" if pr_base else "`")
     lines = [
@@ -1530,8 +1624,15 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         f"- **Open the PR:** {open_pr} (one focused PR; push the branch first).",
     ]
     if worker:
-        lines.append("- **Tick [x] on your card row in tasks.md with a concise proof "
-                     "link in the same PR.**")
+        # ``--root`` names the planning checkout, whose declaration picks the
+        # remote (or local only) wherever the worker runs this from.
+        otto = f"otto --root {shlex.quote(str(events_root))}" if events_root else "otto"
+        lines.append(
+            "- **Record your PR as a submission on the task event ref, never in tasks.md:** "
+            f"`{otto} task-events emit --plan {project or '<plan>'} --task {task or '<task>'} "
+            "--kind evidence --actor <you> --commit <sha> "
+            "--meta '{\"status\":\"[ ] [PR](<pr url>)\"}'`. An open PR does "
+            "not complete your card: never tick it; acceptance records that after the merge.")
     policy = branch_policy or DEFAULT_BRANCH_POLICY
     if pr_base and policy == "direct-to-main":
         lines.append(
@@ -1557,13 +1658,14 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         "",
         "**Canonical tools & fail-fast:**",
     ])
-    lines.extend(f"  - {tool}" for tool in CANONICAL_TOOLS)
+    lines.extend(f"  - {rule}" for rule in render_tool_rules(
+        commands=commands, board_ref=lead_board or board))
     lines.extend([
         "",
         "**Safety boundaries — absolute:**",
     ])
     lines.extend(f"  - {boundary}" for boundary in SAFETY_BOUNDARIES)
-    if role == "reviewer":
+    if read_only_role(role):
         lines.append("  - Read-only: never edit files, never run commands, never launch tools.")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -1573,7 +1675,7 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
 # --------------------------------------------------------------------------- #
 def render_brief(
     *,
-    role: str = "worker",
+    role: str | None = None,
     route: str | None = None,
     model: str | None = None,
     binding: Mapping[str, Any] | None = None,
@@ -1644,7 +1746,7 @@ def render_brief(
     inbox_now=None,
     # The live projection (CL-3): the recipient-unfiltered board read and the
     # disposable hosts.json store. When both are given, ``inbox_rows`` is built
-    # here by :func:`otto.comms_inbox.inbox_view` (which calls ``project_inbox``)
+    # here by :func:`otto.packs.boards.comms_inbox.inbox_view` (which calls ``project_inbox``)
     # rather than passed in, so the projection is never dead code.
     inbox_messages: Sequence | None = None,
     inbox_store=None,
@@ -1655,6 +1757,9 @@ def render_brief(
     # Layer 3 — the Turn-1 permission block (SP-2): pre-rendered beside the comms
     # lines. ``None`` (an unenrolled workspace) leaves the envelope byte-identical.
     permission_block: str | None = None,
+    # Layer 3 — host-disk hygiene: the observed facts a wake carries into its
+    # check-in. ``None`` (no facts supplied) leaves the envelope byte-identical.
+    host_disk: HostDisk | None = None,
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
@@ -1697,9 +1802,22 @@ def render_brief(
     set. ``cross_dep_commits`` maps ``"<project>:<card>"`` (or bare ``"<card>"``)
     to a SHA when it is not written into the producer's ``tasks.md``.
 
-    The renderer is pure: identical inputs give an identical brief and an
+    Task event refs: a worker or reviewer brief reads ``refs/otto/tasks/<project>``
+    (and each cross-project producer's) from the remote the planning
+    ``otto.toml`` above ``projects_root`` declares, ``origin`` without one, or
+    the local ref with ``[task_events] local = true``; an unavailable remote
+    refuses. Recorded completion, route override, hold, claim and board link
+    overlay the ``tasks.md`` rows (see :mod:`otto.task_events`); a held card
+    fails closed unless ``override_hold``.
+
+    The renderer writes nothing, not even a ref (a read may fetch objects):
+    identical inputs, including those events, give an identical brief and an
     identical :func:`brief_sha256`.
     """
+    if role is None:
+        # The declared default role, resolved from the pack on demand rather
+        # than installed at import (RS3 finding 5).
+        role = _context.DEFAULT_BRIEF_ROLE
     routing_table = _routing.optional_routing(routing=routing, path=routing_path,
                                               workspace=workspace or otto_dir, env=env)
     if binding is not None:
@@ -1717,17 +1835,17 @@ def render_brief(
             # No routing document anywhere: report the binding as unbound instead
             # of naming a model that no workspace accepted. An unknown route still
             # raises, because that is a real configuration error.
-            resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
+            resolved_route = route or _derived_ladder("DEFAULT_ROUTE_BY_ROLE").get(role, "")
             resolved_model = str(model) if model else ""
         else:
             # The label the file chose (``defaults_by_role`` → ``default_route``).
             resolved_route = resolved["role"]
             resolved_model = resolved["model"]
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
-    # A coordinating role with a lane gets lane scope; a generic non-orchestrator
-    # spawn that passes reference_docs keeps the bare reference view unchanged.
-    is_lane = bool(lane and role in LANE_ROLES and (role == "orchestrator"
-                                                    or reference_docs is None))
+    # A declared lane role with a lane gets lane scope; a spawn that passes
+    # reference_docs keeps the bare reference view unless the ladder declares the
+    # role ``lane_always`` (both facts live in the pack, never here).
+    is_lane = bool(lane and lane_scope_for(role, reference_docs=reference_docs))
     if plan_text is None and project and not is_lane:
         plan_text = _read_text(_project_path(projects_root, project, "plan.md"))
     branch_policy, pr_base = resolve_pr_base(
@@ -1742,6 +1860,7 @@ def render_brief(
 
     reasons: list[str] = []
     task_info: dict | None = None
+    events_root = None
 
     if is_lane:
         scope = _orchestrator_scope(
@@ -1756,14 +1875,20 @@ def render_brief(
         if tasks_text is None:
             tasks_text = _read_text(_project_path(projects_root, project, "tasks.md"))
         tasks = parse_tasks_table(tasks_text or "")
-        scope, task_info, reasons = _worker_scope(
+        try:
+            events_root, events_remote = _task_event_home(projects_root)
+        except (OSError, ValueError) as exc:
+            events_remote = None
+            reasons.append(f"task event destination cannot be read: {exc}")
+        scope, task_info, scope_reasons = _worker_scope(
             projects_root=projects_root, project=project, task=task, lane=lane,
             lane_brief=lane_brief, tasks=tasks, held_cards=held_cards,
             allow_unmet_deps=allow_unmet_deps, override_hold=override_hold,
             worktree=worktree, allow_dirty=allow_dirty, repo_dir=repo_dir,
             integration_base=pr_base, cross_dep_commits=cross_dep_commits,
-            producer_tasks=producer_tasks,
+            producer_tasks=producer_tasks, events_remote=events_remote,
         )
+        reasons += scope_reasons
     elif reference_docs is not None:
         scope = _reference_scope(reference_docs, role=role, lane=lane, board=board)
     else:
@@ -1782,11 +1907,11 @@ def render_brief(
                                          lane=lane, otto_dir=otto_dir))
 
     rubric = None
-    if canonical_role(role) == "leader":
+    if carries_release_rubric(role):
         rubric = build_lead_rubric(
             workspace=otto_dir, target=str(release or lane or otto_dir),
             release=str(release or ""), page=release_page,
-            holds=owner_holds, cadence=cadence or "3h")
+            holds=owner_holds, cadence=cadence or _context.RELEASE_RUBRIC_CADENCE)
         scope = (scope.rstrip("\n") + "\n\n"
                  + render_lead_rubric(
                      rubric, schedule_template=(commands or {}).get("schedule_add")))
@@ -1822,11 +1947,13 @@ def render_brief(
         model=resolved_model, commands=commands, run_id=run_id,
         directory_rows=directory, delivery_state=delivery_state, held=held_check_ins,
         inbox_block=inbox_block, permission_block=permission_block,
+        host_disk=host_disk,
     )
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
         board=board, lead_board=lead_board, lane=lane,
-        pr_base=pr_base, branch_policy=branch_policy, worker=role == "worker",
+        pr_base=pr_base, branch_policy=branch_policy, worker=authors_card(role),
+        project=project, task=task, events_root=events_root, commands=commands,
     )
 
     layers = {

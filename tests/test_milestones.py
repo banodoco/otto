@@ -5,9 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from otto.ids import LocatedError, RecordRef, SourceLocation
-from otto.milestones import (
-    MilestoneTable, assess_milestones, milestone_view, read_milestones)
-from otto.records import Record, RecordBatch
+from otto.packs.delivery.milestones import MilestoneTable, assess_milestones, milestone_view, read_milestones
+from otto.core.records import Record
+from otto.records import RecordBatch
 
 HEADER = ("Milestone", "Outcome", "Type", "State", "Due", "Prerequisites", "Evidence")
 CATEGORIES = {

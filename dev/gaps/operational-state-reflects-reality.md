@@ -28,6 +28,7 @@ Evidence of closure should demonstrate a recoverable, accurate account of active
 
 ## Projects
 
+- [Linked records and conversations](../projects/linked-records/plan.md) traces a correction through its original evidence to the affected briefs, preserving the actual decision and its authority.
 - Primary: [Reusable release and lane delivery](../projects/release-lane-delivery/plan.md), running. RD-4, RD-6 and RD-7 already cover selected run context and populated adoption. Ask the orchestrator to assess this concrete witness against the accepted scope, especially whether adoption can reconcile verified live records without fabricating or resetting state. Any additional implementation or change to accepted completion goes through the owning project's scope decision and review.
 - Supporting: [Declared transitions](../projects/declared-transitions/plan.md), for consistent operational changes where its actual scope applies; [declared workspace shapes](../projects/declared-workspace-shapes/plan.md), whose state categories let the Now view read real states instead of a hard-coded "active"; [workspace management](../projects/workspace-management/plan.md), for activity derived from Git history. None is assigned new implementation by this gap. [Declarative workspace modelling](../projects/declarative-workspace-modelling/plan.md) was the earlier supporting project and is cancelled.
 

@@ -1,0 +1,333 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Private S3 storage and an EC2 role for Oh My Pi. Optionally create an x86 Ubuntu
+  24.04 launch template for Astrid development with no inbound access. Use Session Manager for interactive access.
+# Create with CAPABILITY_IAM. Upload your trusted setup/omp-setup.sh before
+# enabling LaunchInstance. The setup script runs as ec2-user without sudo access.
+# It retrieves omp/mycelial/providers at runtime with the AWS CLI.
+# Stacks in the same AWS account and region use the same named secret,
+# which must already exist and use the AWS managed Secrets Manager key.
+# Only launch trusted code on these hosts. Each host can read the entire secret.
+# This stack never launches an instance. Pin the launch template to version 1.
+# Stop or terminate fleet instances separately before removing their resources.
+# Stopping preserves the disk. Termination deletes it. Stack deletion retains S3.
+Parameters:
+  LaunchInstance:
+    Description: Create the launch template only. Does not launch EC2 instances.
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+  VpcId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^vpc-([0-9a-f]{8}|[0-9a-f]{17})$'
+    Description: Existing VPC ID, required to create the launch template.
+  SubnetId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^subnet-([0-9a-f]{8}|[0-9a-f]{17})$'
+    Description: Public subnet in that VPC with a default route to an internet gateway.
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.small, t3.medium, t3.large]
+  DiskGiB:
+    Type: Number
+    Default: 50
+    MinValue: 24
+    MaxValue: 256
+    Description: Encrypted root volume size in GiB. Keep 50 or more for Astrid development.
+  AutoStopMinutes:
+    Type: String
+    Default: '120'
+    AllowedPattern: '^([1-9][0-9]|[1-9][0-9][0-9])$'
+    Description: Minutes from each boot to poweroff (10 to 999). Set before first launch.
+Rules:
+  RequireNetwork:
+    RuleCondition: !Equals [!Ref LaunchInstance, 'true']
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref VpcId, '']]
+          - !Not [!Equals [!Ref SubnetId, '']]
+        AssertDescription: Supply VpcId and SubnetId together to create the launch template.
+Conditions:
+  WithHost: !And
+    - !Equals [!Ref LaunchInstance, 'true']
+    - !Not [!Equals [!Ref VpcId, '']]
+    - !Not [!Equals [!Ref SubnetId, '']]
+Resources:
+  Storage:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+  StoragePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Storage
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt Storage.Arn
+              - !Sub '${Storage.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: OmpRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ExcludeParameterStoreReadsFromManagedPolicy
+                Effect: Deny
+                Action: ['ssm:GetParameter', 'ssm:GetParameters']
+                Resource: '*'
+              - Sid: InvokeBedrock
+                Effect: Allow
+                Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream']
+                Resource: '*'
+              - Sid: InvokeMantle
+                Effect: Allow
+                Action: bedrock-mantle:CreateInference
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock-mantle:${AWS::Region}:${AWS::AccountId}:project/*'
+              - Sid: AllowShortLivedMantleAuth
+                Effect: Allow
+                Action: bedrock-mantle:CallWithBearerToken
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+              - Sid: ReadProviderSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:omp/mycelial/providers-??????'
+              - Sid: ReadSetup
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Storage.Arn}/setup/omp-setup.sh'
+              - Sid: ListWorkspace
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Storage.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: 'workspace/*'
+              - Sid: ReadWriteWorkspace
+                Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject', 's3:AbortMultipartUpload']
+                Resource: !Sub '${Storage.Arn}/workspace/*'
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: WithHost
+    Properties:
+      Roles: [!Ref HostRole]
+  NoIngress:
+    Type: AWS::EC2::SecurityGroup
+    Condition: WithHost
+    Properties:
+      GroupDescription: No ingress. Outbound internet for SSM, packages, and provider APIs.
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+  HostTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Condition: WithHost
+    Properties:
+      LaunchTemplateData:
+        ImageId: '{{resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id}}'
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: !Ref HostProfile
+        InstanceInitiatedShutdownBehavior: stop
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+          InstanceMetadataTags: disabled
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            DeleteOnTermination: true
+            SubnetId: !Ref SubnetId
+            Groups: [!Ref NoIngress]
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              Encrypted: true
+              VolumeType: gp3
+              VolumeSize: !Ref DiskGiB
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: OmpFleet
+                Value: astrid
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            cat >/etc/systemd/system/omp-autostop.service <<'SERVICE'
+            [Unit]
+            Description=Stop this Oh My Pi instance
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/bin/systemctl --no-block poweroff
+            SERVICE
+            cat >/etc/systemd/system/omp-autostop.timer <<'TIMER'
+            [Unit]
+            Description=Limit uptime after every boot
+            [Timer]
+            OnBootSec=${AutoStopMinutes}min
+            AccuracySec=1s
+            [Install]
+            WantedBy=timers.target
+            TIMER
+            systemctl daemon-reload
+            systemctl enable --now omp-autostop.timer
+            useradd --create-home --shell /bin/bash ec2-user
+            chmod 0700 /home/ec2-user
+            if ! snap list amazon-ssm-agent >/dev/null 2>&1; then
+              snap install amazon-ssm-agent --classic
+            fi
+            snap start --enable amazon-ssm-agent
+
+            cat >/etc/profile.d/omp-runtime.sh <<'ENV'
+            if [ "$(id -un)" = ec2-user ]; then
+              export AWS_REGION='${AWS::Region}'
+              export AWS_DEFAULT_REGION="$AWS_REGION"
+              export OMP_BUCKET='${Storage}'
+              export OMP_SECRET_ID='omp/mycelial/providers'
+              # OMP supports IMDSv2 directly. No static keys or local AWS profile.
+              export AWS_EC2_METADATA_SERVICE_ENDPOINT=http://169.254.169.254
+              export AWS_PAGER=
+              export BUN_INSTALL="$HOME/.bun"
+              export PATH="$BUN_INSTALL/bin:$HOME/.local/bin:$HOME/.local/node/bin:/snap/bin:$PATH"
+            fi
+            ENV
+            cat >/usr/local/bin/omp-dev <<'DEV'
+            #!/bin/bash
+            set -euo pipefail
+            [ "$(id -un)" = ec2-user ] || { echo 'Run sudo -iu ec2-user first.' >&2; exit 1; }
+            umask 077
+            source /etc/profile.d/omp-runtime.sh
+            if [ ! -f "$HOME/.omp-setup-complete" ]; then
+              echo 'Setup is pending or failed. Check ~/omp-setup.log or rerun omp-sync-setup.' >&2
+              exit 1
+            fi
+            cd "$HOME/astrid/astrid-dev"
+            exec omp "$@"
+            DEV
+            cat >/usr/local/bin/omp-sync-setup <<'SYNC'
+            #!/bin/bash
+            set -euo pipefail
+            [ "$(id -un)" = ec2-user ] || { echo 'Run as ec2-user.' >&2; exit 1; }
+            umask 077
+            source /etc/profile.d/omp-runtime.sh
+            cd "$HOME"
+            exec 9>"$HOME/.omp-setup.lock"
+            flock -n 9 || { echo 'Setup already running.' >&2; exit 1; }
+            rm -f -- "$HOME/.omp-setup-complete"
+            tmp=$(mktemp -d)
+            trap 'rm -rf -- "$tmp"' EXIT
+            mkdir -p "$HOME/.local/bin"
+            if [ ! -x "$HOME/.local/node/bin/node" ]; then
+              curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+                https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz -o "$tmp/node.tar.xz"
+              echo "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  $tmp/node.tar.xz" | sha256sum -c -
+              mkdir -p "$HOME/.local/node"
+              tar -xJf "$tmp/node.tar.xz" --strip-components=1 -C "$HOME/.local/node"
+            fi
+            if ! command -v uv >/dev/null; then
+              python3 -m venv "$HOME/.local/uv-env"
+              echo 'uv==0.13.17 --hash=sha256:e7e1c02b0855c86a7c13c35eaf41392b81d94de407e325d34a3e1ab733edfc32' > "$tmp/uv.txt"
+              "$HOME/.local/uv-env/bin/pip" install --require-hashes --only-binary=:all: -r "$tmp/uv.txt"
+              ln -sfn "$HOME/.local/uv-env/bin/uv" "$HOME/.local/bin/uv"
+              ln -sfn "$HOME/.local/uv-env/bin/uvx" "$HOME/.local/bin/uvx"
+            fi
+            if ! command -v omp >/dev/null; then
+              mkdir -p "$BUN_INSTALL/bin"
+              curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+                https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64.zip \
+                -o "$tmp/bun.zip"
+              echo "951ee2aee855f08595aeec6225226a298d3fea83a3dcd6465c09cbccdf7e848f  $tmp/bun.zip" | sha256sum -c -
+              unzip -q "$tmp/bun.zip" -d "$tmp"
+              install -m 0755 "$tmp/bun-linux-x64/bun" "$BUN_INSTALL/bin/bun"
+              bun install --global '@oh-my-pi/pi-coding-agent@17.4.0'
+            fi
+            node --version
+            npm --version
+            uv --version
+            git --version
+            gh --version
+            aws --version | grep '^aws-cli/2\.'
+            omp --version
+            aws s3api get-object --bucket "$OMP_BUCKET" --key setup/omp-setup.sh \
+              --expected-bucket-owner '${AWS::AccountId}' "$tmp/setup.sh" >/dev/null
+            bash -n "$tmp/setup.sh"
+            bash "$tmp/setup.sh" 9>&-
+            touch "$HOME/.omp-setup-complete"
+            SYNC
+            chmod 0755 /usr/local/bin/omp-sync-setup /usr/local/bin/omp-dev
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get -o Acquire::Retries=3 update
+            apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=180 install -y --no-install-recommends \
+              ca-certificates git gh openssh-client curl util-linux unzip xz-utils build-essential \
+              python3 python3-dev python3-venv python3-pip ffmpeg \
+              libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+              libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+              libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+              libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 fonts-liberation
+            apt-get clean
+            snap install aws-cli --classic
+            runuser -l ec2-user -c 'umask 077; /usr/local/bin/omp-sync-setup >"$HOME/omp-setup.log" 2>&1'
+Outputs:
+  BucketName:
+    Value: !Ref Storage
+  InstanceRoleArn:
+    Value: !GetAtt HostRole.Arn
+  LaunchTemplateId:
+    Condition: WithHost
+    Value: !Ref HostTemplate
+  LaunchTemplateVersion:
+    Condition: WithHost
+    Value: !GetAtt HostTemplate.LatestVersionNumber
+  InstanceProfileName:
+    Condition: WithHost
+    Value: !Ref HostProfile
+  SecurityGroupId:
+    Condition: WithHost
+    Value: !Ref NoIngress
+  SubnetId:
+    Condition: WithHost
+    Value: !Ref SubnetId
+

@@ -23,8 +23,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from .. import boards
-from ..boards import BoardMessage
+from ..packs.boards import boards
+from ..packs.boards.boards import BoardMessage
 
 #: The machinery owner: a typed ``TOOL-FAULT`` is routed here.
 CHAIRMAN = "chairman"
@@ -103,7 +103,7 @@ def verify_receipts(decisions: Iterable[BoardMessage],
             answered.setdefault(receipt.reply_to, []).append(receipt)
     actions: list[SweepAction] = []
     for decision in decisions:
-        if decision.message_type != boards.EXPECT_MESSAGE_TYPE or decision.expect is None:
+        if decision.message_type not in boards.EXPECT_MESSAGE_TYPES or decision.expect is None:
             continue
         got = answered.get(decision.message_id, [])
         if any(receipt.message_type == "NACK" for receipt in got):
@@ -116,7 +116,7 @@ def verify_receipts(decisions: Iterable[BoardMessage],
             continue
         actions.append(SweepAction(
             target=LEAD, kind=kind, key=decision.message_id, message_id=decision.message_id,
-            body=f"{kind} for DECISION {decision.message_id}: expect: {decision.expect}"))
+            body=f"{kind} for {decision.message_type} {decision.message_id}: expect: {decision.expect}"))
     return tuple(actions)
 
 
@@ -146,7 +146,7 @@ def sweep(messages: Sequence[BoardMessage], *, store=None, now: float | None = N
     messages = tuple(messages)
     actions = list(route_faults(messages))
     actions += list(verify_receipts(
-        (m for m in messages if m.message_type == boards.EXPECT_MESSAGE_TYPE),
+        (m for m in messages if m.message_type in boards.EXPECT_MESSAGE_TYPES),
         (m for m in messages if m.message_type in _RECEIPT_TYPES)))
     if store is not None:
         if now is None or fallback is None:

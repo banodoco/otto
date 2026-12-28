@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import venv
 
@@ -20,7 +21,7 @@ from otto.skills.installer import install_packages
 from otto.templates import PACKAGE_ROOT
 from otto.views import check_registered, load_views, sync
 from otto.config import load_workspace
-from otto.workstreams import search_workstreams
+from otto.packs.guidance.workstreams import search_workstreams
 from skills.empty_package import empty_package
 
 
@@ -31,15 +32,18 @@ PACKAGE_DOCUMENTS = {
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
-    "references/environments/github-requests",
+    "references/environments/github-requests", "references/dated-work", "references/plan-week",
     "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
     "references/hosts/codex-cloud", "references/hosts/omp",
-    "roles/chairman", "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
+    "roles/chairman", "roles/initiative-lead", "roles/leader", "roles/manager",
+    "roles/mr-backstop", "roles/orchestrator", "roles/qualifier", "roles/worker",
     "workstreams/programme-triage", "workstreams/sync-guidance",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
+    "workstreams/manage-packs", "workstreams/author-pack",
+    "workstreams/adapt-pack", "workstreams/rebase-pack",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
-    "workstreams/plan", "workstreams/amend-plan", "workstreams/sense-check",
+    "workstreams/plan", "workstreams/amend-plan", "workstreams/dated-work", "workstreams/sense-check",
     "workstreams/battle-test",
     "workstreams/battle-test/harvest",
     "workstreams/battle-test/trace",
@@ -50,7 +54,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery", "workstreams/chairman-meta-checkin",
-    "workstreams/release-qualification",
+    "workstreams/release-qualification", "workstreams/supply-the-lead",
     "workstreams/declare-a-command",
     "workstreams/farm-worker-tasks",
     "workstreams/calibration-capture",
@@ -77,9 +81,10 @@ PACKAGE_DOCUMENTS = {
     "workstreams/architecture-audit-and-refactor-lane/tools/README",
 }
 PACKAGE_SKILLS = {
-    "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
+    "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager",
+    "otto-mr-backstop", "otto-orchestrator", "otto-qualifier", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
-    "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
+    "otto-merge", "otto-plan", "otto-amend-plan", "otto-dated-work", "otto-queue-sweep",
     "otto-battle-test",
     "otto-sense-check",
     "otto-declare-a-command", "otto-farm-worker-tasks",
@@ -87,6 +92,8 @@ PACKAGE_SKILLS = {
     "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",
     "otto-technical-philosophy",
     "otto-programme-triage", "otto-sync-guidance",
+    "otto-manage-packs", "otto-author-pack",
+    "otto-adapt-pack", "otto-rebase-pack",
 }
 DECLARATION = """version = 1
 [workspace]
@@ -189,6 +196,16 @@ class RealPackageTests(unittest.TestCase):
             status = main(["--root", str(self.root), *args])
         return status, output.getvalue(), error.getvalue()
 
+    def test_build_uses_one_fresh_reverse_index_for_all_workstreams(self):
+        from unittest.mock import patch
+        from otto.packs.guidance import workstreams
+        with patch.object(workstreams, "guidance_uses", wraps=workstreams.guidance_uses) as build:
+            packages = expected_packages(self.root, self.config)
+            self.assertGreater(len(packages), 1)
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual(expected_packages(self.root, self.config), packages)
+            self.assertEqual(build.call_count, 2)
+
     def test_amendment_has_one_parent_and_a_shared_route_definition(self):
         inventory = discover_documents(self.root, self.config)
         documents = {doc.canonical_id: doc for doc in inventory}
@@ -203,6 +220,38 @@ class RealPackageTests(unittest.TestCase):
             ids = [row.canonical_id for row in matches.workstreams]
             self.assertEqual(ids.count(amendment.canonical_id), 1)
 
+    def test_dated_work_is_discoverable_and_examples_match_the_table(self):
+        docs = {doc.canonical_id: doc for doc in discover_documents(self.root, self.config)}
+        stream = docs["otto:workstreams/dated-work"]
+        self.assertEqual(stream.parent_id, "otto:workstreams/plan")
+        self.assertEqual(stream.skill_name, "otto-dated-work")
+        for role in ("leader", "worker"):
+            result = search_workstreams(self.root, self.config, role=role, query="dated")
+            self.assertIn(stream.canonical_id, {row.canonical_id for row in result.workstreams})
+        self.assertIn("../references/plan-week.md", stream.body)
+        weekly = docs["otto:references/plan-week"]
+        self.assertIn("../workstreams/dated-work.md", weekly.body)
+        self.assertIn("plan_day", weekly.body)
+        self.assertIn("[timing]", weekly.body)
+        self.assertIn("[timing]", stream.body)
+        self.assertIn("follow-up owner", weekly.body)
+        body = docs["otto:references/dated-work"].body
+        project, brief = [tomllib.loads(part.split("```", 1)[0])
+                          for part in body.split("```toml\n")[1:]]
+        for record in (project, brief):
+            self.assertEqual(record["schema"], "otto.commitments.v1")
+            self.assertTrue(all(item["intent"] == "proposed" for item in record["item"]))
+        rows = body.split("~~~md\n", 1)[1].split("~~~", 1)[0].splitlines()[2:]
+        items = {item["id"]: item for item in project["item"]}
+        self.assertEqual([row.split()[1] for row in rows],
+                         [key for key, item in items.items() if item["kind"] == "task"])
+        self.assertEqual(project["timing"], {"intent": "proposed", "follow_up": "role:producer",
+                                             "deadline": "2027-01-15T17:00:00+00:00"})
+        self.assertEqual(items["L-4"]["deadline"], "2027-01-14T14:00:00+00:00")
+        self.assertEqual(items["drafts"]["members"], ["L-2", "L-3"])
+        self.assertEqual(items["L-4"]["needs"], ["drafts"])
+        self.assertEqual(brief["item"][0]["needs"], ["studio::project:launch::L-2"])
+
     def test_exact_default_inventory_role_selection_and_publication(self):
         before = snapshot(self.root)
         inventory = discover_documents(self.root, self.config)
@@ -215,7 +264,8 @@ class RealPackageTests(unittest.TestCase):
         inherited = {doc.canonical_id: doc for doc in inventory if doc.origin == "otto"}
         self.assertEqual({doc.skill_name for doc in inherited.values() if doc.skill}, PACKAGE_SKILLS)
         self.assertEqual({doc.relative.stem for doc in inherited.values() if doc.kind == "role"},
-                         {"chairman", "leader", "manager", "orchestrator", "worker"})
+                         {"chairman", "initiative-lead", "leader", "manager",
+                          "mr-backstop", "orchestrator", "qualifier", "worker"})
         self.assertEqual({doc.canonical_id for doc in inventory if doc.owner == "producer"},
                          {"workspace:studio:roles/producer", "workspace:studio:roles/producer/draft"})
         for doc in inherited.values():
@@ -525,6 +575,85 @@ class InheritedWheelTests(unittest.TestCase):
             dry_run = run(otto, "skills", "install", "--dry-run", "--destination", destination, cwd=workspace)
             self.assertIn("would-link " + str(destination / "otto-stand-up"), dry_run)
             self.assertEqual(list(destination.iterdir()), [])
+
+
+class InheritedRepoLinkMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="otto-inherited-repo-link-")
+        self.addCleanup(self.temp.cleanup)
+        self.scratch = Path(self.temp.name).resolve()
+        self.workspace = self.scratch / "workspace"
+        local_fixture(self.workspace)
+        self.config = load_skill_config(self.workspace)
+
+    def test_build_migrates_inherited_repo_link_from_prior_otto_checkout_or_wheel(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        expected_target = os.readlink(link)
+
+        prior_checkout = self.scratch / "prior-checkout"
+        (prior_checkout / "guidance").mkdir(parents=True)
+        link.unlink()
+        link.symlink_to(prior_checkout, target_is_directory=True)
+
+        errors = check_packages(self.workspace, self.config)
+        self.assertTrue(any("expected canonical repo link" in error for error in errors), errors)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("repo otto-stand-up", actions)
+        self.assertEqual(os.readlink(link), expected_target)
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_migrates_inherited_repo_link_when_prior_wheel_root_deleted(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        expected_target = os.readlink(link)
+
+        deleted_wheel_root = self.scratch / "old-venv" / "lib" / "python3.12" / "site-packages" / "otto" / "_assets"
+        link.unlink()
+        link.symlink_to(deleted_wheel_root, target_is_directory=True)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("repo otto-stand-up", actions)
+        self.assertEqual(os.readlink(link), expected_target)
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_retires_stale_inherited_package_with_prior_otto_repo_link(self):
+        build_packages(self.workspace, self.config)
+        stale_package = self.workspace / ".generated" / "skills" / "otto-obsolete"
+        stale_package.mkdir()
+        (stale_package / self.config.marker).write_text(
+            "otto:guidance/workstreams/obsolete.md\n"
+            "version: 0.6.0\n"
+            "sha256: " + "0" * 64 + "\n",
+            encoding="utf-8",
+        )
+        (stale_package / "SKILL.md").write_text("# Obsolete\n", encoding="utf-8")
+        prior_checkout = self.scratch / "prior-checkout"
+        (prior_checkout / "guidance").mkdir(parents=True)
+        (stale_package / "repo").symlink_to(prior_checkout, target_is_directory=True)
+
+        actions = build_packages(self.workspace, self.config)
+        self.assertIn("retired otto-obsolete", actions)
+        self.assertFalse(stale_package.exists())
+        self.assertEqual(check_packages(self.workspace, self.config), [])
+
+    def test_build_refuses_foreign_inherited_repo_link_without_mutation(self):
+        build_packages(self.workspace, self.config)
+        package = self.workspace / ".generated" / "skills" / "otto-stand-up"
+        link = package / "repo"
+        foreign_existing = self.scratch / "foreign-dir"
+        foreign_existing.mkdir()
+
+        for target in (foreign_existing, self.scratch / "foreign-missing", Path("../foreign-rel")):
+            with self.subTest(target=str(target)):
+                link.unlink()
+                link.symlink_to(target, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "expected canonical repo link"):
+                    build_packages(self.workspace, self.config)
+                self.assertEqual(os.readlink(link), str(target))
 
 
 if __name__ == "__main__":

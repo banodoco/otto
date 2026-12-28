@@ -10,12 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.contribution import EvidenceError
-from otto.contribution_auto_merge import PlanningActor
-from otto.contribution_setup import (
-    CALLER_PATH, FUTURE_CREDENTIAL_NAMES, WORKFLOW, SettingsObservation,
-    preview_contribution_setup, render_caller,
-)
+from otto.packs.delivery.contribution import EvidenceError
+from otto.packs.delivery.contribution_auto_merge import PlanningActor
+from otto.packs.delivery.contribution_setup import CALLER_PATH, FUTURE_CREDENTIAL_NAMES, WORKFLOW, SettingsObservation, preview_contribution_setup, render_caller
 
 
 COMMIT = "a" * 40

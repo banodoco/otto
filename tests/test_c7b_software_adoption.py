@@ -73,12 +73,20 @@ class CheckoutTestCase(unittest.TestCase):
 
 
 class WheelPackageTests(CheckoutTestCase):
-    def test_built_wheel_ships_the_otto_runtime_package(self):
+    def test_built_wheel_ships_the_declared_packages(self):
+        # ``otto.runtime`` (#506) and ``otto.controller`` (P4-6b / owner Finding
+        # 4.1) must both be declared *and* present in a real built wheel: a
+        # ``pip install`` of the distribution must ship the leaf, not only the
+        # declaration that lists it.
         project = Path(config.__file__).resolve().parents[1]
         pyproject = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertIn("otto.runtime", pyproject["tool"]["setuptools"]["packages"])
-        modules = sorted(path.name for path in (project / "otto/runtime").glob("*.py"))
-        self.assertIn("__init__.py", modules)
+        declared = pyproject["tool"]["setuptools"]["packages"]
+        self.assertIn("otto.runtime", declared)
+        self.assertIn("otto.controller", declared)
+        runtime_modules = sorted(path.name for path in (project / "otto/runtime").glob("*.py"))
+        controller_modules = sorted(path.name for path in (project / "otto/controller").glob("*.py"))
+        self.assertIn("__init__.py", runtime_modules)
+        self.assertIn("__init__.py", controller_modules)
 
         # Build the real wheel from a staged copy: the assertion is about the
         # distribution's contents, not only about the declaration that lists it.
@@ -96,8 +104,13 @@ class WheelPackageTests(CheckoutTestCase):
                         str(wheelhouse)], cwd=stage, check=True, capture_output=True)
         wheel, = wheelhouse.glob("*.whl")
         names = set(zipfile.ZipFile(wheel).namelist())
-        for module in modules:
+        for module in runtime_modules:
             self.assertIn(f"otto/runtime/{module}", names)
+        for module in controller_modules:
+            self.assertIn(f"otto/controller/{module}", names)
+        # The leaf's deployment surface ships with it, so a pinned release can be
+        # deployed from the installed distribution, not only from a checkout.
+        self.assertIn("otto/controller/deploy/install.sh", names)
 
 
 class NestedOnlyIndexTests(CheckoutTestCase):
@@ -232,11 +245,12 @@ class OverlayTests(CheckoutTestCase):
 
     def test_named_overlays_compose_additively_and_keep_replaceable_narrow(self):
         root = self.software_workspace()
+        declared = templates.organisation_templates()["software"].replaceable
         # The declared inventory is normalised onto the workspace's skill config,
         # so the configuration reader and the renderer share one source of truth.
         self.assertEqual(load_workspace(root).skill_config.replaceable,
-                         frozenset(templates._SOFTWARE_REPLACEABLE))
-        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 14)
+                         frozenset(declared))
+        self.assertEqual(len(declared), 14)
         zeta = self.add_fragment(root, "zeta", "# Scoped check\n\nRe-read the owner brief.\n")
         alpha = self.add_fragment(root, "alpha", "# Alpha note\n\nAlpha sorts first.\n")
         # Declared out of order on purpose: composition is by name, not author order.
@@ -270,7 +284,7 @@ class OverlayTests(CheckoutTestCase):
         text = (root / "otto.toml").read_text(encoding="utf-8")
         current = templates.organisation_bundle("software")
 
-        landed = replace(templates._SOFTWARE_V1, version="2")
+        landed = replace(templates.organisation_templates()["software"], version="2")
         with patch.object(templates, "ORGANISATION_CATALOGUE", {"software": landed}):
             proposed = templates.organisation_bundle("software")
         before, after, edited = upgrade_declaration(root, text, current, proposed, None)
@@ -280,8 +294,8 @@ class OverlayTests(CheckoutTestCase):
         self.assertIn(b'scoped-check', edited)
 
         # A pin that stops shipping the target is an orphan, not a silent no-op.
-        trimmed = replace(templates._SOFTWARE_V1, version="2", project_templates=(),
-                          documents=("guidance/settings.md",))
+        trimmed = replace(templates.organisation_templates()["software"], version="2",
+                          project_templates=(), documents=("guidance/settings.md",))
         with patch.object(templates, "ORGANISATION_CATALOGUE", {"software": trimmed}):
             orphaned = templates.organisation_bundle("software")
         with self.assertRaisesRegex(ValueError, "orphan"):

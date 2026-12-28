@@ -5,6 +5,7 @@ import io
 import json
 import re
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
     import review_budget as budget
+from otto.task_events import TaskEventStore, new_event
 
 REQUEST = dict(project="agent-hosts-and-boards", row="R", round=1,
                reviewer="reviewer-1", base="a" * 40, head="b" * 40)
@@ -73,7 +75,7 @@ class ReviewBudgetTests(unittest.TestCase):
         return budget.run("start", dict(REQUEST, **changes), {})
 
     def test_reserved_reopens_one_committed_round_without_new_authority(self):
-        from otto.dispatch_review import ReviewRequest, start_review
+        from otto.packs.delivery.dispatch_review import ReviewRequest, start_review
         request = ReviewRequest(**REQUEST)
         launches = []
         ports = dict(record=budget.run, authorize=lambda _: {"author"}, launch=launches.append)
@@ -178,6 +180,42 @@ class ReviewBudgetTests(unittest.TestCase):
         self.head = "f" * 40
         with self.assertRaises(ValueError):
             self.start(head=self.head)
+
+    def test_five_column_pack_spends_one_round_recorded_on_the_event_ref(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.directory, check=True)
+
+        def emit(task, kind, status, **meta):
+            TaskEventStore(self.directory, self.project).append_with_retry(
+                [new_event(self.project, task, kind, "reviewer",
+                           meta={"status": status, **meta})])
+
+        self.project = "organisation-templates"
+        self.inputs = "**Review rounds:** RS1 and R, one round each (owner, recorded)."
+        self.tasks = ("| Task / outcome | Route | Depends on | Scope | Focused proof |\n"
+                      "| --- | --- | --- | --- | --- |\n"
+                      "| TM-1 Build | X | — | code | tests |\n"
+                      "| RS1 Review, one round | S | TM-1 | read only | verdict |\n"
+                      "| RS1.1 Repair | X | RS1 | code | tests |\n"
+                      "| R Final review, one round | S | TM-1 | read only | verdict |\n")
+        stop = dict(project=self.project, row="RS1")
+        with self.assertRaisesRegex(ValueError, "TM-1"):
+            self.start(**stop)
+        emit("TM-1", "tick", "[x] [MERGED](receipt)")
+        self.assertTrue(self.start(**stop)["launch"])
+        # Another checkout has no ledger row; the event ref still refuses it.
+        journal = self.directory / "otto-review-budget.sqlite3"
+        journal.unlink()
+        emit("RS1", "evidence", f"[ ] reserved 1/1 reviewer-1 {'a' * 40}..{'b' * 40}")
+        with self.assertRaisesRegex(ValueError, "already reserved"):
+            self.start(**stop, reviewer="reviewer-2")
+        emit("RS1", "evidence", "[ ] [HOLD 1/1](report.md)", verdict="HOLD")
+        with self.assertRaisesRegex(ValueError, "used 1 of 1"):
+            self.start(**stop, reviewer="reviewer-2")
+        # A HOLD releases its fix rows, and the next stop once they are done.
+        with self.assertRaisesRegex(ValueError, "RS1"):
+            self.start(project=self.project, reviewer="final")
+        emit("RS1.1", "tick", "[x] [MERGED](receipt)")
+        self.assertTrue(self.start(project=self.project, reviewer="final")["launch"])
 
     def test_receipt_identity_replays_and_conflicts(self):
         start = self.start()

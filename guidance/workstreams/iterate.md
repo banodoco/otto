@@ -73,7 +73,7 @@ Each round runs on the transport the run has: a local isolated worktree, or a co
 
 **Fix** each as an ordinary Iterate run, a PR into the plan branch, with the failing live scenario as its red test.
 
-Append each round's rows, picks and PRs under the loop card in `tasks.md`; progress PRs follow [whole project](../roles/manager.md#progress-is-always-current).
+Append each round's rows, picks and PRs as events on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never in `tasks.md`; the record follows [whole project](../roles/manager.md#progress-is-always-current).
 
 Stop when the plan's end state holds on two consecutive rounds, or when a round finds nothing new and the remaining refusals are real clashes. Stop and ask the owner when three rounds in a row fix nothing, the disk floor the plan names is reached, or the end state needs a design change bigger than a card.
 

@@ -6,11 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from otto.dispatch_config import ObligationDeclaration
-from otto.dispatch_known_red import entry_from_mapping
-from otto.dispatch_ports import HealthObservation
-from otto.dispatch_queues import build_queue, build_obligations, queue_to_dict, role_queue
-from otto.dispatch_types import ActorKey, Finding, Signal, utc
+from otto.packs.delivery.dispatch_config import ObligationDeclaration
+from otto.packs.delivery.dispatch_known_red import entry_from_mapping
+from otto.packs.delivery.dispatch_ports import HealthObservation
+from otto.packs.delivery.dispatch_queues import build_queue, build_obligations, queue_to_dict, role_queue
+from otto.packs.delivery.dispatch_types import ActorKey, Finding, Signal, utc
 from test_dispatch_events import CASES, scope_world
 from test_dispatch_views import (
     DISPATCHER, END, HEALTHY, ORCH, WORKER, event, snapshot, state, v01_snapshot,
@@ -53,7 +53,7 @@ class ContractFixtures(unittest.TestCase):
             self.assertEqual(owners, [row["owner"]], row["kind"])
         # Integrated path: real TD-4 pulse flags route exactly once each.
         pulse_snap = v01_snapshot()
-        from otto.dispatch_views import Window, pulse_view
+        from otto.packs.delivery.dispatch_views import Window, pulse_view
         pulse = pulse_view(pulse_snap, Window(utc("2026-12-10T09:00:00Z"), utc(END)),
                            health=HEALTHY)
         integrated = build_queue(pulse_snap, flags=pulse.flags)

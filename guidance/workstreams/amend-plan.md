@@ -10,6 +10,8 @@ parent: otto:workstreams/plan
 
 When someone proposes a new task, changed proof, dependency, scope or priority in an existing project. Route actual review findings through [review](review.md#findings-and-dispositions). Use the existing repair procedure for authorised urgent fixes.
 
+For changes to dates, next actors or dependency blocks, [contribute dated work](dated-work.md) with the source amendment.
+
 ## Outcome
 
 The change is declined with a reason, deferred with a trigger, referred to a decision owner, or accepted in the canonical plan and reconciled with whoever runs it. Independent work continues.

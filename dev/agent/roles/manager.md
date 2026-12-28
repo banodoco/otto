@@ -21,7 +21,7 @@ Make decisions delegated in the project pack. Only the designated starter can la
 
 - [Manage the project](manager/whole-project.md) in dependency order. Use the specified [loop](manager/live-loop.md), [sweep](manager/sweep.md) or [speed](manager/speed.md) procedure when applicable.
 - Recheck each [task handoff](../shared/workstreams/close-task.md) on the intended base. Route [independent reviews](manager/review.md) at the named stops.
-- Keep task progress in the canonical pack. Escalate missing authority or a disputed proof to the orchestrator.
+- Record each card's execution state on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), not in tasks.md. Escalate missing authority or a disputed proof to the orchestrator.
 
 For a managed assignment use **Managed worker brief** in [Release and lane delivery](otto:workstreams/release-lane-delivery) at the agreed Otto revision. Give the designated starter the task, exact base, limits and proof destination. Reconcile a missing receipt before any retry.
 

@@ -1,0 +1,42 @@
+{
+  "case": "PT-02a-lantern-walk",
+  "at": "2027-01-11T09:00:00Z",
+  "zone": "UTC",
+  "workspace": "studio",
+  "private": true,
+  "dispatch": false,
+  "intent": "proposed",
+  "sources": ["documents/commitments.toml", "projects/launch/commitments.toml"],
+  "refs": {
+    "A": "studio::document:brief::A",
+    "B": "studio::project:launch::B",
+    "C": "studio::project:launch::C",
+    "D": "studio::project:launch::D",
+    "E": "studio::project:launch::E",
+    "V": "studio::project:launch::V"
+  },
+  "expanded_requires": {
+    "A": [],
+    "B": ["A", "C", "V"],
+    "C": ["A"],
+    "D": ["B", "C", "V"],
+    "E": ["C"],
+    "V": ["A"]
+  },
+  "timeline": [
+    ["A", "deadline", "2027-01-11T10:00:00Z"],
+    ["C", "target", "2027-01-11T13:00:00Z"],
+    ["V", "target", "2027-01-11T14:00:00Z"],
+    ["B", "target", "2027-01-11T14:30:00Z"],
+    ["D", "deadline", "2027-01-11T16:00:00Z"]
+  ],
+  "undated": ["E"],
+  "hypothetical": [
+    {"case": "choice open", "evidence": [], "clear_actions": ["A"]},
+    {"case": "choice recorded", "evidence": ["A"], "clear_actions": ["C", "V"]},
+    {"case": "copy first", "evidence": ["A", "C"], "clear_actions": ["E", "V"]},
+    {"case": "poster first", "evidence": ["A", "V"], "clear_actions": ["C"]},
+    {"case": "both drafts", "evidence": ["A", "C", "V"], "clear_actions": ["D", "E"]},
+    {"case": "poster reopened after translation", "evidence": ["A", "C", "E"], "clear_actions": ["V"]}
+  ]
+}

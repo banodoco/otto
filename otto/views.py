@@ -669,7 +669,7 @@ def plan(target) -> Outcome:
     """
     workspace = target
     if isinstance(target, (str, Path)):
-        from .workspace import resolve
+        from .config import resolve
         resolution = resolve(target)
         if not resolution.ok:
             return resolution
@@ -780,14 +780,15 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
 
 
 def workstream_index_views(root: Path, config, *, marker_prefix: str | None = None,
-                           required: bool = False) -> tuple[tuple[View, ...], list[str]]:
+                           required: bool = False,
+                           composed=None) -> tuple[tuple[View, ...], list[str]]:
     """Use one selector for role sections and the existing PR #53 indexes.
 
     Only authored targets in this workspace are ever written. Installed roles
     expose the same sections through guidance show and generated skills.
     """
     from .skills.documents import discover_documents
-    from .workstreams import role_sections
+    from .packs.guidance.workstreams import role_sections
 
     root = Path(root).resolve()
     source = root / config.source_root
@@ -815,7 +816,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         if not legacy_on and not any(contains(text, region)
                                      for text in texts.values() for region in modern):
             return (), []
-        documents = discover_documents(root, config)
+        documents = discover_documents(root, config, composed=composed)
         roles = tuple(doc for doc in documents if doc.kind == "role"
                       and doc.root == root and doc.source_root == config.source_root)
         shared_folders = (Path("workstreams"), Path("shared/workstreams"))
@@ -829,7 +830,8 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                     return quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
                 # A workspace cannot link by a host-specific installed path.
                 return quote(doc.canonical_id, safe=":/-._~")
-            sections = role_sections(role, discover_documents(root, config), link=link, root=root)
+            sections = role_sections(role, discover_documents(root, config, composed=composed),
+                                     link=link, root=root)
             content = sections[region] or ("None." if region in modern else "")
             return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
@@ -896,7 +898,102 @@ def _now_label(value: str) -> str:
                    for char in escaped)
 
 
-def _open_decisions(text: str) -> list[str]:
+# The one neutral decision row (LS-1). A row may bind its actor, the card,
+# phase or scope it holds (``blocks``) and its ``status`` in one leading
+# directive::
+#
+#     - [ ] [actor: <role>, blocks: <target>, status: <status>] <the decision>
+#
+# The actor is any role of the declared role vocabulary, resolved through the
+# existing known-actor helper, so Core names no role and every organisation
+# type reads the row the same way. A row with no directive keeps reading
+# exactly as it always has -- the migration until it is typed -- and a typed
+# row whose actor binding is missing or unknown is refused at its own line.
+_DECISION_BINDINGS = ("actor", "blocks", "status")
+
+# One ``blocks`` target: an optional ``namespace:`` prefix and an identity
+# token. A directive part that is not a binding key continues the preceding
+# ``blocks`` value only when it is itself a target, so ``blocks: a, b`` names
+# two targets while prose still leaves the row untyped rather than silently
+# giving it a binding it never declared.
+_TARGET = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*:)?[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+
+@dataclass(frozen=True)
+class DecisionRow:
+    """One open row under ``## Owner decisions``.
+
+    ``actor``, ``blocks`` and ``status`` carry the typed binding when the row
+    declares one; all three are ``None`` for a legacy untyped row, which keeps
+    rendering as it always has.
+    """
+
+    text: str
+    actor: str | None = None
+    blocks: str | None = None
+    status: str | None = None
+
+    @property
+    def typed(self) -> bool:
+        return self.actor is not None
+
+
+def _read_decision_row(text: str, line: int) -> DecisionRow:
+    """Read one authored row, refusing a malformed or unbound typed directive."""
+    from . import permissions
+
+    directive = re.match(r"^\[([^\[\]]*)\][ \t]*(.*)$", text, re.DOTALL)
+    if directive is None:
+        return DecisionRow(text)
+    pairs = []
+    for part in directive.group(1).split(","):
+        key, colon, value = part.partition(":")
+        binding = key.strip().lower()
+        if colon and binding in _DECISION_BINDINGS:
+            pairs.append((binding, value.strip()))
+        elif pairs and pairs[-1][0] == "blocks" and _TARGET.match(part.strip()):
+            # A further target in the same ``blocks`` binding: the neutral
+            # grammar's ``<card, phase or scope>`` list form is authored with
+            # commas, so ``blocks: a, b`` must not degrade the row to untyped.
+            pairs[-1] = ("blocks", f"{pairs[-1][1]}, {part.strip()}")
+        elif pairs:
+            # A directive that starts as a binding and then degrades into prose
+            # is refused where it is written: reading it as untyped would
+            # silently widen it into the owner's blanket hold.
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding and then "
+                f"{part.strip()!r}, which is neither a binding nor a ``blocks`` "
+                "target; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+        else:
+            # A Markdown link or plain prose, never a decision directive.
+            return DecisionRow(text)
+    if not pairs:
+        return DecisionRow(text)
+    bound: dict[str, str] = {}
+    for key, value in pairs:
+        if key in bound:
+            raise ValueError(f"line {line}: decision row repeats the {key!r} binding")
+        bound[key] = value
+    for key in _DECISION_BINDINGS:
+        if key not in bound:
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding but no "
+                f"{key!r}; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+    if not bound["actor"]:
+        raise ValueError(f"line {line}: decision row declares no actor binding")
+    try:
+        permissions._known_actor(bound["actor"])
+    except permissions.PermissionError as exc:
+        raise ValueError(
+            f"line {line}: decision row actor binding {bound['actor']!r}: {exc}"
+        ) from exc
+    return DecisionRow(directive.group(2).strip(), bound["actor"], bound["blocks"],
+                       bound["status"])
+
+
+def _open_decisions(text: str) -> list[DecisionRow]:
     """The starter's Owner decisions section uses open/closed Markdown boxes."""
     from .markdown import _heading_spans
     from .records import live_lines
@@ -910,11 +1007,27 @@ def _open_decisions(text: str) -> list[str]:
     start = headings[index][2]
     end = headings[index + 1][1] if index + 1 < len(headings) else len(text)
     body = text[start:end]
+    first_line = text.count("\n", 0, start) + 1
     # Only top-level authored decision rows, not examples or nested subtasks.
-    return [match[1].strip()
-            for line in live_lines(body)
-            if (match := re.fullmatch(r"[-*+] \[ \] (.+)", line))
-            and match[1].strip()]
+    rows = []
+    for number, line in enumerate(live_lines(body)):
+        match = re.fullmatch(r"[-*+] \[ \] (.+)", line)
+        if match and match[1].strip():
+            rows.append(_read_decision_row(match[1].strip(), first_line + number))
+    return rows
+
+
+def _decision_line(link: str, row: DecisionRow) -> str:
+    """One generated ``### Open decisions`` bullet.
+
+    A legacy row renders exactly as it always has. A typed row keeps its prose
+    and shows the binding it declared, so the type is observable in the view.
+    """
+    parts = [_now_label(row.text)] if row.text else []
+    if row.typed:
+        parts.append(f"actor {_now_label(row.actor)}, blocks {_now_label(row.blocks)},"
+                     f" status {_now_label(row.status)}")
+    return f"- {link}:" + (" " + " — ".join(parts) if parts else "")
 
 
 def _render_now(workspace, root: Path) -> str:
@@ -947,7 +1060,7 @@ def _render_now(workspace, root: Path) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active projects\n\n"
         + ("\n".join(active) if active else "None.")
@@ -981,7 +1094,7 @@ def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None
     import datetime as _dt
 
     from .ids import LocatedError
-    from .lifecycle import parse_declared_date
+    from .packs.delivery.lifecycle import parse_declared_date
 
     unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
     text = raw.strip() if isinstance(raw, str) else raw
@@ -1186,7 +1299,7 @@ def calendar_entries(items, *, date_of, unset=None, allow_empty_unset=False,
     supply the canonical batch; the context-free chronology primitive
     remains available without it.
     """
-    from .records import Record
+    from .core.records import Record
     from .tables import LocatedRow
 
     entries = []
@@ -1335,7 +1448,7 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active\n\n"
         + ("\n".join(active) if active else "None.")
@@ -1344,6 +1457,73 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
         + "\n"
     )
     return text[:body_start] + generated + text[body_end:]
+
+
+def _pack_rows(inventory, dispatch) -> list[str]:
+    """The obligation rows: routed owners when a snapshot is supplied, else declared."""
+    if dispatch is not None:
+        return [f"- {_now_label(entry.obligation_id)} → {_now_label(entry.owner_role)} "
+                f"({_now_label(entry.action)})"
+                for entry in sorted(dispatch.entries,
+                                    key=lambda e: (str(e.owner_role), e.scope, e.obligation_id))]
+    return [f"- {_now_label(c.id)} (from {_now_label(c.pack)})"
+            for c in inventory.contributions("obligations")]
+
+
+def _render_packs(workspace, root: Path, inventory, dispatch=None) -> str:
+    """Render the ``block:packs`` Now region from the composed inventory.
+
+    Pure: the roster comes from the composed :class:`otto.inventory.Inventory`
+    (PK-5a) and the obligation rows from the dispatch snapshot. No fact
+    participates, so an unrelated fact-only change leaves the committed block
+    byte-identical.
+    """
+    if root.resolve() != workspace.root:
+        raise ValueError("packs view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = block_regions(text, "README.md")
+    if ("block", "packs") not in regions:
+        raise ValueError("README.md: restore the packs block marker pair")
+    _, body_start, body_end, _ = regions[("block", "packs")]
+
+    roster = [f"- {_now_label(pack.id)} ({pack.origin}, v{_now_label(pack.version)})"
+              for pack in inventory.packs()]
+    rows = _pack_rows(inventory, dispatch)
+    refusals = [f"- {_now_label(r.code)}: {_now_label(r.detail)}" for r in inventory.refusals()]
+    generated = (
+        "\n### Packs\n\n"
+        + ("\n".join(roster) if roster else "None selected.")
+        + "\n\n### Obligations\n\n"
+        + ("\n".join(rows) if rows else "None due.")
+        + ("\n\n### Refusals\n\n" + "\n".join(refusals) if refusals else "")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
+def pack_views(workspace, *, inventory=None, dispatch=None) -> tuple[View, ...]:
+    """The pure pack views: one ``block:packs`` Now region per workspace.
+
+    ``inventory`` is an already-composed :class:`otto.inventory.Inventory`
+    (PK-5a) or ``None`` while nothing is composed. ``None`` — and a workspace
+    without the ``block:packs`` marker pair — emits no view at all, so the
+    no-pack path stays byte-identical to the registry before packs existed.
+    ``dispatch`` is the built queue snapshot (``dispatch_queues.QueueView``) so
+    each due obligation shows its one routed owner.
+    """
+    if inventory is None:
+        return ()
+    readme = workspace.root / "README.md"
+    if readme.is_symlink() or not readme.is_file():
+        return ()
+    live = _blank_fences(readme.read_text(encoding="utf-8"))
+    blocks = {hit.group(1, 2) for hit in BLOCK_MARKER.finditer(live)}
+    if ("block", "packs") not in blocks:
+        return ()
+    return (View("packs", ("otto.toml", "the composed pack inventory"),
+                 "README.md",
+                 lambda root: _render_packs(workspace, root, inventory, dispatch),
+                 region="block:packs"),)
 
 
 def _builtin_views(workspace) -> tuple[View, ...]:
@@ -1372,9 +1552,25 @@ def _builtin_views(workspace) -> tuple[View, ...]:
     return tuple(views)
 
 
-def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
-    """Resolve built-in views and the declared trusted adapter factory."""
+def load_views(workspace, *, composed=None, inventory=None,
+               dispatch=None) -> tuple[tuple[View, ...], list[str]]:
+    """Resolve built-in views and the declared trusted adapter factory.
+
+    ``composed`` is the caller's one pack composition (PK-5b), threaded to the
+    index views that read guidance; without it those readers take the
+    wheel-plus-workspace path. ``inventory`` is an already-composed
+    :class:`otto.inventory.Inventory` and ``dispatch`` its built queue
+    snapshot. A caller that holds the composition already carries its
+    ``inventory``, so ``inventory=None`` falls back to ``composed.inventory``:
+    the ``block:packs`` region then renders from the same composition every
+    other reader consumes, and a stale or hand-edited pack block fails
+    ``generated-views`` instead of being invisible. With no composition at all
+    both stay ``None``, so a workspace with no pack selection keeps today's
+    registry byte for byte.
+    """
     registration = workspace.config.views
+    if inventory is None and composed is not None:
+        inventory = getattr(composed, "inventory", None)
     provider = getattr(workspace, "_declared_provider", None)
 
     def bind(views):
@@ -1383,11 +1579,13 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
 
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
-        marker_prefix=registration.marker_prefix if registration else None)
+        marker_prefix=registration.marker_prefix if registration else None,
+        composed=composed)
     from .templates import vision_summary_view
-    from .delivery_navigation import delivery_views
+    from .packs.delivery.delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
-                + delivery_views(workspace))
+                + delivery_views(workspace)
+                + pack_views(workspace, inventory=inventory, dispatch=dispatch))
     if registration is None:
         return bind(builtins), index_errors
     declaration = ("views", "register")

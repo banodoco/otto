@@ -1,6 +1,6 @@
 # Inputs — Interoperable packs and Semantic PRs
 
-[Plan](plan.md) · [Tasks](tasks.md)
+[Plan](plan.md) · [Tasks](tasks.md) · [Contract](contract.md)
 
 ## Planning evidence
 
@@ -19,6 +19,16 @@
 **Review rounds:** Decided — `RS1` one independent architecture round on PK-1 (the contract everything consumes), `RT1` one **uncounted** taste round on the PK-13 user surfaces, `RA` one independent Stage A completion round on `PK-17`, and `R` one independent final-completion round on its own bounded row before publication.
 
 **Run start:** Pending — no lane, release or worker is assigned. `#134` and `#135` must clear their R1 corrections and the owner must decide allocation before any implementation starts.
+
+### Presenter recording pilot
+
+The owner asked to add a reusable presenter recorder to the project and check for missing tools. [PK-18](presenter-recording.md) records the proposal and [initial tests](presenter-recording.md#what-the-rehearsal-found). A standalone page already serves a single author. Reuse it for capture. Add a pack to share the procedures, validation and portable build across projects. A template alone would leave the executable and its upgrades to each host.
+
+**Planning challenge.** An independent reader held the initial table entry. The [delivery guard](../../../otto/delivery_guards.py) counts every unchecked row against completion. The [board reader](../../../otto/boards.py) also recognises IDs in secondary tables. Keep [PK-18 in prose](tasks.md#proposed-pilot-pk-18). The task table, assignments and review allowances stay unchanged. This spent no delivery review.
+
+**Tool and handoff findings.** Accepted. Start from a blank page before requiring the project files. Test path handling, repeated execution under one grant, paired document recovery and a private take identity. The [proof](presenter-recording.md#how-to-prove-it) covers those gaps.
+
+**Decision pending.** The owner decides pilot scope. The release Lead decides placement after PK-13a. Each host separately decides any adoption and trust. Use only cleared assets or synthetic substitutes. No live changes are authorised.
 
 ## Owner decisions
 

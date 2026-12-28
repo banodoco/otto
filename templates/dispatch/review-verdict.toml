@@ -138,4 +138,4 @@ inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
 [[effects]]
 id = "verdict"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, verdict = { state = "evidence.record.fields.verdict" } }

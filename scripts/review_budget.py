@@ -1,7 +1,7 @@
 """Reserve one declared pack review or bind its verdict.
 
-Run in the trusted dispatcher checkout after fetching origin/main and the
-project branch. Use the same checkout (or linked worktree) for every operation.
+Run in the trusted dispatcher checkout after fetching origin/main, the
+project branch and refs/otto/tasks/*, whose events count consumed rounds. Use the same checkout (or linked worktree) for every operation.
 Only a successful start with launch=true allows opening the named reviewer,
 and the lane GO is still required. Reconcile a lost response with the Lead.
 This command never opens a chat, fetches a report or edits the project pack.
@@ -10,6 +10,7 @@ the committed receipt just before transport. It never grants a launch.
 """
 import argparse
 from contextlib import closing
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -20,9 +21,12 @@ import sys
 from urllib.parse import urlsplit
 
 if __package__:
-    from .check_review_limits import LEGACY_SPEC, PROJECTS, STOPS, load_manifest, parse
+    from .check_review_limits import (LEGACY_SPEC, NO_REVIEWS, PROJECTS, STOPS, committed_cell,
+                                      load_manifest, parse, recorded_reviews)
 else:
-    from check_review_limits import LEGACY_SPEC, PROJECTS, STOPS, load_manifest, parse
+    from check_review_limits import (LEGACY_SPEC, NO_REVIEWS, PROJECTS, STOPS, committed_cell,
+                                     load_manifest, parse, recorded_reviews)
+from otto.task_events import releases
 
 
 def git(*args):
@@ -33,14 +37,14 @@ def git(*args):
     return result.stdout.strip()
 
 
-def require_ready(tasks, row, spec=LEGACY_SPEC):
+def require_ready(tasks, row, spec=LEGACY_SPEC, reviews=NO_REVIEWS):
     """Use the declared predecessors, not every card (some follow R)."""
     cards = {}
     for line in tasks.splitlines():
         if not line.startswith("|"):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 6 or not cells[0]:
+        if len(cells) not in (5, 6) or not cells[0]:
             raise ValueError("malformed task row")
         task = cells[0].split()[0]
         if task in cards:
@@ -52,8 +56,10 @@ def require_ready(tasks, row, spec=LEGACY_SPEC):
     for earlier in spec["stops"][:spec["stops"].index(row)]:
         needs.add(earlier)
         needs.update(key for key in cards if key.startswith(earlier + "."))
-    waiting = sorted(key for key in needs if key not in cards
-                     or not cards[key][-1].startswith("[x]"))
+    statuses = {task: reviews.status(task, committed_cell(cells), stop=task in spec["stops"])
+                for task, cells in cards.items()}
+    waiting = sorted(key for key in needs if key not in statuses
+                     or not releases(statuses, key, row))
     if waiting:
         raise ValueError("open or missing review dependencies: " + ", ".join(waiting))
 
@@ -70,7 +76,7 @@ def manifest_for(ref):
     return load_manifest(git("show", f"{ref}:scripts/review-stops.toml"))
 
 
-def authority(request):
+def authority(request, *, fresh=False):
     """Candidate files never supply the limits or task completion record."""
     project, row = request["project"], request["row"]
     source = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
@@ -78,10 +84,15 @@ def authority(request):
     directory = f"{source}:dev/projects/{project}"
     inputs = git("show", directory + "/inputs.md")
     tasks = git("show", directory + "/tasks.md")
-    used, limit = parse(inputs, tasks, spec)[row]
+    reviews = recorded_reviews(
+        project, git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    used, limit = parse(inputs, tasks, spec, reviews)[row]
     if used >= limit or request["round"] != used + 1:
         raise ValueError(f"{row}: expected next available round, used {used} of {limit}")
-    require_ready(tasks, row, spec)
+    if fresh and row in reviews.reserved:
+        # Another checkout's ledger reserved it; this one has no record of it.
+        raise ValueError(f"{row}: round already reserved on the task event ref")
+    require_ready(tasks, row, spec, reviews)
     head = git("rev-parse", "--verify", f"refs/remotes/origin/project/{project}^{{commit}}")
     if request["head"] != head or request["base"] == head:
         raise ValueError("review requires a nonempty range ending at the fetched project head")
@@ -90,7 +101,8 @@ def authority(request):
 
 
 def record(db, action, request, evidence):
-    return _record(db, action, request, evidence, check=authority)
+    return _record(db, action, request, evidence,
+                   check=partial(authority, fresh=action == "start"))
 
 
 def _record(db, action, request, evidence, *, check):

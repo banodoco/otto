@@ -160,7 +160,8 @@ class CallerRoutingTests(GhBudgetTestCase):
         self.assertEqual(rollup["state"], "success")
         deltas = ledger.deltas()
         self.assertEqual({name: deltas[name]["reads"] for name in gb.OPERATION_BUDGET},
-                         {"task-flow": 1, "pulse": 1, "ready": 1, "pr-checks": 1, "search": 0})
+                         {"task-flow": 1, "pulse": 1, "ready": 1, "pr-checks": 1,
+                          "branch-tips": 0, "pulse-graphql": 0, "search": 0})
         self.assertEqual(deltas["pulse"]["requests"], 1)
         # The three REST operations spend the core budget, the rollup GraphQL.
         snapshot = ledger.budget.snapshot()
@@ -178,7 +179,8 @@ class CallerRoutingTests(GhBudgetTestCase):
 
     def test_the_dashboard_operations_are_exactly_the_graded_label_set(self):
         self.assertEqual(tuple(gh.DASHBOARD_OPERATIONS),
-                         ("task-flow", "pulse", "ready", "pr-checks", "search"))
+                         ("task-flow", "pulse", "ready", "pr-checks", "branch-tips",
+                          "pulse-graphql", "search"))
         run = GhRun(rest_replies=[rest({"n": 1})])
         with self.assertRaises(gb.GitHubBudgetError):
             gh.read(ENDPOINT, run=run, operation="teleport", scope=SCOPE_A)
@@ -226,6 +228,35 @@ class UnknownNotTests(GhBudgetTestCase):
 
         with self.assertRaises(gh.GitHubUnavailable):
             gh.checks(REPOSITORY, 7, run=run, operation="pr-checks", scope=SCOPE_A)
+
+
+class CommitDateTests(GhBudgetTestCase):
+    @staticmethod
+    def answer(found, remaining=4900):
+        return {"data": {"rateLimit": {"cost": 1, "remaining": remaining,
+                                       "resetAt": "2026-12-10T12:00:00Z"},
+                         "repository": found}}
+
+    def test_a_hundred_commits_cost_one_graphql_request(self):
+        shas = [f"{number:040x}" for number in range(101)]
+        ledger = self.ledger(SCOPE_A, remaining={gb.CORE: 5000, gb.GRAPHQL: 5000})
+        run = GhRun(graphql=[
+            self.answer({f"c{index}": {"committedDate": "2026-12-10T10:00:00Z"} for index in range(100)}),
+            self.answer({"c0": None}, remaining=4899)])
+        dates = gh.commit_dates(REPOSITORY, shas, run=run, operation="branch-tips", scope=SCOPE_A)
+        self.assertEqual(len(run.calls), 2)
+        # A commit the repository no longer holds is absent, never dated by guess.
+        self.assertEqual(sorted(dates), shas[:100])
+        snapshot = ledger.budget.snapshot()
+        self.assertEqual((snapshot[gb.CORE]["remaining"], snapshot[gb.GRAPHQL]["remaining"]), (5000, 4899))
+
+    def test_a_rejected_query_and_a_non_sha_are_refused(self):
+        run = GhRun(graphql=[{"errors": [{"message": "no"}]}])
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            gh.commit_dates(REPOSITORY, ["a" * 40], run=run)
+        with self.assertRaisesRegex(ValueError, "not a commit sha"):
+            gh.commit_dates(REPOSITORY, ['x") { id }'], run=run)
+        self.assertEqual(len(run.calls), 1)
 
 
 class DeltaTests(GhBudgetTestCase):

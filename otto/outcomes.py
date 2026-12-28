@@ -1,21 +1,26 @@
 """One outcome and refusal channel (P1-0b).
 
-The framework grows several refusal and diagnostic shapes at once: built-in
-preconditions raise ``builtins.Refusal``, located diagnostics raise
+The framework previously grew several refusal and diagnostic shapes at once:
+built-in preconditions raise ``builtins.Refusal``, located diagnostics raise
 ``ids.LocatedError``, health reports ``health.Finding`` records, and the
-dispatch carriers keep their own ``dispatch_state.Refusal`` and
-``dispatch_types.Finding``. This module is the one home for the first three and
-the catchability rule that binds them: a refusal is a ``Refused`` (and so a
-``ValueError``), a resolved seam result is an ``Outcome``, and the code a
-refusal carries is a bare token from the ``CODES`` registry — never a prefix
-buried in a message string (no ``"missing-authority:"`` convention).
+dispatch carriers kept their own ``dispatch_state.Refusal``. This module is the
+one home for all of them and the catchability rule that binds them: a refusal
+is a ``Refused`` (and so a ``ValueError``), a resolved seam result is an
+``Outcome``, and the code a refusal carries is a bare token from the ``CODES``
+registry — never a prefix buried in a message string (no
+``"missing-authority:"`` convention).
 
-Two carriers stay *named* through P1 and migrate onto this channel only when
-the dispatch modules move at ``P3-4``: ``dispatch_state.Refusal`` and
-``dispatch_types.Finding`` (see the pack's carrier-migration table). The two
-boundary translations in ``otto/declarations.py`` — ``_GateFailure(gate)`` on
-the effect path and ``ValueError(gate.message)`` on the record path — also
-stay until that atomic removal.
+The P3-4 carrier migration has landed: ``dispatch_state.Refusal`` — the
+secondary ``Refusal(ValueError)`` copy — is gone, and the dispatch modules
+raise and catch this module's ``Refused`` directly. ``builtins.Refusal``
+remains the *named* built-in carrier (it carries its ``Gate``), but it is now
+raised and caught as itself, with no ``_GateFailure(gate)`` effect-path
+translation and no ``ValueError(gate.message)`` record-path translation: both
+were removed atomically at ``P3-4``. ``dispatch_types.Finding`` stays the
+dispatch pack's own collected diagnostic record; it reads through the one
+``health.project_finding`` projection, and it is *not* folded into ``Outcome``
+because ``Outcome``'s own invariant (``ok`` iff no ``code``) contradicts a
+non-blocking finding that still names a code.
 
 This module imports nothing from the rest of ``otto`` so every seam can depend
 on it without a cycle: an identified location is duck-typed as ``.path`` /

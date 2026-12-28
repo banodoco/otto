@@ -1,0 +1,58 @@
+# These unittest names are the minimum proof for existing project packs.
+# A plan or inputs edit adds the second list. All other changes run every shard.
+version = 1
+workspace = "dev"
+test_dir = "tests"
+tasks = [
+    "test_project_ci.ProjectRecordsTests",
+    "test_review_limits",
+    "test_delivery_qualification.QualificationTests.test_dev_workspace_passes_its_declared_shapes",
+]
+project = [
+    "test_project_ci.ProjectPackTests",
+    "test_delivery_qualification.QualificationTests.test_dev_delivery_registry_selects_packaged_guards",
+]
+
+# Include indirect readers of real packs, even when the test works on a copy.
+[[by_project]]
+projects = ["comms-lines-and-cli"]
+tests = ["test_task_rows"]
+
+[[by_project]]
+projects = [
+    "agent-hosts-and-boards", "declared-transitions", "task-dispatch-and-flow",
+    "declared-workspace-shapes", "organisation-templates", "software-development-template",
+]
+tests = ["test_review_budget"]
+
+[[by_project]]
+projects = ["declared-transitions", "task-dispatch-and-flow"]
+tests = ["test_dispatch_dev_adoption.DevAdoptionTests.test_real_records_are_bound_not_fixtures"]
+
+[[by_project]]
+projects = ["declared-workspace-shapes", "task-dispatch-and-flow",
+            "organisation-templates", "software-development-template"]
+tests = ["test_lane_checkpoint.CheckpointTests"]
+
+[[by_project]]
+projects = ["organisation-templates", "software-development-template"]
+tests = ["test_sw8_rehearsal.AdoptionTests.test_generated_lane_handoff_and_competing_clone"]
+
+[[by_project]]
+projects = ["software-development-template"]
+tests = ["test_sw_r1_1_lifecycle_reader.CanonicalRowTests"]
+
+# scripts/fleet_tasks.py loads the entire lane to check qualified IDs and joins.
+[[by_project]]
+projects = [
+    "managed-worker-startup", "shared-github-reads", "session-log-backup",
+    "session-history-and-recovery", "managed-worker-retirement",
+    "aws-worker-environment", "fleet-qualification",
+]
+tests = [
+    "test_fleet_guards",
+    "test_fleet_operations",
+    "test_fleet_review_budget",
+    "test_fleet_models.ManagedModels.test_requests_and_independent_reviews",
+    "test_fleet_models.ManagedModels.test_frozen_brief_includes_delegation",
+]

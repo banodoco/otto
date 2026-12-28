@@ -3,22 +3,20 @@
 A tick that never happened may no longer read as healthy. Every scheduled
 window writes exactly **one** durable record — including a window that refuses
 or a pass that skips on the writer lock — so a missing record, a ``(lane,
-window)`` gap or a duplicate all read ``RED`` rather than a silent pass. Each
+window)`` gap or a duplicate all read ``MISSED`` rather than a silent pass. Each
 record carries the resolved ``model_id``, the ``prompt_sha256`` and
 ``prompt_bytes`` of the exact prompt sent, and the required layer markers from
 :func:`otto.runtime.brief.render_brief`; a mismatch fails the tick instead of
 warning. Every subagent the wake launched is listed alongside it — the
 provider/model read back from that subagent's own session file and the verdict
 of the route check over it — and a subagent whose check is not ``ok`` (a
-different route, or an unreadable session file) fails the whole record ``RED``
+different route, or an unreadable session file) fails the whole record ``MISSED``
 rather than passing silently. Each subagent also carries the instants it ran,
 and the tick carries the largest number that ran at once
 (:func:`max_concurrency`), so a record shows *whether workers ran together*
 rather than only how many were sent — three workers sent one after another
-report ``1``, three sent in one call report ``3``. The age of the lane's last
-real artifact is
-tracked so a lane that keeps exiting zero while producing nothing reads ``RED``
-after ``N`` windows.
+report ``1``, three sent in one call report ``3``. Artifact age is advisory:
+a served slot says nothing about whether a deliverable advanced.
 
 Core owns the record and its invariants and names no repository, workspace,
 model or operator path: the writer consumes the lane name, the window, the
@@ -32,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -44,10 +43,10 @@ from .runtime.brief import LAYERS
 __all__ = [
     "ADHERENCE_NAME",
     "EXECUTED",
-    "GREEN",
+    "SERVED",
     "OUTCOMES",
     "PASSING_SUBAGENT_CHECK",
-    "RED",
+    "MISSED",
     "REQUIRED_MARKERS",
     "SCHEMA_VERSION",
     "SUBAGENT_CHECKS",
@@ -56,6 +55,7 @@ __all__ = [
     "UNKNOWN",
     "append_tick",
     "build_tick",
+    "due_windows",
     "evaluate",
     "max_concurrency",
     "missing_markers",
@@ -68,7 +68,7 @@ __all__ = [
 ]
 
 #: The report contract written under the ``kind`` key.
-SCHEMA_VERSION = "adherence/1"
+SCHEMA_VERSION = "adherence/2"
 
 #: The one record the supervisor appends to, beside ``lane-status.json``.
 ADHERENCE_NAME = "adherence.jsonl"
@@ -83,8 +83,8 @@ EXECUTED: frozenset[str] = frozenset({"ran", "failed"})
 OUTCOMES: frozenset[str] = frozenset(
     {"ran", "failed", "refused", "deferred", "locked", "unknown"})
 
-GREEN = "GREEN"
-RED = "RED"
+SERVED = "SERVED"
+MISSED = "MISSED"
 UNKNOWN = "UNKNOWN"
 
 #: Every verdict a wake's subagent check may carry. ``ok`` is the only passing
@@ -139,6 +139,20 @@ def window_key(start: datetime) -> str:
     return _stamp(start)
 
 
+def due_windows(start: datetime, end: datetime, *, width_seconds: int) -> list[str]:
+    """Keys of the windows lying wholly inside ``[start, end)``, oldest first.
+
+    Only a completed window is due, so one still open at ``end`` is never missed.
+    """
+    boundary = window_start(end, width_seconds=width_seconds)
+    keys = []
+    while boundary > start:
+        boundary -= timedelta(seconds=width_seconds)
+        if boundary >= start:
+            keys.append(window_key(boundary))
+    return keys[::-1]
+
+
 # --------------------------------------------------------------------------- #
 # prompt integrity
 # --------------------------------------------------------------------------- #
@@ -170,8 +184,8 @@ class Subagent:
     ``observed`` is the provider/model read back from the subagent's own session
     file (``"unknown"`` when that file could not be read); ``check`` is the
     verdict of comparing the two, one of :data:`SUBAGENT_CHECKS`. Only ``ok``
-    passes: a ``mismatch`` or ``unknown`` check fails the whole tick ``RED``, so
-    a subagent that silently ran on the wrong model can never read green.
+    passes: a ``mismatch`` or ``unknown`` check fails the whole tick ``MISSED``, so
+    a subagent that silently ran on the wrong model can never read ``SERVED``.
 
     ``started`` and ``ended`` are the instants that worker ran, as the wake read
     them back (``None`` when the wake could not place it in time). Both, when
@@ -279,7 +293,7 @@ def _subagent_records(values: Iterable[Any] | None) -> tuple[Subagent, ...]:
 
     A :class:`Subagent` is kept as-is and a mapping is read through
     :meth:`Subagent.from_dict`; an entry of any other shape becomes an empty
-    record that fails the invariants, so a malformed observation reads ``RED``
+    record that fails the invariants, so a malformed observation reads ``MISSED``
     rather than being silently dropped from the list.
     """
     records: list[Subagent] = []
@@ -311,6 +325,12 @@ class Tick:
     reasons: tuple[str, ...] = ()
     artifact_at: str | None = None
     detail: str | None = None
+    cost_usd: float | None = None
+
+    def __post_init__(self):
+        if self.cost_usd is not None and (type(self.cost_usd) not in (int, float)
+                                         or not math.isfinite(self.cost_usd) or self.cost_usd < 0):
+            object.__setattr__(self, "cost_usd", None)
 
     def as_dict(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -324,7 +344,7 @@ class Tick:
             "subagents": [subagent.as_dict() for subagent in self.subagents],
         }
         for name in ("model_id", "prompt_sha256", "prompt_bytes", "artifact_at",
-                     "detail", "max_concurrency"):
+                     "detail", "max_concurrency", "cost_usd"):
             value = getattr(self, name)
             if value is not None:
                 record[name] = value
@@ -338,7 +358,7 @@ class Tick:
         ``ok`` that is missing or not a boolean fails rather than defaulting to
         ``True``, and an executed outcome is re-validated for its model id, prompt
         digest, byte count and layer markers, so a record edited to drop a field
-        can no longer read green on its own word.
+        can no longer read ``SERVED`` on its own word.
         """
         markers = data.get("markers")
         reasons = data.get("reasons")
@@ -373,6 +393,7 @@ class Tick:
             artifact_at=(data.get("artifact_at")
                          if isinstance(data.get("artifact_at"), str) else None),
             detail=data.get("detail") if isinstance(data.get("detail"), str) else None,
+            cost_usd=data.get("cost_usd"),
         )
         problems = list(tick.reasons)
         if recorded_ok is not True and recorded_ok is not False:
@@ -392,7 +413,7 @@ class Tick:
         # The peak is derived from the workers' own intervals, so read-back
         # re-derives it: a record edited to a flattering count, one that drops a
         # count its workers imply, and one that keeps a count it cannot place all
-        # read RED instead of being trusted on their word.
+        # read MISSED instead of being trusted on their word.
         derived_concurrency = max_concurrency(tick.subagents)
         if raw_concurrency is not None and tick.max_concurrency is None:
             problems.append("max_concurrency_invalid")
@@ -474,6 +495,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
                brief: Mapping[str, Any] | None = None,
                subagents: Iterable[Any] | None = None,
                artifact_at: str | None = None,
+               cost_usd: float | None = None,
                detail: str | None = None) -> Tick:
     """Validate one tick and return it; invalid input yields ``ok=False`` + reasons.
 
@@ -527,7 +549,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
 
     if artifact_at is not None and not isinstance(artifact_at, str):
         # A caller-supplied artifact fact that is not a stamp is a failure, not a
-        # value to drop: dropping it would read the lane green on no evidence.
+        # value to drop: dropping it would read the lane ``SERVED`` on no evidence.
         problems.append("artifact_at_invalid")
 
     return Tick(
@@ -540,6 +562,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
         max_concurrency=max_concurrency(subagent_records),
         ok=not problems, reasons=tuple(problems),
         artifact_at=artifact_at if isinstance(artifact_at, str) else None,
+        cost_usd=cost_usd,
         detail=detail,
     )
 
@@ -607,8 +630,8 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
 
     ``lanes`` and ``windows`` are the schedule the caller expects — not the set
     found in the record — so a window that wrote nothing is a gap rather than
-    an absent key. Each cell reads ``GREEN`` (exactly one valid record),
-    ``RED`` (missing, duplicate, invalid or a failed run) or ``UNKNOWN`` when
+    an absent key. Each cell reads ``SERVED`` (exactly one valid record),
+    ``MISSED`` (missing, duplicate, invalid or a failed run) or ``UNKNOWN`` when
     the record could not be read at all.
     """
     by_cell: dict[tuple[str, str], list[Tick]] = {}
@@ -620,7 +643,7 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
         moment = moment.replace(tzinfo=timezone.utc)
 
     lane_reports: list[dict[str, Any]] = []
-    green = red = unknown = 0
+    served = missed = 0
     lane_list = list(lanes)
     for lane in lane_list:
         cells: list[dict[str, Any]] = []
@@ -628,9 +651,9 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
             matches = by_cell.get((lane, window), [])
             cell: dict[str, Any] = {"window": window}
             if len(matches) == 0:
-                cell.update(state=RED, reason="missing")
+                cell.update(state=MISSED, reason="missing")
             elif len(matches) > 1:
-                cell.update(state=RED, reason=f"duplicate:{len(matches)}")
+                cell.update(state=MISSED, reason=f"duplicate:{len(matches)}")
             else:
                 tick = matches[0]
                 cell.update(outcome=tick.outcome, at=tick.at,
@@ -641,15 +664,15 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
                             subagents=[s.as_dict() for s in tick.subagents],
                             max_concurrency=tick.max_concurrency)
                 if not tick.ok:
-                    cell.update(state=RED, reason="invalid:" + ",".join(tick.reasons))
+                    cell.update(state=MISSED, reason="invalid:" + ",".join(tick.reasons))
                 elif tick.outcome == "failed":
-                    cell.update(state=RED, reason="failed")
+                    cell.update(state=MISSED, reason="failed")
                 elif tick.outcome == "unknown":
                     # An outcome the writer could not classify proves nothing: a
-                    # record that says "unknown" never reads green.
-                    cell.update(state=RED, reason="outcome_unknown")
+                    # record that says "unknown" never reads ``SERVED``.
+                    cell.update(state=MISSED, reason="outcome_unknown")
                 else:
-                    cell.update(state=GREEN)
+                    cell.update(state=SERVED)
             cells.append(cell)
 
         lane_ticks = [tick for tick in ticks if tick.lane == lane]
@@ -659,30 +682,22 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
             for tick in lane_ticks)
         age_windows: int | None = None
         reasons = [cell["reason"] for cell in cells
-                   if cell["state"] == RED and cell.get("reason")]
-        state = RED if any(cell["state"] == RED for cell in cells) else GREEN
+                   if cell["state"] == MISSED and cell.get("reason")]
+        state = MISSED if any(cell["state"] == MISSED for cell in cells) else SERVED
         if unreadable_artifact:
             reasons.append("artifact_invalid")
-            state = RED
+            state = MISSED
         elif artifact_at is not None:
             age_windows = _age_windows(artifact_at, moment, window_seconds)
             if artifact_windows and age_windows >= artifact_windows:
                 reasons.append("artifact_stale")
-                state = RED
         elif artifact_windows and lane_ticks:
-            # A recorded lane with no artifact fact at all cannot be judged green.
             reasons.append("artifact_unknown")
-            if state != RED:
-                state = UNKNOWN
-        elif not lane_ticks and all(cell["state"] == RED for cell in cells):
-            state = RED
 
-        if state == GREEN:
-            green += 1
-        elif state == RED:
-            red += 1
+        if state == SERVED:
+            served += 1
         else:
-            unknown += 1
+            missed += 1
         lane_reports.append({
             "lane": lane,
             "state": state,
@@ -693,7 +708,7 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
         })
 
     if lane_list:
-        overall = RED if red else UNKNOWN if unknown else GREEN
+        overall = MISSED if missed else SERVED
         grid_reasons: list[str] = []
     else:
         # No lane is known, so nothing was checked: an empty grid is not a pass.
@@ -705,7 +720,7 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
         "state": overall,
         "window_seconds": window_seconds,
         "artifact_windows": artifact_windows,
-        "counts": {"green": green, "red": red, "unknown": unknown},
+        "counts": {"served": served, "missed": missed, "unknown": 0},
         "reasons": grid_reasons,
         "lanes": lane_reports,
     }

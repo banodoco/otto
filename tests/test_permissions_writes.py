@@ -19,7 +19,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from otto.permissions import (DAILY_FLAG, GO, INTERRUPT, OWNER_ONLY, SILENT,
+from otto.permissions import (ASK_LEAD, DAILY_FLAG, DENY, GO, INTERRUPT, OWNER_ONLY, SILENT,
                               Approval, ApprovalStore, LiveFence, MutationRequest,
                               PermissionError, flag_for_act, mutate, parse_source,
                               render_ledger, rule_content_hash, verify_fences)
@@ -252,6 +252,70 @@ class IdempotenceTests(unittest.TestCase):
                    by="lead", at=NOW)
 
 
+class BoundedRevokeTests(unittest.TestCase):
+    """SP-3.1/F2: a bounded (non-owner) revoke may only ever narrow."""
+
+    LEDGER = """
+    [[rules]]
+    id = "worker-core"
+    actor = "worker"
+    action = "*"
+    decision = "go"
+    notify = "silent"
+
+    [[rules]]
+    id = "worker-denied"
+    actor = "worker"
+    action = "fleet.lifecycle"
+    decision = "deny"
+    notify = "silent"
+
+    [[rules]]
+    id = "worker-lock"
+    actor = "worker"
+    action = "repo.pr.merge"
+    decision = "ask_lead"
+    notify = "silent"
+
+    [[rules]]
+    id = "chairman-machinery"
+    actor = "chairman"
+    action = "machinery.repair"
+    decision = "go"
+    notify = "silent"
+    """
+
+    def setUp(self):
+        self.ledger = _ledger(self.LEDGER)
+
+    def test_a_non_owner_revoke_of_a_deny_rule_is_refused(self):
+        with self.assertRaises(PermissionError):
+            mutate(self.ledger, MutationRequest(kind="revoke", rule_id="worker-denied"),
+                   by="worker", at=NOW)
+        # Nothing changed: the worker's own effective authority is still `deny`.
+        self.assertEqual(self.ledger.resolve("worker", "fleet.lifecycle").decision, DENY)
+
+    def test_a_revoke_that_widens_the_actors_own_authority_is_refused(self):
+        # `worker-lock` is not `deny`, but removing it leaves the worker a wider
+        # answer for `repo.pr.merge` than it holds at the trusted base.
+        self.assertEqual(self.ledger.resolve("worker", "repo.pr.merge").decision, ASK_LEAD)
+        with self.assertRaises(PermissionError):
+            mutate(self.ledger, MutationRequest(kind="revoke", rule_id="worker-lock"),
+                   by="worker", at=NOW)
+
+    def test_a_revoke_a_higher_role_may_apply_narrows_and_is_accepted(self):
+        new, status = mutate(self.ledger,
+                             MutationRequest(kind="revoke", rule_id="worker-core"),
+                             by="lead", at=NOW)
+        self.assertEqual(status, "applied")
+        self.assertNotIn("worker-core", new._by_id())
+
+    def test_a_revoke_of_a_higher_roles_rule_is_refused(self):
+        with self.assertRaises(PermissionError):
+            mutate(self.ledger, MutationRequest(kind="revoke", rule_id="chairman-machinery"),
+                   by="worker", at=NOW)
+
+
 class RenderTests(unittest.TestCase):
     def test_a_rendered_ledger_round_trips(self):
         new, _ = mutate(_ledger(), _chairman_grant(), by="chairman", at=NOW)
@@ -350,10 +414,91 @@ class CliWriteTests(unittest.TestCase):
         self.assertEqual((self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8"),
                          before)
 
+    def test_a_revoke_dry_run_applies_and_a_write_lands_it(self):
+        # SP-3.1/F1: `revoke` declares neither `--decision` nor `--notify`, so an
+        # end-to-end revoke must not read them; a lead narrowing a worker's `go`
+        # fence applies, and `--write` lands exactly that change.
+        code = self._run("revoke", "--rule", "worker-core", "--by", "lead")
+        self.assertEqual(code, 0)
+        self.assertIn("worker-core",
+                      (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8"))
+        code = self._run("revoke", "--rule", "worker-core", "--by", "lead", "--write")
+        self.assertEqual(code, 0)
+        landed = (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8")
+        self.assertNotIn("worker-core", landed)
+        self.assertIn("worker-merge", landed)
+
+    def _land(self, body):
+        (self.root / ".otto" / "permissions.toml").write_text(
+            'schema = 1\ndefault = "ask_lead"\n' + textwrap.dedent(body), encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-qm", "land the ledger")
+        self._git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_a_non_owner_revoke_of_a_restrictive_rule_is_refused(self):
+        # SP-3.1/F2: revoking a restrictive rule widens the actor's own
+        # authority, so it is refused and the ledger is untouched.
+        self._land("""
+        [[rules]]
+        id = "worker-core"
+        actor = "worker"
+        action = "board.*"
+        decision = "go"
+        notify = "silent"
+
+        [[rules]]
+        id = "worker-denied"
+        actor = "worker"
+        action = "fleet.lifecycle"
+        decision = "deny"
+        notify = "silent"
+        """)
+        before = (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8")
+        code = self._run("revoke", "--rule", "worker-denied", "--by", "worker")
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8"), before)
+        # The refusal is the same one the Chairman path already gives.
+        code = self._run("revoke", "--rule", "worker-denied", "--by", "chairman")
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8"), before)
+
+    def test_a_revoke_that_would_widen_the_actors_authority_is_refused(self):
+        # The rule itself is not `deny`, but removing it leaves the worker a
+        # wider answer for `repo.pr.merge` than it holds at the trusted base.
+        self._land("""
+        [[rules]]
+        id = "worker-open"
+        actor = "worker"
+        action = "repo.pr.merge"
+        decision = "go"
+        notify = "silent"
+
+        [[rules]]
+        id = "worker-lock"
+        actor = "worker"
+        action = "repo.pr.merge"
+        decision = "ask_lead"
+        notify = "silent"
+        """)
+        before = (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8")
+        code = self._run("revoke", "--rule", "worker-lock", "--by", "worker")
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            (self.root / ".otto" / "permissions.toml").read_text(encoding="utf-8"), before)
+
     def test_verify_fences_refuses_when_no_live_source_is_configured(self):
         code = self._run("check", "--actor", "worker", "--action", "board.read",
                          "--verify-fences")
         self.assertEqual(code, 1)
+
+    def test_a_bare_verify_fences_check_needs_no_actor_or_action(self):
+        # SP-3.1/F5: `--actor`/`--action` are required only to resolve one pair.
+        code = self._run("check", "--verify-fences")
+        self.assertEqual(code, 1)
+        code = self._run("check")
+        self.assertEqual(code, 2)
 
     def test_verify_fences_passes_against_a_supplied_clean_source(self):
         platform = self.root / "platform.json"

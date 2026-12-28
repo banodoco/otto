@@ -15,9 +15,25 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 | Orchestrator | `board_wake` event + 30–60m fallback | none |
 | Release Lead | `board_wake` event + 1h fallback | 6h |
 | Initiative Lead | `board_wake` event + 6h fallback | 12h |
-| Chairman | native wake + 1h fast pulse | 24h |
+| Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |
 
-**The Deep Dive cadences are not inverted, and they are not per-orchestrator.** The **Release Lead `6h`** and the **Initiative Lead `12h`** are the two top-level dives, and they run as their own scheduled sessions — never a soft clause inside a pulse. The **Chairman keeps a `3h` fast pulse plus a `24h` Deep Dive**: the fast pulse is the machine-bound clock (`30 */3 * * *`) that notices dead roles and machinery faults, and the `24h` dive is the systemic pass, so a slow pulse is never read as a wide window. There are **no per-orchestrator Opus Deep Dives** — one dive per lane would waste roughly 128 Opus sessions a day for a level the Release Lead's `6h` dive already covers.
+**The Deep Dive cadences are not inverted, and they are not per-orchestrator.** The **Release Lead `6h`** and the **Initiative Lead `12h`** are the two top-level dives, and they run as their own scheduled sessions — never a soft clause inside a pulse. There are **no per-orchestrator Opus Deep Dives** — one dive per lane would waste roughly 128 Opus sessions a day for a level the Release Lead's `6h` dive already covers.
+
+**The Chairman's clock is one `3h` scheduled pass, plus a conditional `1h` loop-carry pulse.** The `3h` pass (`30 */3 * * *`) is the machine-bound portfolio clock that notices dead roles and machinery faults, and the `24h` Deep Dive is the systemic pass, so a slow pulse is never read as a wide window. The `1h` figure is **not a second, competing schedule**: it fires **only while the Chairman holds open unblock loops**, which it carries hourly in the fixed [closed-loop format](workstreams/check-in.md#closed-loop-carry-over). With zero open loops the Chairman wakes on the `3h` pass and nothing else — an earlier revision listed both intervals as if both were unconditional, and this is the one reading that resolves it.
+
+## Role ownership of the check-in collector
+<!-- applies_to: chairman, leader, orchestrator -->
+
+**One hourly zero-LLM collector writes the snapshot; each role reads only its own slice.** There is never a collector per role, and a role that re-derives another's slice has drifted out of its window.
+
+| Check | Owner |
+| --- | --- |
+| Held cards, dead holders, dispatcher jams, honest `READY=0` | Orchestrator |
+| Release velocity, `+done`/`+new`, approved-but-stuck PRs, drafts after `ACCEPT`, Orchestrator and Qualifier conformance | Release Lead |
+| Release Lead liveness and conformance, cross-release stalls | Initiative Lead |
+| Stage 1/2/3 portfolio flow, hosts, leases, disk, duplicate wakes, unanswered `TOOL-FAULT`s, Initiative Lead and Otto Lead conformance | Chairman |
+
+A check with no owner in this table has no owner at all, and is a machinery finding rather than a quiet gap.
 
 **The Lead-missed-cycle rule.** The Chairman acts on a lane **only after that lane's Lead has missed one full cycle** — the Chairman equips the first Lead with authority, it does not take the lane itself. The **one exception is a stall that blocks recovery**, where waiting the cycle would strand the run: there, one cycle is the **ceiling**, not a gate, and the Chairman acts at once and records why. Discretionary escalation is therefore never justified by a single quiet tick; it is justified by a full cycle of unmet cadence or by a recovery blocker.
 

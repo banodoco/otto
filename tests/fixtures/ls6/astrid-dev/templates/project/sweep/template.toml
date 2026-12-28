@@ -1,0 +1,9 @@
+version = 1
+name = "sweep"
+workstream = "agent/roles/manager/sweep.md#procedure"
+
+[[documents]]
+path = "items.md"
+source = "items.md"
+headings = ["Intake", "Check rule", "Waves", "Items", "Causes", "Later"]
+task_reference_field = "Standing task"

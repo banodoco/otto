@@ -78,6 +78,13 @@ def plan(repo=ROOT):
 
 
 def pending(cards, key, *, rehearsal=False):
+    """``key``'s dependencies that are not released, so ``key`` cannot start.
+
+    ``done`` is dependency satisfaction, not the review round's budget: a review
+    that ended in an open HOLD spends its round without releasing anyone, so it
+    stays here and blocks every ordinary successor until it is accepted or the
+    pack explicitly clears it.
+    """
     return [dep for dep in cards[key]["dependencies"]
             if not cards[dep]["done"] and not (rehearsal and dep == PREFLIGHT)]
 
@@ -133,6 +140,7 @@ def snapshot(repo=ROOT, *, rehearsal=False, task=None):
     for key, card in cards.items():
         missing = pending(cards, key, rehearsal=rehearsal)
         status[key] = dict(kind=card["kind"], route=card["route"], done=card["done"],
+                           review_consumed=card["review_consumed"],
                            waiting_for=missing, dependencies=card["dependencies"],
                            requested=requested(profile, card))
     result = dict(scope=SCOPE, managed_profile=profile["name"], dispatcher=ROLE, mode="rehearsal" if rehearsal else "inspection",

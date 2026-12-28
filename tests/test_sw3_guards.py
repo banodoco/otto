@@ -8,16 +8,15 @@ from unittest.mock import patch
 
 from otto.declarations import (ConfirmedResult, Invocation, RecordHandle, RuleEntry,
                                RuleRegistry, StateRead, discover_declarations, invoke_declared)
-from otto.delivery_guards import (MergedProof, SoftwareBinding, software_close_state,
-                                  software_draft)
-from otto.dispatch_capacity import PromotionTarget
-from otto.dispatch_commands import ProofReceipt, Session
-from otto.dispatch_config import DecisionKind
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_ports import DecisionAuthorityPort, ProofPortAdapter
-from otto.dispatch_types import EventRef
+from otto.packs.delivery.delivery_guards import MergedProof, SoftwareBinding, software_close_state, software_draft
+from otto.packs.delivery.dispatch_capacity import PromotionTarget
+from otto.packs.delivery.dispatch_commands import ProofReceipt, Session
+from otto.packs.delivery.dispatch_config import DecisionKind
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_ports import DecisionAuthorityPort, ProofPortAdapter
+from otto.packs.delivery.dispatch_types import EventRef
 from otto.ids import RecordRef, SourceLocation
-from otto.records import Record
+from otto.core.records import Record
 from otto.transitions import Decision
 from test_dispatch_events import BOARD, CASES, TASK, World
 
@@ -58,7 +57,7 @@ class SoftwareProofTests(unittest.TestCase):
         self.parents = (PLAN, HEAD)
         self.ancestry = {(BASE, HEAD), (HEAD, HEAD), (HEAD, TIP),
                          (HEAD, MERGE), (PLAN, MERGE), (MERGE, TIP)}
-        self.git = self.enterContext(patch("otto.delivery_guards._git", side_effect=self.read_git))
+        self.git = self.enterContext(patch("otto.packs.delivery.delivery_guards._git", side_effect=self.read_git))
         self.record = Record(RecordRef("project", "alpha"),
                              SourceLocation("templates/project/plan.md", 1))
 
@@ -138,17 +137,16 @@ class SoftwareProofTests(unittest.TestCase):
         declarations, errors = discover_declarations(ROOT, "templates/dispatch")
         self.assertFalse(errors)
         close, = (d for d in declarations if d.name == "task-close")
-        workspace = SimpleNamespace(root=ROOT, record_kinds=(), config=SimpleNamespace(transitions=None))
+        workspace = SimpleNamespace(root=ROOT, record_kinds=(), config=SimpleNamespace(transitions=None, task_events_remote=None))
         table = (ROOT / "templates/project/tasks.md").read_text().replace(
-            "| | | | | | |", "| A-1 Build | X | — | lib | tests | [ ] |")
+            "| | | | | |", "| A-1 Build | X | — | lib | tests |")
         registry = RuleRegistry(readers={"software.lifecycle": RuleEntry(lambda inv: self.read(invocation=inv))})
         with (patch("otto.declarations.load_rule_registry", return_value=registry),
               patch("otto.declarations.load_records", return_value=SimpleNamespace(records=(self.record,))),
-              patch.object(Path, "read_text", return_value=table),
-              patch("otto.effects._read", return_value=table.encode()) as read):
+              patch.object(Path, "read_text", return_value=table)):
             preview = invoke_declared(workspace, close, ("alpha", "A-1"), dry_run=True)
             self.assertTrue(preview.ok, preview.render())
-            self.assertTrue(read.called)
+            self.assertIn("refs/otto/tasks/project", " ".join(preview.planned_changes))
             self.assertFalse(preview.changed or preview.posted)
             self.receipt = None
             self.assertEqual(invoke_declared(workspace, close, ("alpha", "A-1"), dry_run=True).status, "refused")

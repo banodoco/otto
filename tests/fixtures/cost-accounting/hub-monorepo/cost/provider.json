@@ -1,0 +1,16 @@
+[
+  {
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "gpu-a100-80gb",
+    "amount": "412.50"
+  },
+  {
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "cpu-fleet",
+    "amount": "187.25"
+  }
+]

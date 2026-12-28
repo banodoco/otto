@@ -15,13 +15,10 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from otto import health
-from otto.boards import (
-    BoardMessage, ConditionalBoardReader, FetchResult, format_message)
+from otto.packs.boards import health
+from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.cli import main
-from otto.health import (
-    CanonicalDependency, HealthError, ObservedMessage, board_health,
-    collect_from_board, health_settings, load_fixture, load_settings)
+from otto.packs.boards.health import CanonicalDependency, HealthError, ObservedMessage, board_health, collect_from_board, health_settings, load_fixture, load_settings
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 EXTRA = {"MERGED": "Accepted task integrated.", "REVIEW": "Independent review.",
@@ -469,7 +466,7 @@ class QuietTests(unittest.TestCase):
         # A member that declares no cadence has no evidenced bound; the helper
         # returns None rather than inventing one (a slotless member is simply not
         # judged on cadence at all).
-        import otto.health as health_module
+        import otto.packs.boards.health as health_module
         cadenceless = {**self.member(slots=[], slot_lateness_minutes=None),
                        "role": "worker", "session": "work-1"}
         self.assertIsNone(health_module._lateness_bound(cadenceless, health_settings()))
@@ -1569,7 +1566,7 @@ class MergeTests(unittest.TestCase):
     def test_exact_native_payload_digest_survives_fixture_and_reader_boundary(self):
         from types import SimpleNamespace
         from unittest.mock import patch
-        from otto.boards import ClassifiedComment, _payload_digest, parse_message
+        from otto.packs.boards.boards import ClassifiedComment, _payload_digest, parse_message
 
         settings = health_settings({"reviewer_roles": ["manager"]})
         merge = self.merge("task: HB-9\nhead: abc123\nevidence: proof-1\n")
@@ -1680,7 +1677,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_disposable_canonical_record_fixture_derives_consumers(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         def batch(pin):
             dep_ref = RecordRef("dependency", "DT-3b")
@@ -1729,7 +1727,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_release_movement_via_canonical_release_lane_project_topology(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         release_ref = RecordRef("release", "release-2")
         lane_ref = RecordRef("lane", "lane-1")
@@ -1795,7 +1794,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_task_state_comes_from_own_pack_not_consumer_local(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch
+        from otto.core.records import Record
+        from otto.records import RecordBatch
 
         owner_ref = RecordRef("project", "owner-proj")
         consumer_ref = RecordRef("project", "consumer-proj")
@@ -1841,7 +1841,7 @@ class MovedDependencyTests(unittest.TestCase):
 
     def _task_pack_fixture(self, records_order):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record
+        from otto.core.records import Record
 
         owner_ref = RecordRef("project", "owner-proj")
         consumer_ref = RecordRef("project", "consumer-proj")
@@ -1907,7 +1907,8 @@ class MovedDependencyTests(unittest.TestCase):
         # stays explicitly unknown (no candidate clears an expectation)
         # in either record order.
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch
+        from otto.core.records import Record
+        from otto.records import RecordBatch
 
         def proj(name):
             return Record(RecordRef("project", name),
@@ -1949,7 +1950,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def _topology_batch(self, rows):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch
+        from otto.core.records import Record
+        from otto.records import RecordBatch
 
         def rec(kind, name, path, **kw):
             return Record(RecordRef(kind, name),
@@ -1969,7 +1971,7 @@ class MovedDependencyTests(unittest.TestCase):
         # A continuing lane referenced by two releases: every release
         # is preserved, none is selected, in either row order.
         from otto.ids import RecordRef
-        from otto.records import RelationshipRow
+        from otto.core.records import RelationshipRow
 
         r1 = RecordRef("release", "release-1")
         r2 = RecordRef("release", "release-2")
@@ -2011,7 +2013,7 @@ class MovedDependencyTests(unittest.TestCase):
         # releases is ambiguous in either row order; two lanes pointing
         # at the same single release stay unambiguous.
         from otto.ids import RecordRef
-        from otto.records import RelationshipRow
+        from otto.core.records import RelationshipRow
 
         def build(lane_release):
             # lane_release: {"lane-1": "release-1"|"release-2", ...}
@@ -2055,7 +2057,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_kind_qualified_records_do_not_collapse_under_bare_alias(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch
+        from otto.core.records import Record
+        from otto.records import RecordBatch
 
         a = Record(RecordRef("dependency", "DT-1"),
                    SourceLocation("deps/dt.md", 1), fields={"Pin": "a"})
@@ -2078,7 +2081,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_ambiguous_task_owner_cannot_retain_record_state_or_release(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         records, texts = self._task_pack_fixture(("owner", "consumer", "dep"))
         owner, consumer, dependency = records
@@ -2132,7 +2136,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_consuming_owner_does_not_make_nonconsuming_stale_copy_authoritative(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch
+        from otto.core.records import Record
+        from otto.records import RecordBatch
 
         (owner, consumer, dependency), texts = self._task_pack_fixture(
             ("owner", "consumer", "dep"))
@@ -2162,7 +2167,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_relationship_only_dependency_joins_current_typed_task_facts(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         (owner, consumer, dependency), texts = self._task_pack_fixture(
             ("owner", "consumer", "dep"))
@@ -2206,7 +2212,8 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_typed_relationship_does_not_borrow_other_typed_task_table(self):
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         dependency = Record(RecordRef("dependency", "DT-1"),
                             SourceLocation("deps/dt-1.md", 1), status="BLOCKED")
@@ -2244,7 +2251,8 @@ class MovedDependencyTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from otto.ids import RecordRef, SourceLocation
-        from otto.records import Record, RecordBatch, RelationshipRow
+        from otto.core.records import Record, RelationshipRow
+        from otto.records import RecordBatch
 
         owner = Record(RecordRef("project", "owner"),
                        SourceLocation("projects/owner/plan.md", 1))
@@ -2757,7 +2765,7 @@ class FakeTransport:
 
 class LiveReaderTests(unittest.TestCase):
     def test_native_header_bytes_conflict_through_real_reader(self):
-        from otto.boards import _payload_digest
+        from otto.packs.boards.boards import _payload_digest
         close = format_message(msg("m", kind="MERGED",
             body="task: HB-9\nhead: abc123\nevidence: proof-1\n"), extra_types=EXTRA)
         review = format_message(msg("r", frm="manager", frm_session="mgr-1",

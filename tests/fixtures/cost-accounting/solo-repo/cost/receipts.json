@@ -1,0 +1,20 @@
+[
+  {
+    "invocation": "inv-solo-01",
+    "account": "acct-solo-01",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "api-calls",
+    "amount": "40.00",
+    "charge": "settled"
+  },
+  {
+    "invocation": "inv-solo-02",
+    "account": "acct-solo-01",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "api-calls",
+    "amount": "2.00",
+    "charge": "settled"
+  }
+]
