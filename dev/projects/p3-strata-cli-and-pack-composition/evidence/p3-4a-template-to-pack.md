@@ -55,7 +55,18 @@ records the pre-conversion facts (selections, resource digests, entry fields,
 `tests/test_p3_4a_template_to_pack.py` replays them: **0 mismatches** — the
 selection digests, the 31/25/19/19 starter files, the effective guidance under
 overrides (including which override a pin refuses) and the replaceable answers
-are byte-identical. A fresh `otto new --template <name>` writes exactly the
+are byte-identical.
+
+The witness is re-derived, never hand-edited, by
+`tests/record_p3_4a_pre_conversion.py`: it loads the **pre-conversion** reader
+from a pinned revision (`git show b98bd550:otto/templates.py`) and runs it over
+the working tree's own resource bytes. Merging that `main` moved the bytes under
+`guidance/**` and `templates/**` the digests cover, so re-deriving on the merged
+tree keeps the comparison a proof — the converted code is compared against the
+reader it replaced, on identical inputs — instead of a tautology re-recorded
+from the converted code. The generator reproduced the original witness
+byte-for-byte when run at the branch base, the check that it re-records the same
+facts and not a new set. A fresh `otto new --template <name>` writes exactly the
 projection for every non-view path, and the views pass still owns `README.md`.
 
 Direct-pin skipping is unchanged: a pin naming the installed bundle resolves
