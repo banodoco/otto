@@ -673,12 +673,23 @@ class LiveConsumerTests(unittest.TestCase):
         return self.clone(Path(scratch.name).resolve())
 
     def test_the_vendored_bytes_are_the_consumer_s_live_blobs(self):
+        # Every vendored byte, not only the declaration: the records the
+        # preview names and the workspace's own adapter module are inputs too,
+        # and a substituted one would replay a workspace that is not this
+        # consumer's.
         checkout = self.checkout()
         for entry in BASELINES:
+            root = inputs_for(entry["otto_pin"])
+            vendored = sorted(path for path in root.rglob("*") if path.is_file())
             with self.subTest(tag=entry["tag"]):
-                blob = subprocess.run(["git", "show", f"{entry['replayed_from']}:otto.toml"],
-                                      cwd=checkout, check=True, capture_output=True).stdout
-                self.assertEqual(blob, (inputs_for(entry["otto_pin"]) / "otto.toml").read_bytes())
+                self.assertTrue(vendored, f"{root} vendors nothing")
+                for path in vendored:
+                    relative = path.relative_to(root).as_posix()
+                    with self.subTest(path=relative):
+                        blob = subprocess.run(
+                            ["git", "show", f"{entry['replayed_from']}:{relative}"],
+                            cwd=checkout, check=True, capture_output=True).stdout
+                        self.assertEqual(blob, path.read_bytes())
 
     def test_every_declaring_commit_pins_the_recorded_otto_release(self):
         checkout = self.checkout()
