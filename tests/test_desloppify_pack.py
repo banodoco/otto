@@ -35,6 +35,8 @@ What each class proves:
 * :class:`ObligationRoutingTests` and :class:`TriageOnlyTests` - the generic
   ``deslop-sweep-due`` obligation routes to exactly one owner, keeps its durable
   clock across reads, and is genuinely optional.
+* :class:`AppliedPassTests` - an applied pass whose recorded ``facts``/``chunk``
+  inputs are unchanged raises no drift obligation (PK-15-F1).
 * :class:`CompositionTests` - the two workstreams, the declared reader and view,
   the board and the binding compose with no refusals and no new authority.
 """
@@ -874,6 +876,57 @@ class ObligationRoutingTests(FixtureCase):
         self.status("--now", "2026-12-28T00:00:00+00:00")
         self.assertEqual(queue.read_text(encoding="utf-8"), before,
                          "a repeated read at the same instant changed the queue")
+
+
+class AppliedPassTests(FixtureCase):
+    """PK-15-F1: an already-applied pass with unchanged inputs owes nothing.
+
+    A shard's ``facts`` table records the pass's Facts-block and chunk digests
+    *unprefixed* (``name = "facts"``, ``name = "chunk"``: contract §12), while the
+    due core keys a fact as ``fact:<name>``. The two spellings name the same
+    input, so ``otto packs status`` re-opens the pass only when one of them really
+    moved — never as a permanent ``drift`` obligation for work already applied.
+    """
+
+    def applied_pass(self) -> "adaptations.Shard":
+        """One applied pass, recorded by the real recorder: its shard and its PR."""
+        target = self.root / "docs" / "deslop-scope.md"
+        target.parent.mkdir(parents=True)
+        target.write_text("# Scoring scope\n", encoding="utf-8")
+        shard = adaptations.Shard(
+            pack="desloppify", semantic="adopt-desloppify", state="applied",
+            prior_revision="p" * 40, prior_digest="d" * 64,
+            target_revision="t" * 40, approval="route:review-pending",
+            bindings=(adaptations.BindingInputs(
+                "deslop-policy",
+                (adaptations.Input("binding:deslop-policy", "a" * 64),)),),
+            spans=(adaptations.OwnedSpan(
+                adaptations.OwnershipKey("desloppify", "adopt-desloppify", "main",
+                                         "1", "1"),
+                "docs/deslop-scope.md", 0, 16, before="", after="# Scoring scope\n",
+                format="markdown"),),
+            triggers=("select",))
+        adaptations.record(self.root, shard, upstream="origin@v1 -> origin@v2")
+        return adaptations.load_shard(self.root, "desloppify", "adopt-desloppify")
+
+    def raised(self) -> list:
+        workspace = self.workspace()
+        return list(pack_cli._raised_obligations(self.root, workspace.config.packs,
+                                                 workspace.config))
+
+    def status(self) -> dict:
+        status, out, err = self.invoke("packs", "status", "--json")
+        self.assertEqual(status, 0, err)
+        return json.loads(out)
+
+    def test_an_applied_pass_with_unchanged_inputs_raises_no_drift_obligation(self):
+        shard = self.applied_pass()
+        self.assertEqual([item.name for item in shard.facts],
+                         [adaptations.FACTS_FACT, adaptations.CHUNK_FACT])
+        # The pack's declared sweep still routes; the applied pass owes nothing.
+        self.assertEqual([item.semantic for item in self.raised()], ["deslop-sweep-due"])
+        self.assertEqual([entry["obligation_id"] for entry in self.status()["entries"]],
+                         [OBLIGATION])
 
 
 class TriageOnlyTests(FixtureCase):
