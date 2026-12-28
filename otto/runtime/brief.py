@@ -60,6 +60,7 @@ from .context import (
 )
 
 from ..comms_inbox import inbox_view, render_inbox
+from ..task_events import REF_PREFIX, TaskState, live_task_states, overlay_brief_rows
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -511,6 +512,7 @@ def cross_dep_status(
     integration_base: str | None = None,
     cross_dep_commits: Mapping[str, str] | None = None,
     producer: str | None = None,
+    event_states: Mapping[str, TaskState] | None = None,
 ) -> str:
     """``"missing"`` | ``"open"`` | ``"off-base"`` | ``"ok"`` for a cross-project dep.
 
@@ -521,7 +523,10 @@ def cross_dep_status(
     """
     if producer_tasks_text is None:
         return "missing"
-    row = parse_tasks_table(producer_tasks_text).get(card)
+    rows = parse_tasks_table(producer_tasks_text)
+    if event_states:
+        rows = overlay_brief_rows(rows, event_states, producer or "")
+    row = rows.get(card)
     if row is None:
         return "missing"
     if not row.get("done"):
@@ -531,7 +536,7 @@ def cross_dep_status(
         sha = (cross_dep_commits.get(f"{producer}:{card}") if producer else None) \
             or cross_dep_commits.get(card)
     if not sha:
-        sha = _card_commit(producer_tasks_text, card)
+        sha = row.get("commit") or _card_commit(producer_tasks_text, card)
     if not sha or not integration_base:
         return "off-base"
     return "ok" if is_ancestor(repo_dir, sha, integration_base) else "off-base"
@@ -592,7 +597,9 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     """Render layer 2 for worker/reviewer mode. Returns ``(text, task_info, reasons)``."""
     reasons: list[str] = []
     tasks_path = _project_path(projects_root, project, "tasks.md")
-    row = tasks.get(task) if tasks else None
+    states = live_task_states(projects_root, project) or {}
+    tasks = overlay_brief_rows(tasks or {}, states, project)
+    row = tasks.get(task)
 
     if row is None:
         reasons.append(f"card {task!r} not found in tasks.md for project {project!r}")
@@ -614,13 +621,14 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
             status = cross_dep_status(
                 text, card, repo_dir=repo_dir, integration_base=integration_base,
                 cross_dep_commits=cross_dep_commits, producer=producer,
+                event_states=live_task_states(projects_root, producer),
             )
             if status == "off-base":
                 off_base.append(dep)
             elif status != "ok":
                 unmet.append(dep)
             continue
-        dep_row = tasks.get(dep) if tasks else None
+        dep_row = tasks.get(dep)
         if dep_row is None or not dep_row.get("done"):
             unmet.append(dep)
     if unmet and not allow_unmet_deps:
@@ -631,6 +639,11 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     # Fail closed: explicitly held card.
     if held_cards and task in set(held_cards) and not override_hold:
         reasons.append(f"card {task} is held (owner hold) and override_hold is not set")
+    state = states.get(task)
+    if state is not None and state.held and not override_hold:
+        reasons.append(f"card {task} is held on {REF_PREFIX}{project}"
+                       + (f" ({state.hold_reason})" if state.hold_reason else "")
+                       + " and override_hold is not set")
 
     # Fail closed: dirty worktree.
     if worktree and worktree_dirty(worktree) and not allow_dirty:
@@ -655,6 +668,10 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
                        ("inputs.md", "inputs"), ("lane brief", "lane_brief")):
         path = paths.get(key)
         lines.append(f"- **{label}:** `{path}`" if path else f"- **{label}:** _(not found)_")
+    if row.get("claimer"):
+        lines.append(f"- **Claimed by:** `{row['claimer']}`")
+    if row.get("board_ref"):
+        lines.append(f"- **Board:** {row['board_ref']}")
     if row.get("scope"):
         lines.append(f"- **Scope:** {row['scope']}")
     if row.get("proof"):
@@ -1709,8 +1726,13 @@ def render_brief(
     set. ``cross_dep_commits`` maps ``"<project>:<card>"`` (or bare ``"<card>"``)
     to a SHA when it is not written into the producer's ``tasks.md``.
 
-    The renderer is pure: identical inputs give an identical brief and an
-    identical :func:`brief_sha256`.
+    Task event refs: when the repository holding ``projects_root`` has a local
+    ``refs/otto/tasks/<project>``, its recorded completion, route override,
+    hold, claim and board link overlay the ``tasks.md`` rows (see
+    :mod:`otto.task_events`); a held card fails closed unless ``override_hold``.
+
+    The renderer writes nothing: identical inputs, including those event refs,
+    give an identical brief and an identical :func:`brief_sha256`.
     """
     routing_table = _routing.optional_routing(routing=routing, path=routing_path,
                                               workspace=workspace or otto_dir, env=env)

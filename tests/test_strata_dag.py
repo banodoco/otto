@@ -161,7 +161,8 @@ FLAT_MODULES = {
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
-               "plan plan_dates plan_changes"),
+               "plan plan_dates plan_changes "
+               "task_events"),
     "adapters": "gh git github_budget shared_reads",
     "packs:guidance": "agent_tests workstreams",
     "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",

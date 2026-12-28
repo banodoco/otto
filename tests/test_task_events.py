@@ -1,0 +1,293 @@
+"""Task event refs: real Git compare-and-swap, projection and the tasks.md bridge."""
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from otto.runtime.brief import render_brief
+from otto.task_events import (
+    PROJECTION_MARKER, TaskEvent, TaskEventConflictError, TaskEventError, TaskEventStore,
+    live_task_states, new_event, project_task_states, projection_violations,
+)
+
+
+def git(root, *args, data: bytes | None = None) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], input=data, check=True,
+                          capture_output=True).stdout.decode().strip()
+
+
+def tick(task: str, actor: str = "worker", **fields) -> TaskEvent:
+    return new_event("plan-a", task, "tick", actor, **fields)
+
+
+class TwoClones(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.origin = self.base / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        self.a = self.clone("a")
+        self.b = self.clone("b")
+
+    def clone(self, name: str) -> TaskEventStore:
+        path = self.base / name
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(path)], check=True,
+                       capture_output=True)
+        return TaskEventStore(path, "plan-a", remote="origin")
+
+    def remote_tip(self) -> str:
+        return git(self.origin, "rev-parse", "refs/otto/tasks/plan-a")
+
+    def remote_log(self) -> bytes:
+        return subprocess.run(["git", "-C", str(self.origin), "cat-file", "blob",
+                               "refs/otto/tasks/plan-a:events.jsonl"],
+                              check=True, capture_output=True).stdout
+
+    def remote_ids(self) -> list[str]:
+        return [event.event_id for event in self.a.read(self.a.remote_head())]
+
+
+class CompareAndSwapTests(TwoClones):
+    def test_creation_is_a_cas_on_absence(self):
+        first = self.a.append([tick("A-1", event_id="a1")], expected=None)
+        self.assertEqual((self.remote_tip(), self.a.head()), (first, first))
+        with self.assertRaises(TaskEventConflictError):
+            self.b.append([tick("A-2", event_id="b1")], expected=None)
+        self.assertEqual(self.remote_tip(), first)
+        self.assertIsNone(self.b.head())
+
+    def test_local_only_cas_refuses_absent_or_stale_expectation(self):
+        store = TaskEventStore(self.a.repo_dir, "plan-a")
+        first = store.append([tick("A-1", event_id="1")], expected=None)
+        with self.assertRaises(TaskEventConflictError):
+            store.append([tick("A-2", event_id="2")], expected=None)
+        second = store.append([tick("A-2", event_id="2")], expected=first)
+        with self.assertRaises(TaskEventConflictError):
+            store.append([tick("A-3", event_id="3")], expected=first)
+        self.assertEqual(store.head(), second)
+        self.assertEqual([e.event_id for e in store.read()], ["1", "2"])
+
+    def test_append_keeps_history_and_unknown_fields_byte_for_byte(self):
+        first = self.a.append([tick("A-1", event_id="1")], expected=None)
+        # A newer writer adds a field and a kind this version does not know.
+        newer = (b'{"actor":"next","event_id":"n","future_field":{"x":[1]},"kind":"teleport",'
+                 b'"plan":"plan-a","schema_version":2,"task_id":"A-1",'
+                 b'"ts":"2026-01-01T00:00:00+00:00"}\n')
+        log = self.remote_log() + newer
+        blob = git(self.a.repo_dir, "hash-object", "-w", "--stdin", data=log)
+        tree = git(self.a.repo_dir, "mktree", data=f"100644 blob {blob}\tevents.jsonl\n".encode())
+        second = git(self.a.repo_dir, "-c", "user.name=n", "-c", "user.email=n@example.invalid",
+                     "commit-tree", tree, "-p", first, "-m", "newer")
+        git(self.a.repo_dir, "push", "-q", "origin", f"{second}:refs/otto/tasks/plan-a")
+
+        third = self.b.append_with_retry([tick("A-2", event_id="2")])
+
+        self.assertTrue(self.remote_log().startswith(log))
+        self.assertEqual(git(self.origin, "rev-list", "--first-parent", third).split(),
+                         [third, second, first])
+        read = self.b.read()
+        self.assertEqual([e.event_id for e in read], ["1", "n", "2"])
+        self.assertEqual(read[1].extra, {"future_field": {"x": [1]}})
+
+    def test_contention_refuses_then_retry_merges_both_writers(self):
+        base = self.a.append([tick("A-1", event_id="base")], expected=None)
+        seen_by_b = self.b.tip()
+        self.assertEqual(seen_by_b, base)
+        won = self.a.append([tick("A-2", event_id="from-a")], expected=base)
+        mine = tick("A-3", event_id="from-b")
+
+        with self.assertRaises(TaskEventConflictError):
+            self.b.append([mine], expected=seen_by_b)
+        self.assertEqual(self.remote_tip(), won)
+        self.assertIsNone(self.b.head())
+
+        merged = self.b.append_with_retry([mine])
+        self.assertEqual(self.remote_ids(), ["base", "from-a", "from-b"])
+        self.assertEqual(git(self.origin, "rev-parse", f"{merged}^"), won)
+        self.assertEqual(self.b.head(), merged)
+
+    def test_retry_loop_recovers_from_a_race_between_read_and_push(self):
+        self.a.append([tick("A-1", event_id="base")], expected=None)
+        read_tip, raced = self.b.tip, []
+
+        def tip_then_lose():
+            """Twice, another writer lands between this writer's read and push."""
+            oid = read_tip()
+            if len(raced) < 2:
+                raced.append(self.a.append([tick("A-2", event_id=f"a{len(raced)}")],
+                                           expected=oid))
+            return oid
+
+        with patch.object(self.b, "tip", tip_then_lose):
+            with self.assertRaises(TaskEventConflictError):
+                self.b.append_with_retry([tick("A-3", event_id="from-b")], attempts=1)
+            self.b.append_with_retry([tick("A-3", event_id="from-b")], attempts=2)
+        self.assertEqual(self.remote_ids(), ["base", "a0", "a1", "from-b"])
+
+    def test_parallel_writers_lose_nothing(self):
+        stores = [self.a, self.b, self.clone("c")]
+        start, failures = threading.Barrier(len(stores)), []
+
+        def write(index, store):
+            try:
+                start.wait()
+                for number in range(3):
+                    store.append_with_retry([tick("A-1", event_id=f"{index}-{number}")],
+                                            attempts=40)
+            except BaseException as exc:  # surfaced by the assertion below
+                failures.append(exc)
+
+        threads = [threading.Thread(target=write, args=item) for item in enumerate(stores)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(failures, [])
+        self.assertEqual(sorted(self.remote_ids()),
+                         sorted(f"{i}-{n}" for i in range(3) for n in range(3)))
+
+    def test_replayed_event_is_idempotent_and_a_rewrite_is_refused(self):
+        event = tick("A-1", event_id="same")
+        first = self.a.append_with_retry([event])
+        self.assertEqual(self.b.append_with_retry([event]), first)
+        with self.assertRaises(TaskEventError):
+            self.b.append_with_retry([tick("A-2", event_id="same")])
+        self.assertEqual(self.remote_tip(), first)
+
+    def test_local_only_events_survive_a_shared_append_and_sync(self):
+        base = self.a.append([tick("A-1", event_id="base")], expected=None)
+        self.b.sync()
+        offline = TaskEventStore(self.b.repo_dir, "plan-a")
+        offline.append([tick("A-2", event_id="offline")], expected=base)
+        self.a.append_with_retry([tick("A-3", event_id="from-a")])
+
+        self.b.sync()
+        self.assertEqual([e.event_id for e in self.b.read()], ["base", "from-a", "offline"])
+        self.assertEqual(self.remote_ids(), ["base", "from-a"])
+        self.b.append_with_retry([tick("A-4", event_id="from-b")])
+        self.assertEqual(self.remote_ids(), ["base", "from-a", "offline", "from-b"])
+
+    def test_invalid_events_are_refused_before_any_write(self):
+        for bad in (dict(kind="done"), dict(ts="2026-01-01T00:00:00"),
+                    dict(ts="2026-01-01T00:00:00+02:00"), dict(commit="HEAD"),
+                    dict(kind="board_ref"), dict(task_id="a b")):
+            with self.subTest(bad=bad), self.assertRaises(TaskEventError):
+                new_event("plan-a", **{"task_id": "A-1", "kind": "tick", "actor": "w", **bad})
+        with self.assertRaises(TaskEventError):
+            self.a.append([new_event("plan-b", "A-1", "tick", "w")], expected=None)
+        for plan in ("../x", "a/b", "x.lock", ""):
+            with self.subTest(plan=plan), self.assertRaises(TaskEventError):
+                TaskEventStore(self.base, plan)
+        self.assertIsNone(self.a.remote_head())
+
+
+class ProjectionTests(unittest.TestCase):
+    def test_log_order_not_clock_time_decides_and_replays_count_once(self):
+        def event(kind, number, task="A-1", **fields):
+            return new_event("plan-a", task, kind, f"actor-{number}", event_id=str(number),
+                             ts=f"2026-01-01T00:00:{number:02d}+00:00", **fields)
+
+        log = [
+            event("claim", 9), event("tick", 1, commit="abc1234"), event("untick", 2),
+            event("tick", 3, commit="def5678"), event("hold", 4, reason="owner"),
+            event("route_override", 5, route="X"), event("board_ref", 6, board="o/r#1"),
+            event("evidence", 7), event("hold", 8, task="A-2"), event("unhold", 10, task="A-2"),
+            event("route_override", 11, task="A-2", route="N"),
+            event("route_override", 12, task="A-2"),
+        ]
+        replayed = log + [log[2]]  # a repeated untick must not undo the later tick
+        states = project_task_states(replayed)
+        self.assertEqual(states, project_task_states(log))
+        first = states["A-1"]
+        self.assertEqual(
+            (first.done, first.commit, first.held, first.hold_reason, first.route,
+             first.claimer, first.board_ref, first.last_event_ts),
+            (True, "def5678", True, "owner", "X", "actor-9", "o/r#1",
+             "2026-01-01T00:00:07+00:00"))
+        second = states["A-2"]
+        self.assertEqual((second.done, second.held, second.route), (None, False, None))
+
+    def test_generated_status_is_refused_in_tasks_md(self):
+        row = f"| A-1 x | N | — | s | p | [x] ({PROJECTION_MARKER} refs/otto/tasks/plan-a) |\n"
+        fence = "\x60\x60\x60\n"
+        found = projection_violations("# Tasks\n" + row + fence + row + fence, "p/tasks.md")
+        self.assertEqual([error.source.line for error in found], [2])
+        self.assertEqual(projection_violations("| A-1 x | N | — | s | p | [x] |\n"), [])
+
+
+HEADER = "| Task | Route | Depends on | Scope | Focused proof | Progress |\n" \
+         "|---|---|---|---|---|---|\n"
+
+
+class BriefBridgeTests(TwoClones):
+    def setUp(self):
+        super().setUp()
+        self.projects = self.a.repo_dir / "projects"
+        for name, rows in (("plan-a", "| C1 | N | — | first | proof | [ ] |\n"
+                                      "| C2 | N | C1 | second | proof | [ ] |\n"),
+                           ("plan-b", "| C9 | N | plan-a:C1 | consumer | proof | [ ] |\n")):
+            (self.projects / name).mkdir(parents=True)
+            (self.projects / name / "tasks.md").write_text(HEADER + rows, encoding="utf-8")
+        home = patch.object(Path, "home", staticmethod(lambda: self.base))
+        home.start()
+        self.addCleanup(home.stop)
+
+    def brief(self, task="C2", project="plan-a", **fields):
+        return render_brief(
+            role="worker", project=project, task=task, projects_root=self.projects,
+            tasks_text=(self.projects / project / "tasks.md").read_text(encoding="utf-8"),
+            **fields)
+
+    def record(self, task, kind, **fields):
+        self.a.append_with_retry([new_event("plan-a", task, kind, "lead", **fields)])
+
+    def test_without_a_ref_tasks_md_alone_decides(self):
+        self.assertIsNone(live_task_states(self.projects, "plan-a"))
+        result = self.brief()
+        self.assertEqual(result["reasons"], ["unmet dependencies for C2: C1"])
+
+    def test_ref_overlays_completion_route_hold_and_claim(self):
+        self.record("C1", "tick")
+        self.record("C2", "route_override", route="X")
+        self.record("C2", "claim")
+        result = self.brief()
+        self.assertTrue(result["ok"], result.get("reasons"))
+        self.assertEqual((result["task"]["route"], result["task"]["claimer"]), ("X", "lead"))
+        self.assertFalse(result["task"]["done"])  # untouched by claim and override
+
+        self.record("C2", "hold", reason="owner")
+        held = self.brief()
+        self.assertEqual(held["reasons"], [
+            "card C2 is held on refs/otto/tasks/plan-a (owner) and override_hold is not set"])
+        self.assertTrue(self.brief(override_hold=True)["ok"])
+
+        self.record("C1", "untick")
+        self.assertIn("unmet dependencies for C2: C1", self.brief(override_hold=True)["reasons"])
+
+    def test_cross_plan_dependency_uses_the_producers_recorded_commit(self):
+        git(self.a.repo_dir, "-c", "user.name=f", "-c", "user.email=f@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "work")
+        sha = git(self.a.repo_dir, "rev-parse", "HEAD")
+        kwargs = dict(task="C9", project="plan-b", repo_dir=self.a.repo_dir, pr_base=sha)
+        self.assertFalse(self.brief(**kwargs)["ok"])
+        self.record("C1", "tick", commit=sha)
+        result = self.brief(**kwargs)
+        self.assertTrue(result["ok"], result.get("reasons"))
+
+    def test_unreadable_ref_is_an_error_not_a_silent_fallback(self):
+        blob = git(self.a.repo_dir, "hash-object", "-w", "--stdin", data=b"not json\n")
+        tree = git(self.a.repo_dir, "mktree", data=f"100644 blob {blob}\tevents.jsonl\n".encode())
+        commit = git(self.a.repo_dir, "-c", "user.name=f", "-c", "user.email=f@example.invalid",
+                     "commit-tree", tree, "-m", "bad")
+        git(self.a.repo_dir, "update-ref", "refs/otto/tasks/plan-a", commit)
+        with self.assertRaises(TaskEventError):
+            self.brief()
+
+
+if __name__ == "__main__":
+    unittest.main()
