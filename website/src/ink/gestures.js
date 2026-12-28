@@ -114,7 +114,7 @@ export function listen(page, commands) {
     end()
     if(free()||e.touches.length!==1)return
     const {clientX,clientY}=e.touches[0]
-    touch={x:clientX,y:clientY,at:e.timeStamp,anchor:chapter(e.target),turn:commands.turnDirection()}
+    touch={x:clientX,y:clientY,at:e.timeStamp,anchor:chapter(e.target),turn:commands.turnDirection(e.timeStamp)}
     suppress=-Infinity
   },{passive:true})
   page.addEventListener('touchmove',e=>{

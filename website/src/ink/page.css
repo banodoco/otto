@@ -321,9 +321,9 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   * {transition:none!important}
 }
 
-/* The stage builds on a normal illustrated article. The same stills are
-   present on a deep link while ink and motion are being initialized. */
-/* Keep the print in the layout. Its bounds register the live illustration. */
+/* Show the print alone while the blank canvas is being fitted. Once the
+   ink is ready, keep the print's box to register the live illustration. */
+.starting .stage {visibility:hidden}
 .animated .still {opacity:0}
 .starting[data-start="0"] #org .still {background-image:url('/stills/opening.webp')}
 .reading #org .still {background-image:url('/stills/org.webp')}

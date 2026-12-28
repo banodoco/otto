@@ -176,8 +176,12 @@ export function read(pressFactory){
       buttons.hidden=false
       buildButtons()
     }
-    function turnDirection(){
-      if(!travel||travel.preview||travel.device==='cancel')return 0
+    let landedAt=0,landedDirection=0
+    function turnDirection(pressedAt){
+      // Input queued during the last paint still belongs to that turn.
+      // A new stroke after the paint is free to move immediately.
+      if(!travel)return pressedAt>0&&pressedAt<landedAt?landedDirection:0
+      if(travel.preview||travel.device==='cancel')return 0
       return Math.sign(arriving(travel)-departing(travel))
     }
     function drag(distance,device){
@@ -331,7 +335,7 @@ export function read(pressFactory){
       }
       if(!stopped)time+=dt
       const start=travel&&performance.now()
-      const turning=!!travel
+      const turning=travel
       if(turning)updateTurn(dt)
       if(travel)turnQuality(dt)
       else space.quality(false)
@@ -347,6 +351,10 @@ export function read(pressFactory){
         if(focus&&document.activeElement?.parentNode===buttons)locate(document.activeElement,s)
       }
       if(travel)travel.cost=performance.now()-start
+      else if(turning){
+        landedAt=performance.now()
+        landedDirection=turning.device==='cancel'?0:Math.sign(arriving(turning)-departing(turning))
+      }
       painted=true
       if(!stopped)redraw()
       else last=null

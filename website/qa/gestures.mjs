@@ -84,9 +84,9 @@ async function wheel(){
 async function phone(){
   const p=await open({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2})
   const client=await p.context().newCDPSession(p)
-  const event=(type,points)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points})
-  async function swipe(x,y,dx,dy,steps=6){
-    const touch=(type,i)=>event('touch'+type,[{id:1,x:x+dx*i/steps,y:y+dy*i/steps}])
+  const event=(type,points,timestamp)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points,timestamp})
+  async function swipe(x,y,dx,dy,steps=6,downAt){
+    const touch=(type,i)=>event('touch'+type,[{id:1,x:x+dx*i/steps,y:y+dy*i/steps}],i?undefined:downAt)
     await touch('Start',0)
     for(let i=1;i<=steps;i++)await touch('Move',i)
     await event('touchEnd',[])
@@ -123,10 +123,16 @@ async function phone(){
   await event('touchCancel',[])
   await inspect(p,seq)
   assert.equal(p.url(),address)
-  await swipe(264,705,7,-452,4)
+  await swipe(264,705,7,-298,4)
   seq.push('intent')
-  assert.ok(await p.locator('.hotspots').isHidden(),'First touch turn is underway')
-  await swipe(194,725,-10,-192,3)
+  // During a busy paint, touchstart can be dispatched after the last frame
+  // even though the finger went down before it. Reproduce that ordering
+  // with the original input timestamp, without depending on machine load.
+  const downAt=await p.evaluate(()=>document.querySelector('.hotspots').hidden&&
+    (performance.timeOrigin+performance.now())/1000)
+  assert.ok(downAt,'First touch turn is underway')
+  await inspect(p,seq)
+  await swipe(194,725,-10,-192,3,downAt)
   await inspect(p,seq)
   await swipe(122,277,-4,185)
   seq.push('org')

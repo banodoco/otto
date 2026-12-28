@@ -17,11 +17,22 @@ try {
   const [width,height,deviceScaleFactor]=vp.split('x').map(Number)
   const p=await browser.newPage({viewport:{width,height},hasTouch:width<600,isMobile:engine!=='firefox'&&width<600,deviceScaleFactor})
   await p.addInitScript(skip=>{
-    const log=window.timings={gaps:[],long:[],art:[],inputs:[],paints:[]}
+    const log=window.timings={gaps:[],long:[],art:[],inputs:[],paints:[],stageShifts:[]}
     if(window.PerformanceObserver)for(const [type,name]of [['longtask','long'],['paint','paints']]){
       if(PerformanceObserver.supportedEntryTypes.includes(type)){
         new PerformanceObserver(e=>log[name].push(...e.getEntries().map(q=>[q.startTime,q.duration,q.name]))).observe({type,buffered:true})
       }
+    }
+    // On touch devices the initial viewport can count as recent input.
+    // Check the stage itself even when the shift is excluded from CLS.
+    if(window.PerformanceObserver?.supportedEntryTypes.includes('layout-shift')){
+      new PerformanceObserver(list=>{
+        for(const entry of list.getEntries()){
+          if(entry.sources?.some(s=>s.node?.matches?.('.stage,.paper'))){
+            log.stageShifts.push([entry.startTime,entry.value])
+          }
+        }
+      }).observe({type:'layout-shift',buffered:true})
     }
     const now=()=>Math.round(performance.now())
     // Checking without worker support exercises the synchronous fallback.
@@ -58,6 +69,7 @@ try {
   await p.keyboard.press(start==='world'?'ArrowUp':'ArrowDown')
   await p.waitForTimeout(2100)
   const log=await p.evaluate(()=>window.timings)
+  if(log.stageShifts.some(([t])=>t<log.inputs[0]))errors.push('Drawing stage shifted on startup')
   const list=a=>a.map(v=>v[1]).sort((a,b)=>a-b)
   const after=list(log.gaps.filter(([t])=>t>=log.inputs[0])),before=list(log.gaps.filter(([t])=>t<log.inputs[0]))
   const p95=x=>x[Math.floor(x.length*.95)]
