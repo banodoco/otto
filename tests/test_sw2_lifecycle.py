@@ -9,6 +9,7 @@ from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import re
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -50,6 +51,10 @@ _LIMITS_SPEC = spec_from_file_location(
     "check_review_limits", Path(__file__).resolve().parents[1] / "scripts/check_review_limits.py")
 review_limits = module_from_spec(_LIMITS_SPEC)
 _LIMITS_SPEC.loader.exec_module(review_limits)
+with patch.object(sys, "path",
+                  [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+    import fleet_tasks
+    import review_budget
 COUNTED = {"stops": ("RS1", "R"), "routes": ("S", "S"), "counters": True}
 #: Otto's own counted open projection (``scripts/review-stops.toml``
 #: ``counters = true``), the form every real ``dev/projects`` review row uses.
@@ -902,6 +907,70 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         self.assertEqual(f.task_rows()[0].progress, progress)
         self.assertFalse(f.rig.sent)
+
+    def test_five_column_counted_stop_agrees_across_every_reader(self):
+        """One round, seen identically by the transition and all three scripts."""
+        f = self.fx
+        receipt = "https://github.com/banodoco/otto/issues/135#issuecomment-7760110837"
+        reservation = f"[ ] reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        labels = {"Task": "R", "Reviewer": "reviewer-2", "Round": "1",
+                  "Base": "b" * 40, "Head": HEAD, "Reservation": reservation}
+        inputs = _doc("inputs.md", **labels,
+                      **{"Review rounds": "RS1 and R, one round each (owner, recorded)."})
+        tasks = _tasks("| R Final review, one round | S | — | R | independent verdict |")
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
+                      inputs=inputs, tasks=tasks)
+        spec = {"stops": ("R",), "routes": ("S",), "counters": True}
+        # The fleet reader takes the same rows and event ref from its own layout.
+        projects = ["alpha", *(f"other-{n}" for n in range(6))]
+        brief = f.root / fleet_tasks.BRIEF
+        brief.parent.mkdir(parents=True)
+        brief.write_text(
+            f"**Lane:** {fleet_tasks.LANE}\n\n## Relationships\n\n" + TABLE + "".join(
+                f"| includes-project | project:{name} | included |\n" for name in projects))
+        for name in projects:
+            path = f.root / "dev/projects" / name / "tasks.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "**Task ids:** R.\n\n| Task / outcome | Route | Depends on | Scope | Focused proof |\n"
+                "| --- | --- | --- | --- | --- |\n| R Final review, one round | S | — | R | verdict |\n")
+
+        def readers():
+            reviews = review_limits.recorded_reviews("alpha", f.root)
+            used = review_limits.parse(inputs, tasks, spec, reviews)["R"][0]
+            done = fleet_tasks.inventory(f.root)[0]["done"]
+            return used, done
+
+        def git(command, *args):
+            if command == "show":
+                if args[0].endswith("review-stops.toml"):
+                    return ('[projects]\n"alpha" = { stops = ["R"], routes = ["S"], '
+                            'counters = true }\n')
+                return inputs if args[0].endswith("inputs.md") else tasks
+            if command == "merge-base":
+                return ""
+            if args[-1] == "--git-common-dir":
+                return str(f.root)  # the rig keeps its refs in a bare repository
+            return HEAD
+
+        request = dict(project="alpha", row="R", round=1, reviewer="reviewer-3",
+                       base="b" * 40, head=HEAD)
+        self.assertEqual(readers(), (0, False))
+        self.success(self.run_command("review-start", "alpha", "R"))
+        self.assertEqual(readers(), (0, False))
+        f.report = ReviewReport(f.request, "HOLD", receipt)
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"), tasks=tasks,
+                      inputs=_doc("inputs.md", **labels, Verdict="HOLD", Report=receipt,
+                                  Dispositions="fix R.1",
+                                  Progress=f"[ ] [HOLD 1/1]({receipt})"))
+        self.success(self.run_command("review-verdict", "alpha", "R"))
+        self.assertEqual(readers(), (1, True))
+        with patch.object(review_budget, "git", side_effect=git):
+            with self.assertRaisesRegex(ValueError, "used 1 of 1"):
+                review_budget.authority(request, fresh=True)
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#unspent")
 
     # ``task-close`` joins the authored pack to the TD terminal receipt. The
     # ``SoftwareWorkspace.observe()`` fixture used to inject the join's

@@ -1,4 +1,7 @@
-"""Read the fleet lane's plan. Nothing in a project pack confers authority."""
+"""Read the fleet lane's plan. Nothing in a project pack confers authority.
+
+Completion comes from each plan's trusted task event ref over the committed rows.
+"""
 from collections import Counter
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -10,13 +13,21 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from otto.markdown import section
+from otto.task_events import is_complete, is_consumed_hold
 from otto.templates import read_task_rows, _task_contract_errors
+
+if __package__:
+    from .check_review_limits import NO_REVIEWS, recorded_reviews
+else:
+    from check_review_limits import NO_REVIEWS, recorded_reviews
 
 
 LANE = "fleet-operations"
 ROLE = "fleet-operations-manager"
 BRIEF = Path("dev/releases/managed-workers/briefs") / f"{LANE}.md"
-HEADER = ("Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress")
+HEADER = ("Task / outcome", "Route", "Depends on", "Scope", "Focused proof")
+# A historical pack still commits the status column after the planning cells.
+HEADERS = (HEADER, HEADER + ("Progress",))
 
 
 def _read(repo, path):
@@ -61,7 +72,8 @@ def inventory(repo: Path) -> list[dict]:
     for project in _projects(_read(repo, BRIEF)):
         path = Path("dev/projects") / project / "tasks.md"
         text = _read(repo, path)
-        rows = read_task_rows(text, HEADER)
+        rows = sorted((row for header in HEADERS for row in read_task_rows(text, header)),
+                      key=lambda row: row.line)
         ids = Counter(row.task_id for row in rows)
         errors = _task_contract_errors(rows, str(path), ids)
         if errors:
@@ -73,6 +85,10 @@ def inventory(repo: Path) -> list[dict]:
             raise ValueError(f"{path}: unexpected review stops")
         if project == "fleet-qualification" and not {"FQ-0", "FQ-5"} <= ids.keys():
             raise ValueError(f"{path}: missing lead preflight or trial")
+        # Only the requested repository's own ref, never an enclosing checkout's: a
+        # checkout holds .git, a bare repository holds HEAD.
+        own = (repo / ".git").exists() or (repo / "HEAD").is_file()
+        reviews = recorded_reviews(project, repo) if own else NO_REVIEWS
         graph = TopologicalSorter()
         for row in rows:
             if row.route not in ("N", "X", "S") or not (row.outcome and row.scope and row.proof):
@@ -81,9 +97,14 @@ def inventory(repo: Path) -> list[dict]:
             if not set(deps) <= ids.keys():
                 raise ValueError(f"{path}:{row.line}: expected local dependencies")
             graph.add(row.task_id, *deps)
+            kind = _kind(project, row.task_id)
+            status = reviews.status(row.task_id, row.progress, stop=kind == "review")
+            # A review's one round is over once consumed, HOLD included: fleet
+            # packs name no fix rows, and the stop must not open again.
+            done = is_complete(status) or kind == "review" and (
+                row.task_id in reviews.rounds or is_consumed_hold(status))
             cards.append(dict(project=project, task=row.task_id, route=row.route,
-                              kind=_kind(project, row.task_id), depends_on=deps,
-                              done=row.progress.startswith("[x]"), scope=row.scope,
+                              kind=kind, depends_on=deps, done=done, scope=row.scope,
                               proof=row.proof, title=row.outcome))
         graph.prepare()  # Reject cycles even if the requested card is independent.
     return cards
