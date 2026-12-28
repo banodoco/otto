@@ -24,7 +24,7 @@ from typing import Callable, Iterable, Mapping, Union
 
 from .packs.boards.boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
-from .packs.delivery.lifecycle import CATEGORIES, DATE_ROLES
+from .core.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,

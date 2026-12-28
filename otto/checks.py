@@ -23,7 +23,7 @@ from urllib.parse import unquote
 
 from .core.task_text import LINK
 from .core.documents import matches as _matches, FENCE as _FENCE
-from .packs.delivery.lifecycle import COMPLETION_ASSESSMENT
+from .core.lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
                             RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
@@ -427,7 +427,7 @@ def _software_changes(workspace, base, batch, name):
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
     from . import records, templates
-    from .packs.delivery import lifecycle
+    from .core import lifecycle
     from .core.records import Record
     from .packs.delivery.delivery_guards import _project_done, _state
 
@@ -940,11 +940,11 @@ def _validate_row(table, owner, row, document, workspace, refs, by_path):
                                         f"column {binding.name!r} value {value.strip()!r} is "
                                         "not a declared state word")
             elif binding.type == "date":
-                from .packs.delivery.lifecycle import parse_declared_date
+                from .core.lifecycle import parse_declared_date
                 parse_declared_date(value, roles=(binding.date_role,),
                                     unset=table.unset)
             elif binding.type == "date-range":
-                from .packs.delivery.lifecycle import parse_declared_date_range
+                from .core.lifecycle import parse_declared_date_range
                 parse_declared_date_range(value, unset=table.unset)
             elif binding.type == "ref":
                 tokens = _value_tokens(value)

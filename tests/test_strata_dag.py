@@ -671,10 +671,9 @@ def _names(text: str) -> frozenset:
 
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
-checks -> packs.delivery.lifecycle
 cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
     skills.builder skills.installer templates transitions views
-config -> checks packs.boards.boards packs.delivery.lifecycle skills
+config -> checks packs.boards.boards skills
 coordination -> hosts.issue_handoff
 gh -> effects
 hosts.fleet_observer -> wake
@@ -690,7 +689,7 @@ packs.delivery.dispatch_ports -> packs.boards.boards
 packs.delivery.dispatch_state -> packs.boards.boards
 packs.delivery.work_supply -> packs.boards.checkin
 ready -> packs.boards.boards
-records -> checks packs.delivery.lifecycle
+records -> checks
 runs -> packs.delivery.delivery_guards
 runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
@@ -740,8 +739,7 @@ runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
 templates -> packs.delivery.delivery_navigation skills.documents
 transitions -> packs.delivery.delivery_guards
-views -> packs.delivery.delivery_navigation packs.delivery.lifecycle packs.guidance.workstreams
-    skills.documents
+views -> packs.delivery.delivery_navigation packs.guidance.workstreams skills.documents
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
