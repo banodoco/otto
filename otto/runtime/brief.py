@@ -44,6 +44,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from . import routing as _routing
@@ -51,12 +52,22 @@ from . import routing as _routing
 from .context import (
     BRIEF_ROLES,
     COORDINATING_ROLES,
+    DEFAULT_BRIEF_ROLE,
     LANE_ROLES,
+    RELEASE_RUBRIC_CADENCE,
+    ROLE_LADDER,
     ExecutionContext,
     HostDisk,
+    authors_card,
     canonical_role,
+    carries_release_rubric,
+    fallback_role_prose,
+    lane_orientation_for,
+    lane_scope_for,
     match_predicate,
     parse_when_predicate,
+    read_only_role,
+    release_row_label,
     resolve_check_in_policy,
 )
 
@@ -138,14 +149,12 @@ LAYER_TITLES: dict[str, str] = {
     "contract": "Proof & stop contract (layer 4)",
 }
 
-#: Structural role → route-name defaults only. The concrete model id for each
-#: route lives in a workspace's ``model-routing.yaml``, never in core: call
-#: :func:`resolve_model` (or :func:`load_model_routes`) to read that file.
-DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
-    "worker": "N",
-    "orchestrator": "N",
-    "reviewer": "review",
-}
+#: Structural role → route-name defaults only, read from the declared role ladder
+#: (:mod:`otto.runtime.context`) rather than held as a Core literal. The concrete
+#: model id for each route lives in a workspace's ``model-routing.yaml``, never in
+#: core: call :func:`resolve_model` (or :func:`load_model_routes`) to read it.
+DEFAULT_ROUTE_BY_ROLE: Mapping[str, str] = MappingProxyType(
+    {role: entry.route for role, entry in ROLE_LADDER.items() if entry.route})
 
 #: The inferred focused-test command for an otto-style workspace. A focused
 #: file pattern, never a whole-suite ``unittest discover -s tests`` run.
@@ -197,39 +206,10 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
 )
 
-#: Concise built-in fallbacks used only when the caller supplies no role prose.
-FALLBACK_ROLES: dict[str, str] = {
-    "worker": (
-        "# Role: worker\n\n"
-        "Execute one focused, well-scoped task end-to-end inside your isolated\n"
-        "worktree, prove it with the focused tests, and open one focused PR.\n"
-    ),
-    "reviewer": (
-        "# Role: reviewer\n\n"
-        "Read-only. Inspect the diff and the evidence; judge against the contract.\n"
-        "Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.\n"
-    ),
-    "orchestrator": (
-        "# Role: orchestrator\n\n"
-        "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
-        "cards, delegate, and report where each project stands and who acts next.\n"
-    ),
-    "lead": (
-        "# Role: lead\n\n"
-        "Own the release end-to-end: keep its lanes moving, rule on the decisions\n"
-        "only the lead can make, and report throughput, bottlenecks and next movers.\n"
-    ),
-    "manager": (
-        "# Role: manager\n\n"
-        "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
-        "and deliver a verified candidate with its proof attached.\n"
-    ),
-    "chairman": (
-        "# Role: chairman\n\n"
-        "Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the\n"
-        "fleet and its lanes honest, and rule on the decisions no lane can make.\n"
-    ),
-}
+#: Concise built-in fallbacks used only when the caller supplies no role prose —
+#: the declared ladder's own prose, never a Core literal.
+FALLBACK_ROLES: Mapping[str, str] = MappingProxyType(
+    {role: entry.prose for role, entry in ROLE_LADDER.items() if entry.prose})
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
 #: names no operator tool: a workspace overrides these with its own.
@@ -280,7 +260,7 @@ def load_model_routes(*, routing=None, path=None, workspace=None, env=None) -> d
     return {name: entry["model"] for name, entry in table["routes"].items()}
 
 
-def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None,
+def resolve_model(route: str | None, *, role: str = DEFAULT_BRIEF_ROLE, model: str | None = None,
                   routing=None, routing_path=None, workspace=None, env=None) -> str:
     """The exact model id for ``route``, read from the workspace's ``model-routing.yaml``.
 
@@ -304,7 +284,7 @@ def _read_text(path) -> str | None:
 
 
 def _repo_from_ref(ref: str | None) -> str | None:
-    """``banodoco/otto#174`` → ``banodoco/otto``."""
+    """``owner/repo#174`` → ``owner/repo`` (the caller supplies the ref)."""
     if not ref:
         return None
     match = re.match(r"^([\w.-]+/[\w.-]+)", str(ref).strip())
@@ -566,7 +546,7 @@ def _render_layer_role_posture(role: str, route: str, role_text: str | None,
         parts = [_strip_frontmatter(role_text).rstrip("\n")]
         applied.append("role:inline")
     else:
-        parts = [FALLBACK_ROLES.get(role, FALLBACK_ROLES["worker"]).rstrip("\n")]
+        parts = [fallback_role_prose(role).rstrip("\n")]
     if posture_text is not None:
         prose = _strip_frontmatter(posture_text).rstrip("\n")
         parts.append(f"# Posture `{route}`\n\n{prose}")
@@ -729,7 +709,7 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
     hold_items = list(owner_holds) or ["(none recorded)"]
     focus_lines = "\n".join(f"  - {item}" for item in focus_items)
     hold_lines = "\n".join(f"  - {item}" for item in hold_items)
-    guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
+    guidance = list(role_guidance) or list(lane_orientation_for(role))
 
     parts = [
         f"You are the {role} for lane `{lane}`.",
@@ -1139,7 +1119,7 @@ class LeadRubric:
     lanes: tuple[ReleaseLane, ...] = ()
     holds: tuple[str, ...] = ()
     conditions: tuple[str, ...] = ()
-    cadence: str = "3h"
+    cadence: str = RELEASE_RUBRIC_CADENCE
     machine_class: str = LEAD_MACHINE_CLASS
     machine_type: str = LEAD_MACHINE_TYPE
     machine_running: str = LEAD_MACHINE_RUNNING_COST
@@ -1225,7 +1205,7 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
         if not row or not row[0]:
             continue
         lane = _first_code(row[0]) or row[0].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+        if not lane or lane.lower() == release_row_label() or lane in table:
             continue
         table[lane] = LaneRef(
             lane=lane,
@@ -1239,7 +1219,7 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
         if len(row) < 2 or row[0].strip() != "has-lane":
             continue
         lane = row[1].split(":", 1)[-1].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+        if not lane or lane.lower() == release_row_label() or lane in table:
             continue
         table[lane] = LaneRef(lane=lane)
         order.append(lane)
@@ -1276,7 +1256,7 @@ def parse_release_conditions(text: str) -> tuple[str, ...]:
 
 def build_lead_rubric(*, workspace: str, target: str, release: str,
                       page: ReleasePage | None, holds: Sequence[str] = (),
-                      cadence: str = "3h") -> LeadRubric:
+                      cadence: str = RELEASE_RUBRIC_CADENCE) -> LeadRubric:
     """Assemble the Lead rubric from one release page and its lane briefs."""
     if page is None:
         return LeadRubric(workspace=workspace, target=target, release=release,
@@ -1628,7 +1608,7 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         "**Safety boundaries — absolute:**",
     ])
     lines.extend(f"  - {boundary}" for boundary in SAFETY_BOUNDARIES)
-    if role == "reviewer":
+    if read_only_role(role):
         lines.append("  - Read-only: never edit files, never run commands, never launch tools.")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -1638,7 +1618,7 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
 # --------------------------------------------------------------------------- #
 def render_brief(
     *,
-    role: str = "worker",
+    role: str = DEFAULT_BRIEF_ROLE,
     route: str | None = None,
     model: str | None = None,
     binding: Mapping[str, Any] | None = None,
@@ -1801,10 +1781,10 @@ def render_brief(
             resolved_route = resolved["role"]
             resolved_model = resolved["model"]
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
-    # A coordinating role with a lane gets lane scope; a generic non-orchestrator
-    # spawn that passes reference_docs keeps the bare reference view unchanged.
-    is_lane = bool(lane and role in LANE_ROLES and (role == "orchestrator"
-                                                    or reference_docs is None))
+    # A declared lane role with a lane gets lane scope; a spawn that passes
+    # reference_docs keeps the bare reference view unless the ladder declares the
+    # role ``lane_always`` (both facts live in the pack, never here).
+    is_lane = bool(lane and lane_scope_for(role, reference_docs=reference_docs))
     if plan_text is None and project and not is_lane:
         plan_text = _read_text(_project_path(projects_root, project, "plan.md"))
     branch_policy, pr_base = resolve_pr_base(
@@ -1866,11 +1846,11 @@ def render_brief(
                                          lane=lane, otto_dir=otto_dir))
 
     rubric = None
-    if canonical_role(role) == "leader":
+    if carries_release_rubric(role):
         rubric = build_lead_rubric(
             workspace=otto_dir, target=str(release or lane or otto_dir),
             release=str(release or ""), page=release_page,
-            holds=owner_holds, cadence=cadence or "3h")
+            holds=owner_holds, cadence=cadence or RELEASE_RUBRIC_CADENCE)
         scope = (scope.rstrip("\n") + "\n\n"
                  + render_lead_rubric(
                      rubric, schedule_template=(commands or {}).get("schedule_add")))
@@ -1911,7 +1891,7 @@ def render_brief(
     contract = _render_layer_contract(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
         board=board, lead_board=lead_board, lane=lane,
-        pr_base=pr_base, branch_policy=branch_policy, worker=role == "worker",
+        pr_base=pr_base, branch_policy=branch_policy, worker=authors_card(role),
         project=project, task=task, events_root=events_root,
     )
 

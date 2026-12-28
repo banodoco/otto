@@ -32,7 +32,11 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 from types import MappingProxyType
+from typing import Any
+
+from ..pack_manifest import contribution_entries, load_pack
 
 __all__ = [
     "CONTEXT_SCHEMA_VERSION",
@@ -49,6 +53,20 @@ __all__ = [
     "DISK_HYGIENE_STEPS",
     "LANE_ROLES",
     "COORDINATING_ROLES",
+    "ROLE_LADDER_CAPABILITY",
+    "RoleLadderEntry",
+    "ROLE_LADDER",
+    "role_ladder_entry",
+    "declared_role_ladder",
+    "lane_scope_for",
+    "lane_orientation_for",
+    "carries_release_rubric",
+    "release_row_label",
+    "authors_card",
+    "read_only_role",
+    "fallback_role_prose",
+    "DEFAULT_BRIEF_ROLE",
+    "RELEASE_RUBRIC_CADENCE",
     "WhenPredicate",
     "CheckInPolicy",
     "HostDisk",
@@ -66,21 +84,195 @@ __all__ = [
 
 CONTEXT_SCHEMA_VERSION = "execution-context/1"
 
+# --------------------------------------------------------------------------- #
+# the declared role ladder — pack data, read through the one loader (P3-5)
+# --------------------------------------------------------------------------- #
+#: The one contribution capability a pack declares its role ladder under. The
+#: vocabulary a brief is rendered for is *org data*: it ships as the
+#: ``guidance`` pack's ``[[contributes.role_ladder]]`` declaration and is read
+#: through the one PK-S loader (:mod:`otto.pack_manifest`), exactly as a
+#: workspace template is. Core holds no role id, alias, cadence, route letter,
+#: lane set or role prose of its own; a workspace renaming or dropping a role
+#: edits the declaration (or selects its own pack that makes one) with no Core
+#: change. Nothing here activates on load and nothing here grants authority.
+ROLE_LADDER_CAPABILITY = "role_ladder"
+#: The closed key set of one declared ladder entry.
+ROLE_LADDER_KEYS = frozenset({"id", "canonical", "cadence", "scope", "lane", "lane_always",
+                              "coordinates", "route", "release_rubric", "default_role",
+                              "authors", "read_only", "lane_orientation", "prose"})
+#: Where the shipped packs live beside this module's package (``otto/packs``).
+PACKS_ROOT = Path(__file__).resolve().parents[1] / "packs"
+
+
+@dataclass(frozen=True)
+class RoleLadderEntry:
+    """One role the organisation declares — pure data, never authority."""
+    id: str
+    canonical: str
+    cadence: str
+    scope: str
+    lane: bool = False
+    lane_always: bool = False
+    coordinates: bool = False
+    route: str = ""
+    release_rubric: bool = False
+    default_role: bool = False
+    authors: bool = False
+    read_only: bool = False
+    lane_orientation: tuple[str, ...] = ()
+    prose: str = ""
+
+
+def _ladder_entry(body: Any, where: str) -> RoleLadderEntry:
+    """Read one declared ladder entry, refusing anything unknown or malformed."""
+    if not isinstance(body, Mapping):
+        raise ValueError(f"{where} must be a table")
+    unknown = sorted(set(body) - ROLE_LADDER_KEYS)
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s): {', '.join(unknown)}")
+    role_id = body.get("id")
+    if not isinstance(role_id, str) or not role_id:
+        raise ValueError(f"{where}: id must be a non-empty string")
+
+    def text(key: str) -> str:
+        value = body.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(f"{where}: {key} must be a string")
+        return value
+
+    def flag(key: str) -> bool:
+        value = body.get(key, False)
+        if not isinstance(value, bool):
+            raise ValueError(f"{where}: {key} must be a boolean")
+        return value
+
+    orientation = body.get("lane_orientation", [])
+    if not isinstance(orientation, list) or not all(
+            isinstance(item, str) and item for item in orientation):
+        raise ValueError(f"{where}: lane_orientation must be a list of paths")
+    cadence, scope = text("cadence"), text("scope")
+    if cadence and not scope:
+        raise ValueError(f"{where}: a cadence needs the scope its window reads")
+    return RoleLadderEntry(
+        id=role_id, canonical=text("canonical") or role_id, cadence=cadence, scope=scope,
+        lane=flag("lane"), lane_always=flag("lane_always"), coordinates=flag("coordinates"),
+        route=text("route"), release_rubric=flag("release_rubric"),
+        default_role=flag("default_role"), authors=flag("authors"), read_only=flag("read_only"),
+        lane_orientation=tuple(orientation), prose=text("prose"))
+
+
+def declared_role_ladder(*packs: Any) -> Mapping[str, RoleLadderEntry]:
+    """Every role the named packs declare, in declaration order.
+
+    The wheel's own packs (:data:`PACKS_ROOT`) are the base layer and a caller's
+    composed pack directories shadow them, the compose order every reader uses;
+    each pack directory is read through the loader
+    (:func:`otto.pack_manifest.load_pack`), so there is no second loader and no
+    Core special case. A caller that names no pack still reads the shipped
+    ``guidance`` declaration, so Core always renders a complete vocabulary.
+    """
+    entries: dict[str, RoleLadderEntry] = {}
+    roots = [*sorted(PACKS_ROOT.glob("*/")), *(Path(pack).resolve() for pack in packs)]
+    for root in roots:
+        manifest = load_pack(root)
+        declaration = manifest.contributes.get(ROLE_LADDER_CAPABILITY)
+        if declaration is None:
+            continue
+        for name, body, where in contribution_entries(ROLE_LADDER_CAPABILITY, declaration):
+            entry = _ladder_entry(body, f"{manifest.root.name}/pack.toml contributes."
+                                        f"{ROLE_LADDER_CAPABILITY}.{where}")
+            if name != entry.id:
+                raise ValueError(f"{manifest.root.name}/pack.toml contributes."
+                                 f"{ROLE_LADDER_CAPABILITY}.{where}: declared id "
+                                 f"{entry.id!r} does not name the entry")
+            entries[entry.id] = entry
+    return MappingProxyType(entries)
+
+
+#: The declared ladder itself, keyed by brief role id, in declaration order.
+ROLE_LADDER: Mapping[str, RoleLadderEntry] = declared_role_ladder()
+
 #: The role ids a brief may render scoped execution policy for -- the workspace's
 #: declared roles. ``lead`` is the brief's spelling of the guidance ``leader``
 #: role; ``chairman`` is the machinery/fault-escalation role (see
 #: :data:`ROLE_ALIASES`).
-BRIEF_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager", "worker", "reviewer",
-                                "chairman")
-ROLE_ALIASES: Mapping[str, str] = MappingProxyType({"lead": "leader"})
+BRIEF_ROLES: tuple[str, ...] = tuple(ROLE_LADDER)
+ROLE_ALIASES: Mapping[str, str] = MappingProxyType(
+    {role: entry.canonical for role, entry in ROLE_LADDER.items()
+     if entry.canonical != role})
 
 #: Roles a lane scope may be rendered for: each coordinates rather than authors
-#: one card, so ``lane`` selects lane scope for them (an orchestrator always did).
-LANE_ROLES: tuple[str, ...] = ("lead", "orchestrator", "manager")
+#: one card, so ``lane`` selects lane scope for them (one role always did).
+LANE_ROLES: tuple[str, ...] = tuple(role for role, entry in ROLE_LADDER.items() if entry.lane)
 
 #: The guidance roles whose brief carries the per-project execution-policy
 #: breakdown — the same taxonomy in canonical guidance-role spelling.
-COORDINATING_ROLES: tuple[str, ...] = ("leader", "orchestrator", "manager")
+COORDINATING_ROLES: tuple[str, ...] = tuple(entry.canonical for entry in ROLE_LADDER.values()
+                                            if entry.coordinates)
+
+#: The role a bare launch renders when the caller names none.
+DEFAULT_BRIEF_ROLE: str = next((entry.id for entry in ROLE_LADDER.values()
+                                 if entry.default_role), "")
+
+#: The cadence the release-rubric role's own check-in runs on.
+RELEASE_RUBRIC_CADENCE: str = next((entry.cadence for entry in ROLE_LADDER.values()
+                                    if entry.release_rubric and entry.cadence), "")
+
+
+def role_ladder_entry(role: str) -> RoleLadderEntry | None:
+    """The declared entry for a brief role, or ``None`` for an undeclared one."""
+    return ROLE_LADDER.get(str(role))
+
+
+def lane_scope_for(role: str, *, reference_docs: object = None) -> bool:
+    """Whether ``role`` renders lane scope, from the declared ladder alone.
+
+    A declared lane role takes lane scope; the one that is declared
+    ``lane_always`` takes it even when the caller supplied reference docs, so
+    the distinction lives in the data rather than in a Core role literal.
+    """
+    entry = role_ladder_entry(role)
+    return bool(entry is not None and entry.lane
+                and (entry.lane_always or reference_docs is None))
+
+
+def lane_orientation_for(role: str) -> tuple[str, ...]:
+    """The docs a lane brief for ``role`` orients on when the caller names none."""
+    entry = role_ladder_entry(role)
+    return entry.lane_orientation if entry is not None else ()
+
+
+def carries_release_rubric(role: str) -> bool:
+    """Whether ``role``'s brief carries the release launch rubric."""
+    entry = role_ladder_entry(role)
+    return bool(entry is not None and entry.release_rubric)
+
+
+def release_row_label() -> str:
+    """The role id the release page's ``Lanes`` table labels the release row with."""
+    entry = next((item for item in ROLE_LADDER.values() if item.release_rubric), None)
+    return entry.id if entry is not None else ""
+
+
+def authors_card(role: str) -> bool:
+    """Whether ``role`` works one card and opens its PR."""
+    entry = role_ladder_entry(role)
+    return bool(entry is not None and entry.authors)
+
+
+def read_only_role(role: str) -> bool:
+    """Whether ``role``'s brief is read-only."""
+    entry = role_ladder_entry(role)
+    return bool(entry is not None and entry.read_only)
+
+
+def fallback_role_prose(role: str) -> str:
+    """The declared launch prose for ``role``, falling back to the first declared."""
+    entry = role_ladder_entry(role)
+    if entry is not None and entry.prose:
+        return entry.prose
+    return next((item.prose for item in ROLE_LADDER.values() if item.prose), "")
+
 
 #: The only two dispatch modes. ``programmatic`` demands a trusted dispatcher.
 DISPATCH_MODES: tuple[str, ...] = ("manual", "programmatic")
@@ -369,20 +561,14 @@ def match_predicate(pred: str | WhenPredicate, ctx: ExecutionContext,
 # --------------------------------------------------------------------------- #
 # check-in policy
 # --------------------------------------------------------------------------- #
-#: Default cadence per guidance role when the run declares none (narrower wins).
-DEFAULT_CHECK_IN_CADENCE: Mapping[str, str] = MappingProxyType({
-    "leader": "3h",
-    "orchestrator": "1h",
-    "manager": "1h",
-})
+#: Default cadence per guidance role when the run declares none (narrower wins),
+#: read from the declared ladder rather than held as a Core literal.
+DEFAULT_CHECK_IN_CADENCE: Mapping[str, str] = MappingProxyType(
+    {entry.canonical: entry.cadence for entry in ROLE_LADDER.values() if entry.cadence})
 
 #: What each role's check-in window actually reads.
-CHECK_IN_SCOPE: Mapping[str, str] = MappingProxyType({
-    "manager": "the assigned project's cards, workers and pull requests",
-    "orchestrator": "cross-project lane flow, dispatch and lane friction",
-    "leader": ("release and workspace throughput, cross-lane bottlenecks, "
-               "systemic fixes and owner rulings"),
-})
+CHECK_IN_SCOPE: Mapping[str, str] = MappingProxyType(
+    {entry.canonical: entry.scope for entry in ROLE_LADDER.values() if entry.cadence})
 
 #: The four bias-to-action questions every continuing check-in answers.
 #: ``{window}`` interpolates the declared cadence.
