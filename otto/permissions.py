@@ -139,6 +139,10 @@ ANY = "*"
 DEFAULT_ROLES = ("worker", "orchestrator", "lead", "chairman", "owner")
 #: The level each ``ask_*`` decision addresses, in the shipped vocabulary.
 DEFAULT_ASK_LEVEL = {ASK_LEAD: "lead", ASK_CHAIRMAN: "chairman"}
+#: The rank each ``ask_*`` decision addresses in the shipped ladder. A rename
+#: keeps them, so this is the one fact an alternative vocabulary must preserve.
+DEFAULT_ASK_RANK = MappingProxyType(
+    {decision: DEFAULT_ROLES.index(role) for decision, role in DEFAULT_ASK_LEVEL.items()})
 
 
 @dataclass(frozen=True)
@@ -150,8 +154,12 @@ class RoleVocabulary:
     *guidance* vocabulary a brief renders is a different fact, owned by the
     ``guidance`` pack (``otto.runtime.context``'s declared role ladder); this is
     the *authorization* vocabulary, and it deliberately never comes from a
-    selectable pack. A vocabulary can only rename the ladder: the precedence
-    order, the four gates and the shipped defaults are not fields of it.
+    selectable pack. A vocabulary can only **rename** the ladder - a one-to-one
+    relabelling that keeps every role's rank and, above all, the rank each
+    ``ask_*`` addresses: re-ranking the ladder (swapping the escalation targets)
+    or collapsing its custody (addressing an ``ask_*`` at the owner, or reshaping
+    the ladder) is refused here. The precedence order, the four gates and the
+    shipped defaults are not fields of it.
     """
     roles: tuple[str, ...] = DEFAULT_ROLES
     ask_level: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_ASK_LEVEL))
@@ -172,6 +180,17 @@ class RoleVocabulary:
                 raise ValueError(
                     f"role vocabulary: {decision!r} addresses {target!r}, which is not one "
                     f"of {roles}")
+        if len(roles) != len(DEFAULT_ROLES):
+            raise ValueError(
+                "role vocabulary must rename the shipped ladder, not reshape it: "
+                f"expected the {len(DEFAULT_ROLES)} roles {DEFAULT_ROLES}, got {roles}")
+        for decision, target in ask_level.items():
+            if roles.index(target) != DEFAULT_ASK_RANK[decision]:
+                raise ValueError(
+                    f"role vocabulary: {decision!r} addresses {target!r} at rank "
+                    f"{roles.index(target)}, but the shipped ladder addresses it at rank "
+                    f"{DEFAULT_ASK_RANK[decision]} ({DEFAULT_ASK_LEVEL[decision]!r}): a "
+                    "rename may never re-rank or collapse the escalation")
         object.__setattr__(self, "roles", roles)
         object.__setattr__(self, "ask_level", MappingProxyType(ask_level))
 
@@ -919,7 +938,7 @@ def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_comm
         declaration = _read_declaration(root)
     enrolled = declaration_source(declaration)
     if enrolled is None:
-        return packaged_permissions(), None
+        return packaged_permissions(vocabulary=vocabulary), None
     if ref is not None:
         return load_permissions(ref, repo=root, path=enrolled, trusted_commit=trusted_commit,
                                 vocabulary=vocabulary)
@@ -1081,9 +1100,37 @@ notify = "interrupt"
 """
 
 
+def _renamed_packaged(vocabulary):
+    """The packaged declaration table with each actor renamed to *vocabulary*'s own.
+
+    The packaged text names the **shipped** ladder's roles (``worker`` …
+    ``owner``). A trusted :class:`RoleVocabulary` is a one-to-one rename of that
+    ladder, so the same policy is read by resolving each shipped actor as the role
+    at the equivalent rank - never by re-authoring the ledger. ``RoleVocabulary``
+    has already refused any vocabulary that is not such a rename.
+    """
+    data = tomllib.loads(PACKAGED_PERMISSIONS_TOML)
+    rename = dict(zip(DEFAULT_ROLES, vocabulary.roles))
+    for entry in data.get("rules", ()):
+        if entry["actor"] != ANY:
+            entry["actor"] = rename[entry["actor"]]
+    return data
+
+
 def packaged_permissions(*, vocabulary=None) -> PermissionLedger:
-    """The shipped defaults: the nested pyramid, parsed from the packaged text."""
-    return parse_source(PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
+    """The shipped defaults: the nested pyramid, parsed from the packaged text.
+
+    ``vocabulary`` is the trusted role ladder the policy is read under; ``None``
+    is the shipped default, byte-for-byte. A caller that renamed its ladder hands
+    its :class:`RoleVocabulary`, and the *same* packaged policy is read as that
+    ladder's one-to-one rename: every actor resolves to the role holding the
+    equivalent rank, so the packaged ledger - not a second, separately authored
+    one - is exercised under the rename.
+    """
+    if vocabulary is None or vocabulary is SHIPPED_VOCABULARY:
+        return parse_source(PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
+    return parse_permissions(_renamed_packaged(vocabulary),
+                             source_text=PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
 
 
 def owner_only_gates(ledger) -> tuple:
@@ -2021,9 +2068,15 @@ def render_ledger(ledger, *, note=None):
 
 
 def apply_mutation_text(text, request, *, by, approval=None, approval_store=None,
-                        at=None, note=None):
-    """Read ``text``, apply one mutation, and return ``(new_text, status)``."""
-    ledger = parse_source(text)
+                        at=None, note=None, vocabulary=None):
+    """Read ``text``, apply one mutation, and return ``(new_text, status)``.
+
+    ``vocabulary`` is the trusted role ladder ``text`` is written in; ``None`` is
+    the shipped default. A caller whose ladder is renamed passes it so the text is
+    reparsed - and the mutation authorized - under that same rename, never the
+    default.
+    """
+    ledger = parse_source(text, vocabulary=vocabulary)
     new_ledger, status = mutate(ledger, request, by=by, approval=approval,
                                 approval_store=approval_store, at=at)
     return render_ledger(new_ledger, note=note), status
@@ -2065,8 +2118,14 @@ def verify_fences(ledger, *, platform, broker):
     A source that is unavailable, or a rule outside every source's declared
     coverage, is refused rather than guessed at, so offline fixture validation
     stays separate from an authenticated live check.
+
+    The comparison is read under the **ledger's own** vocabulary: the packaged
+    default is resolved as the same one-to-one rename, and a wildcard rule's
+    fallback is the lowest role of that ladder (``worker`` in the shipped one) -
+    never the shipped default and never a literal ``worker``.
     """
     findings = []
+    vocabulary = ledger.vocabulary
     sources = (platform, broker)
     for source in sources:
         if not source.available:
@@ -2076,7 +2135,7 @@ def verify_fences(ledger, *, platform, broker):
     if findings:
         return tuple(findings)
 
-    packaged = packaged_permissions()
+    packaged = packaged_permissions(vocabulary=vocabulary)
     for rule in ledger.rules:
         if rule.supersedes is not None:
             continue
@@ -2099,7 +2158,8 @@ def verify_fences(ledger, *, platform, broker):
                         f"rule {rule.id!r} grants {action!r}, which {blocking[0].name} "
                         "actually blocks"))
         for action in matched:
-            default = packaged.resolve(rule.actor if rule.actor != ANY else "worker", action)
+            fallback = vocabulary.roles[0]
+            default = packaged.resolve(rule.actor if rule.actor != ANY else fallback, action)
             if (default.decision == GO and rule.decision != GO
                     and rule.decision != OWNER_ONLY):
                 findings.append(FenceFinding(
