@@ -159,7 +159,7 @@ class Stalls(Case):
         self.assertNotIn('NO RECORDED ACTION', text)
         self.assertIn('acting: unknown', text)
         self.assertIn('NEEDS YOU  unread (1 board)', text)
-        self.assertIn('WAITING ON  unread (1 board)', text)
+        self.assertIn('OWED BY OTHERS  unread (1 board)', text)
 
     def test_a_silent_lane_with_nothing_recorded_says_so_when_every_board_was_read(self):
         result = self.pulse(Github())
@@ -344,7 +344,7 @@ class Budget(Case):
             self.assertLessEqual(set(row['action_ids']), kept)
         self.assertEqual(document['summary']['windows'][-1]['merged_product'], 699)
         self.assertEqual((len(result.changes), len(result.interventions)), (699, 2000))
-        self.assertIn('LANDED  699 merges in 24h', render_pulse(result))
+        self.assertIn('LANDED  699 = 699 product + 0 records', render_pulse(result))
 
 
 class Authority(Case):
