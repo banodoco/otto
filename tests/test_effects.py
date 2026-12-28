@@ -944,16 +944,18 @@ class FakeGh:
     def api(self, command):
         test = self.test
         test.assertEqual(command[2:4], ["--hostname", "github.com"])
-        test.assertEqual(len(command), 5)
+        paginate = len(command) == 6 and command[5] == "--paginate"
+        if not paginate:
+            test.assertEqual(len(command), 5)
         path, _, query = command[4].partition("?")
         query = dict(pair.split("=", 1) for pair in query.split("&") if pair)
         state = test.load()
         if path == "/repos/" + REPO:
             return FakeGhResult(0, json.dumps({"full_name": REPO}))
         if path == ISSUES:
-            return self.page(state["issues"], query)
+            return self.all_pages(state["issues"], query) if paginate else self.page(state["issues"], query)
         if path == COMMENTS:
-            return self.page(state["comments"], query)
+            return self.all_pages(state["comments"], query) if paginate else self.page(state["comments"], query)
         if path.startswith(ISSUES + "/comments/") and path.rsplit("/", 1)[-1].isdigit():
             comment_id = int(path.rsplit("/", 1)[-1])
             for item in state["comments"]:
@@ -971,6 +973,14 @@ class FakeGh:
     def page(items, query):
         per, number = int(query.get("per_page", "30")), int(query.get("page", "1"))
         return FakeGhResult(0, json.dumps(items[per * (number - 1):per * number]))
+
+    @staticmethod
+    def all_pages(items, query):
+        per = int(query.get("per_page", "30"))
+        if not items:
+            return FakeGhResult(0, "[]")
+        chunks = [json.dumps(items[i:i + per]) for i in range(0, len(items), per)]
+        return FakeGhResult(0, "".join(chunks))
 
     def issue(self, command):
         test = self.test
@@ -1680,6 +1690,36 @@ class GhCliTransportTests(unittest.TestCase):
         replay_run_api = [c[4] for c in self.load()["calls"][after_needed:] if c[1] == "api"]
         self.assertIn(f"{ISSUES}/comments/5250", replay_run_api)
         self.assertFalse(any(path.startswith(COMMENTS) for path in replay_run_api))
+
+    def test_candidates_scans_large_board_in_one_paginated_gh_api_call(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}" + (f"\n\n{MARK}" if i == 249 else ""),
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, {"body": "msg\n\n" + MARK}, MARK, issues=False
+        )
+        found = transport.candidates(None)
+        self.assertEqual([item["id"] for item in found], [5249])
+        api_calls = [c for c in self.load()["calls"] if c[1] == "api"]
+        self.assertEqual(len(api_calls), 1)
+        self.assertEqual(api_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate"])
+
+    def test_paginated_candidates_rejects_malformed_stream_fail_closed(self):
+        for bad in ("", "   ", '{"not": "a list"}', "[{}]garbage", json.dumps([{}] * 101)):
+            with self.assertRaises(ValueError):
+                self.effects._parse_gh_paginated_pages(bad)
+        with patch.object(self.effects, "_gh_run", return_value=(4, "[]")):
+            with self.assertRaisesRegex(ValueError, "could not be verified"):
+                self.effects._github_cli_api_pages(COMMENTS + "?per_page=100")
 
     def test_direct_comment_readback_rejects_cross_issue_spoof(self):
         from otto.send import Destination, SendSpec, content_digest
