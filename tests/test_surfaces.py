@@ -1,14 +1,20 @@
 """Output evidence: records, PRs and push-only work all use change identity."""
+from functools import partial
+import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from otto import gh
 from otto.config import load_workspace
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
 from otto.cli import _read_pulse as read_pulse
+from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.pulse import _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
 from otto.surfaces import PAGE_CAP, classify, repository_changes
@@ -460,3 +466,177 @@ steps = { draft = "in-progress", submitted = "in-review", approved = "accepted",
         earlier = read_pulse(workspace, read=read, at=WINDOW.start, window='3h')
         self.assertEqual(earlier['verdict'], 'UNKNOWN')
         self.assertEqual(earlier['output']['in_review'], [])
+
+
+def tier_graph():
+    """Numbered and named projects, a card id two projects share, and a pack lane."""
+    return ScopeGraph(
+        'workspace:fixture', {}, {'lane:pack-integration': ['project:packs']},
+        {'project:packs': ['task:packs/PK-15', 'task:packs/RT1', 'task:packs/F-6'],
+         'project:pulse': ['task:pulse/UP-5'],
+         'project:strata': ['task:strata/P3-3', 'task:strata/RT1'],
+         'project:09': ['task:09/1']},
+        {'project:packs': ['lane:pack-integration']})
+
+
+class AttributionTiers(unittest.TestCase):
+    POLICIES = parse_policy({'aliases': {'feat/pulse-*': 'pulse', 'feat/shared-*': 'pulse',
+                                         'feat/*-all': 'strata'}})
+
+    def placed(self, branch, *, base='main', title='', files=(), proofs=None, repository=Repository('org/app')):
+        row = pull(1, branch, base=base)
+        row['title'] = title
+        changes, errors = repository_changes(
+            repository, read_pages([row], files={1: files}), dates=tips, since=WINDOW.start,
+            end=WINDOW.end, graph=tier_graph(), proofs=proofs or {}, policies=self.POLICIES)
+        self.assertEqual(errors, [])
+        change, = changes
+        return change.scope, change.attribution_basis
+
+    def test_branch_evidence_places_a_change_in_precedence_order(self):
+        cases = {
+            'release/19/plan-09': ('project:09', 'release-plan-branch'),
+            'release/19/plan-09-fix-up5': ('project:09', 'release-plan-branch'),
+            'fix/PK-15-engine': ('task:packs/PK-15', 'card-id'),
+            'feat/up5-live': ('task:pulse/UP-5', 'card-id'),
+            'feat/up-5-live': ('task:pulse/UP-5', 'card-id'),
+            'lane/p3-3a-lift': ('project:strata', 'card-id'),
+            'feat/pulse-render': ('project:pulse', 'alias'),
+            'feat/pulse-p3-3': ('task:strata/P3-3', 'card-id'),
+            'task/pulse/pk-15': ('project:pulse', 'scope-branch'),
+            # A lane is not a project: a card may name one, otherwise the lane stands.
+            'pack-integration/pk-15-pin': ('task:packs/PK-15', 'card-id'),
+            'pack-integration/rt1-fixes': ('lane:pack-integration', 'scope-branch'),
+            # Nothing names exactly one owner.
+            'fix/rt1-taste': (None, 'unplaced'),
+            'fix/pk-15-and-up5': (None, 'unplaced'),
+            'records/p4-f6-cadence': (None, 'unplaced'),
+            'feat/shared-all': (None, 'unplaced'),
+        }
+        for branch, expected in cases.items():
+            with self.subTest(branch=branch):
+                self.assertEqual(self.placed(branch), expected)
+
+    def test_a_merge_base_names_the_plan_and_a_proof_outranks_every_name(self):
+        self.assertEqual(self.placed('feat/x', base='release/19/plan-09'),
+                         ('project:09', 'release-plan-branch'))
+        self.assertEqual(self.placed('fix/pk-15', proofs={('org/app', 'h1'): 'task:pulse/UP-5'}),
+                         ('task:pulse/UP-5', 'proof'))
+
+    def test_a_title_never_places_a_change(self):
+        self.assertEqual(self.placed('feat/unlabelled', title='PK-15: pulse engine'), (None, 'unplaced'))
+
+    def test_files_place_only_a_change_touching_exactly_one_project_folder(self):
+        app = Repository('org/app', control=('dev/**',))
+        one = ['dev/projects/packs/tasks.md', 'src/x.py']
+        self.assertEqual(self.placed('feat/x', files=one, repository=app),
+                         ('project:packs', 'single-project-files'))
+        self.assertEqual(self.placed('feat/x', files=['plans/09-install/plan.md'],
+                                     repository=Repository('org/plan', role='control')),
+                         ('project:09', 'single-project-files'))
+        for files in ([*one, 'dev/projects/pulse/plan.md'], [*one, 'dev/projects/gone/plan.md'],
+                      ['src/x.py', 'dev/projects/README.md']):
+            with self.subTest(files=files):
+                self.assertEqual(self.placed('feat/x', files=files, repository=app), (None, 'unplaced'))
+        # A product repository's own projects/ folder is not a workspace record.
+        self.assertEqual(self.placed('feat/x', files=['projects/packs/a.py']), (None, 'unplaced'))
+
+
+class FakeGh:
+    """The ``gh`` subprocess seam for one repository read in bulk."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, command, text=''):
+        endpoint = command[-1]
+        if endpoint != 'graphql':
+            self.calls.append(endpoint)
+            return self.rest(endpoint)
+        query = json.loads(text)
+        kind, data, code = self.graphql(query['query'], query['variables'])
+        self.calls.append(kind)
+        payload = {'data': {'repository': data}}
+        if code:
+            payload['errors'] = [{'message': 'could not resolve'}]
+        return subprocess.CompletedProcess(command, code, json.dumps(payload), '')
+
+    def rest(self, endpoint):
+        headers = ''
+        if '/activity' in endpoint:
+            def event(branch, sha, kind='push', at='10:30'):
+                return dict(ref=f'refs/heads/{branch}', after=sha, activity_type=kind,
+                            timestamp=f'2026-12-10T{at}:00Z')
+            if 'after=' in endpoint:
+                body = [event('old', 'old', at='01:00')]
+            else:
+                body = [event('gone', '0', 'branch_deletion'), event('pushed', 'new'),
+                        event('gone', 'dead'), event('pushed', 'earlier'), event('lost', 'lost')]
+                headers = 'Link: <https://api.github.com/repositories/1/activity?after=2>; rel="next"\n'
+        elif '/pulls/2/files' in endpoint:
+            body = [dict(filename='dev/moved.py', previous_filename='src/moved.py')]
+        elif '/compare/main...new' in endpoint:
+            body = {'files': [dict(filename='src/new.py')]}
+        else:
+            raise AssertionError(endpoint)
+        return subprocess.CompletedProcess([], 0, f'HTTP/2.0 200\n{headers}\n{json.dumps(body)}', '')
+
+    def graphql(self, query, variables):
+        if 'pullRequests(' in query:
+            def node(number, draft, merged):
+                return dict(number=number, title=f'Title {number}', url=f'https://example/{number}',
+                            isDraft=draft, createdAt='2026-12-10T09:10:00Z', updatedAt='2026-12-10T10:00:00Z',
+                            closedAt=merged, mergedAt=merged, headRefName=f'b{number}', headRefOid=f'h{number}',
+                            baseRefName='main', headRepository={'nameWithOwner': 'org/app'},
+                            author={'login': 'ada'}, mergedBy={'login': 'lin'} if merged else None)
+            nodes = [node(1, True, None), node(2, False, '2026-12-10T10:00:00Z')]
+            open_only = variables['states'] == ['OPEN']
+            return ('open' if open_only else 'pulls',
+                    {'pullRequests': {'nodes': nodes[:1] if open_only else nodes,
+                                      'pageInfo': {'hasNextPage': False, 'endCursor': None}}}, 0)
+        if 'compare(' in query:
+            # The second head is gone: GraphQL answers the others beside an error.
+            return 'compare', {'c0': {'compare': {'aheadBy': 2}}, 'c1': {'compare': None}}, 1
+
+        def files(path, change='MODIFIED'):
+            return {'files': {'pageInfo': {'hasNextPage': False},
+                              'nodes': [{'path': path, 'changeType': change}]}}
+        return 'files', {'p1': files('dev/only.md'), 'p2': files('dev/moved.py', 'RENAMED')}, 0
+
+
+class BatchedReads(unittest.TestCase):
+    APP = Repository('org/app', control=('dev/**',))
+
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        patched = mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def observe(self, gh_run, source=None):
+        return repository_changes(self.APP, partial(gh.read, run=gh_run, scope='test'), dates=tips,
+                                  since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={}, source=source)
+
+    def test_the_live_reader_reads_drafts_people_renames_and_pushed_branches(self):
+        run = FakeGh()
+        changes, errors = self.observe(run)
+        rows = {(c.id, c.step): c for c in changes}
+        draft = rows['org/app#1', 'in-review']
+        self.assertEqual((draft.draft, draft.title, draft.url, draft.author, draft.merger, draft.pr_number),
+                         (True, 'Title 1', 'https://example/1', 'ada', '', 1))
+        self.assertEqual(draft.role, 'control')
+        landed = rows['org/app#2', 'live']
+        # Renaming product code into control paths still ships product.
+        self.assertEqual((landed.draft, landed.merger, landed.role), (False, 'lin', 'deliverable'))
+        self.assertEqual([c.branch for c in changes if c.step == 'in-progress'], ['pushed'])
+        self.assertEqual(errors, ['org/app: cannot compare main...lost'])
+        self.assertFalse([call for call in run.calls if '/branches' in call])
+
+    def test_workspaces_sharing_a_source_read_its_listings_once(self):
+        run = FakeGh()
+        source = gh.RepositoryBatch('org/app', run=run, scope='test')
+        first, second = self.observe(run, source), self.observe(run, source)
+        self.assertEqual(first, second)
+        self.assertEqual([run.calls.count(kind) for kind in ('pulls', 'open')], [1, 1])
+        self.assertEqual(sum('/activity' in call for call in run.calls), 2)  # two pages, once
