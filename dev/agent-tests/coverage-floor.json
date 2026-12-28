@@ -1,17 +1,18 @@
 {
-  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured an initial covered set; `tested_workstreams` is the covered set kept current, and `allowed_untested` is the workstream set permitted to stay uncovered. PK-13a added manage-packs.md and author-pack.md as tested, and PK-13b added adapt-pack.md and rebase-pack.md. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
+  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured an initial covered set; `tested_workstreams` is the covered set kept current, and `allowed_untested` is the workstream set permitted to stay uncovered. PK-13a added manage-packs.md and author-pack.md as tested, and PK-13b added adapt-pack.md and rebase-pack.md; the pulse role check-in cases added chairman-meta-checkin.md. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
   "workstreams_dir": "guidance/workstreams",
   "cases_dir": "dev/agent-tests/cases",
   "floor": {
-    "measured": "Surface B(b) + PK-13a + PK-13b",
-    "tested": 15,
+    "measured": "Surface B(b) + PK-13a + PK-13b + the pulse role check-in cases",
+    "tested": 16,
     "total": 41,
-    "ratio": 0.3659
+    "ratio": 0.3902
   },
   "tested_workstreams": [
     "adapt-pack.md",
     "author-pack.md",
     "boards.md",
+    "chairman-meta-checkin.md",
     "check-in.md",
     "declare-a-command.md",
     "green.md",
@@ -33,7 +34,6 @@
     "calibration-capture.md",
     "calibration-review.md",
     "calibration-run.md",
-    "chairman-meta-checkin.md",
     "codebase-inventory.md",
     "coordination.md",
     "farm-worker-tasks.md",
