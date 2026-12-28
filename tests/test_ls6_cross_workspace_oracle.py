@@ -68,7 +68,7 @@ WITNESSES = ("otto-dev", "astrid-dev", "non-software")
 SOFTWARE_WITNESSES = ("otto-dev", "astrid-dev")
 NON_SOFTWARE = "non-software"
 #: The clauses this module executes; the oracle declares exactly these.
-EXECUTED = ("row-grammar", "supply-order", "feedback-routing", "trusted-authority")
+EXECUTED = ("row-grammar", "supply-order", "feedback-routing", "trusted-delegation")
 SOFTWARE_CLAUSES = ("software-behaviour", "non-software-literals")
 DECISION_HEADING = "## Owner decisions"
 LEDGER_PATH = ".otto/permissions.toml"
@@ -132,7 +132,7 @@ def declared_ledger(probe: str) -> str:
     The content address is the address of the declared rule, not an expectation:
     the expectation (refused or authorized) is declared in the oracle.
     """
-    probes = ORACLE["probes"]["trusted-authority"]
+    probes = ORACLE["probes"]["trusted-delegation"]
     address = permissions.rule_content_hash(permissions.parse_source(probes["base_rule"]).rules[0])
     return probes["base_rule"] + "\n" + probes[probe].replace("{base_hash}", address)
 
@@ -181,8 +181,8 @@ def carried_ledger_outcome(name: str) -> str:
         root = Path(folder)
         shutil.copyfile(witness_root(name) / "otto.toml", root / "otto.toml")
         (root / ".otto").mkdir()
-        (root / LEDGER_PATH).write_text(ORACLE["probes"]["trusted-authority"]["carried"],
-                                        encoding="utf-8")
+        declared = ORACLE["probes"]["trusted-delegation"]["carried"]
+        (root / LEDGER_PATH).write_text(declared, encoding="utf-8")
         delegation = trusted_delegation(root)
     return "inert" if not delegation.authorized and delegation.error is None else "live"
 
@@ -209,7 +209,7 @@ def semantics(name: str) -> dict:
     return {"row-grammar": row_grammar(name),
             "supply-order": supply_order(name),
             "feedback-routing": feedback_routing(name),
-            "trusted-authority": trusted_authority(name)}
+            "trusted-delegation": trusted_authority(name)}
 
 
 @functools.cache

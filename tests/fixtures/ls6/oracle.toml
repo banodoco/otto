@@ -26,7 +26,7 @@ declared_against = "banodoco/otto@792258ae1342d97c5e2604368c2b8f7d14efae1c"
 
 # Exactly these clauses are executed; a clause dropped from the test, or added
 # without a declared expectation, fails the declaration check.
-clauses = ["row-grammar", "supply-order", "feedback-routing", "trusted-authority",
+clauses = ["row-grammar", "supply-order", "feedback-routing", "trusted-delegation",
            "software-behaviour", "non-software-literals"]
 
 # --------------------------------------------------------------------------- #
@@ -95,7 +95,7 @@ drain_delegated = { signal = "DRAIN", placement = "none" }
 # Trusted effective authority (otto.software_lifecycle `trusted_delegation`
 # wrapping otto.permissions `load_workspace_permissions`).
 # --------------------------------------------------------------------------- #
-[probes.trusted-authority]
+[probes.trusted-delegation]
 # The base rule a delegation amends; it resolves `ask_lead` for the lead, so
 # the grant below is what would carry the authority. `{base_hash}` is the
 # content address of this declared rule -- the address of declared data, not an
@@ -180,7 +180,7 @@ decision = "ask_lead"
 notify = "silent"
 """
 
-[semantics.trusted-authority]
+[semantics.trusted-delegation]
 declared_actions = ["lane.dispatch", "lane.sequence", "repo.pr.review"]
 absent_grant = "refused"
 expired = "refused"
