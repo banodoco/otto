@@ -17,7 +17,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from .core.documents import matches
-from .policies import claimants
+from .policies import claimants, numbered_project, plan_project
 from .repos import Repository
 
 STEPS = ('in-progress', 'in-review', 'accepted', 'live')
@@ -69,6 +69,15 @@ class Change:
     author: str = ''
     attribution_basis: str = ''
     pr_number: int | None = None
+    #: The pull request's latest activity, which tells a live review from backlog.
+    updated_at: datetime | None = None
+    #: Review state of an open pull request, ``None`` when unread. ``checks`` is
+    #: ``SUCCESS``, ``FAILURE`` or ``PENDING`` for the head commit, and also
+    #: ``None`` when no check reported.
+    requested_reviewers: tuple[str, ...] | None = None
+    review_decision: str | None = None
+    checks: str | None = None
+    conflicted: bool | None = None
 
     def __post_init__(self):
         if (self.step not in STEPS or self.role not in ('deliverable', 'control')
@@ -86,6 +95,15 @@ class Surface:
         status = row['status']
         step = self.steps[status] if self.steps else status
         return Change(f"{self.kind}:{row['id']}", step, instant(row['at']), row.get('scope'))
+
+
+def _review_state(row) -> dict:
+    """The :class:`Change` review fields a pull row answers; ``None`` for the rest."""
+    requested, mergeable = row.get('requested_reviewers'), row.get('mergeable')
+    return dict(requested_reviewers=None if requested is None else
+                tuple(user['login'] for user in requested),
+                review_decision=row.get('review_decision'), checks=row.get('check_state'),
+                conflicted=None if mergeable is None else not mergeable)
 
 
 def classify(repository: Repository, paths=()) -> str:
@@ -107,8 +125,6 @@ COMPARE_CAP = 200
 #: Why one pull request's or branch's read can fail without failing the repository.
 _READ_ERRORS = (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError)
 
-#: A release's plan branch, ``release/<N>/plan-<NN>[-<suffix>]``.
-_RELEASE_PLAN = re.compile(r'release/\d+/plan-(\d+)(?:-[^/]*)?')
 #: A file inside one project's folder, in this workspace layout or a nested one.
 _PROJECT_FILE = re.compile(r'(?:dev/)?(?:projects|plans)/([^/]+)/')
 #: Where a card id's optional hyphen sits: ``UP-5`` is also written ``up5``. A
@@ -169,6 +185,10 @@ class RestSource:
 
     def open_pulls(self, page_cap):
         return self._every_row('pulls?state=open&sort=updated&direction=desc', page_cap)
+
+    def review_states(self, page_cap):
+        """``{number: row}`` of review state the pull rows lack; a REST listing has no more."""
+        return {}
 
     def files(self, numbers, page_cap):
         """``{number: (rows, complete) | Exception}``."""
@@ -249,10 +269,6 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     # A dedicated base keeps a project's pull requests off the trunk.
     dedicated = {scope for scope, policy in assigned.items() if policy.base != trunk}
     on_trunk = frozenset(graph.project_tasks) - dedicated if dedicated else None
-    numbered = defaultdict(list)  # plan number -> the projects that carry it
-    for scope in graph.project_tasks:
-        if found := re.match(r'project:(\d+)(?:-|$)', scope):
-            numbered[int(found[1])].append(scope)
     card_pattern, cards = _card_index(graph.project_tasks)
 
     def integrates(branch):
@@ -279,14 +295,6 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
 
     def project_scope(scope):
         return 'project:' + scope[5:].partition('/')[0] if scope.startswith('task:') else scope
-
-    def numbered_project(number):
-        projects = numbered.get(int(number), ())
-        return projects[0] if len(projects) == 1 else None
-
-    def plan_branch(ref):
-        found = _RELEASE_PLAN.fullmatch(ref)
-        return numbered_project(found[1]) if found else None
 
     def named_card(branch):
         """The task, or the one project, that the card ids in ``branch`` belong to."""
@@ -317,14 +325,21 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             task = proofs.get((repo, branch))
         if task:
             return task, 'proof', None
-        claims = claimants(policies, scopes, base, branch)
+        claims = claimants(policies, scopes, base, branch, local=local)
         lane, shared = None, frozenset()
         if len(claims) == 1:
             claim = claims[0]
             kind, _, slug = claim.partition(':')
             policy = policies.policy_for(slug) if policies and kind == 'project' else None
-            basis = ('declared-base' if policy and policy.base != trunk
-                     and (policy.matches(branch) or policy.matches(base)) else 'scope-branch')
+            # The head's plan number decided it only if the claim differs without it.
+            if (local and claim == plan_project(branch, graph.project_tasks)
+                    and claimants(policies, scopes, base, branch, local=False) != claims):
+                basis = 'release-plan-branch'
+            elif (policy and policy.base != trunk
+                    and (policy.matches(branch) or policy.matches(base))):
+                basis = 'declared-base'
+            else:
+                basis = 'scope-branch'
             if kind != 'lane':
                 return card_of(claim, branch) if local else claim, basis, None
             lane = claim  # a lane is not a project: stronger evidence below may name one
@@ -332,7 +347,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             shared = frozenset(claims)
 
         def tiers():
-            yield 'release-plan-branch', (local and plan_branch(branch)) or plan_branch(base)
+            yield 'release-plan-branch', ((local and plan_project(branch, graph.project_tasks))
+                                          or plan_project(base, graph.project_tasks))
             if local and branch != trunk and not integrates(branch):
                 yield 'card-id', named_card(branch)
                 yield 'alias', declared_alias(branch)
@@ -366,7 +382,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         scope = f'project:{folder}'
         if scope not in graph.project_tasks:
             number = re.match(r'(\d+)-', folder)
-            scope = numbered_project(number[1]) if number else None
+            scope = numbered_project(graph.project_tasks, int(number[1])) if number else None
         if not scope or (placed[2] and scope not in placed[2]):
             return placed
         return scope, 'single-project-files', None
@@ -419,10 +435,13 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 continue
             if accepted and base == trunk and accepted < since:
                 continue
+            updated = pr.get('updated_at')
             shown = dict(title=pr.get('title') or '', url=pr.get('html_url') or '',
                          draft=bool(pr.get('draft')), pr_number=number,
+                         updated_at=instant(updated) if updated else None,
                          author=(pr.get('user') or {}).get('login') or '',
-                         merger=(pr.get('merged_by') or {}).get('login') or '')
+                         merger=(pr.get('merged_by') or {}).get('login') or '',
+                         **_review_state(pr))
             kept.append((number, branch, base, created, closed, accepted, shown,
                          attribution(branch, base, head, local)))
         except (KeyError, TypeError, ValueError) as exc:
@@ -554,4 +573,10 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                       attribution_basis=basis))
         except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
+    # Asked last: the open listing is slow and nothing above waits on it.
+    if any(change.step == 'in-review' and change.pr_number for change in changes):
+        states = source.review_states(PAGE_CAP)
+        changes = [replace(change, **_review_state(states[change.pr_number]))
+                   if change.step == 'in-review' and change.pr_number in states else change
+                   for change in changes]
     return changes, errors

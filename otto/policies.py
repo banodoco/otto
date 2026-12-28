@@ -44,7 +44,9 @@ Declare the policy in ``.otto/branch-policy.toml``::
     "feat/search-*" = "alpha"         # (report attribution only, never a base)
 
 A ``task/<project>/…`` head names that project unless another project's own
-declared base already claims the pull request.
+declared base already claims the pull request. A ``release/<N>/plan-<NN>…`` head
+names the one project numbered ``NN`` unless a declared base names that head,
+however many projects share the branch it targets.
 
 Invoke it without the ``otto`` command surface::
 
@@ -53,7 +55,7 @@ Invoke it without the ``otto`` command surface::
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -84,6 +86,9 @@ POLICY_KINDS = (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN)
 SCHEMA = 1
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+#: A release's plan branch, ``release/<N>/plan-<NN>[-<suffix>]``.
+_RELEASE_PLAN = re.compile(r"release/\d+/plan-(\d+)(?:-[^/]*)?")
+_NUMBERED_PROJECT = re.compile(r"project:(\d+)(?:-|$)")
 
 
 class PolicyError(ValueError):
@@ -212,14 +217,30 @@ def branch_in_scope(branch: str, slug: str) -> bool:
                                              f"records/{slug}", f"review/{slug}"))
 
 
-def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) -> tuple[str, ...]:
+def numbered_project(scopes, number: int) -> str | None:
+    """The one ``project:<number>[-…]`` among ``scopes``; ``None`` when none or several are."""
+    found = [scope for scope in scopes
+             if (match := _NUMBERED_PROJECT.match(scope)) and int(match[1]) == number]
+    return found[0] if len(found) == 1 else None
+
+
+def plan_project(branch: str, scopes) -> str | None:
+    """The one project of ``scopes`` whose number the plan branch ``branch`` carries."""
+    found = _RELEASE_PLAN.fullmatch(branch.removeprefix("refs/heads/"))
+    return numbered_project(scopes, int(found[1])) if found else None
+
+
+def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str, *,
+              local: bool = True) -> tuple[str, ...]:
     """Which of ``scopes`` (``project:x``, ``lane:y``) a pull request's branches name.
 
     The one precedence every reader uses. A project's declared integration base
     claims a pull request by its base or head; a claim several projects share is
-    narrowed by the head. With no declared claim the head's slug prefix decides.
-    One entry is attribution, several are shared (attributed to no one of them),
-    none is unassigned. Titles are never read.
+    narrowed by the head. A head on a numbered plan branch names that plan's
+    project over any shared base; ``local=False`` (a fork's head) ignores that
+    number. With no declared claim the head's slug prefix decides. One entry is
+    attribution, several are shared (attributed to no one of them), none is
+    unassigned. Titles are never read.
     """
     declared, by_head = [], []
     if policies is not None:
@@ -239,10 +260,34 @@ def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) ->
     task_project = "project:" + rest.partition("/")[0]
     if kind == "task" and "/" in rest and task_project in scopes:
         return (task_project,)
+    if local and not by_head and (planned := plan_project(head, scopes)):
+        return (planned,)
     named = [scope for scope in scopes if branch_in_scope(head, scope.partition(":")[2])]
     if declared:
         return tuple(by_head or [scope for scope in declared if scope in named] or declared)
     return tuple(named)
+
+
+def resolve_project_lane(project_scope: str, *, release_scope: str | None = None,
+                         lane_projects: Mapping[str, Collection[str]],
+                         release_lanes: Mapping[str, Collection[str]],
+                         active_lanes: Collection[str]) -> str | None:
+    """The lane that work of ``project_scope`` belongs to; ``None`` when no one lane does.
+
+    ``release_scope`` is the work's own release, when it names one: a lane of it
+    that carries the project wins, finished or not. Otherwise only
+    ``active_lanes`` (those not retired, closed or yet to start) count. None or
+    several of them name no lane: one is never picked by name.
+    """
+    carrying = [lane for lane, projects in lane_projects.items() if project_scope in projects]
+    if release_scope:
+        released = release_lanes.get(release_scope, ())
+        if within := [lane for lane in carrying if lane in released]:
+            if len(within) == 1:
+                return within[0]
+            carrying = within
+    active = [lane for lane in carrying if lane in active_lanes]
+    return active[0] if len(active) == 1 else None
 
 
 def _policy(entry, label, key_slug, trunk):
