@@ -181,6 +181,16 @@ const MERGE_METHODS = Object.freeze(["MERGE", "SQUASH", "REBASE"]);
 /** Check-run conclusions that count as green; anything else blocks a guarded merge. */
 const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
+/**
+ * Check-suite apps that open a suite and never report a run, so their suite
+ * sits in `queued` with `latest_check_runs_count: 0` forever. Only a `queued`,
+ * run-less suite from one of these is ignored when reading a commit's checks;
+ * every other unfinished suite blocks a guarded merge, including a suite owned
+ * by `github-actions`. Anything not named here (an unknown app, a suite that is
+ * `in_progress`, or a queued suite that does carry runs) is never ignored.
+ */
+const DORMANT_CHECK_APPS = new Set(["claude"]);
+
 /** An exact commit pin: 40 lowercase hex characters, nothing else. */
 export const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -968,10 +978,21 @@ class GitHub {
         return { name: String(status?.context), state, green: state === "success", pending: state === "pending" };
       }),
       ...suites.flatMap((suite) => {
-        const done = suite?.status === "completed";
-        const state = String((done ? suite.conclusion : suite?.status) ?? "unknown");
-        if (done ? GREEN_CONCLUSIONS.has(state) : !suite?.latest_check_runs_count) return [];
-        return [{ name: `${suite?.app?.slug ?? "unknown"} suite`, state, green: false, pending: !done }];
+        const status = String(suite?.status ?? "unknown");
+        const name = `${suite?.app?.slug ?? "unknown"} suite`;
+        if (status === "completed") {
+          const state = String(suite?.conclusion ?? "unknown");
+          return GREEN_CONCLUSIONS.has(state) ? [] : [{ name, state, green: false, pending: false }];
+        }
+        // An unfinished suite always blocks the merge: a workflow that is
+        // still `in_progress` (or whose next job has no check run yet) has
+        // nothing green to point at, and a suite GitHub has not finished is not
+        // proof of anything. Only a `queued`, run-less suite from an explicitly
+        // dormant non-CI app is ignored -- never `github-actions`, never an
+        // `in_progress` suite, and never an app that is not on the list.
+        const runs = Number(suite?.latest_check_runs_count ?? 0);
+        if (status === "queued" && runs === 0 && DORMANT_CHECK_APPS.has(suite?.app?.slug)) return [];
+        return [{ name, state: status, green: false, pending: true }];
       }),
     ];
   }
@@ -1234,6 +1255,7 @@ export function createHandler(deps) {
     let quotaKey = null;
     let quotaUsed = null;
     let baseRef = null;
+    let baseSha = null;
     let headSha = null;
     let author = null;
     let commentSha = null;
@@ -1382,7 +1404,10 @@ export function createHandler(deps) {
       // 8. Load the App and mint a token scoped to exactly what this operation
       //    can use: `pull_requests: write` alone for closing and for a pull
       //    request comment, `contents: write, pull_requests: write` for
-      //    readying and for the merge-capable verb, and `issues: write` alone
+      //    readying, `contents: write, pull_requests: write, checks: read,
+      //    statuses: read` for the merge-capable verb (its green-checks guard
+      //    reads the commit's checks, and on a private repository a token
+      //    without those read scopes is refused 403), and `issues: write` alone
       //    for a board comment. `ready_pr` needs
       //    `contents: write` too: GitHub gates the GraphQL
       //    `markPullRequestReadyForReview` mutation behind Contents write, so a
@@ -1394,11 +1419,13 @@ export function createHandler(deps) {
       const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
       const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
       const permissions =
-        request.operation === "approve_and_automerge" || request.operation === "ready_pr"
-          ? { contents: "write", pull_requests: "write" }
-          : request.operation === "post_board_comment"
-            ? { issues: "write" }
-            : { pull_requests: "write" };
+        request.operation === "approve_and_automerge"
+          ? { contents: "write", pull_requests: "write", checks: "read", statuses: "read" }
+          : request.operation === "ready_pr"
+            ? { contents: "write", pull_requests: "write" }
+            : request.operation === "post_board_comment"
+              ? { issues: "write" }
+              : { pull_requests: "write" };
       await github.installationToken({ jwt, repository: request.repo, permissions });
 
       const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
@@ -1529,6 +1556,10 @@ export function createHandler(deps) {
       const pull = await github.pull(request.repo, request.pullNumber);
       const liveSha = pull?.head?.sha;
       baseRef = typeof pull?.base?.ref === "string" ? pull.base.ref : null;
+      // The base commit is pinned too: a base that is retargeted and then
+      // advanced (or a branch that is force-pushed) must not slip past the
+      // pre-merge re-read, so the merge call compares commits, not names.
+      baseSha = typeof pull?.base?.sha === "string" ? pull.base.sha : null;
       headSha = typeof liveSha === "string" ? liveSha : null;
       author = typeof pull?.user?.login === "string" ? pull.user.login : null;
       if (typeof liveSha !== "string" || !SHA_PATTERN.test(liveSha)) {
@@ -1690,13 +1721,17 @@ export function createHandler(deps) {
         let mergeNow = false;
         if (guarded) {
           // Nothing to queue on: the checks were read green above. The merge
-          // pins only the head, so the base is read again here.
+          // pins only the head, so the base is read again here and the base
+          // commit is compared, not just its name: a base that moved under the
+          // pull request after its checks were read must stop the merge.
           try {
             const fresh = await github.pull(request.repo, request.pullNumber);
             mergeNow =
               fresh?.state === "open" &&
               fresh?.head?.sha === request.expectedHeadSha &&
-              fresh?.base?.ref === baseRef;
+              fresh?.base?.ref === baseRef &&
+              typeof baseSha === "string" &&
+              fresh?.base?.sha === baseSha;
             if (!mergeNow) autoMergeFailure = "the pull request changed after its checks were read";
           } catch (error) {
             autoMergeFailure = redact(error?.message ?? error);
@@ -1736,17 +1771,27 @@ export function createHandler(deps) {
           } catch (error) {
             autoMergeFailure = redact(error?.message ?? error);
           }
+          // GitHub's merge response is the only proof the merge happened.
+          // `merged: true` and the resulting commit sha are both required: a
+          // 200 that says the pull request was not merged (or names no commit)
+          // must never be reported as `state: "merged"`, and the pull request
+          // head sha must never be substituted for a merge commit GitHub did
+          // not hand back.
           if (!autoMergeFailure) {
-            outcome = {
-              review_id: reviewId,
-              review_state: review?.state ?? null,
-              auto_merge: false,
-              ...(guarded ? { green_checks_merge: true } : { clean_status_merge: true }),
-              state: "merged",
-              merged: true,
-              merge_sha: merged?.sha ?? request.expectedHeadSha,
-              merge_method: mergeMethod,
-            };
+            if (merged?.merged !== true || typeof merged?.sha !== "string" || merged.sha === "") {
+              autoMergeFailure = "GitHub did not confirm the merge (no merged flag and resulting commit sha)";
+            } else {
+              outcome = {
+                review_id: reviewId,
+                review_state: review?.state ?? null,
+                auto_merge: false,
+                ...(guarded ? { green_checks_merge: true } : { clean_status_merge: true }),
+                state: "merged",
+                merged: true,
+                merge_sha: merged.sha,
+                merge_method: mergeMethod,
+              };
+            }
           }
         }
 
