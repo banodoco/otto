@@ -8,11 +8,11 @@ applies_to: leader, orchestrator, manager, worker
 
 ## When to use
 
-When setting up or extending a workspace, authoring a template, declaring a guarded command or deciding whether a change belongs in core, template or workspace.
+When setting up or extending a workspace, authoring a template or pack, declaring a guarded command, or deciding whether a change belongs in core, a pack or the workspace.
 
 ## Outcome
 
-**Otto core owns workspace-neutral mechanisms. Templates own reusable workflow opinions. Workspaces own domain meaning, policy and proof standards.**
+**Otto core owns workspace-neutral mechanisms. Packs own reusable, versioned workflow and the questions only a workspace can answer. Workspaces own domain meaning, policy, answers and proof standards.**
 
 The change is implemented and tested in the layer that owns it. Other workspaces need not adopt the originating workspace's policy.
 
@@ -24,13 +24,13 @@ The goal or observed failure, the relevant workspace configuration, existing tem
 
 ### Choose the layer
 
-Default to the workspace. Extract reusable workflow into a template. Add a core mechanism only when its contract and tests are workspace-neutral. Fix existing defects where they originate.
+The stack is three layers — **Core → Packs → Workspace**. Default to the workspace. Extract reusable workflow into a pack. Add a core mechanism only when its contract and tests are workspace-neutral. Fix existing defects where they originate.
 
 | Layer | Belongs here | Examples |
 | --- | --- | --- |
-| **Workspace** | Behaviour that depends on local meaning, policy or integrations | Schemas, role meanings, proof standards, routing, provider scripts |
-| **Template** | An opt-in workflow shared across projects or workspaces | Project types, lifecycle stages, workstream trees |
-| **Otto core** | A mechanism usable independently of any consumer | Records, guarded effects, declaration primitives |
+| **Core** | A mechanism usable independently of any consumer | Records, guarded effects, declaration primitives |
+| **Packs** | An opt-in, versioned workflow shared across workspaces, and the questions only a workspace can answer | Roles, checks, obligations, tools, adaptation instructions, bindings |
+| **Workspace** | Behaviour that depends on local meaning, policy or integrations | Schemas, role meanings, binding answers, proof standards, routing, provider scripts |
 
 ### Choose the procedure
 
@@ -41,6 +41,8 @@ Follow each procedure the change requires.
 | Set up or upgrade a workspace | [Set up a workspace](workspace-setup.md), [Stand up](../stand-up.md) and [Sync guidance into a workspace](sync-guidance.md) | Preview the intended changes. Pin CI to an immutable commit and verify any declared tag against it. |
 | Create or evolve a project type | [Author a template](#author-a-template) | Instantiate it in a disposable workspace and validate the result. |
 | Declare a guarded command | [Declare a command](declare-a-command.md) | Prefer built-in declarations. Prove dry-run, apply, refusal and idempotent retry. |
+| Select, upgrade or remove a pack | [Manage packs](manage-packs.md) | Preview first; commit only the reviewed pin, vendored tree and generated views. Prove the declared tools are trusted. |
+| Author a pack | [Author a pack](author-pack.md) | Prove `otto packs check` and offline determinism with the Git source absent. |
 | Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |
 
 ### Author a template
