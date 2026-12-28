@@ -1,0 +1,54 @@
+# Registration of proposed work only. No person, holder, date or launch is inferred.
+schema = "otto.commitments.v1"
+workspace = "otto-dev"
+record = "project:goals-and-contributions"
+source = "projects/goals-and-contributions/tasks.md"
+
+[[item]]
+id = "GC-1"
+kind = "task"
+intent = "proposed"
+
+[[item]]
+id = "GC-2"
+kind = "task"
+needs = ["GC-1"]
+intent = "proposed"
+
+[[item]]
+id = "RS1"
+kind = "task"
+action = "review"
+needs = ["GC-2"]
+intent = "proposed"
+
+[[item]]
+id = "GC-3"
+kind = "task"
+needs = ["RS1"]
+intent = "proposed"
+
+[[item]]
+id = "GC-4"
+kind = "task"
+needs = ["RS1"]
+intent = "proposed"
+
+[[item]]
+id = "GC-5"
+kind = "task"
+needs = ["GC-3", "GC-4"]
+intent = "proposed"
+
+[[item]]
+id = "GC-6"
+kind = "task"
+needs = ["GC-5"]
+intent = "proposed"
+
+[[item]]
+id = "R"
+kind = "task"
+action = "review"
+needs = ["GC-6"]
+intent = "proposed"
