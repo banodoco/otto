@@ -775,6 +775,11 @@ DEFERRED_SCCS = {
         hosts hosts.base hosts.omp_controller hosts.omp_relay hosts.schedule"""),
     "session_logs: no owner yet, frozen": _names("""
         session_logs session_logs.archive session_logs.capture session_logs.restore"""),
+    "packs.delivery.contribution: re-classified from BASELINE_CORE_PATH_SCC_MEMBERS": _names("""
+        packs.delivery.contribution packs.delivery.contribution_auto_merge
+        packs.delivery.contribution_setup"""),
+    "runtime substrate: re-classified from BASELINE_CORE_PATH_SCC_MEMBERS, frozen for P4": _names("""
+        runtime.quick_chat wake"""),
 }
 # END GENERATED BASELINE
 
