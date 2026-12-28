@@ -57,6 +57,18 @@ def pre_conversion_reader(ref: str):
     module.__file__ = str(REPO / "otto/templates.py")
     sys.modules[name] = module
     exec(compile(source, f"<{ref}:otto/templates.py>", "exec"), module.__dict__)
+    # Refuse to record from a reader that already carries the conversion: a
+    # witness re-recorded from the converted code would compare it with itself.
+    converted = [attribute for attribute in ("organisation_templates", "PACKS_ROOT",
+                                             "TEMPLATE_CAPABILITY")
+                 if hasattr(module, attribute)]
+    if converted:
+        raise SystemExit(f"{ref}:otto/templates.py already carries the conversion "
+                         f"({', '.join(converted)}); pass the revision that still "
+                         "holds the Core-literal catalogue")
+    if not hasattr(module, "ORGANISATION_CATALOGUE"):
+        raise SystemExit(f"{ref}:otto/templates.py exposes no ORGANISATION_CATALOGUE; "
+                         "it is not the pre-conversion catalogue")
     return module
 
 
