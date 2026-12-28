@@ -919,5 +919,87 @@ class AdaptFactsCheckTests(_PackPrFixture):
         self.assertIn("ERROR adapt-facts:", self.cli())
 
 
+# --------------------------------------------------------------------------- #
+# Nested workspace: the same checks with the workspace at ``<repo>/dev``
+# --------------------------------------------------------------------------- #
+#
+# This project's workspace is ``dev/`` inside the repository, so Git reports a
+# diff path repository-relative (``dev/otto.toml``) while every name the two
+# PK-12 checks compare against is workspace-relative. Each refusal below is a
+# regression control: it fires only once the diff paths and the base blob names
+# are normalised to the workspace root, and passes vacuously when they are not.
+
+
+class _NestedPackPrFixture(_PackPrFixture):
+    """A throwaway Git repository whose workspace root is nested under ``dev/``."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name).resolve() / "repo"
+        self.root = self.repo / "dev"
+        (self.root / "docs").mkdir(parents=True)
+        (self.root / "otto.toml").write_text(WORKSPACE, encoding="utf-8")
+        self.target = self.root / "docs" / "guide.md"
+        self.target.write_text(self.BEFORE, encoding="utf-8")
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "config", "user.email", "t@example.com")
+        _git(self.repo, "config", "user.name", "t")
+        self.base = self.commit("base")
+
+
+class NestedPackIsolationTests(_NestedPackPrFixture):
+    """``packs-isolation`` refuses on a workspace nested inside the repository."""
+
+    def test_a_pin_pr_carrying_an_unrelated_file_is_refused(self):
+        vendor = self.root / ".otto" / "packs" / PACK_ID
+        vendor.mkdir(parents=True)
+        (vendor / "pack.toml").write_text(PACK, encoding="utf-8")
+        (self.root / "guidance").mkdir()
+        (self.root / "guidance" / "note.md").write_text("stray\n", encoding="utf-8")
+        self.commit("pin")
+        findings = self.isolation()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(OUT_OF_TARGET, findings[0])
+        self.assertIn("guidance/note.md", findings[0])
+
+    def test_a_foreign_span_edit_is_refused(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        findings = self.isolation()
+        self.assertTrue(findings, "the stray edit must be refused")
+        self.assertTrue(all(FOREIGN_SPAN in finding for finding in findings), findings)
+
+    def test_an_edit_inside_the_owned_span_passes(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertEqual(self.isolation(), [])
+
+
+class NestedAdaptFactsTests(_NestedPackPrFixture):
+    """``adapt-facts`` refuses on a workspace nested inside the repository."""
+
+    def recorded(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        shard = self.write_shard((self.span(0, len(self.AFTER)),))
+        return shard, A.record(self.root, shard, upstream="origin@v1 -> origin@v2")
+
+    def test_an_edited_facts_block_is_refused(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        findings = self.facts()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(FORGED_FACTS, findings[0])
+
+    def test_a_byte_faithful_block_passes(self):
+        self.recorded()
+        self.commit("adapt")
+        self.assertEqual(self.facts(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
