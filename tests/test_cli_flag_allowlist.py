@@ -157,6 +157,7 @@ ALLOWLIST = {
     'pipeline': frozenset({}),
     'pipeline list': frozenset({}),
     'pipeline show': frozenset({}),
+    'pulse': frozenset({'--at', '--json', '--window'}),
     'routing': frozenset({}),
     'routing clear': frozenset({'--json', '--project', '--routing', '--state', '--state-dir', '--workspace'}),
     'routing override': frozenset({'--for', '--json', '--project', '--reason', '--routing', '--state', '--state-dir', '--until', '--workspace'}),
