@@ -1,0 +1,125 @@
+# The flagship Desloppify example pack (`PK-14`, route `X`).
+#
+# Desloppify is an opt-in **example pack** that combines desloppify's CLI
+# tooling with Astrid-grade multi-agent coordination: four rolling slots,
+# red-first checks, `N -> X -> S` escalation, `attempts/<item>.md` dossiers, a
+# wide comparison every four merges, governed parallel `investigation_batches`
+# blind reviews and a monotonic `objective_score` ratchet.
+#
+# Per owner decision D-2 this pack ships **declared data and guidance only**.
+# Nothing here runs code, reads the network, spends money, ticks a task or
+# adopts itself: no declaration in this file activates until a workspace names
+# the pack in its own `[[packs]]` selection, and even then every declaration is
+# inert data a reader resolves.
+#
+# `applies_to = "*"` — Desloppify is a **universal** pack (plan: `desloppify`,
+# `hivemind` and `gpu-qualification` may be hosted by any organisation template,
+# `projects`, `software`, `hub` or `marketing`). A universal pack fails closed on
+# a capability its host does not provide rather than switching on a template name.
+#
+# This is a **stacked** pack: it requires the `delivery` base pack, resolved and
+# checked by `otto.pack_manifest.resolve_requires` and never auto-activated.
+# Layer rule is Core -> Packs -> Workspace, never four layers (contract section 11).
+version = 1
+id = "desloppify"
+name = "Desloppify"
+applies_to = "*"
+
+[requires]
+# Host-template capabilities the pack needs: release records and their gates
+# (`releases`), the declared check registry (`checks`) and declared boards
+# (`boards`). A host that cannot provide one fails closed at selection time.
+capabilities = ["releases", "checks", "boards"]
+# The versioned base pack this stacked pack composes onto, resolved and checked
+# but never auto-activated: the workspace names `delivery` in its own `[[packs]]`.
+packs = ["delivery"]
+
+# --------------------------------------------------------------------------- #
+# The optional sweep coordinator: a delegation, never a new authority.
+# --------------------------------------------------------------------------- #
+# One contributed role so the sweep has a named owner the generic `obligation`
+# primitive can route to. It holds **no** permission the existing
+# Orchestrator/Manager/Worker roles do not already hold, adds no queue and no
+# scheduler, and delegates every pass back into those roles (workstreams below).
+[contributes.roles.sweep-coordinator]
+description = "Coordinate the Desloppify sweep across the existing Orchestrator, Manager and Worker roles, and own the one sweep obligation."
+
+# --------------------------------------------------------------------------- #
+# Two workstreams, using the existing roles.
+# --------------------------------------------------------------------------- #
+# `select` activates only the ids it names, so a participating project may take
+# `desloppify-triage` alone (findings, no sweep) without scheduling a coordinator.
+[contributes.workstreams.desloppify-triage]
+source = "workstreams/desloppify-triage.md"
+
+[contributes.workstreams.desloppify-sweep]
+source = "workstreams/desloppify-sweep.md"
+
+# --------------------------------------------------------------------------- #
+# The declared reader and the declared view.
+# --------------------------------------------------------------------------- #
+# The selected pack reader normalises pinned structured output into read-only
+# finding records and admits nothing to `tasks.md`: only a guarded Otto intake
+# transition does that. The declared view is a **projection** of card and claim
+# state, never a writable tracker.
+[contributes.readers.deslop-findings]
+source = "readers/deslop-findings.md"
+
+[contributes.views.deslop-board]
+source = "views/deslop-board.md"
+
+# The declared **projected** board: four rolling fences, one guarded transition
+# each, `writable = false`. The pack declares its shape; the workspace's tool
+# projects it read-only and refuses one that is not well formed.
+[contributes.boards.deslop-sweep]
+source = "state/board.toml"
+
+# --------------------------------------------------------------------------- #
+# The one generic obligation the sweep raises.
+# --------------------------------------------------------------------------- #
+# The Orchestrator owns the generic `obligation` primitive — id, role binding,
+# due rule and clear condition — and this pack only **declares** one: no pack
+# adds a queue or a scheduler. `sweep-coordinator` is the role this pack
+# contributes, so the obligation routes to exactly one owner instead of entering
+# `held` as an absent role binding.
+[[contributes.obligations]]
+id = "deslop-sweep-due"
+role = "sweep-coordinator"
+due = "weekly"
+clear = "sweep-item-landed"
+
+# --------------------------------------------------------------------------- #
+# The declared, not-a-passthrough tool surface.
+# --------------------------------------------------------------------------- #
+# `otto tool` may ask for exactly these operations, and only under a matching
+# ref-only trust grant for a byte-identical pack. The tool is offline by
+# construction: it reads its declared state directory and writes its declared outputs.
+[[contributes.tools]]
+id = "desloppify"
+operations = ["scan", "report", "board"]
+
+# --------------------------------------------------------------------------- #
+# The red-first check set and the monotonic ratchet.
+# --------------------------------------------------------------------------- #
+# `otto check` reads the recorded result document offline and never runs the tool
+# itself (PK-8). `direction = "raise"` is the monotonic `objective_score`
+# ratchet: the measured baseline is `.otto/ratchet.toml` inside this pack, and
+# only a bound owner approval may lower it.
+[[contributes.checks]]
+id = "objective-score"
+kind = "provider_call"
+operation = "scan"
+floor = 84.0
+direction = "raise"
+
+# --------------------------------------------------------------------------- #
+# The one question the pack asks and the workspace answers.
+# --------------------------------------------------------------------------- #
+# The answer is a fact the workspace owns, lives in `bindings/desloppify/` and
+# is never overwritten by a pack upgrade (contract section 9). It is where the
+# scoring scope, zones and thresholds the tool measures against are approved.
+[[bindings]]
+id = "deslop-policy"
+instructions = "adapt/find-deslop-policy.md"
+schema = "schemas/policy.json"
+proof = "measured-by-desloppify-scan"

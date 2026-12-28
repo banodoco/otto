@@ -1,0 +1,12 @@
+pack = "desloppify"
+semantic = "adopt-desloppify"
+state = "applied"
+prior_revision = "ba13079ab5b0853b065d1ddc88cfbc67e0e00199"
+prior_digest = "cebb59f88642d07dc4f8b319a31eae1a91e426ea344eac9a40fbe40443a3ddcd"
+target_revision = "ba13079ab5b0853b065d1ddc88cfbc67e0e00199"
+approval = "route:review-pending"
+digest = "4f75e2c674f52194694d5c58c04ff324f3794722a79669d71b3dee34b231c618"
+triggers = ["select"]
+facts = [{ name = "facts", digest = "204b26e94700600d70043c531f81321f0c92bee8dd3c24fa94b019d7be25dfe4" }, { name = "chunk", digest = "466aa9a97d7c28c8129112eaa5af644c88ce7545dba7559ec0667d3985e25ca9" }]
+inputs = [{ binding = "deslop-policy", name = "binding:deslop-policy", digest = "a7e0dc79f797b373514044991ada59736e9bac30c13e9e750e3362748dade5ab" }]
+spans = [{ after = "# --- the otto-dev workspace's adoption of this scope -------------------------\n#\n# Adopted by `otto-dev` when it selected the `desloppify` pack; the matching\n# answer to the pack's `deslop-policy` binding is tracked at\n# `bindings/desloppify/answer.json`. The zones, weights and threshold above are\n# adopted unchanged, so scores stay comparable with the pack's measured\n# baseline; the one carried exception is the accepted wont-fix recorded in that\n# answer. A later change here is an approved measured rebaseline, never a silent\n# re-score.\n", before = "", end = 1464, format = "toml", key = "desloppify/adopt-desloppify/witness-1/1/1", start = 0, target = "state/policy.toml" }]

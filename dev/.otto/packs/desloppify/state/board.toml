@@ -1,0 +1,75 @@
+# The declared sweep board for the ``desloppify`` pack (``PK-14``).
+#
+# This is a **projected** board: the pack declares its shape and the guards on
+# each fence, and the workspace's tool projects it read-only. ``writable = false``
+# is refused-if-changed by the tool, so no pack, agent or sweep may ever write
+# this board — the durable artifact is the sweep item, the dossier and the
+# guarded transition, exactly as for every other Otto board (contract section 15).
+#
+# Four rolling fences, one slot each. A sweep item enters at ``triaged`` and
+# leaves at ``landed`` only through the four guarded transitions below; every
+# fence names the proof that must already exist before the move is admitted.
+version = 1
+id = "deslop-sweep"
+writable = false
+slots = 4
+entry = "triaged"
+terminal = "landed"
+
+[[statuses]]
+id = "triaged"
+order = 1
+description = "Read out of the ledger and reproduced; no fix claimed yet."
+
+[[statuses]]
+id = "red"
+order = 2
+description = "A failing check exists in the tree before any production edit."
+
+[[statuses]]
+id = "fixing"
+order = 3
+description = "The smallest fix that turns exactly that check green."
+
+[[statuses]]
+id = "verified"
+order = 4
+description = "The proof runs on the combined head that will land."
+
+[[statuses]]
+id = "landed"
+order = 5
+terminal = true
+description = "Merged, with the ledger and the ratchet floor updated."
+
+# Fence 1 — red first. The item may not be "fixed" before it is reproduced.
+[[moves]]
+id = "fence-reproduce"
+from = "triaged"
+to = "red"
+slot = 1
+guard = "detector-reproduces-on-pinned-commit"
+
+# Fence 2 — the failing check is committed before the fix.
+[[moves]]
+id = "fence-red-before-fix"
+from = "red"
+to = "fixing"
+slot = 2
+guard = "failing-check-committed-before-production-edit"
+
+# Fence 3 — the proof runs on the head that will land, not a local branch.
+[[moves]]
+id = "fence-proof-on-combined-head"
+from = "fixing"
+to = "verified"
+slot = 3
+guard = "focused-proof-green-on-combined-head"
+
+# Fence 4 — independent review, by a session that did not write the fix.
+[[moves]]
+id = "fence-independent-review"
+from = "verified"
+to = "landed"
+slot = 4
+guard = "independent-review-accept"

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "S-0001",
+    "title": "otto/inventory.py compose builds its index twice",
+    "detector": "dict-keys",
+    "state": "triaged",
+    "fence": "fence-reproduce",
+    "attempts": 0
+  },
+  {
+    "id": "S-0002",
+    "title": "otto/pack_manifest.py parse_ratchet_state reads state on every call",
+    "detector": "naming",
+    "state": "red",
+    "fence": "fence-red-before-fix",
+    "attempts": 1
+  },
+  {
+    "id": "S-0003",
+    "title": "otto/views.py load_views has two shapes for one concept",
+    "detector": "conceptual-inconsistency",
+    "state": "fixing",
+    "fence": "fence-proof-on-combined-head",
+    "attempts": 2
+  },
+  {
+    "id": "S-0004",
+    "title": "otto/tool_runner.py pack_executable loses the program name",
+    "detector": "error-message",
+    "state": "landed",
+    "fence": "fence-independent-review",
+    "attempts": 1
+  },
+  {
+    "id": "S-0005",
+    "title": "tests/test_pack_views.py lead digest assertion is order dependent",
+    "detector": "flaky-timing",
+    "state": "landed",
+    "fence": "fence-independent-review",
+    "attempts": 3
+  },
+  {
+    "id": "S-0006",
+    "title": "dev/.gitignore does not cover the contract's gitignored runtime root .otto/state/",
+    "detector": "gitignore-gap",
+    "state": "landed",
+    "fence": "fence-independent-review",
+    "attempts": 1,
+    "owner": "sweep-coordinator",
+    "finding": "F-0024"
+  }
+]

@@ -1,0 +1,18 @@
+# The tracked ratchet state for the Desloppify pack (contract section 4).
+#
+# One floor per `(pack, check)`, and only floors: an approval is never recorded
+# here, because the one authority a floor change may cite is the host-attested
+# record the `packs-ratchet` check verifies out of band.
+#
+# `objective-score` was **measured**, not assumed: run
+#
+#   python3 packs/desloppify/tools/desloppify scan --root packs/desloppify
+#
+# against the declared state directory this pack ships (`--state` defaults to
+# `state/`, so the command above reads `packs/desloppify/state/`), and it reports
+# `{"score": 84.0, "strict_score": 78.0}`. `direction = "raise"` means the score
+# may only stay level or climb: resolving findings lifts it, and a new open
+# finding can only lower it, so lowering this floor is a floor change needing the
+# same owner approval as any other.
+["desloppify"]
+"objective-score" = 84.0
