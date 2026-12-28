@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -60,7 +61,9 @@ from .context import (
 )
 
 from ..packs.boards.comms_inbox import inbox_view, render_inbox
-from ..task_events import REF_PREFIX, TaskState, live_task_states, overlay_brief_rows
+from ..task_events import (DEFAULT_REMOTE, REF_PREFIX, TaskEventUnavailableError, TaskState,
+                           is_complete, live_task_states, overlay_brief_rows, releases,
+                           workspace_remote)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -441,7 +444,7 @@ def parse_tasks_table(text: str) -> dict[str, dict]:
             "scope": cells[3] if len(cells) > 3 else "",
             "proof": cells[4] if len(cells) > 4 else "",
             "raw_status": status_cell,
-            "done": "[x]" in status_cell.lower(),
+            "done": is_complete(status_cell.lower()),
         }
     return rows
 
@@ -516,10 +519,11 @@ def cross_dep_status(
 ) -> str:
     """``"missing"`` | ``"open"`` | ``"off-base"`` | ``"ok"`` for a cross-project dep.
 
-    A producer card that is ``[x]`` is only *usable* once its commit is proven
-    to be an ancestor of the consumer's integration base (``pr_base``): a
-    dependency "done" on a branch the consumer cannot see is not done for the
-    consumer. An unprovable SHA fails closed (``"off-base"``).
+    A producer card whose review round ended in ``HOLD`` stays open until its
+    fix rows are ticked. A producer card that is ``[x]`` is only *usable* once
+    its commit is proven to be an ancestor of the consumer's integration base
+    (``pr_base``): a dependency "done" on a branch the consumer cannot see is
+    not done for the consumer. An unprovable SHA fails closed (``"off-base"``).
     """
     if producer_tasks_text is None:
         return "missing"
@@ -529,7 +533,7 @@ def cross_dep_status(
     row = rows.get(card)
     if row is None:
         return "missing"
-    if not row.get("done"):
+    if not releases({key: value["raw_status"] for key, value in rows.items()}, card):
         return "open"
     sha = None
     if cross_dep_commits:
@@ -590,14 +594,41 @@ def _project_path(projects_root, project: str, name: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def _task_event_home(projects_root) -> tuple[Path | None, str | None]:
+    """The planning checkout holding ``projects_root`` and its task event remote.
+
+    The nearest ``otto.toml`` up to the repository root declares the remote
+    (``None``: local only); a checkout without one uses the default remote.
+    """
+    if not projects_root:
+        return None, None
+    start = Path(projects_root).resolve()
+    for root in (start, *start.parents):
+        if (root / "otto.toml").is_file():
+            from ..config import load_workspace
+            return root, workspace_remote(load_workspace(root, validate_registrations=False))
+        if (root / ".git").exists():
+            return root, DEFAULT_REMOTE
+    return None, None
+
+
+def _current_states(projects_root, project, remote, reasons) -> dict[str, TaskState]:
+    """``project``'s states as ``remote`` holds them now, failing closed."""
+    try:
+        return live_task_states(projects_root, project, remote=remote) or {}
+    except TaskEventUnavailableError as exc:
+        reasons.append(f"task events for {project} cannot be verified: {exc}")
+        return {}
+
+
 def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held_cards,
                   allow_unmet_deps, override_hold, worktree, allow_dirty, repo_dir=None,
                   integration_base=None, cross_dep_commits=None,
-                  producer_tasks=None) -> tuple[str, dict, list[str]]:
+                  producer_tasks=None, events_remote=None) -> tuple[str, dict, list[str]]:
     """Render layer 2 for worker/reviewer mode. Returns ``(text, task_info, reasons)``."""
     reasons: list[str] = []
     tasks_path = _project_path(projects_root, project, "tasks.md")
-    states = live_task_states(projects_root, project) or {}
+    states = _current_states(projects_root, project, events_remote, reasons)
     tasks = overlay_brief_rows(tasks or {}, states, project)
     row = tasks.get(task)
 
@@ -611,6 +642,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     # commit proven an ancestor of this brief's integration base (``pr_base``).
     unmet: list[str] = []
     off_base: list[str] = []
+    cells = {key: value.get("raw_status", "") for key, value in tasks.items()}
     for dep in dep_ids(row.get("deps", "")):
         cross = _CROSS_DEP_RE.match(dep)
         if cross:
@@ -621,15 +653,14 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
             status = cross_dep_status(
                 text, card, repo_dir=repo_dir, integration_base=integration_base,
                 cross_dep_commits=cross_dep_commits, producer=producer,
-                event_states=live_task_states(projects_root, producer),
+                event_states=_current_states(projects_root, producer, events_remote, reasons),
             )
             if status == "off-base":
                 off_base.append(dep)
             elif status != "ok":
                 unmet.append(dep)
             continue
-        dep_row = tasks.get(dep)
-        if dep_row is None or not dep_row.get("done"):
+        if dep not in cells or not releases(cells, dep, task):
             unmet.append(dep)
     if unmet and not allow_unmet_deps:
         reasons.append(f"unmet dependencies for {task}: {', '.join(unmet)}")
@@ -1548,7 +1579,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
 # Layer 4 — proof & stop contract
 # --------------------------------------------------------------------------- #
 def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, lane,
-                           pr_base=None, branch_policy=None, worker=False) -> str:
+                           pr_base=None, branch_policy=None, worker=False,
+                           project=None, task=None, events_root=None) -> str:
     open_pr = "`gh pr create" + (f" -R {repo}" if repo else "") \
         + (f" --base {pr_base}`" if pr_base else "`")
     lines = [
@@ -1556,8 +1588,15 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         f"- **Open the PR:** {open_pr} (one focused PR; push the branch first).",
     ]
     if worker:
-        lines.append("- **Tick [x] on your card row in tasks.md with a concise proof "
-                     "link in the same PR.**")
+        # ``--root`` names the planning checkout, whose declaration picks the
+        # remote (or local only) wherever the worker runs this from.
+        otto = f"otto --root {shlex.quote(str(events_root))}" if events_root else "otto"
+        lines.append(
+            "- **Record your PR as a submission on the task event ref, never in tasks.md:** "
+            f"`{otto} task-events emit --plan {project or '<plan>'} --task {task or '<task>'} "
+            "--kind evidence --actor <you> --commit <sha> "
+            "--meta '{\"status\":\"[ ] [PR](<pr url>)\"}'`. An open PR does "
+            "not complete your card: never tick it; acceptance records that after the merge.")
     policy = branch_policy or DEFAULT_BRANCH_POLICY
     if pr_base and policy == "direct-to-main":
         lines.append(
@@ -1726,13 +1765,17 @@ def render_brief(
     set. ``cross_dep_commits`` maps ``"<project>:<card>"`` (or bare ``"<card>"``)
     to a SHA when it is not written into the producer's ``tasks.md``.
 
-    Task event refs: when the repository holding ``projects_root`` has a local
-    ``refs/otto/tasks/<project>``, its recorded completion, route override,
-    hold, claim and board link overlay the ``tasks.md`` rows (see
-    :mod:`otto.task_events`); a held card fails closed unless ``override_hold``.
+    Task event refs: a worker or reviewer brief reads ``refs/otto/tasks/<project>``
+    (and each cross-project producer's) from the remote the planning
+    ``otto.toml`` above ``projects_root`` declares, ``origin`` without one, or
+    the local ref with ``[task_events] local = true``; an unavailable remote
+    refuses. Recorded completion, route override, hold, claim and board link
+    overlay the ``tasks.md`` rows (see :mod:`otto.task_events`); a held card
+    fails closed unless ``override_hold``.
 
-    The renderer writes nothing: identical inputs, including those event refs,
-    give an identical brief and an identical :func:`brief_sha256`.
+    The renderer writes nothing, not even a ref (a read may fetch objects):
+    identical inputs, including those events, give an identical brief and an
+    identical :func:`brief_sha256`.
     """
     routing_table = _routing.optional_routing(routing=routing, path=routing_path,
                                               workspace=workspace or otto_dir, env=env)
@@ -1776,6 +1819,7 @@ def render_brief(
 
     reasons: list[str] = []
     task_info: dict | None = None
+    events_root = None
 
     if is_lane:
         scope = _orchestrator_scope(
@@ -1790,14 +1834,20 @@ def render_brief(
         if tasks_text is None:
             tasks_text = _read_text(_project_path(projects_root, project, "tasks.md"))
         tasks = parse_tasks_table(tasks_text or "")
-        scope, task_info, reasons = _worker_scope(
+        try:
+            events_root, events_remote = _task_event_home(projects_root)
+        except (OSError, ValueError) as exc:
+            events_remote = None
+            reasons.append(f"task event destination cannot be read: {exc}")
+        scope, task_info, scope_reasons = _worker_scope(
             projects_root=projects_root, project=project, task=task, lane=lane,
             lane_brief=lane_brief, tasks=tasks, held_cards=held_cards,
             allow_unmet_deps=allow_unmet_deps, override_hold=override_hold,
             worktree=worktree, allow_dirty=allow_dirty, repo_dir=repo_dir,
             integration_base=pr_base, cross_dep_commits=cross_dep_commits,
-            producer_tasks=producer_tasks,
+            producer_tasks=producer_tasks, events_remote=events_remote,
         )
+        reasons += scope_reasons
     elif reference_docs is not None:
         scope = _reference_scope(reference_docs, role=role, lane=lane, board=board)
     else:
@@ -1862,6 +1912,7 @@ def render_brief(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
         board=board, lead_board=lead_board, lane=lane,
         pr_base=pr_base, branch_policy=branch_policy, worker=role == "worker",
+        project=project, task=task, events_root=events_root,
     )
 
     layers = {

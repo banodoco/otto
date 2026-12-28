@@ -236,7 +236,7 @@ class InstalledSelectionTests(unittest.TestCase):
     TASKS = _authored(STARTER, "tasks.md", **{
         "Critical path": "A-1",
         "Test inventory": "unit tests",
-    }).replace("| | | | | | |", "| A-1 Build | N | — | lib | test build | [ ] |")
+    }).replace("| | | | | |", "| A-1 Build | N | — | lib | test build |")
 
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory()

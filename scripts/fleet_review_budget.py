@@ -60,6 +60,7 @@ def bindings():
         if binding != reviewer or card["route"] != "N" or (project, row) in stops:
             raise ValueError("unexpected or ambiguous reviewer binding")
         stops[project, row] = dict(binding=binding, source=source, done=card["done"],
+                                   consumed=card["review_consumed"],
                                    waiting=fleet.pending(cards, key), limit=1)
     if len(stops) != 8:
         raise ValueError("expected the eight declared Fleet stops")
@@ -69,7 +70,11 @@ def bindings():
 def _authority(request):
     project, row = request["project"], request["row"]
     stop = bindings().get((project, row))
-    if not stop or stop["done"] or stop["waiting"]:
+    # ``consumed`` is the round's own budget: a spent round may never open a
+    # second review, whether it ended in ACCEPT, in an open HOLD or in a pack
+    # that cleared its remediation. ``waiting`` is separate and refuses a review
+    # whose own dependencies are still unreleased.
+    if not stop or stop["consumed"] or stop["waiting"]:
         raise ValueError("missing, consumed or blocked Fleet review")
     ref = f"refs/remotes/origin/project/{project}"
     tip = budget.git("rev-parse", "--verify", ref + "^{commit}")

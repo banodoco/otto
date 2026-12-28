@@ -158,7 +158,9 @@ class DeliverySetupTests(unittest.TestCase):
         self.write(root, "releases/archive/briefs/continuing.md", lane)
         self.write(root, "releases/README.md", b"# Authored local navigation\n")
         tasks = root / "projects/first/tasks.md"
-        tasks.write_bytes(tasks.read_bytes().replace(b"| | | | | | |",
+        tasks.write_bytes(tasks.read_bytes().replace(
+            b"| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            b"| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
             b"| **A-1** Retain historic evidence | N | \xe2\x80\x94 | Existing evidence | Observe unchanged receipt | [ ] Held; receipt 17 |"))
         self.commit(repo)
         before = self.snapshot(repo)

@@ -4,14 +4,18 @@ The workspace supplies authenticated observations through its DT state reader.
 These fixtures stand in for local evidence, never for a guard or a writer.
 Catalogue installation and verification of external receipts are separate proof.
 """
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
+import io
 from pathlib import Path
 import re
+import sys
 import unittest
 from unittest.mock import patch
 
+from otto import cli
 from otto.config import load_workspace
 from otto.declarations import ConfirmedResult, discover, validate_declarations
 from otto.packs.delivery.delivery import RESOURCES
@@ -22,12 +26,14 @@ from otto.packs.delivery.dispatch_review import ReviewReport, ReviewRequest
 from otto.packs.delivery.dispatch_views import readiness_view
 from otto.records import load_records
 from otto.packs.delivery.software_lifecycle import pack_revision
+from otto.task_events import TaskEventStore, live_task_states, new_event, overlay_task_rows
 from otto.templates import create_project, read_task_rows
 from otto.packs.delivery.dispatch_ports import HBPort
 from otto.packs.delivery.dispatch_types import ActorBinding
 from otto.transitions import invoke
 from test_dispatch_admission import DISPATCHER, HOLDER, card
-from test_dispatch_commands import FIXTURES, Authority, Fixture, HOLDER_KEY, ORCHESTRATOR
+from test_dispatch_commands import (FIXTURES, Authority, Fixture, HOLDER_KEY, ORCHESTRATOR,
+                                    init_event_repository)
 from test_dispatch_events import TASK
 
 
@@ -48,6 +54,10 @@ _LIMITS_SPEC = spec_from_file_location(
     "check_review_limits", Path(__file__).resolve().parents[1] / "scripts/check_review_limits.py")
 review_limits = module_from_spec(_LIMITS_SPEC)
 _LIMITS_SPEC.loader.exec_module(review_limits)
+with patch.object(sys, "path",
+                  [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+    import fleet_tasks
+    import review_budget
 COUNTED = {"stops": ("RS1", "R"), "routes": ("S", "S"), "counters": True}
 #: Otto's own counted open projection (``scripts/review-stops.toml``
 #: ``counters = true``), the form every real ``dev/projects`` review row uses.
@@ -84,9 +94,16 @@ def _doc(name, **values):
     return text + "".join(extra)
 
 
-def _tasks(row="| A-1 Build | N | — | lib | test build | [ ] |"):
+def _tasks(row="| A-1 Build | N | — | lib | test build |"):
     text = _doc("tasks.md", **{"Critical path": "A-1", "Test inventory": "unit tests"})
-    return text.replace("| | | | | | |", row)
+    return text.replace("| | | | | |", row)
+
+
+def _historical_tasks(row):
+    """A pack that still commits the status column, read until an event overrides it."""
+    return ("# Tasks — Alpha\n\n**Critical path:** R\n\n**Test inventory:** unit tests\n\n"
+            "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+            f"| --- | --- | --- | --- | --- | --- |\n{row}\n")
 
 
 OWNER_DECISION = "Scope awaits the owner's choice"
@@ -220,7 +237,6 @@ def software_dispatch_rules(workspace):
         "fixture.capacity": capacity.readers["fixture.capacity"].func,
         "fixture.command_store": lambda _: fx.rig.store,
         "fixture.command_inputs": fx.inputs,
-        "fixture.projection": lambda _: fx.prepare_projection,
         "fixture.promotion": fx.promotion_port,
         "fixture.decision_authority": fx.decision_port,
         "fixture.command-authority": lambda *args: True,
@@ -279,6 +295,7 @@ class PackagedWorkspace(Fixture):
         import json
         from test_dispatch_events import EXTRA, SRC
         root = self.rig.root
+        init_event_repository(root)
         # ``Rig`` parsed its in-memory manifest from ``SRC``, and the declared
         # manifest path is part of the dispatch config identity the capacity
         # store compares, so the authored workspace declares the same
@@ -297,7 +314,8 @@ class PackagedWorkspace(Fixture):
             '[adapters]\nmodule = "reader.py"\n'
             '[boards.types]\n' + types +
             f'[transitions]\ndirectory = "{directory.as_posix()}"\nrules = "packaged:software"\n'
-            f'[dispatch]\nmanifest = "{declared.as_posix()}"\n',
+            f'[dispatch]\nmanifest = "{declared.as_posix()}"\n'
+            '[task_events]\nlocal = true\n',
             encoding="utf-8")
         (root / "reader.py").write_text(READER_MODULE, encoding="utf-8")
         FIXTURES[str(root)] = self
@@ -312,6 +330,11 @@ class PackagedWorkspace(Fixture):
 
     def revision(self):
         return pack_revision(self.pack)
+
+    def task_rows(self):
+        """The pack's cards with the task event ref overlaid."""
+        return overlay_task_rows(read_task_rows(self.tasks.read_text()),
+                                 live_task_states(self.root, "alpha") or {}, "alpha")
 
     def author_pack(self, plan=None, inputs=None, tasks=None, attest=True):
         """Author ``projects/alpha/{plan,inputs,tasks}.md`` and attest the read.
@@ -397,7 +420,7 @@ class PackagedWorkspace(Fixture):
         (self.root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
             '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "fixture"\n'
-            'rules = "rules"\n', encoding="utf-8")
+            'rules = "rules"\n[task_events]\nlocal = true\n', encoding="utf-8")
         (self.root / "reader.py").write_text(
             "from test_dispatch_commands import fixture_registry\n"
             "def rules(workspace):\n    return fixture_registry(workspace)\n", encoding="utf-8")
@@ -498,8 +521,9 @@ class PackagedTaskCloseJoinTests(unittest.TestCase):
             receipt = invoke(f.workspace, "task-close", ("alpha", "A-1"))
         self.assertTrue(receipt.ok, receipt.render())
         self.assertFalse(receipt.findings, receipt.render())
-        row = read_task_rows(f.tasks.read_text())[0]
+        row = f.task_rows()[0]
         self.assertTrue(row.progress.startswith("[x] [MERGED](close-1)"), row.progress)
+        self.assertNotIn("[x]", f.tasks.read_text())
 
 
 class PackagedLifecycleTests(unittest.TestCase):
@@ -730,7 +754,7 @@ class PackagedLifecycleTests(unittest.TestCase):
                            "Outcome": "A-2 Duplicate under a new title"})
         self.refused(self.run_command(*args), "field-in-denied", "#unused-id")
         self.assertEqual(membership, lane.read_bytes())
-        rows = read_task_rows(f.tasks.read_text())
+        rows = f.task_rows()
         self.assertEqual([(r.task_id, r.progress) for r in rows], [("A-1", "[ ]"), ("A-2", "[ ]")])
         self.assertFalse(f.rig.sent)
 
@@ -797,7 +821,7 @@ class PackagedLifecycleTests(unittest.TestCase):
                   "Base": "b" * 40, "Head": HEAD, "Reservation": reservation}
         f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
                       inputs=_doc("inputs.md", **labels),
-                      tasks=_tasks("| R Final review | S | — | R | independent verdict | [ ] |"))
+                      tasks=_tasks("| R Final review | S | — | R | independent verdict |"))
         start = ("review-start", "alpha", "R")
         verdict = ("review-verdict", "alpha", "R")
         # The stop names one exact head; a workspace that has advanced refuses.
@@ -805,9 +829,9 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command(*start), "field-in-denied", "#current-head")
         f.head = HEAD
         self.success(self.run_command(*start))
-        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress, reservation)
+        self.assertEqual(f.task_rows()[0].progress, reservation)
         f.report = ReviewReport(f.request, "HOLD", "report.md")
-        progress = f"[x] [HOLD 1/1](report.md) fix R.1 {reservation[4:]}"
+        progress = f"[ ] [HOLD 1/1](report.md) fix R.1 {reservation[4:]}"
         hold = {**labels, "Verdict": "HOLD", "Report": "report.md",
                 "Dispositions": "fix R.1", "Progress": progress}
         # A reservation the projection cannot match is refused, not rewritten.
@@ -822,15 +846,42 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-result")
         f.author_inputs(**hold)
         self.success(self.run_command(*verdict))
-        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress, progress)
+        self.assertEqual(f.task_rows()[0].progress, progress)
+        # A consumed HOLD is recorded as review evidence: it completes nothing.
+        self.assertIsNone(live_task_states(f.root, "alpha")["R"].done)
         # The consumed round stays spent: neither a repeat verdict nor another
         # start of the same stop is admitted.
         f.author_inputs(**{**hold, "Verdict": "ACCEPT",
                            "Progress": "[x] [ACCEPT](other.md)"})
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
-        self.assertIn("[HOLD 1/1](report.md) fix R.1", f.tasks.read_text())
+        self.assertIn("[HOLD 1/1](report.md) fix R.1", f.task_rows()[0].progress)
         self.assertFalse(f.rig.sent)
+
+    def test_a_hold_recorded_with_only_a_verdict_spends_the_review_stop(self):
+        f = self.fx
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        reservation = f"[ ] reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
+                      inputs=_doc("inputs.md", Task="R", Reviewer="reviewer-2", Round="1",
+                                  Base="b" * 40, Head=HEAD, Reservation=reservation),
+                      tasks=_tasks("| R Final review | S | — | R | independent verdict |"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as error:
+            status = cli.main(["--root", str(f.root), "task-events", "emit", "--plan", "alpha",
+                               "--task", "R", "--kind", "evidence", "--actor", "reviewer-2",
+                               "--meta", '{"verdict": "HOLD"}'])
+        self.assertEqual(status, 0, error.getvalue())
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#unspent")
+        self.assertEqual(f.task_rows()[0].progress, "[ ] [HOLD 1/1]")
+        # Replacement wording reads open again; the round stays spent.
+        TaskEventStore(f.root, "alpha").append_with_retry(
+            [new_event("alpha", "R", "evidence", "worker", meta={"status": "[ ]"})])
+        self.assertEqual(f.task_rows()[0].progress, "[ ]")
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#round-unspent")
+        self.assertIn("R", review_limits.recorded_reviews("alpha", f.root).rounds)
+        self.assertEqual(f.task_rows()[0].progress, "[ ]")
 
     def test_counted_review_stop_keeps_the_ledger_counter(self):
         """A counted pack's real review row starts, recovers and verifies.
@@ -856,35 +907,102 @@ class PackagedLifecycleTests(unittest.TestCase):
         # declares open is unspent, and the uncounted starter row is not it.
         self.assertEqual(review_limits.progress(COUNTED_OPEN, "R", COUNTED), (0, None))
         f.author_pack(plan=plan, inputs=_doc("inputs.md", **labels),
-                      tasks=_tasks("| R Final review | S | — | R | independent verdict | [ ] |"))
+                      tasks=_tasks("| R Final review | S | — | R | independent verdict |"))
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         # The real row starts, and the reservation preserves its counter.
         f.author_pack(plan=plan, inputs=_doc("inputs.md", **labels),
-                      tasks=_tasks(f"| R Final review | S | — | R | independent verdict | {COUNTED_OPEN} |"))
+                      tasks=_historical_tasks(
+                          f"| R Final review | S | — | R | independent verdict | {COUNTED_OPEN} |"))
         self.success(self.run_command(*start))
-        reserved = read_task_rows(f.tasks.read_text())[0].progress
+        reserved = f.task_rows()[0].progress
         self.assertEqual(reserved, reservation)
         self.assertTrue(reserved.startswith(COUNTED_OPEN))
         # Recovery re-reads the same reservation: a repeat start is refused and
         # a projection the reservation cannot match is refused, not rewritten.
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         f.report = ReviewReport(f.request, "HOLD", receipt)
-        progress = f"[x] [HOLD 1/1]({receipt}) rounds used: 1 of 1"
+        progress = f"[ ] [HOLD 1/1]({receipt}) rounds used: 1 of 1"
         hold = {**labels, "Verdict": "HOLD", "Report": receipt,
                 "Dispositions": "fix R.1", "Progress": progress}
         f.author_inputs(**{**hold, "Reservation": reservation.replace("reviewer-2", "other")})
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
         f.author_inputs(**hold)
         self.success(self.run_command(*verdict))
-        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress, progress)
-        # The consumed cell is what the review-limit check consumes, so the
-        # counter survives the round and the shipped gate is unchanged.
-        self.assertEqual(review_limits.progress(progress, "R", COUNTED), (1, ("135", "7760110837")))
+        self.assertEqual(f.task_rows()[0].progress, progress)
+        # The counter survives the round, on a card the HOLD did not complete.
+        self.assertIsNone(live_task_states(f.root, "alpha")["R"].done)
         f.author_inputs(**{**hold, "Verdict": "ACCEPT", "Progress": "[x] [ACCEPT](other.md)"})
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
-        self.assertIn("rounds used: 1 of 1", f.tasks.read_text())
+        self.assertEqual(f.task_rows()[0].progress, progress)
         self.assertFalse(f.rig.sent)
+
+    def test_five_column_counted_stop_agrees_across_every_reader(self):
+        """One round, seen identically by the transition and all three scripts."""
+        f = self.fx
+        receipt = "https://github.com/banodoco/otto/issues/135#issuecomment-7760110837"
+        reservation = f"[ ] reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        labels = {"Task": "R", "Reviewer": "reviewer-2", "Round": "1",
+                  "Base": "b" * 40, "Head": HEAD, "Reservation": reservation}
+        inputs = _doc("inputs.md", **labels,
+                      **{"Review rounds": "RS1 and R, one round each (owner, recorded)."})
+        tasks = _tasks("| R Final review, one round | S | — | R | independent verdict |")
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
+                      inputs=inputs, tasks=tasks)
+        spec = {"stops": ("R",), "routes": ("S",), "counters": True}
+        # The fleet reader takes the same rows and event ref from its own layout.
+        projects = ["alpha", *(f"other-{n}" for n in range(6))]
+        brief = f.root / fleet_tasks.BRIEF
+        brief.parent.mkdir(parents=True)
+        brief.write_text(
+            f"**Lane:** {fleet_tasks.LANE}\n\n## Relationships\n\n" + TABLE + "".join(
+                f"| includes-project | project:{name} | included |\n" for name in projects))
+        for name in projects:
+            path = f.root / "dev/projects" / name / "tasks.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "**Task ids:** R.\n\n| Task / outcome | Route | Depends on | Scope | Focused proof |\n"
+                "| --- | --- | --- | --- | --- |\n| R Final review, one round | S | — | R | verdict |\n")
+
+        def readers():
+            # The ledger counts the spent round; the fleet reader separates the
+            # spent round (``review_consumed``) from dependency satisfaction
+            # (``done``). A HOLD spends the one round and releases nothing.
+            reviews = review_limits.recorded_reviews("alpha", f.root)
+            used = review_limits.parse(inputs, tasks, spec, reviews)["R"][0]
+            card = fleet_tasks.inventory(f.root)[0]
+            return used, card["review_consumed"], card["done"]
+
+        def git(command, *args):
+            if command == "show":
+                if args[0].endswith("review-stops.toml"):
+                    return ('[projects]\n"alpha" = { stops = ["R"], routes = ["S"], '
+                            'counters = true }\n')
+                return inputs if args[0].endswith("inputs.md") else tasks
+            if command == "merge-base":
+                return ""
+            if args[-1] == "--git-common-dir":
+                return str(f.root)  # the rig keeps its refs in a bare repository
+            return HEAD
+
+        request = dict(project="alpha", row="R", round=1, reviewer="reviewer-3",
+                       base="b" * 40, head=HEAD)
+        self.assertEqual(readers(), (0, False, False))
+        self.success(self.run_command("review-start", "alpha", "R"))
+        self.assertEqual(readers(), (0, False, False))
+        f.report = ReviewReport(f.request, "HOLD", receipt)
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"), tasks=tasks,
+                      inputs=_doc("inputs.md", **labels, Verdict="HOLD", Report=receipt,
+                                  Dispositions="fix R.1",
+                                  Progress=f"[ ] [HOLD 1/1]({receipt})"))
+        self.success(self.run_command("review-verdict", "alpha", "R"))
+        self.assertEqual(readers(), (1, True, False))
+        with patch.object(review_budget, "git", side_effect=git):
+            with self.assertRaisesRegex(ValueError, "used 1 of 1"):
+                review_budget.authority(request, fresh=True)
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#unspent")
 
     # ``task-close`` joins the authored pack to the TD terminal receipt. The
     # ``SoftwareWorkspace.observe()`` fixture used to inject the join's
@@ -948,7 +1066,7 @@ class PackagedLifecycleTests(unittest.TestCase):
                          "field-in-denied", "#review-policy")
             f.required_review = "no-review"
             self.success(self.run_command("task-close", "alpha", "A-1"))
-            row = read_task_rows(f.tasks.read_text())[0]
+            row = f.task_rows()[0]
             self.assertTrue(row.progress.startswith(
                 f"[x] [MERGED](close-1) no-review — {REASON}"), row.progress)
             self.assertIn("remaining claims none", row.progress)
@@ -958,15 +1076,13 @@ class PackagedLifecycleTests(unittest.TestCase):
             # ``project-complete`` is reachable here: the ``software_policy``
             # export supplies the verified landing ``head`` for it
             # (``_POLICY_COMMANDS``), so a pack whose ``Landing`` disagrees is
-            # refused at ``#landing`` and a matching pack completes. The closed
-            # row is carried through so the completion reads the same progress
-            # ``task-close`` wrote.
-            closed = f.tasks.read_text()
+            # refused at ``#landing`` and a matching pack completes. Completion
+            # reads the status ``task-close`` recorded on the event ref.
             complete = {"Scope accounted": "all accepted", "Review disposition": REASON}
-            self.close_pack(tasks=closed, **{"Landing": "d" * 40, **complete})
+            self.close_pack(**{"Landing": "d" * 40, **complete})
             self.refused(self.run_command("project-complete", "alpha"),
                          "field-in-denied", "#landing")
-            self.close_pack(tasks=closed, **complete)
+            self.close_pack(**complete)
             self.success(self.run_command("project-complete", "alpha"))
             self.assertIn("**Status:** done", (f.pack / "plan.md").read_text())
 

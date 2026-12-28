@@ -47,6 +47,7 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `link_anchors` | Optional closed table with optional `target_pattern` | Narrow the built-in Markdown anchor target scope |
 | `issues` | Optional closed table with optional `types` string map | Add workspace issue intake types (see §19) |
 | `boards` | Optional closed table with optional `types` string map | Add workspace board message types (see §19) |
+| `task_events` | Optional closed table with `remote` (default `origin`) or `local = true` | Where task event refs publish (see "Task event publication" in §20) |
 | `views` | Optional table with `register`, `marker_prefix`, `hint` | Export returning views/preflight errors; presentation parameters |
 
 `otto.commit` is exactly 40 lowercase hex characters. `tag`, if present, is a nonempty tag string and requires `commit`. Pin metadata records identity; it does not fetch, install, or prove the tag's referent. The orchestrator verifies tag-to-commit equality against the requirement pin at OT-23. The example commit is the real starting skeleton, not a claim that it implements this contract. No invented release tag is supplied.
@@ -1373,6 +1374,39 @@ admitted built-in operations live in `otto/builtins.py` and the
 safe-send helper in `otto/send.py` when those cards land. Consumer
 policy and providers stay in their trusted modules.
 
+### Task event publication
+
+A task card's execution state lives on `refs/otto/tasks/<plan>`, shared
+through one authoritative remote: `[task_events] remote`, `origin` when
+undeclared. Card writes, dispatch records and `otto task-events emit` read the
+remote tip, swap against it and succeed only once the remote accepted the
+write. An unreachable or missing remote refuses; a reachable remote without the
+ref is an empty log. `[task_events] local = true` keeps writes in one checkout
+for offline work.
+
+Every command that records card state checks the repository, the remote and its
+push access before its first effect, so a command that cannot record posts
+nothing. A write is bound to the card as the command observed it: any other
+write on that card since refuses it, even one of the same kind and metadata,
+while other cards may move. A claim over another claimer or on a held card, and
+a release naming someone who no longer holds it, refuse.
+
+A card's review round is consumed once: by any recorded verdict or receipt, or
+by its committed review badge. Later status wording never returns it, so
+`review-start` and delivery readiness refuse the card. Whether the card releases
+its dependents follows its current completion instead, so a reopened card
+releases nobody.
+
+Events held only by one checkout block its shared writes until `otto task-events
+sync --plan <plan>` publishes them. `sync` never publishes a change to a card the
+remote has moved since; it keeps that history under `refs/otto/superseded/` and
+reports it.
+
+If a dispatch command's board record is confirmed and its task event cannot be
+appended, run the same command with a new `--request`: it verifies the original
+board evidence, posts nothing and appends the missing event once. Repeating the
+old request still refuses with `lost-ack`.
+
 ## Task dispatch and flow
 
 Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
@@ -1609,8 +1643,9 @@ and `task-release.toml` are installed as ordinary DT declarations by the
 workspace. There is no separate runner. The workspace registers the command
 decision adapters before `bind_dispatch_rules`, then calls
 `bind_command_rules` on that registry. Its manifest names distinct trusted
-`command_inputs`, `command_store`, `projection`, `promotion`, and
-`decision_authority` bindings. The command reader composes the existing
+`command_inputs`, `command_store`, `promotion`, and
+`decision_authority` bindings (a `projection` binding from an earlier release
+is accepted and never called). The command reader composes the existing
 `dispatch.snapshot`; fresh reads under the shared guard use the same
 invocation-local factory. Command arguments name the exact task, session,
 operation or attempt, and a workspace request reference. Arguments do not
@@ -1632,9 +1667,9 @@ The Card adapter supplies any full pre-claim note as opaque
 payload, followed by a blank line and the entire note, before hashing and
 preparing the HB request. A reservation without a note is byte-identical.
 The shared reader strictly validates the typed portion and does not
-interpret the prose as policy. The generated progress projection may
-reference the exact reservation rather than copying the note into the cell.
-All note bytes remain on the verified original board post.
+interpret the prose as policy. The task event references the exact
+reservation rather than copying the note. All note bytes remain on the
+verified original board post.
 
 Release names the exact held actor, generation and attempt, verified stop
 or authorized-transfer evidence, all repository branch/head facts (or
@@ -1642,9 +1677,13 @@ explicit no branch), reason, and complete current holder notes. The
 existing public held guard authorizes the checked RELEASE; transfer uses
 the same release identity and requires a later ordinary claim. A removed
 row can release its retained board reservation without creating or changing
-a nonexistent row. Projection is a registered workspace effect prepared
-before writes, executed only after the exact event is observed, and
-must not overwrite a later holder's projection.
+a nonexistent row.
+
+After the exact board event is observed, each command appends it to the
+plan's task event ref `refs/otto/tasks/<plan>` (`claim`, `release`, or a
+`tick` carrying the landed head and closure receipt) — never to `tasks.md`.
+The event id derives from the board event, so a replay records nothing new,
+and a replayed older event never overrides a later holder's state.
 
 Accept requires the current held proof, exact original receipt per
 repository, current authority and review requirements, verified base,

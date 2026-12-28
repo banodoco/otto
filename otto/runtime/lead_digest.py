@@ -23,12 +23,14 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..git import git_result
 from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
+from ..task_events import (REF_PREFIX, TaskEventError, live_task_states,
+                           overlay_task_rows)
 
 
 __all__ = [
@@ -587,10 +589,11 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     still resolves the right one: the baseline at the window's start, the tip at
     ``now``. Reading the tip at ``now`` rather than at ``ref`` itself is what keeps
     ``otto task pulse --at <t>`` honest: a card completed after ``<t>`` is not in
-    ``<t>``'s window. Each side is then read with the one card-row reader, and the
-    two are reported side by side: ``+N new`` cards sit beside ``+M done`` so that
-    adding work can never masquerade as a regression. No baseline, or no commit at
-    the window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
+    ``<t>``'s window. Each side is then read with the one card-row reader, with the
+    local task event refs folded in up to that side's instant, and the two are
+    reported side by side: ``+N new`` cards sit beside ``+M done`` so that adding
+    work can never masquerade as a regression. No baseline, or no commit at the
+    window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
     """
     moment = _now(now)
     start = moment - timedelta(hours=float(hours))
@@ -622,8 +625,8 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     if not tip:
         result["note"] = "n/a — no commit at the window end (shallow or empty history)"
         return result
-    for label, revision in (("before", sha), ("after", tip)):
-        done, total = _count_cards(repo, revision)
+    for label, revision, until in (("before", sha, start), ("after", tip, moment)):
+        done, total = _count_cards(repo, revision, until)
         if total is None:
             result["note"] = f"n/a — {revision} could not be read"
             return result
@@ -643,8 +646,11 @@ def _run_git(repo: Path | str, *args: str) -> Any:
         return None
 
 
-def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
+def _count_cards(repo: Path | str, revision: str,
+                 until: datetime) -> tuple[int, int | None]:
     """``(done, total)`` task rows in every ``tasks.md`` at ``revision``.
+
+    Each plan's task event ref, as it stood at ``until``, overlays its rows.
 
     ``--full-tree`` keeps every listed path **repository-root relative**. The
     caller passes the workspace root, which is normally a subdirectory of the
@@ -658,8 +664,10 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
     """
     listing = _run_git(repo, "ls-tree", "-r", "--name-only", "--full-tree",
                        "-z", revision)
-    if listing is None or listing.returncode:
+    refs = _run_git(repo, "for-each-ref", "--format=%(refname)", REF_PREFIX)
+    if listing is None or listing.returncode or refs is None or refs.returncode:
         return 0, None
+    plans = {ref.removeprefix(REF_PREFIX) for ref in refs.stdout.split()}
     done = total = 0
     for path in (listing.stdout or "").split("\0"):
         if not (path == "tasks.md" or path.endswith("/tasks.md")):
@@ -667,7 +675,12 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
         blob = _run_git(repo, "show", f"{revision}:{path}")
         if blob is None or blob.returncode:
             return 0, None
-        for row in _task_rows(blob.stdout):
+        plan = PurePosixPath(path).parent.name
+        try:
+            states = live_task_states(repo, plan, until=until) if plan in plans else None
+        except TaskEventError:
+            return 0, None
+        for row in overlay_task_rows(_task_rows(blob.stdout), states or {}, plan):
             total += 1
             if row.progress.startswith("[x]"):
                 done += 1

@@ -23,6 +23,8 @@ from .core.task_text import (
 )
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
+from .task_events import (STATUS_COLUMN, TaskEventError, TaskEventStore,
+                          overlay_task_rows, project_task_states)
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
@@ -45,8 +47,8 @@ _NEGATIVE = re.compile(
     re.IGNORECASE)
 _PENDING = re.compile(r"\b(?:pending|awaiting|unfinished|unverified|unapproved|tbd|wip|in progress)\b",
                       re.IGNORECASE)
-_TASK_COLUMNS = {"Route", "Depends on", "Scope", "Focused proof", "Progress"}
-_TASK_WIDTH = 1 + len(_TASK_COLUMNS)
+#: A task table's columns; a current pack omits ``Progress`` (task event ref).
+_TASK_COLUMNS = {"Route", "Depends on", "Scope", "Focused proof", STATUS_COLUMN}
 
 
 def _require(ok, message):
@@ -228,7 +230,7 @@ def _section(body, visible, section):
     return start + 1, _digest("\n".join(body.splitlines()[start:end]).rstrip("\n"))
 
 
-def _task(row, workspace, record, node, task_ids):
+def _task(row, workspace, record, node, task_ids, state=None):
     _require(row.outcome, f"line {row.line}: empty task outcome")
     progress = row.progress
     checked = progress.startswith("[x]")
@@ -253,6 +255,11 @@ def _task(row, workspace, record, node, task_ids):
                 scope=row.scope, proof=row.proof, needs=sorted(needs),
                 source_subject=_digest([row.task_id, row.outcome, row.route, row.scope,
                                         row.proof, row.depends_on]))
+    # A typed hold from the event ref is authoritative: the card stays held even
+    # when its status prose names no reason at all.
+    if state is not None:
+        node["event_held"] = state.held
+        node["event_hold_reason"] = state.hold_reason
 
 
 def _binding(item):
@@ -272,8 +279,9 @@ def _task_inventory(visible, source):
     for header, line, rows in _tables(visible):
         headers[line] = header[0] in _TASK_HEADERS or _TASK_COLUMNS.issubset(header)
         if headers[line]:
-            _require(header[0] in _TASK_HEADERS and len(header) == _TASK_WIDTH
-                     and set(header[1:]) == _TASK_COLUMNS,
+            columns = set(header[1:])
+            _require(header[0] in _TASK_HEADERS and len(columns) == len(header) - 1
+                     and columns in (_TASK_COLUMNS, _TASK_COLUMNS - {STATUS_COLUMN}),
                      f"{source}:{line}: incomplete or ambiguous task header")
             selected.add(header)
         consumed.add(line + 1)  # separator
@@ -296,7 +304,8 @@ def _task_inventory(visible, source):
             elif markdown_heading_anchors(value):
                 in_tasks = None
             elif (line not in consumed and in_tasks is not False
-                  and (value.lstrip().startswith("|") or len(_cells(value) or ()) == _TASK_WIDTH)):
+                  and (value.lstrip().startswith("|")
+                       or len(_cells(value) or ()) in {len(header) for header in selected})):
                 raise LocatedError(SourceLocation(source, line), f"orphan table row in {source}")
     return tasks
 
@@ -327,13 +336,17 @@ def _entries(data):
         yield item
 
 
-def _items(data, companion, body):
+def _items(data, companion, body, states):
     workspace, record, source = data["workspace"], data["record"], data["source"]
     _check_priority(data, record)
     if "initiative" in data:
         _require(NAME.fullmatch(_text(data["initiative"], "initiative")), "invalid initiative")
     visible = _visible(body)
     tasks = _task_inventory(visible, source)
+    if states:
+        plan = PurePosixPath(source).parent.name
+        tasks = {row.task_id: row
+                 for row in overlay_task_rows(tuple(tasks.values()), states, plan)}
     task_ids = set(tasks)
     for item in _entries(data):
         kind = item["kind"]
@@ -382,7 +395,8 @@ def _items(data, companion, body):
             node.update(priority=data["priority"], priority_source="record")
         if kind == "task":
             _require(key in tasks, f"{ref}: missing or duplicate task row")
-            _task(tasks.pop(key), workspace, record, node, task_ids)
+            _task(tasks.pop(key), workspace, record, node, task_ids,
+                  states.get(key) if states else None)
         else:
             title = _text(item.get("summary"), "summary")
             if kind == "request":
@@ -486,9 +500,48 @@ def _expand(nodes, workspace, zone):
     return order
 
 
-def _bundle(fd, paths, overrides):
+#: A plan whose authoritative event ref is missing binds here, so the exact
+#: absence, and any later creation, move or deletion, still changes the digest.
+_ABSENT = "absent"
+
+
+def _event_refs(scopes):
+    """The exact ``refs/otto/tasks/<plan>`` OIDs for every source in scope.
+
+    ``scopes`` maps each selected companion's Markdown source to ``(plan,
+    directory)``. The OIDs join the file inputs in the observation revision, so
+    an event-only hold or tick between preview and apply is caught as stale.
+
+    This reads the **local** ref only: a snapshot observes the events this
+    checkout already holds, and remote freshness is a separate step, ``otto
+    task-events sync --plan <plan>``, run before the read. One call captures the
+    OIDs; :func:`_bundle` folds exactly those commits and calls back here once
+    more to refuse a read whose ref moved while it ran.
+    """
+    refs = {}
+    for source, (plan, directory) in scopes.items():
+        try:
+            refs[source] = TaskEventStore(directory, plan).head() or _ABSENT
+        except (OSError, TaskEventError):
+            refs[source] = _ABSENT
+    return refs
+
+
+def _event_states(directory, plan, oid):
+    """Fold one captured ref ``oid`` into card states (``_ABSENT``: no ref).
+
+    Reading the events at the captured commit, never through the mutable ref
+    again, keeps a plan's nodes and the observation revision on the same OID.
+    """
+    if oid == _ABSENT:
+        return None
+    return project_task_states(TaskEventStore(directory, plan).read(oid))
+
+
+def _bundle(root, fd, paths, overrides):
     files, nodes, events = {}, {}, []
     records, seen = set(), set()
+    parsed = []
     zone = None
 
     def capture(path):
@@ -529,8 +582,21 @@ def _bundle(fd, paths, overrides):
                     and record.startswith(("project:", "piece:"))):
                 _require(record.partition(":")[2] == source.parts[1],
                          "record and project folder disagree")
-            body = capture(source)
-            for ref, node in _items(data, str(path), body):
+            parsed.append((path, data, source, capture(source)))
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    _require(not overrides, "override outside selected inputs")
+    scopes = {str(source): (source.parent.name, root / source.parent)
+              for _, _, source, _ in parsed}
+    # Capture each plan's ref OID once, then fold exactly that captured commit.
+    # The revision binds the same OIDs, and the recheck after the read refuses
+    # an observation whose ref moved underneath it.
+    refs = _event_refs(scopes)
+    for path, data, source, body in parsed:
+        plan, directory = scopes[str(source)]
+        try:
+            states = _event_states(directory, plan, refs[str(source)])
+            for ref, node in _items(data, str(path), body, states):
                 _require(ref not in nodes, f"duplicate item {ref}")
                 nodes[ref] = node
             for event in _events(data, nodes):
@@ -539,14 +605,16 @@ def _bundle(fd, paths, overrides):
                 events.append(event)
         except (ValueError, ZoneInfoNotFoundError) as exc:
             raise ValueError(f"{path}: {exc}") from exc
-    _require(not overrides, "override outside selected inputs")
     order = _expand(nodes, workspace, zone)
     # Each source shares its companion's directory. Check all of them again
     # after processing siblings, even when the grant's content digest matches.
     for path in selection:
         with _directory(path.parent, relative_to=fd):
             pass
-    return dict(workspace=workspace, revision=_digest(files), files=files,
+    _require(_event_refs(scopes) == refs,
+             "a task event ref moved while the dated work was read; retry for one observation")
+    return dict(workspace=workspace, revision=_digest(dict(files=files, events=refs)),
+                files=files, refs=refs,
                 nodes={key: nodes[key] for key in sorted(nodes)}, order=order, events=events)
 
 
@@ -554,7 +622,15 @@ def read_sources(root, paths=None, *, overrides=None):
     """Read an explicit set of companions or discover the local workspace's set.
 
     Overrides are in-memory replacements of selected existing sources only.
-    Revision covers every selected path and its exact UTF-8 bytes, including CRLF.
+    Revision covers every selected path and its exact UTF-8 bytes, including CRLF,
+    together with the authoritative ``refs/otto/tasks/<plan>`` OIDs for the plans
+    in scope (``"absent"`` for a plan without a ref).
+
+    A snapshot observes the **local** refs this checkout already holds; sync them
+    first (``otto task-events sync --plan <plan>``) to see remote freshness. Each
+    plan's OID is captured once and its events are folded at that exact commit, so
+    the nodes and the revision always describe one observation. If a ref moves
+    between capture and return, the read is refused rather than mixed.
     """
     _require(isinstance(root, (str, os.PathLike)) and root, "expected workspace root")
     _require(paths is None or isinstance(paths, Sequence) and not isinstance(paths, (str, bytes)),
@@ -564,6 +640,6 @@ def read_sources(root, paths=None, *, overrides=None):
     _require("otto.toml" not in replacements, "workspace override forbidden")
     try:
         with _directory(Path(root)) as fd:
-            return _bundle(fd, paths, replacements)
+            return _bundle(Path(root), fd, paths, replacements)
     except (OSError, OverflowError, RecursionError) as exc:
         raise ValueError(f"cannot read dated work source: {exc}") from exc

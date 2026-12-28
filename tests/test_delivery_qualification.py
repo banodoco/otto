@@ -171,8 +171,8 @@ class QualificationTests(unittest.TestCase):
         (self.root / "projects").mkdir()
         create_project(load_workspace(self.root), "first", template="standard")
         tasks = self.root / "projects/first/tasks.md"
-        tasks.write_text(tasks.read_text().replace("| | | | | | |",
-            "| A-1 Work | N | — | src/file.py | focused proof | [ ] |"))
+        tasks.write_text(tasks.read_text().replace("| | | | | |",
+            "| A-1 Work | N | — | src/file.py | focused proof |"))
         self.release = self.root / "releases/workspace-delivery.md"
         table = CLAIM_HEADER + "".join(
             f"| {gate} | {claim} | manager-one | {requirement} |\n"

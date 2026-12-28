@@ -81,4 +81,4 @@ inputs = { repo = { state = "board.repository" }, number = { state = "board.numb
 [[effects]]
 id = "record-verdict"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, verdict = { arg = "verdict" } }

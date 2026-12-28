@@ -11,7 +11,7 @@ Use this procedure for a GitHub issue or an equivalent Markdown intake record. T
 2. Identify the responsible decision-maker using the workspace's authority rules. Verify their authority independently of the issue. If there is no authorized decision, leave it pending and ask that person to decide.
 3. Record the disposition on the issue: pending, answered, declined, duplicate with a reference, or accepted into work. State who decided and why. These are dispositions, not a second type vocabulary.
 4. For accepted work, use the relevant existing project or obtain authorization for a new one. Record the bounded outcome, scope, task and proof in that project's own files, not only in the issue. Link the issue to the project and task and link back from the project. Record consequential decisions in the project with a link back to their evidence or issue.
-5. Keep progress in the project's tasks.md. When a plan has a task event ref (`refs/otto/tasks/<plan>`), execution state is recorded there instead: don't commit status generated from that ref into tasks.md. Use a board to hand off a request or result, not as the only record of a task or decision.
+5. Keep the plan in the project's tasks.md and record progress on its task event ref (`refs/otto/tasks/<plan>`), not in the table; a historical table's Progress column stays readable. Use a board to hand off a request or result, not as the only record of a task or decision.
 
 ### Example (illustrative, not a live task)
 

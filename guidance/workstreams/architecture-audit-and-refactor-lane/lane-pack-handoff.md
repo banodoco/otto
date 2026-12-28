@@ -215,13 +215,15 @@ Each refactor is one project pack. The three files are distinct: `plan.md` owns 
 
 **Test inventory:** <the existing tests this plan affects>
 
-| Task | Route | Depends on | Scope | Focused proof | Progress |
-| --- | --- | --- | --- | --- | --- |
-| <prefix-1> <outcome> | <N | X | S | T> | <dependency> | <exact paths> | <exact command or oracle> | [ ] |
-| RS<n> <review the load-bearing part, at most 1 round> | S | <prefix-n> | read-only | <the exact critique> | [ ] rounds used: 0 of 1 |
-| RT<n> <taste check the end state> | T | <prefix-n> | read-only | <the exact critique> | [ ] |
-| R <post-RS completion and landing verification, at most 1 round> | S | RS<n> | read-only | Verdict, package identity, receipt | [ ] rounds used: 0 of 1 |
+| Task | Route | Depends on | Scope | Focused proof |
+| --- | --- | --- | --- | --- |
+| <prefix-1> <outcome> | <N | X | S | T> | <dependency> | <exact paths> | <exact command or oracle> |
+| RS<n> <review the load-bearing part, at most 1 round> | S | <prefix-n> | read-only | <the exact critique> |
+| RT<n> <taste check the end state> | T | <prefix-n> | read-only | <the exact critique> |
+| R <post-RS completion and landing verification, at most 1 round> | S | RS<n> | read-only | Verdict, package identity, receipt |
 ```
+
+`tasks.md` is the plan alone, with no `Progress` column: a card's claim, hold, tick, evidence and review verdict are appended to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never committed here. A historical six-column pack stays readable — its `Progress` cell is read, never demanded — so an existing counted pack need not be rewritten.
 
 ## otto check invariants
 
@@ -236,9 +238,9 @@ Every pack must pass `otto check` before implementation starts. The generic chec
 | `model-routing` | `model-routing.yaml` names a route for each of `N`, `X`, `S`, `T` |
 | `skill-packages-current` | generated skill packages match their source (`otto skills build`) |
 | `generated-views` | generated views match their source |
-| review-limit guard | every project pack under `dev/projects` has a `scripts/review-stops.toml` entry, and each counted progress cell matches the counted form |
+| review-limit guard | every project pack under `dev/projects` has a `scripts/review-stops.toml` entry, and each declared stop is a `tasks.md` row whose counter, when written, matches the counted form |
 
-Two rules the guard enforces on the `tasks.md` progress cells, so author them exactly: a **counted** stop (`RS<n>` or `R`) writes `[x] [ACCEPT](https://github.com/banodoco/otto/issues/<n>#issuecomment-<m>) rounds used: 1 of 1` or the `HOLD` equivalent, and the manifest's `stops` and `routes` lists must be the same length with unique non-empty stop names. An `RT<n>` taste check is **uncounted**: it appears as a Route `T` row with no `rounds used` cell and is left out of the manifest, because the guard's `RS?\d*` grammar cannot count it. Ambiguous extra review wording is refused, so record a stop once and link it.
+Two rules the guard enforces on a pack's review stops, so author them exactly: the manifest's `stops` and `routes` lists must be the same length with unique non-empty stop names, and each declared stop must appear as its `tasks.md` row. A pack on the event-backed contract writes **no committed counter** — the round is reserved and spent on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`). A historical six-column pack keeps its counter cell, which must be exactly `[ ] rounds used: 0 of 1` while the round is unspent, or its canonical linked receipt (`[x] [ACCEPT](https://github.com/banodoco/otto/issues/<n>#issuecomment-<m>) rounds used: 1 of 1`, or the `HOLD` equivalent) once spent; a malformed cell is refused. An `RT<n>` taste check is **uncounted**: it appears as a Route `T` row with no `rounds used` cell and is left out of the manifest, because the guard's `RS?\d*` grammar cannot count it. Ambiguous extra review wording is refused, so record a stop once and link it.
 
 When a card performs a real file or directory move, do it in a disposable checkout with the opt-in `desloppify move SRC DST --dry-run` first, then grep for the string patch targets and prose links that named the old path, and repoint them in the same card.
 

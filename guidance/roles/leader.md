@@ -65,7 +65,7 @@ One `Lead` role covers every delivery lead; only the scope changes. An **Initiat
 
 ## Always: Lead responsibilities
 
-- **Judge results.** Accept a submission or name its rework; landed work shows in `tasks.md`, not a second checklist.
+- **Judge results.** Accept a submission or name its rework; landed work shows on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), not a second checklist, and never as a committed `Progress` column in `tasks.md`.
 
 - **Distinguish a quiet run from a block.** Compare each plan and packet with the last report. Check activity, expected waits and the next due result before intervening. If tools, access, wake support or capacity prevent progress, fix the cause within your delegation or bring the owner the exact step.
 

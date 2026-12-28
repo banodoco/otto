@@ -69,7 +69,9 @@ class InheritanceTests(unittest.TestCase):
                                            "\nDecision D1 permits the pin update only.\n")
         tasks = project / "tasks.md"
         tasks.write_text(tasks.read_text().replace(
-            "| | | | | | |", "| R-1 Review | S | — | Plan | Report | [ ] HOLD, rounds used 1/1 |"))
+            "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
+            "| R-1 Review | S | — | Plan | Report | [ ] HOLD, rounds used 1/1 |"))
         declaration = root / "otto.toml"
         text = declaration.read_text()
         if "[otto]" not in text:

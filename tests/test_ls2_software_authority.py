@@ -158,7 +158,7 @@ def pack_documents(*rows: str, phase: str | None = EARLY_PHASE) -> tuple[str, st
                     Estimate="one window")
     tasks = authored("tasks.md", **{"Critical path": "A-1",
                                     "Test inventory": "unit tests"}).replace(
-        "| | | | | | |", "| A-1 Build | N | — | lib | test build | [ ] |")
+        "| | | | | |", "| A-1 Build | N | — | lib | test build |")
     return plan, inputs, tasks
 
 
