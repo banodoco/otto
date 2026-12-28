@@ -57,7 +57,7 @@ class SoftwareProofTests(unittest.TestCase):
         self.parents = (PLAN, HEAD)
         self.ancestry = {(BASE, HEAD), (HEAD, HEAD), (HEAD, TIP),
                          (HEAD, MERGE), (PLAN, MERGE), (MERGE, TIP)}
-        self.git = self.enterContext(patch("otto.delivery_guards._git", side_effect=self.read_git))
+        self.git = self.enterContext(patch("otto.packs.delivery.delivery_guards._git", side_effect=self.read_git))
         self.record = Record(RecordRef("project", "alpha"),
                              SourceLocation("templates/project/plan.md", 1))
 

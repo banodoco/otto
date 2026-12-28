@@ -12,7 +12,7 @@ declared lines.
 Nothing here posts, sends or reaches the network. The transport is a scripted
 GitHub REST board chain with ETag/304 conditional reuse, the workspaces are
 real ``TemporaryDirectory`` trees, and the readers are the landed
-``otto.boards`` / ``otto.health`` / ``otto.correspondence`` code, exercised
+``otto.packs.boards.boards`` / ``otto.packs.boards.health`` / ``otto.packs.boards.correspondence`` code, exercised
 exactly as an incoming holder runs ``otto board outstanding``.
 """
 

@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from otto import adherence, cli, health
+from otto import adherence, cli
+from otto.packs.boards import health
 from otto.adherence import Tick, window_key
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import BoardCoverage, Card, Finding, ScopeGraph, TaskState

@@ -289,7 +289,7 @@ class Routes(unittest.TestCase):
 
     def test_a_rollover_keeps_its_root(self):
         # A route names the root/logical board; a segment rollover (the
-        # otto-board-continuation chain) is resolved by otto.boards at read time, so
+        # otto-board-continuation chain) is resolved by otto.packs.boards.boards at read time, so
         # a prose continuation marker in the brief never moves the route's root.
         successor = ("otto-board-continuation: successor=#700 board=banodoco/otto "
                      "run=otto-organisations-2026-12")

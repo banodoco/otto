@@ -1670,7 +1670,7 @@ def render_brief(
     inbox_now=None,
     # The live projection (CL-3): the recipient-unfiltered board read and the
     # disposable hosts.json store. When both are given, ``inbox_rows`` is built
-    # here by :func:`otto.comms_inbox.inbox_view` (which calls ``project_inbox``)
+    # here by :func:`otto.packs.boards.comms_inbox.inbox_view` (which calls ``project_inbox``)
     # rather than passed in, so the projection is never dead code.
     inbox_messages: Sequence | None = None,
     inbox_store=None,

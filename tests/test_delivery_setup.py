@@ -259,7 +259,7 @@ class InstalledDeliveryTests(unittest.TestCase):
             run(python, "-I", "-c", """
 import runpy, sys, unittest
 from pathlib import Path
-from otto.delivery import RESOURCES
+from otto.packs.delivery.delivery import RESOURCES
 assert RESOURCES.resolve().is_relative_to(Path(sys.prefix).resolve()), RESOURCES
 fixture = runpy.run_path(sys.argv[1])
 suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture['DeliverySetupTests'])

@@ -8,7 +8,7 @@ list of outstanding correspondence.
 Boundaries, per the OC reader contract (``dev/projects/organisational-
 communication/contract.md``):
 
-* Ordinary answer and supersession matching stays in :mod:`otto.health`
+* Ordinary answer and supersession matching stays in :mod:`otto.packs.boards.health`
   (``ask_threads``); this module only joins, groups and orders the result.
 * A guarded dispatch thread keeps the dispatch result authoritative. The caller
   passes the accepted snapshot as data (a ``DispatchSnapshot`` or its JSON
@@ -902,7 +902,7 @@ def resolve_declared_line(name, *, config, role, binding=None, scope=None,
 # --------------------------------------------------------------------------- #
 
 #: Types that interrupt a live, off-turn session when addressed to it. The one
-#: authoritative home is :mod:`otto.boards` (reliability architecture §6.1); a
+#: authoritative home is :mod:`otto.packs.boards.boards` (reliability architecture §6.1); a
 #: copy here is how the fleet drifted to three different answers.
 #: Types a bound session reads on its next natural turn (a ``to: all`` too).
 CHECKIN_TYPES = ("STATUS", "CLAIM", "RECEIPT", "NOTE")

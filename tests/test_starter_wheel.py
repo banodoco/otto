@@ -166,7 +166,7 @@ class StarterWheelTests(unittest.TestCase):
             identity = run(python, "-I", "-c", """
 import hashlib, importlib.metadata, json, sys
 from pathlib import Path
-from otto import delivery_guards
+from otto.packs.delivery import delivery_guards
 wheel = Path(sys.argv[1]).resolve()
 module = Path(delivery_guards.__file__).resolve()
 assert module.is_relative_to(Path(sys.prefix).resolve()), module
@@ -185,7 +185,7 @@ print(json.dumps(dict(wheel=wheel.name, artifact_sha256=digest, installed_from=d
             proof = run(python, "-I", "-c", """
 import runpy, sys, unittest
 from pathlib import Path
-from otto import delivery_guards
+from otto.packs.delivery import delivery_guards
 assert Path(delivery_guards.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 suite = unittest.defaultTestLoader.loadTestsFromTestCase(
     runpy.run_path(sys.argv[1])["DeliveryGuardsTests"])

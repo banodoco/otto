@@ -1,8 +1,8 @@
 """P1-3 — one pure, stateless Finding projection over the P1-0b seam.
 
-The two framework ``Finding`` records (``otto.health.Finding`` and the
-``otto.dispatch_types.Finding`` carrier) serialise through the single
-``otto.health.project_finding`` home. These cases assert that one home, that
+The two framework ``Finding`` records (``otto.packs.boards.health.Finding`` and the
+``otto.packs.delivery.dispatch_types.Finding`` carrier) serialise through the single
+``otto.packs.boards.health.project_finding`` home. These cases assert that one home, that
 each record keeps its serialized field names, that the projection is pure and
 stateless, and that a non-Finding is refused.
 """
@@ -12,8 +12,8 @@ from otto.packs.delivery.dispatch_types import Finding as DispatchFinding
 from otto.packs.boards.health import Finding as HealthFinding
 from otto.packs.boards.health import project_finding
 
-from otto.packs.delivery.dispatch_types import dispatch_types as dispatch_types_module
-from otto.packs.boards.health import health as health_module
+import otto.packs.delivery.dispatch_types as dispatch_types_module
+import otto.packs.boards.health as health_module
 
 
 def _health_finding():
@@ -31,7 +31,7 @@ def _dispatch_finding():
 
 class OneHomeTests(unittest.TestCase):
     def test_projection_has_exactly_one_home(self):
-        # The projection lives only in otto.health; the carrier has no copy.
+        # The projection lives only in otto.packs.boards.health; the carrier has no copy.
         self.assertTrue(callable(project_finding))
         self.assertIs(project_finding, health_module.project_finding)
         self.assertFalse(hasattr(dispatch_types_module, "project_finding"))
@@ -39,7 +39,7 @@ class OneHomeTests(unittest.TestCase):
 
     def test_projection_is_a_plain_function_not_a_registry(self):
         self.assertEqual(type(project_finding).__name__, "function")
-        self.assertEqual(project_finding.__module__, "otto.health")
+        self.assertEqual(project_finding.__module__, "otto.packs.boards.health")
 
 
 class HealthFindingTests(unittest.TestCase):

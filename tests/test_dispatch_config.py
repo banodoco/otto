@@ -30,7 +30,7 @@ RESERVE = "Reserve an attempt.\\n@body-fields: payload"
 """
 OPT_IN = '\n[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n'
 ADAPTER = """from otto.declarations import RuleRegistry
-from otto.dispatch_ports import bind_dispatch_rules
+from otto.packs.delivery.dispatch_ports import bind_dispatch_rules
 
 def rules(workspace):
     readers = {f"fixture.{name}": lambda invocation: None
@@ -183,7 +183,7 @@ class ConfigFixtures(unittest.TestCase):
         self.assertIn("known-red matcher", str(err.exception))
 
     def test_registered_DT_reader_does_not_observe_during_registration(self):
-        with patch("otto.boards.default_board_reader") as hb:
+        with patch("otto.packs.boards.boards.default_board_reader") as hb:
             registry = load_rule_registry(self.workspace())
             hb.assert_not_called()
         self.assertIn("dispatch.snapshot", registry.readers)
@@ -203,7 +203,7 @@ class ConfigFixtures(unittest.TestCase):
             ("cards", ports.read_cards), ("actors", ports.read_actors),
             ("authority", ports.read_authority), ("boards", ports.read_boards),
             ("proofs", ports.read_proofs), ("owner", lambda invocation: None))})
-        from otto import boards
+        from otto.packs.boards import boards
         def hb_factory():
             return boards.ConditionalBoardReader(world.transport, scope="fixture")
         registry = bind_dispatch_rules(workspace, raw, hb_reader=hb_factory)

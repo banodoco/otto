@@ -19,7 +19,7 @@ the `templates/dispatch/chunk-admit.toml` declaration, whose guards
 re-verify identity, class, SHA and receipt. A card that spans more than one
 repository declares its scope per repository, and `recheck_pr_scope` proves
 the actual diff against that declaration one repository at a time rather than
-as a single flattened path set; `otto.landing_scope` owns that proof. Path
+as a single flattened path set; `otto.packs.delivery.landing_scope` owns that proof. Path
 matching reuses the single root-anchored glob in `otto.checks._matches`; this
 module adds no matcher.
 """

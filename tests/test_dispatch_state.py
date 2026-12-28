@@ -3,7 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 import unittest
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.packs.delivery.dispatch_ports import resolve_actor
 from otto.packs.delivery.dispatch_types import ScopeGraph
 from test_dispatch_events import (

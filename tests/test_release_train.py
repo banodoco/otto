@@ -341,9 +341,9 @@ class PublicationTests(TrainTestCase):
 
     def test_a_composed_gate_is_resolved_from_the_module_that_owns_it(self):
         manifest, text = self.frozen()
-        module = types.ModuleType("otto.landing_scope")
+        module = types.ModuleType("otto.packs.delivery.landing_scope")
         module.release_train_gate = lambda m, g: ["scope proof is not satisfied"]
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": module}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": module}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())
@@ -352,7 +352,7 @@ class PublicationTests(TrainTestCase):
 
     def test_a_module_without_the_provider_attribute_is_not_installed(self):
         manifest, text = self.frozen()
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": types.ModuleType("x")}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": types.ModuleType("x")}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())

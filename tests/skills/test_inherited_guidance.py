@@ -196,7 +196,7 @@ class RealPackageTests(unittest.TestCase):
 
     def test_build_uses_one_fresh_reverse_index_for_all_workstreams(self):
         from unittest.mock import patch
-        from otto import workstreams
+        from otto.packs.guidance import workstreams
         with patch.object(workstreams, "guidance_uses", wraps=workstreams.guidance_uses) as build:
             packages = expected_packages(self.root, self.config)
             self.assertGreater(len(packages), 1)

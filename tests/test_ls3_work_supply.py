@@ -4,7 +4,7 @@ The owner writes one **ordered** approved-project reference list in
 ``strategy.md`` and names its accountable writer; the supply read joins that
 order to the workspace's accepted scope, current lane membership,
 prerequisites, holds and custody, and resolves it against **trusted effective
-authority** (``otto.permissions`` through ``otto.software_lifecycle``) -- never
+authority** (``otto.permissions`` through ``otto.packs.delivery.software_lifecycle``) -- never
 a ledger file the declaration does not enrol. The existing ``FEED`` check-in
 word is routed as a **non-authorizing signal and ask**: ``DRAIN`` wins, an
 unknown measurement authorizes nothing, and a missing, expired or revoked

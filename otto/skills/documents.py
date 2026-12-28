@@ -435,7 +435,7 @@ def effective_document(document: AgentDocument,
     A replaced original resolves to its replacement; an effective document
     resolves to itself. This is the one resolver the manifest reader
     (``otto.templates``), selection, validation and reverse navigation
-    (``otto.workstreams``) share, so they cannot disagree about which procedure
+    (``otto.packs.guidance.workstreams``) share, so they cannot disagree about which procedure
     an authored reference names (TM R1.6). ``by_id`` must be the inventory built
     with ``include_replaced=True``; a ``replaced_by`` target is present by
     construction, so a miss is a broken inventory and raises rather than

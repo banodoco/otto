@@ -1321,7 +1321,7 @@ class WakeSeam:
         """The board's unresolved delivery-journal entries, as plain dicts.
 
         A reader is optional; when one is supplied its entries are normalised
-        (a :class:`~otto.boards.JournalEntry` or a mapping) so the brief is
+        (a :class:`~otto.packs.boards.boards.JournalEntry` or a mapping) so the brief is
         JSON-serialisable and carries no live object.
         """
         if self.journal_reader is None:
@@ -1626,11 +1626,11 @@ class LaunchOnWake:
         """The one interrupt decision for a delivered post, from its own persisted
         ``@line``/``@interrupt`` witness and never the board type (CL-2).
 
-        ``otto.comms.plan_send`` prepends that witness to the post body, so this
-        reads it back through :func:`otto.comms.parse_witness` and fails closed:
+        ``otto.packs.boards.comms.plan_send`` prepends that witness to the post body, so this
+        reads it back through :func:`otto.packs.boards.comms.parse_witness` and fails closed:
         a body with no witness, or an absent, unknown or malformed decision,
         reads as ``queue`` -- delivered, never woken. The recipient's own
-        :func:`otto.boards.wake_decision` may only downgrade this further.
+        :func:`otto.packs.boards.boards.wake_decision` may only downgrade this further.
         """
         from .packs.boards import comms as comms_module
 

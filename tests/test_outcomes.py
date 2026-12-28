@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from otto import health
+from otto.packs.boards import health
 from otto.builtins import Refusal
 from otto.packs.boards.health import HealthError
 from otto.ids import LocatedError, SourceLocation
@@ -245,7 +245,7 @@ class HealthExitTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_resolution_ok_is_independent_of_the_health_exit(self):
-        from otto import release_graph
+        from otto.packs.delivery import release_graph
         from otto.cli import main
         # `otto graph resolve` returns `0 if resolution["ok"] else 1`: its exit
         # is the resolver's own verdict, never a re-read of a health exit code.

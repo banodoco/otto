@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto import cli, delivery_guards
+from otto import cli
+from otto.packs.delivery import delivery_guards
 from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
 from otto.packs.delivery.delivery import delivery_setup
@@ -369,12 +370,12 @@ class DeliveryGuardsTests(unittest.TestCase):
         entries = workspace_registry(workspace, listing=True)
         self.assertEqual({e.id for e in entries if e.id.startswith("delivery-")},
                          {"delivery-invariants", "delivery-qualification-policy"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description
                             for e in entries if e.id.startswith("delivery-")))
         names = transitions(workspace)
         self.assertEqual({e.name for e in names},
                          {"delivery-ready", "delivery-completion", "delivery-qualification"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description for e in names))
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description for e in names))
         print("RD-5 FIX installed selection:", sorted(e.id for e in entries if e.id.startswith("delivery-")),
               sorted(e.name for e in names))
         (self.root / "pipelines/delivery.toml").unlink()

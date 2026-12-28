@@ -7,7 +7,7 @@ import re
 import unittest
 from unittest.mock import patch, Mock
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.config import DeclarationSourceMap
 from otto.declarations import Invocation
 from otto.packs.delivery.dispatch_config import parse_manifest

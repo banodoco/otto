@@ -1,4 +1,4 @@
-"""RD-7 adoption through the reviewed mechanism (installed otto.delivery.delivery_setup).
+"""RD-7 adoption through the reviewed mechanism (installed otto.packs.delivery.delivery.delivery_setup).
 
 usage: rd7_adoption.py <repo> <out-dir> <label> preview A|B
        rd7_adoption.py <repo> <out-dir> <label> apply   A|B <preview-id>

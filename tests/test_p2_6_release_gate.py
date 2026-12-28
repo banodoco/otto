@@ -14,7 +14,7 @@ from unittest import mock
 
 import importlib.util as importlib_util
 
-from otto import release_train
+from otto.packs.delivery import release_train
 from otto.packs.delivery.release_graph import dumps as graph_dumps
 from otto.packs.delivery.release_train import GRAPH_GATE, SCOPE_GATE, dumps, publish
 from tests.test_release_train import TrainTestCase
@@ -37,12 +37,12 @@ def flaky_import(module, *, fail_first=True, gate_result=()):
 class ReleaseGateResolutionTests(TrainTestCase):
     def test_a_present_provider_that_raises_import_error_once_is_refused(self):
         manifest, text = self.frozen(gates=(SCOPE_GATE,))
-        module = types.ModuleType("otto.landing_scope")
+        module = types.ModuleType("otto.packs.delivery.landing_scope")
         import_module, calls = flaky_import(module)
-        spec = importlib.util.spec_from_loader("otto.landing_scope", loader=None)
+        spec = importlib.util.spec_from_loader("otto.packs.delivery.landing_scope", loader=None)
         with mock.patch.object(importlib_util, "find_spec", lambda name: spec), \
                 mock.patch.object(release_train.importlib, "import_module", import_module):
-            sys.modules.pop("otto.landing_scope", None)
+            sys.modules.pop("otto.packs.delivery.landing_scope", None)
             result = publish(dumps(manifest), graph_text=text,
                              approval=self.approval(manifest), done=self.everything_done())
         self.assertFalse(result["published"])
@@ -54,12 +54,12 @@ class ReleaseGateResolutionTests(TrainTestCase):
 
     def test_a_present_provider_without_the_attribute_is_refused(self):
         manifest, text = self.frozen(gates=(SCOPE_GATE,))
-        module = types.ModuleType("otto.landing_scope")  # exports no release_train_gate
-        spec = importlib.util.spec_from_loader("otto.landing_scope", loader=None)
+        module = types.ModuleType("otto.packs.delivery.landing_scope")  # exports no release_train_gate
+        spec = importlib.util.spec_from_loader("otto.packs.delivery.landing_scope", loader=None)
         with mock.patch.object(importlib_util, "find_spec", lambda name: spec), \
                 mock.patch.object(release_train.importlib, "import_module",
                                   lambda name: module):
-            sys.modules.pop("otto.landing_scope", None)
+            sys.modules.pop("otto.packs.delivery.landing_scope", None)
             result = publish(dumps(manifest), graph_text=text,
                              approval=self.approval(manifest), done=self.everything_done())
         self.assertFalse(result["published"])
@@ -69,7 +69,7 @@ class ReleaseGateResolutionTests(TrainTestCase):
     def test_an_absent_provider_is_refused(self):
         manifest, text = self.frozen(gates=(SCOPE_GATE,))
         with mock.patch.object(importlib_util, "find_spec", lambda name: None):
-            sys.modules.pop("otto.landing_scope", None)
+            sys.modules.pop("otto.packs.delivery.landing_scope", None)
             result = publish(dumps(manifest), graph_text=text,
                              approval=self.approval(manifest), done=self.everything_done())
         self.assertFalse(result["published"])

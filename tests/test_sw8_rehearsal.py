@@ -14,7 +14,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from otto import boards, cli, delivery
+from otto import cli
+from otto.packs.boards import boards
+from otto.packs.delivery import delivery
 from otto.config import load_workspace
 from otto.declarations import StateRead
 from otto.hosts.schedule import plan_schedule

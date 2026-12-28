@@ -255,7 +255,7 @@ class _TemplateBindings:
         """Resolve an authored owner-relative reference to its effective document.
 
         The manifest must name the same procedure reverse navigation
-        (`otto.workstreams.guidance_uses`) resolves, or the two readers disagree
+        (`otto.packs.guidance.workstreams.guidance_uses`) resolves, or the two readers disagree
         about authority (TM R1.6). Both call `effective_document` -- the one
         replacement resolver -- so an authored reference and its replacement
         resolve identically across selection, validation and reverse navigation.

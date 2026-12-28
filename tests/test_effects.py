@@ -1813,7 +1813,8 @@ class ContinuationEffectsTests(unittest.TestCase):
     """Real board routing/store/safe-send against a capacity-enforcing HTTPS fake."""
 
     def setUp(self):
-        from otto import boards, effects
+        from otto import effects
+        from otto.packs.boards import boards
         from threading import RLock
 
         scratch = tempfile.TemporaryDirectory()

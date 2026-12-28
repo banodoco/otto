@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry
 from otto.packs.delivery.dispatch_capacity import CapacityStore, PromotionTarget
@@ -65,7 +65,7 @@ class DevTransport:
         self.root = root
 
     def __call__(self, endpoint, etag):
-        from otto import boards as _boards
+        from otto.packs.boards import boards as _boards
         if endpoint == f"/repos/banodoco/otto/issues/{self.root}":
             return _boards.FetchResult(200, None, {"number": self.root, "body": "", "comments": len(self.comments)})
         import re as _re

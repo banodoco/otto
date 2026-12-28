@@ -54,7 +54,7 @@ INBOX_LIMIT = 5
 STORE_KEY = "inbox_lifecycle"
 
 #: Board types that interrupt a live, off-turn session when addressed to it.
-#: The one authoritative home is :mod:`otto.boards` (reliability architecture
+#: The one authoritative home is :mod:`otto.packs.boards.boards` (reliability architecture
 #: §6.1); importing it here is what keeps the vocabulary from drifting.
 
 
@@ -235,7 +235,7 @@ def _answered_ids(messages) -> set:
     """The message ids a later comment **resolves** (links the ask via ``reply_to``).
 
     A ``REQUEST`` is resolved only by a posted comment whose type is a
-    resolution (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`:
+    resolution (:data:`otto.packs.boards.comms.RESOLUTION_MESSAGE_TYPES`:
     ``ANSWER``/``DECISION``/``RULING``/``NACK``) and which names it. That link is
     the board's own record of a resolution, so it survives a deleted store. An
     ``ACK``/``NOTE``/``STATUS`` carrying a ``reply_to`` only acknowledges receipt
@@ -252,7 +252,7 @@ def project_inbox(messages, store, *, role: str, session: str, generation: int,
     """Rebuild the Turn-1 inbox from the board alone, overlaying the local cache.
 
     ``messages`` is the transport's own ``(BoardMessage, created_at)`` stream, as
-    :func:`otto.boards.read_messages` returns it.  Every message addressed to
+    :func:`otto.packs.boards.boards.read_messages` returns it.  Every message addressed to
     ``role`` (or ``all``) and to ``session`` (or a broadcast) becomes a row; its
     state is the board's own truth -- a message a *resolution* links is
     ``resolved`` -- with the local ``hosts.json`` row used only as the cache for
@@ -263,7 +263,7 @@ def project_inbox(messages, store, *, role: str, session: str, generation: int,
     ``reply_windows`` maps a declared line name to its ``reply_within`` window
     (the config's own ``[[lines]]`` declarations). When given, each row's
     ``due_at`` is the ask's **own** deadline -- ``posted_at + reply_within``,
-    derived by :func:`otto.comms.reply_deadline` from the authoritative posted
+    derived by :func:`otto.packs.boards.comms.reply_deadline` from the authoritative posted
     timestamp, never a local clock -- so :func:`_overdue` and :func:`render_inbox`
     escalate an unanswered interrupt at its declared deadline rather than falling
     back to the generic stale window. A message whose ``@line`` is unknown, or a

@@ -10,7 +10,7 @@ GitHub writes use the safe-send attempt fence. The deployment must supply
 one durable authoritative operation database shared by every caller; a
 marker scan is discovery only, never proof that an attempt did not occur.
 
-The board grammar itself lives in exactly one place: the ``otto.boards``
+The board grammar itself lives in exactly one place: the ``otto.packs.boards.boards``
 codec owns parsing, formatting and validation of a board message, and this
 module imports its canonical markers and continuation grammar rather than
 re-deriving them. The public transport/credential seam for board I/O is

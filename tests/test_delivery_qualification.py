@@ -18,7 +18,7 @@ import tempfile
 import tomllib
 import unittest
 
-from otto import delivery_guards as guards
+from otto.packs.delivery import delivery_guards as guards
 from otto import checks
 from otto.checks import Context, workspace_registry
 from otto.config import load_workspace
@@ -453,10 +453,10 @@ class QualificationTests(unittest.TestCase):
         for name in ("delivery-invariants", "delivery-qualification-policy"):
             entries = [e for e in workspace_registry(workspace, listing=True) if e.id == name]
             self.assertEqual(len(entries), 1, name)
-            self.assertIn("[package: otto.delivery_guards]", entries[0].description)
+            self.assertIn("[package: otto.packs.delivery.delivery_guards]", entries[0].description)
             self.assertEqual(entries[0].run.__module__, guards.__name__)
         for name in ("delivery-ready", "delivery-completion", "delivery-qualification"):
             entries = [e for e in transitions(workspace) if e.name == name]
             self.assertEqual(len(entries), 1, name)
-            self.assertIn("[package: otto.delivery_guards]", entries[0].description)
+            self.assertIn("[package: otto.packs.delivery.delivery_guards]", entries[0].description)
             self.assertEqual(entries[0].guards[-1].run.__module__, guards.__name__)

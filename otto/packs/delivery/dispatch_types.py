@@ -201,8 +201,8 @@ class Finding:
     def to_dict(self):
         """Project through the one ``Finding`` projection (P1-3, terminal at P3-4).
 
-        ``otto.health.project_finding`` is the single home; this module stays
-        free of ``otto.health`` (and its ``boards`` dependency) at import time,
+        ``otto.packs.boards.health.project_finding`` is the single home; this module stays
+        free of ``otto.packs.boards.health`` (and its ``boards`` dependency) at import time,
         so the import is deliberately local. The record stays the dispatch
         pack's own diagnostic: a code-bearing finding that is not raised is
         neither ``Outcome`` (whose ``ok``/``code`` invariant forbids it) nor

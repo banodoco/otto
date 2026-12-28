@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from otto import boards, contribution
+from otto.packs.boards import boards
+from otto.packs.delivery import contribution
 from otto.packs.boards.boards import FetchResult
 from otto.repos import (
     REF_PATTERN,

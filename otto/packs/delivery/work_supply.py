@@ -6,11 +6,11 @@ A Lead is supplied from records that already exist. The owner writes one
 joins that order to the workspace's own **accepted scope**, **current lane
 membership**, **prerequisites**, **holds** and **custody**, and resolves it
 against **trusted effective authority**: ``otto.permissions`` read through
-``otto.software_lifecycle.trusted_delegation``, never ``.otto/permissions.toml``
+``otto.packs.delivery.software_lifecycle.trusted_delegation``, never ``.otto/permissions.toml``
 directly, which is inert while the declaration does not enrol a ledger.
 
 The supply signal is the existing ``FEED`` check-in word
-(``otto.checkin.FLOW_DECISIONS``, parsed by ``otto.checkin.parse_flow``);
+(``otto.packs.boards.checkin.FLOW_DECISIONS``, parsed by ``otto.packs.boards.checkin.parse_flow``);
 :func:`route_flow` reads it, it does not re-declare it. ``FEED`` is a
 **non-authorizing signal and ask**: it names the reference a Lead could place,
 and the placement is authorized only by the workspace's trusted effective
@@ -104,7 +104,7 @@ class SupplyRead:
     def authorized(self) -> bool:
         """Whether the workspace's trusted effective delegation is live.
 
-        Resolved by ``otto.software_lifecycle.trusted_delegation`` alone, so an
+        Resolved by ``otto.packs.delivery.software_lifecycle.trusted_delegation`` alone, so an
         absent, expired or revoked grant is ``False`` with no silent default.
         """
         return self.delegation.authorized
@@ -298,7 +298,7 @@ def flow_decision(measurement) -> str | None:
     """The ``FEED``/``DRAIN`` word one measurement reads, or ``None``.
 
     Accepts an authored ``FLOW:`` line or a check-in body (parsed by
-    ``otto.checkin.parse_flow``) or a mapping carrying ``decision``. Anything
+    ``otto.packs.boards.checkin.parse_flow``) or a mapping carrying ``decision``. Anything
     else -- a malformed line, an unknown word, a missing measurement -- is
     ``None``, so an unknown measurement never reads as a decision.
     """

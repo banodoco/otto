@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from skills.empty_package import empty_package
 
-from otto import __version__, boards
+from otto import __version__
+from otto.packs.boards import boards
 from otto.packs.boards.boards import BoardMessage
 from otto.cli import main
 from otto.packs.boards.comms_inbox import RESOLVED, UNREAD, read_row
@@ -479,7 +480,7 @@ generation = 1
 class AuthoredGateFactsTests(unittest.TestCase):
     """BC-4a: the previously recorded gate is evaluated at the authored seam.
 
-    The evaluation is wired into ``_check_authored_body``, beside ``otto.comms``'s
+    The evaluation is wired into ``_check_authored_body``, beside ``otto.packs.boards.comms``'s
     check-in planning; it is never a refusal and never a second authority over the
     write. A cleared gate makes the next action due -- reported even on a silent
     pulse, so no post (and no refusal) is required for the obligation to exist.

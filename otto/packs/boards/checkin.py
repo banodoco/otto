@@ -11,7 +11,7 @@ gone. This is the single machine-readable line that closes a scheduled slot
     check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=7889332493,7889332501 | next=2026-12-22T19:10Z
 
 It goes at the **top of the message body** and is a plain field, never an
-``@`` marker: :mod:`otto.correspondence` reserves ``@line``/``@interrupt`` for
+``@`` marker: :mod:`otto.packs.boards.correspondence` reserves ``@line``/``@interrupt`` for
 values the *system* writes, and this line is written by the sender, while an
 ``@word`` in a GitHub comment can notify a real user of that name.
 

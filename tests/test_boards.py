@@ -15,7 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.packs.boards.checkin import render_checkin
 from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, RecipientState, acknowledge, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
 

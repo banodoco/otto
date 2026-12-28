@@ -458,7 +458,7 @@ class ReferenceValidatorTests(unittest.TestCase):
 class BrokerCommandTests(unittest.TestCase):
     """C12-2: ``otto broker`` verifies a supplied custody decision offline.
 
-    The verb is the surface over :func:`otto.broker.verify`; these cases pin its
+    The verb is the surface over :func:`otto.packs.delivery.broker.verify`; these cases pin its
     own contract - an admitted decision exits ``0``, a refusal exits ``1`` naming
     its reason, input it cannot read exits ``2`` rather than crashing, ``--json``
     round-trips the verdict, ``--decision -`` reads stdin, and ``schema`` exports

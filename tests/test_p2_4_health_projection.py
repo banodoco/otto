@@ -20,7 +20,8 @@ from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
 
-from otto import checks, health
+from otto import checks
+from otto.packs.boards import health
 from otto.packs.boards.boards import BoardMessage
 from otto.packs.boards.health import BoardState, Finding, ObservedMessage, board_health, health_checks, health_settings
 

@@ -342,7 +342,7 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
             "OTTO_BOARD_POSTER": "fixture-poster", "GH_TOKEN": "fake-board-token"})
         env.start()
         self.addCleanup(env.stop)
-        for target, kwargs in (("otto.delivery_guards._git", {"side_effect": _read_git}),
+        for target, kwargs in (("otto.packs.delivery.delivery_guards._git", {"side_effect": _read_git}),
                                ("otto.effects.github_api",
                                 {"side_effect": _offline_board_api})):
             patcher = patch(target, **kwargs)

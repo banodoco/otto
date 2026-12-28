@@ -32,7 +32,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto import cli, delivery_guards, templates
+from otto import cli, templates
+from otto.packs.delivery import delivery_guards
 from otto.config import load_workspace
 from otto.hosts import issue_handoff, worker_checkpoint, worker_start
 

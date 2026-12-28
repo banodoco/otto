@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest import mock
 
 from otto import adaptations as A
-from otto import dispatch_queues as Dq
+from otto.packs.delivery import dispatch_queues as Dq
 from otto import wake
 from otto.cli import main
 from otto.pack_manifest import pack_digest
@@ -527,7 +527,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_the_route_scope_contract_matches_the_dispatch_view(self):
         """One scope spelling: this route and the dispatch views agree, by binding."""
-        from otto import dispatch_types as Dt
+        from otto.packs.delivery import dispatch_types as Dt
         for scope in ("workspace:demo", "release:v1.2", "lane:pk-11b", "project:x"):
             self.assertEqual(A.canonical_scope(scope), Dt.canonical_scope(scope))
         for refused in ("nonsense", "workspace:", "workspace:a b", "", None, 7):

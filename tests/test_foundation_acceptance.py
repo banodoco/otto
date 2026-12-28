@@ -76,7 +76,7 @@ SOURCE_CLI = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
 CREATE = ("import sys; from otto.config import load_workspace; "
           "from otto.templates import create_project; "
           "create_project(load_workspace('.'), sys.argv[1], template=sys.argv[2])")
-HANDOFF = """from otto.boards import BoardMessage, format_message, parse_message
+HANDOFF = """from otto.packs.boards.boards import BoardMessage, format_message, parse_message
 message = BoardMessage(run='fixture', message_id='f5-1', from_role='worker',
     to_role='manager', message_type='STATUS', reply_to=None,
     from_session='worker-fixture', to_session='manager-fixture',

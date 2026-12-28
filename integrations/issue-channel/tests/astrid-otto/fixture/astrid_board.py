@@ -2,7 +2,7 @@
 """Shared helpers for the Astrid-Dev / Otto board fixture (pinned Otto).
 
 These build genuine Astrid board envelopes with the *pinned* Otto vocabulary
-(``otto.boards``) and write them into the same fake-GitHub JSON state the
+(``otto.packs.boards.boards``) and write them into the same fake-GitHub JSON state the
 Astrid Dev plan-claim transition uses. Nothing here re-implements Otto's
 parser or grammar; it calls it.
 """

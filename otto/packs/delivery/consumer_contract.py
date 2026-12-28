@@ -14,7 +14,7 @@ read, and every answer is fail-closed - an unreadable contract, a contract
 naming no producer or no consumer, a consumer naming an exporter that exports
 nothing, or a read of a name no longer exported is a refusal, never a pass.
 Name comparison is set membership only; this module adds no matcher and no
-second convention beside ``otto.landing_scope``.
+second convention beside ``otto.packs.delivery.landing_scope``.
 """
 from __future__ import annotations
 

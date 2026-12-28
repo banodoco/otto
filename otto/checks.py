@@ -3187,7 +3187,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
                   if entry.id in common_ids else entry for entry in local)
-    common = tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+    common = tuple(replace(entry, description=f"{entry.description} [package: otto.packs.delivery.delivery_guards]")
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:

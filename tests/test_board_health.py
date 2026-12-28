@@ -15,7 +15,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from otto import health
+from otto.packs.boards import health
 from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.cli import main
 from otto.packs.boards.health import CanonicalDependency, HealthError, ObservedMessage, board_health, collect_from_board, health_settings, load_fixture, load_settings
@@ -466,7 +466,7 @@ class QuietTests(unittest.TestCase):
         # A member that declares no cadence has no evidenced bound; the helper
         # returns None rather than inventing one (a slotless member is simply not
         # judged on cadence at all).
-        from otto.packs.boards.health import health as health_module
+        import otto.packs.boards.health as health_module
         cadenceless = {**self.member(slots=[], slot_lateness_minutes=None),
                        "role": "worker", "session": "work-1"}
         self.assertIsNone(health_module._lateness_bound(cadenceless, health_settings()))

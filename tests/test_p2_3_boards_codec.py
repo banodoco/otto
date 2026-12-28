@@ -21,7 +21,9 @@ from pathlib import Path
 from unittest import mock
 
 import otto
-from otto import boards, contribution, contribution_auto_merge, effects, send
+from otto import effects, send
+from otto.packs.boards import boards
+from otto.packs.delivery import contribution, contribution_auto_merge
 from otto.application import Authority, AuthorityMap, ResourceKey, apply
 from otto.transitions import ChangeSet, Effect
 

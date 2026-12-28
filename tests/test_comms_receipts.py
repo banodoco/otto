@@ -18,7 +18,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards, effects
+from otto import effects
+from otto.packs.boards import boards
 from otto.packs.boards.boards import BoardMessage, DeliveryOutcome, NoBoardAdapter, RecipientState, validate_body_form, wake_decision
 from otto.packs.boards.checkin import lint_flow_lines, parse_flow, render_flow
 from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, validate_escalation
@@ -1110,12 +1111,12 @@ class GateFactsTests(unittest.TestCase):
             "evidence banodoco/otto#935; the next action is due",))
 
     def test_no_second_outstanding_view_scanner_or_ledger_was_added(self):
-        """Asks stay with ``otto.correspondence.outstanding``; the gate reader is not one."""
+        """Asks stay with ``otto.packs.boards.correspondence.outstanding``; the gate reader is not one."""
         import ast
         from pathlib import Path
 
         import otto
-        from otto.packs.boards.comms import comms as comms_module
+        import otto.packs.boards.comms as comms_module
 
         source = Path(comms_module.__file__).read_text(encoding="utf-8")
         tree = ast.parse(source)

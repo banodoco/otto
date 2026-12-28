@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Barrier, Event
 import unittest
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry, RuleEntry, StateRead, ConfirmedResult
 from otto.packs.delivery.dispatch_admission import PostBinding, OperationIds, checked_post_spec

@@ -1,7 +1,7 @@
 """CL-2 -- the comms verb's send-side read, honest receipts and the one
 persisted ``@line``/``@interrupt`` witness.
 
-The declared line policy is ``otto.correspondence`` (CL-1): a role's
+The declared line policy is ``otto.packs.boards.correspondence`` (CL-1): a role's
 ``[[role.<abstract>.lines]]`` resolved over ``[bindings.<assignment>]``. This
 module is the *sender's* half of that policy, and it is deliberately small and
 pure -- no store, no network, no timer -- so the send path and the wake path
@@ -57,11 +57,11 @@ ESCALATION_FIELDS = ("blocked", "tried", "consequence")
 
 #: The board message types that **resolve** a ``REQUEST``: each records a
 #: decision or a disposition the asker waited for. This is deliberately a
-#: subset of :data:`otto.boards.INTERRUPT_TYPES` and never includes ``ACK``,
+#: subset of :data:`otto.packs.boards.boards.INTERRUPT_TYPES` and never includes ``ACK``,
 #: ``NOTE`` or ``STATUS`` -- those may carry a ``reply_to`` but they only
 #: acknowledge receipt or report progress, so they must never mark an ask
 #: answered nor disable :func:`check_silence_escalation`. Uppercase: the board
-#: vocabulary (``otto.boards.DEFAULT_BOARD_TYPES``) is uppercase, so the match
+#: vocabulary (``otto.packs.boards.boards.DEFAULT_BOARD_TYPES``) is uppercase, so the match
 #: is exact and a lowercase ``status`` is not silently admitted.
 RESOLUTION_MESSAGE_TYPES = ("ANSWER", "DECISION", "RULING", "NACK")
 #: The role a line addresses when it asks the owner for a decision.
@@ -158,7 +158,7 @@ def effective_wake(persisted_decision: str) -> bool:
 def parse_field_block(body: str) -> dict[str, str]:
     """The leading ``name: value`` block of a posted body, ignoring markers.
 
-    Mirrors ``otto.boards.validate_body_form``: the block ends at the first
+    Mirrors ``otto.packs.boards.boards.validate_body_form``: the block ends at the first
     blank line, an ``@``-prefixed line is a reserved marker (the witness, or the
     declared ``@body-fields`` form), and only the first occurrence of a name is
     kept."""
@@ -252,7 +252,7 @@ def build_ask_index(records) -> dict:
     """Index parsed board records by ``message_id`` for ``--for-ask``.
 
     ``records`` is an iterable of ``(message, created_at)`` -- the recipient-
-    unfiltered board read (``otto.boards.read_messages``). Each ``message``
+    unfiltered board read (``otto.packs.boards.boards.read_messages``). Each ``message``
     exposes ``message_id``, ``run``, ``to_role``, ``message_type``, ``reply_to``
     and a ``@line``/``@interrupt`` witness in its ``body``. ``answered`` is true
     only when some record of a **resolution** type (:data:`RESOLUTION_MESSAGE_TYPES`:
@@ -298,7 +298,7 @@ def readback(records, message_id: str) -> Readback:
     """Re-read one posted message by its stable ``message_id`` and never resend.
 
     ``records`` is the same recipient-unfiltered board read
-    (:func:`otto.boards.read_messages`) the ask index uses. The sender's
+    (:func:`otto.packs.boards.boards.read_messages`) the ask index uses. The sender's
     reconciliation reads the persisted post back through this id -- its ``@line``
     name and its ``@interrupt`` decision -- and never a resend and never the
     recipient-only ``resolve`` (a lifecycle mutation, CL-3)."""
@@ -543,7 +543,7 @@ def lint_authored_request(kind: str, body: str) -> list[str]:
 def lint_authored_checkin(body: str) -> list[str]:
     """Structural problems in an **authored** check-in body, or an empty list.
 
-    The check-in lint (:func:`otto.checkin.lint_checkin`) lives in the same
+    The check-in lint (:func:`otto.packs.boards.checkin.lint_checkin`) lives in the same
     stratum as this module, so the authored-write seams reach it here rather
     than importing a pack from above their own layer. Like
     :func:`lint_authored_request`, it only inspects; the caller decides what a
@@ -556,7 +556,7 @@ def lint_authored_checkin(body: str) -> list[str]:
 # --------------------------------------------------------------------------- #
 # BC-4a -- gate facts from the one shared predicate contract.
 #
-# A ``gate:`` evidence line (``otto.checkin.parse_evidence``) records the
+# A ``gate:`` evidence line (``otto.packs.boards.checkin.parse_evidence``) records the
 # **prerequisite** a role is waiting on, repository-qualified
 # (``banodoco/otto#935``). At posting time that recorded gate is evaluated
 # against the provider's authoritative state and reported with an honest
@@ -575,7 +575,7 @@ def lint_authored_checkin(body: str) -> list[str]:
 # The evaluation reads only the gate facts *already recorded* on the role's
 # prior board record (``recorded_gates_for``), so a refused post is never
 # required for the obligation to exist. Asks are read through
-# ``otto.correspondence.outstanding`` -- the one correspondence reader -- and
+# ``otto.packs.boards.correspondence.outstanding`` -- the one correspondence reader -- and
 # this module adds no second outstanding view, request scanner or ledger.
 # --------------------------------------------------------------------------- #
 
@@ -809,7 +809,7 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     posting a second record. The line is **always** returned -- a silent pulse
     still prints it, so silence can close the slot.
 
-    ``records`` is the recipient-unfiltered board read (``otto.boards.read_messages``);
+    ``records`` is the recipient-unfiltered board read (``otto.packs.boards.boards.read_messages``);
     the role's previous ``check-in:`` line is found among the records it authored.
     A read that **failed** must be raised by the caller, never passed here as an
     empty tuple: an empty tuple means "no prior line", which posts.

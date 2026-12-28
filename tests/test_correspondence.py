@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards, effects
+from otto import effects
+from otto.packs.boards import boards
 from otto.packs.boards.boards import ACTIONABLE, BoardMessage, ConditionalBoardReader, FetchResult
 from otto.cli import main
 from otto.packs.boards.correspondence import REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions, held_checkins, message_semantics, outstanding, render_directory, render_outstanding, reroute_chain, rerouted_entries, resolve_line, role_directory
@@ -769,8 +770,8 @@ class RenderedCommandTests(unittest.TestCase):
             return observed, {}
 
         out = io.StringIO()
-        with patch("otto.boards.default_board_reader", lambda **k: object()), \
-                patch("otto.health.collect_from_board", fake_collect), \
+        with patch("otto.packs.boards.boards.default_board_reader", lambda **k: object()), \
+                patch("otto.packs.boards.health.collect_from_board", fake_collect), \
                 redirect_stdout(out):
             code = main(["--root", str(self.ROOT), "board", "outstanding",
                          "banodoco/otto#176", "--to", "lead", "--run", "delivery",

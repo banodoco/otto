@@ -9,7 +9,8 @@ import unittest
 from skills.empty_package import empty_package
 from pathlib import Path
 
-from otto import agent_tests, checks
+from otto import checks
+from otto.packs.guidance import agent_tests
 from otto.cli import main, _workspace_registry
 from otto.config import load_workspace
 

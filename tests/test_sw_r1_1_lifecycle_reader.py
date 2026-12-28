@@ -266,7 +266,7 @@ class InstalledSelectionTests(unittest.TestCase):
         # The bound reader is the packaged composition (``software_lifecycle``),
         # never a fixture reader registered by the test.
         self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
-                         "otto.software_lifecycle")
+                         "otto.packs.delivery.software_lifecycle")
 
     def test_populated_pack_passes_the_declared_readiness(self):
         self.write_pack(self.PLAN, self.INPUTS, self.TASKS)
@@ -579,7 +579,7 @@ class SoftwareSelectionBindingTests(unittest.TestCase):
     def test_installed_selection_binds_the_packaged_reader(self):
         registry = load_rule_registry(self.workspace)
         self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
-                         "otto.software_lifecycle")
+                         "otto.packs.delivery.software_lifecycle")
 
     def test_installed_selection_refuses_absent_evidence(self):
         receipt = invoke(self.workspace, "project-ready", ("alpha",))
@@ -618,7 +618,7 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
             self.assertEqual(workspace.config.transitions.packaged, "software")
             self.assertEqual(
                 load_rule_registry(workspace).readers["software.lifecycle"].func.__module__,
-                "otto.software_lifecycle")
+                "otto.packs.delivery.software_lifecycle")
 
     def test_selection_bundle_declares_the_transitions_binding_and_manifests(self):
         # #587 composes the [transitions] table as a default and shipments the
@@ -666,7 +666,7 @@ class TaskCloseJoinTests(unittest.TestCase):
         return Invocation(command, self.root, arguments, workspace=self.workspace)
 
     def test_the_join_is_bound_by_packaged_code(self):
-        self.assertEqual(self.reader().__module__, "otto.software_lifecycle")
+        self.assertEqual(self.reader().__module__, "otto.packs.delivery.software_lifecycle")
 
     def test_task_close_without_dispatch_refuses_closure(self):
         state = self.reader()(self.invocation("task-close", project="alpha", task="A-1"))
@@ -698,7 +698,7 @@ class InstalledReleaseCompositionTests(unittest.TestCase):
     """
 
     BINDING = (
-        "from otto.delivery import software_release_transitions\n\n\n"
+        "from otto.packs.delivery.delivery import software_release_transitions\n\n\n"
         "def commands(workspace):\n"
         "    return software_release_transitions(workspace, evidence='local:observe',\n"
         "                                        publication='local:verify')\n\n\n"
@@ -957,8 +957,8 @@ class SoftwareBoardReaderSeamTests(unittest.TestCase):
             seen.update(kwargs)
             return registry
 
-        with patch("otto.dispatch_ports.bind_dispatch_rules", fake_bind), \
-             patch("otto.dispatch_commands.bind_command_rules", lambda registry: registry):
+        with patch("otto.packs.delivery.dispatch_ports.bind_dispatch_rules", fake_bind), \
+             patch("otto.packs.delivery.dispatch_commands.bind_command_rules", lambda registry: registry):
             declarations._packaged_software_rules(self.workspace(module))
         return seen.get("hb_reader")
 

@@ -192,9 +192,9 @@ supplies the rig's domain ports -- the manifest's ``fixture.*`` bindings and
 the HB board reader -- so the packaged dispatch composition resolves over the
 rig without a per-workspace adapter reader.
 """
-from otto import boards
+from otto.packs.boards import boards
 from otto.declarations import RuleRegistry
-from otto.dispatch_ports import bind_capacity_store
+from otto.packs.delivery.dispatch_ports import bind_capacity_store
 from test_dispatch_commands import FIXTURES
 from test_dispatch_events import NativeTransport
 
@@ -494,7 +494,7 @@ class PackagedTaskCloseJoinTests(unittest.TestCase):
         f = self.fx
         f.history(closed=True)
         f.author_pack()
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             receipt = invoke(f.workspace, "task-close", ("alpha", "A-1"))
         self.assertTrue(receipt.ok, receipt.render())
         self.assertFalse(receipt.findings, receipt.render())
@@ -913,7 +913,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         """A TD snapshot with no MERGED event refuses the close."""
         f = self.fx
         f.history()
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             self.close_pack()
             # The packaged reader refuses at the accepted-terminal guard over an
             # unaccepted snapshot. The legacy fixture reached the same guard by
@@ -925,7 +925,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         """Every ``task-close`` guard refuses a pack that disagrees with TD."""
         f = self.fx
         f.history(closed=True)
-        with patch("otto.delivery_guards._git", side_effect=_read_git):
+        with patch("otto.packs.delivery.delivery_guards._git", side_effect=_read_git):
             self.close_pack()
             before = f.tasks.read_bytes()
             for label, bad, code, source in (

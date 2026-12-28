@@ -411,7 +411,7 @@ class NoWriteTests(HandoffCase):
                              f"issue_handoff must not expose {name!r}")
 
     def test_no_github_transport_is_touched(self):
-        from otto.packs.boards.boards import boards as boards
+        import otto.packs.boards.boards as boards
         import otto.gh as gh
 
         def explode(*args, **kwargs):  # pragma: no cover - failure path

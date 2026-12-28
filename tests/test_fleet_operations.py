@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from test_dispatch_admission import Rig, EXTRA, POOL, admitted, card, raw_manifest
 
 ROOT = Path(__file__).resolve().parents[1]

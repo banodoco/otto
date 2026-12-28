@@ -502,7 +502,7 @@ def _parser() -> argparse.ArgumentParser:
     comms_inbox = comms_commands.add_parser(
         "inbox",
         help="render the Turn-1 inbox for one assignment (read-only projection)",
-        epilog=("Projects the live board read through otto.comms_inbox.project_inbox "
+        epilog=("Projects the live board read through otto.packs.boards.comms_inbox.project_inbox "
                 "(dropping resolved mail, overlaying the disposable hosts.json cache) "
                 "and renders it overdue-first, then oldest. Read-only: it never moves "
                 "a lifecycle row and never posts."))
@@ -3166,18 +3166,18 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
     Four checks, all on human-authored bodies only: a ``DEEP`` record must go to
     the workspace's one declared Deep Dive log, an authored ``REQUEST`` body's
     ``FLOW:`` lines must be well-formed, an authored check-in body must be
-    structurally sound (:func:`otto.comms.lint_authored_checkin` — a malformed
+    structurally sound (:func:`otto.packs.boards.comms.lint_authored_checkin` — a malformed
     line, a ``blocked=N`` naming no N ``gate:``/``ask:`` evidence lines, or one
     slot claimed twice in one message), and the gate facts **already recorded**
     on the role's prior board record (BC-4a, ``gate_facts``) are evaluated at
-    posting time through ``otto.comms``'s one shared predicate.
+    posting time through ``otto.packs.boards.comms``'s one shared predicate.
 
     The check-in rule is **routine-only**. A ``STATUS`` — the terminal check-in
     line — is refused before any write, while every other type, each interrupt
     type and a scheduled ``DEEP`` included, is **warned about on stderr and still
     posted**: the advisory lint can never hide an emergency and weakens no
     pre-existing mandatory check. None of the checks runs inside
-    ``otto.boards.post_message``, so typed dispatch payloads that merely carry a
+    ``otto.packs.boards.boards.post_message``, so typed dispatch payloads that merely carry a
     ``FLOW`` value, a ``check-in`` word or reuse a type are never rewritten or
     refused.
 
@@ -3724,8 +3724,8 @@ def _comms_lifecycle(args, config):
 def _comms_inbox(args, config):
     """CL-3: render the Turn-1 inbox for one assignment (read-only projection).
 
-    The one live caller of :func:`otto.comms_inbox.inbox_view`, which itself
-    calls :func:`otto.comms_inbox.project_inbox`: the board read is the truth,
+    The one live caller of :func:`otto.packs.boards.comms_inbox.inbox_view`, which itself
+    calls :func:`otto.packs.boards.comms_inbox.project_inbox`: the board read is the truth,
     the ``hosts.json`` row only the ``acknowledged`` cache, resolved mail is
     dropped and the order is overdue-first, then oldest."""
     from ..packs.boards.comms_inbox import inbox_view
@@ -3864,7 +3864,7 @@ def _gate_observer():
 
     ``otto.gh.read`` fetches the prerequisite's own page at posting time (never a
     cache, a fixture or a guess); the page is normalized by
-    :func:`otto.comms.gate_observation`. Any failure -- a missing page,
+    :func:`otto.packs.boards.comms.gate_observation`. Any failure -- a missing page,
     insufficient permission or an API error -- is returned as an error
     observation, so the verdict is ``unknown`` and is **never** ``cleared``.
     """
@@ -3898,7 +3898,7 @@ def _comms_check_in(args, workspace, config) -> int:
     slot claimed twice) is refused by ``_check_authored_body`` before any write.
 
     The gate facts **already recorded** on the role's prior record (BC-4a) are
-    evaluated at posting time through ``otto.comms``'s one shared predicate and
+    evaluated at posting time through ``otto.packs.boards.comms``'s one shared predicate and
     reported beside the line, on both the posted and the silent path: a silent
     pulse never hides a cleared gate. A ``cleared`` gate makes the next action
     *due* without proving the downstream task complete.
@@ -3982,7 +3982,7 @@ def _answer_posted(args, reply_to, *, ask_id=None):
     """Whether ``reply_to`` names the posted comment that answers the ask ``ask_id``.
 
     The linked comment must both exist and carry a resolution type
-    (:data:`otto.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
+    (:data:`otto.packs.boards.comms.RESOLUTION_MESSAGE_TYPES`: ``ANSWER``/``DECISION``/
     ``RULING``/``NACK``). Merely naming an id is not enough: an ``ACK``/``NOTE``/
     ``STATUS`` that quotes an ask's id acknowledges or reports -- it never
     answers the ask -- so admitting it here would let the very chatter the ask
@@ -3991,7 +3991,7 @@ def _answer_posted(args, reply_to, *, ask_id=None):
     that ask, so a resolution that answers an unrelated ask is never admitted as
     this one's answer. ``ask_id`` is ``None`` only for a caller with no ask in
     hand, which asks the weaker question -- whether ``reply_to`` names a posted
-    resolution at all. This mirrors :func:`otto.comms.build_ask_index`, so
+    resolution at all. This mirrors :func:`otto.packs.boards.comms.build_ask_index`, so
     ``comms resolve`` and ``--for-ask`` agree on exactly what "answered" means."""
     if not reply_to:
         return False
@@ -4025,7 +4025,7 @@ def _comms_scope(config, binding):
 def _comms_records(args):
     """Every parsed message on the board, with its native ``created_at`` (CL-2).
 
-    A recipient-unfiltered read (``otto.boards.read_messages``) over the same
+    A recipient-unfiltered read (``otto.packs.boards.boards.read_messages``) over the same
     transport the board write uses, so ``--for-ask`` and the ``reply due by``
     receipt both read the board's own authoritative timestamps, never a local
     clock."""

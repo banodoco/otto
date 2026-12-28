@@ -20,10 +20,10 @@ Composition
 -----------
 The train never re-implements the proofs it composes.  The manifest's
 ``graph`` digest names the frozen release graph of MR-2
-(:mod:`otto.release_graph`), which the ``release-graph`` gate resolves from the
+(:mod:`otto.packs.delivery.release_graph`), which the ``release-graph`` gate resolves from the
 configured remotes; MR-3 and MR-4 export their own gate as
-``release_train_gate`` from ``otto.landing_scope`` and
-``otto.consumer_contract``.  A declared gate with no installed implementation
+``release_train_gate`` from ``otto.packs.delivery.landing_scope`` and
+``otto.packs.delivery.consumer_contract``.  A declared gate with no installed implementation
 is refused, never skipped: an unproved publication is not a publication.
 """
 from __future__ import annotations
@@ -98,8 +98,8 @@ CONTRACT_GATE = "consumer-contract"
 # core gate again, but can never drop one.
 CORE_GATES = (GRAPH_GATE, PACK_GATE)
 DEFAULT_GATES = (GRAPH_GATE, SCOPE_GATE, CONTRACT_GATE)
-PROVIDER_MODULES = {SCOPE_GATE: "otto.landing_scope",
-                    CONTRACT_GATE: "otto.consumer_contract"}
+PROVIDER_MODULES = {SCOPE_GATE: "otto.packs.delivery.landing_scope",
+                    CONTRACT_GATE: "otto.packs.delivery.consumer_contract"}
 PROVIDER_ATTRIBUTE = "release_train_gate"
 
 # The two states a selected pack's adaptation is in, as the release gate reads
@@ -110,7 +110,7 @@ RETIRING = "retiring"
 
 # The one ``Milestone`` table ``templates/delivery/release.md`` authors.  The
 # packaged preflight spells the same bar with a ``Gate`` first column
-# (``otto.delivery_guards.MILESTONES``); a test pins the two spellings together
+# (``otto.packs.delivery.delivery_guards.MILESTONES``); a test pins the two spellings together
 # so the join cannot drift from the qualification reader.
 MILESTONE_HEADERS = ("Milestone", "Claim", "Receiver", "Requirement")
 

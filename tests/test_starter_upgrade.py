@@ -121,7 +121,7 @@ BOARD_PROBE = """
 from dataclasses import asdict
 import json
 from pathlib import Path
-from otto.boards import BoardFormatError, format_message, parse_message
+from otto.packs.boards.boards import BoardFormatError, format_message, parse_message
 from otto.config import load_workspace
 
 extensions = load_workspace(Path.cwd()).config.board_type_extensions
@@ -146,7 +146,9 @@ import json
 from pathlib import Path
 import sys
 import otto
-from otto import agent_tests, boards, cli, templates
+from otto import cli, templates
+from otto.packs.boards import boards
+from otto.packs.guidance import agent_tests
 print(json.dumps({
     "version": otto.__version__,
     "distribution": importlib.metadata.version("banodoco-otto"),

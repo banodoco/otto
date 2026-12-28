@@ -31,8 +31,8 @@ register = "checks"
 """
 
 BINDING = '''
-from otto.delivery import software_release_transitions
-from otto.delivery_guards import publication_identity_errors, software_release_checks
+from otto.packs.delivery.delivery import software_release_transitions
+from otto.packs.delivery.delivery_guards import publication_identity_errors, software_release_checks
 
 def commands(workspace):
     return software_release_transitions(workspace, evidence="local:observe",

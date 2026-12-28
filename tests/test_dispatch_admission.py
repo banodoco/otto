@@ -11,7 +11,8 @@ from threading import Barrier
 from types import SimpleNamespace
 import unittest
 
-from otto import boards, cli
+from otto import cli
+from otto.packs.boards import boards
 from otto.config import DeclarationSourceMap
 from otto.declarations import Invocation, RuleRegistry, RuleEntry, ConfirmedResult
 from otto.packs.delivery.dispatch_admission import AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec, evaluate_admission, commit_admission
@@ -1036,7 +1037,7 @@ class HeldCustodyGuardCases(unittest.TestCase):
             transport = NativeTransport(rig.world.native, rig.world.root, rig.world.fail_page)
             transports.append(transport)
             return boards.ConditionalBoardReader(transport, scope="fixture")
-        with patch("otto.dispatch_ports.load_manifest", return_value=rig.manifest):
+        with patch("otto.packs.delivery.dispatch_ports.load_manifest", return_value=rig.manifest):
             registered = bind_dispatch_rules(workspace, registry, hb_reader=hb_factory)
         invocation = Invocation("fixture", rig.root, {}, workspace=workspace)
         values = registered.readers["dispatch.snapshot"].func(invocation).values

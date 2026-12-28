@@ -541,7 +541,7 @@ def project_finding(finding) -> dict:
     """The one pure, stateless ``Finding`` projection (P1-3).
 
     Both framework ``Finding`` records project through this single function:
-    :class:`Finding` (health signals) and the ``otto.dispatch_types.Finding``
+    :class:`Finding` (health signals) and the ``otto.packs.delivery.dispatch_types.Finding``
     dispatch diagnostic — terminal at ``P3-4``: the dispatch record reads
     through this one projection rather than becoming a second ``Outcome``.
     Pure and stateless: no registry, cache, clock or I/O, and no second record
@@ -550,7 +550,7 @@ def project_finding(finding) -> dict:
     unaffected.
 
     Direction is deliberately one-way: ``dispatch_types.Finding`` reads through
-    this home; this module never imports ``otto.dispatch_types`` (the two
+    this home; this module never imports ``otto.packs.delivery.dispatch_types`` (the two
     positional field orders differ, so the carrier is matched structurally).
     """
     if isinstance(finding, Finding):
@@ -703,7 +703,7 @@ def _shared_form_contract(message_type):
     """Required body fields for a message type from the shared form
     contract, when one is available through a bounded read-only interface.
 
-    Looks only for a small declared registry on ``otto.boards``
+    Looks only for a small declared registry on ``otto.packs.boards.boards``
     (``BOARD_BODY_FORMS`` mapping or a ``body_form_fields`` callable). No
     such registry exists on this base, so this returns None and callers
     fall back to the workspace-declared ``close_required_fields`` setting;

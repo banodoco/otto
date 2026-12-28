@@ -10,7 +10,7 @@ returned in full -- a malformed entry is a hard error, never a silent drop.
 
 Exit-code contract
 ------------------
-``ENV_EXIT_CODE`` (shared with :mod:`otto.snapshot`) is reserved for
+``ENV_EXIT_CODE`` (shared with :mod:`otto.packs.delivery.snapshot`) is reserved for
 environment / setup failures -- a remote that is unreadable or a branch that is
 absent when a graph is captured.  It is never returned for a resolution
 verdict: a disagreement between the record and the remote is reported as a

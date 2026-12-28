@@ -410,7 +410,7 @@ def workspace_registry(workspace: Workspace, *, composed=None,
     local_names = {entry.name for entry in entries}
     entries = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
                     if entry.name in common_names else entry for entry in entries)
-    entries += tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+    entries += tuple(replace(entry, description=f"{entry.description} [package: otto.packs.delivery.delivery_guards]")
                      for entry in common if entry.name not in local_names)
     if _check_ids is None:
         _check_ids = {entry.id for entry in checks.workspace_registry(

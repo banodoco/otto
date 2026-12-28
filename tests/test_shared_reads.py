@@ -59,7 +59,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards, gh, shared_reads
+from otto import gh, shared_reads
+from otto.packs.boards import boards
 from otto.packs.boards.boards import FILTERED_BROADCAST, FILTERED_WRONG_RECIPIENT, BoardMessage, ConditionalBoardReader, DeliveryOutcome, FetchResult, format_message
 from otto.shared_reads import (
     EventRejected, ReadKey, SharedBoardReceiver, SharedReadCoordinator, StaleRead,
