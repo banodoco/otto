@@ -335,21 +335,21 @@ sha256 = "{pin.sha256}"
 
     def test_standard_and_loop_references_agree_with_reverse_navigation(self):
         # TM R1.6: both shipped owner-relative references -- standard's `plan`
-        # and loop's `iterate` -- must resolve, through a permitted replacement,
+        # and loop's `live-loop` -- must resolve, through a permitted replacement,
         # to the same effective procedure the manifest reader names and reverse
         # navigation indexes, with the authored reference kept for inspection.
         self.put("otto.toml", CONFIG + (
             '[guidance.replacements]\n'
             '"otto:workstreams/plan" = "workspace:studio:shared/workstreams/brief"\n'
-            '"otto:workstreams/iterate" = "workspace:studio:shared/workstreams/cycle"\n'))
+            '"otto:workstreams/live-loop" = "workspace:studio:shared/workstreams/cycle"\n'))
         brief = self.put("handbook/shared/workstreams/brief.md", stream("Prepare the brief", "skill: true\n"))
         cycle = self.put("handbook/shared/workstreams/cycle.md", stream("Live loops", "skill: true\n"))
         workspace = load_workspace(self.root)
         for name, effective, authored, rule in (
             ("standard", brief, "guidance/workstreams/plan.md#procedure",
              "workspace:studio:shared/workstreams/brief#procedure"),
-            ("loop", cycle, "guidance/workstreams/iterate.md#live-loops",
-             "workspace:studio:shared/workstreams/cycle#live-loops"),
+            ("loop", cycle, "guidance/workstreams/live-loop.md#procedure",
+             "workspace:studio:shared/workstreams/cycle#procedure"),
         ):
             with self.subTest(template=name):
                 manifest = templates.load_manifest(
