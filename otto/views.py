@@ -911,6 +911,13 @@ def _now_label(value: str) -> str:
 # row whose actor binding is missing or unknown is refused at its own line.
 _DECISION_BINDINGS = ("actor", "blocks", "status")
 
+# One ``blocks`` target: an optional ``namespace:`` prefix and an identity
+# token. A directive part that is not a binding key continues the preceding
+# ``blocks`` value only when it is itself a target, so ``blocks: a, b`` names
+# two targets while prose still leaves the row untyped rather than silently
+# giving it a binding it never declared.
+_TARGET = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*:)?[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
 
 @dataclass(frozen=True)
 class DecisionRow:
@@ -941,10 +948,26 @@ def _read_decision_row(text: str, line: int) -> DecisionRow:
     pairs = []
     for part in directive.group(1).split(","):
         key, colon, value = part.partition(":")
-        if not colon or key.strip().lower() not in _DECISION_BINDINGS:
+        binding = key.strip().lower()
+        if colon and binding in _DECISION_BINDINGS:
+            pairs.append((binding, value.strip()))
+        elif pairs and pairs[-1][0] == "blocks" and _TARGET.match(part.strip()):
+            # A further target in the same ``blocks`` binding: the neutral
+            # grammar's ``<card, phase or scope>`` list form is authored with
+            # commas, so ``blocks: a, b`` must not degrade the row to untyped.
+            pairs[-1] = ("blocks", f"{pairs[-1][1]}, {part.strip()}")
+        elif pairs:
+            # A directive that starts as a binding and then degrades into prose
+            # is refused where it is written: reading it as untyped would
+            # silently widen it into the owner's blanket hold.
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding and then "
+                f"{part.strip()!r}, which is neither a binding nor a ``blocks`` "
+                "target; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+        else:
             # A Markdown link or plain prose, never a decision directive.
             return DecisionRow(text)
-        pairs.append((key.strip().lower(), value.strip()))
     if not pairs:
         return DecisionRow(text)
     bound: dict[str, str] = {}
