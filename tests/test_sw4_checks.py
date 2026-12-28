@@ -158,7 +158,10 @@ class Witness:
         self.inputs.write_text("# Inputs\n\n## Planning evidence\n\nReuse CI run #9.\n\n"
                                "## Owner decisions\n\nOwner approved the scope in #17.\n\n"
                                "## Source identities\n\nRun #9 at the project base.\n\n## References\n")
-        self.tasks.write_text(self.tasks.read_text().replace("| | | | | | |", DONE + "\n" + HOLD))
+        self.tasks.write_text(self.tasks.read_text().replace(
+            "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
+            + DONE + "\n" + HOLD))
         origin = "dev/" if self.otto else "plans/"
         self.planning = {**PLANNING, "decision-source": origin + "owner/17"}
         self.git("init", "-q")

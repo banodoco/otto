@@ -53,8 +53,8 @@ class RunTests(unittest.TestCase):
                 f"**Run start:** Launched manager-one session-one; [Run start]({START}); board [61]({BOARD})."))
             tasks = self.root / f"projects/{project}/tasks.md"
             text = tasks.read_text()
-            tasks.write_text(text.replace("| | | | | | |",
-                "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+            tasks.write_text(text.replace("| | | | | |",
+                "| A-1 Work | N | — | src/shared.py | test proof |"))
         self.commit()
         config = self.root / "otto.toml"
         opts = dict(release="current", lane="continuing", projects=("first", "second"),
