@@ -78,10 +78,14 @@ class ScopeGraph:
     lane_projects: Mapping
     project_tasks: Mapping
     operational_owners: Mapping = field(default_factory=dict)
+    #: The projects each release declares. Where declared, they bound the release:
+    #: a lane spanning releases brings only its members into each one.
+    release_projects: Mapping = field(default_factory=dict)
 
     def __post_init__(self):
         canonical_scope(self.workspace)
-        for name in ("release_lanes", "lane_projects", "project_tasks", "operational_owners"):
+        for name in ("release_lanes", "lane_projects", "project_tasks", "operational_owners",
+                     "release_projects"):
             object.__setattr__(self, name, frozen(getattr(self, name)))
         for table, prefix, child_prefix in (
             (self.release_lanes, "release:", "lane:"), (self.lane_projects, "lane:", "project:"),
@@ -101,6 +105,10 @@ class ScopeGraph:
         for projects in self.lane_projects.values():
             if any(project not in self.project_tasks for project in projects):
                 raise ValueError("lane names unknown project")
+        for release, projects in self.release_projects.items():
+            if (release not in self.release_lanes or len(set(projects)) != len(projects)
+                    or any(project not in self.project_tasks for project in projects)):
+                raise ValueError(f"invalid release membership {release}")
         seen = set()
         for project, tasks in self.project_tasks.items():
             for task in tasks:
@@ -123,6 +131,8 @@ class ScopeGraph:
             raise ValueError(f"unknown scope {scope}")
         if scope == self.workspace:
             return self.scopes
+        if members := self.release_projects.get(scope):
+            return frozenset((scope, *self.release_lanes[scope], *members))
         children = self.release_lanes.get(scope, self.lane_projects.get(scope, ()))
         return frozenset((scope, *(v for c in children for v in self.descendants(c))))
 
@@ -150,9 +160,10 @@ def workspace_scope_graph(workspace, *, declaration=None):
     declaration = declaration or {}
     lane_relation = declaration.get("release_lane_relation", "has-lane")
     project_relation = declaration.get("lane_project_relation", "includes-project")
+    member_relation = declaration.get("release_project_relation", "includes")
     tables = {kind: {str(ref): [] for ref in sorted(index.records) if ref.kind == kind}
               for kind in ("release", "lane", "project")}
-    owners = {}
+    owners, members = {}, {}
     for edge in index.relationships:
         source, target = str(edge.source), str(edge.target)
         if edge.kind == lane_relation:
@@ -160,8 +171,10 @@ def workspace_scope_graph(workspace, *, declaration=None):
         elif edge.kind == project_relation:
             tables["lane"][source].append(target)
             owners.setdefault(target, []).append(source)
+        elif edge.kind == member_relation and source in tables["release"] and target in tables["project"]:
+            members.setdefault(source, []).append(target)
     graph = ScopeGraph(declaration.get("workspace", "workspace:" + workspace.name),
-                       tables["release"], tables["lane"], tables["project"], owners)
+                       tables["release"], tables["lane"], tables["project"], owners, members)
     waits = tuple((str(edge.source), str(edge.target)) for edge in index.relationships
                   if edge.kind == "waits-on" and batch.category(edge.target, "Status")
                   not in ("done", "cancelled"))

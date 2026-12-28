@@ -274,6 +274,10 @@ def _children(graph, scope):
     if scope == graph.workspace:
         assigned = {lane for lanes in graph.release_lanes.values() for lane in lanes}
         return sorted((*graph.release_lanes, *(set(graph.lane_projects) - assigned), *graph.unassigned))
+    if members := graph.release_projects.get(scope):
+        lanes = graph.release_lanes[scope]
+        laned = {project for lane in lanes for project in graph.lane_projects[lane]}
+        return sorted((*lanes, *(set(members) - laned)))
     return sorted(graph.release_lanes.get(scope, graph.lane_projects.get(
         scope, graph.project_tasks.get(scope, ()))))
 
@@ -357,6 +361,14 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
         tasks = members.intersection(states)
         included = scopes | members
         applicable = [gap for gap in gaps if gap.get('scope') is None or gap['scope'] in homes]
+        release_zoom = selected in graph.release_lanes
+
+        def within(change):
+            if selected == graph.workspace:
+                return True
+            if release_zoom and change.release:
+                return change.release == selected
+            return change.scope in included
 
         def covers(board):
             covered = board_scopes.get(board)
@@ -373,7 +385,7 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
         control = accepted = 0
         unattributed = []
         for c in advanced:
-            if selected != graph.workspace and c.scope not in included:
+            if not within(c):
                 continue
             if c.role == 'control':
                 control += c.id in accepted_ids
@@ -386,7 +398,7 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
             output[c.step.replace('-', '_')].append(c.id)
             if not c.scope:
                 unattributed.append(c.id)
-        pending = [c for c in reviews if selected == graph.workspace or c.scope in included]
+        pending = [c for c in reviews if within(c)]
         overdue = bool(pending) and (window.end - pending[0].at).total_seconds() > 2 * cadence
 
         # Output and attribution.
@@ -394,7 +406,7 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
         attribution_gaps = [] if selected == graph.workspace else [
             g for g in applicable if g['axis'] == 'attribution']
         if selected != graph.workspace and any(
-                c.role == 'deliverable' and not c.scope
+                c.role == 'deliverable' and not c.scope and not (release_zoom and c.release)
                 and (c.candidates is None or not c.candidates.isdisjoint(homes))
                 for c in (*advanced, *reviews)):
             attribution_gaps.append(_gap('attribution', 'unattributed',
@@ -813,7 +825,8 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
             errors.append(f'{repo}:{branch}: proof paths unavailable')
             continue
         repo_changes.append(Change(matched.id if matched else f'{repo}:{branch}', 'in-review',
-                                   stamp, task, matched.role if matched else entry.role, branch))
+                                   stamp, task, matched.role if matched else entry.role, branch,
+                                   release=matched.release if matched else None))
 
     control = Path(control_dir or workspace.root / 'control')
     record = adherence.record_path(control.expanduser())
