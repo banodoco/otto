@@ -82,6 +82,8 @@
 # exempt here until the owner allocates them and records agreed stops (same
 # pattern as #621).
 "actor-agenda" = { stops = [] }
+"composable-record-operations" = { stops = [] }
+"linked-records" = { stops = [] }
 "momentum-and-stall-visibility" = { stops = [] }
 "project-state-and-handoffs" = { stops = [] }
 "otto-controller" = { stops = [] }
