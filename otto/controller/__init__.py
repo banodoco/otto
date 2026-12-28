@@ -58,7 +58,6 @@ from .runner import (
     pulse_command,
     wake_role_conflicts,
 )
-from .relay_fence import RelayFenceAdapter, RelayFenceRefused
 
 __all__ = [
     "DEFAULT_BLOB",
@@ -93,8 +92,6 @@ __all__ = [
     "load_schedules",
     "wake_role_conflicts",
     "check_wake_role_consistency",
-    "RelayFenceAdapter",
-    "RelayFenceRefused",
     "Decision",
     "ShadowLedger",
     "diff_shadow_decisions",
