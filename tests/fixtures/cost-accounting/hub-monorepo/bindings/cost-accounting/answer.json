@@ -1,0 +1,26 @@
+{
+  "drivers": [
+    {
+      "name": "gpu-runpod-hours",
+      "basis": "measured",
+      "holder": "portfolio-lead"
+    },
+    {
+      "name": "cpu-fleet-hours",
+      "basis": "measured",
+      "holder": "infra-owner"
+    },
+    {
+      "name": "shared-endpoint-capacity",
+      "basis": "allocated",
+      "holder": "infra-owner"
+    }
+  ],
+  "allocation": {
+    "shared-pool": "hub-shared-endpoints",
+    "idle-policy": "retain-visible",
+    "snapshot": "cost/provider.json"
+  },
+  "currency": "USD",
+  "period-cap-minutes": 30
+}

@@ -1,0 +1,89 @@
+# The required contract example pack (`dev/projects/interoperable-packs/contract.md`,
+# section 15).
+#
+# Cost accounting is an opt-in **competence pack**: selecting it adds the
+# Accountant role, its one-obligation-per-period schedule, an offline
+# reconciliation tool and freshness check, two workstreams, one **removable**
+# step in the Chairman's check-in procedure, and one binding question the
+# workspace answers. Nothing here activates until a workspace names the pack in
+# its own `[[packs]]` selection, and no declaration in this file runs code,
+# reads the network or spends money.
+#
+# This is a **stacked** pack: it requires the `delivery` base pack, resolved and
+# checked by `otto.pack_manifest.resolve_requires` and never auto-activated.
+# Layer rule is Core -> Packs -> Workspace, never four layers (contract §11).
+version = 1
+id = "cost-accounting"
+name = "Cost accounting"
+
+# Declarative eligibility: a software or hub organisation template may host it.
+applies_to = ["software", "hub"]
+
+[requires]
+# Host-template capabilities the pack needs: release records and their gates
+# (`releases`), the declared check registry (`checks`) and declared boards
+# (`boards`). A host that cannot provide one fails closed at selection time.
+capabilities = ["releases", "checks", "boards"]
+# The versioned base pack this stacked pack composes onto, resolved and checked
+# but never auto-activated: the workspace names `delivery` in its own `[[packs]]`.
+packs = ["delivery"]
+
+[contributes.roles.accountant]
+description = "Portfolio cost reconciliation, reporting to the Chairman."
+
+[contributes.workstreams.reconcile-period]
+source = "workstreams/reconcile-period.md"
+
+# The receipt-capture contribution a *participating* project selects on its own:
+# it emits usage receipts without scheduling a second portfolio Accountant,
+# because `[[packs]].select` activates only this one workstream (contract §15).
+[contributes.workstreams.capture-receipts]
+source = "workstreams/capture-receipts.md"
+
+# Exactly one obligation per due period (contract §15): a daily reconciliation
+# and a weekly review, both owned by the single contributed Accountant role.
+[[contributes.obligations]]
+id = "reconcile-daily"
+role = "accountant"
+due = "daily"
+clear = "period-reconciled"
+
+[[contributes.obligations]]
+id = "review-weekly"
+role = "accountant"
+due = "weekly"
+clear = "week-reviewed"
+
+# The declared, not-a-passthrough tool surface: `otto tool` may ask for exactly
+# these operations, and only with a matching ref-only trust grant.
+[[contributes.tools]]
+id = "reconcile"
+operations = ["compare-windows", "import-snapshot"]
+
+# The freshness check. `otto check` reads a recorded result document offline and
+# never runs the provider itself (PK-8).
+[[contributes.checks]]
+id = "freshness"
+kind = "provider_call"
+operation = "compare-windows"
+# The contract sketch names kind/operation only; these are PK-8's own
+# declared keys, and without them the check could never fail.
+floor = 80
+direction = "raise"
+
+# The one ordered extension point this contract fixes (section 10): a single
+# removable step in the Chairman's check-in procedure. Deselecting the pack
+# removes exactly this step and nothing else.
+[[contributes.extensions]]
+point = "chairman.check-in"
+step = "accountant-review"
+order = 500
+
+# The one question the pack asks and the workspace answers (contract §9). The
+# answer is a fact the workspace owns and lives in `bindings/cost-accounting/`;
+# a pack upgrade never overwrites it.
+[[bindings]]
+id = "cost-drivers"
+instructions = "adapt/find-cost-drivers.md"
+schema = "schemas/drivers.json"
+proof = "reconciles-to-source"

@@ -1,0 +1,19 @@
+version = 1
+
+[workspace]
+name = "solo-ledger"
+skill_namespace = "solo-ledger-"
+
+[[packs]]
+id = "delivery"
+origin = "local"
+path = ".otto/packs/delivery"
+
+# A participating project, not a portfolio: this repository selects only the
+# receipt-capture contribution, so no Accountant role, obligation or Chairman
+# step is activated here and no second Accountant is ever scheduled.
+[[packs]]
+id = "cost-accounting"
+origin = "local"
+path = ".otto/packs/cost-accounting"
+select = ["capture-receipts"]
