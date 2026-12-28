@@ -305,9 +305,16 @@ def _supported(func, **candidates):
     return {name: value for name, value in candidates.items() if name in parameters}
 
 
-def _board_codec(workspace):
-    """The board parsers ``otto.pulse/2`` reads posts with, bound from the board pack."""
-    from ..packs.boards.boards import BoardFormatError, continuation_link, parse_message
+def _board_codec(workspace, *, findings=None):
+    """The board parsers ``otto.pulse/2`` reads posts with, bound from the board pack.
+
+    ``findings``, when given, collects one record per post that attempted a
+    board message but would not parse (a real malformed post). A headerless
+    post is prose, not a board message, and stays silently skipped, so this
+    read is not noisy about ordinary comments (RM#22).
+    """
+    from ..packs.boards.boards import (BoardFormatError, attempts_board_message,
+                                       continuation_link, parse_message)
     from ..packs.boards.comms import (RESOLUTION_MESSAGE_TYPES, parse_field_block,
                                       parse_intervention)
     from ..packs.boards.correspondence import outstanding
@@ -316,6 +323,8 @@ def _board_codec(workspace):
     from ..runtime.lead_digest import comment_entry
     from ..runtime.schedules import derive_routes
 
+    reported = set()
+
     def waiting(posts, *, role, run, now):
         """``request id -> receipt`` for what ``role`` still waits on, as ``board outstanding``."""
         observations = []
@@ -323,7 +332,16 @@ def _board_codec(workspace):
             try:
                 message = parse_message(post.body,
                                         extra_types=workspace.config.board_type_extensions)
-            except BoardFormatError:
+            except BoardFormatError as exc:
+                # A headerless post is prose, not a board message; a post laid
+                # out in the board's own grammar that will not parse is a real
+                # reader finding, surfaced rather than dropped in silence.
+                if (findings is not None and post.comment_id not in reported
+                        and attempts_board_message(post.body)):
+                    reported.add(post.comment_id)
+                    findings.append({"comment_id": post.comment_id, "board": post.board,
+                                     "author": post.author or None, "url": post.url or None,
+                                     "error": str(exc)})
                 continue
             observations.append(ObservedMessage(
                 message=message, comment_id=post.comment_id,
@@ -335,6 +353,19 @@ def _board_codec(workspace):
 
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting)
+
+
+def _report_malformed_finding(finding, progress) -> None:
+    """Name one board post the pulse reader could not parse, on the read channel.
+
+    ``progress`` is the pulse read's own stderr sink; a caller that supplies
+    none surfaces nothing rather than printing from inside a library read.
+    """
+    if progress is None:
+        return
+    line = (f"malformed board comment {finding['comment_id']} on {finding['board']} "
+            f"by {finding['author'] or 'unknown'}: {finding['error']}")
+    progress(f"{line} ({finding['url']})" if finding["url"] else line)
 
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
@@ -368,6 +399,7 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         invocation = Invocation("pulse", workspace.root, arguments, workspace=workspace)
         return readers[name].func(invocation).values
 
+    findings = []
     ports = _supported(
         read_pulse,
         historical=at is not None, sources=workspace_scope_graph(workspace), invoke=invoke,
@@ -375,12 +407,16 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         dates=dates or partial(gh.commit_dates, operation="branch-tips"),
         adherence=adherence, contracts=dispatch_types,
         control_dir=os.environ.get(CONTROL_ENV), progress=progress,
-        board_codec=_board_codec(workspace))
+        board_codec=_board_codec(workspace, findings=findings))
     if "windows" in inspect.signature(read_pulse).parameters:
-        return read_pulse(workspace, scope=scope, windows=spans,
-                          viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)
-    current = Window.ending_at(end, duration(spans[0]))
-    return read_pulse(workspace, scope=scope, current=current, **ports)
+        report = read_pulse(workspace, scope=scope, windows=spans,
+                            viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)
+    else:
+        current = Window.ending_at(end, duration(spans[0]))
+        report = read_pulse(workspace, scope=scope, current=current, **ports)
+    for finding in findings:
+        _report_malformed_finding(finding, progress)
+    return report
 
 
 #: The version of the ``otto pulse`` diagnostic document. ``LOAD FAILED`` shares
