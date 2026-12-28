@@ -33,3 +33,4 @@ The owner cannot yet rely on a single view to distinguish a quiet day from a mis
 - [Workspace management](../projects/workspace-management/plan.md) owns the time snapshot, its handoff to Hub and the wider day view.
 - [Hub Chat](../projects/otto-hub-chat/plan.md) supports conversations across workspaces. Its routing evidence covers a different part of the gap.
 - [Dated tasks and blocks](../projects/dated-tasks-and-blocks/plan.md) owns task scheduling, reusable blocks and the pilot handoff into the permitted day view.
+- [Goals and contributions across workspaces](../projects/goals-and-contributions/plan.md) proposes a period review that traces accepted assignments and actual results to the goals they serve.
