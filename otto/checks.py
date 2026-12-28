@@ -2617,6 +2617,221 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
     return findings
 
 
+# --------------------------------------------------------------------------- #
+# PK-12: the Semantic-PR isolation checks — ``packs-isolation`` and
+# ``adapt-facts`` (contract §12/§14).
+# --------------------------------------------------------------------------- #
+#
+# Both are ``pr`` checks: they judge a pull request against its base, from the
+# tracked ``.otto/provenance/`` shards the pass recorded, and they never reach
+# the network or spawn anything. ``packs-isolation`` refuses a foreign-span
+# edit, an out-of-target edit and a shard transition on a non-adaptation PR;
+# ``adapt-facts`` refuses an edited Facts block and a false fact branch. The
+# generator and the packet live in :mod:`otto.adaptations` — there is one of
+# each.
+
+#: The finding codes these two checks raise (contract §14).
+FOREIGN_SPAN = "foreign-span"
+OUT_OF_TARGET = "out-of-target"
+SHARD_TRANSITION = "shard-transition"
+FORGED_FACTS = "forged-facts"
+
+#: The one workspace-relative root the vendored ``git`` pack bytes live under.
+PACK_VENDOR_ROOT = ".otto/packs"
+
+
+def _provenance_path(path: str) -> bool:
+    """Whether a diff path is a tracked provenance shard."""
+    from . import adaptations
+
+    return (path.startswith(adaptations.PROVENANCE_ROOT + "/")
+            and path.endswith(".toml"))
+
+
+def _changed_shards(root: Path, changed) -> "list[tuple[str, object, str]]":
+    """Every changed shard as ``(path, shard or None, refusal or "")``.
+
+    A shard whose bytes do not match its digest, or that binds no trusted prior
+    state, is reported rather than skipped: corruption can never hide a pass.
+    """
+    from . import adaptations
+
+    found = []
+    for path in sorted(changed):
+        if not _provenance_path(path):
+            continue
+        try:
+            shard = adaptations.verify_shard(adaptations.parse_shard(
+                (root / path).read_text(encoding="utf-8")))
+        except (OSError, adaptations.AdaptationRefused) as exc:
+            detail = getattr(exc, "detail", "") or str(exc)
+            found.append((path, None, f"{detail} [{getattr(exc, 'code', 'shard')}]"))
+            continue
+        found.append((path, shard, ""))
+    return found
+
+
+def _base_text(root: Path, base: str, path: str) -> str:
+    """The bytes of ``path`` at ``base``; a path absent there is the empty text."""
+    from . import templates
+
+    try:
+        return templates._git(root, "show", f"{base}:{path}")
+    except (OSError, ValueError):
+        return ""
+
+
+def _packet_relative(root: Path, shard) -> str:
+    """The workspace-relative Semantic PR document path for one shard."""
+    from . import adaptations
+
+    return adaptations.packet_path(
+        root, shard.pack, shard.semantic).relative_to(root).as_posix()
+
+
+def _view_targets(workspace) -> set[str]:
+    """The workspace's declared generated-view targets, as workspace paths."""
+    from . import views
+
+    try:
+        declared, _preflight = views.load_views(workspace)
+    except (OSError, ValueError):
+        return set()
+    return {view.target for view in declared}
+
+
+def _pin_paths(workspace, changed) -> "set[str] | None":
+    """The paths a pin PR may touch, or ``None`` when this is not a pin PR.
+
+    A pin PR is classified by the **vendored bytes** it moves (plan: "Pin PRs
+    touch only the pin, vendor tree and generated views"): a change under
+    ``.otto/packs/`` is a pin move, an ordinary feature PR is not this check's
+    concern at all.
+    """
+    if not any(path == PACK_VENDOR_ROOT or path.startswith(PACK_VENDOR_ROOT + "/")
+               for path in changed):
+        return None
+    return ({"otto.toml", RATCHET_PATH, ".otto/trust.toml"} | _view_targets(workspace)
+            | {path for path in changed
+               if path.startswith(PACK_VENDOR_ROOT + "/")})
+
+
+def _packs_isolation_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-12: a pack PR proves its scope from its own record (contract §12).
+
+    An **adaptation PR** carries its trigger in a tracked shard, touches only
+    the targets its intent spans declare (plus the shard and its Semantic PR),
+    and edits only *inside* those spans. A **pin PR** touches only the pin, the
+    vendor tree and the generated views. Anything else is refused: a
+    ``foreign-span`` edit, an ``out-of-target`` edit, or a ``shard-transition``
+    on a PR that carries no adaptation trigger.
+    """
+    if not base:
+        return []
+    from . import adaptations
+
+    root = workspace.root
+    changed = _changed_paths(root, base)
+    if changed is None:
+        return []
+    findings: list[str] = []
+    shards: list[tuple[str, object]] = []
+    declared: dict[str, list[object]] = {}
+    for path, shard, refusal in _changed_shards(root, changed):
+        if shard is None:
+            findings.append(f"{path}: {refusal}")
+            continue
+        shards.append((path, shard))
+        if not shard.triggers:
+            findings.append(
+                f"{path}: a provenance shard changed on a PR with no adaptation "
+                f"trigger [{SHARD_TRANSITION}]")
+        for span in shard.spans:
+            declared.setdefault(span.target, []).append(span)
+    if shards:
+        allowed = {path for path, _ in shards}
+        allowed.update(_packet_relative(root, shard) for _, shard in shards)
+        for path in sorted(changed):
+            if path in allowed:
+                continue
+            if path not in declared:
+                findings.append(
+                    f"{path}: a PR edits a file outside its declared targets "
+                    f"[{OUT_OF_TARGET}]")
+                continue
+            after = (root / path).read_text(encoding="utf-8")
+            for start, end in adaptations.foreign_regions(
+                    _base_text(root, base, path), after, declared[path]):
+                findings.append(
+                    f"{path}: the edit at bytes {start}..{end} is outside every "
+                    f"intent span this pass owns [{FOREIGN_SPAN}]")
+        return findings
+    pin = _pin_paths(workspace, changed)
+    if pin is None:
+        return findings
+    for path in sorted(changed):
+        if path not in pin:
+            findings.append(
+                f"{path}: a pin PR touches only the pin, the vendor tree and the "
+                f"generated views [{OUT_OF_TARGET}]")
+    return findings
+
+
+def _adapt_facts_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-12: a Semantic PR's Facts block bytes match the recorded digest (§12).
+
+    The shard records the **Facts digest** over the generated block's bytes and
+    the **chunk digest** over the changed targets' bytes, so an edited or forged
+    block (its bytes no longer hash to the recorded digest) and a false fact
+    branch (the block's ``chunk`` contradicts the tree) are both refused. A
+    shard that makes no Facts claim — a reopen or a decline — has nothing to
+    prove here and passes.
+    """
+    if not base:
+        return []
+    from . import adaptations
+
+    root = workspace.root
+    changed = _changed_paths(root, base)
+    if changed is None:
+        return []
+    findings: list[str] = []
+    proved: set[str] = set()
+    for path, shard, refusal in _changed_shards(root, changed):
+        if shard is None:
+            findings.append(f"{path}: {refusal}")
+            continue
+        if not shard.triggers:
+            continue  # not an adaptation record; ``packs-isolation`` owns it
+        document = _packet_relative(root, shard)
+        if document in proved:
+            continue
+        recorded = adaptations.recorded_fact(shard, adaptations.FACTS_FACT)
+        if recorded is None and not (root / document).is_file():
+            continue
+        proved.add(document)
+        if recorded is None:
+            findings.append(
+                f"{document}: the shard records no Facts digest for the block it "
+                f"carries [{FORGED_FACTS}]")
+            continue
+        try:
+            text = (root / document).read_text(encoding="utf-8")
+        except OSError as exc:
+            findings.append(
+                f"{document}: no Semantic PR document to prove the Facts block "
+                f"against ({exc}) [{FORGED_FACTS}]")
+            continue
+        try:
+            adaptations.verify_facts(
+                adaptations.facts_block(text), expected=recorded,
+                chunk=adaptations.tree_chunk(
+                    root, (span.target for span in shard.spans)))
+        except adaptations.AdaptationRefused as exc:
+            findings.append(f"{document}: {exc.detail} [{exc.code}]")
+    return findings
+
+
 @dataclass(frozen=True)
 class _RatchetApprovalGate:
     """D-1: the only gate that may honour a floor change for one ``pack.check``.
@@ -2944,6 +3159,12 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("packs-ratchet", "always",
               "Check selected packs' declared checks and the objective_score ratchet (PK-8)",
               lambda context: _packs_ratchet_findings(workspace, context.base)),
+        Check("packs-isolation", "pr",
+              "Check an adaptation PR edits only its declared targets and owned spans (PK-12)",
+              lambda context: _packs_isolation_findings(workspace, context.base)),
+        Check("adapt-facts", "pr",
+              "Check a Semantic PR's Facts block bytes match its recorded digest (PK-12)",
+              lambda context: _adapt_facts_findings(workspace, context.base)),
         Check("executable-prose", "always",
               "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",

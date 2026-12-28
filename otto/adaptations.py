@@ -61,6 +61,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
+import difflib
 import fcntl
 import hashlib
 import json
@@ -89,7 +90,10 @@ __all__ = [
     "Span", "OwnershipKey", "OwnedSpan", "SpanMap",
     "TargetAdapter", "adapter_for", "FORMATS", "MarkdownAdapter", "TomlAdapter",
     "FACTS_START", "FACTS_END", "Facts", "render_facts", "parse_facts",
-    "facts_digest", "verify_facts", "chunk_digest",
+    "facts_digest", "verify_facts", "chunk_digest", "facts_block",
+    "SEMANTICS_ROOT", "ContextPacket", "packet_path", "packet_digest",
+    "render_packet", "parse_packet", "changed_regions", "foreign_regions",
+    "tree_chunk", "record", "recorded_fact", "FACTS_FACT", "CHUNK_FACT",
     "Answer", "load_schema", "validate", "validate_answer",
     "ScheduleIdentity", "schedule_identities", "check_schedules",
     "STATE_ROOT", "QUEUE_FILE", "queue_path", "PERIODS", "period_seconds",
@@ -117,10 +121,15 @@ SNAPSHOT_ROOT = f"{STATE_ROOT}/snapshots"
 QUEUE_FILE = f"{STATE_ROOT}/queue.toml"
 OVERRIDE_ROOT = ".otto/overrides"
 BINDINGS_ROOT = "bindings"
+#: The tracked, authored Semantic PR documents: ``semantic-prs/<pack>/<semantic>.md``.
+#: A Semantic PR carries the generated Facts v1 block and the intent spans the
+#: pass owns (contract §12); it is the *reviewable* form of the same record the
+#: ``.otto/provenance/`` shard keeps in lossless TOML.
+SEMANTICS_ROOT = "semantic-prs"
 
 #: Authored, tracked paths — replay depends on them, so they are never
 #: reconstructed.
-TRACKED_ROOTS = (PROVENANCE_ROOT, OVERRIDE_ROOT, BINDINGS_ROOT)
+TRACKED_ROOTS = (PROVENANCE_ROOT, OVERRIDE_ROOT, BINDINGS_ROOT, SEMANTICS_ROOT)
 #: The gitignored runtime state: the reconstructible snapshot cache and the
 #: adaptation queue's durable clock.
 GITIGNORED_ROOTS = (STATE_ROOT,)
@@ -1030,6 +1039,206 @@ def verify_facts(text: str, *, expected: str | None = None,
         raise AdaptationRefused(
             "forged-facts", "the facts block asserts a chunk the record contradicts")
     return facts
+
+
+# ========================================================================== #
+# §12 — the deterministic context packet and the adaptation record
+# ========================================================================== #
+#
+# A Semantic PR carries **Facts v1** and its intent spans (contract §12). The
+# packet below *is* that claim, made bytes-deterministic: the generated
+# ``<!-- otto-facts:start -->`` block, the owned intent spans and the one
+# trigger that opened the pass. ``record`` writes it once at adaptation time and
+# stores the two digests the independent ``review`` route signs — the **Facts
+# digest** over the block's bytes and the **chunk digest** over the changed
+# targets — in the tracked shard, so ``otto/checks.py``'s ``adapt-facts`` proves
+# after the fact that neither was edited.
+
+#: The two fact names one adaptation records in its shard (contract §12).
+FACTS_FACT = "facts"
+CHUNK_FACT = "chunk"
+
+
+def facts_block(text: str) -> str:
+    """The exact bytes of the ``<!-- otto-facts:start -->`` block in ``text``.
+
+    The block is located by its two markers and keeps its trailing newline, so
+    the digest is taken over the same bytes however much prose surrounds it: the
+    byte check never depends on where the block sits in the document.
+    """
+    start = text.find(FACTS_START)
+    end = text.find(FACTS_END, start + 1)
+    if start < 0 or end < 0:
+        raise AdaptationRefused("forged-facts", "no complete otto-facts block")
+    end += len(FACTS_END)
+    if text[end:end + 1] == "\n":
+        end += 1
+    return text[start:end]
+
+
+def tree_chunk(root: str | Path, targets: Iterable[str]) -> str:
+    """The chunk digest of ``targets``' bytes on disk, in the record's own order.
+
+    The one place the chunk digest is computed: :func:`record` writes it into
+    the Facts block and the ``adapt-facts`` check recomputes it, so a block that
+    asserts a branch the tree contradicts is refused (contract §12).
+    """
+    directory = Path(root)
+    return chunk_digest(
+        (target, digest_text((directory / target).read_text(encoding="utf-8")))
+        for target in sorted(set(targets)))
+
+
+def recorded_fact(shard: Shard, name: str) -> str | None:
+    """The digest ``shard`` records for the fact ``name``, or ``None``."""
+    return next((entry.digest for entry in shard.facts if entry.name == name), None)
+
+
+@dataclass(frozen=True)
+class ContextPacket:
+    """One Semantic PR's deterministic context packet (contract §12).
+
+    It is exactly what the PR claims: the generated Facts block, the intent
+    spans the pass owns and the trigger that opened it. Identical inputs render
+    the identical packet, so :func:`packet_digest` is stable across runs.
+    """
+
+    pack: str
+    semantic: str
+    facts: Facts
+    spans: tuple[OwnedSpan, ...] = ()
+    triggers: tuple[str, ...] = ()
+
+    def targets(self) -> tuple[str, ...]:
+        """Every target the pass owns — the targets of its intent spans."""
+        return tuple(sorted({span.target for span in self.spans}))
+
+
+def _packet_body(packet: ContextPacket) -> dict[str, Any]:
+    """The canonical body a packet's digest is taken over."""
+    return {
+        "pack": packet.pack,
+        "semantic": packet.semantic,
+        "upstream": packet.facts.upstream,
+        "changed": list(packet.facts.changed),
+        "stale": list(packet.facts.stale),
+        "chunk": packet.facts.chunk,
+        "triggers": list(packet.triggers),
+        "spans": [_span_row(span) for span in packet.spans],
+    }
+
+
+def packet_digest(packet: ContextPacket) -> str:
+    """The packet's canonical digest over its body (stable across runs)."""
+    return _digest(_packet_body(packet))
+
+
+def packet_path(root: str | Path, pack: str, semantic: str) -> Path:
+    """The one Semantic PR document path: ``semantic-prs/<pack>/<semantic>.md``."""
+    return Path(root) / SEMANTICS_ROOT / pack / f"{semantic}.md"
+
+
+def render_packet(packet: ContextPacket) -> str:
+    """Render one context packet as deterministic Markdown (contract §12).
+
+    The generated Facts block is embedded verbatim, so :func:`facts_block`,
+    :func:`parse_facts` and :func:`facts_digest` read back exactly the bytes
+    :func:`record` wrote.
+    """
+    return (
+        f"# Semantic PR: {packet.pack}/{packet.semantic}\n"
+        "\n"
+        f"{render_facts(packet.facts)}"
+        "\n"
+        f"pack = {_q(packet.pack)}\n"
+        f"semantic = {_q(packet.semantic)}\n"
+        f"packet_digest = {_q(packet_digest(packet))}\n"
+        f"triggers = {_inline([_q(trigger) for trigger in packet.triggers])}\n"
+        f"spans = {_inline([_row(_span_row(span)) for span in packet.spans])}\n"
+    )
+
+
+def parse_packet(text: str) -> ContextPacket:
+    """Parse a rendered context packet back (byte-lossless round-trip, §12)."""
+    fields: dict[str, Any] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition(" = ")
+        if sep and key in ("pack", "semantic", "triggers", "spans"):
+            fields[key] = tomllib.loads(f"{key} = {value}")[key]
+    spans = tuple(
+        OwnedSpan(OwnershipKey.parse(str(row["key"])), str(row["target"]),
+                  int(row["start"]), int(row["end"]), str(row.get("before", "")),
+                  str(row.get("after", "")), str(row.get("format", "")))
+        for row in fields.get("spans", ()))
+    return ContextPacket(
+        pack=str(fields.get("pack", "")),
+        semantic=str(fields.get("semantic", "")),
+        facts=parse_facts(text),
+        spans=spans,
+        triggers=tuple(str(trigger) for trigger in fields.get("triggers", ())))
+
+
+def changed_regions(before: str, after: str) -> tuple[tuple[int, int], ...]:
+    """The byte regions of ``after`` that differ from ``before`` (deterministic).
+
+    A line-aligned diff: every ``replace``/``insert``/``delete`` opcode yields
+    the region of ``after`` it covers, so a pure deletion yields an empty region
+    at the deletion point.
+    """
+    offsets = _line_offsets(after)
+    matcher = difflib.SequenceMatcher(
+        None, before.splitlines(keepends=True), after.splitlines(keepends=True),
+        autojunk=False)
+    regions = []
+    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        start = offsets[j1][0] if j1 < len(offsets) else len(after)
+        regions.append((start, offsets[j2 - 1][1] if j2 > j1 else start))
+    return tuple(regions)
+
+
+def foreign_regions(before: str, after: str,
+                    spans: Iterable[OwnedSpan]) -> tuple[tuple[int, int], ...]:
+    """The changed regions of ``after`` that no owned intent span covers (§12).
+
+    An **intent span** is an owned region of a target; an edit at a region
+    outside every one of them is a *foreign-span edit* and is refused.
+    """
+    owned = tuple((span.start, span.end) for span in spans)
+    return tuple(region for region in changed_regions(before, after)
+                 if not any(start <= region[0] and region[1] <= end
+                            for start, end in owned))
+
+
+def record(root: str | Path, shard: Shard, *, upstream: str,
+           stale: Iterable[str] = ()) -> ContextPacket:
+    """Record one adaptation: emit its context packet and write its shard (§12).
+
+    The changed targets are derived from the shard's **owned intent spans**, so
+    the Facts block can never declare a target the pass does not own, and the
+    chunk digest is computed from the bytes on disk, so the block can never
+    assert a branch the tree contradicts. The Semantic PR document is written at
+    :func:`packet_path`, and the shard records the Facts digest and the chunk
+    digest — which is what the ``adapt-facts`` check proves after the fact.
+    """
+    root = Path(root)
+    changed = tuple(sorted({span.target for span in shard.spans}))
+    packet = ContextPacket(
+        pack=shard.pack,
+        semantic=shard.semantic,
+        facts=Facts(upstream=upstream, changed=changed,
+                    stale=tuple(sorted(set(stale))),
+                    chunk=tree_chunk(root, changed)),
+        spans=shard.spans,
+        triggers=shard.triggers,
+    )
+    document = render_packet(packet)
+    _atomic_write(packet_path(root, shard.pack, shard.semantic), document)
+    write_shard(root, replace(shard, facts=(
+        Input(FACTS_FACT, facts_digest(facts_block(document))),
+        Input(CHUNK_FACT, packet.facts.chunk)), digest=""))
+    return packet
 
 
 # ========================================================================== #

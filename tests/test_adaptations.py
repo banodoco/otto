@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import shutil
 import socket
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -296,6 +298,79 @@ class FactsTests(unittest.TestCase):
     def test_a_missing_block_is_refused(self):
         with self.assertRaises(A.AdaptationRefused):
             A.parse_facts("no facts here\n")
+
+
+class ContextPacketTests(unittest.TestCase):
+    """PK-12: the deterministic context packet, its digests and the record."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "a.md").write_text("# A\none\n", encoding="utf-8")
+        (self.root / "docs" / "b.md").write_text("# B\ntwo\n", encoding="utf-8")
+
+    def span(self, target: str, start: int, end: int, before: str, after: str,
+             iteration: str = "1") -> A.OwnedSpan:
+        return A.OwnedSpan(
+            A.OwnershipKey("demo", "cost-drivers", "main", iteration, "1"),
+            target, start, end, before, after, "markdown")
+
+    def shard(self, spans, triggers=("select",)) -> A.Shard:
+        return A.Shard(pack="demo", semantic="cost-drivers", state="applied",
+                       prior_revision="origin@v1", prior_digest="d" * 64,
+                       target_revision="origin@v2", approval="review:1",
+                       spans=tuple(spans), triggers=tuple(triggers))
+
+    def record(self, root=None) -> A.ContextPacket:
+        shard = self.shard((self.span("docs/a.md", 0, 6, "# A\n", "# A2\n"),))
+        return A.record(root or self.root, shard, upstream="origin@v1 -> origin@v2",
+                        stale=("docs/b.md",))
+
+    def test_the_packet_digest_is_stable_across_identical_runs(self):
+        first = self.record()
+        document = (self.root / "semantic-prs/demo/cost-drivers.md").read_text(
+            encoding="utf-8")
+        # A second, independent run over byte-identical inputs.
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other, True)
+        shutil.copytree(self.root / "docs", other / "docs")
+        second = self.record(root=other)
+        self.assertEqual(A.packet_digest(first), A.packet_digest(second))
+        self.assertEqual(A.render_packet(first), A.render_packet(second))
+        self.assertEqual(A.render_packet(first), document)
+        self.assertEqual(A.parse_packet(document), first)
+
+    def test_the_recorded_digests_match_the_document_and_the_tree(self):
+        packet = self.record()
+        document = (self.root / "semantic-prs/demo/cost-drivers.md").read_text(
+            encoding="utf-8")
+        shard = A.load_shard(self.root, "demo", "cost-drivers")
+        self.assertEqual(A.recorded_fact(shard, A.FACTS_FACT),
+                         A.facts_digest(A.facts_block(document)))
+        self.assertEqual(A.recorded_fact(shard, A.CHUNK_FACT), packet.facts.chunk)
+        self.assertEqual(A.recorded_fact(shard, A.CHUNK_FACT),
+                         A.tree_chunk(self.root, ("docs/a.md",)))
+
+    def test_the_declared_targets_come_from_the_owned_spans(self):
+        shard = self.shard((self.span("docs/a.md", 0, 6, "# A\n", "# A2\n"),
+                            self.span("docs/b.md", 0, 6, "# B\n", "# B2\n", "2")))
+        packet = A.record(self.root, shard, upstream="u")
+        self.assertEqual(packet.targets(), ("docs/a.md", "docs/b.md"))
+        self.assertEqual(packet.facts.changed, ("docs/a.md", "docs/b.md"))
+
+    def test_a_foreign_region_is_one_no_owned_span_covers(self):
+        spans = (self.span("docs/a.md", 0, 5, "# A\n", "# A2\n"),)
+        self.assertEqual(A.changed_regions("# A\n", "# A2\n"), ((0, 5),))
+        self.assertEqual(A.foreign_regions("# A\none\n", "# A2\none\n", spans), ())
+        self.assertEqual(A.foreign_regions("# A\none\n", "# A2\none\nextra\n", spans),
+                         ((9, 15),))
+
+    def test_a_missing_block_is_refused_by_name(self):
+        with self.assertRaises(A.AdaptationRefused) as caught:
+            A.facts_block("no block here\n")
+        self.assertEqual(caught.exception.code, "forged-facts")
 
 
 class PurityTests(unittest.TestCase):

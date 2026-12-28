@@ -105,6 +105,8 @@ class CliTests(unittest.TestCase):
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
             "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
+            "packs-isolation pr Check an adaptation PR edits only its declared targets and owned spans (PK-12)\n"
+            "adapt-facts pr Check a Semantic PR's Facts block bytes match its recorded digest (PK-12)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             ""))
@@ -169,6 +171,8 @@ class CliTests(unittest.TestCase):
             "permissions-ledger always Check the workspace standing-permission ledger (SP-1)\n"
             "packs-current always Check every [[packs]] entry's bytes match what it records (PK-4a)\n"
             "packs-ratchet always Check selected packs' declared checks and the objective_score ratchet (PK-8)\n"
+            "packs-isolation pr Check an adaptation PR edits only its declared targets and owned spans (PK-12)\n"
+            "adapt-facts pr Check a Semantic PR's Facts block bytes match its recorded digest (PK-12)\n"
             "executable-prose always Check prose commands resolve against the live parser\n"
             "agent-test-coverage-floor always Check agent-test coverage has not regressed below its floor\n",
             "",
