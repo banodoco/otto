@@ -61,16 +61,17 @@ UNIVERSAL_LENSES = (
     ("Pays twice", "pays twice"),
 )
 
-# The committed review-counter forms a historical six-column pack may carry:
-# an unspent ``[ ] rounds used: 0 of 1``, or a spent round linked to its own
-# receipt (``[x] [ACCEPT|HOLD](...) rounds used: 1 of 1``, or a HOLD left
-# open). A pack on the event-backed contract writes no committed counter -- its
-# round is reserved and spent on the plan's task event ref ``refs/otto/tasks/
-# <plan>`` -- so a five-column row has no cell to match, while any counter that
-# *is* written must match one of these exactly.
-_RECEIPT = (r"\[(?:x| )\] \[(?:ACCEPT|HOLD)(?: 1/1)?\]\("
+# The counter a counted stop's ``Progress`` cell must carry in a historical
+# six-column pack: an unspent ``[ ] rounds used: 0 of 1``, or a spent round
+# linked to its own receipt (a ticked ``ACCEPT`` or ``HOLD``, or a ``HOLD``
+# left open because it completes nothing). A pack on the event-backed contract
+# commits no counter -- its round is reserved and spent on the plan's task event
+# ref ``refs/otto/tasks/<plan>`` -- so a five-column row carries none.
+_RECEIPT = (r"(?:\[x\] \[(?:ACCEPT|HOLD)|\[ \] \[HOLD)(?: 1/1)?\]\("
             r"https://github\.com/banodoco/otto/issues/[1-9]\d*#issuecomment-[1-9]\d*\)")
 COUNTER = re.compile(r"\[ \] rounds used: 0 of 1|" + _RECEIPT + r" rounds used: 1 of 1")
+_COUNTER_WORDING = re.compile(r"\brounds\s+used\b", re.I)
+_CELL_BREAK = re.compile(r"(?<!\\)\|")
 
 _PLACEHOLDER = {"", "-", "\u2014", "\u2013", "n/a", "tbd", "todo"}
 
@@ -84,14 +85,24 @@ def _named(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def _row_name(line):
-    """The task id a Markdown table row starts with, or ``""``."""
-    stripped = line.strip()
-    if not stripped.startswith("|"):
-        return ""
-    cells = stripped.strip("|").split("|")
-    first = cells[0].strip() if cells else ""
-    return first.split(maxsplit=1)[0] if first else ""
+def _cells(line):
+    """The cells of one Markdown table row; an escaped pipe stays in its cell."""
+    return [cell.strip() for cell in _CELL_BREAK.split(line.strip().strip("|"))]
+
+
+def _stop_row(text, stop):
+    """``(header cells, row cells)`` of the first table row for ``stop``, or ``None``."""
+    header = None
+    for line in text.splitlines():
+        if not line.strip().startswith("|"):
+            header = None
+            continue
+        cells = _cells(line)
+        if header is None:
+            header = cells
+        elif cells[0].split(maxsplit=1)[:1] == [stop]:
+            return header, cells
+    return None
 
 
 def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
@@ -99,10 +110,10 @@ def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
 
     The declared allowance is immutable: one non-empty, unique name per counted
     stop, positionally matched to its route. Each declared stop must appear as
-    a ``tasks.md`` row. A committed counter cell is optional -- a five-column
-    pack records its round on the plan's task event ref -- but when one is
-    written it must be the exact counted form, so a half-written or invented
-    allowance is still refused.
+    a ``tasks.md`` row as wide as its table. In a table with a ``Progress``
+    column the stop must carry the exact counted form; without that column it
+    carries no counter, so a half-written, missing or invented allowance is
+    refused.
     """
     raw = patch.read_text()
     n_proj_headers = len(re.findall(r"^\s*\[projects\]\s*$", raw, re.M))
@@ -130,12 +141,17 @@ def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
             continue
         ttext = tp.read_text()
         for st in stops:
-            line = next((row for row in ttext.splitlines() if _row_name(row) == st), None)
-            if line is None:
+            found = _stop_row(ttext, st)
+            if found is None:
                 fail("3", f"{slug}: declared stop {st} is not a tasks.md row")
                 continue
-            cell = line.strip().strip("|").split("|")[-1].strip()
-            if "rounds used:" in line and not COUNTER.fullmatch(cell):
+            header, cells = found
+            if len(cells) != len(header):
+                fail("3", f"{slug}: stop {st} row has {len(cells)} cells, its header {len(header)}")
+            elif "Progress" in header:
+                if not COUNTER.fullmatch(cells[header.index("Progress")]):
+                    fail("3", f"{slug}: stop {st} has a malformed counter cell")
+            elif any(map(_COUNTER_WORDING.search, cells)):
                 fail("3", f"{slug}: stop {st} has a malformed counter cell")
 
 

@@ -462,15 +462,16 @@ def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", hol
     # The card state this write builds on names one intent: the commit journal
     # and the event log recognise its retry, and a re-claim after a release is a
     # new one. Other cards' events never change it.
-    generation = card_generation(events, task_id, kind, meta)
-    payload = hashlib.sha256(json.dumps([plan, task_id, kind, meta, generation],
+    intent = (actor, kind, meta)
+    generation = card_generation(events, task_id, intent)
+    payload = hashlib.sha256(json.dumps([plan, task_id, actor, kind, meta, generation],
                                         sort_keys=True).encode()).hexdigest()
 
     def check(events):
         state = state_of(events)
         if done(state):
             return False
-        if (card_generation(events, task_id, kind, meta) != generation
+        if (card_generation(events, task_id, intent) != generation
                 or card_status(committed, state, plan) != seen):
             raise ValueError(f"task {task_id} status changed since preflight; "
                              "inspect before retry")

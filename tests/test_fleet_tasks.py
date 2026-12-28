@@ -10,9 +10,13 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
     import fleet_tasks
+from otto.packs.delivery.dispatch_review import ReviewRequest
 from otto.task_events import TaskEventStore, new_event, project_task_states
+from scripts import fleet_operations, fleet_review_budget as adapter
 
 STARTUP = "managed-worker-startup"
+READS = "shared-github-reads"
+BACKUP = "session-log-backup"
 
 
 def five_columns(text):
@@ -96,6 +100,60 @@ class FleetTasks(unittest.TestCase):
         self.assertEqual((state.review_consumed, state.done), (True, None))
         self.assertEqual((card["review_consumed"], card["done"]),
                          (state.review_consumed, state.done is True))
+
+    def record(self, project, task, kind, **meta):
+        TaskEventStore(self.repo, project).append_with_retry(
+            [new_event(project, task, kind, "reviewer", meta=meta)])
+
+    def review_stop(self, project, successor):
+        """One review stop as inventory, ``pending`` and the review adapter see it."""
+        cards = fleet_operations.plan(self.repo)
+        key = f"task:{project}/R"
+
+        def git(*args):
+            if args[0] == "show":
+                return (ROOT / args[1].split(":", 1)[1]).read_text(encoding="utf-8")
+            if args[0] in ("merge-base", "status"):
+                return ""
+            if args[-1] == "--show-toplevel":
+                return str(ROOT)
+            if args[-1] == "--git-common-dir":
+                return str(self.repo)
+            return "c" * 40
+
+        with patch.object(adapter.fleet, "plan", return_value=cards), \
+                patch.object(adapter.budget, "git", side_effect=git):
+            stop = adapter.bindings()[project, "R"]
+            with self.assertRaisesRegex(ValueError, "consumed"):
+                adapter.start(ReviewRequest(project, "R", 1, "reader", "a" * 40, "c" * 40),
+                              authorize=lambda _: ("reader", stop["binding"], {"author"}),
+                              launch=self.fail)
+        self.assertEqual(stop["done"], cards[key]["done"])
+        return (stop["done"], stop["consumed"],
+                key in fleet_operations.pending(cards, successor))
+
+    def test_an_unticked_acceptance_stays_spent_and_releases_no_successor(self):
+        self.convert(READS)
+        for task in ("GH-1", "GH-2", "GH-3"):
+            self.record(READS, task, "tick", status="[x] [MERGED](receipt)")
+        successor = "task:fleet-qualification/FQ-3"
+        self.record(READS, "R", "tick", status="[x] [ACCEPT](report.md)", verdict="ACCEPT")
+        self.assertEqual(self.review_stop(READS, successor), (True, True, False))
+        self.record(READS, "R", "untick")
+        self.assertEqual(self.review_stop(READS, successor), (False, True, True))
+
+    def test_a_completion_after_a_hold_releases_the_successor(self):
+        successor = "task:fleet-qualification/FQ-2"
+        self.record(BACKUP, "R", "evidence", verdict="HOLD")
+        self.assertEqual(self.review_stop(BACKUP, successor), (False, True, True))
+        self.record(BACKUP, "R", "tick", status="[x] [ACCEPT](report.md)")
+        self.assertEqual(self.review_stop(BACKUP, successor), (True, True, False))
+
+    def test_wording_written_after_a_hold_never_returns_the_round(self):
+        successor = "task:fleet-qualification/FQ-2"
+        self.record(BACKUP, "R", "evidence", verdict="HOLD")
+        self.record(BACKUP, "R", "evidence", status="[ ]")
+        self.assertEqual(self.review_stop(BACKUP, successor), (False, True, True))
 
     def test_a_remediated_committed_hold_is_released_without_events(self):
         # The historical six-column RS1 commits ``[x] [HOLD]``: the pack records

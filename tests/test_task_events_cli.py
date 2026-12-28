@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from otto.cli import main
-from otto.task_events import TaskEventStore, live_task_states
+from otto.task_events import TaskEventStore, live_task_states, project_task_states
 
 RECEIPT = '{"status": "[x] [MERGED](url)"}'
 
@@ -239,6 +239,18 @@ class TaskEventsCliTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("claimed by y, not x", error)
         self.assertEqual(self.remote_history(), [("A-1", "claim", "y")])
+
+    def test_a_competing_write_of_the_same_kind_made_first_wins(self):
+        with self.raced(("--task", "A-1", "--kind", "route_override", "--actor", "y",
+                         "--route", "winner")):
+            status, _, error = self.emit("--task", "A-1", "--kind", "route_override",
+                                         "--actor", "x", "--route", "loser")
+        self.assertEqual(status, 1)
+        self.assertIn("changed since this command observed it", error)
+        store = TaskEventStore(self.root, "plan-a", remote="origin")
+        events = store.read(store.remote_head())
+        self.assertEqual([(e.actor, e.route) for e in events], [("y", "winner")])
+        self.assertEqual(project_task_states(events)["A-1"].route, "winner")
 
     def test_another_cards_write_only_costs_a_retry(self):
         with self.raced(("--task", "A-2", "--kind", "claim", "--actor", "y")):

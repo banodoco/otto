@@ -26,7 +26,7 @@ from otto.packs.delivery.dispatch_review import ReviewReport, ReviewRequest
 from otto.packs.delivery.dispatch_views import readiness_view
 from otto.records import load_records
 from otto.packs.delivery.software_lifecycle import pack_revision
-from otto.task_events import live_task_states, overlay_task_rows
+from otto.task_events import TaskEventStore, live_task_states, new_event, overlay_task_rows
 from otto.templates import create_project, read_task_rows
 from otto.packs.delivery.dispatch_ports import HBPort
 from otto.packs.delivery.dispatch_types import ActorBinding
@@ -874,6 +874,14 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command("review-start", "alpha", "R"),
                      "field-in-denied", "#unspent")
         self.assertEqual(f.task_rows()[0].progress, "[ ] [HOLD 1/1]")
+        # Replacement wording reads open again; the round stays spent.
+        TaskEventStore(f.root, "alpha").append_with_retry(
+            [new_event("alpha", "R", "evidence", "worker", meta={"status": "[ ]"})])
+        self.assertEqual(f.task_rows()[0].progress, "[ ]")
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#round-unspent")
+        self.assertIn("R", review_limits.recorded_reviews("alpha", f.root).rounds)
+        self.assertEqual(f.task_rows()[0].progress, "[ ]")
 
     def test_counted_review_stop_keeps_the_ledger_counter(self):
         """A counted pack's real review row starts, recovers and verifies.

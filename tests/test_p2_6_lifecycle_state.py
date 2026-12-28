@@ -30,6 +30,7 @@ from otto.declarations import (EveryValue, Invocation, LIFECYCLE_COMMANDS, State
                                _resolve_inputs, _trusted_lifecycle_state,
                                declaration_stems, load_rule_registry)
 from otto.packs.delivery.delivery_guards import delivery_selected
+from otto.task_events import TaskEventStore, new_event
 from otto.transitions import DELIVERY_LIFECYCLE, invoke, resolve_packed
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -415,6 +416,16 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
                 self.assertEqual(receipt.status, "refused", receipt.render())
                 self.assertEqual([finding.code for finding in receipt.findings], ["task-event"])
                 self.assertEqual(tuple(receipt.planned_posts), ())
+
+    def test_a_consumed_review_round_is_never_started_again(self):
+        self.fx.author_lifecycle_pack()
+        TaskEventStore(self.fx.root, "alpha").append_with_retry(
+            [new_event("alpha", "A-1", "evidence", "reviewer", meta={"verdict": "HOLD"}),
+             new_event("alpha", "A-1", "evidence", "worker", meta={"status": "[ ]"})])
+        receipt = self.dry("review-start", ("alpha", "A-1"))
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertEqual([finding.source for finding in receipt.findings],
+                         [f"{DELIVERY_LIFECYCLE}/review-start.toml#round-unspent"])
 
     def test_the_authority_and_policy_facts_resolve_through_the_declaration(self):
         values = self.lifecycle_state("task-claim", session="s", holder=ROW_HOLDER)

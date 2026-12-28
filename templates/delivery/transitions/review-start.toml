@@ -6,6 +6,9 @@ arguments = [
   { name = "task", type = "string", position = 2, required = true },
 ]
 
+# ``#round-unspent`` refuses a card whose round any recorded verdict or committed
+# badge consumed, whatever status wording was written since.
+#
 # P2-5: the review-start section is a task-row write with no board post. The
 # row is written by the one writer from the state the workspace's policy
 # resolves; nothing about the stop or the range is a consumer-local branch.
@@ -63,6 +66,12 @@ id = "range"
 builtin = "field-present"
 source = "templates/delivery/transitions/review-start.toml#range"
 inputs = { record = { state = "evidence" }, field = { literal = "review-range" } }
+
+[[guards]]
+id = "round-unspent"
+builtin = "field-in"
+source = "templates/delivery/transitions/review-start.toml#round-unspent"
+inputs = { record = { binding = "card" }, field = { literal = "review_consumed" }, values = [{ literal = "false" }] }
 
 [[effects]]
 id = "record-round"

@@ -338,6 +338,15 @@ class EventBackedRounds(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "open or missing review dependencies: .*RS1"):
             review_budget.require_ready(counted()[1], "R", LEGACY, reviews)
 
+    def test_a_reopened_acceptance_stays_spent_and_releases_no_later_stop(self):
+        emit(self.repo, "alpha", "RS1", "tick", "[x] [ACCEPT](report.md)")
+        TaskEventStore(self.repo, "alpha").append_with_retry(
+            [new_event("alpha", "RS1", "untick", "anyone")])
+        reviews = self.reviews()
+        self.assertEqual(parse(*counted(), LEGACY, reviews)["RS1"], (1, 1))
+        with self.assertRaisesRegex(ValueError, "open or missing review dependencies: .*RS1"):
+            review_budget.require_ready(counted()[1], "R", LEGACY, reviews)
+
     def test_committed_hold_counts_open_or_ticked(self):
         for box in ("[ ]", "[x]"):
             held = f"{box} [HOLD 1/1]({RECEIPT}1) rounds used: 1 of 1"

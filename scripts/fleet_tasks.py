@@ -13,7 +13,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from otto.markdown import section
-from otto.task_events import is_complete, is_consumed_hold
+from otto.task_events import is_complete
 from otto.templates import read_task_rows, _task_contract_errors
 
 if __package__:
@@ -99,18 +99,15 @@ def inventory(repo: Path) -> list[dict]:
             graph.add(row.task_id, *deps)
             kind = _kind(project, row.task_id)
             status = reviews.status(row.task_id, row.progress, stop=kind == "review")
-            # Spend-the-round and satisfy-dependents are two different facts. A
-            # review's one round is consumed by a recorded round or any verdict
-            # badge, whatever its box says, so no second review opens over it.
-            review_consumed = kind == "review" and (
-                row.task_id in reviews.rounds or is_consumed_hold(status)
-                or is_complete(status))
-            # Dependency satisfaction is stricter: only a card the pack really
-            # completed releases its dependents. A verified acceptance does, and
-            # so does a review the pack explicitly ticked after remediating its
+            # Dependency satisfaction follows current completion: a verified
+            # acceptance, or a review the pack ticked after remediating its
             # findings (the historical ``managed-worker-startup`` ``RS1``). An
-            # open HOLD spends the round yet keeps ordinary successors blocked.
+            # open HOLD or a reopened card releases no ordinary successor.
             done = is_complete(status)
+            # The round's budget is separate and comes from the immutable record:
+            # once consumed, no second review opens over it.
+            review_consumed = kind == "review" and (
+                done or reviews.spent(row.task_id, row.progress))
             cards.append(dict(project=project, task=row.task_id, route=row.route,
                               kind=kind, depends_on=deps, done=done,
                               review_consumed=review_consumed, scope=row.scope,

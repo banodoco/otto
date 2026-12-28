@@ -23,6 +23,7 @@ from .config import DeclarationSourceMap, Workspace, _path_reason, read_declarat
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .task_events import (STATUS_COLUMN, TaskEventStore, card_status, project_task_states,
+                          review_spent,
                           workspace_remote)
 from .templates import _tables, _task_cell
 from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
@@ -1974,7 +1975,10 @@ def _resolve_bindings(workspace, decl, env, records):
                                       f"binding {spec['name']!r} task events unreadable: {exc}", src))
                     continue
                 card = (plan, task_id, values.get(STATUS_COLUMN), observed)
-                values[STATUS_COLUMN] = card_status(card[2], states.get(task_id), plan)
+                state = states.get(task_id)
+                values[STATUS_COLUMN] = card_status(card[2], state, plan)
+                # Guards read the spent round here, never from the status wording.
+                values["review_consumed"] = "true" if review_spent(card[2], state) else "false"
             handles[spec["name"]] = RowHandle(
                 spec["name"], owner, rel, header, tuple(spec["key_columns"]),
                 tuple(key_vals), MappingProxyType(values),

@@ -29,8 +29,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from otto.core.task_text import _cells, _tables
-from otto.task_events import (REVIEWED, TaskEventStore, card_status, is_consumed_hold,
-                              project_task_states, review_round)
+from otto.task_events import (TaskEventStore, card_status, is_complete, is_consumed_hold,
+                              project_task_states, review_round, review_spent)
 
 
 MANIFEST = Path("scripts/review-stops.toml")
@@ -85,16 +85,21 @@ class Reviews:
     def status(self, task, committed, *, stop=False):
         """A card's current status over its committed cell (``None``: five columns).
 
-        A review stop's consumed round is final: no later release, untick or
-        committed cell reopens it, and a HOLD from either record stands.
+        Completion is what the records show now, so a reopened stop releases
+        nothing. A stop left open whose round ended in ``HOLD``, by either record
+        and whatever later wording says, reads as that ``HOLD``: it releases its
+        own fix rows.
         """
-        if stop:
-            recorded = self.rounds.get(task)
-            if recorded and not (committed and is_consumed_hold(committed)):
-                return recorded
-            if committed and REVIEWED.match(committed):
-                return committed
-        return card_status(committed, self.states.get(task), self.plan)
+        current = card_status(committed, self.states.get(task), self.plan)
+        if stop and not is_complete(current):
+            for held in (committed, self.rounds.get(task)):
+                if held and is_consumed_hold(held):
+                    return "[ ]" + held[3:]
+        return current
+
+    def spent(self, task, committed):
+        """Whether a stop's one round is consumed; no later write hands it back."""
+        return review_spent(committed, self.states.get(task))
 
 
 NO_REVIEWS = Reviews()

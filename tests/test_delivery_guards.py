@@ -236,12 +236,6 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
         events = TaskEventStore(self.repo, "first")
         merged = {"status": f"[x] [MERGED]({RECEIPT})"}
-        # A verdict with no status wording still spends A-1's review round.
-        events.append_with_retry([new_event("first", "A-1", "evidence", "reviewer",
-                                            meta={"verdict": "HOLD"})])
-        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
-        events.append_with_retry([new_event("first", "A-1", "evidence", "worker",
-                                            meta={"status": "[ ] resubmitted"})])
         for kind, meta in (("claim", {"status": "[ ] reserved"}),
                            ("evidence", {"status": f"[ ] [PR]({RECEIPT})"}),
                            ("evidence", {"verdict": "HOLD",
@@ -254,9 +248,29 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertTrue(receipt.ok, receipt)
         events.append_with_retry([new_event("first", "A-1", "hold", "owner", reason="wait")])
         self.assertRefused(self.invoke(), "task A-1 is held on refs/otto/tasks/first: wait")
-        events.append_with_retry([new_event("first", "A-1", "unhold", "owner"),
-                                  new_event("first", "A-1", "tick", "manager", meta=merged)])
+        events.append_with_retry([new_event("first", "A-1", "unhold", "owner")])
+        # A verdict with no status wording still spends A-1's review round, and
+        # no later wording hands it back.
+        events.append_with_retry([new_event("first", "A-1", "evidence", "reviewer",
+                                            meta={"verdict": "HOLD"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "evidence", "worker",
+                                            meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "tick", "manager", meta=merged)])
         self.assertRefused(self.invoke(), "task A-1 is not open")
+
+    def test_a_committed_hold_stays_consumed_under_later_event_wording(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text()
+                         .replace("Focused proof |", "Focused proof | Progress |")
+                         .replace("| --- | --- | --- | --- | --- |",
+                                  "| --- | --- | --- | --- | --- | --- |")
+                         .replace("test proof |", f"test proof | [ ] [HOLD 1/1]({RECEIPT}) |"))
+        self.publish()
+        TaskEventStore(self.repo, "first").append_with_retry(
+            [new_event("first", "A-1", "evidence", "worker", meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
 
     def test_generated_event_status_cannot_be_committed(self):
         tasks = self.root / "projects/first/tasks.md"

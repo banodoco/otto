@@ -28,7 +28,7 @@ from otto.packs.delivery.dispatch_state import read_dispatch
 from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
-from otto.task_events import TaskEventError, TaskEventStore, new_event
+from otto.task_events import TaskEventError, TaskEventStore, new_event, project_task_states
 from otto.transitions import Effect, invoke
 from test_dispatch_admission import (Rig, card, raw_manifest, FakeHBTransport,
     FakePromotionVenue, POOL, OTHER_POOL, DISPATCHER, HOLDER, ORCH, WORKER2,
@@ -1277,6 +1277,30 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assertEqual((claim.kind, claim.meta["holder"]), ("claim", HOLDER_KEY.ref))
         self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
         self.assert_custody(f, HOLDER)
+
+    def test_an_unverified_release_never_supersedes_a_confirmed_reservation(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        f = self.fixture(events="checkout")
+        hook = f.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused(f.claim(), "rerun this command with a new --request")
+        attempt = self.assert_custody(f, HOLDER).attempt
+        hook.unlink()
+        ledger = TaskEventStore(f.rig.root, "alpha", remote="origin")
+        ledger.append_with_retry([new_event("alpha", card_id, "release", "someone-else",
+                                            meta={"attempt": attempt})])
+
+        f.rig.restart()
+        f.workspace = load_workspace(f.rig.root)
+        f.request = "recover"
+        self.accepted(f.claim())
+
+        log = ledger.read(ledger.remote_head())
+        self.assertEqual([(e.kind, e.actor) for e in log],
+                         [("release", "someone-else"), ("claim", DISPATCHER.ref)])
+        self.assertEqual(project_task_states(log)[card_id].claimer, HOLDER_KEY.ref)
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
 
     def test_a_release_recorded_late_never_clears_the_newer_holder(self):
         f = self.fixture()

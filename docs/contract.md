@@ -1386,10 +1386,16 @@ for offline work.
 
 Every command that records card state checks the repository, the remote and its
 push access before its first effect, so a command that cannot record posts
-nothing. A write is bound to the card as the command observed it: a write by
-anyone else on that card refuses it, while other cards may move. A claim over
-another claimer or on a held card, and a release naming someone who no longer
-holds it, refuse.
+nothing. A write is bound to the card as the command observed it: any other
+write on that card since refuses it, even one of the same kind and metadata,
+while other cards may move. A claim over another claimer or on a held card, and
+a release naming someone who no longer holds it, refuse.
+
+A card's review round is consumed once: by any recorded verdict or receipt, or
+by its committed review badge. Later status wording never returns it, so
+`review-start` and delivery readiness refuse the card. Whether the card releases
+its dependents follows its current completion instead, so a reopened card
+releases nobody.
 
 Events held only by one checkout block its shared writes until `otto task-events
 sync --plan <plan>` publishes them. `sync` never publishes a change to a card the

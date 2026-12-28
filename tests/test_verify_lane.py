@@ -66,7 +66,8 @@ def _tasks(number, progress):
 
 
 def _is_stop(name):
-    return name.startswith("RS") or name == "R"
+    stop = name.split()[0]
+    return stop.startswith("RS") or stop == "R"
 
 
 def write_lane(root, progress=False):
@@ -130,6 +131,15 @@ SIX_SPENT = SIX.replace(
     "[ ] rounds used: 0 of 1 |",
     "[x] [ACCEPT](https://github.com/banodoco/otto/issues/132#issuecomment-201) rounds used: 1 of 1 |")
 SIX_MALFORMED = SIX.replace("rounds used: 0 of 1", "rounds used: 0 of 2")
+OPEN_R = "| verdict | [ ] rounds used: 0 of 1 |\n"
+RECEIPT = "https://github.com/banodoco/otto/issues/132#issuecomment-201"
+#: Each is one broken R cell on the otherwise passing six-column pack.
+BROKEN_R = {
+    "bare box": "| verdict | [ ] |\n",
+    "missing sixth cell": "| verdict |\n",
+    "unchecked ACCEPT": f"| verdict | [ ] [ACCEPT]({RECEIPT}) rounds used: 1 of 1 |\n",
+    "counter without colon": "| verdict | [ ] rounds used 0 of 1 |\n",
+}
 
 
 class NewPackCase(unittest.TestCase):
@@ -154,6 +164,22 @@ class CheckReviewStopsCase(unittest.TestCase):
 
     def test_malformed_counter_rejected(self):
         fails = failures_for(ONE, {"p1": SIX_MALFORMED})
+        self.assertTrue(any("malformed counter cell" in f for f in fails), fails)
+
+    def test_open_hold_counter_accepted(self):
+        held = SIX.replace(OPEN_R, f"| verdict | [ ] [HOLD 1/1]({RECEIPT}) rounds used: 1 of 1 |\n")
+        self.assertEqual(failures_for(ONE, {"p1": held}), [])
+
+    def test_a_counted_row_without_its_exact_counter_is_rejected(self):
+        for name, cell in BROKEN_R.items():
+            with self.subTest(name):
+                fails = failures_for(ONE, {"p1": SIX.replace(OPEN_R, cell)})
+                self.assertEqual(len(fails), 1, fails)
+                self.assertIn("stop R ", fails[0])
+
+    def test_a_counter_on_a_five_column_row_is_rejected(self):
+        tasks = FIVE.replace("| verdict |\n", "| [ ] rounds used: 0 of 1 |\n")
+        fails = failures_for(ONE, {"p1": tasks})
         self.assertTrue(any("malformed counter cell" in f for f in fails), fails)
 
     def test_stops_routes_length_mismatch_rejected(self):

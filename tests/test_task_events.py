@@ -211,6 +211,45 @@ class CompareAndSwapTests(TwoClones):
         self.b.sync()  # reconciled: nothing left to refuse or publish
         self.assertEqual(self.b.head(), self.remote_tip())
 
+    def test_a_stale_offline_verdict_is_quarantined_not_published(self):
+        base = self.a.append(
+            [new_event("plan-a", "A-1", "evidence", "worker", meta={"status": "[ ] [PR](u)"},
+                       event_id="base")], expected=None)
+        self.b.sync()
+        offline = TaskEventStore(self.b.repo_dir, "plan-a")
+        stale = offline.append(
+            [new_event("plan-a", "A-1", "evidence", "reviewer", meta={"verdict": "HOLD"},
+                       event_id="verdict"),
+             new_event("plan-a", "A-1", "evidence", "reviewer", meta={"note": "n"},
+                       event_id="note")],
+            expected=base)
+        self.a.append_with_retry([new_event("plan-a", "A-1", "claim", "new", event_id="claim")])
+
+        with self.assertRaisesRegex(TaskEventRefusedError, "evidence A-1"):
+            self.b.sync()
+
+        self.assertEqual(self.remote_ids(), ["base", "claim", "note"])
+        state = project_task_states(self.b.read())["A-1"]
+        self.assertEqual((state.verdict, state.review_consumed, state.status),
+                         (None, False, "[ ] [PR](u)"))
+        self.assertEqual(git(self.b.repo_dir, "rev-parse",
+                             f"refs/otto/superseded/plan-a/{stale}"), stale)
+
+    def test_a_read_moves_no_ref_that_a_configured_fetch_refspec_maps(self):
+        base = self.a.append([tick("A-1", event_id="base")], expected=None)
+        self.b.sync()
+        git(self.b.repo_dir, "config", "--add", "remote.origin.fetch",
+            "+refs/otto/tasks/*:refs/otto/tasks/*")
+        local = TaskEventStore(self.b.repo_dir, "plan-a").append(
+            [tick("A-2", event_id="local-only")], expected=base)
+        self.a.append_with_retry([tick("A-3", event_id="remote-only")])
+        published = self.remote_tip()
+
+        states = live_task_states(self.b.repo_dir, "plan-a", remote="origin")
+
+        self.assertEqual(sorted(states), ["A-1", "A-2", "A-3"])
+        self.assertEqual((self.b.head(), self.remote_tip()), (local, published))
+
     def test_an_unreachable_remote_refuses_where_an_absent_ref_is_just_empty(self):
         self.assertIsNone(self.a.remote_head())  # reachable, not created yet
         self.a.preflight()
@@ -242,7 +281,7 @@ class CompareAndSwapTests(TwoClones):
 class CardTransitionTests(TwoClones):
     """Declared card writes, bound to the card as their preflight observed it."""
 
-    def prepare(self, store, kind, holder, *, task="A-1", status=None):
+    def prepare(self, store, kind, holder, *, task="A-1", status=None, names_holder=True):
         observed = store.tip()
         states = project_task_states(store.read(observed)) if observed else {}
         cell = card_status("[ ]", states.get(task), "plan-a")
@@ -250,7 +289,8 @@ class CardTransitionTests(TwoClones):
                            {"Task": task, "Progress": cell},
                            card=("plan-a", task, "[ ]", observed))
         return _status_effect(store.repo_dir, target, status or f"[ ] claimed by {holder}",
-                              kind, holder, holder, remote=store.remote)
+                              kind, holder, holder if names_holder else None,
+                              remote=store.remote)
 
     def claim(self, store, holder, **options):
         return self.prepare(store, "claim", holder, **options)
@@ -287,6 +327,14 @@ class CardTransitionTests(TwoClones):
         self.assertEqual(self.claimer(), "x")
         with self.assertRaisesRegex(Exception, "claimed by x, not y"):
             self.claim(self.b, "y")
+
+    def test_another_actors_identical_write_is_not_this_writers_retry(self):
+        options = dict(status="[ ]", names_holder=False)
+        first = self.prepare(self.a, "claim", "x", **options)
+        self.prepare(self.b, "claim", "y", **options).apply()
+        with self.assertRaisesRegex(ValueError, "changed since preflight"):
+            first.apply()
+        self.assertEqual(self.claimer(), "y")
 
     def test_the_same_status_after_release_and_reclaim_is_not_the_observed_card(self):
         self.claim(self.a, "x").apply()

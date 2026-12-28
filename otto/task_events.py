@@ -84,11 +84,11 @@ __all__ = [
     "TaskEventStore",
     "workspace_remote",
     "card_generation",
+    "review_spent",
     "custody_refusal",
     "new_event",
     "is_complete",
     "is_consumed_hold",
-    "REVIEWED",
     "review_round",
     "releases",
     "project_task_states",
@@ -168,8 +168,12 @@ def workspace_remote(workspace) -> str | None:
 
 
 def _moves_state(event: "TaskEvent") -> bool:
-    """Whether an event changes custody, completion or a card's recorded state."""
-    return event.kind != "evidence" or "status" in (event.meta or {})
+    """Whether an event changes custody, completion or a card's recorded state.
+
+    A typed verdict does, with or without status wording.
+    """
+    meta = event.meta or {}
+    return event.kind != "evidence" or "status" in meta or "verdict" in meta
 
 
 def review_round(event: "TaskEvent") -> str | None:
@@ -201,6 +205,17 @@ def is_complete(cell: str) -> bool:
 def is_consumed_hold(cell: str) -> bool:
     """Whether a status cell records a review round that ended in ``HOLD``."""
     return _HOLD.match(cell) is not None
+
+
+def review_spent(cell: str | None, state: "TaskState | None") -> bool:
+    """Whether a card's one review round is consumed.
+
+    By any event, or by the review badge or ``HOLD`` of its committed ``cell``.
+    Later status wording never hands the round back.
+    """
+    cell = cell or ""
+    return (state is not None and state.review_consumed
+            or is_consumed_hold(cell) or REVIEWED.match(cell) is not None)
 
 
 def releases(cells: Mapping[str, str], card: str, task: str = "") -> bool:
@@ -405,8 +420,9 @@ class TaskEventStore:
                 if name == self.ref:
                     oid = sha
             if oid is not None and self._run("cat-file", "-e", f"{oid}^{{commit}}").returncode:
+                # An empty refmap stops configured fetch refspecs moving local refs.
                 self._git("fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
-                          self.remote, self.ref)
+                          "--refmap=", self.remote, self.ref)
         except TaskEventError as exc:
             raise TaskEventUnavailableError(
                 f"authoritative remote {self.remote!r} is unavailable for {self.ref} ({exc}); "
@@ -489,9 +505,8 @@ class TaskEventStore:
         published = {event.event_id: event for event in (self.read(remote) if remote else ())}
         mine = [(line, _parse_line(line, self.ref)) for line in self._lines(local)]
         held = {event.event_id for _, event in mine}
-        # A remote verdict moves its card too: a stale local claim never follows it.
         moved = {event.task_id for key, event in published.items()
-                 if key not in held and (_moves_state(event) or "verdict" in (event.meta or {}))}
+                 if key not in held and _moves_state(event)}
         publishable, superseded = [], []
         for line, event in mine:
             prior = published.get(event.event_id)
@@ -687,15 +702,17 @@ class TaskState:
     review_consumed: bool = False
 
 
-def card_generation(events: Sequence[TaskEvent], task_id: str, kind: str,
-                    meta: Mapping[str, Any] | None) -> str | None:
-    """The card state a ``kind``/``meta`` write builds on: its last other event.
+def card_generation(events: Sequence[TaskEvent], task_id: str,
+                    repeat: tuple[str, str, Mapping[str, Any] | None] | None = None
+                    ) -> str | None:
+    """The card state a write builds on: the card's last event.
 
-    Other cards' events never change it, and the same write seen before or after
-    it lands names the same generation.
+    Other cards' events never change it. ``repeat`` is the ``(actor, kind, meta)``
+    of a write whose retry must name the generation it first saw, so its own
+    landed event is passed over; another actor's write, however alike, is not.
     """
     for event in reversed(events):
-        if event.task_id == task_id and (event.kind, event.meta) != (kind, meta):
+        if event.task_id == task_id and (event.actor, event.kind, event.meta) != repeat:
             return event.event_id
     return None
 

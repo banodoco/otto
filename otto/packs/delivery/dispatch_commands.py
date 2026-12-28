@@ -974,9 +974,9 @@ def task_event_effects(session, kind, eid, note="", holder=None):
         if state is None or state.card is None:
             return False
         if kind == "reserved":
-            if state.attempt != event.attempt or any(
-                    e.task_id == task_id and e.kind == "release"
-                    and (e.meta or {}).get("attempt") == event.attempt for e in events):
+            # Only the authenticated board supersedes a reservation; a release
+            # that exists on the ref alone does not.
+            if state.attempt != event.attempt:
                 return False
         elif kind == "released" and (state.holder is not None or state.lifecycle == "done"
                 or state.reservation is None or state.reservation.attempt != event.attempt):

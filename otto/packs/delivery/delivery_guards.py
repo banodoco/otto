@@ -23,7 +23,7 @@ from ...ids import RecordRef
 from ...markdown import named_field_matches
 from ...records import load_records, live_lines
 from ...relationships import RelationshipIndex, RelationshipSchema
-from ...task_events import (REF_PREFIX, is_consumed_hold, live_task_states, overlay_task_rows,
+from ...task_events import (REF_PREFIX, live_task_states, overlay_task_rows, review_spent,
                             releases)
 from ...templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
 from ...transitions import Decision, Gate, Guard, Transition
@@ -191,10 +191,14 @@ def _tasks(workspace, project, *, events_root=None, events=None):
     ``events_root`` names the repository that holds the ref when ``workspace``
     is an exported snapshot of committed planning source.
     """
-    path = Path(project.source.path).with_name("tasks.md")
-    rows = read_task_rows(_read(workspace, path))
+    rows = _committed_rows(workspace, project)
     plan, states = events or _task_events(events_root or workspace.root, project)
     return overlay_task_rows(rows, states, plan)
+
+
+def _committed_rows(workspace, project):
+    """``tasks.md`` rows as committed, without any recorded event."""
+    return read_task_rows(_read(workspace, Path(project.source.path).with_name("tasks.md")))
 
 
 def _project_done(workspace, project, *, composed=None, events_root=None):
@@ -465,20 +469,26 @@ def _task_ready(workspace, project, task, *, composed=None, events_root=None):
     if live is not None and live.held:
         errors.append(f"{project.ref}: task {task} is held on {REF_PREFIX}{plan}"
                       + (f": {live.hold_reason}" if live.hold_reason else ""))
+    spent = f"{project.ref}: task {task} already consumed its review round"
     dispatched = _dispatch_task_readiness(workspace, project, task, composed=composed)
     if dispatched is not None:
         if live is not None and live.done:
             errors.append(f"{project.ref}: task {task} is not open")
+        elif review_spent(None, live):
+            errors.append(spent)
         return errors + dispatched
     rows = _tasks(workspace, project, events=events)
     matches = [row for row in rows if row.task_id == task and row.well_formed]
     if len(matches) != 1:
         return errors + [f"{project.ref}: unknown or ambiguous task {task}"]
     row = matches[0]
+    # An overlaid status may no longer show a badge the pack committed.
+    committed = row.progress if live is None else next(
+        other.progress for other in _committed_rows(workspace, project) if other.line == row.line)
     if not row.progress.startswith("[ ]"):
         errors.append(f"{project.ref}: task {task} is not open")
-    elif is_consumed_hold(row.progress):
-        errors.append(f"{project.ref}: task {task} already consumed its review round")
+    elif review_spent(committed, live):
+        errors.append(spent)
     if not row.scope.strip() or not row.proof.strip():
         errors.append(f"{project.ref}: task {task} lacks scope or focused proof")
     cells = {other.task_id: other.progress for other in rows if other.task_id}

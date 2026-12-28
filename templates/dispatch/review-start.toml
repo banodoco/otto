@@ -13,10 +13,9 @@ arguments = [
 # hard-coded ``[ ]``, so Otto's own counted packs (``[ ] rounds used: 0 of 1``
 # under ``scripts/review-stops.toml`` ``counters = true``) and uncounted packs
 # (``[ ]``) both pass. The workspace authors the reservation, which keeps the
-# ledger's counter; ``review-verdict`` then records the spent counter. A typed
-# verdict recorded without status wording (``otto task-events emit --kind
-# evidence --meta '{"verdict": "HOLD"}'``) projects the spent round's open
-# status, so ``#unspent`` refuses a second reservation for it too.
+# ledger's counter; ``review-verdict`` then records the spent counter.
+# ``#round-unspent`` refuses a card whose round any recorded verdict or committed
+# badge consumed, whatever status wording was written since.
 [state]
 reader = "software.lifecycle"
 
@@ -113,6 +112,12 @@ id = "unspent"
 builtin = "field-in"
 source = "templates/dispatch/review-start.toml#unspent"
 inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = [{ state = "open_progress" }] }
+
+[[guards]]
+id = "round-unspent"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#round-unspent"
+inputs = { record = { binding = "card" }, field = { literal = "review_consumed" }, values = [{ literal = "false" }] }
 
 [[effects]]
 id = "reserve"

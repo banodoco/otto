@@ -10,8 +10,8 @@ written only through the store the bridge readers already use.
 
 ``emit`` and ``sync`` use the workspace's authoritative remote (``[task_events]``,
 default ``origin``; ``local = true`` stays in this checkout). An ``emit`` is bound
-to the card as it first observed it: a write by anyone else on that card refuses
-it, while other cards may move.
+to the card's last event as it first observed it: any other write on that card
+refuses it, however alike, while other cards may move.
 
 No path here opens a pull request or edits ``tasks.md``; the ref is the one home.
 """
@@ -122,13 +122,13 @@ def run(args, *, out, workspace=None) -> int:
     holder = (event.meta or {}).get("holder") or args.actor
     # The card this command decides on, observed before its first attempt.
     tip = store.tip()
-    generation = card_generation(store.read(tip) if tip else [], args.task, args.kind, event.meta)
+    generation = card_generation(store.read(tip) if tip else [], args.task)
 
     def check(events):
         state = project_task_states(events).get(args.task)
         if reason := custody_refusal(state, args.kind, holder):
             raise TaskEventRefusedError(reason)
-        if card_generation(events, args.task, args.kind, event.meta) != generation:
+        if card_generation(events, args.task) != generation:
             raise TaskEventRefusedError(
                 f"task {args.task} changed since this command observed it; inspect with "
                 f"`otto task-events show --plan {args.plan}` before retrying")
