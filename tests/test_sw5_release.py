@@ -89,7 +89,9 @@ class ReleaseTests(unittest.TestCase):
         (self.root / "binding.py").write_text(BINDING)
         create_project(load_workspace(self.root), "client")
         self.tasks = self.root / "projects/client/tasks.md"
-        self.tasks.write_text(self.tasks.read_text().replace("| | | | | | |", TASKS))
+        self.tasks.write_text(self.tasks.read_text().replace(
+            "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n" + TASKS))
         workspace = load_workspace(self.root)
         _, files = _new_records(workspace, load_records(workspace), self.repo / "stage",
                                 REF, RecordRef("lane", "apps"), (RecordRef("project", "client"),),
