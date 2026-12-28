@@ -151,6 +151,21 @@ def _setup_desired(content: bytes | str) -> dict:
         return {"kind": "symlink", "sha256": _setup_hash(os.fsencode(content))}
     return {"kind": "file", "sha256": _setup_hash(content), "mode": 0o644, "executable": False}
 
+def _setup_match(before: dict | None, after: dict | None) -> bool:
+    """Whether an observed and an intended path identity describe the same state.
+
+    A regular file matches on kind, content and the executable bit only;
+    incidental non-executable permission bits (a host umask, for example) are
+    not part of its identity, so an identical caller stays ``unchanged`` on any
+    host instead of a false ``refused``. A foreign, changed-content or
+    executable file still differs.
+    """
+    if (before is None or after is None
+            or before.get("kind") != "file" or after.get("kind") != "file"):
+        return before == after
+    return (before["sha256"] == after["sha256"]
+            and bool(before.get("executable")) == bool(after.get("executable")))
+
 
 def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
     try:
@@ -363,10 +378,10 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                     or not isinstance(reviewed["authority"], str) or not reviewed["authority"].strip()):
                 raise Refused("setup-refused", f"reviewed update requires exact non-executable file identity, owner and authority: {relative}")
             after["mode"] = reviewed["before"]["mode"]
-            state = ("unchanged" if before == after else
-                     "update" if before == reviewed["before"] else "refused")
+            state = ("unchanged" if _setup_match(before, after) else
+                     "update" if _setup_match(before, reviewed["before"]) else "refused")
         else:
-            state = "create" if before is None else "unchanged" if before == after else "refused"
+            state = "create" if before is None else "unchanged" if _setup_match(before, after) else "refused"
         if state == "refused":
             refusals.append(f"foreign or changed destination: {relative}; preserve and resolve with its owner")
         effects.append({"path": relative, "owner": reviewed["owner"] if reviewed else owner,
@@ -496,7 +511,7 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
                 _setup_create(root, relative, files[relative])
             observed = _setup_observe(_setup_path(root, relative))
             result["actual"][relative] = observed
-            if observed != effect["after"]:
+            if not _setup_match(observed, effect["after"]):
                 raise Refused("setup-refused", f"setup result identity does not match preview: {relative}")
             result["completed"].append(relative)
         except (OSError, ValueError) as exc:
