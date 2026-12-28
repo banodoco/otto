@@ -217,14 +217,19 @@ def _workspace_data(root: Path) -> dict:
 
 
 def selected_settings(root: Path):
-    """Use the same catalogue resolver as settings and the upgrade preview."""
-    from ...templates import organisation_bundle
+    """Use the same catalogue resolver as settings and the upgrade preview.
+
+    The workspace's own ``[[packs]]`` selection is the composition the template
+    is resolved from (see :func:`otto.templates.workspace_packs`), so a setting
+    a selected ``git`` or ``local`` pack declares is effective.
+    """
+    from ...templates import organisation_bundle, workspace_packs
     selection = _workspace_data(root).get("organisation")
     if not selection:
         return {}
     # During upgrade the source files still carry the previous pin. The
     # caller has validated the selection against the proposed distribution.
-    bundle = organisation_bundle(selection["name"])
+    bundle = organisation_bundle(selection["name"], packs=workspace_packs(root))
     return bundle.resolve_settings(selection.get("overrides", {}))
 
 
@@ -236,12 +241,12 @@ def selected_setting_inventory(root: Path):
     inventory ``OrganisationBundle.resolve_settings`` enforces: a workspace
     setting heading outside it can never be an effective override.
     """
-    from ...templates import organisation_bundle
+    from ...templates import organisation_bundle, workspace_packs
     selection = _workspace_data(root).get("organisation")
     if not selection:
         return None
-    return frozenset(setting.anchor
-                     for setting in organisation_bundle(selection["name"]).entry.settings)
+    bundle = organisation_bundle(selection["name"], packs=workspace_packs(root))
+    return frozenset(setting.anchor for setting in bundle.entry.settings)
 
 
 def _chain(doc: AgentDocument, by_id, link) -> str:

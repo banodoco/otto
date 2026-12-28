@@ -27,7 +27,8 @@ from ..outcomes import Refused
 from ..pack_cli import compose_workspace
 from ..skills.builder import build_packages
 from ..templates import (ALLOCATION_EXAMPLE, PACKAGE_ROOT, allocation_example,
-                         create_project, organisation_selection, workspace_files)
+                         compose_selections, create_project, organisation_selection,
+                         workspace_files)
 
 
 @dataclass(frozen=True)
@@ -197,10 +198,10 @@ def _upgrade_obligations(workspace, repo, protected):
             "local_common_pack": common, "generated_refresh": refresh}
 
 
-def _upgrade_bundles(template_version, previous_package, text, repo, protected):
+def _upgrade_bundles(root, template_version, previous_package, text, repo, protected):
     """Resolve both ends before validating local declarations against each."""
     from ..config import parse_declaration
-    from ..templates import legacy_selection, organisation_bundle
+    from ..templates import legacy_selection, organisation_bundle, workspace_packs
 
     data, source = parse_declaration(text)
     if "organisation" not in data:
@@ -212,7 +213,11 @@ def _upgrade_bundles(template_version, previous_package, text, repo, protected):
             isinstance(selection.get(k), str) for k in ("name", "version", "sha256")):
         raise source.error(("organisation",), "upgrade needs an exact organisation selection")
     name = selection["name"]
-    proposed = organisation_bundle(name)
+    # One composition for both ends, read from this workspace's own ``[[packs]]``
+    # through the one loader, so a ``git`` or ``local`` pack's template resolves
+    # here exactly as ``otto check`` resolves it.
+    packs = workspace_packs(root)
+    proposed = organisation_bundle(name, packs=packs)
     if template_version is not None and template_version != proposed.selection.version:
         raise Refused("upgrade-refused", f"unavailable organisation {name}@{template_version}")
     matches_installed = all(selection[k] == v for k, v in asdict(proposed.selection).items())
@@ -244,7 +249,7 @@ def _upgrade_bundles(template_version, previous_package, text, repo, protected):
                     or any((repo / excluded).is_relative_to(path) for excluded in protected)):
                 raise Refused("upgrade-refused", "unsafe or protected previous package")
         roots = {"package_root": assets, "starter_root": previous / "starter"}
-    current = organisation_bundle(name, version=selection["version"], **roots)
+    current = organisation_bundle(name, version=selection["version"], packs=packs, **roots)
     if current.selection.sha256 != selection["sha256"]:
         raise source.error(("organisation", "sha256"),
                            "cannot resolve pinned resources; supply the matching --previous-package")
@@ -272,7 +277,8 @@ def upgrade_workspace(*, root: Path, repo_root: Path | None, protect_paths, temp
     if _setup_hash(raw) != identity["sha256"]:
         raise Refused("upgrade-refused", "workspace declaration changed during upgrade")
     text = raw.decode("utf-8")
-    current, proposed = _upgrade_bundles(template_version, previous_package, text, repo, protected)
+    current, proposed = _upgrade_bundles(root, template_version, previous_package, text, repo,
+                                         protected)
 
     if pin_tag is not None and pin_commit is None:
         raise Refused("upgrade-refused", "--pin-tag requires --pin-commit")
@@ -412,7 +418,13 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
     repo = _setup_root(repo_root) if repo_root is not None else target
     if not target.is_relative_to(repo):
         raise Refused("new-refused", "workspace must be within its repository root")
-    selection = organisation_selection(template) if template is not None else None
+    # Creation has no declaration to read yet: a fresh workspace's ``otto.toml``
+    # is the starter plus this selection's declarations and declares no
+    # ``[[packs]]`` of its own, so the wheel base is the creation-time
+    # composition. One value governs the resolved pin and the bytes it is
+    # written into, exactly as the created workspace resolves it afterwards.
+    packs = compose_selections(target, ())
+    selection = organisation_selection(template, packs=packs) if template is not None else None
     if (pin_commit is None) != (pin_tag is None):
         raise Refused("new-refused", "supply both --pin-commit and --pin-tag")
     pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit is not None else None
@@ -428,7 +440,7 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
         raise Refused("new-refused", "CI setup requires an exact verified release pin")
     if repo != target:
         _setup_source(repo)  # Refuse the wrong Git root before generating.
-    files = workspace_files(selection, vision=vision)
+    files = workspace_files(selection, vision=vision, packs=packs)
     files["otto.toml"] = (files["otto.toml"].decode("utf-8")
                           .replace('name = "workspace"', f'name = "{name}"')
                           .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"')

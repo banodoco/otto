@@ -20,7 +20,7 @@ from otto import cli, templates
 from otto.config import load_workspace, upgrade_declaration
 from otto.pack_manifest import pack_digest
 
-ORBIT = b"# Orbit\n\nPack-owned starter bytes.\n"
+ORBIT = b"---\ndescription: A pack-owned orbit note.\n---\n\n# Orbit\n\nPack-owned starter bytes.\n"
 CHART = b"\x00\x01chart\xff"
 APPEND = "\nSee the [orbit](agent/orbit.md).\n"
 
@@ -59,7 +59,8 @@ class PackTemplateCase(unittest.TestCase):
         (pack / "procedures").mkdir(parents=True, exist_ok=True)
         (pack / "starter/agent").mkdir(parents=True, exist_ok=True)
         (pack / "seeds").mkdir(exist_ok=True)
-        (pack / "procedures/procedure.md").write_text("# Procedure\n", encoding="utf-8")
+        (pack / "procedures/procedure.md").write_text(
+            "---\ndescription: A procedure the pack owns.\n---\n\n# Procedure\n", encoding="utf-8")
         (pack / "starter/agent/orbit.md").write_bytes(ORBIT)
         (pack / "seeds/chart.bin").write_bytes(kwargs.pop("chart", CHART))
         (pack / "declarations.toml").write_text(
@@ -133,6 +134,37 @@ class SelectedTemplateTests(PackTemplateCase):
         self.select("local", pack, organisation=False)
         self.assertIn("asteroid", templates.organisation_templates(templates.workspace_packs(self.root)))
         self.assertIsNone(load_workspace(self.root).config.organisation)
+
+
+class CommandCallSiteTests(PackTemplateCase):
+    """The commands an operator runs resolve the workspace's own composition."""
+
+    def command(self, *args):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = cli.main(["--root", str(self.root), *args])
+        return status, out.getvalue(), err.getvalue()
+
+    def select_asteroid(self):
+        pack = self.write_pack()
+        self.select("local", pack)
+        return pack
+
+    def test_guidance_show_reads_the_selected_packs_setting(self):
+        self.select_asteroid()
+        status, out, err = self.command("guidance", "show",
+                                        "otto:settings?effective#check-in-cadence", "--json")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out)["value"], 45)
+
+    def test_the_upgrade_preview_resolves_both_ends_from_the_composition(self):
+        self.select_asteroid()
+        status, out, err = self.command("upgrade", "--owner", "README.md", "--intake", "README.md",
+                                        "--authority", "README.md#direction")
+        preview = json.loads(out)
+        self.assertEqual((status, preview["refusals"]), (0, []), err)
+        self.assertEqual(preview["context"]["before"]["organisation"]["name"], "asteroid")
+        self.assertEqual(preview["context"]["after"]["organisation"]["name"], "asteroid")
 
 
 class RefusalTests(PackTemplateCase):
