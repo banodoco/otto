@@ -64,6 +64,10 @@ def classify(repository: Repository, paths=()) -> str:
                                 for pattern in repository.control) for path in paths) else 'deliverable'
 
 
+PAGE_SIZE = 100
+PAGE_CAP = 20
+
+
 def branch_in_scope(branch: str, slug: str) -> bool:
     branch = branch.removeprefix('refs/heads/')
     return bool(slug) and any(branch == prefix or branch.startswith(prefix + '/')
@@ -101,23 +105,48 @@ def repository_changes(repository, read, *, since, end, graph, proofs, policies=
         return read(f'/repos/{repo}/{path}')
 
     def page(path):
-        rows = get(path + ('&' if '?' in path else '?') + 'per_page=100')
+        """One page of a list endpoint; a full page means the caller saw only part of it."""
+        rows = get(path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}')
         if not isinstance(rows, list):
             raise ValueError(f'{repo}: invalid {path} response')
-        if len(rows) == 100:
-            if (path.startswith('pulls?state=all') and rows[-1].get('updated_at')
-                    and instant(rows[-1]['updated_at']) < since):
-                # The window is covered, but old, still-open reviews can jam it.
-                try:
-                    pending = page('pulls?state=open')
-                except (OSError, RuntimeError, ValueError) as exc:
-                    errors.append(str(exc))
-                else:
-                    seen = {row['number'] for row in rows}
-                    rows = rows + [row for row in pending if row['number'] not in seen]
-            else:
-                errors.append(f'{repo}: {path} truncated')
+        if len(rows) == PAGE_SIZE:
+            errors.append(f'{repo}: {path} truncated')
         return rows
+
+    def pull_rows(state, number):
+        path = f'pulls?state={state}&sort=updated&direction=desc&per_page={PAGE_SIZE}&page={number}'
+        rows = get(path)
+        if not isinstance(rows, list):
+            raise ValueError(f'{repo}: invalid {path} response')
+        return rows
+
+    def window_pulls():
+        """Every pull request the window reaches, newest activity first.
+
+        The list is ordered by ``updated``, so one page whose rows all predate the
+        window closes it. ``PAGE_CAP`` is a safety net, never the expected path:
+        only reaching it while still inside the window is truncation.
+        """
+        rows = []
+        for number in range(1, PAGE_CAP + 1):
+            page_rows = pull_rows('all', number)
+            rows.extend(page_rows)
+            if len(page_rows) < PAGE_SIZE:
+                return rows, 'exhausted'
+            if all(row.get('updated_at') and instant(row['updated_at']) < since
+                   for row in page_rows):
+                return rows, 'windowed'
+        return rows, 'capped'
+
+    def unread_open_pulls(known):
+        """Standing reviews the window ordering left behind: open, however long they waited."""
+        rows = []
+        for number in range(1, PAGE_CAP + 1):
+            page_rows = pull_rows('open', number)
+            rows.extend(page_rows)
+            if len(page_rows) < PAGE_SIZE:
+                return [row for row in rows if row['number'] not in known], True
+        return [row for row in rows if row['number'] not in known], False
 
     def paths(files):
         return [row[key] for row in files for key in ('filename', 'previous_filename') if key in row]
@@ -128,10 +157,22 @@ def repository_changes(repository, read, *, since, end, graph, proofs, policies=
     seen_heads = set()
     needs_paths = repository.role != 'control' and repository.control
     try:
-        pulls = page('pulls?state=all&sort=updated&direction=desc')
+        pulls, status = window_pulls()
     except (OSError, RuntimeError, ValueError) as exc:
         errors.append(str(exc))
-        pulls = ()
+        pulls, status = [], 'exhausted'
+    if status == 'capped':
+        errors.append(f'{repo}: pulls?state=all truncated at {PAGE_CAP} pages, still inside the window')
+    if status != 'exhausted':
+        # The window closed before the list did, so reviews that have waited longest are unread.
+        try:
+            extra, all_open = unread_open_pulls({row['number'] for row in pulls})
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append(str(exc))
+        else:
+            if not all_open:
+                errors.append(f'{repo}: pulls?state=open truncated at {PAGE_CAP} pages')
+            pulls = pulls + extra
     for pr in pulls:
         try:
             branch, head = pr['head']['ref'], pr['head']['sha']
