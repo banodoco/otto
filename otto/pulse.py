@@ -770,7 +770,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
                 verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
                 wakes=None if woke is None else sum(at >= start for at in woke),
-                partial=not output_ok))
+                partial=not output_ok or lane_like and unread_boards))
 
         landed = tuple(sorted(key for lane, key in landed_by if lane == spec.scope))
         asked = any(ask.ref in holding and ask.ref in open_ids for ask in mine) or (
@@ -1072,17 +1072,19 @@ def _proof_changes(snapshot, registry, end):
 
 def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts, scope=None,
                current=None, windows=None, viewer=DEFAULT_VIEWER, end=None, historical=False,
-               control_dir=None):
+               control_dir=None, progress=None):
     """Read the sources once, without a checkpoint. Only registered readers execute.
 
     Give ``end`` (and optionally ``windows``) for an ``otto.pulse/2``
     :class:`~otto.pulse_events.PulseV2`, or ``current``, one window, for the
     ``otto.pulse/1`` report. ``adherence`` and ``contracts`` (the dispatch task
     types) are bound by the caller. The adherence record is read from the
-    supervisor's ``control_dir``, else ``<workspace>/control``.
+    supervisor's ``control_dir``, else ``<workspace>/control``. ``progress``, when
+    given, is told what is being read; repositories report from worker threads.
     """
     ports = dict(scope=scope, historical=historical, sources=sources, invoke=invoke, read=read,
-                 dates=dates, adherence=adherence, contracts=contracts, control_dir=control_dir)
+                 dates=dates, adherence=adherence, contracts=contracts, control_dir=control_dir,
+                 progress=progress)
     if current is not None and windows is None:
         return _read_report(workspace, current=current, **ports)
     end = end or (current.end if current else None)
@@ -1093,7 +1095,7 @@ def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts,
 
 
 def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
-                     contracts):
+                     contracts, progress):
     """The graph, task inventory, surface rows and repository changes from ``since``."""
     graph, records, waits = sources
     errors, repo_changes, surface_rows, tips = [], [], [], []
@@ -1155,10 +1157,11 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
 
     def changes_in(repo):
         return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
-                                  since=since, end=end, graph=graph, proofs=proofs, policies=policies)
+                                  since=since, end=end, graph=graph, proofs=proofs, policies=policies,
+                                  on_progress=progress)
 
     # Repositories are independent reads; results keep the declared order.
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
         for evidence, problems in pool.map(changes_in, registry.entries):
             repo_changes.extend(evidence)
             errors.extend(problems)
@@ -1196,12 +1199,13 @@ def _adherence_ticks(workspace, adherence, control_dir):
 
 
 def _read_document(workspace, *, scope, end, windows, viewer, historical, sources, invoke, read,
-                   dates, adherence, contracts, control_dir):
+                   dates, adherence, contracts, control_dir, progress):
     """One ``otto.pulse/2`` read: the widest window only, cut into the others."""
     started = monotonic()
     since = end - timedelta(seconds=max(map(duration, windows)))
     seen = _observe_sources(workspace, scope=scope, end=end, since=since, historical=historical,
-                            sources=sources, invoke=invoke, read=read, dates=dates, contracts=contracts)
+                            sources=sources, invoke=invoke, read=read, dates=dates, contracts=contracts,
+                            progress=progress)
     graph, records = seen.graph, seen.records
     check_in = workspace.config.orchestration.check_in
     errors, gaps = seen.errors, []
@@ -1214,6 +1218,8 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             gaps.append('records changed since this instant: scopes and task tables are read as they are now')
     changes = [change for _, path, change in seen.surface_rows if not (moved and path in moved)]
     changes += seen.repo_changes
+    if progress:
+        progress('reading boards, task records and open reviews')
     events = collect_pulse_events(workspace, graph=graph, changes=changes, since=since, end=end,
                                   read=read, records=records, historical=historical)
 
@@ -1240,14 +1246,14 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
 
 
 def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,
-                 contracts, control_dir):
+                 contracts, control_dir, progress):
     """Both windows of one ``otto.pulse/1`` read."""
     end = current.end
     previous = current.ending_at(current.start, current.seconds)
     check_in = workspace.config.orchestration.check_in
     seen = _observe_sources(workspace, scope=scope, end=end, since=previous.start,
                             historical=historical, sources=sources, invoke=invoke, read=read,
-                            dates=dates, contracts=contracts)
+                            dates=dates, contracts=contracts, progress=progress)
     graph, records, waits = seen.graph, seen.records, seen.waits
     live, snapshot, stale, inventory = seen.live, seen.snapshot, seen.stale, seen.inventory
     dispatch, dispatch_error, errors = seen.dispatch, seen.dispatch_error, seen.errors

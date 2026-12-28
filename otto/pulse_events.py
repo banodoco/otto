@@ -508,7 +508,7 @@ def _read_posts(boards, read, since, end, trusted, owners, gaps) -> tuple[list[_
     """
     stamp = since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     wave, answered, posts = list(boards), set(), []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(boards)))) as pool:
         while wave:
             successors = []
             fetched = pool.map(lambda board: _board_comments(read, board, stamp), wave)

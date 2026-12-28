@@ -278,6 +278,14 @@ class Collected(unittest.TestCase):
             workspace, graph=scope_graph, changes=list(changes), since=SINCE, end=END,
             read=reader, records=records)
 
+    def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
+        full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
+        scope_graph, events = self.collect(Reader({10: full_page}))
+        self.assertTrue(any(gap.startswith('board org/app#10: comments truncated') for gap in events.gaps))
+        row = rows(build_pulse(scope_graph, end=END, events=events))['lane:alpha']
+        self.assertEqual(row.state, 'UNKNOWN')
+        self.assertTrue(all(counts.partial for counts in row.windows))
+
     def test_wake_claims_are_wakes_never_task_claims(self):
         boards = {10: [post(1, 1, 'CLAIM orchestrator@i-1 lane=alpha; slot=slot:x'),
                        post(2, 2, 'CLAIM lead@i-2 lane=otto-default;'),
