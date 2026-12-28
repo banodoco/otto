@@ -72,7 +72,7 @@ try{
     [10.47,[]],[14.65,[[7.22,'rail']]],
   ]
   if(process.env.PLAIN)for(const p of plays)p[1]=[]
-  if(process.env.SHUFFLE)plays[0]=[11.8,[[6.53,'shuffle'],[9.2,'shuffle']]]
+  if(process.env.SHUFFLE)plays[0]=[11.8,[[7.92,'shuffle'],[9.93,'shuffle']]]
   if(cuts)await seek(page,5100)
   for(let i=start;i<=end;i++){
     const chapter=id(i),prior=id(i-1)

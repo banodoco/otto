@@ -1,4 +1,5 @@
 import { ease, mix, ramp } from '../paths.js'
+import {gameAt,watchGame} from './org-game.js'
 
 const { PI, sin, cos, max } = Math
 const cue = (t,a,b,up=.17,down=.28)=>ease(t,a,up)-ease(t,b,down)
@@ -86,12 +87,14 @@ export function interrupt(last,t,who) {
 }
 
 // Hands and faces use the same local clock. Reorganizing starts a new
-// conversation. The first six seconds are reserved for the missed catch.
+// conversation. The bottom pair can play as soon as the chart settles.
 export function score(s,{page,mail,retract=1,pose,age:sceneAge}) {
   if(s.still)return null
   const age=s.poke?s.sincePoke??Infinity:Infinity
-  if(mail<=delivered&&!(age<1.53))return null
-  const t=mail>delivered?clock(mail,page):0, mixOut=(1-(s.leave||0))*retract
+  const mixOut=(1-(s.leave||0))*retract
+  const game=page===0?gameAt(mail,mixOut):null
+  if(mail<=delivered&&!(age<1.53)&&!game)return null
+  const t=mail>delivered?clock(mail,page):0
   const mark=(a,b,up,down)=>mixOut*cue(t,a,b,up,down)
   // An early poke gets a startle, then the five resume their shared glare.
   const react=sceneAge-age<1.6 ? mixOut*(1-ease(sceneAge,1.48,.174)) : mixOut
@@ -100,7 +103,7 @@ export function score(s,{page,mail,retract=1,pose,age:sceneAge}) {
   const drink=mixOut*raised*(page?ease(mail,3.75,.24):1)
   const five=page===0 ? mark(6.51,7.09,.34,.55) : 0
   return {
-    t, page, live:mixOut*ease(mail,delivered,.26),
+    t, page, game, live:mixOut*ease(mail,delivered,.26),
     who:s.poke,tap,startle:react*cue(age,0,.135,.075,.19),
     answer:react*cue(age,.21,1.04,.17,.48),
     drink,sip:pose.u*max(mark(.99,2.11,.63,.76),mark(15.3,16.53,.61,.58),.92*drink),
@@ -117,7 +120,7 @@ export function score(s,{page,mail,retract=1,pose,age:sceneAge}) {
 
 export function direct(s,name,f,mail,mood) {
   const {blocks,pose}=f
-  const {t,who,tap,startle,answer,drink,sip,cup,peek,note,call,reply,meet,approve,surprise,live}=pose.life
+  const {t,who,tap,startle,answer,drink,sip,cup,peek,note,call,reply,meet,approve,surprise,live,game}=pose.life
   const [x,y]=blocks[name]
   const watch=(target,w)=>{
     if(!w)return
@@ -167,6 +170,9 @@ export function direct(s,name,f,mail,mood) {
     }
     if(name==='builder')watch(blocks.red,live*cue(t,8,9.24))
     if(name==='courier')watch(blocks.apprentice,live*cue(t,2.83,3.8))
+  }
+  if(game&&(name==='apprentice'||name==='blue')){
+    watchGame(game,name==='apprentice',blocks[answers[name]],mood,watch)
   }
   if(name==='gold'){
     // Find the rim first. On the second sip the wave below opens one eye.

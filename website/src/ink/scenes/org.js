@@ -399,6 +399,11 @@ export function diagram(p,f,q=1) {
     p.group((x+u)/2,(y+v)/2,a,1,()=>p.line('M-17 -12 L0 0 -18 13',4.4,p.C.ink,ease(drawn,.55,.3)))
   },pose.pull?.bow)
   if(pose.pull?.weight)accent(p,f,q)
+  if(pose.life?.game){
+    const {t,reach}=pose.life.game
+    const flash=reach*(ease(t,1.61,.08)-ease(t,1.8,.14))
+    if(flash>0)p.line('M699 606 L693 596 M711 604 L713 589 M723 606 L731 598',3.5,p.C.ink,q*flash)
+  }
 }
 
 export function gestures(s,pose) {

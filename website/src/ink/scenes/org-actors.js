@@ -1,6 +1,7 @@
 // The same six blocks, on a 100-unit pitch. The origin of each drawing is
 // the pivot it turns about, usually just behind its eyes.
 import { clamp, ease, mix } from '../paths.js'
+import {gameGlove,playHand} from './org-game.js'
 
 const { PI, sin, cos, abs, hypot, min, max } = Math
 export const blocks = {
@@ -162,7 +163,8 @@ export function face(p,s,who,block,mood) {
 
 export function glove(p,x,y,angle,kind,scale=1) {
   p.group(x,y,angle,scale,()=>{
-    if(kind==='thumb'){
+    if(kind?.move)gameGlove(p,kind)
+    else if(kind==='thumb'){
       p.shape('M-3 -5 C0 -10 3 -12 4 -24 C6 -33 17 -31 14 -11 L22 -11 Q30 -10 26 -3 Q30 2 24 6 Q25 16 11 14 Q-5 14 -3 -5 Z',p.C.white,4.2)
       p.line('M26 -3 Q10 -6 15 0 Q16 3 24 5',3)
     }else if(kind==='point'){
@@ -266,6 +268,9 @@ function signal(pose,kind,who,side,life) {
   }else if(who==='blue'&&!right){
     reach(max(reply,touch),[-168,-67,4.53],[-144,-17,-182,-37],touch>.3?'point':'open')
     reach(five,[-147-8*meet,-65-11*meet,4.67-.77*meet],[-145,-17,-168,-18],'open')
+  }
+  if(life.game&&((who==='apprentice'&&right)||(who==='blue'&&!right))){
+    playHand(life.game,who==='apprentice',reach)
   }
   return kind
 }

@@ -5,7 +5,8 @@ import * as p from '../src/ink/paths.js'
 import {movement,interrupt,annotation} from '../src/ink/scenes/plan.js'
 import {caption} from '../src/ink/scenes/vision-board.js'
 import {foremanPose,notePose} from '../src/ink/scenes/plan-crew.js'
-import {frame,envelopeAt,hitsLetter} from '../src/ink/scenes/org.js'
+import {frame,envelopeAt,hitsLetter,gestures} from '../src/ink/scenes/org.js'
+import {arms} from '../src/ink/scenes/org-actors.js'
 import {dialogue} from '../src/ink/scenes/review-beats.js'
 import {still as reviewTime} from '../src/ink/scenes/review.js'
 import {roundAt,districts} from '../src/ink/scenes/world-round.js'
@@ -43,6 +44,30 @@ assert.deepEqual(frame(state(2.95)).blocks.red,miss)
 assert.equal(frame(state(2.95)).pose.annoyed,1)
 assert(frame(state(3.21)).blocks.red[1]<miss[1])
 assert.equal(frame(state(3.78)).pose.annoyed,0)
+
+// Only the two inward hands play. Blue learns White's opening move.
+function throwsAt(s){
+  const {blocks,pose}=frame(s),beat=gestures(s,pose),mail=envelopeAt(s)
+  const hands={}
+  for(const name of ['apprentice','blue']){
+    const wrist=(side,arm,kind)=>{
+      if(kind?.move)hands[name+'.'+side]=kind.show<.35?'rock':kind.move
+    }
+    arms({C:{},line(){}},name,blocks[name],{...beat,wrist},mail)
+  }
+  return hands
+}
+assert.deepEqual(throwsAt(state(5.8)),{'apprentice.send':'rock','blue.take':'rock'})
+assert.deepEqual(throwsAt(state(6.8)),{'apprentice.send':'scissors','blue.take':'paper'})
+assert.deepEqual(throwsAt(state(12)),{'apprentice.send':'scissors','blue.take':'rock'})
+assert.equal(frame(state(6.8)).pose.life.game.whiteWon,true)
+assert.equal(frame(state(12)).pose.life.game.whiteWon,false)
+assert(frame(state(13.4)).pose.life.meet>.9)
+for(const t of [2.4,9.4,13.4,19,32])assert.deepEqual(throwsAt(state(t)),{})
+assert.deepEqual(throwsAt({...state(6.8),leave:1}),{})
+assert.deepEqual(throwsAt({...state(6.8),still:true}),{})
+assert.deepEqual(throwsAt(state(6.8+39.97)),throwsAt(state(6.8)))
+
 for(const start of [14.95,26.95,38.95]){
   let last
   for(let i=0;i<96;i++){
@@ -182,4 +207,4 @@ near(returnPath(60,0).split,returnPath(2,0).split)
 near(returnPath(landing,0).split,1)
 near(air({...state(4),now:53.3}),53.3)
 near(air({...state(4),now:53.3,still:true}),4)
-console.log('Opening beat, letter, paper lift, exchange, boat launch, passage, weather and district checks passed.')
+console.log('Opening beat, rock paper scissors, letter, paper lift, exchange, boat launch, passage, weather and district checks passed.')

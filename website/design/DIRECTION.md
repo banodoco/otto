@@ -55,7 +55,7 @@ Fresh, bounded reviews. The director weighs contradictory advice against visitor
 
 ## If the reader stays
 
-An expression leads to a gesture and another person answers. A pause is a beat of the conversation. The first six blocks can pass work back and forth. The river rolls past in each new setting and the same funnel returns. The crew members take breaks or trade ideas on different schedules. Each has their own response to a look or a tap. Motion controls belong to the reader.
+An expression leads to a gesture and another person answers. A pause is a beat of the conversation. The first six blocks can pass work back and forth. While the envelope changes hands, the bottom pair play rock, paper, scissors. Blue spots the apprentice’s habit of throwing scissors and wins the rematch. They high-five. The river rolls past in each new setting and the same funnel returns. The crew members take breaks or trade ideas on different schedules. Each has their own response to a look or a tap. Motion controls belong to the reader.
 
 Story changes happen by moving the subject. Little legs carry the blocks to new positions. A red envelope opens into paper. A roll unspools below a running figure and the ground rises out of it. One piece becomes a crossing. The new guide travels to the next pair of builders, then a small community grows outward in folds. The decision to move on always stays with the reader.
 
