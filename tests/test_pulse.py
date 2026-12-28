@@ -457,6 +457,10 @@ class ReaderRegressions(unittest.TestCase):
                                                                   'fix/not-alpha', policy.base)]
         rows = scope_pull_requests([dict(opened=opened)], project='alpha', policies=policies)
         self.assertEqual([p['head_ref'] for p in rows[0]['opened']], ['alpha', 'lane/alpha/t', policy.base])
+        # Pulse attributes a card branch by the project's declared base too.
+        card = dict(head_ref='fix/card', base_ref=policy.base)
+        rows = scope_pull_requests([dict(opened=[card])], project='alpha', policy=policy)
+        self.assertEqual(rows[0]['opened'], [card])
 
     def test_workspace_graph_reads_the_third_project_without_expanding_authority(self):
         workspace = load_workspace(Path(__file__).resolve().parents[1] / 'dev')

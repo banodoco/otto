@@ -64,8 +64,8 @@ class DeliveryGuardsTests(unittest.TestCase):
                 f"**Run start:** Launched manager-one session-one; [Run start]({START}); board [61]({BOARD})."))
             tasks = self.root / f"projects/{project}/tasks.md"
             text = tasks.read_text()
-            tasks.write_text(text.replace("| | | | | | |",
-                "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+            tasks.write_text(text.replace("| | | | | |",
+                "| A-1 Work | N | — | src/shared.py | test proof |"))
         self.commit()
         config = self.root / "otto.toml"
         opts = dict(release="current", lane="continuing", projects=("first", "second"),
@@ -222,7 +222,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         inputs.write_text(text)
         tasks = self.root / "projects/first/tasks.md"
         tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
-            "| A-2 Prerequisite | N | — | src/other.py | test proof | [ ] |\n"
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
             "| A-1 Work | N | A-2 |"))
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
@@ -230,7 +230,7 @@ class DeliveryGuardsTests(unittest.TestCase):
     def test_event_ref_overlays_task_state_without_progress_commits(self):
         tasks = self.root / "projects/first/tasks.md"
         tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
-            "| A-2 Prerequisite | N | — | src/other.py | test proof | [ ] |\n"
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
             "| A-1 Work | N | A-2 |"))
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
@@ -247,8 +247,8 @@ class DeliveryGuardsTests(unittest.TestCase):
     def test_generated_event_status_cannot_be_committed(self):
         tasks = self.root / "projects/first/tasks.md"
         tasks.write_text(tasks.read_text().replace(
-            "test proof | [ ] |",
-            "test proof | [ ] (otto:task-event-projection refs/otto/tasks/first) |"))
+            "test proof |",
+            "test proof (otto:task-event-projection refs/otto/tasks/first) |"))
         self.publish()
         self.assertRefused(self.invoke(), "generated task-event status must not be committed")
 
@@ -287,9 +287,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.publish()
         self.assertRefused(self.invoke("delivery-completion"), "incomplete task")
         for project in ("first", "second"):
-            tasks = self.root / f"projects/{project}/tasks.md"
-            tasks.write_text(tasks.read_text().replace("| [ ] |", f"| [x] [MERGED]({RECEIPT}) |"))
-        self.publish()
+            self.tick(project, f"[x] [MERGED]({RECEIPT})")
         self.assertEqual(self.check(), [])
         self.assertRefused(self.invoke("delivery-completion", completion_evidence="pending"),
                            "missing required context --completion-evidence")
@@ -601,11 +599,9 @@ def transitions(workspace):
         plan.write_text(re.sub(r"(?m)^\*\*Status:\*\*.*$", f"**Status:** {status}",
                                plan.read_text()), encoding="utf-8")
 
-    def complete_tasks(self, project):
-        tasks = self.root / f"projects/{project}/tasks.md"
-        tasks.write_text(tasks.read_text().replace(
-            "| test proof | [ ] |", "| test proof | [x] [evidence](inputs.md) |"),
-            encoding="utf-8")
+    def tick(self, project, status):
+        TaskEventStore(self.repo, project).append_with_retry(
+            [new_event(project, "A-1", "tick", "manager", meta={"status": status})])
 
     def pack_fixture(self, *, template="pack-scope", select=None, done=(), guard=False):
         """The shared delivery fixture plus a selected pack contributing ``template``.
@@ -624,7 +620,7 @@ def transitions(workspace):
         for project in done:
             self.select_template(project, template)
             self.set_status(project, "done")
-            self.complete_tasks(project)
+            self.tick(project, "[x] [evidence](inputs.md)")
         if guard:
             config = self.root / "otto.toml"
             config.write_text(config.read_text()

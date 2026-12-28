@@ -8,8 +8,14 @@ cell splicing stay in the one shared writer there (``update_table_row`` over
 ``append-row`` has no counterpart in ``effects.py``, so its target
 resolution and insertion live here over the existing file-effect seam and
 table parsing. Factories and probes are read-only; only ``apply()`` writes.
+
+A task card's ``Progress`` is execution state: writing it appends an event to
+``refs/otto/tasks/<plan>`` (``otto/task_events.py``) and never edits
+``tasks.md``.
 """
 import errno
+import hashlib
+import json
 import os
 import re
 import stat
@@ -20,7 +26,9 @@ from . import effects as fx
 from .declarations import (EveryValue, RecordHandle, RowHandle, _MISSING, _actor,
                            _allowed, _canonical_role_word, _field_value,
                            _find_tables)
-from .effects import _cell_value
+from .effects import _cell_value, _ticked_cell
+from .task_events import (KINDS, STATUS_COLUMN, TaskEventConflictError, TaskEventStore,
+                          card_status, new_event, project_task_states)
 from .transitions import Effect, Gate
 from .outcomes import Refused
 
@@ -381,8 +389,70 @@ def _expected_snapshot(target: RowHandle, updates):
             if column in target.cells}
 
 
-def update_row(root, target: RowHandle, values, source="", list_join=None):
-    """Adapt a row binding to the shared writer in ``otto/effects.py``."""
+def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", holder=None):
+    """Append one card status to the plan's task event ref, compare-and-swap.
+
+    ``kind`` defaults from the leading box. A write that changes nothing (the
+    same status, and for a claim or release the same claimer) is not needed; a
+    status that moved since preflight refuses rather than overwrite it.
+    """
+    _cell_value(status)
+    plan, task_id, committed = target.card
+    if kind is None:
+        box = status[:3].lower()
+        kind = "tick" if box == "[x]" else "untick" if box == "[ ]" else "evidence"
+    if kind not in KINDS:
+        raise ValueError(f"unknown task event kind {kind!r}")
+    store = TaskEventStore(root, plan)
+    holder = None if holder is None else str(holder)
+    meta = {"status": status} if holder is None else {"status": status, "holder": holder}
+
+    def read(oid):
+        return None if oid is None else project_task_states(store.read(oid)).get(task_id)
+
+    seen = str(target.cells[STATUS_COLUMN])
+
+    def done(state):
+        if card_status(committed, state, plan) != status:
+            return False
+        claimer = state.claimer if state else None
+        if kind == "claim":
+            return claimer == (holder or actor)
+        return kind != "release" or claimer is None
+
+    def apply():
+        for _ in range(5):
+            head = store.tip()
+            state = read(head)
+            if done(state):
+                return None
+            if card_status(committed, state, plan) != seen:
+                raise ValueError(f"task {task_id} status changed since preflight; "
+                                 "inspect before retry")
+            try:
+                store.append([new_event(plan, task_id, kind, actor, meta=meta)], expected=head)
+            except TaskEventConflictError:
+                continue
+            return store.ref
+        raise TaskEventConflictError(f"{store.ref} kept moving; nothing was written")
+
+    # The commit journal replays a repeated identity. Counting the task's other
+    # writes keeps a re-claim after a release a new intent, while replanning
+    # the same write (before or after it lands) keeps one identity.
+    others = sum(e.task_id == task_id and (e.kind, e.meta) != (kind, meta)
+                 for e in store.read())
+    payload = hashlib.sha256(json.dumps([plan, task_id, kind, meta, others]).encode()).hexdigest()
+    return Effect(f"record {kind} of {task_id} on {store.ref}", "change",
+                  lambda: not done(read(store.head())), apply, payload=payload)
+
+
+def update_row(root, target: RowHandle, values, source="", list_join=None,
+               event=None, actor="otto", holder=None):
+    """Adapt a row binding to the shared writer in ``otto/effects.py``.
+
+    On a task card ``Progress`` goes to the task event ref as ``event`` by
+    ``actor`` (for ``holder``); other cells still edit ``tasks.md``.
+    """
     if not isinstance(target, RowHandle):
         raise ValueError("update-row requires a row target")
     if not isinstance(values, Mapping) or not values:
@@ -390,31 +460,47 @@ def update_row(root, target: RowHandle, values, source="", list_join=None):
     updates = {str(k): str(_format_scalar_sink(
         v, list_join, f"update-row cell {k!r}", source))
         for k, v in values.items()}
+    if target.card is None or STATUS_COLUMN not in updates:
+        return _cell_update(root, target, updates, source)
+    status = _status_effect(root, target, updates.pop(STATUS_COLUMN), event, actor, holder)
+    if not updates:
+        return status
+    cells = _cell_update(root, target, updates, source)
+    return Effect(f"{cells.name}; {status.name}", "change",
+                  lambda: cells.needed() or status.needed(),
+                  lambda: ", ".join(filter(None, (cells.apply(), status.apply()))) or None,
+                  payload=f"{cells.payload}:{status.payload}")
+
+
+def _cell_update(root, target: RowHandle, updates, source):
+    header = target.header
+    if target.card is not None and target.card[2] is None:
+        header = tuple(c for c in header if c != STATUS_COLUMN)
     for column in updates:
         if column in target.key_columns:
             raise Refusal(Gate("update-row-key",
                                f"update-row cannot update key column {column!r}",
                                source))
-        if column not in target.header:
+        if column not in header:
             raise ValueError(f"update-row column {column!r} is not in the header")
     expected = _expected_snapshot(target, updates)
     if target.key_mode == "task-id":
         return fx.update_table_row(
-            root, target.path, target.header, target.key[0], updates,
+            root, target.path, header, target.key[0], updates,
             key_column=target.key_columns[0], task_id=True,
             section=target.section, expected=expected)
     return fx.update_table_row(
-        root, target.path, target.header, None, updates,
+        root, target.path, header, None, updates,
         section=target.section,
         compound_key=tuple(zip(target.key_columns, target.key)),
         expected=expected)
 
 
-def set_field(root, target, field, value, source="", list_join=None):
+def set_field(root, target, field, value, source="", list_join=None, actor="otto"):
     """Set an existing record field, or a non-key row cell via the writer."""
     value = _format_scalar_sink(value, list_join, f"set-field {str(field)!r}", source)
     if isinstance(target, RowHandle):
-        return update_row(root, target, {str(field): value}, source)
+        return update_row(root, target, {str(field): value}, source, actor=actor)
     if isinstance(target, RecordHandle):
         return _set_record_field(root, target, str(field), str(value))
     raise ValueError("set-field requires a record or row target")
@@ -458,13 +544,17 @@ def _set_record_field(root, handle: RecordHandle, field: str, value: str):
     return fx._file_effect(root, handle.source_path, f"set-field {field} on", transform)
 
 
-def tick_row(root, target: RowHandle, column="Progress", suffix=None, source="",
-             list_join=None):
-    """Tick the bound row through the existing ``tick_table_row`` writer."""
+def tick_row(root, target: RowHandle, column=STATUS_COLUMN, suffix=None, source="",
+             list_join=None, actor="otto"):
+    """Tick the bound row: a task card on its event ref, else ``tick_table_row``."""
     if not isinstance(target, RowHandle):
         raise ValueError("tick-row requires a row target")
     if suffix is not None:
         suffix = _format_scalar_sink(suffix, list_join, "tick-row suffix", source)
+    if target.card is not None and str(column) == STATUS_COLUMN:
+        status = _ticked_cell(str(target.cells[STATUS_COLUMN]),
+                              None if suffix is None else str(suffix))
+        return _status_effect(root, target, status, "tick", actor)
     return fx.tick_table_row(
         root, target.path, target.header, target.key[0],
         column=str(column),
@@ -619,6 +709,14 @@ def append_row(root, owner: RecordHandle, inputs, source="", list_join=None):
         raise Refusal(Gate("append-target-missing",
                            f"append-row file cannot be read: {exc}", source)) from exc
     found = _find_tables(text, header, section)
+    if found == [] and Path(rel).name == "tasks.md" and STATUS_COLUMN in header:
+        # A current pack has no status column: a new card is open by default.
+        if row.pop(STATUS_COLUMN) != "[ ]" or STATUS_COLUMN in key_columns:
+            raise Refusal(Gate("append-row-shape",
+                               f"{rel} has no {STATUS_COLUMN} column: execution state "
+                               "lives on the task event ref", source))
+        header = tuple(c for c in header if c != STATUS_COLUMN)
+        found = _find_tables(text, header, section)
     if found is None:
         raise Refusal(Gate("append-target-missing",
                            f"append-row section {section!r} not found", source))
@@ -667,25 +765,29 @@ def append_row(root, owner: RecordHandle, inputs, source="", list_join=None):
     return fx._file_effect(root, rel, "append-row", transform)
 
 
-def effect_for(name, *, root, workspace=None, bound, source="", list_join=None):
+def effect_for(name, *, root, workspace=None, bound, source="", list_join=None,
+               actor="otto"):
     """Build the effect list for one admitted effect built-in."""
     if name == "set-field":
         if not _present(bound, "target", "field", "value"):
             raise ValueError("set-field requires target, field and value")
         return [set_field(root, bound["target"], bound["field"], bound["value"],
-                          source, list_join)]
+                          source, list_join, actor)]
     if name == "update-row":
         if not _present(bound, "target", "values"):
             raise ValueError("update-row requires a row target and values")
-        return [update_row(root, bound["target"], bound["values"], source, list_join)]
+        optional = {key: bound[key] for key in ("event", "holder")
+                    if bound.get(key, _MISSING) is not _MISSING}
+        return [update_row(root, bound["target"], bound["values"], source, list_join,
+                           actor=actor, **optional)]
     if name == "tick-row":
         if not _present(bound, "target"):
             raise ValueError("tick-row requires a row target")
         suffix = bound.get("suffix")
         return [tick_row(root, bound["target"],
-                         column=bound.get("column", "Progress"),
+                         column=bound.get("column", STATUS_COLUMN),
                          suffix=None if suffix is _MISSING else suffix,
-                         source=source, list_join=list_join)]
+                         source=source, list_join=list_join, actor=actor)]
     if name == "append-row":
         if not _present(bound, "owner", "header", "key_columns", "row"):
             raise ValueError("append-row requires owner, header, key_columns and row")

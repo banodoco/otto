@@ -1548,7 +1548,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
 # Layer 4 — proof & stop contract
 # --------------------------------------------------------------------------- #
 def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, lane,
-                           pr_base=None, branch_policy=None, worker=False) -> str:
+                           pr_base=None, branch_policy=None, worker=False,
+                           project=None, task=None) -> str:
     open_pr = "`gh pr create" + (f" -R {repo}" if repo else "") \
         + (f" --base {pr_base}`" if pr_base else "`")
     lines = [
@@ -1556,8 +1557,11 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         f"- **Open the PR:** {open_pr} (one focused PR; push the branch first).",
     ]
     if worker:
-        lines.append("- **Tick [x] on your card row in tasks.md with a concise proof "
-                     "link in the same PR.**")
+        lines.append(
+            "- **Tick your card on the task event ref, never in tasks.md:** "
+            f"`otto task-events emit --plan {project or '<plan>'} --task {task or '<task>'} "
+            "--kind tick --actor <you> --commit <sha> "
+            "--meta '{\"status\":\"[x] [PR](<pr url>)\"}' --remote origin`.")
     policy = branch_policy or DEFAULT_BRANCH_POLICY
     if pr_base and policy == "direct-to-main":
         lines.append(
@@ -1862,6 +1866,7 @@ def render_brief(
         role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
         board=board, lead_board=lead_board, lane=lane,
         pr_base=pr_base, branch_policy=branch_policy, worker=role == "worker",
+        project=project, task=task,
     )
 
     layers = {

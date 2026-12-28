@@ -27,6 +27,7 @@ from pathlib import Path
 
 from otto.packs.delivery.dispatch_views import EXECUTIVE_MAX_LINES, LaneEvidence, executive_view, lane_state, render_executive
 from otto.runtime.lead_digest import card_delta, silent_repos
+from otto.task_events import TaskEventStore, new_event
 
 NOW = datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc)
 BEFORE_WINDOW = "2026-12-22T08:00:00+00:00"
@@ -113,6 +114,21 @@ class CardDeltaTests(CardDeltaCase):
         self.assertEqual(delta["delta_done"], 0,
                          "a completion after the window end is not inside the window")
         self.assertEqual(delta["new"], 1)
+
+    def test_task_event_ticks_count_up_to_the_window_end(self):
+        """A pack without a status column reads done from its event ref, by instant."""
+        (self.root / "projects/p").mkdir(parents=True)
+        (self.root / "projects/p/tasks.md").write_text(
+            "| Task / outcome | Focused proof |\n|---|---|\n| A x | p |\n| B y | p |\n",
+            encoding="utf-8")
+        git(self.root, "add", "projects")
+        git(self.root, "commit", "--quiet", "-m", "cards", date=BEFORE_WINDOW)
+        TaskEventStore(self.root, "p").append_with_retry([
+            new_event("p", "A", "tick", "w", ts=INSIDE_WINDOW),
+            new_event("p", "B", "tick", "w", ts=AFTER_END)])
+        delta = card_delta(self.root, "HEAD", 6.0, now=NOW)
+        self.assertEqual((delta["done_before"], delta["done_after"], delta["total_after"]),
+                         (0, 1, 2))
 
     def test_added_cards_change_the_total_without_reducing_done(self):
         self.before = commit_cards(self.root, BEFORE_WINDOW,

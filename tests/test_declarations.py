@@ -760,7 +760,7 @@ record = { target = "row", values = { Progress = { result = "post.number" } } }
         seen_effects = []
 
         def fake_effect_for(name, *, root, workspace=None, bound, source="",
-                            list_join=None):
+                            list_join=None, actor="otto"):
             seen_effects.append(name)
             return [fake]
 

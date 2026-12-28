@@ -23,6 +23,7 @@ from .core.task_text import (
 )
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
+from .task_events import STATUS_COLUMN, live_task_states, overlay_task_rows
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
@@ -45,8 +46,8 @@ _NEGATIVE = re.compile(
     re.IGNORECASE)
 _PENDING = re.compile(r"\b(?:pending|awaiting|unfinished|unverified|unapproved|tbd|wip|in progress)\b",
                       re.IGNORECASE)
-_TASK_COLUMNS = {"Route", "Depends on", "Scope", "Focused proof", "Progress"}
-_TASK_WIDTH = 1 + len(_TASK_COLUMNS)
+#: A task table's columns; a current pack omits ``Progress`` (task event ref).
+_TASK_COLUMNS = {"Route", "Depends on", "Scope", "Focused proof", STATUS_COLUMN}
 
 
 def _require(ok, message):
@@ -272,8 +273,9 @@ def _task_inventory(visible, source):
     for header, line, rows in _tables(visible):
         headers[line] = header[0] in _TASK_HEADERS or _TASK_COLUMNS.issubset(header)
         if headers[line]:
-            _require(header[0] in _TASK_HEADERS and len(header) == _TASK_WIDTH
-                     and set(header[1:]) == _TASK_COLUMNS,
+            columns = set(header[1:])
+            _require(header[0] in _TASK_HEADERS and len(columns) == len(header) - 1
+                     and columns in (_TASK_COLUMNS, _TASK_COLUMNS - {STATUS_COLUMN}),
                      f"{source}:{line}: incomplete or ambiguous task header")
             selected.add(header)
         consumed.add(line + 1)  # separator
@@ -296,7 +298,8 @@ def _task_inventory(visible, source):
             elif markdown_heading_anchors(value):
                 in_tasks = None
             elif (line not in consumed and in_tasks is not False
-                  and (value.lstrip().startswith("|") or len(_cells(value) or ()) == _TASK_WIDTH)):
+                  and (value.lstrip().startswith("|")
+                       or len(_cells(value) or ()) in {len(header) for header in selected})):
                 raise LocatedError(SourceLocation(source, line), f"orphan table row in {source}")
     return tasks
 
@@ -327,13 +330,17 @@ def _entries(data):
         yield item
 
 
-def _items(data, companion, body):
+def _items(data, companion, body, states):
     workspace, record, source = data["workspace"], data["record"], data["source"]
     _check_priority(data, record)
     if "initiative" in data:
         _require(NAME.fullmatch(_text(data["initiative"], "initiative")), "invalid initiative")
     visible = _visible(body)
     tasks = _task_inventory(visible, source)
+    if states:
+        plan = PurePosixPath(source).parent.name
+        tasks = {row.task_id: row
+                 for row in overlay_task_rows(tuple(tasks.values()), states, plan)}
     task_ids = set(tasks)
     for item in _entries(data):
         kind = item["kind"]
@@ -486,7 +493,7 @@ def _expand(nodes, workspace, zone):
     return order
 
 
-def _bundle(fd, paths, overrides):
+def _bundle(root, fd, paths, overrides):
     files, nodes, events = {}, {}, []
     records, seen = set(), set()
     zone = None
@@ -530,7 +537,8 @@ def _bundle(fd, paths, overrides):
                 _require(record.partition(":")[2] == source.parts[1],
                          "record and project folder disagree")
             body = capture(source)
-            for ref, node in _items(data, str(path), body):
+            states = live_task_states(root / source.parent, source.parent.name)
+            for ref, node in _items(data, str(path), body, states):
                 _require(ref not in nodes, f"duplicate item {ref}")
                 nodes[ref] = node
             for event in _events(data, nodes):
@@ -564,6 +572,6 @@ def read_sources(root, paths=None, *, overrides=None):
     _require("otto.toml" not in replacements, "workspace override forbidden")
     try:
         with _directory(Path(root)) as fd:
-            return _bundle(fd, paths, replacements)
+            return _bundle(Path(root), fd, paths, replacements)
     except (OSError, OverflowError, RecursionError) as exc:
         raise ValueError(f"cannot read dated work source: {exc}") from exc

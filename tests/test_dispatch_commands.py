@@ -9,6 +9,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 from threading import Barrier, Event
 import unittest
 
@@ -25,6 +26,7 @@ from otto.packs.delivery.dispatch_state import read_dispatch
 from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
+from otto.task_events import TaskEventStore, new_event
 from otto.transitions import Effect, invoke
 from test_dispatch_admission import (Rig, card, raw_manifest, FakeHBTransport,
     FakePromotionVenue, POOL, OTHER_POOL, DISPATCHER, HOLDER, ORCH, WORKER2,
@@ -44,9 +46,10 @@ EXPIRY = "2026-12-10T12:00:00Z"
 
 
 def raw_commands(*, multi=False, **kwargs):
+    """The fixture manifest with every command port bound."""
     raw = raw_manifest(multi=multi, **kwargs)
     raw["bindings"].update({key: "fixture." + key for key in
-        ("command_store", "command_inputs", "projection", "promotion", "decision_authority")})
+        ("command_store", "command_inputs", "promotion", "decision_authority")})
     repos = ("fixture/one", "fixture/two")
     for kind, prefix in GATE_PREFIX.items():
         raw["decision_kinds"].append({"id": kind, "source": SRC, "resolver": "dispatch." + kind,
@@ -102,6 +105,15 @@ def fixture_registry(workspace):
     return FIXTURES[str(workspace.root)].registry()
 
 
+def init_event_repository(root):
+    """Hold the task event refs without making ``root`` a checkout.
+
+    A bare repository leaves each invocation its own in-process commit journal,
+    as the rig always had.
+    """
+    subprocess.run(["git", "init", "-q", "--bare", str(root)], check=True)
+
+
 class Fixture:
     def __init__(self, test, *, cards=None, raw=None, multi=False):
         self.test = test
@@ -118,8 +130,6 @@ class Fixture:
         self.preview = None
         self.preview_barrier = None
         self.preview_wait = None
-        self.progress = {}
-        self.projections = []
         self.proof_refs = {}
         self.runs = {}
         self.selections = {}
@@ -137,14 +147,18 @@ class Fixture:
                                      "head": "d"*40},) if multi else ())
         self.accepted_claims = ()
         self.known_red = {"entries": (), "authorized_deciders": ()}
-        self.projection_unheld = False
         self.claim_responsibilities = {}
         self.closure = "close-1"
         self._write_workspace()
         test.addCleanup(lambda: FIXTURES.pop(str(self.rig.root), None))
 
+    def task_events(self):
+        """The fixture card's recorded task events, in log order."""
+        return TaskEventStore(self.rig.root, TASK.removeprefix("task:").split("/")[0]).read()
+
     def _write_workspace(self):
         root = self.rig.root
+        init_event_repository(root)
         (root / "transitions").mkdir()
         for name in ("task-claim", "task-accept", "task-release"):
             (root / "transitions" / (name + ".toml")).write_text(
@@ -213,23 +227,13 @@ class Fixture:
                  "closure_permitted": False}, "fixture-post-no-effect:" + spec.operation_id)
         return PromotionPort(select, prepare, self.venue.readback, post_no_effect)
 
-    def prepare_projection(self, inv, task, kind, event_id, text):
-        value = (kind, event_id, text)
-        def apply():
-            self.progress[task] = value
-            self.projections.append(value)
-            return "projection " + task
-        return Effect("fixture projection " + kind, "change",
-                      lambda: self.progress.get(task) != value and
-                      not (kind == "released" and self.projection_unheld and not text), apply)
-
     def ports_for(self, inv):
         registry = bind_capacity_store(RuleRegistry(), self.rig.store, name="fixture.capacity",
                                        context_for=lambda _: self.rig.context())
         observer = registry.readers["fixture.capacity"].func(inv)
         current = self.rig.world.make_ports()
         rules = {**current.rules, "fixture.command_store": lambda _: self.rig.store,
-                 "fixture.command_inputs": self.inputs, "fixture.projection": lambda _: self.prepare_projection,
+                 "fixture.command_inputs": self.inputs,
                  "fixture.promotion": self.promotion_port, "fixture.decision_authority": self.decision_port,
                  "fixture.command-authority": lambda *args: True,
                  "fixture.known-red": lambda inv: self.known_red}
@@ -527,7 +531,6 @@ class CommandAssertions:
             f.actor = ORCHESTRATOR
             self.refused(f.accept(attempt=current.attempt), "proof-missing")
             self.refused(f.release(HOLDER, current.attempt), "stale-attempt")
-            f.projection_unheld = True
             self.accepted(f.release(WORKER2, current.attempt))
             self.assertIsNone(f.snapshot().tasks[TASK].holder)
             self.accepted(f.claim(ORCH, "orchestrator-adoption"))
@@ -708,7 +711,7 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
         self.assertEqual(receipt.status, "dry-run")
         self.assert_no_promotion(f)
         self.assertEqual(f.rig.sent, [])
-        self.assertEqual(f.projections, [])
+        self.assertEqual(f.task_events(), [])
         f.fail_preflight.add("fixture/two")
         self.refused(f.accept(), "preflight")
         self.assert_no_promotion(f)
@@ -786,9 +789,10 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
                 self.assertEqual(payload["event_id"], event.event_id)
                 self.assertNotIn("note", payload["data"])
                 self.assertNotIn("notes", payload["data"])
-                self.assertIn(event.event_id, f.progress[TASK][2])
-                self.assertNotIn(note, f.progress[TASK][2])
-                self.assertIn(who, f.progress[TASK][2])
+                recorded = f.task_events()[-1]
+                self.assertIn(event.event_id, recorded.meta["note"])
+                self.assertNotIn(note, recorded.meta["note"])
+                self.assertIn(who, recorded.meta["note"])
                 row = f.rig.store.safe_send.read("message_id: " + event.event_id)
                 data = json.dumps({"body": event.evidence.body}, sort_keys=True,
                     separators=(",", ":"), ensure_ascii=True).encode("ascii")
@@ -816,7 +820,7 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
         state = f.snapshot().tasks[TASK]
         self.assertEqual(state.lifecycle, "removed")
         self.assertIsNone(state.holder)
-        self.assertEqual(f.projections, [])
+        self.assertEqual(f.task_events(), [])
         g = self.fixture()
         self.accepted(g.claim())
         first = g.snapshot().tasks[TASK].attempt
@@ -1205,7 +1209,8 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
     def test_accept_refuses_a_released_holder_that_progress_still_names(self):
         f = self.proof()
         self.accepted(f.release(attempt="reserve-a1"))
-        f.progress[TASK] = ("old", HOLDER)
+        TaskEventStore(f.rig.root, "alpha").append_with_retry(
+            [new_event("alpha", "A-1", "claim", HOLDER)])
         self.refused(f.accept(), "proof-missing")
         self.assert_no_promotion(f)
 
@@ -1221,6 +1226,22 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assertEqual(len(f.rig.sent), 1)
         self.assertEqual(len(f.venue.applied), 1)
 
+    def test_confirmed_custody_moves_are_recorded_once_on_the_task_event_ref(self):
+        f = self.proof()
+        self.accepted(f.accept())
+        merged = next(e for e in f.snapshot().events if e.kind == "merged")
+        (tick,) = f.task_events()
+        self.assertEqual((tick.kind, tick.commit, tick.meta["status"]),
+                         ("tick", merged.data["head"], "[x] [MERGED](close-1)"))
+        g = self.fixture()
+        self.accepted(g.claim())
+        attempt = self.assert_custody(g, HOLDER).attempt
+        self.accepted(g.release(HOLDER, attempt))
+        self.accepted(g.release(HOLDER, attempt))  # a replay records nothing new
+        claim, release = g.task_events()
+        self.assertEqual((claim.kind, claim.meta["holder"], release.kind),
+                         ("claim", HOLDER_KEY.ref, "release"))
+
     def test_accept_with_a_ruling_keeps_long_claims_left_out_of_the_progress_cell(self):
         claims = (("Long residual claim " + "not yet reviewed; " * 60).strip(),)
         f = self.proof(claims=claims)
@@ -1229,7 +1250,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assert_done(f)
         proof = next(e for e in f.snapshot().events if e.kind == "proof")
         self.assertEqual(proof.data["claims_left"], claims)
-        self.assertNotIn(claims[0], f.progress[TASK][2])
+        self.assertNotIn(claims[0], json.dumps(f.task_events()[-1].to_dict()))
 
     def test_accept_closes_a_two_repository_card_with_one_ready_proof_per_repository(self):
         f = self.proof(multi=True)
@@ -1336,8 +1357,10 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.release())
         event = next(e for e in f.snapshot().events if e.kind == "released")
         self.assertEqual(event.data["notes"], f.notes)
-        self.assertNotIn(f.notes[0], f.progress[TASK][2])
-        self.assertIn(event.event_id, f.progress[TASK][2])
+        recorded = f.task_events()[-1]
+        self.assertEqual((recorded.kind, recorded.reason), ("release", event.data["reason"]))
+        self.assertNotIn(f.notes[0], json.dumps(recorded.to_dict()))
+        self.assertIn(event.event_id, recorded.meta["note"])
 
     def test_claim_moves_notes_too_long_for_the_cell_onto_the_reservation_post(self):
         ContractFixtures.test_166_note_roundtrip_worker_and_chatless_and_no_note_bytes(self)
@@ -1346,12 +1369,9 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         f = self.fixture()
         self.accepted(f.claim())
         attempt = self.assert_custody(f, HOLDER).attempt
-        f.progress[TASK] = ("unheld", "record tick not yet visible")
-        f.projection_unheld = True
-        old = deepcopy(f.progress)
         self.refused(f.release(WORKER2, attempt), "stale-attempt")
         self.accepted(f.release(HOLDER, attempt))
-        self.assertEqual(f.progress, old)
+        self.assertEqual([e.kind for e in f.task_events()], ["claim", "release"])
         self.assertIsNone(f.snapshot().tasks[TASK].holder)
         f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
         self.accepted(f.claim(WORKER2, "after-release"))
@@ -1372,7 +1392,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.release(attempt=attempt))
         state = self.assert_custody(f, None, "released")
         self.assertEqual(state.lifecycle, "removed")
-        self.assertEqual(len(f.projections), 1)  # claim projection only, no guessed removed row
+        self.assertEqual([e.kind for e in f.task_events()], ["claim"])  # no guessed removed row
 
     def test_release_refuses_an_unlisted_session_a_closed_card_and_a_multiline_reason(self):
         f = self.fixture()

@@ -139,15 +139,14 @@ class SoftwareProofTests(unittest.TestCase):
         close, = (d for d in declarations if d.name == "task-close")
         workspace = SimpleNamespace(root=ROOT, record_kinds=(), config=SimpleNamespace(transitions=None))
         table = (ROOT / "templates/project/tasks.md").read_text().replace(
-            "| | | | | | |", "| A-1 Build | X | — | lib | tests | [ ] |")
+            "| | | | | |", "| A-1 Build | X | — | lib | tests |")
         registry = RuleRegistry(readers={"software.lifecycle": RuleEntry(lambda inv: self.read(invocation=inv))})
         with (patch("otto.declarations.load_rule_registry", return_value=registry),
               patch("otto.declarations.load_records", return_value=SimpleNamespace(records=(self.record,))),
-              patch.object(Path, "read_text", return_value=table),
-              patch("otto.effects._read", return_value=table.encode()) as read):
+              patch.object(Path, "read_text", return_value=table)):
             preview = invoke_declared(workspace, close, ("alpha", "A-1"), dry_run=True)
             self.assertTrue(preview.ok, preview.render())
-            self.assertTrue(read.called)
+            self.assertIn("refs/otto/tasks/project", " ".join(preview.planned_changes))
             self.assertFalse(preview.changed or preview.posted)
             self.receipt = None
             self.assertEqual(invoke_declared(workspace, close, ("alpha", "A-1"), dry_run=True).status, "refused")

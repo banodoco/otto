@@ -114,4 +114,4 @@ inputs = { record = { binding = "card" }, field = { literal = "Progress" }, valu
 [[effects]]
 id = "reserve"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.reservation" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.reservation" } }, event = { literal = "evidence" } }

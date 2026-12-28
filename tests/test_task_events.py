@@ -12,6 +12,7 @@ from otto.runtime.brief import render_brief
 from otto.task_events import (
     PROJECTION_MARKER, TaskEvent, TaskEventConflictError, TaskEventError, TaskEventStore,
     live_task_states, new_event, project_task_states, projection_violations,
+    refuse_committed_execution_projections,
 )
 
 
@@ -211,6 +212,35 @@ class ProjectionTests(unittest.TestCase):
              "2026-01-01T00:00:07+00:00"))
         second = states["A-2"]
         self.assertEqual((second.done, second.held, second.route), (None, False, None))
+
+    def test_recorded_status_decides_and_release_drops_claim_and_status(self):
+        def event(kind, task="A-1", **meta):
+            return new_event("plan-a", task, kind, "lead", meta=meta or None)
+
+        states = project_task_states([
+            event("claim", holder="worker-1"), event("evidence", status="[ ] reserved 1/1"),
+            event("claim", "A-2"), event("evidence", "A-2", status="[x] [HOLD 1/1](r.md)"),
+            event("release"), event("tick", "A-2"),
+        ])
+        first, second = states["A-1"], states["A-2"]
+        self.assertEqual((first.claimer, first.status, first.done), (None, None, None))
+        self.assertEqual((second.claimer, second.status, second.done), ("lead", None, True))
+        held = project_task_states([event("evidence", status="[x] [HOLD 1/1](r.md)")])["A-1"]
+        self.assertEqual((held.status, held.done), ("[x] [HOLD 1/1](r.md)", True))
+        for status in ("a | b", "two\nlines", " "):
+            with self.subTest(status=status), self.assertRaises(TaskEventError):
+                event("evidence", status=status)
+
+    def test_a_new_status_column_is_refused_and_a_historical_one_kept(self):
+        old = "| Task / outcome | Focused proof | Progress |\n|---|---|---|\n| A-1 x | p | [ ] |\n"
+        new = "| Task / outcome | Focused proof |\n|---|---|\n| A-1 x | p |\n"
+        self.assertEqual(refuse_committed_execution_projections(old, base_text=old), [])
+        self.assertEqual(refuse_committed_execution_projections(new, new_pack=True), [])
+        for case in (dict(new_pack=True), dict(base_text=new)):
+            with self.subTest(case=case):
+                (error,) = refuse_committed_execution_projections(old, "p/tasks.md", **case)
+                self.assertEqual(error.source.line, 1)
+                self.assertIn("refs/otto/tasks/", str(error))
 
     def test_generated_status_is_refused_in_tasks_md(self):
         row = f"| A-1 x | N | — | s | p | [x] ({PROJECTION_MARKER} refs/otto/tasks/plan-a) |\n"

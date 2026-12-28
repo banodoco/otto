@@ -1,5 +1,7 @@
 """Otto dev's dispatch rules, on the ordinary transition registry.
 
+Card status is the plan's task event ref over ``tasks.md``.
+
 The dispatch-only workspace adapter: the rules factory named by
 [transitions].rules and the TD-5a real-record readers behind it. Workspace
 delivery stays closed (SW-8); no delivery logic lives in this module.
@@ -15,7 +17,14 @@ from datetime import datetime, timezone as _timezone
 from hashlib import sha256 as _sha256
 from pathlib import Path
 
+from otto.task_events import live_task_states, overlay_task_rows
 from otto.templates import read_task_rows
+
+
+def _live_rows(workspace, slug, text):
+    """Task rows with the plan's task event ref overlaid (execution state)."""
+    states = live_task_states(workspace.root, slug) or {}
+    return overlay_task_rows(read_task_rows(text), states, slug)
 
 
 def _git(root, *args, stdin=None):
@@ -205,7 +214,7 @@ def _planning_records(workspace):
         start = newline + 1
         offset = start + int(header[2]) + 1
         text = blobs[start:offset - 1].decode("utf-8")
-        for row in read_task_rows(text):
+        for row in _live_rows(workspace, slug, text):
             if not row.well_formed or not row.task_id:
                 continue
             receipt = _closed_receipt(row.progress)
@@ -269,7 +278,8 @@ def _dispatch_cards(workspace):
         path = f"projects/{slug}/tasks.md"
         text = (workspace.root / path).read_text(encoding="utf-8")
         digest = _sha256(text.encode()).hexdigest()
-        rows = tuple(row for row in read_task_rows(text) if row.well_formed and row.task_id)
+        rows = tuple(row for row in _live_rows(workspace, slug, text)
+                     if row.well_formed and row.task_id)
         stops = _review_stops(rows)
         project_tasks[f"project:{slug}"] = []
         for row in rows:
@@ -491,7 +501,6 @@ def register_rules(workspace):
                        ("otto-dev.slots", _slots_table),
                        ("otto-dev.command-store", _unprovisioned("command-store")),
                        ("otto-dev.command-inputs", _unprovisioned("command-inputs")),
-                       ("otto-dev.projection", _unprovisioned("projection")),
                        ("otto-dev.promotion", _unprovisioned("promotion")),
                        ("otto-dev.decision-authority", _unprovisioned("decision-authority")),
                        ("otto-dev.command-authority", lambda invocation: True)):

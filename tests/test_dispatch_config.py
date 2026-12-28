@@ -139,9 +139,9 @@ class ConfigFixtures(unittest.TestCase):
             parse_manifest(raw, source)
         self.assertIn("missing command binding", str(err.exception))
         raw["bindings"].update({key: "fixture." + key for key in
-            ("command_store", "projection", "promotion", "decision_authority")})
+            ("command_store", "promotion", "decision_authority")})
         self.assertEqual(parse_manifest(raw, source).bindings["promotion"], "fixture.promotion")
-        raw["bindings"]["projection"] = raw["bindings"]["promotion"]
+        raw["bindings"]["decision_authority"] = raw["bindings"]["promotion"]
         with self.assertRaises(LocatedError):
             parse_manifest(raw, source)
 
