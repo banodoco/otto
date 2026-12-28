@@ -2085,7 +2085,13 @@ PROSE_SOURCES = ("guidance", "templates")
 
 
 def _otto_parser():
-    """The live argparse tree. Imported lazily: the tree's builders import this module."""
+    """The live argparse tree. Imported lazily: the tree's builders import this module.
+
+    ``tests/test_cli_noun_extraction.py`` reads this tree in a fresh interpreter
+    that imports only ``otto.checks``, so the tree cannot be handed over by a
+    registration the caller has to trigger first: the engine's own contract test
+    requires this module to remain able to build it on its own.
+    """
     from .bootstrap.command_tree import _parser
     return _parser()
 

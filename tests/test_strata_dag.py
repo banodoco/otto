@@ -714,13 +714,11 @@ calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
 checks -> packs.delivery.delivery_guards packs.delivery.dispatch_review runtime.allocation
     runtime.routing skills.builder
-cli -> adherence declarations gh host_profile hosts hosts.base hosts.linux_scheduler
-    hosts.omp_controller hosts.omp_relay hosts.session_index impact markdown packs.boards.boards
-    packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence packs.boards.health
-    packs.boards.provisioning packs.delivery.broker packs.delivery.consumer_contract
-    packs.delivery.contribution packs.delivery.delivery_navigation
-    packs.delivery.dispatch_admission packs.delivery.dispatch_config
-    packs.delivery.dispatch_ports packs.delivery.dispatch_queues packs.delivery.dispatch_types
+cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
+    hosts.session_index impact
+    packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
+    packs.boards.health packs.boards.provisioning packs.delivery.broker
+    packs.delivery.consumer_contract packs.delivery.dispatch_types
     packs.delivery.dispatch_views packs.delivery.release_graph permissions runs
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents

@@ -30,6 +30,19 @@ from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard
                           OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
                           workspace_authority, workspace_journal)
 
+_REGISTRY_FACTORY = None
+
+
+def register_registry_factory(factory) -> None:
+    """Declare the workspace check registry the guard ids are validated against.
+
+    §2 forbids ``engine`` from importing ``bootstrap``, which composes the
+    packs the registry needs, so the composition root hands it over at import.
+    """
+    global _REGISTRY_FACTORY
+    _REGISTRY_FACTORY = factory
+
+
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
@@ -1667,8 +1680,9 @@ def validate_declarations(workspace: Workspace, declarations, *,
             if "check" in g:
                 if check_ids is None:
                     try:
-                        from .bootstrap.workspace_registry import workspace_registry
-                        check_ids = {e.id for e in workspace_registry(workspace)}
+                        if _REGISTRY_FACTORY is None:
+                            raise RuntimeError("no workspace check registry is registered")
+                        check_ids = {e.id for e in _REGISTRY_FACTORY(workspace)}
                     except Exception as exc:
                         check_ids = set()
                         errors.append(workspace.source_map.error(

@@ -255,7 +255,8 @@ class CatalogueTests(unittest.TestCase):
         commit = "2" * 40
         evidence = cli._setup_package()
         evidence["installed_vcs_commit"] = commit
-        with patch("otto.bootstrap.workspace_setup._setup_package", return_value=evidence):
+        with (patch("otto.bootstrap.workspace_setup._setup_package", return_value=evidence),
+              patch("otto.engine.repo_setup._setup_package", return_value=evidence)):
             conflict = self.command("new", self.root, "--pin-commit", "3" * 40,
                                     "--pin-tag", "v1", status=1)
             self.assertIn("contradicts", conflict)

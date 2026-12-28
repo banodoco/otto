@@ -8,7 +8,7 @@ the engine modules used to reach back into.
 """
 from __future__ import annotations
 
-from .. import checks
+from .. import checks, declarations, transitions
 from ..packs.guidance import agent_tests
 
 
@@ -48,3 +48,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             "A declared binding agrees with its otto-schedule fence",
             lambda context, _workspace=workspace: check_comms_schedule_drift(_workspace)),)
     return entries
+
+
+# §2: ``engine`` may not import ``bootstrap``, so the registry composed here is
+# handed to the engine's guard readers instead of imported by them.
+declarations.register_registry_factory(workspace_registry)
+transitions.register_registry_factory(workspace_registry)

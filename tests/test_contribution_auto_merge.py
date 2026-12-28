@@ -230,19 +230,22 @@ class WorkflowTests(unittest.TestCase):
                            ("GITHUB_REPOSITORY_ID", "99"),
                            ("GITHUB_REF", "refs/heads/candidate"),
                            ("GITHUB_EVENT_NAME", "pull_request")):
-            with self.subTest(key=key), patch("otto.packs.delivery.contribution_auto_merge.cli._setup_git") as git:
+            with self.subTest(key=key), patch(
+                    "otto.packs.delivery.contribution_auto_merge.repo_setup._setup_git") as git:
                 self.refused({**self.env(), key: value})
                 git.assert_not_called()
 
     def test_wrong_full_source_pin_refuses_before_tag_or_api(self):
-        with patch("otto.packs.delivery.contribution_auto_merge.cli._setup_git", return_value="9" * 40), \
-                patch("otto.packs.delivery.contribution_auto_merge.cli._verify_release_pin") as tag:
+        with patch("otto.packs.delivery.contribution_auto_merge.repo_setup._setup_git",
+                   return_value="9" * 40), \
+                patch("otto.packs.delivery.contribution_auto_merge.repo_setup._verify_release_pin") as tag:
             self.refused(self.env())
             tag.assert_not_called()
 
     def test_tag_verification_fault_does_not_log_secret_or_read_api(self):
-        with patch("otto.packs.delivery.contribution_auto_merge.cli._setup_git", return_value="a" * 40), \
-                patch("otto.packs.delivery.contribution_auto_merge.cli._verify_release_pin",
+        with patch("otto.packs.delivery.contribution_auto_merge.repo_setup._setup_git",
+                   return_value="a" * 40), \
+                patch("otto.packs.delivery.contribution_auto_merge.repo_setup._verify_release_pin",
                       side_effect=ValueError("fake-secret-DO-NOT-LOG")):
             self.refused(self.env())
 
