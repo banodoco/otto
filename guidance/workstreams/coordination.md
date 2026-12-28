@@ -64,7 +64,7 @@ The one contract, stated once in [check-in](check-in.md#the-reporting-contract) 
 
 ## Record decisions
 
-Keep the current ruling in its canonical plan or brief; a board message points to the ruling and exact evidence, rather than becoming a second progress record. Read a changed ruling at its source. If the owner is unavailable, the [decisions ledger procedure](owner-unavailable.md) records provisional choices without authorizing blocked work. Use [hand over](hand-over.md) to transfer custody.
+Keep the current ruling in its canonical plan or brief; a board message points to the ruling and exact evidence, rather than becoming a second progress record; a card's execution state lives on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`). Read a changed ruling at its source. If the owner is unavailable, the [decisions ledger procedure](owner-unavailable.md) records provisional choices without authorizing blocked work. Use [hand over](hand-over.md) to transfer custody.
 
 ### The one-line decision
 
