@@ -263,6 +263,19 @@ class Records(Case):
         self.assertNotIn('NO RECORDED ACTION', render_pulse(lost))
         self.assertIn('acting: unknown', render_pulse(lost))
 
+    def test_a_bulleted_or_indented_intervention_line_still_carries_the_loop(self):
+        # ``intervention:`` is the recommended spelling, but a post that marks the
+        # carry with a leading bullet or indent must still hold the loop open: the
+        # older post is 30h out, so only the naming line keeps it in the record.
+        first = intervention(1, 30)
+        single = {'/repos/org/app/issues/comments/1': first, **merged_pull(5, 40)}
+        for line in (f'- intervention: {url(1)}', f'  intervention: {url(1)}'):
+            with self.subTest(line=line):
+                check_in = linked(2, 1, envelope('alpha-orchestrator', 'STATUS', line,
+                                                 message_id='s1'))
+                item = self.only(self.pulse(Github({10: [check_in]}, single=single)))
+                self.assertEqual((item.receipt, item.state), (url(1), 'MISSED'))
+
     def test_a_board_post_cannot_prove_its_own_card(self):
         started = linked(2, 0.5, envelope('alpha-orchestrator', 'GO', 'task: A-2', message_id='g1'))
         claimed = intervention(1, 1, expect='card:a/A-2', on='project:a')

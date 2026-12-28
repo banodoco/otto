@@ -235,15 +235,14 @@ TOOL_RULES: tuple[str, ...] = (
 DEFAULT_COMMANDS: dict[str, str] = {
     "board_read": "otto board read {ref} --run <run> --to <role> --tail 15",
     "board_post": (
-        "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
-        "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
-        '--body "…"'
+        "otto board post --repo <owner/repo> --issue <N> --run <run-id> "
+        "--actor {from_role} --actor-session <session> --message-file <path>"
     ),
     "outstanding": (
         "otto board outstanding {ref} --to <role> --run <run-id>"
     ),
     "rollup": "otto progress --group-by lane",
-    "digest": "otto lead-digest",
+    "digest": "otto pulse",
     "schedule_add": (
         # Two spellings for the same check-in: the central relay scheduler, and
         # the host's own OS-backed timer on Linux / AWS EC2 (`otto schedule`).
@@ -252,7 +251,7 @@ DEFAULT_COMMANDS: dict[str, str] = {
         '--hours 3 --sync" --notify-on always'
         "\n"
         "otto schedule add --name {name} --interval {cadence} --command "
-        '"otto lead-digest --workspace {workspace} --hours 3 --sync"'
+        '"otto pulse"'
     ),
 }
 
