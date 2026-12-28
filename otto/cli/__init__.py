@@ -4939,7 +4939,9 @@ def main(argv: list[str] | None = None) -> int:
             return _pulse_command(args)
         if args.command == "task-events":
             from ..task_events_cli import run as run_task_events
-            return run_task_events(args, out=emitter.out)
+            workspace = (load_workspace(args.root, validate_registrations=False)
+                         if (args.root / "otto.toml").is_file() else None)
+            return run_task_events(args, out=emitter.out, workspace=workspace)
         if args.command == "task":
             workspace = load_workspace(args.root, validate_registrations=False)
             if args.task_command == "queue":

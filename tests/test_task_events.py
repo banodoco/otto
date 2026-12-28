@@ -8,11 +8,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from otto.builtins import _status_effect
+from otto.declarations import RowHandle
 from otto.runtime.brief import render_brief
 from otto.task_events import (
-    PROJECTION_MARKER, TaskEvent, TaskEventConflictError, TaskEventError, TaskEventStore,
-    live_task_states, new_event, project_task_states, projection_violations,
-    refuse_committed_execution_projections,
+    PROJECTION_MARKER, TaskEvent, TaskEventConflictError, TaskEventError,
+    TaskEventRefusedError, TaskEventStore, card_status, live_task_states, new_event,
+    project_task_states, projection_violations, refuse_committed_execution_projections,
 )
 
 
@@ -164,18 +166,60 @@ class CompareAndSwapTests(TwoClones):
             self.b.append_with_retry([tick("A-2", event_id="same")])
         self.assertEqual(self.remote_tip(), first)
 
-    def test_local_only_events_survive_a_shared_append_and_sync(self):
+    def test_unpublished_events_block_a_shared_write_until_sync_publishes_them(self):
         base = self.a.append([tick("A-1", event_id="base")], expected=None)
         self.b.sync()
         offline = TaskEventStore(self.b.repo_dir, "plan-a")
         offline.append([tick("A-2", event_id="offline")], expected=base)
         self.a.append_with_retry([tick("A-3", event_id="from-a")])
 
-        self.b.sync()
-        self.assertEqual([e.event_id for e in self.b.read()], ["base", "from-a", "offline"])
+        with self.assertRaisesRegex(TaskEventRefusedError, "task-events sync"):
+            self.b.append_with_retry([tick("A-4", event_id="from-b")])
         self.assertEqual(self.remote_ids(), ["base", "from-a"])
+
+        self.b.sync()  # no card the remote moved: nothing is superseded
+        self.assertEqual(self.remote_ids(), ["base", "from-a", "offline"])
+        self.assertEqual(self.b.head(), self.remote_tip())
         self.b.append_with_retry([tick("A-4", event_id="from-b")])
         self.assertEqual(self.remote_ids(), ["base", "from-a", "offline", "from-b"])
+
+    def test_a_stale_local_claim_never_overrides_a_newer_remote_release(self):
+        base = self.a.append([new_event("plan-a", "A-1", "claim", "old", event_id="base")],
+                             expected=None)
+        self.b.sync()
+        offline = TaskEventStore(self.b.repo_dir, "plan-a")
+        stale = offline.append(
+            [new_event("plan-a", "A-1", "claim", "old", event_id="stale"),
+             new_event("plan-a", "A-1", "evidence", "old", event_id="note"),
+             new_event("plan-a", "A-2", "claim", "old", event_id="other-card")],
+            expected=base)
+        self.a.append_with_retry([new_event("plan-a", "A-1", "release", "lead",
+                                            event_id="release")])
+
+        with self.assertRaisesRegex(TaskEventRefusedError, "claim A-1"):
+            self.b.sync()
+
+        self.assertEqual(self.remote_ids(), ["base", "release", "note", "other-card"])
+        self.assertEqual(self.b.head(), self.remote_tip())
+        self.assertIsNone(project_task_states(self.b.read())["A-1"].claimer)
+        self.assertEqual(git(self.b.repo_dir, "rev-parse",
+                             f"refs/otto/superseded/plan-a/{stale}"), stale)
+        self.b.sync()  # reconciled: nothing left to refuse or publish
+        self.assertEqual(self.b.head(), self.remote_tip())
+
+    def test_an_unreachable_remote_refuses_where_an_absent_ref_is_just_empty(self):
+        self.assertIsNone(self.a.remote_head())  # reachable, not created yet
+        self.a.preflight()
+        self.origin.rename(self.base / "gone.git")
+        for write in (self.a.preflight, lambda: self.a.append_with_retry([tick("A-1")]),
+                      self.a.sync):
+            with self.assertRaisesRegex(TaskEventError, "unavailable"):
+                write()
+        self.assertIsNone(self.a.head())
+
+    def test_preflight_refuses_outside_a_repository(self):
+        with self.assertRaisesRegex(TaskEventError, "not a git repository"):
+            TaskEventStore(self.base, "plan-a").preflight()
 
     def test_invalid_events_are_refused_before_any_write(self):
         for bad in (dict(kind="done"), dict(ts="2026-01-01T00:00:00"),
@@ -189,6 +233,97 @@ class CompareAndSwapTests(TwoClones):
             with self.subTest(plan=plan), self.assertRaises(TaskEventError):
                 TaskEventStore(self.base, plan)
         self.assertIsNone(self.a.remote_head())
+
+
+class CardTransitionTests(TwoClones):
+    """Declared card writes, bound to the card as their preflight observed it."""
+
+    def prepare(self, store, kind, holder, *, task="A-1", status=None):
+        observed = store.tip()
+        states = project_task_states(store.read(observed)) if observed else {}
+        cell = card_status("[ ]", states.get(task), "plan-a")
+        target = RowHandle("card", None, "tasks.md", ("Task", "Progress"), ("Task",), (task,),
+                           {"Task": task, "Progress": cell},
+                           card=("plan-a", task, "[ ]", observed))
+        return _status_effect(store.repo_dir, target, status or f"[ ] claimed by {holder}",
+                              kind, holder, holder, remote=store.remote)
+
+    def claim(self, store, holder, **options):
+        return self.prepare(store, "claim", holder, **options)
+
+    def release(self, store, holder, **options):
+        return self.prepare(store, "release", holder, status="[ ]", **options)
+
+    def claimer(self, task="A-1"):
+        return project_task_states(self.a.read(self.a.remote_head()))[task].claimer
+
+    def test_a_prepared_release_never_clears_a_newer_holder(self):
+        self.claim(self.a, "x").apply()
+        stale = self.release(self.a, "x")
+        self.release(self.b, "x").apply()
+        self.claim(self.b, "y").apply()
+        self.assertIsNone(stale.apply())  # that release is recorded; y came after
+        self.assertEqual(self.claimer(), "y")
+        with self.assertRaisesRegex(Exception, "claimed by y, not x"):
+            self.release(self.a, "x")
+
+    def test_a_release_prepared_before_the_card_moved_is_refused(self):
+        self.claim(self.a, "x").apply()
+        stale = self.release(self.a, "x")
+        self.b.append_with_retry([new_event("plan-a", "A-1", "hold", "lead", reason="ruling")])
+        with self.assertRaisesRegex(ValueError, "changed since preflight"):
+            stale.apply()
+        self.assertEqual(self.claimer(), "x")
+
+    def test_competing_claims_give_one_holder(self):
+        first, second = self.claim(self.a, "x"), self.claim(self.b, "y")
+        self.assertIsNotNone(first.apply())
+        with self.assertRaisesRegex(ValueError, "changed since preflight"):
+            second.apply()
+        self.assertEqual(self.claimer(), "x")
+        with self.assertRaisesRegex(Exception, "claimed by x, not y"):
+            self.claim(self.b, "y")
+
+    def test_the_same_status_after_release_and_reclaim_is_not_the_observed_card(self):
+        self.claim(self.a, "x").apply()
+        stale = self.prepare(self.a, "evidence", "x", status="[ ] [PR](url)")
+        self.release(self.b, "x").apply()
+        self.claim(self.b, "x").apply()  # same status and holder as observed
+        with self.assertRaisesRegex(ValueError, "changed since preflight"):
+            stale.apply()
+        self.assertEqual(self.claimer(), "x")
+
+    def test_a_race_inside_the_write_is_rechecked_against_the_new_tip(self):
+        for card, moved, lands in (("A-1", "A-2", True), ("A-3", "A-3", False)):
+            with self.subTest(moved=moved):
+                effect = self.claim(self.a, "x", task=card)
+                read_tip, raced = TaskEventStore.tip, []
+
+                def tip_then_lose(store):
+                    oid = read_tip(store)
+                    if store.repo_dir == self.a.repo_dir and not raced:
+                        raced.append(True)
+                        self.claim(self.b, "y", task=moved).apply()
+                    return oid
+
+                with patch.object(TaskEventStore, "tip", tip_then_lose):
+                    if lands:
+                        self.assertIsNotNone(effect.apply())
+                    else:
+                        with self.assertRaisesRegex(ValueError, "changed since preflight"):
+                            effect.apply()
+                self.assertEqual(self.claimer(card), "x" if lands else "y")
+
+    def test_a_duplicate_retry_records_once_and_keeps_one_identity(self):
+        first = self.claim(self.a, "x")
+        first.apply()
+        self.claim(self.b, "y", task="A-2").apply()  # an unrelated card
+        again = self.claim(self.a, "x")
+        self.assertEqual(again.payload, first.payload)
+        self.assertFalse(again.needed())
+        self.assertIsNone(again.apply())
+        self.assertEqual([e.task_id for e in self.a.read(self.a.remote_head())],
+                         ["A-1", "A-2"])
 
 
 class ProjectionTests(unittest.TestCase):

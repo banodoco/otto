@@ -47,6 +47,7 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `link_anchors` | Optional closed table with optional `target_pattern` | Narrow the built-in Markdown anchor target scope |
 | `issues` | Optional closed table with optional `types` string map | Add workspace issue intake types (see §19) |
 | `boards` | Optional closed table with optional `types` string map | Add workspace board message types (see §19) |
+| `task_events` | Optional closed table with `remote` (default `origin`) or `local = true` | Where task event refs publish (see "Task event publication" in §20) |
 | `views` | Optional table with `register`, `marker_prefix`, `hint` | Export returning views/preflight errors; presentation parameters |
 
 `otto.commit` is exactly 40 lowercase hex characters. `tag`, if present, is a nonempty tag string and requires `commit`. Pin metadata records identity; it does not fetch, install, or prove the tag's referent. The orchestrator verifies tag-to-commit equality against the requirement pin at OT-23. The example commit is the real starting skeleton, not a claim that it implements this contract. No invented release tag is supplied.
@@ -1372,6 +1373,33 @@ Declaration loading, binding and invocation live in
 admitted built-in operations live in `otto/builtins.py` and the
 safe-send helper in `otto/send.py` when those cards land. Consumer
 policy and providers stay in their trusted modules.
+
+### Task event publication
+
+A task card's execution state lives on `refs/otto/tasks/<plan>`, shared
+through one authoritative remote: `[task_events] remote`, `origin` when
+undeclared. Card writes, dispatch records and `otto task-events emit` read the
+remote tip, swap against it and succeed only once the remote accepted the
+write. An unreachable or missing remote refuses; a reachable remote without the
+ref is an empty log. `[task_events] local = true` keeps writes in one checkout
+for offline work.
+
+Every command that records card state checks the repository, the remote and its
+push access before its first effect, so a command that cannot record posts
+nothing. A write is bound to the card as the command observed it: a write by
+anyone else on that card refuses it, while other cards may move. A claim over
+another claimer or on a held card, and a release naming someone who no longer
+holds it, refuse.
+
+Events held only by one checkout block its shared writes until `otto task-events
+sync --plan <plan>` publishes them. `sync` never publishes a change to a card the
+remote has moved since; it keeps that history under `refs/otto/superseded/` and
+reports it.
+
+If a dispatch command's board record is confirmed and its task event cannot be
+appended, run the same command with a new `--request`: it verifies the original
+board evidence, posts nothing and appends the missing event once. Repeating the
+old request still refuses with `lost-ack`.
 
 ## Task dispatch and flow
 

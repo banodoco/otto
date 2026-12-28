@@ -295,6 +295,8 @@ PACKAGED_TOML = '''version = 1
 [workspace]
 name = "example"
 skill_namespace = "example-"
+[task_events]
+local = true
 [adapters]
 module = "adapter.py"
 [kinds.project]
