@@ -6,11 +6,22 @@ const engine=process.env.ENGINE||'chromium'
 const browser=await localBrowser(engine)
 const {url,stop}=await server()
 const views=(process.env.VIEWS||
-  '270x500,290x553,320x568,360x640,375x667,390x844,393x852,412x915,430x932,456x673,480x790,550x723,575x830,600x690,640x690,646x666,660x780,694x674,568x310,667x375,740x360,812x375,844x390,915x412,932x430,1024x600,768x1024,810x1080,820x1180,912x1368,1024x768,1180x820,1280x720,1366x768,1440x900,1536x864,1920x1080,2560x1440,2560x1080').split(',')
+  '270x500,290x553,320x568,360x640,375x667,390x844,393x852,412x915,430x932,456x673,457x668,480x790,550x723,575x830,600x690,640x690,646x666,660x780,694x674,568x310,667x375,740x360,812x375,844x390,915x412,932x430,1024x600,768x1024,810x1080,820x1180,912x1368,1440x1600,1024x768,1180x820,1280x720,1366x768,1440x900,1536x864,1920x1080,2560x1440,2560x1080').split(',')
 const errors=[]
 const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'})
 page.on('pageerror',err=>errors.push(err.message))
 await freeze(page)
+// A viewport change updates CSS immediately. WebKit can deliver the native
+// resize event after the simulated clock has already run the next frame.
+async function resize(width,height){
+  await page.evaluate(([w,h])=>{
+    window.resized=innerWidth===w&&innerHeight===h
+    if(!window.resized)window.addEventListener('resize',()=>{window.resized=true},{once:true})
+  },[width,height])
+  await page.setViewportSize({width,height})
+  await page.waitForFunction(()=>window.resized,null,{timeout:3000})
+  await page.clock.runFor(60)
+}
 try {
   await page.goto(url)
   await page.waitForSelector('html.animated')
@@ -18,8 +29,7 @@ try {
   await page.clock.runFor(80)
   for(const view of views) {
     const [width,height]=view.split('x').map(Number)
-    await page.setViewportSize({width,height})
-    await page.clock.runFor(60)
+    await resize(width,height)
     for(const id of scenes){
       await page.evaluate(id=>document.querySelector('.steps a[href="#'+id+'"]').click(),id)
       await seek(page,65)
@@ -60,6 +70,25 @@ try {
           if(el!==btn&&!btn.contains(el))results.push([title(btn),'covered',title(el)])
           if(r.width<23.99||r.height<23.99)results.push([title(btn),'small',r.width,r.height])
         }
+        const portrait=getComputedStyle(document.documentElement).getPropertyValue('--device').trim()==='phone'
+        const copy=rect($('.chapter.active .copy')),sheet=rect($('.chapter.active .still'))
+        const center=(copy.top+(portrait?sheet.bottom:copy.bottom))/2
+        if(Math.abs(center-height/2)>1)results.push(['vertical alignment',center,height/2])
+        if(portrait){
+          if(sheet.top<copy.bottom-1||sheet.top<image.top-1||sheet.bottom>image.bottom+1)results.push(['paper bounds'])
+          for(const node of [...blocks,...$$('.chapter.active .actions a'),$('.chapter.active .still'),$('.progress')]){
+            const box=rect(node)
+            if(Math.abs((box.left+box.right-width)/2)>1)results.push([title(node),'off center'])
+            if(node.matches('p,h1,h2')&&getComputedStyle(node).textAlign!=='center')results.push([title(node),'text alignment'])
+          }
+        }else{
+          const offset=(sheet.top+sheet.bottom-height)/2
+          const sky=$('#action.active') ? .048*sheet.height : 0
+          if(Math.abs(offset+sky)>1)results.push(['drawing alignment',offset])
+          for(const node of $$('#org.active p,#org.active .actions a')){
+            if(Math.abs(rect(node).left-copy.left)>1)results.push([title(node),'left alignment'])
+          }
+        }
         for(const btn of buttons)checkTarget(btn)
         for(const link of $$('.chapter.active .actions a'))checkTarget(link)
         // The link to the reading edition appears on keyboard focus.
@@ -84,7 +113,7 @@ try {
   }
   // At 4:3 the waterfront used to cross the longer title on the way back.
   // Sample the drawing itself so changes to either type or timing are covered.
-  await page.setViewportSize({width:1024,height:768})
+  await resize(1024,768)
   await page.emulateMedia({reducedMotion:'no-preference'})
   await page.waitForSelector('.page[data-playing][data-chapter=world]')
   await seek(page,3850)
@@ -105,6 +134,29 @@ try {
     if(coverage)errors.push(['harbor return',ms,'art covers heading'])
   }
   if(!visible)errors.push('Missing heading on return from the harbor')
+  // On a short portrait page the final caption needs more height. Check
+  // even half-transparent frames for a roof crossing the GitHub button.
+  await resize(768,1024)
+  for(const key of ['PageDown','PageUp']){
+    await seek(page,4850)
+    await page.keyboard.press(key)
+    let seen=false
+    for(let ms=40;ms<=1320;ms+=40){
+      await seek(page,40)
+      const covered=await page.evaluate(()=>{
+        const label=document.querySelector('#world.active .copy')
+        if(!label||Number(getComputedStyle(label).opacity)<.05)return null
+        const box=label.querySelector('.start').getBoundingClientRect()
+        const paper=document.querySelector('.paper'),r=paper.getBoundingClientRect()
+        const k=paper.width/r.width
+        const pixels=paper.getContext('2d').getImageData((box.x-r.x)*k,(box.y-r.y)*k,box.width*k,box.height*k)
+        return pixels.data.some((value,j)=>j%4===3&&value>84)
+      })
+      if(covered!==null)seen=true
+      if(covered)errors.push(['portrait harbor',key,ms,'art covers button'])
+    }
+    if(!seen)errors.push(['Missing portrait button',key])
+  }
   for(const problem of errors)console.log(problem)
   console.log(engine,views.length,'viewports,',views.length*scenes.length,'illustrations,',views.length*2,'panel states,',errors.length,'issues')
   if(errors.length)process.exitCode=1

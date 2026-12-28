@@ -2,7 +2,8 @@
 // not replace reviewing the motion on the page.
 import {strict as assert} from 'node:assert'
 import * as p from '../src/ink/paths.js'
-import {movement,interrupt} from '../src/ink/scenes/plan.js'
+import {movement,interrupt,annotation} from '../src/ink/scenes/plan.js'
+import {caption} from '../src/ink/scenes/vision-board.js'
 import {foremanPose,notePose} from '../src/ink/scenes/plan-crew.js'
 import {frame,envelopeAt,hitsLetter} from '../src/ink/scenes/org.js'
 import {dialogue} from '../src/ink/scenes/review-beats.js'
@@ -22,8 +23,18 @@ const near=(x,y)=>assert(Math.abs(x-y)<1e-5,`${x} ≠ ${y}`)
 
 assert.equal(frame(state(.6)).pose.turn,0)
 assert.equal(frame(state(1.48)).pose.turn,1)
-assert.equal(frame(state(2.2)).pose.annoyed,1)
-assert.equal(frame(state(3.21)).pose.annoyed,0)
+const miss=frame(state(1.7)).blocks.red
+for(const t of [1.73,2.2,2.49,2.63]){
+  assert.deepEqual(frame(state(t)).blocks.red,miss,'The T is still wedged sideways')
+  assert.equal(frame(state(t)).pose.annoyed,0,'Leave a beat before the reaction')
+}
+assert.equal(frame(state(1.91)).pose.glance,0)
+assert.equal(frame(state(2.18)).pose.glance,1)
+assert.equal(frame(state(2.31)).pose.blink,1)
+assert.deepEqual(frame(state(2.95)).blocks.red,miss)
+assert.equal(frame(state(2.95)).pose.annoyed,1)
+assert(frame(state(3.21)).blocks.red[1]<miss[1])
+assert.equal(frame(state(3.78)).pose.annoyed,0)
 for(const start of [14.95,26.95,38.95]){
   let last
   for(let i=0;i<96;i++){
@@ -35,6 +46,23 @@ for(const start of [14.95,26.95,38.95]){
     last=letter
   }
 }
+// The two margin notes leave with their arrows. Plans stay signed even
+// after the note fades. Folding the paper cannot bring the note back.
+function writing(draw,s){
+  const marks=[]
+  draw({...p,C:{},fade:(a,paint)=>{if(a>0)paint()},group:(x,y,r,k,paint)=>paint(),
+    line:()=>marks.push('line'),write:word=>marks.push(word)},s)
+  return marks
+}
+assert.deepEqual(writing(caption,state(1.7)),['you.','line','line'])
+assert.deepEqual(writing(caption,state(2.6)),[])
+assert.deepEqual(writing(caption,{...state(1),still:true}),[])
+assert(writing(annotation,state(2.4)).includes('gap.'))
+const signed=['plan.md','plan.md','line']
+assert.deepEqual(writing(annotation,state(4)),signed)
+assert.deepEqual(writing(annotation,{...state(2.7),still:true}),signed)
+assert.deepEqual(writing(annotation,{...state(1.9),labelTime:5}),signed)
+
 const marks=(t,pauses,pack=0)=>{
   const s={...state(t),pauses,pack,leave:pack}
   return notePose(p,s,movement(p,s))

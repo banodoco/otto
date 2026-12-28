@@ -54,7 +54,11 @@ function pencilGrain() {
 
 export function createBrush(context, resolution=1) {
   let ctx=context,scale=resolution, pattern
-  const paths=makePaths()
+  // Fast movement uses a longer step along the same curves. Keep this
+  // cache separate so the next resting pose and printed layers stay sharp.
+  const fine=makePaths(),moving=makePaths(1.72)
+  let quick=false
+  const paths=d=>quick&&ctx===context?moving(d):fine(d)
   const layers=new Map()
   const screen=impressions(context,surface)
   const swatches=new WeakMap()
@@ -114,7 +118,7 @@ export function createBrush(context, resolution=1) {
     }
     ctx.fillStyle=col
     ctx.fill(g.path)
-    if(grain>0 && g.r-g.l>4 && g.b-g.u>4) {
+    if(grain>0 && g.r-g.l>4 && g.b-g.u>4 && (!quick||ctx!==context||g.len>130)) {
       if(!pattern)pattern=ctx.createPattern(pencilGrain(),'repeat')
       const a=ctx.globalAlpha
       ctx.globalAlpha=a*clamp(grain)
@@ -291,11 +295,12 @@ export function createBrush(context, resolution=1) {
     }
     return pattern
   }
-  function on(surface,paint){
-    const owner=ctx
+  function on(surface,paint,fast=false){
+    const owner=ctx,previous=quick
     ctx=surface
+    quick=fast
     if(ctx===context)screen.begin()
-    try {paint()} finally {ctx=owner}
+    try {paint()} finally {ctx=owner;quick=previous}
   }
   function accept(pictures){
     for(const [key,img] of pictures){

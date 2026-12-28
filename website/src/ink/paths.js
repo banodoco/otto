@@ -11,7 +11,7 @@ export function ease(time,start=0,duration=1) {
 }
 
 const tokens = /[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi
-function walk(d, add) {
+function walk(d, add, stride) {
   if(typeof d !== 'string'){
     if(typeof d[0] !== 'number'){
       for(const [x,y] of d) add(x,y)
@@ -50,7 +50,7 @@ function walk(d, add) {
       const x2=simple?a:coordinate(x,rel), y2=simple?b:coordinate(y,rel)
       const x3=cubic?coordinate(x,rel):x2, y3=cubic?coordinate(y,rel):y2
       const perimeter=hypot(x1-x,y1-y)+hypot(x2-x1,y2-y1)+hypot(x3-x2,y3-y2)
-      const count=min(300,max(4,ceil(perimeter/5.15)))
+      const count=min(300,max(4,ceil(perimeter/(5.15*stride))))
       for(let j=1;j<=count;j++) {
         const k=j/count, h=1-k
         if(cubic) {
@@ -69,7 +69,7 @@ function walk(d, add) {
   }
 }
 
-function prepare(d) {
+function prepare(d,stride) {
   // Ink guided by arc length. Small irregularities have no clock.
   const path = new Path2D()
   let x=0,y=0, s=0
@@ -82,7 +82,7 @@ function prepare(d) {
     }else{
       const len=hypot(a-x,h-y)
       if(len>0){
-        const N=min(300,max(1,ceil(len/5.72)))
+        const N=min(300,max(1,ceil(len/(5.72*stride))))
         for(let i=1;i<=N;i++) {
           pts.push({x:mix(x,a,i/N),y:mix(y,h,i/N),s:s+len*i/N,move:false})
         }
@@ -90,7 +90,7 @@ function prepare(d) {
       }
     }
     x=a; y=h
-  })
+  },stride)
   const phase=pts.length ? sin(pts[0].x*.027 + pts[0].y*.015)*3.1 : 0
   let j=0
   for(const z of pts) {
@@ -110,7 +110,7 @@ function prepare(d) {
 
 // Curves for articulated poses keep changing. Keep the commonly used subset
 // across frames and recycle the least-used generation as a unit.
-export function makePaths() {
+export function makePaths(stride=1) {
   let current = new Map(), prev = new Map()
   function get(d) {
     if (d && d.path && d.pts) return d
@@ -118,8 +118,8 @@ export function makePaths() {
     const cached=current.get(key)
     if(cached) return cached
     let shape=prev.get(key)
-    if(!shape) shape=prepare(d)
-    if(current.size>=2300){prev=current;current=new Map()}
+    if(!shape) shape=prepare(d,stride)
+    if(current.size>=2300/stride){prev=current;current=new Map()}
     current.set(key,shape)
     return shape
   }

@@ -83,14 +83,16 @@ export function books(p) {
   book(p, 124, 431, .039, 1.07, C.blue, C.sky)
   book(p, 132, 406, -.012, 1.02, C.gold, C.sun)
   book(p, 143, 381, .004, .96, C.red, C.coral)
-  caption(p)
 }
 
-export function caption(p, q = 1) {
+export function caption(p, s, q = 1) {
+  if(s.still)return
   const { C, group, write, line, ramp } = p
-  group(153, 125, -.26, 1, () => write('you.', 0, 0, 31, q * 1.9))
-  line('M198 137 Q222 153 212 192', 3.4, C.ink, ramp(q, .5, .34))
-  line('M202 177 L212 193 L224 178', 3.5, C.ink, ramp(q * 100, 82, 18))
+  p.fade(1-p.ease(s.t,2.15,.42),()=>{
+    group(153, 125, -.26, 1, () => write('you.', 0, 0, 31, q * 1.9))
+    line('M198 137 Q222 153 212 192', 3.4, C.ink, ramp(q, .5, .34))
+    line('M202 177 L212 193 L224 178', 3.5, C.ink, ramp(q * 100, 82, 18))
+  })
 }
 
 // A crayon crossing the bank from corner to corner, doubling back at the
@@ -343,6 +345,7 @@ export function boat(p, s, hit, surface = surfaceAt(s.t), flow = 0) {
 export function board(p, s, hit) {
   const { t } = s
   p.layer('vision:easel', () => easel(p), [75, 4, 878, 471])
+  if(!s.hideCaption)caption(p,s)
   const paint = time => {
     landscape(p, time, true)
     route(p, time)

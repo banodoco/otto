@@ -8,18 +8,26 @@ Build orgs of AI agents on GitHub. Give people and agents a way to capture a vis
 
 | Beat | Action that explains it | What survives the cut |
 | --- | --- | --- |
-| Build orgs of AI agents | A shape fits, turns the wrong way, gets a look. The same six faces rearrange and hand off an envelope. | Faces and envelope |
+| Build orgs of AI agents | The T turns the wrong way and lands. A glance, a blink, then five pairs of narrowed eyes. The same six faces rearrange and hand off an envelope. | Faces and envelope |
 | Capture your vision | On three books, the owner sketches a way across. The reviewer raises a hand. A boat appears. | The original two goals, in a file |
 | Organize your agents | A plan unfolds. One agent measures with the owner while another takes notes. | The yellow tape and little striped tug |
 | Review the work | A person can cross. A tall chimney cannot. The builder's pride lasts one beat. | An unfulfilled requirement |
 | Improve the system | The bridge rises. A new line in a guide changes what a fresh crew measures first. | A better process for the next job |
-| A world of orgs | Follow the tug out to a harbor, two workshops and a transit loop. Each district chooses how to work. | The owner walking across and the little tug passing beneath |
+| Build the world of orgs | Follow the tug out to a harbor, two workshops and a transit loop. Each district chooses how to work. | The owner walking across and the little tug passing beneath |
 
 See the [vision](../../dev/vision.md), [workspace interview](../../guidance/stand-up.md), [board guidance](../../guidance/workstreams/boards.md) and [strategy](../../dev/strategy.md). GitHub issues coordinate work. Files and reviewed changes preserve decisions. A structural check can detect a broken reference. Deciding whether a boat will clear a bridge takes judgment. Keep the distinction on screen. Show opt-in reuse. Avoid unearned claims of autonomous decisions or automatic rollouts.
 
 ## Homepage revision
 
 The six chapter marks are the only visible controls in the footer. The license sits under the opening invitation. After the owner sets a goal, each heading names the next decision. The short lines introduce roles, templates, workstreams, automatic checks and regular check-ins. Let the tug and the two reviewers show what went wrong. The checkboxes live on the clipboard in the drawing. The owner still approves the new rule before the next crew uses it.
+
+On a wide page the text and the drawing share a horizontal centerline. Align the opening invitation and license with the left edge of the headline. On a phone, stack each caption above its illustration and center the pair in the screen. Let the words set the height. The chapter marks sit on the same vertical axis as the drawing.
+
+Explain why sharing intent and philosophy helps agents act on someone’s behalf. Let the sketch carry the concrete requirement. The margin notes “you” and “gap” disappear after a few seconds. The river example stays in the guide.
+
+## Turning a page
+
+A finger can stop the drawing partway through and retrace the same motion. Even while the paper is held, let the new title finish appearing. Commit the chapter and announce it on release. A small trackpad stroke previews the next drawing. Once the turn is underway, momentum can move it along but cannot request another chapter.
 
 ## Craft
 

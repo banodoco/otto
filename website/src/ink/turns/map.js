@@ -24,7 +24,7 @@ function stand(p,s,u,hit){
       book(p,mix([124,132,143][i],330,drift),mix([431,406,381][i],343,drift)-16*sin(drift*PI),[.039,-.012,.004][i]-.27*sin(PI*drift),
         [1.07,1.02,.96][i]*z,[C.blue,C.gold,C.red][i],[C.sky,C.sun,C.coral][i])
     }
-    caption(p,1-ease(u,0,.137))
+    caption(p,s,1-ease(u,0,.137))
     const fold=ease(u,0,.3)
     const size=1-fold
     if(size>.003){
@@ -213,7 +213,7 @@ export function draw({show,ink,low,high,u,back}) {
   })
   if(f>=1){
     show(1,null,1,{
-      t,arrival:high.arrival||high.t>1.17||u<.95,board:boarding(u),
+      t,labelTime:back?high.t:t,arrival:high.arrival||high.t>1.17||u<.95,board:boarding(u),
       leave:rewind?.leave??high.leave,pack:rewind?.pack,ambient:rewind?.ambient,
       unpluck:back?ease(1-raw,0,.108):0
     })

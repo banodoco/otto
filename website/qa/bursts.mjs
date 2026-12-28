@@ -1,4 +1,5 @@
 import {strict as assert} from 'node:assert'
+import {advanceTurn,pull,push,release} from '../src/ink/drive.js'
 import {WheelBurst} from '../src/ink/gestures.js'
 
 // Recorded shape of the trackpad regression. The compositor swallowed two
@@ -58,4 +59,46 @@ assert.deepEqual(play([...picked,[5401.9,19],[5461.2,16],[5524.2,14],[5614,10],[
 assert.deepEqual(play([...picked,[5465,120]]),[1,1])
 assert.deepEqual(play([...picked,[5388,-55]]),[1,-1])
 assert.deepEqual(play([...picked,[5832,18],[5868,14],[5894,9],[6000,72]]),[1,1])
+// A resting finger holds an exact drawing regardless of the screen's
+// refresh rate. Rewind, release and interruption use the same timeline.
+for(const fps of [24,30,60,90,120]){
+  const frame=trip=>advanceTurn(trip,1/fps)
+  const wait=trip=>{for(let i=0;i<fps;i++)frame(trip)}
+  const drag={q:0,sign:1}
+  pull(drag,200,'touch',800)
+  frame(drag)
+  assert(drag.q>0&&drag.q<.5)
+  wait(drag)
+  assert(Math.abs(drag.q-.5)<.00001)
+  pull(drag,20,'touch',800)
+  wait(drag)
+  assert(Math.abs(drag.q-.05)<.00001)
+  release(drag,-1,'cancel')
+  wait(drag)
+  assert.equal(drag.q,0)
+  const light={q:0,sign:1}
+  pull(light,6,'wheel',800)
+  frame(light)
+  assert(light.q>0)
+  wait(light)
+  assert.equal(light.q,0)
+  // Match the town's ongoing pan through the last fraction of a frame.
+  const harbor={from:4,to:5,q:0,sign:1,duration:1.28}
+  release(harbor,1,'touch')
+  for(let i=0;i<fps&&harbor.q<1;i++)frame(harbor)
+  assert.equal(harbor.q,1)
+  assert(Math.abs(harbor.velocity*harbor.duration-1)<.12)
+  assert(harbor.extra>=0&&harbor.extra<1/fps)
+  const tick={q:0,sign:1},flick={q:0,sign:1}
+  for(const trip of [tick,flick])release(trip,1,'wheel')
+  push(tick,42,800)
+  push(flick,500,800)
+  for(let i=0;i<fps*.3;i++){frame(tick);frame(flick)}
+  assert(tick.q<flick.q&&flick.q<1)
+  release(flick,-1,'wheel')
+  wait(flick)
+  wait(tick)
+  assert.equal(flick.q,0)
+  assert.equal(tick.q,1)
+}
 console.log('Passed single and repeated gestures, momentum, reversal and chapter selection')

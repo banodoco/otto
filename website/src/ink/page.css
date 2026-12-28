@@ -17,8 +17,8 @@
   --u:min(1vw,1.93dvh,22px);
   --edge:calc(3.75 * var(--u));
   --pad:var(--edge);
-  --head:clamp(64px,11.8dvh,154px);
-  --foot:clamp(62px,11.3dvh,140px);
+  --head:clamp(63px,11.55dvh,147px);
+  --foot:var(--head);
   --title:calc(var(--u) * 7.42);
   --body:clamp(17px,calc(var(--u) * 1.84),38px);
   --nav:clamp(16px,calc(var(--u) * 1.5),28px);
@@ -107,7 +107,8 @@ main {position:relative;isolation:isolate}
 .copy {position:relative;width:45%;pointer-events:none}
 /* Readers can select the words. Empty space beside them belongs to the
    drawing, including the quay on the left of the last spread. */
-.chapter:not([inert]) .copy > * {pointer-events:auto;width:fit-content}
+.copy > * {width:fit-content}
+.chapter:not([inert]) .copy > * {pointer-events:auto}
 h1,h2 {
   font-variation-settings:"opsz" 32;
   color:#0a0908;
@@ -138,7 +139,7 @@ h1,h2 {
   text-underline-offset:.14em;
 }
 .actions {gap:1.43em;margin-top:calc(1.12*var(--space));font-size:calc(.87 * var(--body))}
-#org .actions {flex-direction:column;gap:.63em;width:fit-content;max-width:100%}
+#org .actions {flex-direction:column;align-items:flex-start;gap:.63em;width:fit-content;max-width:100%}
 .license {
   font-size:max(14px,.85em);font-weight:530;
   color:#524a3e;letter-spacing:-.02em;
@@ -177,12 +178,18 @@ blockquote span:first-child {text-indent:-.45em}
 #action {--scene-size:.916;--fit:57.6%;--centre:69.3%}
 #review {--scene-size:1;--fit:57.6%;--centre:69.4%}
 #improve {--scene-size:.926;--fit:58.1%;--centre:69.2%}
-#world {--scene-size:.928;--fit:65%;--centre:66%}
+#world {--scene-size:.7;--fit:62%;--centre:68%}
 #improve p {max-width:17.85em}
 #world p {max-width:15.9em}
 .still {
-  left:var(--centre);width:var(--fit);transform:translateX(-50%);
-  background-position:center;background-repeat:no-repeat;background-size:contain;
+  inset:50% auto auto var(--centre);
+  width:var(--fit);aspect-ratio:5/4;max-height:100%;
+  transform:translate(-50%,-50%);
+  background:center/contain no-repeat;
+}
+/* The river drawing has an extra strip of sky above the tape. */
+@media (aspect-ratio > 11/10) {
+  #action .still {translate:0 -4.8%}
 }
 .stage {left:32%;right:.8%}
 html:not(.reading):not([data-zoomed]) :is(.page,.stage) {touch-action:pan-x pinch-zoom}
@@ -228,14 +235,14 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 #pause[aria-pressed=false] svg path+path,#pause[aria-pressed=true] svg path:first-child {display:none}
 
 @media (max-height:550px) and (min-aspect-ratio:11/10) {
-  :root {--head:46px;--foot:46px;--body:max(13px,calc(var(--u)*2.15));--nav:15px;--space:calc(1.85*var(--u))}
+  :root {--head:46px;--body:max(13px,calc(var(--u)*2.15));--nav:15px;--space:calc(1.85*var(--u))}
   .brand {min-width:60px}
   .button {min-height:40px;padding:.62em .85em}
 }
 
 @media (min-aspect-ratio:11/10) and (max-width:830px) {
   :root {--body:clamp(13px,calc(2.02 * var(--u)),16px)}
-  #world {--fit:59%;--centre:69.5%}
+  #world {--scene-size:.76;--fit:59%;--centre:69.5%}
   #improve p {max-width:16.5em}
 }
 
@@ -248,33 +255,35 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
     --nav:clamp(14px,calc(3.92 * var(--u)),20px);
     --space:calc(4.1*var(--u));
     --pad:max(calc(5.85*var(--u)),5.4vw);
-    --head:clamp(57px,8.5dvh,100px);
-    --foot:clamp(56px,8.3dvh,98px);
+    --head:clamp(56px,8.4dvh,99px);
   }
   .page {max-width:calc(151 * var(--u))}
   .page::before,.page::after {background-size:18px 18px;opacity:.34}
   header nav {gap:calc(4.5*var(--u))}
   .brand {width:calc(17.6*var(--u));min-width:60px}
-  /* A constant paper origin keeps the cast in place during each turn.
-     The license line needs extra room on shorter portrait screens. */
-  main {display:grid;--caption:clamp(41%,calc(54 * var(--u) + 52px),46%)}
-  main,.chapter {grid-template-rows:var(--caption) minmax(0,1fr)}
-  .stage {inset:0;position:relative;grid-row:2}
+  /* Center each caption and its drawing together. The drawing can shrink
+     on short screens, while the words and tap targets keep their size. */
+  .stage {inset:0}
   .hotspots:has(:focus-visible)::after {
-    left:50%;max-width:96%;bottom:0;top:auto;
+    position:fixed;left:50%;max-width:96%;bottom:calc(.81 * var(--foot));top:auto;
     transform:translateX(-50%);font-size:clamp(14px,3.8vw,18px);
   }
-  .hotspots:has(:is([data-action=measure],[data-action=hello]):focus-visible)::after {
-    top:0;bottom:auto;
+  .chapter {
+    flex-direction:column;justify-content:center;padding:0;
+    --gutter:clamp(10px,19dvh - 31vw,38px);
+    gap:var(--gutter);
   }
-  .chapters {height:100%}
-  .chapter {display:grid;padding:0}
-  .copy {grid-row:1;width:auto;margin-inline:var(--pad)}
+  #action {gap:max(0px,var(--gutter) - 3.8vw)}
+  .copy {flex:none;align-self:stretch;width:auto;margin-inline:var(--pad);text-align:center}
+  .copy > * {margin-inline:auto}
+  #world {--scene-size:.91}
+  #org .actions {align-items:center}
   .copy p,#improve p,#world p {max-width:24em}
   blockquote {font-size:1.11em}
-  .still {position:relative;grid-row:2;inset:0;transform:none;width:100%;height:100%}
+  .still {position:relative;inset:auto;transform:none;width:97.3%;min-height:0}
   .actions {font-size:max(15px,.91em);gap:1.38em}
   .button {--shadow:1px}
+  .page footer {justify-content:center}
   .progress {gap:.5em}
   .number {letter-spacing:-.036em;font-size:.88em}
   .steps a {width:clamp(28px,7.6vw,36px)}
@@ -300,13 +309,12 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   .steps a[aria-current]::after {border-top-width:7px}
 }
 @media (max-height:665px) and (max-aspect-ratio:11/10) {
-  main {--caption:max(46%,200px)}
   :root {--title:calc(13.45*var(--u));--space:calc(2.9*var(--u))}
   .button {min-height:41px;padding:.63em .86em}
   #org .actions {gap:.32em}
 }
 @media (max-height:590px) and (max-aspect-ratio:11/10) {
-  :root {--head:50px;--foot:46px;--body:clamp(14px,5vw,15px);--space:calc(2.4*var(--u))}
+  :root {--head:48px;--body:clamp(14px,5vw,15px);--space:calc(2.4*var(--u))}
   #org {--scene-size:.96}
 }
 @media (prefers-reduced-motion:reduce) {
@@ -315,14 +323,8 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 
 /* The stage builds on a normal illustrated article. The same stills are
    present on a deep link while ink and motion are being initialized. */
-.animated .still {
-  width:1px;
-  height:1px;
-  left:0;
-  top:0;
-  overflow:hidden;
-  clip-path:inset(50%);
-}
+/* Keep the print in the layout. Its bounds register the live illustration. */
+.animated .still {opacity:0}
 .starting[data-start="0"] #org .still {background-image:url('/stills/opening.webp')}
 .reading #org .still {background-image:url('/stills/org.webp')}
 @media (prefers-reduced-motion:reduce) {
@@ -345,7 +347,7 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 .reading .copy {opacity:1!important;transform:none!important}
 .reading .chapter {min-height:min(95svh,73vw);padding-block:3.5em}
 .reading header {height:var(--head)}
-.reading .chapter .still {top:8%;bottom:8%}
+.reading .chapter .still {top:8%;bottom:8%;aspect-ratio:auto;transform:translateX(-50%)}
 .reading .chapter + .chapter {border-top:1px solid #251f1723}
 .reading .secondary {text-decoration-thickness:1.75px}
 @media (max-aspect-ratio:11/10), (max-width:740px) {
@@ -363,13 +365,16 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   .reading .chapter {
     display:flex;
     flex-direction:column;
-    align-items:flex-start;
+    align-items:center;
     justify-content:center;
     padding:1.55em 0;
     min-height:auto;
     gap:1.4em;
   }
-  .reading .copy {width:auto;margin-inline:var(--pad)}
+  .reading .copy {width:auto;margin-inline:var(--pad);align-self:stretch;text-align:center}
+  .reading .copy > * {margin-inline:auto}
+  .reading #org .actions {align-items:center}
+  .reading #world {--scene-size:.91}
   .reading .chapter .still {position:relative;inset:auto;transform:none;width:100%;height:auto;aspect-ratio:5/4}
   .reading main {display:block}
 }

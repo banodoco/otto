@@ -45,7 +45,7 @@ export function draw({show,ink,low,high,u,back}){
     if(v>.411&&v<.82)mug(p,s,v,high,state)
     folds(p,s,a,v,f)
     banksAndWater(p,s,a,v,high)
-    if(v<.276)annotation(p,{t:mix(1.9,1.18,ease(v,.031,.245))},'gap')
+    if(v<.276)annotation(p,{t:mix(1.9,1.18,ease(v,.031,.245)),labelTime:t},'gap')
     boat(p,s,v,high,state)
     foreman(p,s,a,v,m,high,state)
     lineUp(p,s,v,m)

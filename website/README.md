@@ -13,7 +13,7 @@ npm ci
 npm run dev -- --port 4250
 ```
 
-Open [the introduction](http://localhost:4250/). Scroll, swipe or pick one of the six chapter marks. The arrow keys, Page Up, Page Down, Space and Shift+Space move through the story. Home and End take you to the bookends. Select the Otto logo to go back to the start. A reversal during a turn retraces the same motion. An explicit choice goes straight to the requested page.
+Open [the introduction](http://localhost:4250/). Scroll, swipe or pick one of the six chapter marks. The arrow keys, Page Up, Page Down, Space and Shift+Space move through the story. Home and End take you to the bookends. Select the Otto logo to go back to the start. On a touchscreen, hold a drawing halfway through a turn or drag it back to keep your place. The first light movement of a trackpad previews the turn. A reversal retraces the same motion. An explicit choice goes straight to the requested page.
 
 | Chapter | Try this |
 | --- | --- |
@@ -22,7 +22,7 @@ Open [the introduction](http://localhost:4250/). Scroll, swipe or pick one of th
 | [Organize your agents](http://localhost:4250/#action) | Pluck the tape while the reviewer writes. |
 | [Review the work](http://localhost:4250/#review) | Watch the walker and the tug. Tap the bridge to try the crossing again. |
 | [Improve the system](http://localhost:4250/#improve) | Follow the owner to the guide. Try a different boat at the drawing board. |
-| [A world of orgs](http://localhost:4250/#world) | Visit the port, the workshop and the railway. Each tries the measurement in a different way. |
+| [Build the world of orgs](http://localhost:4250/#world) | Visit the port, the workshop and the railway. Each tries the measurement in a different way. |
 
 Hover or tap the characters. Tab reaches each chapter’s main actions. Escape pauses or resumes the drawings on the homepage. While paused, subsequent chapters use their key drawings. The site honors reduced motion and includes an [illustrated article](http://localhost:4250/?read) that also works with JavaScript disabled.
 
@@ -56,8 +56,8 @@ node qa/startup.mjs
 npm run measure
 ```
 
-- `npm test` exercises actor timing, navigation, gesture tails, keyboard focus, interactions, touch, modal prompts, reduced motion and fallbacks.
-- `npm run measure` records real browser frame intervals, draw times, long tasks and layout shifts. `qa/startup.mjs` measures a cold load and the first turn. `SYNC=1` tests the path without background preparation. When frames run long, the animated page can paint a smaller canvas for the rest of the turn. The final pose always uses the full drawing resolution.
+- `npm test` exercises actor timing, disappearing notes, navigation, held and canceled drags, gesture tails, keyboard focus, interactions, touch, modal prompts, reduced motion and fallbacks.
+- `npm run measure` records real browser frame intervals, draw times, long tasks and layout shifts. `qa/startup.mjs` measures a cold load and the first turn. `SYNC=1` tests the path without background preparation. Fast gestures can use a smaller canvas while the crew runs, the bridge goes up or the harbor opens. Other turns can adapt when frames run long. The final pose always uses the full drawing resolution.
 - For rendering receipts use `VIEW=1440x900 FPS=30 npm run film`. Add `MODE=cuts` for all five turns in both directions. Use `npm run film:guide` for the separate scrolling guide. The film steps the actual page clock for each captured frame. Use the timing tests for performance.
 - `npm run posters` refreshes the sixteen WebP prints from the drawing code. Run it before a release if a key drawing changes, then rebuild.
 
@@ -66,7 +66,7 @@ npm run measure
 [Direction](design/DIRECTION.md), [the guide](design/HOW.md) and [review decisions](design/REVIEWS.md) explain the narrative and the tradeoffs. The illustrations are drawn in JavaScript. The canvas uses 1000 by 800 paper coordinates, with four main parts.
 
 - `src/ink/scenes/` contains the six casts, poses and local actions. The renderer reuses scenery and textures while animating the eyes, feet, hands, props and water.
-- `src/ink/turns/` moves the same cast and props between scenes. The duration and the exact moment the incoming clock begins are in `src/ink/timing.js`.
+- `src/ink/turns/` moves the same cast and props between scenes. The keyboard timing and the moment each drawing comes alive are in `src/ink/timing.js`. Touch and wheel gestures use `src/ink/drive.js` to move through the same poses.
 - `src/ink/main.js` owns the clock, input, accessible action targets and per-visit state. The HTML holds all editorial text and links. `src/directory.js` handles prompts, copying and focus in the GitHub panel.
 - `src/how/` draws and operates the desk, the file reader and three example orgs. `press.mjs` prints the example and bundles the ZIP at build time.
 

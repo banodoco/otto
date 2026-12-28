@@ -279,9 +279,8 @@ function open(p,letter,u,s,hit,back) {
   const sweep = ramp(u,.834,.115)+.1*sin(PI*ease(u,.826,.059))
   const drawing = back ? s : {...s,t:mix(-.13,s.t,sweep)}
   if (u>=locked) {
-    // Reuse the seated scene's easel as soon as the legs settle. Keep
-    // its upper-left corner out so we can finish writing “you.” by hand.
-    p.clip([0,202,256,202,256,0,1000,0,1000,800,0,800,0,202],()=>board(p,drawing,hit))
+    // The presenter writes the margin note independently during this turn.
+    board(p,{...drawing,hideCaption:true},hit)
     return
   }
   const legs = ease(u,.685,.11) + .088*sin(PI*ease(u,.775,.076))
@@ -320,7 +319,7 @@ function pop(p,u,s,hit) {
     p.ctx.translate(-198,-379)
     presenter(p,s.t,hit,extend,s)
   })
-  caption(p,ramp(u,.821,.128))
+  caption(p,s,ramp(u,.821,.128))
 }
 
 export function message(p,letter,origin,u,s,hit,back) {

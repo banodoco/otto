@@ -91,12 +91,20 @@ export function listen(page, commands) {
     const unit=e.deltaMode===1?20:e.deltaMode===2?innerHeight:1
     if(!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
     e.preventDefault()
-    const direction=wheel.read(e.deltaY*unit,e.timeStamp)
-    if(direction)commands.step(direction)
+    const delta=e.deltaY*unit
+    const direction=wheel.read(delta,e.timeStamp)
+    if(direction)commands.step(direction,'wheel')
+    if(!wheel.used&&Math.abs(wheel.sum)>=4)commands.pull(wheel.sum,'wheel')
+    else if(wheel.used===Math.sign(delta))commands.push(delta)
   },{passive:false})
 
   let touch, suppress=-Infinity
-  const end=()=>{touch=null}
+  function end(){
+    if(touch?.drag)commands.drop(0)
+    touch=null
+  }
+  addEventListener('blur',end)
+  document.addEventListener('visibilitychange',end)
   const chapter=target=>target.closest('a[href^="#"]:not([data-open])')
   function choose(anchor,time){
     wheel.claim(time)
@@ -113,19 +121,37 @@ export function listen(page, commands) {
     if(!touch||e.touches.length!==1||free())return end()
     const dx=Math.abs(e.touches[0].clientX-touch.x)
     const dy=touch.y-e.touches[0].clientY
-    if(dx>12||Math.abs(dy)>12)suppress=e.timeStamp+600
+    if(dx>12||Math.abs(dy)>12){
+      suppress=e.timeStamp+600
+      touch.moved=true
+    }
     if(dx>22&&dx>Math.abs(dy))return end()
-    if(Math.abs(dy)<32||Math.abs(dy)<dx*1.25)return
-    // A finger can land on moving paper but cross the threshold after the
-    // turn settles. Don't carry that stroke into the newly opened chapter.
-    // A reversal or a new touch after landing should work immediately.
-    const direction=Math.sign(dy),turn=touch.turn
-    end()
-    if(direction!==turn)commands.step(direction)
+    if(!touch.drag&&(Math.abs(dy)<5||Math.abs(dy)<dx*1.25))return
+    // A stroke begun while the last page is still landing must not carry
+    // through into another chapter. An intentional reversal is allowed.
+    if(touch.turn){
+      if(Math.abs(dy)>=32&&Math.sign(dy)!==touch.turn){
+        commands.step(-touch.turn,'touch')
+        touch=null
+      }
+      return
+    }
+    touch.drag=true
+    touch.distance=dy
+    commands.pull(dy,'touch')
   },{passive:true})
   page.addEventListener('touchend',e=>{
     const start=touch
-    end()
+    touch=null
+    if(start?.drag){
+      const dy=start.distance
+      const commit=!free()&&!e.touches.length&&Math.abs(dy)>=32
+      commands.drop(commit?Math.sign(dy):0)
+      if(commit||start.moved){
+        suppress=e.timeStamp+450
+        return
+      }
+    }
     // Some mobile browsers discard the compatibility click immediately
     // after a fast flick. A clean tap on a chapter wins over that flick.
     if(!start?.anchor||free()||e.touches.length||e.timeStamp<suppress||e.timeStamp-start.at>560)return

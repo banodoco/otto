@@ -157,11 +157,13 @@ export function annotation(p,s,part='both') {
     write('plan.md',.92,.1,32,q)
     line('M-8 19 Q81 11 162 17',4,C.ink,ramp(t,1.15,.22))
   })
-  if(part==='label') return
-  group(465,86,-.106,1, () => {
-    write('gap.',0,0,36,ramp(t,1.18,.43))
+  if(part==='label'||s.still) return
+  p.fade(1-p.ease(s.labelTime??t,3.54,.42),()=>{
+    group(465,86,-.106,1, () => {
+      write('gap.',0,0,36,ramp(t,1.18,.43))
+    })
+    line('M518 106 Q502 149 507 197 M496 180 L507 198 L519 178',4.2,C.ink,ramp(t,1.56,.34))
   })
-  line('M518 106 Q502 149 507 197 M496 180 L507 198 L519 178',4.2,C.ink,ramp(t,1.56,.34))
 }
 
 export function draw(p,s) {

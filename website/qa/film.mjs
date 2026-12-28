@@ -1,5 +1,5 @@
 // Exports the actual interactive webpage, including DOM copy. The page clock
-// takes one step per frame so recording overhead cannot speed up the acting.
+// advances independently of capture time so encoding cannot slow the acting.
 // performance.mjs measures the separate, unmodified browser clock.
 import {mkdir, writeFile} from 'node:fs/promises'
 import path from 'node:path'
@@ -45,9 +45,14 @@ async function record(duration,events=[]){
       if(key.startsWith('#'))await page.evaluate(selector=>document.querySelector(selector).click(),key)
       else await page.evaluate(key=>document.querySelector('button[data-action="'+key+'"]').click(),key)
     }
-    await page.clock.fastForward(ms-t)
+    // Sample a 60 Hz render loop. A single 33–42 ms jump for each film
+    // frame would make the page think the browser was dropping frames.
+    for(let n=Math.max(1,Math.round((ms-t)*60/1000));n>0;n--){
+      const step=Math.round((ms-t)/n)
+      await page.clock.fastForward(step)
+      t+=step
+    }
     await take()
-    t=ms
   }
   if(errors.length)throw new Error(errors[0])
 }

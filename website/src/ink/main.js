@@ -2,6 +2,7 @@ import {setupDirectory} from '../directory.js'
 import {listen} from './gestures.js'
 import {drawingSpace} from './layout.js'
 import {composition,crossing,turn,arriving,departing} from './turn.js'
+import {advanceTurn,pull,push,release} from './drive.js'
 import {clamp} from './paths.js'
 import {chapters} from './catalog.js'
 
@@ -42,7 +43,7 @@ export function read(pressFactory){
   }
 
   function boot(){
-    const space=drawingSpace(canvas,main,sections)
+    const space=drawingSpace(canvas,sections)
     const buttons=$('.hotspots'),status=$('#status'),counter=$('.number')
     const city={}
 
@@ -162,9 +163,7 @@ export function read(pressFactory){
       }
       $('.read').href='?read#'+sections[i].id
       if(announce){
-        const quote=copies[i].querySelector('blockquote')
         status.textContent=[steps[i].getAttribute('aria-label')+'.',
-          ...(quote?[...quote.children].map(span=>span.textContent):[]),
           copies[i].querySelector('p')?.textContent,
           sections[i].querySelector('.still').getAttribute('aria-label')].filter(Boolean).join(' ')
       }
@@ -178,34 +177,61 @@ export function read(pressFactory){
       buildButtons()
     }
     function turnDirection(){
-      return travel?Math.sign(arriving(travel)-departing(travel)):0
+      if(!travel||travel.preview||travel.device==='cancel')return 0
+      return Math.sign(arriving(travel)-departing(travel))
     }
-    function step(direction) {
+    function drag(distance,device){
+      if(stopped||turnDirection())return
+      const direction=Math.sign(distance)
+      if(travel&&direction&&direction!==travel.to-travel.from)settle(current,false)
+      if(!travel){
+        const target=current.i+direction
+        if(!direction||!sections[target])return
+        go(target,false,false,true)
+      }
+      pull(travel,distance,device,innerHeight)
+    }
+    function drop(direction){
+      if(stopped&&direction)return step(direction)
+      if(travel?.preview!=='touch')return
+      if(direction)step(direction,'touch')
+      else release(travel,-1,'cancel')
+    }
+    function boost(delta){
+      if(travel?.device==='wheel'&&turnDirection()===Math.sign(delta))push(travel,delta,innerHeight)
+    }
+    function step(direction,device) {
+      if(travel&&!turnDirection()&&direction!==travel.to-travel.from)settle(current,false)
       if(travel){
         if(turnDirection()===direction||!travel.near)return
-        travel.sign*=-1
+        release(travel,direction===travel.to-travel.from?1:-1,device)
         controls(arriving(travel))
         setHash(position)
         return
       }
       const target=Math.min(5,Math.max(0,current.i+direction))
       go(target,false)
+      if(travel&&device)release(travel,1,device)
     }
     function settle(v,announce=true){
+      const restore=v===current&&travel?.focused
       travel=null
       current=v
       controls(current.i,announce)
       show(current.i)
+      if(restore&&document.activeElement===document.body){
+        buttons.querySelector('[data-action="'+restore+'"]')?.focus({preventScroll:true})
+      }
     }
-    function go(target,explicit,historyCall=false){
+    function go(target,explicit,historyCall=false,preview=false){
       if(position===target&&!travel)return
-      if(!historyCall)setHash(target,explicit)
+      if(!historyCall&&!preview)setHash(target,explicit)
       // An explicit choice replaces a pending turn. It never chains through
       // intermediate chapters. Keyboard and trackpad reversals use step().
       if(travel){
-        if(target===arriving(travel))return
-        if(target===departing(travel)){
-          travel.sign*=-1
+        if(target===arriving(travel)&&!travel.preview)return
+        if(target===travel.from||target===travel.to){
+          release(travel,target===travel.to?1:-1)
           controls(target)
           return
         }
@@ -221,7 +247,8 @@ export function read(pressFactory){
         if(last===null)last=performance.now()
         travel=turn(current.i,target)
         travel.dest=dest
-        controls(target)
+        travel.focused=focus
+        if(!preview)controls(target)
         sections[target].classList.add('active')
         copies[target].style.opacity=0
         buttons.hidden=true
@@ -231,29 +258,23 @@ export function read(pressFactory){
       redraw()
     }
     function open(key){go(index(key),true)}
-    function transitioning(dt){
+    function updateTurn(dt){
       const trip=travel
-      trip.q=clamp(trip.q+dt/trip.duration*trip.sign)
-      const {advance,outgoing,incoming}=composition(trip)
-      trip.dest.t=advance
-      if(trip.sign>0?trip.q===1:trip.q===0){
+      advanceTurn(trip,dt)
+      const {advance,outgoing,incoming}=composition(trip,dt,space.phone)
+      trip.dest.t=advance+(trip.extra||0)
+      if(!trip.preview&&(trip.sign>0?trip.q===1:trip.q===0)){
         // Returning readers see the same test from its measured pose.
         if(trip.sign>0&&trip.from===4&&trip.to===3){
           trip.dest.action='test'
           trip.dest.when=advance
           trip.dest.count=1
         }
-        space.quality(false)
-        settle(trip.sign>0?trip.dest:current)
-        return false
+        settle(trip.sign>0?trip.dest:current,trip.device!=='cancel')
+        return
       }
-      for(const [i,amount]of [[trip.from,outgoing],[trip.to,incoming]]){
-        const el=copies[i]
-        el.style.opacity=amount
-      }
-      const start=state(current,current.t,false),end=state(trip.dest,advance,false)
-      crossing(space,trip,start,end)
-      return true
+      copies[trip.from].style.opacity=outgoing
+      copies[trip.to].style.opacity=incoming
     }
     function warm(){
       if(warming===space.pen||!window.Worker||!window.OffscreenCanvas||!OffscreenCanvas.prototype.transferToImageBitmap)return
@@ -277,6 +298,25 @@ export function read(pressFactory){
         }catch{ /* Offscreen rendering may be disabled by the embedding page. */ }
       },80)
     }
+    function turnQuality(dt){
+      // Wait for repeated missed frames, or a full missed beat while
+      // scaling the town. Ignore idle tabs and clocks with no drawing cost.
+      const port=travel.edge===4
+      if(!travel.quick&&travel.cost>1){
+        const late=dt>.023&&dt<.17
+        travel.lag=Math.max(0,(travel.lag||0)+(late?1:-1))
+        const remaining=travel.sign>0?1-travel.q:travel.q
+        if((travel.lag>=2||(port&&late&&dt>.031))&&remaining>.24)travel.quick=true
+      }
+      // A fling compresses the run, bridge lift and harbor pullback.
+      // Budget for them from the start. Restore full detail on a hold.
+      if((port||travel.edge===0||travel.edge===2)&&
+          (travel.device==='wheel'||travel.device==='touch'||travel.preview==='touch'&&travel.aim>.08)){
+        travel.quick=true
+      }
+      const held=travel.preview==='touch'&&travel.idle>.18&&Math.abs(travel.aim-travel.q)<.001
+      space.quality(travel.quick&&!held,port)
+    }
     function paint(now){
       frame=0
       if(painted&&(document.hidden||workspaces.open&&!travel&&!resizeNeeded)){last=null;return}
@@ -291,19 +331,16 @@ export function read(pressFactory){
       }
       if(!stopped)time+=dt
       const start=travel&&performance.now()
-      // Wait for repeated missed frames, or a full missed beat while
-      // scaling the town. Ignore idle tabs and clocks with no drawing cost.
-      const port=travel?.edge===4
-      if(travel&&!travel.quick&&travel.cost>1){
-        const late=dt>.023&&dt<.17
-        travel.lag=Math.max(0,(travel.lag||0)+(late?1:-1))
-        const remaining=travel.sign>0?1-travel.q:travel.q
-        if((travel.lag>=2||(port&&late&&dt>.031))&&remaining>.24)travel.quick=true
-      }
-      space.quality(travel?.quick,port)
-      space.clear()
       const turning=!!travel
-      if(!travel||!transitioning(dt)){
+      if(turning)updateTurn(dt)
+      if(travel)turnQuality(dt)
+      else space.quality(false)
+      space.clear()
+      if(travel){
+        const startPose=state(current,current.t,false)
+        const endPose=state(travel.dest,travel.dest.t,false)
+        crossing(space,travel,startPose,endPose)
+      }else{
         if(!turning&&!stopped)current.t+=dt
         const s=state(current)
         space.at(current.i,p=>chapters[current.i].draw(p,s))
@@ -333,7 +370,7 @@ export function read(pressFactory){
       // on the same actor, or its chapter if the gesture needs animation.
       const selected=focus
       stopped=rest
-      if(travel&&rest)settle(visit(arriving(travel)))
+      if(travel&&rest)settle(visit(position))
       if(snap&&rest){current.still=true;current.t=chapters[current.i].still}
       if(!rest)current.still=false
       syncMotion()
@@ -376,7 +413,7 @@ export function read(pressFactory){
     new ResizeObserver(resize).observe(main)
     addEventListener('resize',resize)
     document.fonts?.ready.then(resize)
-    listen(page,{step,open,turnDirection,toggleMotion})
+    listen(page,{step,open,turnDirection,toggleMotion,pull:drag,drop,push:boost})
     syncMotion()
     controls(position)
     space.measure()
@@ -396,7 +433,7 @@ export function read(pressFactory){
       if(compact.matches){
         main.removeAttribute('aria-keyshortcuts')
         main.removeAttribute('aria-description')
-        if(travel)settle(travel.sign>0?travel.dest:current,false)
+        if(travel)settle(travel.to===position?travel.dest:current,false)
         reading=true
         bookmark=current.i
         cancelAnimationFrame(frame)

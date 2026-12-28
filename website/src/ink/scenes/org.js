@@ -71,7 +71,7 @@ function miss(t) {
   const fall=ramp(t,1.06,.345)
   const impact=t-1.405
   const bounce=impact<0 ? 0 : sin(clamp(impact/.225)*PI)
-  const lift=ease(t,1.83,.49)
+  const lift=ease(t,2.185,.49)
   const peak=sin(lift*PI)
   const red=[
     490+98*turn+2*bounce-135*lift,
@@ -81,10 +81,10 @@ function miss(t) {
   return {...stack,red}
 }
 
-function beat(t) {
+function beat(t,live=t) {
   const turn=ease(t,1.09,.32)
   const brace=ease(t,1.1,.26)-ease(t,1.55,.28)
-  const annoyed=ease(t,1.57,.21)-ease(t,2.52,.38)
+  const annoyed=ease(t,1.83,.26)-ease(t,2.58,.36)
   const shock=max(0,t-1.4)
   const shake=sin(shock*32)*13*Math.exp(-shock*8)
   // The cup drops with the hand. The coffee and then the eyes catch up.
@@ -92,15 +92,19 @@ function beat(t) {
   const splash=4*drop*(1-drop)
   const check=ease(shock,.012,.062)-ease(shock,.191,.087)
   const cue=ease(t,2.52,.23)-ease(t,2.83,.24)
-  return {turn,brace,annoyed,shake,splash,check,cue,guard:0,catching:1-ease(t,1.45,.42),u:0}
+  // The T checks Gold's face. A blink from the empty socket is the only
+  // answer for a moment, before the whole row narrows its eyes.
+  const glance=ease(live,1.98,.14)
+  const blink=ease(live,2.24,.058)-ease(live,2.33,.095)
+  return {turn,brace,annoyed,shake,splash,check,cue,glance,blink,guard:0,catching:1-ease(t,1.45,.42),u:0}
 }
 
-function formation(t,type,carrying=false) {
+function formation(t,type,carrying=false,live=t) {
   const base={blocks:layouts[type],pose:beat(4),page:type,lines:1,mail:t,age:4,carrying}
   base.pose.u=1
   if(type!==0 || t>=3.87)return base
   const u=ramp(t,2.79,1.08)
-  const pose=beat(t)
+  const pose=beat(t,live)
   if(carrying){
     pose.guard=guard(t)
     pose.check=pose.splash=0
@@ -145,7 +149,13 @@ function layout(s) {
   const page=s.count?s.count%3:initialCount(s)
   if(s.still)return formation(still,page)
   const t=s.t%cycle, last=(page+2)%3
-  if(!s.count && t<change[0])return formation(t,0,s.t>=cycle)
+  if(!s.count && t<change[0]){
+    // Let the wrong fit sink in after the bounce. Hold just the pose,
+    // leaving the blinks, steam and pointer on the live clock. Recover
+    // the beat over the first conversation, before the next formation.
+    const pause=min(.82,max(0,t-1.82))*(1-ease(t,5.72,7.65))
+    return formation(t-pause,0,s.t>=cycle,t)
+  }
   let since=s.count?s.since:t-change[last]
   let before
   if(s.count && s.prev){
@@ -329,13 +339,14 @@ export function expression(s,name,f,i,mail) {
   let subject=idleTarget
   const peer=ease(glance,3.8,.13)-ease(glance,5.24,.15)
   if(name==='red'){
-    target[0]+=turn*(ease(age,1.93,.12)*229-80)
+    target[0]+=turn*(pose.glance*229-80)
     subject=tween(blocks.courier,blocks.builder,peer)
   }else if(name==='apprentice')subject=tween(blocks.red,blocks.blue,peer)
   else if(name==='blue')subject=tween(blocks.builder,blocks.red,peer)
   else if(name==='gold')subject=blocks.builder
   else subject=tween(idleTarget,blocks[name==='courier'?'builder':'courier'],peer)
-  const cross=name==='red' ? 0 : annoyed
+  // Gold, directly under the long end, notices first.
+  const cross=name==='red' ? 0 : ease(annoyed,[.28,.19,0,.1,.38][i],.60)
   const lid=[.28,.13,.36,0,.53,.74][i] + .10*u
   const worry=name==='red' ? turn*(1-u) : name==='apprentice' ? .48*(1-u) : 0
   const mood={
@@ -346,7 +357,7 @@ export function expression(s,name,f,i,mail) {
     surprise:brace*.68,
     tiltBy:cross*[.014,-.15,.077,.05,.083,0][i]+(name==='red' ? .19*worry : 0),
     brow:[2,-3,1,.3,2,-3][i],
-    shut:name==='red' ? brace*(1-ease(age,1.41,.2)) : 0,
+    shut:name==='red'?brace*(1-ease(age,1.41,.2)):name==='apprentice'?pose.blink:0,
   }
   if(mail?.run && (name===mail.run.from||name===mail.run.to)){
     const {follow,air}=mail.run

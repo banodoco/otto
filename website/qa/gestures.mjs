@@ -98,6 +98,31 @@ async function phone(){
   await swipe(207,442,-87,39)
   await swipe(116,630,-2,-14)
   await inspect(p,seq)
+  // Hold a real drag long enough that a timer-driven turn would have
+  // finished. The ink follows the hand, but the chapter remains uncommitted.
+  const address=p.url()
+  const finger=(type,y)=>event(type,[{id:1,x:194,y}])
+  await finger('touchStart',682)
+  await finger('touchMove',659)
+  await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('#org .copy')).opacity)<.99)
+  await finger('touchMove',532)
+  await p.waitForTimeout(1250)
+  assert.ok(await p.locator('.hotspots').isHidden())
+  assert.ok(await p.locator('.paper').evaluate(canvas=>
+    canvas.width===window.fullSize[0]&&canvas.height===window.fullSize[1]),
+    'Holding a turn restores the full ink resolution')
+  assert.equal(await p.locator('#intent .copy').evaluate(el=>Number(getComputedStyle(el).opacity)),1)
+  assert.equal(p.url(),address)
+  await finger('touchMove',673)
+  await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('#org .copy')).opacity)>.95)
+  await event('touchEnd',[])
+  await inspect(p,seq)
+  assert.equal(p.url(),address)
+  await finger('touchStart',691)
+  await finger('touchMove',523)
+  await event('touchCancel',[])
+  await inspect(p,seq)
+  assert.equal(p.url(),address)
   await swipe(264,705,7,-452,4)
   seq.push('intent')
   assert.ok(await p.locator('.hotspots').isHidden(),'First touch turn is underway')
@@ -138,7 +163,7 @@ async function phone(){
   await swipe(41,12,3,145,10)
   await p.waitForFunction(start=>visualViewport.pageTop<start-30,top,{timeout:2200})
   await inspect(p,seq)
-  console.log('Touch, drift, extra swipes, targets, modal and pinch-to-pan',seq.join(' → '))
+  console.log('Touch, hold, rewind, cancel, drift, extra swipes, targets, modal and pinch-to-pan',seq.join(' → '))
   await p.close()
 }
 try {

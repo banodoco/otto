@@ -101,16 +101,18 @@ export function crossing(p,u){
   const sink=ease(u,.06,.24)
   if(sink<1)p.group(500,y(77,484),0,1,()=>{
     p.ctx.scale(1/pitch,(1-sink)/pitch)
-    for(const h of [-17,-8]){
-      line([-210,h,210,h],4)
-      line([-210,h-.5,210,h-.5],1.5,C.cream)
-    }
-    for(let i=-5;i<=5;i++){
-      const x=i*42
-      p.oval(x,0,5.3,1.97,C.stone,1.65)
-      p.box(x-2.57,-20,5.1,19,C.cream,2.17)
-      p.oval(x,-21,4.35,4.07,C.white,2.3)
-    }
+    p.layer('port:rear',()=>{
+      for(const h of [-17,-8]){
+        line([-210,h,210,h],4)
+        line([-210,h-.5,210,h-.5],1.5,C.cream)
+      }
+      for(let i=-5;i<=5;i++){
+        const x=i*42
+        p.oval(x,0,5.3,1.97,C.stone,1.65)
+        p.box(x-2.57,-20,5.1,19,C.cream,2.17)
+        p.oval(x,-21,4.35,4.07,C.white,2.3)
+      }
+    },[-221,-31,442,41],1.38)
   })
 }
 

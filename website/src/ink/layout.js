@@ -1,13 +1,21 @@
 import {createBrush} from './brush.js'
 
-export function drawingSpace(canvas,main,sections) {
+export function drawingSpace(canvas,sections) {
   const stage=canvas.parentElement
   const ctx=canvas.getContext('2d',{alpha:true})
-  let mm,frame,phone,coordinates,dpr,pen,full
+  let frame,phone,coordinates,dpr,pen,full
   function measure() {
-    mm=main.getBoundingClientRect()
-    frame=stage.getBoundingClientRect()
     phone=getComputedStyle(document.documentElement).getPropertyValue('--device').trim()==='phone'
+    const sheets=sections.map(section=>section.querySelector('.still').getBoundingClientRect())
+    // One canvas spans every pose. On tall screens leave out the unused
+    // paper above and below the drawings, without resizing during a turn.
+    if(phone){
+      const bounds=stage.parentElement.getBoundingClientRect()
+      const top=Math.max(0,Math.floor(Math.min(...sheets.map(s=>s.top))-bounds.top)-8)
+      const bottom=Math.max(0,Math.floor(bounds.bottom-Math.max(...sheets.map(s=>s.bottom)))-8)
+      stage.style.inset=top+'px 0 '+bottom+'px'
+    }else stage.style.removeProperty('inset')
+    frame=stage.getBoundingClientRect()
     full=dpr=Math.min(2.4,devicePixelRatio||1,Math.sqrt(1170000/(frame.width*frame.height)))
     const width=Math.round(frame.width*dpr),height=Math.round(frame.height*dpr)
     if(!pen||width!==canvas.width||height!==canvas.height){
@@ -20,13 +28,13 @@ export function drawingSpace(canvas,main,sections) {
         pen=createBrush(ctx,quality)
       }
     }
-    coordinates=sections.map((section,i)=>{
-      const css=getComputedStyle(section)
-      const w=parseFloat(css.getPropertyValue('--fit'))*.01
-      const x=parseFloat(css.getPropertyValue('--centre'))*.01*mm.width+mm.left-frame.left
-      const scale=Math.min(frame.width*(phone? .973:1)/1000,(phone?.98:1)*frame.height/800,phone?Infinity:w*mm.width/1000)
-      const left=phone? (frame.width-scale*1000)/2:Math.min(frame.width-scale*1000,Math.max(0,x-scale*500))
-      return {k:scale,x:left,y:(frame.height-scale*800)/2}
+    // Measure the six paper frames on resize only. Drawings, pointer
+    // targets and keyboard rings all follow the same interpolated layout.
+    coordinates=sheets.map(box=>{
+      const k=Math.min(box.width/1000,box.height/800)
+      const x=box.left-frame.left+(box.width-k*1000)/2
+      const y=box.top-frame.top+(box.height-k*800)/2
+      return {k,x,y}
     })
     return phone
   }
@@ -38,7 +46,7 @@ export function drawingSpace(canvas,main,sections) {
     // Sample its paper and pencil together to avoid shimmer in the water.
     if(quick&&frame.width*full>810) {
       ratio=port
-        ?Math.max(600/frame.width,Math.min(full*.63,764/frame.width))
+        ?Math.max(626/frame.width,Math.min(full*.7,800/frame.width))
         :Math.max(728/frame.width,Math.min(full*.8,944/frame.width))
     }
     if(dpr===ratio)return
@@ -59,7 +67,7 @@ export function drawingSpace(canvas,main,sections) {
     const draw=c=>{
       c.save()
       c.setTransform(k,0,0,k,x,y)
-      pen.on(c,()=>paint(pen))
+      pen.on(c,()=>paint(pen),dpr!==full)
       c.restore()
     }
     if(opacity>=1)return draw(ctx)
