@@ -68,7 +68,9 @@ class GitMirror:
             fcntl.flock(handle, fcntl.LOCK_EX)
             self._git("init", "--quiet", "--bare")
             self._git("config", "remote.origin.url", self.remote)
-            self._git("fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head",
+            # A connection that moves nothing is given up, so REST can answer instead.
+            self._git("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
+                      "fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head",
                       "--filter=blob:none", "origin", *REFSPECS)
 
     def _git(self, *args: str) -> str:
@@ -78,9 +80,9 @@ class GitMirror:
                 errors="replace", timeout=TIMEOUT, check=False,
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise MirrorError(f"git {args[0]} could not complete") from exc
+            raise MirrorError("git could not complete") from exc
         if result.returncode:
-            raise MirrorError(f"git {args[0]} failed (exit {result.returncode})")
+            raise MirrorError(f"git failed (exit {result.returncode})")
         return result.stdout
 
     def branches(self, since: datetime) -> list[tuple[str, str, str]]:
