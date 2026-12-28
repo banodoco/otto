@@ -21,12 +21,13 @@ from otto.config import load_workspace
 from otto.declarations import StateRead
 from otto.hosts.schedule import plan_schedule
 from otto.skills.documents import read_document
+from otto.task_events import TaskEventStore
 from otto.transitions import invoke
 from otto.views import load_views
 from test_boards import comment
 from test_delivery_qualification import PUBLICATION, coverage
 from test_dispatch_admission import DISPATCHER, HOLDER, ORCH, WORKER2, admitted, card
-from test_dispatch_commands import Fixture, FIXTURES
+from test_dispatch_commands import Fixture, FIXTURES, init_event_repository
 from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
@@ -396,6 +397,11 @@ class AdoptionTests(unittest.TestCase):
         # Bind only the disposable copies to the TD-3 fixture ports. Both
         # readers use the same authority outside their workspace directories.
         sandbox = Path(self.enterContext(TemporaryDirectory())).resolve()
+        # A real disposable bare remote the two competing clones share, so a
+        # claim lands as a durable commit on the plan's task event ref rather
+        # than an in-memory projection.
+        origin = sandbox / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
         primary, clone = sandbox / "primary/dev", sandbox / "other/dev"
         shutil.copytree(plain.root, primary, ignore=shutil.ignore_patterns(".generated"))
         with (primary / "otto.toml").open("a") as declaration:
@@ -403,9 +409,16 @@ class AdoptionTests(unittest.TestCase):
                               'directory = "transitions"\nrules = "rules"\n')
         shutil.copyfile(rig.root / "reader.py", primary / "reader.py")
         shutil.copytree(rig.root / "transitions", primary / "transitions")
+        init_event_repository(primary)
+        subprocess.run(["git", "-C", str(primary), "remote", "add", "origin", str(origin)],
+                       check=True)
         shutil.copytree(primary, clone)
         self.enterContext(patch.dict(FIXTURES, {str(primary): fixture, str(clone): fixture}))
         dispatcher, competitor = load_workspace(primary), load_workspace(clone)
+        event_store = TaskEventStore(primary, "beta")
+        self.assertEqual(event_store.ref, "refs/otto/tasks/beta")
+        self.assertEqual(event_store.read(), [])
+        self.assertEqual(TaskEventStore(clone, "beta").read(), [])
 
         def claim(workspace, operation):
             return invoke(workspace, "task-claim", (SIBLING, "--session", DISPATCHER.ref,
@@ -441,7 +454,10 @@ class AdoptionTests(unittest.TestCase):
             self.assertEqual(admitted(rig.plan(snapshot=snapshot)), [])
             self.assertEqual(rounds(), budget)
             self.assertEqual(len(rig.sent), 1)
-            self.assertEqual(len(fixture.projections), 1)
+            # The claim is durable on the plan's task event ref in the claiming
+            # clone, and the refused competing clone wrote nothing there.
+            self.assertEqual([event.kind for event in event_store.read()], ["claim"])
+            self.assertEqual(TaskEventStore(clone, "beta").read(), [])
 
         # The Lead checks the resulting proof against the original reservation.
         # A request or an admission alone must leave the evidence outstanding.
