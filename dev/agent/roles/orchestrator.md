@@ -29,6 +29,12 @@ Sequence accepted work within the grant. Refer changes of scope, release joins o
 
 Use **Lane check-in** in [Release and lane delivery](otto:workstreams/release-lane-delivery) for the shared handoff checks. For a managed project follow **Programmatic dispatch** there and verify the worker host separately from your own wake. If the installed version predates that section, consult `guidance/workstreams/release-lane-delivery.md` at the agreed Otto source revision.
 
+## Check-in
+
+Start each check-in with your lane's pulse: `otto pulse lane:<id> --for <name>`, where `<name>` is exactly what you post in `from:` and the default `1h,3h,24h` windows are kept. Add `--full` to open a folded stall. Then [act on what it shows](../shared/workstreams/check-in.md#act-on-what-the-pulse-shows): do or answer a `NEEDS YOU` ask first, replace a first-time `LATE` record with the same `run:` and its `origin:`, escalate the same record one level after a replacement, and post an `INTERVENTION` only for a `SILENT`, `DARK`, `JAMMED` or open-block scope with no recorded action.
+
+Report the change, not the posture, under the [check-in rules](../shared/workstreams/check-in.md): the terminal `check-in:` line with nonnegative counts and the four labels, and one `LOOP:`/`intervention:` line per open loop you are carrying.
+
 ## Handoff
 
 Transfer the reviewed project heads, remaining joins, live reservations and next due actions through [Hand over a lane](../shared/workstreams/hand-over-a-lane.md). Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
