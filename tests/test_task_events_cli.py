@@ -16,6 +16,8 @@ import unittest
 from otto.cli import main
 from otto.task_events import TaskEventStore, live_task_states
 
+RECEIPT = '{"status": "[x] [MERGED](url)"}'
+
 
 def git(root, *args) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True,
@@ -53,7 +55,8 @@ class TaskEventsCliTests(unittest.TestCase):
 
     def test_emit_show_and_json_round_trip(self):
         status, output, error = self.emit("--task", "A-1", "--kind", "tick",
-                                          "--actor", "worker", "--commit", "abc1234")
+                                          "--actor", "worker", "--commit", "abc1234",
+                                          "--meta", RECEIPT)
         self.assertEqual((status, error), (0, ""))
         self.assertRegex(output.strip(), r"^refs/otto/tasks/plan-a [0-9a-f]{40}$")
 
@@ -70,11 +73,22 @@ class TaskEventsCliTests(unittest.TestCase):
         self.assertIn("A-1 · done · commit=abc1234", output)
 
         status, _, error = self.emit("--task", "A-2", "--kind", "evidence", "--actor", "worker",
-                                     "--meta", '{"status": "[x] [MERGED](url)"}')
+                                     "--meta", '{"status": "[ ] [PR](url)"}')
         self.assertEqual((status, error), (0, ""))
         status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a", "--json")
-        evidence = [e for e in json.loads(output)["events"] if e["task_id"] == "A-2"]
-        self.assertEqual(evidence[0]["meta"], {"status": "[x] [MERGED](url)"})
+        payload = json.loads(output)
+        evidence = [e for e in payload["events"] if e["task_id"] == "A-2"]
+        self.assertEqual(evidence[0]["meta"], {"status": "[ ] [PR](url)"})
+        self.assertIsNone(payload["tasks"]["A-2"]["done"])
+        for extra, message in ((("--kind", "tick"), "needs its terminal receipt"),
+                               (("--kind", "evidence", "--meta", RECEIPT),
+                                "cannot complete a card"),
+                               (("--kind", "tick", "--meta", '{"status": "[x] [PR](url)"}'),
+                                "is not a terminal receipt")):
+            with self.subTest(extra=extra):
+                status, _, error = self.emit("--task", "A-4", "--actor", "w", *extra)
+                self.assertEqual(status, 1)
+                self.assertIn(message, error)
         status, _, error = self.emit("--task", "A-3", "--kind", "tick", "--actor", "w",
                                      "--meta", "not-json")
         self.assertEqual(status, 1)
@@ -83,7 +97,7 @@ class TaskEventsCliTests(unittest.TestCase):
     def test_emit_appends_a_typed_event_and_the_bridge_reads_it_back(self):
         for kind, extra in (("claim", []), ("hold", ["--reason", "owner"]),
                             ("route_override", ["--route", "route:X"]),
-                            ("board_ref", ["--board", "o/r#1"]), ("tick", []),
+                            ("board_ref", ["--board", "o/r#1"]), ("tick", ["--meta", RECEIPT]),
                             ("untick", []), ("unhold", [])):
             status, _, error = self.emit("--task", "A-1", "--kind", kind, "--actor", "w", *extra)
             self.assertEqual((status, error), (0, ""))
@@ -104,7 +118,7 @@ class TaskEventsCliTests(unittest.TestCase):
 
     def test_a_remote_append_pushes_the_ref_and_a_second_clone_syncs_it(self):
         status, _, error = self.emit("--task", "A-1", "--kind", "tick", "--actor", "worker",
-                                     "--remote", "origin")
+                                     "--meta", RECEIPT, "--remote", "origin")
         self.assertEqual((status, error), (0, ""))
         pushed = git(self.origin, "rev-parse", "refs/otto/tasks/plan-a")
         self.assertEqual(pushed, TaskEventStore(self.root, "plan-a").head())

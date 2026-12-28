@@ -56,8 +56,11 @@ def add_command(commands):
     emit.add_argument("--route", help="standing route override target (route_override)")
     emit.add_argument("--reason", help="hold reason (hold)")
     emit.add_argument("--board", help="board reference, e.g. owner/repo#1 (board_ref)")
-    emit.add_argument("--meta", help="a JSON object of extra fields, e.g. "
-                                     "'{\"status\": \"[x] [MERGED](url)\"}'")
+    emit.add_argument("--meta", help="a JSON object of extra fields: a tick needs its receipt, "
+                                     "'{\"status\": \"[x] [MERGED](url)\"}'; a submission stays "
+                                     "open, '{\"status\": \"[ ] [PR](url)\"}' on evidence; a "
+                                     "blocking review is evidence with "
+                                     "'{\"verdict\": \"HOLD\"}'")
     emit.add_argument("--remote", default=None,
                       help="push through this remote under a force-with-lease "
                            "(default: write only the local ref)")

@@ -23,7 +23,8 @@ from ...ids import RecordRef
 from ...markdown import named_field_matches
 from ...records import load_records, live_lines
 from ...relationships import RelationshipIndex, RelationshipSchema
-from ...task_events import REF_PREFIX, live_task_states, overlay_task_rows
+from ...task_events import (REF_PREFIX, is_consumed_hold, live_task_states, overlay_task_rows,
+                            releases)
 from ...templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
 from ...transitions import Decision, Gate, Guard, Transition
 
@@ -203,8 +204,9 @@ def _project_done(workspace, project, *, composed=None, events_root=None):
     errors = check_pack_shape(workspace, (project,), composed=composed)
     if not rows:
         errors.append(f"{project.ref}: completion has no task evidence")
+    cells = {row.task_id: row.progress for row in rows if row.task_id}
     for row in rows:
-        if not row.well_formed or not row.task_id or not row.progress.startswith("[x]"):
+        if not row.well_formed or not row.task_id or not releases(cells, row.task_id):
             errors.append(f"{project.ref}: incomplete task at tasks.md:{row.line}")
     return errors
 
@@ -475,14 +477,17 @@ def _task_ready(workspace, project, task, *, composed=None, events_root=None):
     row = matches[0]
     if not row.progress.startswith("[ ]"):
         errors.append(f"{project.ref}: task {task} is not open")
+    elif is_consumed_hold(row.progress):
+        errors.append(f"{project.ref}: task {task} already consumed its review round")
     if not row.scope.strip() or not row.proof.strip():
         errors.append(f"{project.ref}: task {task} lacks scope or focused proof")
+    cells = {other.task_id: other.progress for other in rows if other.task_id}
     for dependency in row.depends_on.split(","):
         dependency = dependency.strip().strip("*\x60")
         if dependency in {"", "-", "—"}:
             continue
         found = [other for other in rows if other.task_id == dependency and other.well_formed]
-        if len(found) != 1 or not found[0].progress.startswith("[x]"):
+        if len(found) != 1 or not releases(cells, dependency, task):
             errors.append(f"{project.ref}: task {task} dependency {dependency} is not complete")
     return errors
 

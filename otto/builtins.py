@@ -27,8 +27,8 @@ from .declarations import (EveryValue, RecordHandle, RowHandle, _MISSING, _actor
                            _allowed, _canonical_role_word, _field_value,
                            _find_tables)
 from .effects import _cell_value, _ticked_cell
-from .task_events import (KINDS, STATUS_COLUMN, TaskEventConflictError, TaskEventStore,
-                          card_status, new_event, project_task_states)
+from .task_events import (KINDS, STATUS_COLUMN, TaskEventConflictError, TaskEventError,
+                          TaskEventStore, card_status, new_event, project_task_states)
 from .transitions import Effect, Gate
 from .outcomes import Refused
 
@@ -389,23 +389,45 @@ def _expected_snapshot(target: RowHandle, updates):
             if column in target.cells}
 
 
-def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", holder=None):
+#: The event a typed review verdict records. Only a cleared review completes.
+_VERDICT_EVENTS = {"ACCEPT": "tick", "HOLD": "evidence", "REJECT": "evidence"}
+
+
+def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", holder=None,
+                   verdict=None, source=""):
     """Append one card status to the plan's task event ref, compare-and-swap.
 
-    ``kind`` defaults from the leading box. A write that changes nothing (the
-    same status, and for a claim or release the same claimer) is not needed; a
-    status that moved since preflight refuses rather than overwrite it.
+    The event is declared, never read from the checkbox: ``kind``, or a typed
+    review ``verdict``. A kind that contradicts the status refuses at preflight,
+    before any earlier effect of the transition can land. A write that changes
+    nothing (the same status, and for a claim or release the same claimer) is
+    not needed; a status that moved since preflight refuses rather than
+    overwrite it.
     """
     _cell_value(status)
     plan, task_id, committed = target.card
+    if verdict is not None:
+        verdict = str(verdict)
+        if kind is not None or verdict not in _VERDICT_EVENTS:
+            raise Refusal(Gate("task-event", "declare one event, or one of the verdicts "
+                               + ", ".join(_VERDICT_EVENTS), source))
+        kind = _VERDICT_EVENTS[verdict]
     if kind is None:
-        box = status[:3].lower()
-        kind = "tick" if box == "[x]" else "untick" if box == "[ ]" else "evidence"
+        raise Refusal(Gate("task-event", f"writing the status of task {task_id} needs an "
+                           "explicit event or verdict", source))
     if kind not in KINDS:
         raise ValueError(f"unknown task event kind {kind!r}")
     store = TaskEventStore(root, plan)
     holder = None if holder is None else str(holder)
-    meta = {"status": status} if holder is None else {"status": status, "holder": holder}
+    meta = {"status": status}
+    if holder is not None:
+        meta["holder"] = holder
+    if verdict is not None:
+        meta["verdict"] = verdict
+    try:
+        new_event(plan, task_id, kind, actor, meta=meta)
+    except TaskEventError as exc:
+        raise Refusal(Gate("task-event", str(exc), source)) from exc
 
     def read(oid):
         return None if oid is None else project_task_states(store.read(oid)).get(task_id)
@@ -447,11 +469,12 @@ def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", hol
 
 
 def update_row(root, target: RowHandle, values, source="", list_join=None,
-               event=None, actor="otto", holder=None):
+               event=None, actor="otto", holder=None, verdict=None):
     """Adapt a row binding to the shared writer in ``otto/effects.py``.
 
-    On a task card ``Progress`` goes to the task event ref as ``event`` by
-    ``actor`` (for ``holder``); other cells still edit ``tasks.md``.
+    On a task card ``Progress`` goes to the task event ref as ``event``, or as
+    the event of a review ``verdict``, by ``actor`` (for ``holder``); other
+    cells still edit ``tasks.md``.
     """
     if not isinstance(target, RowHandle):
         raise ValueError("update-row requires a row target")
@@ -462,7 +485,8 @@ def update_row(root, target: RowHandle, values, source="", list_join=None,
         for k, v in values.items()}
     if target.card is None or STATUS_COLUMN not in updates:
         return _cell_update(root, target, updates, source)
-    status = _status_effect(root, target, updates.pop(STATUS_COLUMN), event, actor, holder)
+    status = _status_effect(root, target, updates.pop(STATUS_COLUMN), event, actor, holder,
+                            verdict, source)
     if not updates:
         return status
     cells = _cell_update(root, target, updates, source)
@@ -554,7 +578,7 @@ def tick_row(root, target: RowHandle, column=STATUS_COLUMN, suffix=None, source=
     if target.card is not None and str(column) == STATUS_COLUMN:
         status = _ticked_cell(str(target.cells[STATUS_COLUMN]),
                               None if suffix is None else str(suffix))
-        return _status_effect(root, target, status, "tick", actor)
+        return _status_effect(root, target, status, "tick", actor, source=source)
     return fx.tick_table_row(
         root, target.path, target.header, target.key[0],
         column=str(column),
@@ -776,7 +800,7 @@ def effect_for(name, *, root, workspace=None, bound, source="", list_join=None,
     if name == "update-row":
         if not _present(bound, "target", "values"):
             raise ValueError("update-row requires a row target and values")
-        optional = {key: bound[key] for key in ("event", "holder")
+        optional = {key: bound[key] for key in ("event", "holder", "verdict")
                     if bound.get(key, _MISSING) is not _MISSING}
         return [update_row(root, bound["target"], bound["values"], source, list_join,
                            actor=actor, **optional)]

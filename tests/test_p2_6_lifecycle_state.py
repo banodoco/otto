@@ -204,10 +204,16 @@ class TrustedLifecycleStateTests(unittest.TestCase):
 ROW_HOLDER = "manager-1"
 
 #: The progress text the pack records for the row. Every row-writing
-#: declaration reconciles the row to the pack's ``**Progress:**`` text, so one
-#: pack serves all seven only if that text is the target the rig reconciles to:
-#: a row that already carried it would plan no write at all.
-PACK_PROGRESS = "[x] reserved manager-1"
+#: declaration reconciles the row to the pack's ``**Progress:**`` text, which
+#: must agree with the event the declaration records: only the two ticking
+#: declarations and an ``ACCEPT`` verdict carry a ticked terminal receipt. A row
+#: that already carried the text would plan no write at all.
+PACK_PROGRESS = "[ ] reserved manager-1"
+ACCEPTED_PROGRESS = {
+    "task-close": "[x] [MERGED](close-1)",
+    "task-accept": "[x] [MERGED](close-1)",
+    "review-verdict": "[x] [ACCEPT](report.md)",
+}
 
 _POLICY_ANCHOR = '"report": fx.report, "source": fx.facts.get("source")}'
 assert _POLICY_ANCHOR in READER_MODULE, "the SW rig's policy export moved"
@@ -257,7 +263,7 @@ class DispatchLifecycleRig(PackagedWorkspace):
             (self.rig.root / directory / (name + ".toml")).unlink()
         self.workspace = load_workspace(self.rig.root)
 
-    def author_lifecycle_pack(self):
+    def author_lifecycle_pack(self, progress=PACK_PROGRESS):
         """Author ``projects/alpha`` as the pack the seven declarations read.
 
         Every label is a fact one of the seven guards reads, not a placeholder:
@@ -274,7 +280,7 @@ class DispatchLifecycleRig(PackagedWorkspace):
                   "Landing": self.head, "Closure": self.closure, "Attempt": "reserve-a1",
                   "Proof head": self.head, "Remaining claims": "none",
                   "Reservation": "reserve-a1", "Release": "release-1", "Merge": "merge-1",
-                  "Progress": PACK_PROGRESS, "Review round": self.review_round,
+                  "Progress": progress, "Review round": self.review_round,
                   "Review range": "b..c", "Review request": self.request,
                   "Document": "the board document", "Format": "board", "Sender": "worker"}
         (self.pack / "plan.md").write_text(
@@ -323,7 +329,7 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
         ("review-start", ("alpha", "A-1"),
          ("record evidence of A-1 on refs/otto/tasks/alpha",), ()),
         ("review-verdict", ("alpha", "A-1", "--verdict", "ACCEPT", "--round", "R1"),
-         ("record evidence of A-1 on refs/otto/tasks/alpha",),
+         ("record tick of A-1 on refs/otto/tasks/alpha",),
          ("comment on fixture/one#61: review-request-1",)),
         ("submit", ("board", "doc.md", "--project", "alpha", "--session", "s",
                     "--as", "worker"),
@@ -382,16 +388,33 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
     def test_all_seven_dry_plan_their_own_edits_and_posts_without_writing(self):
         self.assertEqual({command for command, _, _, _ in self.DRY_PLANS},
                          set(LIFECYCLE_COMMANDS))
-        before = self.snapshot()
         for command, argv, changes, posts in self.DRY_PLANS:
             with self.subTest(command=command):
+                self.fx.author_lifecycle_pack(
+                    ACCEPTED_PROGRESS.get(command, PACK_PROGRESS))
+                before = self.snapshot()
                 receipt = self.dry(command, argv)
                 self.assertEqual(receipt.status, "dry-run", receipt.render())
                 self.assertEqual(receipt.findings, ())
                 self.assertEqual(receipt.errors, ())
                 self.assertEqual(tuple(receipt.planned_changes), changes)
                 self.assertEqual(tuple(receipt.planned_posts), posts)
-        self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_a_status_that_contradicts_its_event_refuses_before_the_board_post(self):
+        for command, argv, progress in (
+                ("task-claim", ("alpha", "A-1", "--session", "s", "--holder", ROW_HOLDER),
+                 "[x] [MERGED](close-1)"),
+                ("task-accept", ("alpha", "A-1", "--session", "s", "--head", HEAD),
+                 "[x] [PR](report.md)"),
+                ("review-verdict", ("alpha", "A-1", "--verdict", "REJECT", "--round", "R1"),
+                 "[x] [ACCEPT](report.md)")):
+            with self.subTest(command=command):
+                self.fx.author_lifecycle_pack(progress)
+                receipt = self.dry(command, argv)
+                self.assertEqual(receipt.status, "refused", receipt.render())
+                self.assertEqual([finding.code for finding in receipt.findings], ["task-event"])
+                self.assertEqual(tuple(receipt.planned_posts), ())
 
     def test_the_authority_and_policy_facts_resolve_through_the_declaration(self):
         values = self.lifecycle_state("task-claim", session="s", holder=ROW_HOLDER)
