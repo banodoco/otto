@@ -757,6 +757,28 @@ class _PackPrFixture(unittest.TestCase):
         chosen = self.base if base is None else base
         return checks._adapt_facts_findings(workspace, chosen)
 
+    def invoke(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, out.getvalue(), err.getvalue()
+
+    def event(self) -> Path:
+        """A minimal ``pull_request`` event, so a `pr` check is dispatched."""
+        path = self.root / "event.json"
+        path.write_text(json.dumps({"pull_request": {"body": ""}}), encoding="utf-8")
+        return path
+
+    def cli(self) -> str:
+        """Run the whole registry as CI does, and return its output."""
+        status, out, err = self.invoke("check", "--base", self.base,
+                                       "--event", str(self.event()))
+        self.assertEqual(status, 1)
+        return out + err
+
 
 class PackIsolationCheckTests(_PackPrFixture):
     """``packs-isolation``: foreign-span, out-of-target and shard-transition."""
@@ -829,6 +851,12 @@ class PackIsolationCheckTests(_PackPrFixture):
         self.assertEqual(triggers.get("packs-isolation"), "pr")
         self.assertEqual(triggers.get("adapt-facts"), "pr")
 
+    def test_the_cli_dispatches_the_check_against_a_base(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertIn("ERROR packs-isolation:", self.cli())
+
 
 class AdaptFactsCheckTests(_PackPrFixture):
     """``adapt-facts``: an edited Facts block and a false fact branch."""
@@ -882,6 +910,13 @@ class AdaptFactsCheckTests(_PackPrFixture):
             self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
         self.commit("edit")
         self.assertEqual(self.facts(base=""), [])
+
+    def test_the_cli_dispatches_adapt_facts_against_a_base(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        self.assertIn("ERROR adapt-facts:", self.cli())
 
 
 if __name__ == "__main__":
