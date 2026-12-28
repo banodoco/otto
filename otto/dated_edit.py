@@ -3,6 +3,11 @@
 Writers cooperate through one workspace lock, even when they edit different
 companions. Events, record timing and item edits use the same read/preview/CAS path.
 A reviewed patch is the only output for wider source changes.
+
+The read observes this checkout's local ``refs/otto/tasks/<plan>`` events and the
+exact commit each was captured at, so preview and apply compare one consistent
+observation. Sync those refs first (``otto task-events sync --plan <plan>``) when
+a remote writer may have moved them; a ref that moves mid-read is refused.
 """
 from __future__ import annotations
 

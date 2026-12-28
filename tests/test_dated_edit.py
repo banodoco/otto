@@ -430,3 +430,28 @@ intent = "confirmed"
                 with self.assertRaisesRegex(ValueError, "stale"):
                     self.preview(self.move, apply=result["preview_id"])
         self.assertEqual(self.plan.read_bytes(), before)
+
+    def test_a_ref_moving_during_the_read_refuses_rather_than_mixing_observations(self):
+        """R2-6: a preview never folds one commit's nodes against another's revision."""
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        before = self.plan.read_bytes()
+        store = TaskEventStore(self.root / "projects/launch", "launch")
+        store.append([new_event("launch", "B", "hold", "agent:design-1", reason="first")],
+                     expected=store.head())
+        from otto import dated_source
+        real = dated_source._event_refs
+        windows = []
+
+        def observing(scopes):
+            refs = real(scopes)
+            windows.append(dict(refs))
+            if len(windows) == 1:
+                store.append([new_event("launch", "C", "tick", "agent:design-2",
+                                        meta={"status": MERGED})], expected=store.head())
+            return refs
+
+        with patch("otto.dated_source._event_refs", side_effect=observing):
+            with self.assertRaisesRegex(ValueError, "moved"):
+                self.preview(self.move)
+        self.assertNotEqual(windows[0], windows[1])
+        self.assertEqual(self.plan.read_bytes(), before)

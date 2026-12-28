@@ -58,19 +58,33 @@ class FleetTasks(unittest.TestCase):
         self.emit("WS-1", "tick", "[x] [MERGED](receipt)")
         self.assertTrue(self.cards()[STARTUP, "WS-1"]["done"])
 
-    def test_a_consumed_review_stays_closed_in_either_shape(self):
-        for convert in (False, True):
-            with self.subTest(five_columns=convert):
-                if convert:
-                    self.convert(STARTUP)
-                    self.emit("R", "evidence", "[ ] reserved 1/1 reviewer a..b")
-                    self.assertFalse(self.cards()[STARTUP, "R"]["done"])
-                    self.emit("R", "evidence", "[ ] [HOLD 1/1](report.md)", verdict="HOLD")
-                    self.emit("R", "untick", "[ ]")
-                    self.assertTrue(self.cards()[STARTUP, "R"]["done"])
-                else:
-                    # The historical committed HOLD on RS1 counts without events.
-                    self.assertTrue(self.cards()[STARTUP, "RS1"]["done"])
+    def test_a_held_review_spends_its_round_without_releasing_dependents(self):
+        # R2-4, five-column shape: a reservation is neither spent nor released;
+        # an open HOLD is spent (no second review) but still releases nobody.
+        self.convert(STARTUP)
+        self.emit("R", "evidence", "[ ] reserved 1/1 reviewer a..b")
+        reserved = self.cards()[STARTUP, "R"]
+        self.assertFalse(reserved["review_consumed"])
+        self.assertFalse(reserved["done"])
+        self.emit("R", "evidence", "[ ] [HOLD 1/1](report.md)", verdict="HOLD")
+        self.emit("R", "untick", "[ ]")
+        held = self.cards()[STARTUP, "R"]
+        self.assertTrue(held["review_consumed"])
+        self.assertFalse(held["done"])
+
+    def test_an_accepted_review_releases_its_dependents(self):
+        self.convert(STARTUP)
+        self.emit("R", "tick", "[x] [ACCEPT](report.md)", verdict="ACCEPT")
+        card = self.cards()[STARTUP, "R"]
+        self.assertTrue(card["review_consumed"])
+        self.assertTrue(card["done"])
+
+    def test_a_remediated_committed_hold_is_released_without_events(self):
+        # The historical six-column RS1 commits ``[x] [HOLD]``: the pack records
+        # the remediation, so the round is spent and RS1 releases its dependents.
+        card = self.cards()[STARTUP, "RS1"]
+        self.assertTrue(card["review_consumed"])
+        self.assertTrue(card["done"])
 
 
 if __name__ == "__main__":

@@ -23,8 +23,8 @@ from .core.task_text import (
 )
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
-from .task_events import (STATUS_COLUMN, TaskEventError, TaskEventStore, live_task_states,
-                          overlay_task_rows)
+from .task_events import (STATUS_COLUMN, TaskEventError, TaskEventStore,
+                          overlay_task_rows, project_task_states)
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
@@ -511,6 +511,12 @@ def _event_refs(scopes):
     ``scopes`` maps each selected companion's Markdown source to ``(plan,
     directory)``. The OIDs join the file inputs in the observation revision, so
     an event-only hold or tick between preview and apply is caught as stale.
+
+    This reads the **local** ref only: a snapshot observes the events this
+    checkout already holds, and remote freshness is a separate step, ``otto
+    task-events sync --plan <plan>``, run before the read. One call captures the
+    OIDs; :func:`_bundle` folds exactly those commits and calls back here once
+    more to refuse a read whose ref moved while it ran.
     """
     refs = {}
     for source, (plan, directory) in scopes.items():
@@ -521,9 +527,21 @@ def _event_refs(scopes):
     return refs
 
 
+def _event_states(directory, plan, oid):
+    """Fold one captured ref ``oid`` into card states (``_ABSENT``: no ref).
+
+    Reading the events at the captured commit, never through the mutable ref
+    again, keeps a plan's nodes and the observation revision on the same OID.
+    """
+    if oid == _ABSENT:
+        return None
+    return project_task_states(TaskEventStore(directory, plan).read(oid))
+
+
 def _bundle(root, fd, paths, overrides):
     files, nodes, events = {}, {}, []
-    records, seen, scopes = set(), set(), {}
+    records, seen = set(), set()
+    parsed = []
     zone = None
 
     def capture(path):
@@ -564,10 +582,20 @@ def _bundle(root, fd, paths, overrides):
                     and record.startswith(("project:", "piece:"))):
                 _require(record.partition(":")[2] == source.parts[1],
                          "record and project folder disagree")
-            body = capture(source)
-            plan = source.parent.name
-            states = live_task_states(root / source.parent, plan)
-            scopes[str(source)] = (plan, root / source.parent)
+            parsed.append((path, data, source, capture(source)))
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    _require(not overrides, "override outside selected inputs")
+    scopes = {str(source): (source.parent.name, root / source.parent)
+              for _, _, source, _ in parsed}
+    # Capture each plan's ref OID once, then fold exactly that captured commit.
+    # The revision binds the same OIDs, and the recheck after the read refuses
+    # an observation whose ref moved underneath it.
+    refs = _event_refs(scopes)
+    for path, data, source, body in parsed:
+        plan, directory = scopes[str(source)]
+        try:
+            states = _event_states(directory, plan, refs[str(source)])
             for ref, node in _items(data, str(path), body, states):
                 _require(ref not in nodes, f"duplicate item {ref}")
                 nodes[ref] = node
@@ -577,14 +605,14 @@ def _bundle(root, fd, paths, overrides):
                 events.append(event)
         except (ValueError, ZoneInfoNotFoundError) as exc:
             raise ValueError(f"{path}: {exc}") from exc
-    _require(not overrides, "override outside selected inputs")
     order = _expand(nodes, workspace, zone)
     # Each source shares its companion's directory. Check all of them again
     # after processing siblings, even when the grant's content digest matches.
     for path in selection:
         with _directory(path.parent, relative_to=fd):
             pass
-    refs = _event_refs(scopes)
+    _require(_event_refs(scopes) == refs,
+             "a task event ref moved while the dated work was read; retry for one observation")
     return dict(workspace=workspace, revision=_digest(dict(files=files, events=refs)),
                 files=files, refs=refs,
                 nodes={key: nodes[key] for key in sorted(nodes)}, order=order, events=events)
@@ -597,6 +625,12 @@ def read_sources(root, paths=None, *, overrides=None):
     Revision covers every selected path and its exact UTF-8 bytes, including CRLF,
     together with the authoritative ``refs/otto/tasks/<plan>`` OIDs for the plans
     in scope (``"absent"`` for a plan without a ref).
+
+    A snapshot observes the **local** refs this checkout already holds; sync them
+    first (``otto task-events sync --plan <plan>``) to see remote freshness. Each
+    plan's OID is captured once and its events are folded at that exact commit, so
+    the nodes and the revision always describe one observation. If a ref moves
+    between capture and return, the read is refused rather than mixed.
     """
     _require(isinstance(root, (str, os.PathLike)) and root, "expected workspace root")
     _require(paths is None or isinstance(paths, Sequence) and not isinstance(paths, (str, bytes)),
