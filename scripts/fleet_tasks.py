@@ -99,12 +99,21 @@ def inventory(repo: Path) -> list[dict]:
             graph.add(row.task_id, *deps)
             kind = _kind(project, row.task_id)
             status = reviews.status(row.task_id, row.progress, stop=kind == "review")
-            # A review's one round is over once consumed, HOLD included: fleet
-            # packs name no fix rows, and the stop must not open again.
-            done = is_complete(status) or kind == "review" and (
-                row.task_id in reviews.rounds or is_consumed_hold(status))
+            # Spend-the-round and satisfy-dependents are two different facts. A
+            # review's one round is consumed by a recorded round or any verdict
+            # badge, whatever its box says, so no second review opens over it.
+            review_consumed = kind == "review" and (
+                row.task_id in reviews.rounds or is_consumed_hold(status)
+                or is_complete(status))
+            # Dependency satisfaction is stricter: only a card the pack really
+            # completed releases its dependents. A verified acceptance does, and
+            # so does a review the pack explicitly ticked after remediating its
+            # findings (the historical ``managed-worker-startup`` ``RS1``). An
+            # open HOLD spends the round yet keeps ordinary successors blocked.
+            done = is_complete(status)
             cards.append(dict(project=project, task=row.task_id, route=row.route,
-                              kind=kind, depends_on=deps, done=done, scope=row.scope,
+                              kind=kind, depends_on=deps, done=done,
+                              review_consumed=review_consumed, scope=row.scope,
                               proof=row.proof, title=row.outcome))
         graph.prepare()  # Reject cycles even if the requested card is independent.
     return cards

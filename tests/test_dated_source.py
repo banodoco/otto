@@ -490,3 +490,51 @@ class EventRefRevision(unittest.TestCase):
         self.assertNotEqual(held["revision"], before["revision"])
         self.append("C", "tick", meta={"status": self.MERGED})
         self.assertNotEqual(read_sources(self.root, self.paths)["revision"], held["revision"])
+
+    def test_a_ref_that_moves_between_capture_and_digest_is_refused(self):
+        """R2-6: never stamp OID-A nodes with OID-B's revision.
+
+        The reader captures each ref OID once and folds exactly that commit. A
+        concurrent hold landing between the capture and the digest is refused, so
+        the two can never describe different commits.
+        """
+        from otto import dated_source
+        first = self.append("V", "hold", reason="awaiting legal clearance")
+        real = dated_source._event_refs
+        windows = []
+
+        def observing(scopes):
+            refs = real(scopes)
+            windows.append(dict(refs))
+            if len(windows) == 1:
+                self.append("C", "tick", meta={"status": self.MERGED})  # concurrent move
+            return refs
+
+        with patch("otto.dated_source._event_refs", side_effect=observing):
+            with self.assertRaisesRegex(ValueError, "moved"):
+                read_sources(self.root, self.paths)
+        self.assertEqual(windows[0]["projects/launch/tasks.md"], first)
+        self.assertNotEqual(windows[0], windows[1])
+        # The move is the only change: the refused read left the two OIDs distinct.
+        self.assertEqual(read_sources(self.root, self.paths)["refs"]
+                         ["projects/launch/tasks.md"], windows[1]["projects/launch/tasks.md"])
+
+    def test_the_fold_reads_the_captured_commit_not_the_live_ref(self):
+        """The nodes come from ``git show <oid>:events.jsonl``, never a re-lookup."""
+        oid = self.append("V", "hold", reason="awaiting legal clearance")
+        reads, real_read = [], TaskEventStore.read
+
+        def record(self, at=None):
+            reads.append(at)
+            return real_read(self, at)
+
+        with patch.object(TaskEventStore, "read", record):
+            bundle = read_sources(self.root, self.paths)
+        self.assertEqual(bundle["refs"]["projects/launch/tasks.md"], oid)
+        self.assertEqual(reads, [oid])
+        self.assertTrue(bundle["nodes"][PROJECT + "V"]["event_held"])
+        # A ref that advances after the read is a different observation, and the
+        # fold never borrows its events: the captured OID's nodes stand.
+        self.append("C", "tick", meta={"status": self.MERGED})
+        self.assertTrue(read_sources(self.root, self.paths)["nodes"][PROJECT + "V"]["event_held"])
+        self.assertFalse(read_sources(self.root, self.paths)["nodes"][PROJECT + "C"]["event_held"])
