@@ -1474,6 +1474,10 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
                                packs=packs).selection
 
 
+#: The shipped ``projects`` description, however a caller's catalogue is layered.
+_PROJECTS_V1 = _TEMPLATE_ENTRIES["projects"][0]
+
+
 def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     """Whether a pin predates the complete resource inventory.
 
@@ -1482,7 +1486,27 @@ def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     matching digest alone cannot establish that every inherited procedure is
     unchanged.
     """
-    return name == "projects" and entry == ORGANISATION_CATALOGUE.get("projects")
+    return name == "projects" and entry == _PROJECTS_V1
+
+
+def _resolve_declared(name: str, packs: Iterable = ()):
+    """The entry one template name resolves to, and the pack that declares it.
+
+    The shipped catalogue is the base — it is data, not code: each name is the
+    pack selection its pack's ``contributes.organisation_templates`` entry
+    declares (see :func:`organisation_templates`). ``packs`` are composed pack
+    directories layered over it, so a workspace-selected ``git`` or ``local``
+    pack ships a workspace template with no Core change.
+    """
+    declared = {key: (entry, _TEMPLATE_PACKS.get(key))
+                for key, entry in ORGANISATION_CATALOGUE.items()}
+    if packs:
+        declared.update(_declared_templates(*packs))
+    resolved = declared.get(name)
+    if resolved is None:
+        raise ValueError(f"unknown organisation template {name!r}; "
+                         f"choose from {', '.join(declared)}")
+    return resolved
 
 
 def organisation_bundle(name: str, *, package_root: Path | None = None,
@@ -1491,22 +1515,12 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
                         packs: Iterable = ()) -> OrganisationBundle:
     """Resolve one workspace template through the packs that ship it.
 
-    The catalogue is data, not code: each name is the pack selection its pack's
-    ``contributes.organisation_templates`` entry declares (see
-    :func:`organisation_templates`). ``packs`` are composed pack directories layered
-    over the wheel's own, so a workspace-selected ``git`` or ``local`` pack ships
-    a workspace template with no Core change. A bundle binds the selection's
-    resources independently of install location, so a caller may resolve the
-    installed entry against another package's bytes.
+    ``packs`` are the composed pack directories of the caller's layer (see
+    :func:`_resolve_declared`). A bundle binds the selection's resources
+    independently of install location, so a caller may resolve the installed
+    entry against another package's bytes.
     """
-    declared = {key: (entry, _TEMPLATE_PACKS.get(key))
-                for key, entry in ORGANISATION_CATALOGUE.items()}
-    declared.update(_declared_templates(*packs))
-    resolved = declared.get(name)
-    if resolved is None:
-        raise ValueError(f"unknown organisation template {name!r}; "
-                         f"choose from {', '.join(declared)}")
-    entry, pack = resolved
+    entry, pack = _resolve_declared(name, packs)
     if version is not None and version != entry.version:
         entry = _HISTORICAL_ENTRIES.get((name, version))
         if entry is None:
@@ -1679,16 +1693,23 @@ def allocation_example() -> bytes:
     return (_STARTER_ROOT / ALLOCATION_EXAMPLE).read_bytes()
 
 
-def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True) -> dict[str, bytes]:
-    """Project the Foundation resources for fresh creation only."""
+def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True,
+                    packs: Iterable = ()) -> dict[str, bytes]:
+    """Project the Foundation resources for fresh creation only.
+
+    ``packs`` are the caller's composed pack directories, so a workspace
+    template a third-party pack ships is created from that pack's own starter
+    values (see :func:`_resolve_declared`).
+    """
     paths = _BASE_PATHS
+    entry, pack = (None, None)
     if selection:
-        paths += ORGANISATION_CATALOGUE[selection.name].starter_paths
+        entry, pack = _resolve_declared(selection.name, packs)
+        paths += entry.starter_paths
     files = {path: (_STARTER_ROOT / path).read_bytes() for path in paths}
     _select_vision(files, vision, PACKAGE_ROOT, projects=selection is not None)
     if selection:
-        entry = ORGANISATION_CATALOGUE[selection.name]
-        layers = _template_layers(PACKAGE_ROOT, _TEMPLATE_PACKS.get(selection.name))
+        layers = _template_layers(PACKAGE_ROOT, pack)
         # The declared operating model is written before the selection record,
         # so a created workspace carries its release/lane declarations and
         # pipeline instead of an empty skeleton. Copies, seeds and appends are
