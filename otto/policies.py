@@ -40,6 +40,12 @@ Declare the policy in ``.otto/branch-policy.toml``::
     kind = "release-train"
     pattern = "release/9/plan-*"      # base: any matching branch
 
+A top-level ``integration = ["cand/*"]`` list names other branches that merges
+legitimately land on but that belong to no project.
+
+A ``task/<project>/…`` head names that project unless another project's own
+declared base already claims the pull request.
+
 Invoke it without the ``otto`` command surface::
 
     python3 -m otto.policies check-pr --project alpha --base project/alpha \\
@@ -142,10 +148,12 @@ class BranchPolicy:
 
 @dataclass(frozen=True)
 class BranchPolicySet:
-    """A whole declaration: the trunk, an optional default and named projects."""
+    """A whole declaration: the trunk, an optional default, named projects and
+    project-less integration bases."""
     trunk: str
     default: BranchPolicy | None
     projects: Mapping[str, BranchPolicy]
+    integration: tuple[str, ...] = ()
 
     def resolve(self, project_slug):
         """The concrete policy for ``project_slug``, or a refusal when none exists."""
@@ -176,6 +184,8 @@ class BranchPolicySet:
         if branch == self.trunk:
             return False
         if any(policy.matches(branch) for policy in self.projects.values()):
+            return True
+        if any(_matches(PurePosixPath(branch), pattern) for pattern in self.integration):
             return True
         if self.default is None:
             return False
@@ -214,6 +224,10 @@ def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) ->
                 declared.append(scope)
     if len(declared) == 1:
         return tuple(declared)
+    kind, _, rest = head.removeprefix("refs/heads/").partition("/")
+    task_project = "project:" + rest.partition("/")[0]
+    if kind == "task" and "/" in rest and task_project in scopes:
+        return (task_project,)
     named = [scope for scope in scopes if branch_in_scope(head, scope.partition(":")[2])]
     if declared:
         return tuple(by_head or [scope for scope in declared if scope in named] or declared)
@@ -264,7 +278,7 @@ def parse_policy(data) -> BranchPolicySet:
     """Read a declaration table, refusing anything unknown or malformed."""
     if not isinstance(data, dict):
         raise PolicyError("branch policy must be a TOML table")
-    unknown = set(data) - {"schema", "trunk", "default", "projects"}
+    unknown = set(data) - {"schema", "trunk", "default", "projects", "integration"}
     if unknown:
         raise PolicyError(f"unknown branch policy field: {sorted(unknown)[0]!r}")
     if data.get("schema", SCHEMA) != SCHEMA:
@@ -278,7 +292,11 @@ def parse_policy(data) -> BranchPolicySet:
     for key, entry in raw_projects.items():
         slug = _slug(key, "project slug")
         projects[slug] = _policy(entry, f"projects.{key}", slug, trunk)
-    return BranchPolicySet(trunk, default, MappingProxyType(projects))
+    integration = data.get("integration", [])
+    if not isinstance(integration, list):
+        raise PolicyError("integration must be a list of branch patterns")
+    return BranchPolicySet(trunk, default, MappingProxyType(projects),
+                           tuple(_pattern(value, "integration") for value in integration))
 
 
 def policy_path(value=DEFAULT_POLICY_PATH) -> str:

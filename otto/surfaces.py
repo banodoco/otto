@@ -39,6 +39,9 @@ class Change:
     promoted: bool = False
     #: For an unattributed change, the scopes that could own it; ``None`` when any could.
     candidates: frozenset[str] | None = None
+    #: The ``release:<N>`` a ``release/<N>/…`` base or head branch names. It bounds release
+    #: zooms, whether or not a project claims the change.
+    release: str | None = None
 
     def __post_init__(self):
         if self.step not in STEPS or self.role not in ('deliverable', 'control'):
@@ -101,6 +104,25 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     def integrates(branch):
         return bool(policies and policies.integrates(branch))
 
+    def release_of(base, branch):
+        for ref in (base, branch):
+            prefix, _, rest = ref.partition('/')
+            scope = 'release:' + rest.partition('/')[0]
+            if prefix == 'release' and scope in graph.release_lanes:
+                return scope
+        return None
+
+    def card_of(scope, branch):
+        """The card a ``task/<project>/<card>[-<suffix>]`` branch names, else ``scope``."""
+        kind, _, slug = scope.partition(':')
+        prefix = f'task/{slug}/'
+        if kind != 'project' or not branch.startswith(prefix):
+            return scope
+        rest = branch[len(prefix):]
+        named = [task for task in graph.project_tasks[scope]
+                 if (card := task.partition('/')[2]) == rest or rest.startswith((card + '-', card + '/'))]
+        return max(named, key=len, default=scope)
+
     def attribution(branch, base, head, local=True):
         """``(scope, candidates)``; a branch binding holds only for a task branch of this repository."""
         task = proofs.get((repo, head))
@@ -110,7 +132,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             return task, None
         claims = claimants(policies, scopes, base, branch)
         if len(claims) == 1:
-            return claims[0], None
+            return card_of(claims[0], branch) if local else claims[0], None
         if claims:
             return None, frozenset(claims)
         if base == trunk:
@@ -214,7 +236,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 errors.append(f'{key}: files truncated at {PAGE_CAP} pages; counted as deliverable')
                 role = 'deliverable'
             change = Change(key, 'in-review', created, scope, role, branch, base,
-                            closed or accepted, candidates=candidates)
+                            closed or accepted, candidates=candidates,
+                            release=release_of(base, branch))
             changes.append(change)
             if accepted and accepted < end:
                 if base != trunk and not integrates(base):
@@ -295,7 +318,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                     continue
                 changes.append(Change(f'{repo}:{branch}', 'in-progress', at, scope,
                                       classify(repository, paths(files)), branch, base,
-                                      candidates=candidates))
+                                      candidates=candidates, release=release_of(base, branch)))
         except (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
             errors.append(f'{repo}: {exc}')
     return changes, errors
