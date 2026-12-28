@@ -74,9 +74,11 @@ Invoke it without the ``otto`` command surface::
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 import argparse
 import hashlib
 import json
@@ -123,15 +125,87 @@ PRECEDENCE = {DENY: 4, OWNER_ONLY: 3, ASK_CHAIRMAN: 2, ASK_LEAD: 1, GO: 0}
 #: visible even where a broader rule would have covered it silently.
 NOTIFY_RANK = {INTERRUPT: 2, DAILY_FLAG: 1, SILENT: 0}
 
-#: The nested pyramid, lowest first: ``worker < orchestrator < lead < chairman <
-#: owner``. The rank decides self-resolution - an ``ask_*`` addressed to the
-#: actor's own level or below is not an escalation.
-ROLES = ("worker", "orchestrator", "lead", "chairman", "owner")
-RANK = {role: index for index, role in enumerate(ROLES)}
 ANY = "*"
 
-#: The level each ``ask_*`` decision addresses.
-ASK_LEVEL = {ASK_LEAD: "lead", ASK_CHAIRMAN: "chairman"}
+#: The nested pyramid, lowest first: ``worker < orchestrator < lead < chairman <
+#: owner``. The rank decides self-resolution - an ``ask_*`` addressed to the
+#: actor's own level or below is not an escalation. These are the **shipped,
+#: trusted** defaults: a caller may hand a ledger its own :class:`RoleVocabulary`
+#: (so an organisation that names its roles differently resolves correctly), but
+#: nothing a workspace can *select* may redefine authorization. The precedence
+#: order (:data:`PRECEDENCE`), the four gates (:data:`GATES`) and this default
+#: stay module constants, so an alternative vocabulary can only rename the
+#: ladder - never re-rank it, widen it, or move a gate.
+DEFAULT_ROLES = ("worker", "orchestrator", "lead", "chairman", "owner")
+#: The level each ``ask_*`` decision addresses, in the shipped vocabulary.
+DEFAULT_ASK_LEVEL = {ASK_LEAD: "lead", ASK_CHAIRMAN: "chairman"}
+
+
+@dataclass(frozen=True)
+class RoleVocabulary:
+    """The ordered role ladder one ledger resolves actors against.
+
+    ``roles`` is lowest → highest; ``ask_level`` names the role each ``ask_*``
+    decision addresses, and the top role holds owner custody. The declared
+    *guidance* vocabulary a brief renders is a different fact, owned by the
+    ``guidance`` pack (``otto.runtime.context``'s declared role ladder); this is
+    the *authorization* vocabulary, and it deliberately never comes from a
+    selectable pack. A vocabulary can only rename the ladder: the precedence
+    order, the four gates and the shipped defaults are not fields of it.
+    """
+    roles: tuple[str, ...] = DEFAULT_ROLES
+    ask_level: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_ASK_LEVEL))
+
+    def __post_init__(self):
+        roles = tuple(self.roles)
+        if not roles or not all(isinstance(role, str) and role and role != ANY for role in roles):
+            raise ValueError("role vocabulary must be a non-empty list of plain role names")
+        if len(set(roles)) != len(roles):
+            raise ValueError(f"role vocabulary repeats a role: {roles}")
+        ask_level = dict(self.ask_level)
+        if set(ask_level) != {ASK_LEAD, ASK_CHAIRMAN}:
+            raise ValueError(
+                f"role vocabulary must name the role {ASK_LEAD!r} and {ASK_CHAIRMAN!r} "
+                f"address: {sorted(ask_level)}")
+        for decision, target in ask_level.items():
+            if target not in roles:
+                raise ValueError(
+                    f"role vocabulary: {decision!r} addresses {target!r}, which is not one "
+                    f"of {roles}")
+        object.__setattr__(self, "roles", roles)
+        object.__setattr__(self, "ask_level", MappingProxyType(ask_level))
+
+    @property
+    def rank(self) -> Mapping[str, int]:
+        """Lowest → highest rank per role — the one home of the order."""
+        return MappingProxyType({role: index for index, role in enumerate(self.roles)})
+
+    @property
+    def owner(self) -> str:
+        """The role holding owner custody: the top of the ladder."""
+        return self.roles[-1]
+
+    def rank_of(self, role: str) -> int:
+        """A role's rank; an undeclared actor ranks below the lowest, never above."""
+        return self.rank.get(role, -1)
+
+    def known(self, role) -> bool:
+        return role in self.rank
+
+    def rendered(self) -> str:
+        """The vocabulary as prose, for a refusal that must name it."""
+        return ", ".join(self.roles)
+
+
+#: The one trusted shipped vocabulary. Every default below reads it, and a
+#: caller that declares its own roles hands it to :func:`parse_permissions`.
+SHIPPED_VOCABULARY = RoleVocabulary()
+#: The shipped role ladder, lowest first (``RoleVocabulary.roles``).
+ROLES: tuple[str, ...] = SHIPPED_VOCABULARY.roles
+#: The shipped rank per role (``RoleVocabulary.rank``).
+RANK: Mapping[str, int] = SHIPPED_VOCABULARY.rank
+#: The shipped level each ``ask_*`` decision addresses.
+ASK_LEVEL: Mapping[str, str] = SHIPPED_VOCABULARY.ask_level
 
 #: The four genuine high-stakes gates, as action globs. ``owner_only`` appears at
 #: exactly these and nowhere else in the shipped defaults.
@@ -270,9 +344,16 @@ def rule_content_hash(rule: "PermissionRule") -> str:
 
 @dataclass(frozen=True)
 class PermissionLedger:
-    """A whole declaration: the fallback ``default`` and the declared rules."""
+    """A whole declaration: the fallback ``default`` and the declared rules.
+
+    ``vocabulary`` is the role ladder the rules were read against — the trusted
+    shipped default unless a caller declared its own. It travels with the ledger
+    so a later resolution, or a ledger a mutation derived, ranks actors exactly
+    as the declaration did.
+    """
     default: str
     rules: tuple[PermissionRule, ...]
+    vocabulary: RoleVocabulary = SHIPPED_VOCABULARY
 
     def _by_id(self):
         return {rule.id: rule for rule in self.rules}
@@ -334,7 +415,7 @@ class PermissionLedger:
 
     def resolve(self, actor, action, *, amount=None, at=None) -> "Decision":
         """Resolve one ``(actor, action)`` pair through the one strict order."""
-        actor = _known_actor(actor)
+        actor = _known_actor(actor, self.vocabulary)
         action = _known_action(action)
         at = at or datetime.now(timezone.utc)
 
@@ -361,13 +442,15 @@ class PermissionLedger:
         # authority, so it is a ``go`` for the owner and a refusal for everyone
         # else. An ``ask_*`` addressed to the actor's own level or below is not
         # an escalation.
+        vocabulary = self.vocabulary
         if decision == OWNER_ONLY:
-            if actor == "owner":
+            if actor == vocabulary.owner:
                 decision, notify = GO, SILENT
                 reason = "owner_only gate, resolved for the owner"
             else:
                 notify = SILENT
-        elif decision in ASK_LEVEL and RANK[actor] >= RANK[ASK_LEVEL[decision]]:
+        elif (decision in vocabulary.ask_level
+              and vocabulary.rank_of(actor) >= vocabulary.rank_of(vocabulary.ask_level[decision])):
             decision, notify = GO, DAILY_FLAG
             reason = "ask_* addressed to the actor's own level or below; not an escalation"
 
@@ -409,15 +492,17 @@ class Decision:
 def _outcome(decision, notify):
     if decision in (DENY, OWNER_ONLY):
         return "NO-GO"
-    if decision in ASK_LEVEL:
+    if decision in (ASK_LEAD, ASK_CHAIRMAN):
         return "ESCALATE"
     return "ACT+FLAG" if notify == DAILY_FLAG else "GO"
 
 
-def _known_actor(actor):
-    if actor not in RANK:
+def _known_actor(actor, vocabulary=None):
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
+    if not vocabulary.known(actor):
         raise PermissionError(
-            f"actor {actor!r} is outside the declared role vocabulary {ROLES}")
+            f"actor {actor!r} is outside the declared role vocabulary "
+            f"{vocabulary.rendered()}")
     return actor
 
 
@@ -444,8 +529,15 @@ def _rule_source_lines(text):
     return lines
 
 
-def parse_permissions(data, *, source_text=None) -> PermissionLedger:
-    """Read a declaration table, refusing anything unknown or malformed."""
+def parse_permissions(data, *, source_text=None, vocabulary=None) -> PermissionLedger:
+    """Read a declaration table, refusing anything unknown or malformed.
+
+    ``vocabulary`` is the role ladder the declaration's ``actor`` fields are read
+    against; ``None`` is the trusted shipped default. A caller that declares its
+    own roles passes its :class:`RoleVocabulary`, and the ledger carries it so
+    resolution ranks actors identically.
+    """
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
     if not isinstance(data, dict):
         raise PermissionError("permission ledger must be a TOML table")
     unknown = set(data) - _TOP_FIELDS
@@ -467,7 +559,7 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
     rules = []
     seen = {}
     for index, entry in enumerate(raw_rules):
-        rule = _rule(entry, f"rules[{index}]", lines)
+        rule = _rule(entry, f"rules[{index}]", lines, vocabulary)
         if rule.id in seen:
             raise PermissionError(f"duplicate rule id {rule.id!r}")
         seen[rule.id] = rule
@@ -494,10 +586,10 @@ def parse_permissions(data, *, source_text=None) -> PermissionLedger:
                 f"rule {rule.id!r} supersedes {rule.supersedes!r} bound to hash "
                 f"{rule.supersedes_hash!r}, but its canonical content hash is {expected!r}: "
                 "the base rule changed, refusing rather than widening the grant")
-    return PermissionLedger(default, tuple(rules))
+    return PermissionLedger(default, tuple(rules), vocabulary)
 
 
-def _rule(entry, label, lines):
+def _rule(entry, label, lines, vocabulary=None):
     if not isinstance(entry, dict):
         raise PermissionError(f"{label} must be a table")
     unknown = set(entry) - _RULE_FIELDS
@@ -508,9 +600,10 @@ def _rule(entry, label, lines):
             raise PermissionError(f"{label}: missing required field {required!r}")
     rule_id = _slug(entry["id"], f"{label}.id")
     actor = entry["actor"]
-    if actor != ANY and actor not in RANK:
+    vocabulary = vocabulary or SHIPPED_VOCABULARY
+    if actor != ANY and not vocabulary.known(actor):
         raise PermissionError(
-            f"{label}.actor must be a role in {ROLES} or {ANY!r}: {actor!r}")
+            f"{label}.actor must be a role in {vocabulary.rendered()} or {ANY!r}: {actor!r}")
     action = _action_pattern(entry["action"], f"{label}.action")
     decision = entry["decision"]
     if decision not in DECISIONS:
@@ -791,23 +884,25 @@ def git_commit_time(root, commit) -> datetime:
                       "commit time")
 
 
-def parse_source(text) -> PermissionLedger:
-    """Parse ledger text read from a trusted source."""
+def parse_source(text, *, vocabulary=None) -> PermissionLedger:
+    """Parse ledger text read from a trusted source, against one role vocabulary."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise PermissionError(f"trusted permission ledger is not valid TOML: {exc}") from exc
-    return parse_permissions(data, source_text=text)
+    return parse_permissions(data, source_text=text, vocabulary=vocabulary)
 
 
-def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH, trusted_commit=None):
+def load_permissions(source, *, repo=None, path=DEFAULT_PERMISSIONS_PATH, trusted_commit=None,
+                     vocabulary=None):
     """Parse the ledger read from the trusted checkout or ref."""
     text, ledger_commit = read_source_permissions(source, repo=repo, path=path,
                                                   trusted_commit=trusted_commit)
-    return parse_source(text), ledger_commit
+    return parse_source(text, vocabulary=vocabulary), ledger_commit
 
 
-def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_commit=None):
+def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_commit=None,
+                               vocabulary=None):
     """Resolve a workspace's ledger: packaged defaults, or its enrolled file.
 
     ``declaration`` is the parsed workspace declaration (a mapping with an
@@ -815,7 +910,9 @@ def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_comm
     with no such key - resolves the packaged defaults. An **enrolled** workspace
     whose declared ledger is missing, malformed or unreadable is refused.
     ``trusted_commit`` is the optional host/broker-verified pin the read is bound
-    to (:func:`trusted_commit_pin`).
+    to (:func:`trusted_commit_pin`). ``vocabulary`` is the role ladder the
+    declaration is read against; ``None`` is the trusted shipped default, which a
+    workspace can never widen by declaring packs.
     """
     root = Path(root)
     if declaration is None:
@@ -824,9 +921,10 @@ def load_workspace_permissions(root, *, declaration=None, ref=None, trusted_comm
     if enrolled is None:
         return packaged_permissions(), None
     if ref is not None:
-        return load_permissions(ref, repo=root, path=enrolled, trusted_commit=trusted_commit)
+        return load_permissions(ref, repo=root, path=enrolled, trusted_commit=trusted_commit,
+                                vocabulary=vocabulary)
     text, commit = read_source_permissions(root, path=enrolled, trusted_commit=trusted_commit)
-    return parse_source(text), commit
+    return parse_source(text, vocabulary=vocabulary), commit
 
 
 def _read_declaration(root):
@@ -847,7 +945,7 @@ def coverage_findings(ledger) -> tuple:
     workspace keeps resolving while an author tightens the ledger.
     """
     findings = []
-    for role in ROLES:
+    for role in ledger.vocabulary.roles:
         for action in ACTIONS:
             explicit = any(rule.action == action and rule.actor in (role, ANY)
                            for rule in ledger.rules)
@@ -983,9 +1081,9 @@ notify = "interrupt"
 """
 
 
-def packaged_permissions() -> PermissionLedger:
+def packaged_permissions(*, vocabulary=None) -> PermissionLedger:
     """The shipped defaults: the nested pyramid, parsed from the packaged text."""
-    return parse_source(PACKAGED_PERMISSIONS_TOML)
+    return parse_source(PACKAGED_PERMISSIONS_TOML, vocabulary=vocabulary)
 
 
 def owner_only_gates(ledger) -> tuple:
@@ -1005,7 +1103,7 @@ def who_decides_what(ledger) -> str:
     def cell(items):
         return ", ".join(f"`{item}`" for item in items) or "-"
 
-    for role in ROLES:
+    for role in ledger.vocabulary.roles:
         go, flag, gates = [], [], []
         for rule in ledger.rules:
             if rule.actor not in (ANY, role):
@@ -1538,7 +1636,8 @@ def _rule_from_request(ledger, request, *, label=None):
         entry["supersedes"] = request.supersedes
         entry["supersedes_hash"] = rule_content_hash(base)
         entry["revision"] = request.revision
-    return _rule(entry, label or f"{request.kind} {request.rule_id}", {})
+    return _rule(entry, label or f"{request.kind} {request.rule_id}", {},
+                 ledger.vocabulary)
 
 
 def _raises_ceiling(ledger, request):
@@ -1688,7 +1787,11 @@ def _check_chairman_write(ledger, request, *, at):
             "refused (chairman): the Chairman may not revoke a rule")
     if request.kind == "tighten":
         raise PermissionError("refused (chairman): the Chairman may not tighten a rule")
-    if request.actor == ANY or RANK.get(request.actor, len(ROLES)) >= RANK["chairman"]:
+    vocabulary = ledger.vocabulary
+    # (the chairman is the role an ``ask_chairman`` escalates to, never a name)
+    if (request.actor == ANY
+            or vocabulary.rank_of(request.actor)
+            >= vocabulary.rank_of(vocabulary.ask_level[ASK_CHAIRMAN])):
         raise PermissionError(
             f"refused (chairman): may not grant to itself ({request.actor!r}); a "
             "Chairman grant must be to a strictly lower role")
@@ -1735,7 +1838,8 @@ def _check_bounded_write(ledger, request, *, by, at):
         target = ledger._by_id().get(request.rule_id)
         if target is None:
             raise PermissionError(f"refused ({by}): no rule {request.rule_id!r} to revoke")
-        if target.actor != ANY and RANK[target.actor] > RANK[by]:
+        vocabulary = ledger.vocabulary
+        if target.actor != ANY and vocabulary.rank_of(target.actor) > vocabulary.rank_of(by):
             raise PermissionError(
                 f"refused ({by}): may not revoke a rule written for the higher role "
                 f"{target.actor!r}")
@@ -1744,7 +1848,8 @@ def _check_bounded_write(ledger, request, *, by, at):
                 f"refused ({by}): may not revoke the restrictive rule "
                 f"{request.rule_id!r} ({target.decision})")
         kept = PermissionLedger(ledger.default,
-                                tuple(rule for rule in ledger.rules if rule.id != target.id))
+                                tuple(rule for rule in ledger.rules if rule.id != target.id),
+                                vocabulary)
         for action in _matched_actions(target.action):
             before = ledger.resolve(by, action, at=at)
             after = kept.resolve(by, action, at=at)
@@ -1756,7 +1861,8 @@ def _check_bounded_write(ledger, request, *, by, at):
                     "ever narrow")
         return
     proposed = _rule_from_request(ledger, request)
-    if proposed.actor != ANY and RANK[proposed.actor] > RANK[by]:
+    if (proposed.actor != ANY
+            and ledger.vocabulary.rank_of(proposed.actor) > ledger.vocabulary.rank_of(by)):
         raise PermissionError(
             f"refused ({by}): may not write a rule for the higher role {proposed.actor!r}")
     for action in _matched_actions(proposed.action):
@@ -1786,26 +1892,31 @@ def _check_authority(ledger, request, *, by, approval, at, approval_store):
     if request.kind not in MUTATIONS:
         raise PermissionError(
             f"unknown mutation {request.kind!r}: expected one of {MUTATIONS}")
-    _known_actor(by)
+    _known_actor(by, ledger.vocabulary)
     request = _normalize(ledger, request)
+    # Custody levels are read from the ledger's own vocabulary, never a name: the
+    # owner holds custody and the chairman is the role ``ask_chairman`` escalates
+    # to, so renaming the ladder renames both without moving an authority.
+    owner = ledger.vocabulary.owner
+    chairman = ledger.vocabulary.ask_level[ASK_CHAIRMAN]
 
     # Moving a trusted ref is owner-only, whatever the mutation is.
-    if request.trusted_ref is not None and by != "owner":
+    if request.trusted_ref is not None and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may move the trusted ref "
             f"{DEFAULT_PERMISSIONS_REF!r} (to {request.trusted_ref!r})")
 
-    if _raises_ceiling(ledger, request) and by != "owner":
+    if _raises_ceiling(ledger, request) and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may raise a declared ceiling")
-    if _touches_owner_only(ledger, request) and by != "owner":
+    if _touches_owner_only(ledger, request) and by != owner:
         raise PermissionError(
             f"refused ({by}): only the owner may write, revoke or loosen an owner_only rule")
 
-    if by == "owner":
+    if by == owner:
         _check_owner_write(ledger, request, approval, at=at, approval_store=approval_store)
         return
-    if by == "chairman":
+    if by == chairman:
         _check_chairman_write(ledger, request, at=at)
         return
     _check_bounded_write(ledger, request, by=by, at=at)
@@ -1829,7 +1940,7 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
     at = at or datetime.now(timezone.utc)
     _check_authority(ledger, request, by=by, approval=approval, at=at,
                      approval_store=approval_store)
-    if by == "owner" and approval is not None and approval_store is not None:
+    if by == ledger.vocabulary.owner and approval is not None and approval_store is not None:
         if not approval_store.spend(approval.token):
             raise PermissionError(
                 f"refused (owner): the approval token {approval.token!r} has already "
@@ -1844,13 +1955,14 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
             raise PermissionError(
                 f"refused: rule {proposed.id!r} already exists with different content; "
                 "a grant is idempotent, not additive")
-        return PermissionLedger(ledger.default, ledger.rules + (proposed,)), "applied"
+        return PermissionLedger(ledger.default, ledger.rules + (proposed,),
+                                ledger.vocabulary), "applied"
 
     if request.kind == "revoke":
         kept = tuple(rule for rule in ledger.rules if rule.id != request.rule_id)
         if len(kept) == len(ledger.rules):
             raise PermissionError(f"refused: no rule {request.rule_id!r} to revoke")
-        return PermissionLedger(ledger.default, kept), "applied"
+        return PermissionLedger(ledger.default, kept, ledger.vocabulary), "applied"
 
     base = ledger._by_id().get(request.rule_id)
     if base is None:
@@ -1879,7 +1991,7 @@ def mutate(ledger, request, *, by, approval=None, approval_store=None, at=None):
         tightened.notify, expires=tightened.expires, ceiling=tightened.ceiling,
         line=base.line)
     replaced = tuple(tightened if rule.id == base.id else rule for rule in ledger.rules)
-    return PermissionLedger(ledger.default, replaced), "applied"
+    return PermissionLedger(ledger.default, replaced, ledger.vocabulary), "applied"
 
 
 def render_ledger(ledger, *, note=None):
