@@ -12,7 +12,9 @@ reduction and command effect is production code reached through
 Run: python3 -m unittest discover -s tests -p test_dispatch_dev_adoption.py
 """
 import json
+import os
 import shutil
+import subprocess
 import unittest
 from copy import deepcopy
 from dataclasses import replace
@@ -20,25 +22,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry
-from otto.dispatch_capacity import CapacityStore, PromotionTarget
-from otto.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection
-from otto.dispatch_config import load_manifest
-from otto.dispatch_decisions import RunObservation
-from otto.dispatch_ports import (
-    CardObservation, DecisionAuthorityPort, ProofPortAdapter, PromotionPort,
-    bind_capacity_store,
-)
-from otto.dispatch_types import (
-    ActorBinding, ActorKey, BoardBinding, Card,
-    DispatchIdentity, EventRef, ScopeGraph, utc,
-)
+from otto.packs.delivery.dispatch_capacity import CapacityStore, PromotionTarget
+from otto.packs.delivery.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection
+from otto.packs.delivery.dispatch_config import load_manifest
+from otto.packs.delivery.dispatch_decisions import RunObservation
+from otto.packs.delivery.dispatch_ports import CardObservation, DecisionAuthorityPort, ProofPortAdapter, PromotionPort, bind_capacity_store
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, BoardBinding, Card, DispatchEvent, DispatchIdentity, EventEvidence, EventRef, NativeRef, ScopeGraph, utc
 from otto.send import (
     Confirmation, Credentials, Destination, SendSpec, safe_send, content_digest,
 )
-from otto.transitions import Effect, invoke
+from otto.task_events import TaskEventStore, new_event
+from otto.transitions import invoke
 from test_dispatch_admission import FakePromotionVenue, verified_binding
 from test_dispatch_commands import Authority
 from test_dispatch_events import CASES, FakeProofs, capacity_receipt
@@ -69,7 +66,7 @@ class DevTransport:
         self.root = root
 
     def __call__(self, endpoint, etag):
-        from otto import boards as _boards
+        from otto.packs.boards import boards as _boards
         if endpoint == f"/repos/banodoco/otto/issues/{self.root}":
             return _boards.FetchResult(200, None, {"number": self.root, "body": "", "comments": len(self.comments)})
         import re as _re
@@ -137,7 +134,6 @@ class State:
         self.proofs.closure_records.add((TASK, "close-1"))
         self.runs, self.proof_refs, self.selections = {}, {}, {}
         self.rulings, self.evidence = {}, set()
-        self.progress, self.projections = {}, []
         self.venue = FakePromotionVenue(())
         self.stop_receipt, self.closure = "stopped-1", "close-1"
         self.branches = ({"repository": REPO, "branch": "task/task-dispatch-and-flow/TD-5a",
@@ -169,7 +165,7 @@ class State:
                           {PROJECT: [LANE], "project:declared-transitions": [LANE]})
 
     def make_store(self):
-        from otto.dispatch_capacity import CoordinatorBinding
+        from otto.packs.delivery.dispatch_capacity import CoordinatorBinding
         root = self.workspace.root
         guard = root / "state/dispatch-custody"
         guard.mkdir(parents=True, exist_ok=True)
@@ -212,8 +208,8 @@ class State:
             lambda inv, reference, snap: self.proof_refs.get(reference))
 
     def capacity(self, invocation):
-        from otto.dispatch_admission import AdmissionContext, ServedTick
-        from otto.dispatch_ports import SlotFact
+        from otto.packs.delivery.dispatch_admission import AdmissionContext, ServedTick
+        from otto.packs.delivery.dispatch_ports import SlotFact
         slot = SlotFact("manager", 1, "td5a-slot-1", utc("2026-12-10T10:12:00Z"),
                         None, "schedule-v1")
         tick = ServedTick("manager", 1, "td5a-slot-1", "schedule-v1",
@@ -259,19 +255,6 @@ class State:
 
         return PromotionPort(select, prepare, self.venue.readback, post_no_effect)
 
-    def projection(self, invocation):
-        def prepare(inv, task, kind, event_id, text):
-            value = (kind, event_id, text)
-
-            def apply():
-                self.progress[task] = value
-                self.projections.append(value)
-                return "projection " + task
-
-            return Effect("fixture projection " + kind, "change",
-                          lambda: self.progress.get(task) != value, apply)
-        return prepare
-
     def known_red(self, invocation):
         return {"entries": (), "authorized_deciders": (self.orchestrator.ref,)}
 
@@ -286,7 +269,7 @@ class State:
         return {"cards": self.read_cards, "actors": self.read_actors, "boards": self.board_readers,
                 "authority": self.authority, "proofs": self.read_proofs,
                 "capacity": self.capacity, "command_store": self.store_port,
-                "command_inputs": self.inputs, "projection": self.projection,
+                "command_inputs": self.inputs,
                 "promotion": self.promotion, "decision_authority": self.decision_authority,
                 "known_red": self.known_red, "slots": self.slots,
                 "hb_reader": self.hb_reader}
@@ -396,8 +379,8 @@ class State:
 
     def snapshot(self):
         invocation = Invocation("fixture", self.workspace.root, {})
-        from otto.dispatch_state import read_dispatch
-        from otto.dispatch_ports import DispatchPorts
+        from otto.packs.delivery.dispatch_state import read_dispatch
+        from otto.packs.delivery.dispatch_ports import DispatchPorts
         ports = DispatchPorts(
             self.manifest, self.read_cards, self.read_actors, self.board_readers,
             self.authority, self.read_proofs, self.observe, self.prepare,
@@ -405,7 +388,7 @@ class State:
         return read_dispatch(invocation, ports)
 
     def observe(self, binding):
-        from otto.dispatch_ports import HBPort
+        from otto.packs.delivery.dispatch_ports import HBPort
         hb = HBPort(self.hb_reader(), self.extra, self.manifest.forms)
         return hb.observe(binding)
 
@@ -437,6 +420,18 @@ class DevAdoptionTests(unittest.TestCase):
         # needs the authored ``dev/`` config, so skip the generated tree.
         shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".generated"))
+        # The closure verifier reads receipts from the advertised planning
+        # source (the committed record at ``otto.toml``'s ``[delivery]`` ref),
+        # never from the working tree the card reader parsed. The real ``dev/``
+        # workspace is a checkout, so the fixture is one too: commit the
+        # authored configuration and declare the planning origin it names.
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", "https://github.com/banodoco/otto.git")
+        # The origin is only the trusted planning identity here; task events stay
+        # in this scratch checkout.
+        with (self.root / "otto.toml").open("a", encoding="utf-8") as config:
+            config.write("\n[task_events]\nlocal = true\n")
+        self.commit_workspace("fixture workspace")
         self.workspace = load_workspace(self.root)
         self.manifest = load_manifest(
             self.root / "transitions/dispatch/manifest.toml",
@@ -444,6 +439,16 @@ class DevAdoptionTests(unittest.TestCase):
         self.state = State(self, self.workspace, self.manifest)
         self.workspace._module.DISPATCH_EXTERNAL = self.state.external()
         self.addCleanup(setattr, self.workspace._module, "DISPATCH_EXTERNAL", None)
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+        return subprocess.run(["git", "-C", str(self.root), *args], env=env, check=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def commit_workspace(self, message):
+        self.git("add", "-A")
+        self.git("-c", "user.email=dev@otto.invalid", "-c", "user.name=Otto Dev",
+                 "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
 
     def call(self, command, *args, session):
         with patch.object(boards, "post_message", self.state.post_message):
@@ -568,6 +573,359 @@ class DevAdoptionTests(unittest.TestCase):
         reserved = self.state.messages("RESERVED")
         self.assertEqual(len(reserved), 1)
         self.assertTrue(reserved[0].body.endswith("\n\n" + note), reserved[0].body[-200:])
+
+    def test_a_hold_review_stop_gates_dependent_work_until_it_is_accepted(self):
+        self.state.history()
+        review_task = "task:task-dispatch-and-flow/RS1"
+        review = replace(self.state.card(), task=review_task, fields={
+            "review_required": True, "review_stop": True,
+            "review_verdict": "HOLD", "closure_fact": "review-finished"})
+        dependent = replace(self.state.card(), dependencies=(review_task,))
+        self.state.cards = (dependent, review)
+        self.state.graph = replace(self.state.graph, project_tasks={
+            PROJECT: [TASK, review_task], "project:declared-transitions": []})
+
+        # A consumed HOLD finishes the review; it never stands in for the
+        # resolved blocking verdict, so this dependent work stays refused.
+        refused = self.call("task-accept", "--attempt", "reserve-a1", session=self.state.manager)
+        self.assertFalse(refused.ok, refused.render())
+        self.assertIn("review-open", refused.render())
+
+        self.state.cards = (dependent, replace(review, fields={
+            "review_required": True, "review_stop": True,
+            "review_verdict": "ACCEPT", "closure_fact": "resolved-blocking"}))
+        self.accepted(self.call("task-accept", "--attempt", "reserve-a1",
+                                session=self.state.manager))
+
+    def test_historical_closed_rows_resolve_done_in_real_snapshot_and_fail_closed(self):
+        from dataclasses import replace
+        from datetime import datetime, timedelta, timezone
+        from otto.declarations import Invocation
+        from otto.packs.delivery.dispatch_ports import DispatchPorts, HBPort
+        from otto.packs.delivery.dispatch_state import read_dispatch
+        from otto.packs.delivery.dispatch_views import Window, executive_lanes
+
+        module = self.workspace._module
+        module.DISPATCH_EXTERNAL = None
+        observation = module._dispatch_cards(self.workspace)
+        actors = module._dispatch_actors(self.workspace)
+        boards_list = module._dispatch_boards(self.workspace)
+        proofs = module._DispatchProofs(self.workspace)
+
+        def empty_observe(binding):
+            reader = boards.ConditionalBoardReader(
+                DevTransport([], binding.root_issue), scope="td5a-empty"
+            )
+            return HBPort(reader, self.state.extra, self.manifest.forms).observe(binding)
+
+        ports = DispatchPorts(
+            self.manifest,
+            lambda inv: observation,
+            lambda inv: actors,
+            lambda inv: boards_list,
+            lambda inv: module._DispatchAuthority(actors),
+            lambda inv: proofs,
+            empty_observe,
+            lambda board, msg, sender: None,
+            module._UnavailableCapacity(),
+            lambda inv: (),
+            {},
+            self.state.extra,
+        )
+        inv = Invocation("task-pulse", self.root, {}, workspace=self.workspace)
+        snap = read_dispatch(inv, ports)
+
+        # Historically closed rows (DT-1, TD-1a, etc.) resolve DONE, never READY.
+        for closed_task in ("task:declared-transitions/DT-1", "task:task-dispatch-and-flow/TD-1a"):
+            self.assertEqual(snap.tasks[closed_task].lifecycle, "done")
+            self.assertEqual(snap.tasks[closed_task].readiness, "DONE")
+
+        # Outside the original two projects a bare tick is not a trusted closure.
+        expected_open = {c.task for c in observation.cards if not c.terminal_evidence}
+        actual_open = {t for t, s in snap.tasks.items() if s.lifecycle != "done"}
+        self.assertEqual(actual_open, expected_open)
+        now = datetime.now(timezone.utc)
+        lanes = executive_lanes(snap, Window(now - timedelta(hours=3), now))
+        self.assertEqual({f"lane:{lane.name}" for lane in lanes}, set(snap.scope.lane_projects))
+        for lane in lanes:
+            members = snap.scope.tasks_for(f"lane:{lane.name}")
+            self.assertEqual(lane.open_cards, len(expected_open & members))
+
+        # Fail-closed checks: bare [x] without receipt URL is not closed; forged URL
+        # or progress_closed=False is refused by _DispatchProofs.closure(..., None).
+        self.assertIsNone(module._closed_receipt_url("[x] done without link"))
+        self.assertIsNone(module._closed_receipt_url("[ ] [MERGED](https://github.com/banodoco/otto/pull/1)"))
+        td5a = next(c for c in observation.cards if c.task.endswith("/TD-5a"))
+        self.assertIsNotNone(proofs.closure(inv, td5a, None))
+        forged = replace(td5a, terminal_evidence={"verified_closure_receipt": "https://github.com/banodoco/otto/issues/177#issuecomment-0"})
+        self.assertIsNone(proofs.closure(inv, forged, None))
+        unchecked = replace(td5a, progress_closed=False)
+        self.assertIsNone(proofs.closure(inv, unchecked, None))
+
+
+class ClosureReceiptTests(unittest.TestCase):
+    """The separated closure facts and their independent verification.
+
+    The fixture is the real ``dev/`` configuration committed to a scratch git
+    repository, so the advertised planning source (``otto.toml`` ``[delivery]``
+    at ``refs/heads/main``) is the authority and the working tree is the claim.
+    """
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".generated"))
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", "https://github.com/banodoco/otto.git")
+        # The origin is only the trusted planning identity here; task events stay
+        # in this scratch checkout.
+        with (self.root / "otto.toml").open("a", encoding="utf-8") as config:
+            config.write("\n[task_events]\nlocal = true\n")
+        self.commit_workspace("fixture workspace")
+        self.workspace = load_workspace(self.root)
+        self.module = self.workspace._module
+        self.addCleanup(setattr, self.module, "DISPATCH_EXTERNAL", None)
+        self.module.DISPATCH_EXTERNAL = None
+        self.invocation = Invocation("task-pulse", self.root, {}, workspace=self.workspace)
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+        return subprocess.run(["git", "-C", str(self.root), *args], env=env, check=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def commit_workspace(self, message):
+        self.git("add", "-A")
+        self.git("-c", "user.email=dev@otto.invalid", "-c", "user.name=Otto Dev",
+                 "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+
+    def cards(self):
+        return {card.task: card for card in self.module._dispatch_cards(self.workspace).cards}
+
+    def receipts(self):
+        return self.module._DispatchProofs(self.workspace).receipts
+
+    def edit(self, project, replacements):
+        path = self.root / "projects" / project / "tasks.md"
+        text = path.read_text(encoding="utf-8")
+        for old, new in replacements:
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_each_closure_badge_records_its_own_fact(self):
+        cards = self.cards()
+        facts = {task: card.fields.get("closure_fact") for task, card in cards.items()}
+        # Integration, a recorded amendment, publication authority and a review
+        # verdict are separate facts, not one collapsed "closed" badge.
+        self.assertEqual(facts["task:task-dispatch-and-flow/TD-5a"], "merged")
+        self.assertEqual(facts["task:declared-transitions/R1.10"], "amended")
+        self.assertEqual(facts["task:declared-transitions/DT-5"], "publication")
+        self.assertEqual(facts["task:declared-transitions/DT-7"], "publication")
+        self.assertEqual(facts["task:declared-transitions/R1.1"], "resolved-blocking")
+        # A non-review row carries no review verdict at all.
+        self.assertNotIn("review_verdict", cards["task:task-dispatch-and-flow/TD-5a"].fields)
+
+    def test_remediated_hold_stops_gating_and_its_fix_rows_are_not_deadlocked(self):
+        # RS1's fix rows have all landed, so the consumed HOLD is remediated:
+        # the verdict no longer gates dependent work, while the fact it records
+        # is still the finished review, not an acceptance.
+        stop = self.cards()["task:task-dispatch-and-flow/RS1"].fields
+        self.assertEqual(stop["closure_fact"], "review-finished")
+        self.assertEqual(stop["review_verdict"], "ACCEPT")
+        self.assertTrue(stop["review_remediated"])
+        # The fix rows name their review stop and are never gated by its verdict.
+        cards = self.cards()
+        fix = cards["task:task-dispatch-and-flow/RS1.1"]
+        self.assertEqual(fix.fields["remediation_of"], "task:task-dispatch-and-flow/RS1")
+        self.assertEqual(fix.fields["review_report"], self.receipts()["task:task-dispatch-and-flow/RS1"])
+        self.assertNotIn("task:task-dispatch-and-flow/RS1", fix.dependencies)
+
+    def test_a_consumed_hold_that_is_not_remediated_gates_dependent_work(self):
+        self.edit("declared-transitions", [
+            ("[x] [MERGED](https://github.com/banodoco/otto/pull/489) 9293bc4", "[ ]"),
+        ])
+        self.commit_workspace("fixture: R1.11 reopened")
+        cards = self.cards()
+        stop = cards["task:declared-transitions/R"].fields
+        self.assertEqual(stop["review_verdict"], "HOLD")
+        self.assertFalse(stop["review_remediated"])
+        # Its own fix rows stay workable: the stop is not one of their gates.
+        fix = cards["task:declared-transitions/R1.1"]
+        self.assertEqual(fix.fields["review_report"], self.receipts()["task:declared-transitions/R"])
+        self.assertNotIn("task:declared-transitions/R", fix.dependencies)
+
+    def test_historical_closure_is_verified_against_the_planning_source(self):
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertIsNone(proofs.unverified)
+        task = "task:task-dispatch-and-flow/TD-5a"
+        recorded = proofs.receipts[task]
+        self.assertIsNotNone(proofs.closure(self.invocation, self.cards()[task], None))
+
+        # A receipt that exists only in the working tree the card was parsed
+        # from is refused, and the card reader really does report the forgery.
+        forged = "https://github.com/banodoco/otto/issues/177#issuecomment-1"
+        original = (self.root / "projects/task-dispatch-and-flow/tasks.md").read_text(encoding="utf-8")
+        self.edit("task-dispatch-and-flow", [(recorded, forged)])
+        claim = self.cards()[task]
+        self.assertEqual(claim.terminal_evidence["verified_closure_receipt"], forged)
+        self.assertIsNone(self.module._DispatchProofs(self.workspace).closure(self.invocation, claim, None))
+
+        # Committing the same bytes makes them the planning source's record.
+        self.commit_workspace("fixture: forged receipt")
+        committed = self.module._DispatchProofs(self.workspace)
+        self.assertEqual(committed.receipts[task], forged)
+        self.assertIsNotNone(committed.closure(self.invocation, claim, None))
+
+        (self.root / "projects/task-dispatch-and-flow/tasks.md").write_text(original, encoding="utf-8")
+        self.commit_workspace("fixture: restore")
+
+    def test_live_closure_is_verified_against_the_planning_source(self):
+        proofs = self.module._DispatchProofs(self.workspace)
+        card = self.cards()["task:task-dispatch-and-flow/TD-5a"]
+        recorded = proofs.receipts[card.task]
+
+        def merged(receipt):
+            return DispatchEvent(
+                workspace="workspace:otto-dev", run=RUN, kind="merged", actor=self.state_manager(),
+                subject=card.task, causes=(), evidence=EventEvidence(
+                    EventRef(BOARD, "merged-1"), NativeRef(REPO, 177, 9001),
+                    utc("2026-12-27T00:00:00Z"), "banodoco-otto-lead[bot]", "d" * 64,
+                    "{}", "native", None),
+                data={"head": "c" * 40, "verified_closure_receipt": receipt}, task=card.task)
+
+        granted = proofs.closure(self.invocation, card, merged(recorded))
+        self.assertIsNotNone(granted)
+        self.assertEqual((granted.ref, granted.event_ref), (recorded, EventRef(BOARD, "merged-1")))
+
+        # The event's receipt is checked against the planning source, never a
+        # substring of the working-tree row the card was parsed from.
+        forged = "https://github.com/banodoco/otto/issues/177#issuecomment-1"
+        self.edit("task-dispatch-and-flow", [(f"({recorded})", f"({recorded}) {forged}")])
+        self.assertIn(forged, (self.root / "projects/task-dispatch-and-flow/tasks.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.cards()[card.task].terminal_evidence["verified_closure_receipt"], recorded)
+        reread = self.module._DispatchProofs(self.workspace)
+        self.assertIsNotNone(reread.closure(self.invocation, card, merged(recorded)))
+        self.assertIsNone(reread.closure(self.invocation, card, merged(forged)))
+        self.assertIsNone(reread.closure(self.invocation, card, merged("")))
+
+    FLOW = "task-dispatch-and-flow"
+    PULL = "https://github.com/banodoco/otto/pull/9999"
+
+    def add_rows(self, *rows):
+        """Commit fixture rows at the head of the flow pack's task table."""
+        path = self.root / "projects" / self.FLOW / "tasks.md"
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        header = next(i for i, line in enumerate(lines) if line.rstrip().endswith("| Progress |"))
+        lines[header + 2:header + 2] = [
+            f"| {task} fixture. | N | {depends} | fixture/{task} | focused | {progress} |\n"
+            for task, depends, progress in rows]
+        path.write_text("".join(lines), encoding="utf-8")
+        self.commit_workspace("fixture: rows")
+
+    def emit(self, task, status):
+        TaskEventStore(self.root, self.FLOW).append_with_retry(
+            [new_event(self.FLOW, task, "tick", "worker", meta={"status": status})])
+
+    def snapshot(self):
+        from otto.packs.delivery.dispatch_ports import DispatchPorts, HBPort
+        from otto.packs.delivery.dispatch_state import read_dispatch
+
+        manifest = load_manifest(self.root / self.workspace.config.dispatch.manifest)
+        extra = self.workspace.config.board_type_extensions
+        actors = self.module._dispatch_actors(self.workspace)
+
+        def observe(binding):
+            reader = boards.ConditionalBoardReader(
+                DevTransport([], binding.root_issue), scope="closure-empty")
+            return HBPort(reader, extra, manifest.forms).observe(binding)
+
+        ports = DispatchPorts(
+            manifest, lambda inv: self.module._dispatch_cards(self.workspace),
+            lambda inv: actors, lambda inv: self.module._dispatch_boards(self.workspace),
+            lambda inv: self.module._DispatchAuthority(actors),
+            lambda inv: self.module._DispatchProofs(self.workspace), observe,
+            lambda board, msg, sender: None, self.module._UnavailableCapacity(),
+            lambda inv: (), {}, extra)
+        return read_dispatch(self.invocation, ports)
+
+    def test_a_fabricated_tick_closes_nothing_and_releases_no_dependent(self):
+        self.add_rows(("ZZ-1", "—", "[ ]"), ("ZZ-2", "ZZ-1", "[ ]"))
+        root, leaf = f"task:{self.FLOW}/ZZ-1", f"task:{self.FLOW}/ZZ-2"
+        self.emit("ZZ-1", f"[x] [MERGED]({self.PULL})")
+
+        claim = self.cards()[root]
+        self.assertTrue(claim.progress_closed)
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertNotIn(root, proofs.receipts)
+        self.assertIsNone(proofs.closure(self.invocation, claim, None))
+        snapshot = self.snapshot()
+        self.assertNotEqual(snapshot.tasks[root].lifecycle, "done")
+        self.assertNotEqual(snapshot.tasks[leaf].readiness, "READY")
+
+        # The same receipt on the committed planning source is independent evidence.
+        self.edit(self.FLOW, [("| fixture/ZZ-1 | focused | [ ] |",
+                               f"| fixture/ZZ-1 | focused | [x] [MERGED]({self.PULL}) |")])
+        self.commit_workspace("fixture: ZZ-1 merged")
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot.tasks[root].lifecycle, "done")
+        self.assertEqual(snapshot.tasks[leaf].readiness, "READY")
+
+    def test_task_events_cannot_clear_a_committed_review_hold(self):
+        report = "https://github.com/banodoco/otto/issues/177#issuecomment-1"
+        self.add_rows(("ZR", "—", f"[x] [HOLD 1/1]({report})"), ("ZR.1", "ZR", "[ ]"))
+        stop = f"task:{self.FLOW}/ZR"
+        for task, status in (("ZR.1", f"[x] [MERGED]({self.PULL})"),
+                             ("ZR", f"[x] [ACCEPT]({report})")):
+            self.emit(task, status)
+            with self.subTest(claimed=task):
+                card = self.cards()[stop]
+                self.assertEqual(card.fields["review_verdict"], "pending")
+        # The claimed receipt URL matches, but the committed fact does not.
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertIsNone(proofs.closure(self.invocation, self.cards()[stop], None))
+
+    def test_a_live_closure_needs_an_attestation_for_that_attempt_and_head(self):
+        self.add_rows(("ZZ-1", "—", "[ ]"))
+        task = f"task:{self.FLOW}/ZZ-1"
+        card = self.cards()[task]
+
+        def merged(attempt, head="c" * 40):
+            return DispatchEvent(
+                workspace="workspace:otto-dev", run=RUN, kind="merged", actor=self.state_manager(),
+                subject=task, causes=(), evidence=EventEvidence(
+                    EventRef(BOARD, "merged-1"), NativeRef(REPO, 177, 9001),
+                    utc("2026-12-27T00:00:00Z"), "banodoco-otto-lead[bot]", "d" * 64,
+                    "{}", "native", None),
+                data={"head": head, "verified_closure_receipt": self.PULL},
+                task=task, attempt=attempt)
+
+        closure = lambda event: self.module._DispatchProofs(self.workspace).closure(
+            self.invocation, card, event)
+        self.assertIsNone(closure(merged("reserve-a2")))
+        attestation = self.module.ClosureAttestation(self.PULL, task, "reserve-a2", REPO, "c" * 40)
+        self.module.DISPATCH_EXTERNAL = {"closure_attestations": lambda inv: (attestation,)}
+        self.assertEqual(closure(merged("reserve-a2")).ref, self.PULL)
+        self.assertIsNone(closure(merged("reserve-a3")))
+        self.assertIsNone(closure(merged("reserve-a2", head="e" * 40)))
+        self.module.DISPATCH_EXTERNAL = {"closure_attestations": lambda inv: (
+            replace(attestation, attempt="reserve-a1"),)}
+        self.assertIsNone(closure(merged("reserve-a2")))
+
+    def test_closure_refuses_when_the_planning_source_is_unavailable(self):
+        path = self.root / "otto.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace("[delivery]", "[delivery-removed]", 1),
+                        encoding="utf-8")
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertIsNotNone(proofs.unverified)
+        self.assertEqual((proofs.records, proofs.receipts), ({}, {}))
+        card = self.cards()["task:task-dispatch-and-flow/TD-5a"]
+        self.assertIsNone(proofs.closure(self.invocation, card, None))
+
+    def state_manager(self):
+        return self.module._dispatch_actor_keys(self.workspace)["manager"]
 
 
 if __name__ == "__main__":

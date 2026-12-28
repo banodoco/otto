@@ -50,7 +50,6 @@
 "multi-repo-delivery" = { stops = [] }
 "model-allocation-and-transfer" = { stops = [] }
 "workspace-runtime-and-coordination" = { stops = [] }
-"cost-accounting" = { stops = [] }
 "milestones-calendar" = { stops = [] }
 "release-lane-delivery" = { stops = [] }
 "complete-workspace-foundation" = { stops = [] }
@@ -69,6 +68,15 @@
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
 
+# --- workspace-operating-practices (queued, 27 December 2026) --------------
+# Queued and unallocated: the pack is not placed in a lane and is not
+# authorized to run. Its proposed `WOP-RS1` (contract) and `WOP-R` (closing)
+# rounds, one round each, are the pack's recommendation only -- the allowance
+# is an open owner decision (WOP-D3 in its inputs.md) -- so it is declared
+# exempt until the owner records the agreed stops, the same pattern as
+# structured-sense-checks.
+"workspace-operating-practices" = { stops = [] }
+
 # Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
 # remain open owner decisions in each pack's inputs.md, so they are declared
 # exempt here until the owner allocates them and records agreed stops (same
@@ -77,6 +85,7 @@
 "composable-record-operations" = { stops = [] }
 "linked-records" = { stops = [] }
 "momentum-and-stall-visibility" = { stops = [] }
+"project-state-and-handoffs" = { stops = [] }
 "otto-controller" = { stops = [] }
 "verifiable-envelopes-and-otto-dev-adoption" = { stops = [] }
 
@@ -138,17 +147,23 @@
 # records PR declares the stop itself.
 "standing-permissions" = { stops = ["R"], routes = ["S"], counters = false }
 
-# --- pluggable-cli-executors (owner-recorded design, 22 December 2026) ------
-# Change: policy amendment ahead of the pack's records, the same pattern as
-# #717 / #718 and #778. The pack's architecture is Astra-adopted and its
-# implementation is held until RS1. Its records first appear in the companion
-# records pull request, and the guard reads a declared pack's records at the
-# trusted base (`git show <base>:dev/projects/<slug>/inputs.md`), so a pack
-# whose records first appear in a pull request cannot be read there. Declared
-# exempt ({ stops = [] }) here rather than letting it drop silently out of
-# coverage; the proposed RS1/R allowance is the owner's open decision (PE-D2
-# in the pack's inputs.md), recorded by a later manifest edit once allocated.
-"pluggable-cli-executors" = { stops = [] }
+# --- pluggable-cli-executors (owner allocation, 27 December 2026) -----------
+# Change: the owner's 2026-12-27 aggressive-throughput ruling on
+# `banodoco/otto#174` closes `PE-D2` and allocates this pack's two stops, so
+# the earlier zero-stop exemption is replaced by a real declaration. The pack
+# was already installed (its records exist on `main`), so the guard reads them
+# at the trusted base and compares the candidate against this declaration.
+#
+# The stops are the uncounted form (`counters = false`, the same grouping as
+# `interoperable-packs`, `comms-lines-and-cli` and `stateless-role-jobs`):
+# `RS1` is the mandatory read-only architecture sense-check the Astra ruling
+# requires **before** any seam moves (it reviews `CE-1`'s frozen contract
+# alone, and no `CE-2` start is permitted until it returns `ACCEPT`), and `R`
+# is the single closing read-only round on the landed contract and its
+# evidence. Each carries route `review`. One round per stop; a HOLD requires
+# remediation before progression and no stop may be reset or replaced once
+# consumed.
+"pluggable-cli-executors" = { stops = ["RS1", "R"], routes = ["review — read-only independent route", "review — read-only independent route on its own bounded row"], counters = false }
 
 # --- operational-issues (Astra-adopted design, 23 December 2026) ------------
 # Change: policy amendment ahead of the pack's records, the same pattern as
@@ -187,3 +202,60 @@
 # each carries route `review`. A HOLD requires remediation before progression
 # and no stop may be reset or replaced once consumed.
 "stateless-role-jobs" = { stops = ["RS1", "RS2"], routes = ["review", "review"], counters = false }
+
+# Dated tasks and blocks. Owner requested targeted Astra Max reviews on
+# 26 December 2026. One round each on the contract, audience boundary
+# and integrated candidate. Registration alone starts no work.
+"dated-tasks-and-blocks" = { stops = ["RS1", "RS2", "R"], routes = ["review", "review", "review"], counters = false }
+
+# --- lead-work-supply (owner ruling #174, 27 December 2026) ----------------
+# The owner's 2026-12-27 ruling on `banodoco/otto#174` allocates
+# `lead-work-supply` to `Organisations -> Templates` (`#133`) and reserves
+# exactly two read-only stops, one round each: `LS-RS1` is the independent
+# contract stop taken after `LS-2` and before any consumer advances, and
+# `LS-R` is the final blind review of the integrated candidate. Both carry the
+# route their `tasks.md` rows already spell (`review`), so the declaration
+# matches the records rather than re-labelling them. The uncounted form
+# (`counters = false`) applies: a consumed stop is recorded as its canonical
+# linked review entry alone. A HOLD requires remediation before progression and
+# no stop may be reset or replaced once consumed.
+"lead-work-supply" = { stops = ["LS-RS1", "LS-R"], routes = ["review", "review"], counters = false }
+
+# --- cost-accounting (owner allocation, 27 December 2026) -------------------
+# Change: the owner's 2026-12-27 aggressive-throughput ruling on
+# `banodoco/otto#174` approves `D1` (the pack stays a standalone project
+# outside `managed-workers` / `fleet-operations` (#422)) and authorizes local
+# Phase 1 only — no AWS, no billing API and no GitHub ledger write. With `D1`
+# closed the pack is allocated, so its earlier zero-stop exemption is
+# replaced by a real declaration; the pack was already installed, so the
+# guard reads its records at the trusted base.
+#
+# The stops are the uncounted form (`counters = false`), exactly as the
+# pack's `tasks.md` names them: `RS1` is the local contract review of the
+# `CA-1a.0` schemas, the v1 byte-freeze, origin-lineage identity, the
+# three-basis pricing model and the privacy defaults (it now reviews
+# `CA-1a.0` **alone**, so the `CA-1a.0` + `RS1` mutual block is broken and
+# `CA-1a` depends on `RS1`), `R1` is the local final review gating the Otto
+# release tag and workspace `[accounting]` pin activation, `RS2` is the Phase 3
+# AWS contract review after `CA-4a`, and `R2` is the AWS final review gating the
+# owner-authorized live infra deploy (`RS2` and `R2` stay unconsumed until the
+# Phase 3 gates on `D4`/`D7` open). Each carries the route its
+# `tasks.md` row already spells (`S`) — the guard compares a declared route to
+# the row cell at the trusted base, so the declaration matches the records
+# rather than re-labelling them. One round per stop; a HOLD requires
+# remediation before progression and no stop may be reset or replaced once
+# consumed.
+"cost-accounting" = { stops = ["RS1", "R1", "RS2", "R2"], routes = ["S", "S", "S", "S"], counters = false }
+
+# --- unified-pulse-and-task-events (records PR pending, 28 December 2026) ---
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# structured-sense-checks (#621), actor-agenda and momentum-and-stall-visibility.
+# The pack is queued and unallocated: its records first appear in the companion
+# records pull request, and the guard reads a declared pack's records and this
+# manifest at the trusted base (`git show <base>:...`), so a pack whose records
+# first appear in a pull request cannot be read there. It is declared exempt
+# ({ stops = [] }) here rather than letting it drop silently out of coverage.
+# The pack proposes one independent review at UP-1 and one final review before
+# UP-6; the owner has not allocated rounds, so a later manifest edit declares the
+# agreed stops once they are recorded.
+"unified-pulse-and-task-events" = { stops = [] }

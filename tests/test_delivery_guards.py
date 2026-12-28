@@ -12,12 +12,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto import cli, delivery_guards
-from otto.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
+from otto import cli
+from otto.packs.delivery import delivery_guards
+from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto.config import load_workspace
-from otto.delivery_guards import resolve_card_evidence
+from otto.packs.delivery.delivery_guards import resolve_card_evidence
+from otto.task_events import TaskEventStore, new_event
 from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
@@ -62,8 +64,8 @@ class DeliveryGuardsTests(unittest.TestCase):
                 f"**Run start:** Launched manager-one session-one; [Run start]({START}); board [61]({BOARD})."))
             tasks = self.root / f"projects/{project}/tasks.md"
             text = tasks.read_text()
-            tasks.write_text(text.replace("| | | | | | |",
-                "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+            tasks.write_text(text.replace("| | | | | |",
+                "| A-1 Work | N | — | src/shared.py | test proof |"))
         self.commit()
         config = self.root / "otto.toml"
         opts = dict(release="current", lane="continuing", projects=("first", "second"),
@@ -220,10 +222,63 @@ class DeliveryGuardsTests(unittest.TestCase):
         inputs.write_text(text)
         tasks = self.root / "projects/first/tasks.md"
         tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
-            "| A-2 Prerequisite | N | — | src/other.py | test proof | [ ] |\n"
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
             "| A-1 Work | N | A-2 |"))
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+
+    def test_event_ref_overlays_task_state_without_progress_commits(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
+            "| A-1 Work | N | A-2 |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events = TaskEventStore(self.repo, "first")
+        merged = {"status": f"[x] [MERGED]({RECEIPT})"}
+        for kind, meta in (("claim", {"status": "[ ] reserved"}),
+                           ("evidence", {"status": f"[ ] [PR]({RECEIPT})"}),
+                           ("evidence", {"verdict": "HOLD",
+                                         "status": f"[ ] [HOLD 1/1]({RECEIPT})"})):
+            events.append_with_retry([new_event("first", "A-2", kind, "worker", meta=meta)])
+            with self.subTest(kind=kind, meta=meta):
+                self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events.append_with_retry([new_event("first", "A-2", "tick", "manager", meta=merged)])
+        receipt = self.invoke()
+        self.assertTrue(receipt.ok, receipt)
+        events.append_with_retry([new_event("first", "A-1", "hold", "owner", reason="wait")])
+        self.assertRefused(self.invoke(), "task A-1 is held on refs/otto/tasks/first: wait")
+        events.append_with_retry([new_event("first", "A-1", "unhold", "owner")])
+        # A verdict with no status wording still spends A-1's review round, and
+        # no later wording hands it back.
+        events.append_with_retry([new_event("first", "A-1", "evidence", "reviewer",
+                                            meta={"verdict": "HOLD"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "evidence", "worker",
+                                            meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "tick", "manager", meta=merged)])
+        self.assertRefused(self.invoke(), "task A-1 is not open")
+
+    def test_a_committed_hold_stays_consumed_under_later_event_wording(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text()
+                         .replace("Focused proof |", "Focused proof | Progress |")
+                         .replace("| --- | --- | --- | --- | --- |",
+                                  "| --- | --- | --- | --- | --- | --- |")
+                         .replace("test proof |", f"test proof | [ ] [HOLD 1/1]({RECEIPT}) |"))
+        self.publish()
+        TaskEventStore(self.repo, "first").append_with_retry(
+            [new_event("first", "A-1", "evidence", "worker", meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+
+    def test_generated_event_status_cannot_be_committed(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace(
+            "test proof |",
+            "test proof (otto:task-event-projection refs/otto/tasks/first) |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "generated task-event status must not be committed")
 
     def test_run_start_binds_whole_manager_and_session_tokens(self):
         token = delivery_guards._has_token
@@ -260,9 +315,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.publish()
         self.assertRefused(self.invoke("delivery-completion"), "incomplete task")
         for project in ("first", "second"):
-            tasks = self.root / f"projects/{project}/tasks.md"
-            tasks.write_text(tasks.read_text().replace("| [ ] |", f"| [x] [MERGED]({RECEIPT}) |"))
-        self.publish()
+            self.tick(project, f"[x] [MERGED]({RECEIPT})")
         self.assertEqual(self.check(), [])
         self.assertRefused(self.invoke("delivery-completion", completion_evidence="pending"),
                            "missing required context --completion-evidence")
@@ -343,12 +396,12 @@ class DeliveryGuardsTests(unittest.TestCase):
         entries = workspace_registry(workspace, listing=True)
         self.assertEqual({e.id for e in entries if e.id.startswith("delivery-")},
                          {"delivery-invariants", "delivery-qualification-policy"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description
                             for e in entries if e.id.startswith("delivery-")))
         names = transitions(workspace)
         self.assertEqual({e.name for e in names},
                          {"delivery-ready", "delivery-completion", "delivery-qualification"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description for e in names))
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description for e in names))
         print("RD-5 FIX installed selection:", sorted(e.id for e in entries if e.id.startswith("delivery-")),
               sorted(e.name for e in names))
         (self.root / "pipelines/delivery.toml").unlink()
@@ -546,6 +599,116 @@ def transitions(workspace):
             workspace_registry(workspace)
         with self.assertRaisesRegex(ValueError, "check/transition name clash: delivery-invariants"):
             transitions(workspace)
+
+    # --- PK-5b: a selected pack's template through the delivery readers ------
+
+    def add_pack_template(self, template="pack-scope", pack="alpha"):
+        """Select a local pack contributing ``template`` (PK-5b finding 1)."""
+        directory = self.root / ".otto" / "packs" / pack
+        (directory / "templates" / template).mkdir(parents=True)
+        (directory / "templates" / template / "template.toml").write_text(
+            f'version = 1\nname = "{template}"\n'
+            'workstream = "otto:workstreams/plan"\ndocuments = []\n', encoding="utf-8")
+        (directory / "pack.toml").write_text(
+            f'version = 1\nid = "{pack}"\nname = "{pack}"\napplies_to = "*"\n'
+            f'bindings = []\n\n[contributes.templates.{template}]\n', encoding="utf-8")
+        config = self.root / "otto.toml"
+        config.write_text(config.read_text()
+                          + f'\n[[packs]]\nid = "{pack}"\norigin = "local"\n'
+                            f'path = ".otto/packs/{pack}"\n', encoding="utf-8")
+
+    def select_template(self, project, template):
+        plan = self.root / f"projects/{project}/plan.md"
+        title, rest = plan.read_text().split("\n", 1)
+        plan.write_text(f"{title}\n\n**Template:** {template}\n{rest}", encoding="utf-8")
+
+    def set_status(self, project, status):
+        plan = self.root / f"projects/{project}/plan.md"
+        plan.write_text(re.sub(r"(?m)^\*\*Status:\*\*.*$", f"**Status:** {status}",
+                               plan.read_text()), encoding="utf-8")
+
+    def tick(self, project, status):
+        TaskEventStore(self.repo, project).append_with_retry(
+            [new_event(project, "A-1", "tick", "manager", meta={"status": status})])
+
+    def pack_fixture(self, *, template="pack-scope", select=None, done=(), guard=False):
+        """The shared delivery fixture plus a selected pack contributing ``template``.
+
+        The generated skills are rebuilt before the final commit: a pack
+        template is listed by the packaged ``otto-plan`` guidance, so the
+        generated package is stale until rebuilt. ``done`` names extra projects
+        finished while selecting the template; ``guard`` declares one
+        ``[[guards]] check = "pack-shape"`` transition.
+        """
+        from otto.pack_cli import compose_workspace
+        from otto.templates import PACKAGE_ROOT
+
+        self.add_pack_template(template=template)
+        self.select_template("first", template if select is None else select)
+        for project in done:
+            self.select_template(project, template)
+            self.set_status(project, "done")
+            self.tick(project, "[x] [ACCEPTED](inputs.md)")
+        if guard:
+            config = self.root / "otto.toml"
+            config.write_text(config.read_text()
+                              + '\n[transitions]\ndirectory = "transitions"\n', encoding="utf-8")
+            self.write("transitions/guard-pack-shape.toml", (
+                'version = 1\nname = "guard-pack-shape"\n'
+                'description = "Run the registered pack-shape check as a declared guard"\n'
+                'arguments = []\n'
+                '\n[[guards]]\nid = "pack-shape"\ncheck = "pack-shape"\n'
+                'source = "transitions/guard-pack-shape.toml#pack-shape"\n'))
+        code, output = self.run_cli("skills", "build")
+        self.assertEqual(code, 0, output)
+        self.publish()
+        workspace = load_workspace(self.root)
+        return workspace, compose_workspace(workspace, package_root=PACKAGE_ROOT)
+
+    def run_cli(self, *argv):
+        output, error = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(error):
+            code = cli.main(["--root", str(self.root), *argv])
+        return code, output.getvalue() + error.getvalue()
+
+    def ready_argv(self):
+        return [arg for key, value in self.context.items() if value is not None
+                for arg in ("--" + key.replace("_", "-"), value)]
+
+    def test_a_selected_pack_template_passes_check_and_delivery_ready(self):
+        """Finding 1: the delivery readers compose once, from the real workspace."""
+        workspace, composed = self.pack_fixture(done=("second",))
+        code, output = self.run_cli("check")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("unknown project template", output)
+        receipt = invoke(workspace, "delivery-ready", self.ready_argv(), composed=composed)
+        self.assertTrue(receipt.ok, receipt.render())
+        from otto.ids import RecordRef
+
+        records, _index = delivery_guards._graph(workspace)
+        self.assertEqual(
+            delivery_guards._task_ready(workspace, records[RecordRef.parse("project:first")],
+                                        "A-1", composed=composed), [])
+
+    def test_b_a_declared_pack_shape_guard_agrees_with_otto_check(self):
+        """Finding 2: a ``check`` guard runs its check over the same layers."""
+        workspace, composed = self.pack_fixture(guard=True)
+        code, output = self.run_cli("check")
+        self.assertEqual(code, 0, output)
+        code, output = self.run_cli("transition", "guard-pack-shape")
+        self.assertEqual(code, 0, output)
+        receipt = invoke(workspace, "guard-pack-shape", composed=composed)
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertNotIn("unknown project template", receipt.render())
+
+    def test_c_a_genuinely_unknown_template_still_refuses_in_both_paths(self):
+        workspace, composed = self.pack_fixture(select="ghost-scope")
+        code, output = self.run_cli("check")
+        self.assertEqual(code, 1, output)
+        self.assertIn("unknown project template 'ghost-scope'", output)
+        receipt = invoke(workspace, "delivery-ready", self.ready_argv(), composed=composed)
+        self.assertFalse(receipt.ok, receipt.render())
+        self.assertIn("unknown project template 'ghost-scope'", receipt.render())
 
 
 class DispatchTaskReadinessHookTests(unittest.TestCase):

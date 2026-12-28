@@ -23,7 +23,7 @@ conflate.
      expired one escalates and never grants indefinite immunity.
 
    The optional ``activity`` header on a ``STATUS`` post
-   (:data:`otto.boards.ACTIVITY_VALUES`) is a self-declaration and one input
+   (:data:`otto.packs.boards.boards.ACTIVITY_VALUES`) is a self-declaration and one input
    among the three. ``activity: idle`` yields ``IDLE_DECLARED`` for a clean
    drain *only* when the gate is idle and the worker is quiescent;
    ``activity: active`` never suppresses ``STALLED_CHATTER``.
@@ -52,7 +52,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterable, Mapping, Sequence
 
-from .boards import ACTIVITY_IDLE, ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL
+from .packs.boards.boards import ACTIVITY_IDLE, ACTIVITY_VALUES, ACTIONABLE, INFORMATIONAL
 from .hosts.worker_health import HealthState, WorkerHealth
 from .ready import IDLE as READY_IDLE, UNKNOWN as READY_UNKNOWN
 
@@ -337,7 +337,7 @@ def assess_session_activity(
     ``health`` is the liveness verdict from :func:`otto.hosts.worker_health.assess`,
     ``progress`` the ordered material-output samples, ``ready`` the
     :mod:`otto.ready` outcome, and ``activity_declaration`` the parsed
-    ``STATUS`` header (validated here against :data:`otto.boards.ACTIVITY_VALUES`).
+    ``STATUS`` header (validated here against :data:`otto.packs.boards.boards.ACTIVITY_VALUES`).
     Missing telemetry, an unknown liveness verdict or a non-live session all
     return ``UNKNOWN`` and never authorise a stop.
     """

@@ -1,0 +1,9 @@
+version = 1
+name = "qualification"
+workstream = "agent/shared/workstreams/release-qualification.md#procedure"
+
+[[documents]]
+path = "checks.md"
+source = "checks.md"
+headings = ["The bar", "Previous-release reference", "Checklist", "Claims and support matrix", "Verdict"]
+task_reference_field = "Standing task"

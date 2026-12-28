@@ -323,7 +323,7 @@ class DeadlineTests(unittest.TestCase):
             instance_id=INSTANCE_ID, prompt="hi", prompt_file=None, model="vendor/model-x",
             route=None, routing_file=None, minutes=minutes, workspace="home", tools="on",
             job_id=None, resume_job=None, owner=None, detach=False, command_id=None,
-            interval=600.0, timeout=timeout)
+            interval=600.0, timeout=timeout, detach_wait=0.0, inner_timeout=None)
 
     def test_the_deadline_is_the_budget_plus_a_drain_margin(self):
         self.assertEqual(ec2_cli.poll_deadline_seconds(90, None),
@@ -567,7 +567,7 @@ class CliTests(unittest.TestCase):
             (["result", "--job-id", JOB_ID, "--instance-id", INSTANCE_ID, "--command-id", COMMAND_ID],
              "result", None),
             (["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-              "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"],
+              "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach", "--detach-wait", "0"],
              "run", None),
             (["reconcile-branch", "--repo-url", REPO_URL, "--branch", "otto/task-1"],
              None, "refs/heads/otto/task-1"),
@@ -600,7 +600,7 @@ class CliTests(unittest.TestCase):
         for argv in (
             ["launch", "--name", "otto-loop-mgr", "--size", "t3.large", "--owner", "otto-loop-mgr"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--owner", "otto-loop-mgr", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--owner", "otto-loop-mgr", "--detach", "--detach-wait", "0"],
         ):
             with self.subTest(argv=argv):
                 code, _, err = self.run_cli(argv, transport=transport)
@@ -619,7 +619,7 @@ class CliTests(unittest.TestCase):
         transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
         code, out, _ = self.run_cli(
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach", "--detach-wait", "0"],
             transport=transport)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["job_id"], JOB_ID)
@@ -629,7 +629,7 @@ class CliTests(unittest.TestCase):
         transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
         code, out, err = self.run_cli(
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "90", "--workspace", "home", "--tools", "on", "--detach"],
+             "--minutes", "90", "--workspace", "home", "--tools", "on", "--detach", "--detach-wait", "0"],
             transport=transport)
         self.assertEqual(code, 0, err)
         self.assertEqual(transport._invoker.last_payload["minutes"], "90")
@@ -639,7 +639,7 @@ class CliTests(unittest.TestCase):
         transport = self.transport({"ok": True})
         code, out, err = self.run_cli(
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "carry on", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--resume-job", JOB_ID, "--detach"],
+             "--minutes", "30", "--workspace", "home", "--resume-job", JOB_ID, "--detach", "--detach-wait", "0"],
             transport=transport)
         self.assertEqual(code, 0, err)
         prompt = transport._invoker.last_payload["prompt"]
@@ -650,7 +650,7 @@ class CliTests(unittest.TestCase):
         transport = self.transport({"ok": True})
         code, _, err = self.run_cli(
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--resume-job", "nope", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--resume-job", "nope", "--detach", "--detach-wait", "0"],
             transport=transport)
         self.assertEqual(code, 2)
         self.assertIn("resume_job", err)
@@ -698,7 +698,7 @@ class CliTests(unittest.TestCase):
 
     def run_detached(self, model_args, routing_file=None):
         argv = ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", *model_args,
-                "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"]
+                "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach", "--detach-wait", "0"]
         if routing_file is not None:
             argv += ["--routing-file", str(routing_file)]
         transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
@@ -739,7 +739,7 @@ class CliTests(unittest.TestCase):
                 with self.subTest(extra=extra):
                     code, out, err = self.run_cli(
                         ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", *extra,
-                         "--minutes", "30", "--workspace", "home", "--detach"],
+                         "--minutes", "30", "--workspace", "home", "--detach", "--detach-wait", "0"],
                         transport=self.transport())
                     self.assertEqual(code, 2)
                     self.assertEqual(out, "")
@@ -750,7 +750,7 @@ class CliTests(unittest.TestCase):
                 patch.object(Path, "home", staticmethod(lambda: Path("/nonexistent-home"))):
             code, out, err = self.run_cli(
                 ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--route", "fast",
-                 "--minutes", "30", "--workspace", "home", "--detach"],
+                 "--minutes", "30", "--workspace", "home", "--detach", "--detach-wait", "0"],
                 transport=self.transport())
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
@@ -786,13 +786,14 @@ class CliTests(unittest.TestCase):
         transport = self.transport()
         cases = [
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "5", "--workspace", "home", "--detach"],
+             "--minutes", "5", "--workspace", "home", "--detach", "--detach-wait", "0"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--job-id", "not-hex", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--job-id", "not-hex", "--detach",
+             "--detach-wait", "0"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt-file", "/no/such/prompt",
-             "--model", "X", "--minutes", "30", "--workspace", "home", "--detach"],
+             "--model", "X", "--minutes", "30", "--workspace", "home", "--detach", "--detach-wait", "0"],
             ["run", "--instance-id", "i-1", "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--detach", "--detach-wait", "0"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
              "--minutes", "30", "--workspace", "home", "--prompt", "   ", "--detach"],
             ["terminate", "--instance-id", INSTANCE_ID, "--confirm", "i-00000000000000000"],
@@ -813,9 +814,10 @@ class CliTests(unittest.TestCase):
         cases = [
             ["launch", "--name", "otto-loop-mgr", "--size", "g6.xlarge"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "/work", "--detach"],
+             "--minutes", "30", "--workspace", "/work", "--detach", "--detach-wait", "0"],
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "home", "--tools", "git,python", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--tools", "git,python", "--detach",
+             "--detach-wait", "0"],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
@@ -1135,7 +1137,7 @@ class ResumeGuardTests(unittest.TestCase):
     def run_detached(self, model, extra=()):
         argv = ["run", "--instance-id", INSTANCE_ID, "--prompt", "carry on",
                 "--model", model, "--minutes", "30", "--workspace", "home",
-                "--jobs-file", str(self.jobs_file), "--detach", *extra]
+                "--jobs-file", str(self.jobs_file), "--detach", "--detach-wait", "0", *extra]
         transport = fleet.Ec2FleetTransport(
             config(), invoker=Recorder({"ok": True, "job_id": JOB_ID,
                                         "command_id": COMMAND_ID}))

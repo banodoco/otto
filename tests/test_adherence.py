@@ -5,10 +5,10 @@ The chunk's proof, in this file:
 * ``python3 -m unittest tests.test_adherence`` is green;
 * an **early refusal** and a **lock skip** each write their own record, so a
   tick can never vanish;
-* a missing, duplicated or gapped ``(lane, window)`` reads ``RED``;
+* a missing, duplicated or gapped ``(lane, window)`` reads ``MISSED``;
 * a prompt edited by **one byte** changes ``prompt_sha256`` and fails the tick,
   and a **missing layer marker** fails it;
-* a lane that exits zero with **no new artifact** for ``N`` windows reads ``RED``;
+* a stale artifact warns without turning a served tick into a missed tick;
 * an **unreadable** record reads ``UNKNOWN``.
 """
 
@@ -28,8 +28,8 @@ from unittest import mock
 from otto import adherence
 from otto.adherence import (
     ADHERENCE_NAME,
-    GREEN,
-    RED,
+    SERVED,
+    MISSED,
     UNKNOWN,
     Subagent,
     Tick,
@@ -182,7 +182,7 @@ class EvaluateTests(unittest.TestCase):
     def test_a_missing_window_reads_red(self):
         report = evaluate([], lanes=["alpha"], windows=["w1", "w2"],
                           window_seconds=WINDOW, now=NOW)
-        self.assertEqual(report["state"], RED)
+        self.assertEqual(report["state"], MISSED)
         self.assertEqual([c["reason"] for c in report["lanes"][0]["windows"]],
                          ["missing", "missing"])
 
@@ -191,36 +191,36 @@ class EvaluateTests(unittest.TestCase):
         report = evaluate(ticks, lanes=["alpha"], windows=["w1", "w2", "w3"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
         states = {c["window"]: c["state"] for c in report["lanes"][0]["windows"]}
-        self.assertEqual(states, {"w1": GREEN, "w2": RED, "w3": GREEN})
+        self.assertEqual(states, {"w1": SERVED, "w2": MISSED, "w3": SERVED})
 
     def test_a_duplicate_reads_red(self):
         ticks = [self._tick("alpha", "w1"), self._tick("alpha", "w1")]
         report = evaluate(ticks, lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
         self.assertIn("duplicate", report["lanes"][0]["windows"][0]["reason"])
 
     def test_a_lock_skip_is_an_accounted_window_not_a_gap(self):
         ticks = [self._tick("alpha", "w1", outcome="locked")]
         report = evaluate(ticks, lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], GREEN)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], SERVED)
         self.assertEqual(report["lanes"][0]["windows"][0]["outcome"], "locked")
 
     def test_a_failed_run_reads_red(self):
         ticks = [self._tick("alpha", "w1", outcome="failed")]
         report = evaluate(ticks, lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
 
     def test_an_invalid_record_reads_red(self):
         ticks = [build_tick("alpha", "w1", "ran", at="2026-01-01T12:00:00Z")]
         report = evaluate(ticks, lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
         self.assertIn("invalid", report["lanes"][0]["windows"][0]["reason"])
 
-    def test_a_busy_but_unproductive_lane_reads_red(self):
+    def test_serving_a_slot_does_not_prove_output(self):
         ticks = [self._tick("alpha", window_key(window_start(NOW, width_seconds=WINDOW)),
                             artifact_at=window_key(window_start(
                                 NOW - timedelta(hours=5), width_seconds=WINDOW)))]
@@ -228,7 +228,7 @@ class EvaluateTests(unittest.TestCase):
                           windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
         lane = report["lanes"][0]
-        self.assertEqual(lane["state"], RED)
+        self.assertEqual(lane["state"], SERVED)
         self.assertIn("artifact_stale", lane["reasons"])
         self.assertGreaterEqual(lane["artifact_age_windows"], 2)
 
@@ -238,18 +238,28 @@ class EvaluateTests(unittest.TestCase):
         report = evaluate(ticks, lanes=["alpha"],
                           windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
-        self.assertEqual(report["lanes"][0]["state"], GREEN)
+        self.assertEqual(report["lanes"][0]["state"], SERVED)
         self.assertEqual(report["lanes"][0]["artifact_age_windows"], 0)
 
-    def test_a_lane_with_a_record_but_no_artifact_reads_unknown(self):
+    def test_a_valid_record_with_no_artifact_serves_its_slot(self):
         ticks = [self._tick("alpha", window_key(window_start(NOW, width_seconds=WINDOW)))]
         report = evaluate(ticks, lanes=["alpha"],
                           windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
-        self.assertEqual(report["lanes"][0]["state"], UNKNOWN)
+        self.assertEqual(report["lanes"][0]["state"], SERVED)
+        self.assertIn("artifact_unknown", report["lanes"][0]["reasons"])
+
+    def test_a_scheduled_lane_that_never_wrote_misses_every_completed_window(self):
+        start = datetime(2026, 1, 1, 9, 30, tzinfo=timezone.utc)
+        due = adherence.due_windows(start, start.replace(hour=13, minute=15), width_seconds=3600)
+        # 09:00 began before the range and 13:00 is still open, so neither is due.
+        self.assertEqual(due, ["2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "2026-01-01T12:00:00Z"])
+        report = adherence.evaluate([], lanes=["alpha"], windows=due, window_seconds=3600)
+        self.assertEqual(report["state"], adherence.MISSED)
+        self.assertEqual([cell["reason"] for cell in report["lanes"][0]["windows"]], ["missing"] * 3)
 
     def test_an_empty_grid_is_not_a_pass(self):
-        # No lane is known, so nothing was checked: the grid must not read GREEN.
+        # No lane is known, so nothing was checked: the grid must not read SERVED.
         report = evaluate([], lanes=[], windows=["w1"], window_seconds=WINDOW, now=NOW)
         self.assertEqual(report["state"], UNKNOWN)
         self.assertEqual(report["reasons"], ["no_lanes"])
@@ -261,7 +271,7 @@ class EvaluateTests(unittest.TestCase):
                           windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
         lane = report["lanes"][0]
-        self.assertEqual(lane["state"], GREEN)
+        self.assertEqual(lane["state"], SERVED)
         self.assertEqual(lane["artifact_age_windows"], 0)
 
     def test_a_malformed_artifact_stamp_reads_red_not_a_crash(self):
@@ -271,7 +281,7 @@ class EvaluateTests(unittest.TestCase):
                           windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
         lane = report["lanes"][0]
-        self.assertEqual(lane["state"], RED)
+        self.assertEqual(lane["state"], MISSED)
         self.assertIn("artifact_invalid", lane["reasons"])
 
 
@@ -346,7 +356,7 @@ class SupervisorAdherenceTests(unittest.TestCase):
         supervisor.run_once(now=NOW)
         report = evaluate(self._records(), lanes=["alpha"], windows=[_window(NOW)],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
 
     def test_a_config_declared_window_turns_the_record_on(self):
         supervisor = Supervisor({"lanes": [{"name": "alpha"}],
@@ -397,7 +407,7 @@ class CommandTests(unittest.TestCase):
                               "--lane", "alpha", "--windows", "1",
                               "--window-seconds", str(WINDOW), "--now", "2026-01-01T12:00:00Z")
         self.assertEqual(code, 0)
-        self.assertIn(GREEN, out)
+        self.assertIn(SERVED, out)
         self.assertIn(window, out)
         self.assertIn(digest[:12], out)
         self.assertIn(f"bytes={size}", out)
@@ -408,7 +418,7 @@ class CommandTests(unittest.TestCase):
                               "--lane", "alpha", "--windows", "1",
                               "--window-seconds", str(WINDOW), "--now", "2026-01-01T12:00:00Z")
         self.assertEqual(code, 1)
-        self.assertIn(RED, out)
+        self.assertIn(MISSED, out)
         self.assertIn("missing", out)
 
     def test_an_unreadable_record_reads_unknown(self):
@@ -425,12 +435,12 @@ class CommandTests(unittest.TestCase):
         payload = json.loads(out)
         self.assertEqual(payload["kind"], "adherence")
         self.assertEqual(payload["schema_version"], adherence.SCHEMA_VERSION)
-        self.assertEqual(payload["state"], RED)
+        self.assertEqual(payload["state"], MISSED)
         self.assertEqual(code, 1)
 
     def test_an_empty_record_without_a_lane_reads_unknown(self):
         # The Lead's reproducer: a missing record with no ``--lane`` must not read
-        # GREEN just because no lane was named; nothing was checked, so it is unknown.
+        # SERVED just because no lane was named; nothing was checked, so it is unknown.
         code, out = self._run("adherence", "--record", str(self.record), "--windows", "1")
         self.assertEqual(code, 1)
         self.assertIn(UNKNOWN, out)
@@ -486,7 +496,7 @@ class ReadBackStrictnessTests(unittest.TestCase):
         self.assertIn("prompt_sha256_missing", tick.reasons)
         report = evaluate([tick], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
 
     def test_a_consistent_record_still_reads_green(self):
         digest, size = prompt_fingerprint("p")
@@ -516,7 +526,7 @@ class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
         self.assertFalse(tick.ok)
         report = evaluate([tick], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
 
     def test_an_empty_or_non_string_outcome_is_not_green(self):
         for value in ("", 5, None):
@@ -528,7 +538,7 @@ class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
         report = evaluate([tick], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
         cell = report["lanes"][0]["windows"][0]
-        self.assertEqual(cell["state"], RED)
+        self.assertEqual(cell["state"], MISSED)
         self.assertEqual(cell["reason"], "outcome_unknown")
 
     def test_a_non_string_artifact_at_is_flagged(self):
@@ -545,7 +555,7 @@ class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
         invalid = Tick.from_dict(self._record(window="w2", artifact_at=12345))
         report = evaluate([fresh, invalid], lanes=["alpha"], windows=["w1", "w2"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["state"], RED)
+        self.assertEqual(report["state"], MISSED)
 
     def test_build_tick_refuses_a_non_string_artifact_at(self):
         tick = build_tick("alpha", "w1", "locked", at="2026-01-01T12:00:00Z",
@@ -559,7 +569,7 @@ class SubagentRecordTests(unittest.TestCase):
 
     The companion to the relay's host machinery: a wake that farmed work out
     names each subagent and the provider/model read from its session file, so a
-    subagent silently running on another route makes the record ``RED``.
+    subagent silently running on another route makes the record ``MISSED``.
     """
 
     def _record(self, subagents, *, outcome="ran"):
@@ -584,7 +594,7 @@ class SubagentRecordTests(unittest.TestCase):
         report = evaluate([record], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
         cell = report["lanes"][0]["windows"][0]
-        self.assertEqual(cell["state"], RED)
+        self.assertEqual(cell["state"], MISSED)
         self.assertIn("subagent_check_failed", cell["reason"])
         self.assertEqual(cell["subagents"][0]["observed"], "provider-b/model-y")
 
@@ -650,7 +660,7 @@ class SubagentRecordTests(unittest.TestCase):
         self.assertFalse(tick.ok)
         report = evaluate([tick], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
-        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], MISSED)
 
     def test_a_record_whose_subagent_list_cannot_be_read_is_not_green(self):
         digest, size = prompt_fingerprint("p")
@@ -814,7 +824,7 @@ class WorkerConcurrencyTests(unittest.TestCase):
         report = evaluate([record], lanes=["alpha"], windows=["w1"],
                           window_seconds=WINDOW, artifact_windows=0, now=NOW)
         cell = report["lanes"][0]["windows"][0]
-        self.assertEqual(cell["state"], GREEN)
+        self.assertEqual(cell["state"], SERVED)
         self.assertEqual(cell["max_concurrency"], 3)
 
     def test_the_command_shows_the_peak_per_window(self):

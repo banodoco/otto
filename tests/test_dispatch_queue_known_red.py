@@ -15,9 +15,7 @@ from dataclasses import replace
 
 from otto.cli import _parser, _task_queue_dispatch
 from otto.config import load_workspace
-from otto.dispatch_known_red import (
-    KnownRedObservation, entry_from_mapping, evaluate_known_red,
-)
+from otto.packs.delivery.dispatch_known_red import KnownRedObservation, entry_from_mapping, evaluate_known_red
 from test_dispatch_commands import Fixture, raw_commands
 from test_dispatch_events import CASES, TASK
 

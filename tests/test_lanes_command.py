@@ -4,8 +4,9 @@ One pass over ``otto lanes`` runs every configured lane through the
 :class:`~otto.runtime.supervisor.Supervisor`, bounded per lane, and writes the
 ``lane-status.json`` record the Lead's digest reads. These cases pin the
 caller's own contract: argv resolution, the brief on stdin, a bounded exit
-``124``, ``--dry-run`` running nothing, ``--lane`` narrowing, a breaker pause
-reaching the alert command, and the record round-tripping through
+``124``, ``--dry-run`` running nothing, ``--lane`` narrowing, the breaker's
+``observe`` and ``enforce`` verdicts reaching the alert command only when they
+pause, and the record round-tripping through
 :func:`otto.runtime.lead_digest.read_dispatcher_health`.
 
 The default runner is a real subprocess; the cases inject a runner so a pass is
@@ -22,7 +23,7 @@ import unittest
 from pathlib import Path
 
 from otto.cli import _parser
-from otto.lanes import (
+from otto.runtime.lanes import (
     DEFAULT_LAUNCH,
     CommandNotifier,
     _as_argv,
@@ -167,8 +168,9 @@ class LanesPassTests(unittest.TestCase):
         record = json.loads((self.control / "lane-status.json").read_text(encoding="utf-8"))
         self.assertTrue(record["lanes"]["alpha"]["dryRun"])
 
-    def test_three_identical_failures_pause_the_lane_and_alert_once(self):
-        self._write_config({"lanes": [{"name": "alpha"}]})
+    def test_three_identical_failures_pause_the_lane_and_alert_once_in_enforce(self):
+        self._write_config({"lanes": [{"name": "alpha"}],
+                            "budget": {"mode": "enforce"}})
         runner = _Runner(results=[(1, "", "same", 0.1)] * 3)
         notifier = _Notifier()
         argv = ("--config", str(self.config), "--control", str(self.control))
@@ -181,6 +183,25 @@ class LanesPassTests(unittest.TestCase):
         self.assertEqual(len(notifier.calls), 1)
         self.assertEqual(notifier.calls[0]["severity"], "urgent")
         # a paused lane is not launched again until --resume
+        self.assertEqual(len(runner.calls), 3)
+
+    def test_the_shipped_observe_mode_logs_the_same_breach_without_pausing(self):
+        self._write_config({"lanes": [{"name": "alpha"}]})
+        runner = _Runner(results=[(1, "", "same", 0.1)] * 3)
+        notifier = _Notifier()
+        argv = ("--config", str(self.config), "--control", str(self.control))
+
+        for _ in range(3):
+            _pass(*argv, runner=runner, notifier=notifier)
+
+        record = json.loads((self.control / "lane-status.json").read_text(encoding="utf-8"))
+        row = record["lanes"]["alpha"]
+        # ``observe`` is the mode ``CA-2`` ships: the breach is on the record
+        # as something that *would* have paused, and the lane keeps running.
+        self.assertEqual(row["state"], "failed")
+        self.assertEqual(row["breaker"]["breaker_mode"], "observe")
+        self.assertTrue(row["breaker"]["would_have_paused"])
+        self.assertEqual(notifier.calls, [])
         self.assertEqual(len(runner.calls), 3)
 
     def test_a_missing_config_refuses_with_a_message(self):

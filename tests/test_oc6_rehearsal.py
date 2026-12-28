@@ -12,7 +12,7 @@ declared lines.
 Nothing here posts, sends or reaches the network. The transport is a scripted
 GitHub REST board chain with ETag/304 conditional reuse, the workspaces are
 real ``TemporaryDirectory`` trees, and the readers are the landed
-``otto.boards`` / ``otto.health`` / ``otto.correspondence`` code, exercised
+``otto.packs.boards.boards`` / ``otto.packs.boards.health`` / ``otto.packs.boards.correspondence`` code, exercised
 exactly as an incoming holder runs ``otto board outstanding``.
 """
 
@@ -25,12 +25,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from otto.boards import (
-    BoardMessage, BoardReadError, ConditionalBoardReader, FetchResult,
-    format_message, read_board)
-from otto.correspondence import (
-    CorrespondenceError, Line, Recipient, outstanding, resolve_line)
-from otto.health import collect_from_board, health_settings
+from otto.packs.boards.boards import BoardMessage, BoardReadError, ConditionalBoardReader, FetchResult, format_message, read_board
+from otto.packs.boards.correspondence import CorrespondenceError, Line, Recipient, outstanding, resolve_line
+from otto.packs.boards.health import collect_from_board, health_settings
 from otto.ids import SourceLocation
 
 REPO = "banodoco/otto"

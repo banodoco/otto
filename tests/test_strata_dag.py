@@ -152,29 +152,56 @@ MODULE_OVERRIDES = {
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
     "core": "ids markdown outcomes exits",
-    "workspace": "config records repos relationships tables pipelines permissions",
+    # ``policies`` reads ``.otto/branch-policy.toml`` — workspace-authored config,
+    # exactly like ``permissions`` (``.otto/permissions.toml``) beside it — and
+    # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
+    # trust grant reader in ``tool_runner`` composes against the workspace layer,
+    # so ``application`` never has to reach into a pack to run a declared tool.
+    "workspace": "config records repos relationships tables pipelines permissions policies surfaces",
+    # The pulse command composes delivery and runtime readers with the GitHub adapter;
+    # its event reader does the same, and its renderer reads their shared contract.
+    "bootstrap": "pulse pulse_events pulse_render",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates shrinkage executor_manifest pack_manifest"),
+               "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
+               "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
+               "plan plan_dates plan_changes "
+               "task_events cadence"),
     "adapters": "gh git github_budget shared_reads",
+    # P3-4 co-located ``guidance``, ``boards`` and ``delivery`` (with
+    # ``dispatch_*``) under ``otto/packs/<id>/``.  ``classify`` places the real
+    # implementations by PATH (``otto.packs.<id>``); the OLD flat paths stay as
+    # thin re-export aliases (``otto/<mod>.py`` -> ``otto.packs.<id>.<mod>``) so
+    # the ``dev/`` workspace keeps importing them under the pinned released Otto
+    # too, where the flat module is native.  Each alias carries a single
+    # same-pack edge, so it is allowlisted; ``marketing`` ships as a pack
+    # directory with no module of its own yet.
+    "packs:boards": "boards checkin comms comms_inbox correspondence health provisioning",
+    "packs:delivery": ("broker chunks consumer_contract contribution contribution_auto_merge "
+                       "contribution_intake contribution_setup delivery delivery_guards "
+                       "delivery_navigation dispatch_admission dispatch_capacity dispatch_commands "
+                       "dispatch_config dispatch_decisions dispatch_events dispatch_holders "
+                       "dispatch_known_red dispatch_ports dispatch_queues dispatch_review "
+                       "dispatch_state dispatch_types dispatch_views landing_scope lifecycle "
+                       "milestones release_graph release_train snapshot software_lifecycle "
+                       "time_snapshot work_supply"),
     "packs:guidance": "agent_tests workstreams",
-    "packs:boards": "boards comms comms_inbox checkin correspondence health provisioning",
-    "packs:delivery": (
-        "delivery delivery_guards delivery_navigation contribution contribution_auto_merge "
-        "contribution_intake contribution_setup release_graph release_train consumer_contract "
-        "landing_scope chunks policies milestones lifecycle snapshot software_lifecycle broker "
-        "time_snapshot "
-        "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
-        "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
-        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
-    "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
+    "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
     # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
     # may only import ``application``/``bootstrap``, and ``application`` is the
     # public use case over the engine — the same seam ``otto packs check`` will
     # keep when P3-2 converts ``otto/cli.py`` into ``otto/cli/``.
-    "application": "pack_cli",
-    # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
+    # ``task_events_cli`` is the ``otto task-events`` command surface (UP-5): like
+    # ``dated_cli``/``plan_cli`` it binds an engine store to a parser and handler,
+    # so ``cli`` reaches the event ref through ``application`` and no lower.
+    # ``project_ci`` is the ``otto ci`` command surface: it plans a merge's scope
+    # from trusted Git inputs, so it too sits in ``application``.
+    "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli project_ci",
+    # ``otto/__main__.py`` is the ``python -m otto`` door into ``otto.cli``: it owns
+    # the entry point and nothing else, so it sits in the ``cli`` stratum beside it.
+    "cli": "__main__",
+    # ``cli`` is otherwise classified by ``STRATUM_DIRECTORIES``.
 }
 
 
@@ -299,11 +326,11 @@ def _statically_imported(tree: ast.AST, package: str, modules: dict):
 
 #: A dynamic import cannot be resolved by ``ast`` from a call alone, so each
 #: call site is allowlisted (module -> number of sites) and its targets are
-#: declared here as lazy edges.  ``otto/release_train.py`` resolves
+#: declared here as lazy edges.  ``otto/packs/delivery/release_train.py`` resolves
 #: ``PROVIDER_MODULES`` through ``importlib.import_module`` in ``_installed``.
-DYNAMIC_IMPORT_SITES = {"otto.release_train": 1}
-DYNAMIC_EDGES = (("otto.release_train", "otto.landing_scope"),
-                 ("otto.release_train", "otto.consumer_contract"))
+DYNAMIC_IMPORT_SITES = {"otto.packs.delivery.release_train": 1}
+DYNAMIC_EDGES = (("otto.packs.delivery.release_train", "otto.packs.delivery.landing_scope"),
+                 ("otto.packs.delivery.release_train", "otto.packs.delivery.consumer_contract"))
 
 
 def dynamic_import_sites(root: Path = REPO_ROOT, modules: dict | None = None) -> dict[str, int]:
@@ -644,99 +671,111 @@ def _names(text: str) -> frozenset:
 
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
-checks -> lifecycle
-cli -> agent_tests checks config exits pipelines skills.builder skills.installer templates
-    transitions views workstreams
-config -> boards checks lifecycle skills
-contribution -> boards
-contribution_auto_merge -> cli
-contribution_setup -> cli
+checks -> packs.delivery.lifecycle
+cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
+    skills.builder skills.installer templates transitions views
+config -> checks packs.boards.boards packs.delivery.lifecycle skills
 coordination -> hosts.issue_handoff
-delivery -> cli
-delivery_guards -> boards
-dispatch_commands -> boards
-dispatch_ports -> boards
-dispatch_state -> boards
 gh -> effects
 hosts.fleet_observer -> wake
 hosts.session_index -> usage
 hosts.worker_helpers -> worker_brief
 hosts.worker_start -> worker_brief
-idle_detection -> boards hosts.worker_health
-impact -> agent_tests
-ready -> boards
-records -> checks lifecycle
-runs -> delivery_guards
-runtime.brief -> comms_inbox
+idle_detection -> hosts.worker_health packs.boards.boards
+impact -> packs.guidance.agent_tests
+packs.delivery.contribution -> packs.boards.boards
+packs.delivery.contribution_auto_merge -> cli
+packs.delivery.contribution_setup -> cli
+packs.delivery.delivery -> cli
+packs.delivery.delivery_guards -> packs.boards.boards
+packs.delivery.dispatch_commands -> packs.boards.boards
+packs.delivery.dispatch_ports -> packs.boards.boards
+packs.delivery.dispatch_state -> packs.boards.boards
+packs.delivery.work_supply -> packs.boards.checkin
+ready -> packs.boards.boards
+records -> checks packs.delivery.lifecycle
+runs -> packs.delivery.delivery_guards
+runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
-runtime.quick_chat -> boards comms
-runtime.sweep -> boards
+runtime.quick_chat -> packs.boards.boards packs.boards.comms
+runtime.sweep -> packs.boards.boards
 session_logs.archive -> hosts.worker_checkpoint
 session_logs.capture -> hosts.omp_controller
 session_logs.inventory -> hosts hosts.omp_controller
 session_logs.restore -> hosts.session_index hosts.worker_checkpoint
-shared_reads -> boards
-tables -> templates
+shared_reads -> packs.boards.boards
 templates -> git
-wake -> boards hosts.worker_checkpoint hosts.worker_health shared_reads
+wake -> hosts.worker_checkpoint hosts.worker_health packs.boards.boards shared_reads
 """)
 BASELINE_LAZY_EDGES = _pairs("""
-boards -> hosts
-calibration.card -> agent_tests
+calibration.card -> packs.guidance.agent_tests
 calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.corpus calibration.ec2 calibration.judge calibration.ledger calibration.models
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> cli delivery_guards dispatch_review runtime.allocation runtime.routing skills.builder
-cli -> adherence boards broker comms comms_inbox consumer_contract contribution correspondence
-    declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
-    dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
-    hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
-    markdown permissions provisioning release_graph runs runtime.allocation runtime.directory
-    runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
-    runtime.routing runtime.schedules skills.documents usage wake
-config -> correspondence declarations delivery_guards dispatch_config dispatch_ports
-    runtime.schedules templates
-correspondence -> hosts.session_index
-declarations -> cli dispatch_commands dispatch_ports software_lifecycle
-dispatch_admission -> boards
-dispatch_capacity -> boards
-dispatch_ports -> hosts.schedule
-dispatch_types -> health
-effects -> boards dispatch_capacity
-gh -> boards
+checks -> cli packs.delivery.delivery_guards packs.delivery.dispatch_review runtime.allocation
+    runtime.routing skills.builder
+cli -> adherence declarations gh host_profile hosts hosts.base hosts.linux_scheduler
+    hosts.omp_controller hosts.omp_relay hosts.session_index impact markdown packs.boards.boards
+    packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence packs.boards.health
+    packs.boards.provisioning packs.delivery.broker packs.delivery.consumer_contract
+    packs.delivery.contribution packs.delivery.delivery_navigation
+    packs.delivery.dispatch_admission packs.delivery.dispatch_config
+    packs.delivery.dispatch_ports packs.delivery.dispatch_queues packs.delivery.dispatch_types
+    packs.delivery.dispatch_views packs.delivery.release_graph permissions runs
+    runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
+    runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
+    usage wake
+config -> declarations packs.boards.correspondence packs.delivery.delivery_guards
+    packs.delivery.dispatch_config packs.delivery.dispatch_ports runtime.schedules templates
+declarations -> cli packs.delivery.dispatch_commands packs.delivery.dispatch_ports
+    packs.delivery.software_lifecycle
+effects -> packs.boards.boards packs.delivery.dispatch_capacity
+gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
+packs.boards.boards -> hosts
+packs.boards.correspondence -> hosts.session_index
+packs.delivery.dispatch_admission -> packs.boards.boards
+packs.delivery.dispatch_capacity -> packs.boards.boards
+packs.delivery.dispatch_ports -> hosts.schedule
+packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
-templates -> cli delivery_navigation skills.documents
-transitions -> cli delivery_guards
-views -> delivery_navigation lifecycle skills.documents workstreams
-wake -> comms
+templates -> cli packs.delivery.delivery_navigation skills.documents
+transitions -> cli packs.delivery.delivery_guards
+views -> packs.delivery.delivery_navigation packs.delivery.lifecycle packs.guidance.workstreams
+    skills.documents
+wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
 checks -> cli
-contribution_auto_merge -> cli
-contribution_setup -> cli
 declarations -> cli
-delivery -> cli
+packs.delivery.contribution_auto_merge -> cli
+packs.delivery.contribution_setup -> cli
+packs.delivery.delivery -> cli
 templates -> cli
 transitions -> cli
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence agent_tests boards broker builtins calibration.capture calibration.card
-calibration.cli calibration.controller calibration.corpus calibration.judge calibration.ledger
-calibration.models calibration.providers calibration.sandbox checks cli comms comms_inbox config
-conformance contribution contribution_auto_merge contribution_setup correspondence declarations
-delivery delivery_guards delivery_navigation dispatch_admission dispatch_capacity
-dispatch_commands dispatch_config dispatch_decisions dispatch_events dispatch_holders
-dispatch_known_red dispatch_ports dispatch_queues dispatch_review dispatch_state dispatch_types
-dispatch_views effects gh health host_profile impact lanes managed_models pipelines provisioning
-records relationships runs runtime runtime.allocation runtime.brief runtime.github_authority
-runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor send
-shared_reads skills.builder skills.documents skills.installer software_lifecycle tables
-templates transitions views wake workspace workstreams
+adherence builtins calibration.capture calibration.card calibration.cli calibration.controller
+calibration.corpus calibration.judge calibration.ledger calibration.models calibration.providers
+calibration.sandbox checks cli config conformance declarations effects gh host_profile impact
+managed_models packs.boards.boards packs.boards.comms packs.boards.comms_inbox
+packs.boards.correspondence packs.boards.health packs.boards.provisioning packs.delivery.broker
+packs.delivery.contribution packs.delivery.contribution_auto_merge
+packs.delivery.contribution_setup packs.delivery.delivery packs.delivery.delivery_guards
+packs.delivery.delivery_navigation packs.delivery.dispatch_admission
+packs.delivery.dispatch_capacity packs.delivery.dispatch_commands packs.delivery.dispatch_config
+packs.delivery.dispatch_decisions packs.delivery.dispatch_events packs.delivery.dispatch_holders
+packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_queues
+packs.delivery.dispatch_review packs.delivery.dispatch_state packs.delivery.dispatch_types
+packs.delivery.dispatch_views packs.delivery.software_lifecycle packs.guidance.agent_tests
+packs.guidance.workstreams pipelines records relationships runs runtime runtime.allocation
+runtime.brief runtime.github_authority runtime.lanes runtime.launch runtime.quick_chat
+runtime.supervisor shared_reads skills.builder skills.documents skills.installer templates
+transitions views wake
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.

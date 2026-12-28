@@ -18,8 +18,7 @@ from pathlib import Path
 
 from otto.config import load_workspace
 from otto.ids import LocatedError
-from otto.correspondence import (
-    CorrespondenceError, Recipient, binding_for_session, resolve_declared_line)
+from otto.packs.boards.correspondence import CorrespondenceError, Recipient, binding_for_session, resolve_declared_line
 
 BASE = '''version = 1
 

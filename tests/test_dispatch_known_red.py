@@ -5,10 +5,7 @@ import unittest
 from pathlib import Path
 
 from otto.declarations import DecisionEvidence, MissingDecision
-from otto.dispatch_known_red import (
-    KnownRedObservation, evaluate_known_red, known_red_decision, parse_register,
-    validity_findings,
-)
+from otto.packs.delivery.dispatch_known_red import KnownRedObservation, evaluate_known_red, known_red_decision, parse_register, validity_findings
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/task_dispatch/td-6a/known_red.json").read_text())
 STEWARD = FIXTURE["steward"]

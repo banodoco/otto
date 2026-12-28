@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from test_dispatch_admission import Rig, EXTRA, POOL, admitted, card, raw_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +43,26 @@ class FleetOperations(unittest.TestCase):
             rows[key]["done"] = True
         with patch.dict(fleet.JOINS, {"WS-1": "FQ-2"}), self.assertRaises(ValueError):
             fleet.plan()
+
+    def test_a_held_review_blocks_its_dependents_until_it_is_released(self):
+        # R2-4: an open HOLD spends the review round but satisfies no
+        # dependency, so the joined card reports it as still waiting.
+        real = fleet.inventory
+        held = "task:shared-github-reads/R"
+        child = "task:fleet-qualification/FQ-3"
+
+        def inventory(repo, *, done):
+            return [dict(row, done=done, review_consumed=True)
+                    if f"task:{row['project']}/{row['task']}" == held else row
+                    for row in real(repo)]
+
+        for done in (False, True):
+            with self.subTest(done=done), patch.object(
+                    fleet, "inventory", lambda repo, done=done: inventory(repo, done=done)):
+                cards = fleet.snapshot()["cards"]
+                self.assertTrue(cards[held]["review_consumed"])
+                self.assertEqual(cards[held]["done"], done)
+                self.assertEqual(held in cards[child]["waiting_for"], not done)
 
     def test_rehearsal_does_not_change_live_readiness(self):
         before = fleet.snapshot()

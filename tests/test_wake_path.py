@@ -30,7 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from otto import boards, wake  # noqa: E402
+from otto import wake  # noqa: E402
+from otto.packs.boards import boards
 from otto.runtime import launch as launch_runtime  # noqa: E402
 from otto.runtime.quick_chat import (  # noqa: E402
     THREAD_CLOSED,

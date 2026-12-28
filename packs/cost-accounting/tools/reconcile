@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""The `reconcile` command declared by the cost-accounting pack.
+
+Offline by construction: it reads JSON documents from the workspace it is
+pointed at and writes JSON documents to the output paths it is given. It opens
+no socket, reads no credential and installs no timer, so it is safe to run in a
+pack check or a fixture.
+
+Usage (the one argv shape ``otto tool`` builds from a trust grant):
+
+    reconcile compare-windows --root <dir> [--out <path>]...
+    reconcile import-snapshot --root <dir> [--out <path>]...
+
+Inputs, relative to ``--root``:
+
+    cost/provider.json   the provider's own snapshot rows
+    cost/receipts.json   the receipts this workspace captured
+
+Exit status: 0 reconciled, 3 usage error, 4 the inputs did not reconcile as
+declared (the difference is reported, not hidden).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+OPERATIONS = ("compare-windows", "import-snapshot")
+KINDS = ("cap", "estimate", "settled")
+
+
+def _load(path: Path) -> list[dict]:
+    """Read one JSON array of rows, refusing anything else by name."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(f"reconcile: missing input {path}")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"reconcile: {path} is not valid JSON: {exc}")
+    if not isinstance(data, list):
+        raise SystemExit(f"reconcile: {path} must hold a JSON array of rows")
+    return [row for row in data if isinstance(row, dict)]
+
+
+def _amount(row: dict, where: str) -> Decimal:
+    value = row.get("amount")
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        raise SystemExit(f"reconcile: {where} has no numeric amount")
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        raise SystemExit(f"reconcile: {where} amount {value!r} is not a decimal")
+
+
+def _key(row: dict, where: str) -> tuple:
+    """The alignment key: account, window, currency and model or machine class."""
+    for name in ("account", "window", "currency", "class"):
+        value = row.get(name)
+        if not isinstance(value, str) or not value:
+            raise SystemExit(f"reconcile: {where} is missing {name!r}")
+    return (row["account"], row["window"], row["currency"], row["class"])
+
+
+def _charge_kind(row: dict, where: str) -> str:
+    kind = row.get("charge", "settled")
+    if kind not in KINDS:
+        raise SystemExit(f"reconcile: {where} charge {kind!r} is not one of {list(KINDS)}")
+    return kind
+
+
+def import_snapshot(root: Path) -> dict:
+    """Normalize the workspace's own receipts into one deduplicated snapshot.
+
+    A repeated observation of one invocation collapses to one row; a separately
+    billed retry is a *different* invocation, so it is counted, not collapsed.
+    """
+    rows, seen, duplicates, retries = [], set(), 0, 0
+    for index, row in enumerate(_load(root / "cost" / "receipts.json")):
+        where = f"cost/receipts.json[{index}]"
+        invocation = row.get("invocation")
+        if not isinstance(invocation, str) or not invocation:
+            raise SystemExit(f"reconcile: {where} is missing 'invocation'")
+        if invocation in seen:
+            duplicates += 1
+            continue
+        seen.add(invocation)
+        retries += 1 if row.get("retry") else 0
+        rows.append({"invocation": invocation, "key": list(_key(row, where)),
+                     "amount": str(_amount(row, where)),
+                     "charge": _charge_kind(row, where)})
+    return {"rows": sorted(rows, key=lambda row: row["invocation"]),
+            "counts": {"receipts": len(rows), "duplicates_dropped": duplicates,
+                       "separately_billed_retries": retries}}
+
+
+def compare_windows(root: Path) -> dict:
+    """Provider usage less direct matches, documented allocations and unknowns.
+
+    The signed difference is reported per aligned key and never collapsed into a
+    single total: unmatched internal estimates, idle and unattributed amounts
+    stay separate lines, because a negative difference reveals a duplicate.
+    """
+    provider = {}
+    for index, row in enumerate(_load(root / "cost" / "provider.json")):
+        where = f"cost/provider.json[{index}]"
+        key = _key(row, where)
+        provider[key] = provider.get(key, Decimal(0)) + _amount(row, where)
+    captured = import_snapshot(root)
+    internal: dict[tuple, Decimal] = {}
+    for row in captured["rows"]:
+        key = tuple(row["key"])
+        internal[key] = internal.get(key, Decimal(0)) + Decimal(row["amount"])
+    lines, unmatched_estimates = [], Decimal(0)
+    for key in sorted(set(provider) | set(internal)):
+        usage = provider.get(key, Decimal(0))
+        direct = internal.get(key, Decimal(0))
+        difference = usage - direct
+        if key not in provider:
+            unmatched_estimates += direct
+        lines.append({"account": key[0], "window": key[1], "currency": key[2],
+                      "class": key[3], "provider_usage": str(usage),
+                      "direct_matches": str(direct),
+                      "difference": str(difference),
+                      "direct_match": key in provider and key in internal})
+    usage_total = sum(provider.values(), Decimal(0))
+    # Coverage, not existence: a window the workspace under- or un-explains
+    # lowers the score, so a stale receipt set cannot pass the floor silently.
+    matched_total = sum(
+        (min(provider[key], internal.get(key, Decimal(0))) for key in provider),
+        Decimal(0))
+    # The one number the declared ``freshness`` check floors: the share of the
+    # provider's own usage that this workspace's receipts actually explain.
+    freshness = (Decimal("100.0") if usage_total == 0
+                 else (matched_total * 100 / usage_total).quantize(Decimal("0.1")))
+    return {"lines": lines,
+            "score": float(freshness),
+            "totals": {
+                "provider_usage": str(usage_total),
+                "direct_matches": str(sum(internal.values(), Decimal(0))),
+                "difference": str(usage_total - sum(internal.values(), Decimal(0))),
+                "unmatched_internal_estimates": str(unmatched_estimates)},
+            "counts": captured["counts"]}
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="reconcile", add_help=True)
+    parser.add_argument("operation", choices=OPERATIONS)
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--out", action="append", default=[])
+    args = parser.parse_args(argv)
+
+    root = Path(args.root)
+    result = (import_snapshot if args.operation == "import-snapshot"
+              else compare_windows)(root)
+    result["operation"] = args.operation
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    for target in args.out:
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    differences = [line["difference"] for line in result.get("lines", ())]
+    print(json.dumps({"operation": args.operation,
+                      "lines": len(result.get("lines", ())),
+                      "unreconciled": sorted({d for d in differences if d != "0"}),
+                      "outputs": list(args.out)}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

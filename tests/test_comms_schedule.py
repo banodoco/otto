@@ -17,7 +17,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from otto.cli import main
-from otto.config import CommsBinding, load_workspace
+from otto.config import load_workspace
+from otto.core.workspace import CommsBinding
 from otto.runtime.schedules import (
     RELAY_PROJECTION_VERSION,
     binding_declaration,
@@ -182,7 +183,7 @@ class ConsumerReadback(unittest.TestCase):
                 self.assertEqual(read.wake_owner, route["wake_owner"])
 
     def test_the_export_feeds_the_in_repo_role_directory(self):
-        from otto.correspondence import role_directory
+        from otto.packs.boards.correspondence import role_directory
 
         projection = export_relay_projection(workspace(), bindings=self.rows())
         directory = role_directory(projection)

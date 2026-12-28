@@ -59,6 +59,8 @@ OPERATION_BUDGET = MappingProxyType({
     "pulse": CORE,
     "ready": CORE,
     "pr-checks": GRAPHQL,
+    "branch-tips": GRAPHQL,
+    "pulse-graphql": GRAPHQL,
     "search": SEARCH,
 })
 
@@ -211,6 +213,7 @@ class GitHubBudget:
     def __init__(self, *, limits: Mapping[str, int] | None = None,
                  reserve: Mapping[str, int] | None = None, max_attempts: int = 3,
                  max_wait: float = 60.0, secondary_backoff: float = 60.0,
+                 transient_backoff: float = 2.0,
                  remaining: Mapping[str, int] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.time):
@@ -230,6 +233,7 @@ class GitHubBudget:
         self.max_attempts = _positive_int(max_attempts, "max_attempts")
         self.max_wait = _positive(max_wait, "max_wait")
         self.secondary_backoff = _positive(secondary_backoff, "secondary_backoff")
+        self.transient_backoff = _positive(transient_backoff, "transient_backoff")
         self._sleep = sleep
         self._clock = clock
         self._lock = threading.Lock()
@@ -327,7 +331,8 @@ class GitHubBudget:
                 return None
             return max(0.0, reset - self._clock())
         if disposition == TRANSIENT:
-            return self.secondary_backoff
+            # A 5xx clears on its own far sooner than a throttle lifts.
+            return self.transient_backoff
         return None
 
 

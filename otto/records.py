@@ -13,51 +13,13 @@ if TYPE_CHECKING:
 from urllib.parse import urlparse
 
 from . import markdown
-from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
+from .config import DeclarationSourceMap, Workspace, _inside
 from .core.documents import REPO as _REPO
+from .core.records import Record, RelationshipRow
+from .core.task_text import live_lines
+from .core.workspace import RecordKind
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
-from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
-
-
-@dataclass(frozen=True)
-class Record:
-    ref: RecordRef
-    source: SourceLocation
-    title: str | None = None
-    status: str | None = None
-    fields: Mapping[str, str] = field(default_factory=dict)
-    field_locations: Mapping[str, SourceLocation] = field(default_factory=dict)
-    empty_occurrences: frozenset[str] = field(default_factory=frozenset)
-
-    def __post_init__(self):
-        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
-        object.__setattr__(self, "field_locations", MappingProxyType(dict(self.field_locations)))
-        object.__setattr__(self, "empty_occurrences", frozenset(self.empty_occurrences))
-
-    @property
-    def status_location(self) -> SourceLocation | None:
-        if self.status is None:
-            return None
-        return self.field_locations.get("status", self.field_locations.get("Status", self.source))
-
-    @property
-    def template_location(self) -> SourceLocation | None:
-        return self.field_locations.get("Template")
-
-
-@dataclass(frozen=True)
-class RelationshipRow:
-    """An authored row, before OT's configured graph semantics are applied."""
-
-    source: RecordRef
-    kind: str
-    target: RecordRef
-    role: str
-    source_path: str
-    source_line: int
-    # Only the validated declared-row emission seam sets this marker.
-    # An authored header/relationship edge keeps its ordinary pair identity.
-    declared_membership: bool = field(default=False, kw_only=True)
+from .packs.delivery.lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
 
 @dataclass(frozen=True)
@@ -91,27 +53,6 @@ class RecordBatch:
 
     def declared_date(self, ref: RecordRef, field_name: str) -> DeclaredDate | None:
         return self.dates.get(ref, {}).get(field_name)
-
-
-def live_lines(text: str) -> list[str]:
-    """Mask fenced examples, retaining exactly one slot per original line."""
-    result = []
-    fence = None
-    width = 0
-    for line in text.splitlines():
-        if fence is not None:
-            if re.fullmatch(r" {0,3}" + re.escape(fence) + "{" + str(width) + r",}[ \t]*", line):
-                fence, width = None, 0
-            result.append("")
-            continue
-        opening = re.match(r"^ {0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})", line)
-        if opening:
-            marker = opening[1]
-            fence, width = marker[0], len(marker)
-            result.append("")
-        else:
-            result.append(line)
-    return result
 
 
 #: Deprecated alias retained for pre-publish workspaces whose adapters still

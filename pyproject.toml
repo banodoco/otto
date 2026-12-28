@@ -17,7 +17,7 @@ otto = "otto.cli:main"
 [tool.setuptools]
 # The authored resource tree stays at the checkout root. Install only the
 # listed data under the distribution's own namespace, not site-packages root.
-packages = ["otto", "otto.core", "otto.workspace", "otto.calibration", "otto.skills", "otto.hosts", "otto.session_logs", "otto.runtime", "otto.accounting", "otto._assets"]
+packages = ["otto", "otto.cli", "otto.core", "otto.workspace", "otto.calibration", "otto.skills", "otto.hosts", "otto.session_logs", "otto.runtime", "otto.accounting", "otto.controller", "otto.packs", "otto.packs.guidance", "otto.packs.boards", "otto.packs.delivery", "otto._assets"]
 include-package-data = false
 
 [tool.setuptools.package-dir]
@@ -33,20 +33,40 @@ include-package-data = false
     "starter/.github/ISSUE_TEMPLATE/*",
     "starter/agent-tests/**/*",
 ]
+# Each first-party pack ships its own manifest beside the modules it declares
+# (P3-4): `otto packs check otto/packs/<id>` reads exactly this file. The glob
+# is on the parent so a pack that ships no modules -- `marketing` is declared
+# only -- is not silently left out of the wheel.
+"otto.packs" = [
+    "*/*.toml",
+]
 "otto.accounting" = [
     "*.yaml",
+]
+# The leaf's deployment surface (install.sh, README.md, schedules.example.json)
+# ships with the wheel so a pinned release can be deployed from the installed
+# distribution, not only from a checkout.
+"otto.controller" = [
+    "deploy/*",
 ]
 "otto._assets" = [
     "templates/*/*.toml",
     "templates/*/*.md",
     "templates/*/*/*.md",
+    "templates/*/*/*.toml",
     "guidance/*.md",
     "guidance/**/*.md",
     "guidance/**/*.py",
     "guidance/**/*.json",
     "guidance/**/*.toml",
     "docs/contract.md",
+    "docs/pulse.md",
 ]
 
 [tool.setuptools.dynamic]
 version = {attr = "otto.__version__"}
+
+[tool.ruff]
+# deploy/aws/fleet-baseline holds verbatim, unedited snapshots of live AWS
+# artifacts (see its README). They are evidence, not source we author or lint.
+extend-exclude = ["deploy/aws/fleet-baseline/controller/index.py"]

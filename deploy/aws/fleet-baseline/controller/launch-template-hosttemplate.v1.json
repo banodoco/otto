@@ -1,0 +1,17 @@
+{
+  "LaunchTemplateId": "lt-01eb94a7c0265cd89",
+  "LaunchTemplateName": "HostTemplate_3UA6TuSrlevi",
+  "VersionNumber": 1,
+  "InstanceType": "t3.medium",
+  "BlockDeviceMappings": [
+    {
+      "DeviceName": "/dev/sda1",
+      "Ebs": {
+        "Encrypted": true,
+        "DeleteOnTermination": true,
+        "VolumeSize": 50,
+        "VolumeType": "gp3"
+      }
+    }
+  ]
+}

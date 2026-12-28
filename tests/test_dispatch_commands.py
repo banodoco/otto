@@ -9,27 +9,26 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 import unittest
+from unittest.mock import patch
 
-from otto import boards
+from otto.packs.boards import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry, RuleEntry, StateRead, ConfirmedResult
-from otto.dispatch_admission import PostBinding, OperationIds, checked_post_spec
-from otto.dispatch_capacity import (CapacityStore, CapacityRefusal, PromotionTarget,
-    acceptance_event_id, chatless_event_id, release_event_id)
-from otto.dispatch_commands import (CommandInputs, ProofReceipt, PromotionSelection,
-    bind_command_rules, register_command_decisions, Session, claim_plan,
-    checked_request, wire_event, repository_gate)
-from otto.dispatch_decisions import (SUBJECTS, GATE_PREFIX, RunObservation,
-    no_new_failures_subject, forward_subject, claims_digest)
-from otto.dispatch_events import FormError, plain, validate_payload
-from otto.dispatch_ports import (AuthorityGrant, DecisionAuthorityPort, PromotionPort,
-    ProofPortAdapter, bind_capacity_store, read_wire_payload)
-from otto.dispatch_state import read_dispatch
-from otto.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
+from otto.packs.delivery.dispatch_admission import PostBinding, OperationIds, checked_post_spec
+from otto.packs.delivery.dispatch_capacity import CapacityStore, CapacityRefusal, PromotionTarget, acceptance_event_id, chatless_event_id, release_event_id
+from otto.packs.delivery.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection, bind_command_rules, register_command_decisions, Session, claim_plan, checked_request, wire_event, repository_gate
+from otto.packs.delivery.dispatch_decisions import SUBJECTS, GATE_PREFIX, RunObservation, no_new_failures_subject, forward_subject, claims_digest
+from otto.packs.delivery.dispatch_events import FormError, plain, validate_payload
+from otto.packs.delivery.dispatch_ports import AuthorityGrant, DecisionAuthorityPort, PromotionPort, ProofPortAdapter, bind_capacity_store, read_wire_payload
+from otto.packs.delivery.dispatch_state import read_dispatch
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
+from otto.task_events import TaskEventError, TaskEventStore, new_event, project_task_states
 from otto.transitions import Effect, invoke
 from test_dispatch_admission import (Rig, card, raw_manifest, FakeHBTransport,
     FakePromotionVenue, POOL, OTHER_POOL, DISPATCHER, HOLDER, ORCH, WORKER2,
@@ -49,9 +48,10 @@ EXPIRY = "2026-12-10T12:00:00Z"
 
 
 def raw_commands(*, multi=False, **kwargs):
+    """The fixture manifest with every command port bound."""
     raw = raw_manifest(multi=multi, **kwargs)
     raw["bindings"].update({key: "fixture." + key for key in
-        ("command_store", "command_inputs", "projection", "promotion", "decision_authority")})
+        ("command_store", "command_inputs", "promotion", "decision_authority")})
     repos = ("fixture/one", "fixture/two")
     for kind, prefix in GATE_PREFIX.items():
         raw["decision_kinds"].append({"id": kind, "source": SRC, "resolver": "dispatch." + kind,
@@ -107,9 +107,22 @@ def fixture_registry(workspace):
     return FIXTURES[str(workspace.root)].registry()
 
 
+def init_event_repository(root):
+    """Hold the task event refs without making ``root`` a checkout.
+
+    A bare repository leaves each invocation its own in-process commit journal,
+    as the rig always had.
+    """
+    subprocess.run(["git", "init", "-q", "--bare", str(root)], check=True)
+
+
 class Fixture:
-    def __init__(self, test, *, cards=None, raw=None, multi=False):
+    def __init__(self, test, *, cards=None, raw=None, multi=False, events="bare"):
+        """``events``: a ``bare`` local-only event repository, a ``checkout``
+        publishing to its own origin, or ``none``: not a repository at all."""
         self.test = test
+        self.events = events
+        self.request = "fixture"
         self.raw = raw or raw_commands(multi=multi)
         self.rig = Rig(test, cards=cards or [card(repos=("fixture/one", "fixture/two") if multi else ("fixture/one",)),
                                            card(S, row_order=1)], raw=self.raw)
@@ -123,8 +136,6 @@ class Fixture:
         self.preview = None
         self.preview_barrier = None
         self.preview_wait = None
-        self.progress = {}
-        self.projections = []
         self.proof_refs = {}
         self.runs = {}
         self.selections = {}
@@ -142,21 +153,35 @@ class Fixture:
                                      "head": "d"*40},) if multi else ())
         self.accepted_claims = ()
         self.known_red = {"entries": (), "authorized_deciders": ()}
-        self.projection_unheld = False
         self.claim_responsibilities = {}
         self.closure = "close-1"
         self._write_workspace()
         test.addCleanup(lambda: FIXTURES.pop(str(self.rig.root), None))
 
+    def task_events(self):
+        """The fixture card's recorded task events, in log order."""
+        return TaskEventStore(self.rig.root, TASK.removeprefix("task:").split("/")[0]).read()
+
     def _write_workspace(self):
         root = self.rig.root
+        if self.events == "bare":
+            init_event_repository(root)
+        elif self.events == "checkout":
+            temp = TemporaryDirectory()
+            self.test.addCleanup(temp.cleanup)
+            self.origin = Path(temp.name) / "origin.git"
+            init_event_repository(self.origin)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "remote", "add", "origin",
+                            str(self.origin)], check=True)
         (root / "transitions").mkdir()
         for name in ("task-claim", "task-accept", "task-release"):
             (root / "transitions" / (name + ".toml")).write_text(
                 (ROOT / "templates/dispatch" / (name + ".toml")).read_text(), encoding="utf-8")
         (root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
-            '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "transitions"\nrules = "rules"\n',
+            '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "transitions"\nrules = "rules"\n'
+            + ('[task_events]\nlocal = true\n' if self.events == "bare" else ""),
             encoding="utf-8")
         (root / "reader.py").write_text(
             "from test_dispatch_commands import fixture_registry\n"
@@ -218,23 +243,13 @@ class Fixture:
                  "closure_permitted": False}, "fixture-post-no-effect:" + spec.operation_id)
         return PromotionPort(select, prepare, self.venue.readback, post_no_effect)
 
-    def prepare_projection(self, inv, task, kind, event_id, text):
-        value = (kind, event_id, text)
-        def apply():
-            self.progress[task] = value
-            self.projections.append(value)
-            return "projection " + task
-        return Effect("fixture projection " + kind, "change",
-                      lambda: self.progress.get(task) != value and
-                      not (kind == "released" and self.projection_unheld and not text), apply)
-
     def ports_for(self, inv):
         registry = bind_capacity_store(RuleRegistry(), self.rig.store, name="fixture.capacity",
                                        context_for=lambda _: self.rig.context())
         observer = registry.readers["fixture.capacity"].func(inv)
         current = self.rig.world.make_ports()
         rules = {**current.rules, "fixture.command_store": lambda _: self.rig.store,
-                 "fixture.command_inputs": self.inputs, "fixture.projection": lambda _: self.prepare_projection,
+                 "fixture.command_inputs": self.inputs,
                  "fixture.promotion": self.promotion_port, "fixture.decision_authority": self.decision_port,
                  "fixture.command-authority": lambda *args: True,
                  "fixture.known-red": lambda inv: self.known_red}
@@ -293,7 +308,7 @@ class Fixture:
 
     def call(self, command, *args, session=None, dry_run=False):
         return invoke(self.workspace, command, (TASK, "--session", session or self.actor.ref,
-                        "--request", "fixture", *args), dry_run=dry_run)
+                        "--request", self.request, *args), dry_run=dry_run)
 
     def claim(self, holder=HOLDER, operation="claim-one", *, session=None, dry_run=False):
         return self.call("task-claim", "--holder", holder, "--operation", operation,
@@ -532,7 +547,6 @@ class CommandAssertions:
             f.actor = ORCHESTRATOR
             self.refused(f.accept(attempt=current.attempt), "proof-missing")
             self.refused(f.release(HOLDER, current.attempt), "stale-attempt")
-            f.projection_unheld = True
             self.accepted(f.release(WORKER2, current.attempt))
             self.assertIsNone(f.snapshot().tasks[TASK].holder)
             self.accepted(f.claim(ORCH, "orchestrator-adoption"))
@@ -713,7 +727,7 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
         self.assertEqual(receipt.status, "dry-run")
         self.assert_no_promotion(f)
         self.assertEqual(f.rig.sent, [])
-        self.assertEqual(f.projections, [])
+        self.assertEqual(f.task_events(), [])
         f.fail_preflight.add("fixture/two")
         self.refused(f.accept(), "preflight")
         self.assert_no_promotion(f)
@@ -791,9 +805,10 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
                 self.assertEqual(payload["event_id"], event.event_id)
                 self.assertNotIn("note", payload["data"])
                 self.assertNotIn("notes", payload["data"])
-                self.assertIn(event.event_id, f.progress[TASK][2])
-                self.assertNotIn(note, f.progress[TASK][2])
-                self.assertIn(who, f.progress[TASK][2])
+                recorded = f.task_events()[-1]
+                self.assertIn(event.event_id, recorded.meta["note"])
+                self.assertNotIn(note, recorded.meta["note"])
+                self.assertIn(who, recorded.meta["note"])
                 row = f.rig.store.safe_send.read("message_id: " + event.event_id)
                 data = json.dumps({"body": event.evidence.body}, sort_keys=True,
                     separators=(",", ":"), ensure_ascii=True).encode("ascii")
@@ -821,7 +836,7 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
         state = f.snapshot().tasks[TASK]
         self.assertEqual(state.lifecycle, "removed")
         self.assertIsNone(state.holder)
-        self.assertEqual(f.projections, [])
+        self.assertEqual(f.task_events(), [])
         g = self.fixture()
         self.accepted(g.claim())
         first = g.snapshot().tasks[TASK].attempt
@@ -1210,7 +1225,8 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
     def test_accept_refuses_a_released_holder_that_progress_still_names(self):
         f = self.proof()
         self.accepted(f.release(attempt="reserve-a1"))
-        f.progress[TASK] = ("old", HOLDER)
+        TaskEventStore(f.rig.root, "alpha").append_with_retry(
+            [new_event("alpha", "A-1", "claim", HOLDER)])
         self.refused(f.accept(), "proof-missing")
         self.assert_no_promotion(f)
 
@@ -1226,6 +1242,203 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assertEqual(len(f.rig.sent), 1)
         self.assertEqual(len(f.venue.applied), 1)
 
+    def test_a_directory_that_cannot_record_events_posts_nothing(self):
+        for events, message in (("none", "not a git repository"),
+                                ("checkout", "unavailable")):
+            with self.subTest(events=events):
+                f = self.fixture(events=events)
+                if events == "checkout":
+                    f.origin.rename(f.origin.with_name("gone.git"))
+                native = list(f.rig.world.native)
+                receipt = self.refused(f.claim(), message)
+                self.assertEqual((receipt.posted, f.rig.sent, f.rig.world.native),
+                                 ((), [], native))
+
+    def test_a_confirmed_reservation_is_recorded_after_restart_without_a_second_post(self):
+        f = self.fixture(events="checkout")
+        hook = f.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'fixture rejects the event push' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        failed = self.refused(f.claim(), "rerun this command with a new --request")
+        self.assertIn("fixture rejects the event push", failed.render())
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+        self.assertIsNone(TaskEventStore(f.rig.root, "alpha", remote="origin").remote_head())
+
+        hook.unlink()
+        f.rig.restart()
+        f.workspace = load_workspace(f.rig.root)
+        self.refused(f.claim(), "lost-ack")  # the journal still protects that request
+        f.request = "recover"
+        self.accepted(f.claim())
+        self.accepted(f.claim())  # replaying the recovery records nothing more
+
+        published = TaskEventStore(f.rig.root, "alpha", remote="origin")
+        (claim,) = published.read(published.remote_head())
+        self.assertEqual((claim.kind, claim.meta["holder"]), ("claim", HOLDER_KEY.ref))
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+        self.assert_custody(f, HOLDER)
+
+    def test_an_unverified_release_never_supersedes_a_confirmed_reservation(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        f = self.fixture(events="checkout")
+        hook = f.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.refused(f.claim(), "rerun this command with a new --request")
+        attempt = self.assert_custody(f, HOLDER).attempt
+        hook.unlink()
+        ledger = TaskEventStore(f.rig.root, "alpha", remote="origin")
+        ledger.append_with_retry([new_event("alpha", card_id, "release", "someone-else",
+                                            meta={"attempt": attempt})])
+
+        f.rig.restart()
+        f.workspace = load_workspace(f.rig.root)
+        f.request = "recover"
+        self.accepted(f.claim())
+
+        log = ledger.read(ledger.remote_head())
+        self.assertEqual([(e.kind, e.actor) for e in log],
+                         [("release", "someone-else"), ("claim", DISPATCHER.ref)])
+        self.assertEqual(project_task_states(log)[card_id].claimer, HOLDER_KEY.ref)
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+    def test_an_event_id_alone_never_counts_as_the_recorded_reservation(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        for kind, actor in (("release", "someone-else"), ("claim", "someone-else"),
+                            ("claim", DISPATCHER.ref)):
+            with self.subTest(kind=kind, actor=actor):
+                f = self.fixture(events="checkout")
+                hook = f.origin / "hooks" / "pre-receive"
+                hook.write_text("#!/bin/sh\nexit 1\n")
+                hook.chmod(0o755)
+                self.refused(f.claim(), "rerun this command with a new --request")
+                attempt = self.assert_custody(f, HOLDER).attempt
+                hook.unlink()
+                ledger = TaskEventStore(f.rig.root, "alpha", remote="origin")
+                ledger.append_with_retry([new_event(
+                    "alpha", card_id, kind, actor, event_id=f"dispatch:reserved:{attempt}",
+                    meta={"attempt": attempt, "holder": "someone-else"})])
+                published = ledger.remote_head()
+
+                f.rig.restart()
+                f.workspace = load_workspace(f.rig.root)
+                f.request = "recover"
+                self.refused(f.claim(), "the board does not account for")
+
+                self.assertEqual(ledger.remote_head(), published)
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+    def test_a_release_recorded_late_never_clears_the_newer_holder(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        first = self.assert_custody(f, HOLDER).attempt
+        append = TaskEventStore.append
+
+        def fail_release(store, events, *, expected):
+            if any(e.kind == "release" for e in events):
+                raise TaskEventError("fixture lost the release record")
+            return append(store, events, expected=expected)
+
+        with patch.object(TaskEventStore, "append", fail_release):
+            self.refused(f.release(attempt=first), "fixture lost the release record")
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.accepted(f.claim(WORKER2, "second"))
+        second = self.assert_custody(f, WORKER2).attempt
+        self.accepted(f.release(HOLDER, first))  # replays the confirmed release
+        self.assertEqual([(e.kind, e.meta["attempt"]) for e in f.task_events()],
+                         [("claim", first), ("claim", second)])
+        self.assert_custody(f, WORKER2)
+
+    def test_a_write_on_the_card_during_the_record_refuses_it_and_others_do_not(self):
+        card_id, other = TASK.rsplit("/", 1)[1], S.rsplit("/", 1)[1]
+        forged = {"attempt": "forged", "holder": HOLDER_KEY.ref}
+        for moved, meta, lands in ((other, None, True), (card_id, None, False),
+                                   (card_id, forged, False)):
+            with self.subTest(moved=moved, meta=meta):
+                f = self.fixture()
+                update, raced = TaskEventStore._update_local, []
+                ledger = TaskEventStore(f.rig.root, "alpha")
+
+                def lose_the_race(store, new, expected):
+                    if not raced:
+                        raced.append(True)
+                        ledger.append_with_retry(
+                            [new_event("alpha", moved, "claim", "someone-else", meta=meta)])
+                    update(store, new, expected)
+
+                with patch.object(TaskEventStore, "_update_local", lose_the_race):
+                    receipt = f.claim()
+                recorded = [(e.task_id, e.actor) for e in f.task_events()]
+                if lands:
+                    self.accepted(receipt)
+                    self.assertEqual(recorded, [(moved, "someone-else"),
+                                                (card_id, DISPATCHER.ref)])
+                    continue
+                self.refused(receipt, "landed since preflight")
+                self.assertEqual(recorded, [(moved, "someone-else")])
+
+                # A restarted recovery sees the same write and still cannot replace it.
+                f.rig.restart()
+                f.workspace = load_workspace(f.rig.root)
+                f.request = "recover"
+                ledger.append_with_retry([new_event("alpha", other, "claim", "bystander")])
+                claimer = meta["holder"] if meta else "someone-else"
+                self.refused(f.claim(), "claimed by " + claimer)
+                self.assertEqual([(e.task_id, e.actor) for e in f.task_events()],
+                                 [(card_id, "someone-else"), (other, "bystander")])
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+                # Once the competing claim is released, the record lands without a post.
+                ledger.append_with_retry(
+                    [new_event("alpha", card_id, "release", "someone-else")])
+                f.request = "resolved"
+                self.accepted(f.claim())
+                self.assertEqual([(e.task_id, e.kind, e.actor) for e in f.task_events()][-1],
+                                 (card_id, "claim", DISPATCHER.ref))
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+    def test_recorded_custody_the_board_does_not_hold_is_refused_before_posting(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        for kind, fields, message in (
+                ("hold", {"reason": "owner"}, "the card is held (owner)"),
+                ("claim", {}, "claimed by someone-else"),
+                ("claim", {"meta": {"attempt": "forged", "holder": HOLDER_KEY.ref}},
+                 "claimed by " + HOLDER_KEY.ref),
+                ("tick", {"meta": {"status": "[x] [MERGED](url)"}}, "recorded complete")):
+            with self.subTest(kind=kind, fields=fields):
+                f = self.fixture()
+                TaskEventStore(f.rig.root, "alpha").append_with_retry(
+                    [new_event("alpha", card_id, kind, "someone-else", **fields)])
+                self.refused(f.claim(), message)
+                self.assertEqual((f.rig.sent, f.messages("RESERVE")), ([], []))
+                self.assertEqual(len(f.task_events()), 1)
+
+    def test_a_release_over_a_competing_recorded_claim_posts_nothing(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        attempt = self.assert_custody(f, HOLDER).attempt
+        TaskEventStore(f.rig.root, "alpha").append_with_retry(
+            [new_event("alpha", TASK.rsplit("/", 1)[1], "claim", "someone-else")])
+        self.refused(f.release(HOLDER, attempt), "claimed by someone-else")
+        self.assertEqual((len(f.rig.sent), len(f.messages("RELEASE"))), (1, 0))
+        self.assertEqual([e.kind for e in f.task_events()], ["claim", "claim"])
+
+    def test_confirmed_custody_moves_are_recorded_once_on_the_task_event_ref(self):
+        f = self.proof()
+        self.accepted(f.accept())
+        merged = next(e for e in f.snapshot().events if e.kind == "merged")
+        (tick,) = f.task_events()
+        self.assertEqual((tick.kind, tick.commit, tick.meta["status"]),
+                         ("tick", merged.data["head"], "[x] [MERGED](close-1)"))
+        g = self.fixture()
+        self.accepted(g.claim())
+        attempt = self.assert_custody(g, HOLDER).attempt
+        self.accepted(g.release(HOLDER, attempt))
+        self.accepted(g.release(HOLDER, attempt))  # a replay records nothing new
+        claim, release = g.task_events()
+        self.assertEqual((claim.kind, claim.meta["holder"], release.kind),
+                         ("claim", HOLDER_KEY.ref, "release"))
+
     def test_accept_with_a_ruling_keeps_long_claims_left_out_of_the_progress_cell(self):
         claims = (("Long residual claim " + "not yet reviewed; " * 60).strip(),)
         f = self.proof(claims=claims)
@@ -1234,7 +1447,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assert_done(f)
         proof = next(e for e in f.snapshot().events if e.kind == "proof")
         self.assertEqual(proof.data["claims_left"], claims)
-        self.assertNotIn(claims[0], f.progress[TASK][2])
+        self.assertNotIn(claims[0], json.dumps(f.task_events()[-1].to_dict()))
 
     def test_accept_closes_a_two_repository_card_with_one_ready_proof_per_repository(self):
         f = self.proof(multi=True)
@@ -1341,8 +1554,10 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.release())
         event = next(e for e in f.snapshot().events if e.kind == "released")
         self.assertEqual(event.data["notes"], f.notes)
-        self.assertNotIn(f.notes[0], f.progress[TASK][2])
-        self.assertIn(event.event_id, f.progress[TASK][2])
+        recorded = f.task_events()[-1]
+        self.assertEqual((recorded.kind, recorded.reason), ("release", event.data["reason"]))
+        self.assertNotIn(f.notes[0], json.dumps(recorded.to_dict()))
+        self.assertIn(event.event_id, recorded.meta["note"])
 
     def test_claim_moves_notes_too_long_for_the_cell_onto_the_reservation_post(self):
         ContractFixtures.test_166_note_roundtrip_worker_and_chatless_and_no_note_bytes(self)
@@ -1351,12 +1566,9 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         f = self.fixture()
         self.accepted(f.claim())
         attempt = self.assert_custody(f, HOLDER).attempt
-        f.progress[TASK] = ("unheld", "record tick not yet visible")
-        f.projection_unheld = True
-        old = deepcopy(f.progress)
         self.refused(f.release(WORKER2, attempt), "stale-attempt")
         self.accepted(f.release(HOLDER, attempt))
-        self.assertEqual(f.progress, old)
+        self.assertEqual([e.kind for e in f.task_events()], ["claim", "release"])
         self.assertIsNone(f.snapshot().tasks[TASK].holder)
         f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
         self.accepted(f.claim(WORKER2, "after-release"))
@@ -1377,7 +1589,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.release(attempt=attempt))
         state = self.assert_custody(f, None, "released")
         self.assertEqual(state.lifecycle, "removed")
-        self.assertEqual(len(f.projections), 1)  # claim projection only, no guessed removed row
+        self.assertEqual([e.kind for e in f.task_events()], ["claim"])  # no guessed removed row
 
     def test_release_refuses_an_unlisted_session_a_closed_card_and_a_multiline_reason(self):
         f = self.fixture()

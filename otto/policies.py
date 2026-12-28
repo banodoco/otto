@@ -1,4 +1,6 @@
-"""Declared branch policies and the trusted-``main`` pull-request base check.
+"""Declared branch policies, the trusted-``main`` pull-request base check, the
+one attribution rule every report reader shares, and the ref-only reader for
+the tool trust grant.
 
 A workspace declares, once, which base branch each project's pull requests must
 target. The declaration is read only from a trusted ref (``origin/main`` or a
@@ -7,6 +9,13 @@ branch that rewrites its own policy cannot widen the base it is held to. Every
 input that cannot be read is refused rather than defaulted - an unknown project,
 a missing or malformed declaration and a diff that edits the declaration itself
 all fail closed.
+
+The same trusted-ref shape carries the tool trust grant (pack contract §4):
+:func:`read_source_trust` reads ``.otto/trust.toml`` **only** from the immutable
+Git object, so a session that edits the grant in its own checkout - or moves the
+local ref its checkout calls ``origin/main`` - resolves the committed answer and
+never its own working tree. What the grant *means* for execution is decided by
+``otto/tool_runner.py``; this module only proves the bytes came from Git.
 
 Pure standard library; the only Otto import is the existing root-anchored
 matcher, so this module adds no second glob.
@@ -31,6 +40,14 @@ Declare the policy in ``.otto/branch-policy.toml``::
     kind = "release-train"
     pattern = "release/9/plan-*"      # base: any matching branch
 
+    [aliases]                         # branch patterns that name a project
+    "feat/search-*" = "alpha"         # (report attribution only, never a base)
+
+A ``task/<project>/…`` head names that project unless another project's own
+declared base already claims the pull request. A ``release/<N>/plan-<NN>…`` head
+names the one project numbered ``NN`` unless a declared base names that head,
+however many projects share the branch it targets.
+
 Invoke it without the ``otto`` command surface::
 
     python3 -m otto.policies check-pr --project alpha --base project/alpha \\
@@ -38,8 +55,8 @@ Invoke it without the ``otto`` command surface::
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 import argparse
@@ -57,6 +74,10 @@ DEFAULT_POLICY_PATH = ".otto/branch-policy.toml"
 DEFAULT_POLICY_REF = "origin/main"
 TRUNK = "main"
 
+#: The tool trust grant (pack contract §4). ``otto/tool_runner.py`` owns what a
+#: grant *means*; this module owns only the ref-only read of its bytes.
+DEFAULT_TRUST_PATH = ".otto/trust.toml"
+
 DIRECT_TO_MAIN = "direct-to-main"
 PROJECT_BRANCH = "project-branch"
 RELEASE_TRAIN = "release-train"
@@ -65,10 +86,17 @@ POLICY_KINDS = (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN)
 SCHEMA = 1
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+#: A release's plan branch, ``release/<N>/plan-<NN>[-<suffix>]``.
+_RELEASE_PLAN = re.compile(r"release/\d+/plan-(\d+)(?:-[^/]*)?")
+_NUMBERED_PROJECT = re.compile(r"project:(\d+)(?:-|$)")
 
 
 class PolicyError(ValueError):
     """A declaration that cannot be trusted is refused, never defaulted."""
+
+
+class PolicyMissing(PolicyError):
+    """The trusted source declares no policy at all, as opposed to an unreadable one."""
 
 
 def _branch_name(value, label):
@@ -125,25 +153,141 @@ class BranchPolicy:
 
 @dataclass(frozen=True)
 class BranchPolicySet:
-    """A whole declaration: the trunk, an optional default and named projects."""
+    """A whole declaration: the trunk, an optional default, named projects and
+    ``aliases``, branch patterns that name a project by another word."""
     trunk: str
     default: BranchPolicy | None
     projects: Mapping[str, BranchPolicy]
+    aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def alias_for(self, branch: str) -> str | None:
+        """The one project the aliases give ``branch``; ``None`` if none or several."""
+        named = {slug for pattern, slug in self.aliases.items()
+                 if _matches(PurePosixPath(branch), pattern)}
+        return named.pop() if len(named) == 1 else None
 
     def resolve(self, project_slug):
-        """The concrete policy for ``project_slug``, or a refusal when none exists.
+        """The concrete policy for ``project_slug``, or a refusal when none exists."""
+        slug = _slug(project_slug, "project_slug")
+        policy = self.policy_for(slug)
+        if policy is None:
+            raise PolicyError(
+                f"no declared policy for project {slug!r} and no default: refusing rather than guessing")
+        return slug, policy
+
+    def policy_for(self, slug):
+        """``resolve`` for readers that report rather than refuse: ``None`` when undeclared.
 
         A ``project-branch`` with no slug is a template: a ``[default]`` entry
         that gives every unnamed project the base ``project/<slug>``.
         """
-        slug = _slug(project_slug, "project_slug")
         policy = self.projects.get(slug) or self.default
-        if policy is None:
-            raise PolicyError(
-                f"no declared policy for project {slug!r} and no default: refusing rather than guessing")
-        if policy.kind == PROJECT_BRANCH and policy.slug is None:
-            return slug, BranchPolicy(PROJECT_BRANCH, f"project/{slug}", slug=slug)
-        return slug, policy
+        if policy is not None and policy.kind == PROJECT_BRANCH and policy.slug is None:
+            return BranchPolicy(PROJECT_BRANCH, f"project/{slug}", slug=slug)
+        return policy
+
+    def integrates(self, branch: str) -> bool:
+        """Whether ``branch`` is a declared integration base other than the trunk.
+
+        This says a merge into it is legitimate, not whose it is: several
+        projects may share one base (see :func:`claimants`).
+        """
+        if branch == self.trunk:
+            return False
+        if any(policy.matches(branch) for policy in self.projects.values()):
+            return True
+        if self.default is None:
+            return False
+        if self.default.kind == PROJECT_BRANCH and self.default.slug is None:
+            prefix, _, slug = branch.partition("/")
+            return prefix == "project" and slug not in self.projects and bool(_SLUG.fullmatch(slug))
+        return self.default.matches(branch)
+
+
+def branch_in_scope(branch: str, slug: str) -> bool:
+    """Whether ``branch`` names ``slug`` by the conventions a workspace writes.
+
+    The scope itself, or a lane, project, records or review branch under it: a
+    project's records branch and its reviews are its own work even though the
+    card they carry lives on the task event ref, not in the branch name.
+    """
+    branch = branch.removeprefix("refs/heads/")
+    return bool(slug) and any(branch == prefix or branch.startswith(prefix + "/")
+                              for prefix in (slug, f"lane/{slug}", f"project/{slug}",
+                                             f"records/{slug}", f"review/{slug}"))
+
+
+def numbered_project(scopes, number: int) -> str | None:
+    """The one ``project:<number>[-…]`` among ``scopes``; ``None`` when none or several are."""
+    found = [scope for scope in scopes
+             if (match := _NUMBERED_PROJECT.match(scope)) and int(match[1]) == number]
+    return found[0] if len(found) == 1 else None
+
+
+def plan_project(branch: str, scopes) -> str | None:
+    """The one project of ``scopes`` whose number the plan branch ``branch`` carries."""
+    found = _RELEASE_PLAN.fullmatch(branch.removeprefix("refs/heads/"))
+    return numbered_project(scopes, int(found[1])) if found else None
+
+
+def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str, *,
+              local: bool = True) -> tuple[str, ...]:
+    """Which of ``scopes`` (``project:x``, ``lane:y``) a pull request's branches name.
+
+    The one precedence every reader uses. A project's declared integration base
+    claims a pull request by its base or head; a claim several projects share is
+    narrowed by the head. A head on a numbered plan branch names that plan's
+    project over any shared base; ``local=False`` (a fork's head) ignores that
+    number. With no declared claim the head's slug prefix decides. One entry is
+    attribution, several are shared (attributed to no one of them), none is
+    unassigned. Titles are never read.
+    """
+    declared, by_head = [], []
+    if policies is not None:
+        for scope in scopes:
+            kind, _, slug = scope.partition(":")
+            policy = policies.policy_for(slug) if kind == "project" else None
+            if policy is None or policy.base == policies.trunk:
+                continue
+            if policy.matches(head):
+                by_head.append(scope)
+                declared.append(scope)
+            elif policy.matches(base):
+                declared.append(scope)
+    if len(declared) == 1:
+        return tuple(declared)
+    kind, _, rest = head.removeprefix("refs/heads/").partition("/")
+    task_project = "project:" + rest.partition("/")[0]
+    if kind == "task" and "/" in rest and task_project in scopes:
+        return (task_project,)
+    if local and not by_head and (planned := plan_project(head, scopes)):
+        return (planned,)
+    named = [scope for scope in scopes if branch_in_scope(head, scope.partition(":")[2])]
+    if declared:
+        return tuple(by_head or [scope for scope in declared if scope in named] or declared)
+    return tuple(named)
+
+
+def resolve_project_lane(project_scope: str, *, release_scope: str | None = None,
+                         lane_projects: Mapping[str, Collection[str]],
+                         release_lanes: Mapping[str, Collection[str]],
+                         active_lanes: Collection[str]) -> str | None:
+    """The lane that work of ``project_scope`` belongs to; ``None`` when no one lane does.
+
+    ``release_scope`` is the work's own release, when it names one: a lane of it
+    that carries the project wins, finished or not. Otherwise only
+    ``active_lanes`` (those not retired, closed or yet to start) count. None or
+    several of them name no lane: one is never picked by name.
+    """
+    carrying = [lane for lane, projects in lane_projects.items() if project_scope in projects]
+    if release_scope:
+        released = release_lanes.get(release_scope, ())
+        if within := [lane for lane in carrying if lane in released]:
+            if len(within) == 1:
+                return within[0]
+            carrying = within
+    active = [lane for lane in carrying if lane in active_lanes]
+    return active[0] if len(active) == 1 else None
 
 
 def _policy(entry, label, key_slug, trunk):
@@ -190,7 +334,7 @@ def parse_policy(data) -> BranchPolicySet:
     """Read a declaration table, refusing anything unknown or malformed."""
     if not isinstance(data, dict):
         raise PolicyError("branch policy must be a TOML table")
-    unknown = set(data) - {"schema", "trunk", "default", "projects"}
+    unknown = set(data) - {"schema", "trunk", "default", "projects", "aliases"}
     if unknown:
         raise PolicyError(f"unknown branch policy field: {sorted(unknown)[0]!r}")
     if data.get("schema", SCHEMA) != SCHEMA:
@@ -204,7 +348,12 @@ def parse_policy(data) -> BranchPolicySet:
     for key, entry in raw_projects.items():
         slug = _slug(key, "project slug")
         projects[slug] = _policy(entry, f"projects.{key}", slug, trunk)
-    return BranchPolicySet(trunk, default, MappingProxyType(projects))
+    raw_aliases = data.get("aliases", {})
+    if not isinstance(raw_aliases, dict):
+        raise PolicyError("aliases must be a table of branch pattern to project slug")
+    aliases = {_pattern(pattern, "alias"): _slug(slug, f"aliases.{pattern}")
+               for pattern, slug in raw_aliases.items()}
+    return BranchPolicySet(trunk, default, MappingProxyType(projects), MappingProxyType(aliases))
 
 
 def policy_path(value=DEFAULT_POLICY_PATH) -> str:
@@ -254,7 +403,7 @@ def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
         try:
             text = target.read_text(encoding="utf-8")
         except FileNotFoundError as exc:
-            raise PolicyError(f"trusted branch policy is missing at {target}") from exc
+            raise PolicyMissing(f"trusted branch policy is missing at {target}") from exc
         except (OSError, UnicodeError) as exc:
             raise PolicyError(f"trusted branch policy cannot be read at {target}: {exc}") from exc
         return text, _git(root, "rev-parse", "HEAD").strip()
@@ -266,7 +415,7 @@ def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
         text = _git(base, "show", f"{ref}:{path}")
     except PolicyError as exc:
         if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
-            raise PolicyError(f"trusted branch policy is missing at {ref}:{path}") from exc
+            raise PolicyMissing(f"trusted branch policy is missing at {ref}:{path}") from exc
         raise
     return text, _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
 
@@ -279,6 +428,68 @@ def load_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
     except tomllib.TOMLDecodeError as exc:
         raise PolicyError(f"trusted branch policy is not valid TOML: {exc}") from exc
     return parse_policy(data), policy_commit
+
+
+def _resolves(root, ref):
+    try:
+        _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    except PolicyError:
+        return False
+    return True
+
+
+def trusted_policies(root, *, path=DEFAULT_POLICY_PATH) -> BranchPolicySet | None:
+    """The declaration governing the workspace at ``root``, as committed on the trusted ref.
+
+    The ref is ``origin/main``, or the remote's default branch where there is no
+    ``main``. ``None`` when that ref declares no policy. The working tree never
+    supplies one: a declaration sitting there with no readable trusted ref is
+    refused rather than applied or silently dropped.
+    """
+    root, path = Path(root), policy_path(path)
+    ref = next((ref for ref in (DEFAULT_POLICY_REF, "origin/HEAD") if _resolves(root, ref)), None)
+    if ref is None:
+        if (root / path).is_file():
+            raise PolicyError(f"{path} cannot be trusted: no {DEFAULT_POLICY_REF} to read it from")
+        return None
+    prefix = _git(root, "rev-parse", "--show-prefix").strip()
+    try:
+        return load_policy(ref, repo=root, path=prefix + path)[0]
+    except PolicyMissing:
+        return None
+
+
+def read_source_trust(source, *, repo=None, path=DEFAULT_TRUST_PATH):
+    """Return ``(text, commit)`` for the tool trust grant, read only from Git.
+
+    ``.otto/trust.toml`` is **ref-only** (pack contract §4): the grant is the
+    one fact that authorizes running a pack's code, so it is read from the
+    immutable Git object and never from the working tree of the checkout asking.
+    A dirty tree, or a checkout whose own ``origin/main`` was moved, therefore
+    resolves the committed answer rather than the session's own edit.
+
+    ``source`` is a git ref such as ``origin/main`` (relative to ``repo``, or
+    the current directory) or a checkout root, which is resolved to its
+    committed ``HEAD`` OID first; either way the bytes come from ``git show``.
+    """
+    path = policy_path(path)
+    root = _as_root(source)
+    if root is not None:
+        base, commit = root, _git(root, "rev-parse", "HEAD").strip()
+    else:
+        ref = str(source)
+        base = _as_root(repo) if repo is not None else Path.cwd()
+        if base is None:
+            raise PolicyError(
+                f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
+        commit = _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+    try:
+        text = _git(base, "show", f"{commit}:{path}")
+    except PolicyError as exc:
+        if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
+            raise PolicyError(f"trusted tool trust grant is missing at {commit}:{path}") from exc
+        raise
+    return text, commit
 
 
 def _touches_policy(changed_files, path):

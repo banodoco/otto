@@ -46,7 +46,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 
-from otto import boards, wake
+from otto import wake
+from otto.packs.boards import boards
 from otto.hosts import worker_checkpoint, worker_health
 from otto.runtime import launch as launch_runtime, schedules
 

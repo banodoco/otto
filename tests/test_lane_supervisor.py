@@ -79,7 +79,7 @@ class _Notifier:
 def _session(directory: Path, *, name: str, usd: float, moment: datetime) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / name
-    record = {"type": "message", "timestamp": moment.isoformat(),
+    record = {"type": "message", "id": "e1", "timestamp": moment.isoformat(),
               "message": {"role": "assistant",
                           "usage": {"input": 10, "output": 5, "totalTokens": 15,
                                     "cost": {"input": usd, "output": 0.0, "total": usd}}}}
@@ -201,11 +201,44 @@ class SupervisorPauseTests(unittest.TestCase):
 
     def _supervisor(self, launcher, notifier, **cfg):
         config = {"lanes": [{"name": "alpha"}],
-                  "budget": {"usd_per_hour": 3.0, "repeat_fail_limit": 3}, **cfg}
+                  "budget": {"usd_per_hour": 3.0, "repeat_fail_limit": 3,
+                             "mode": "enforce"}, **cfg}
         return Supervisor(config, launch=launcher, notifier=notifier,
                           control_dir=self.control, session_root=self.root / "sessions")
 
-    def test_three_identical_failures_pause_the_lane_and_alert_once(self):
+    def _observe_supervisor(self, launcher, notifier):
+        """The same supervisor with ``CA-2``'s shipped ``observe`` default."""
+        return self._supervisor(launcher, notifier, budget={"usd_per_hour": 3.0,
+                                                            "repeat_fail_limit": 3})
+
+    def test_the_shipped_observe_mode_logs_the_breach_and_keeps_running(self):
+        failure = LaneRun(exit_code=1, stderr_tail="same failure 901")
+        launcher = _Scripted(failure, failure, failure, LaneRun(exit_code=0))
+        notifier = _Notifier()
+        supervisor = self._observe_supervisor(launcher, notifier)
+
+        document = None
+        for _ in range(3):
+            document = supervisor.run_once(now=NOW)
+
+        row = document["lanes"]["alpha"]
+        # The breaker ships in ``observe``: the same verdict is on the record
+        # as ``would_have_paused``, the lane keeps its schedule, and the
+        # operator is not paged for a pause that did not happen.
+        self.assertEqual(row["state"], "failed")
+        self.assertEqual(row["breaker"]["breaker_mode"], "observe")
+        self.assertEqual(row["breaker"]["breaker_kind"], "repeat-failure")
+        self.assertEqual(row["breaker"]["failure_streak"], 3)
+        self.assertTrue(row["breaker"]["would_have_paused"])
+        self.assertFalse(row["breaker"]["breached"])
+        self.assertEqual(notifier.calls, [])
+        self.assertEqual(launcher.calls, ["alpha", "alpha", "alpha"])
+
+        # And it is not sticky: the fourth wake still launches.
+        supervisor.run_once(now=NOW)
+        self.assertEqual(launcher.calls, ["alpha", "alpha", "alpha", "alpha"])
+
+    def test_three_identical_failures_pause_the_lane_and_alert_once_in_enforce(self):
         failure = LaneRun(exit_code=1, stderr_tail="same failure 901")
         launcher = _Scripted(failure, failure, failure, LaneRun(exit_code=0))
         notifier = _Notifier()
@@ -293,7 +326,8 @@ class SupervisorMidTickTests(unittest.TestCase):
 
     def test_the_metrics_contract_survives_a_breaker_pause(self):
         supervisor = Supervisor(
-            {"lanes": [{"name": "alpha"}], "budget": {"repeat_fail_limit": 1}},
+            {"lanes": [{"name": "alpha"}],
+             "budget": {"repeat_fail_limit": 1, "mode": "enforce"}},
             launch=_Launcher(LaneRun(exit_code=2, stderr_tail="fatal")),
             control_dir=self.control, session_root=self.sessions)
 

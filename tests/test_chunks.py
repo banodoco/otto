@@ -13,11 +13,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from otto.chunks import (CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS,
-                         ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256,
-                         classify_chunk, matches_protected_path, recheck_pr_diff,
-                         recheck_pr_scope,
-                         resolve_protected_paths, verify_chunk_admission)
+from otto.packs.delivery.chunks import CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS, ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256, classify_chunk, matches_protected_path, recheck_pr_diff, recheck_pr_scope, resolve_protected_paths, verify_chunk_admission
 from otto.config import load_workspace
 from otto.declarations import (EFFECT_BUILTINS, GUARD_BUILTINS, discover_declarations,
                                validate_declarations)
@@ -305,8 +301,8 @@ class ChunkTemplateTests(unittest.TestCase):
 
     def test_both_the_before_and_after_checks_require_the_layer_boundary(self):
         boundary = text(BOUNDARY)
-        self.assertIn("| **Otto core** |", boundary)
-        self.assertIn("| **Template** |", boundary)
+        self.assertIn("| **Core** |", boundary)
+        self.assertIn("| **Packs** |", boundary)
         self.assertIn("| **Workspace** |", boundary)
         for relative in ("guidance/workstreams/sense-check.md", "guidance/workstreams/plan.md",
                          REVIEW_FORM):

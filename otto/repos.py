@@ -30,6 +30,7 @@ from .core.documents import REPO_SEGMENT as _SEGMENT, REPO_PATTERN as REF_PATTER
 __all__ = [
     "REF_PATTERN",
     "UnlistedRepository",
+    "Repository",
     "RepositoryRegistry",
     "load_repository_registry",
 ]
@@ -83,6 +84,13 @@ def _canonical(listed: Iterable[Any]) -> list[str]:
 
 
 @dataclass(frozen=True)
+class Repository:
+    ref: str
+    role: str = "deliverable"
+    control: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class RepositoryRegistry:
     """An ordered, de-duplicated set of the repositories a workspace declares.
 
@@ -92,6 +100,7 @@ class RepositoryRegistry:
     """
 
     refs: tuple[str, ...] = ()
+    entries: tuple[Repository, ...] = ()
 
     def __post_init__(self) -> None:
         seen: list[str] = []
@@ -101,6 +110,9 @@ class RepositoryRegistry:
             if ref not in seen:
                 seen.append(ref)
         object.__setattr__(self, "refs", tuple(seen))
+        declared = {entry.ref: entry for entry in self.entries}
+        object.__setattr__(self, "entries", tuple(
+            declared[ref] if ref in declared else Repository(ref) for ref in seen))
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any] | None) -> "RepositoryRegistry":
@@ -124,7 +136,17 @@ class RepositoryRegistry:
             listed = document[key]
             if not isinstance(listed, Iterable) or isinstance(listed, (str, bytes, Mapping)):
                 return cls()
-            return cls(tuple(_canonical(listed)))
+            entries = {}
+            for entry in listed:
+                for ref in _refs_from_entry(entry):
+                    if ref in entries or not REF_PATTERN.fullmatch(ref):
+                        continue
+                    table = entry if isinstance(entry, Mapping) else {}
+                    role, control = table.get("role", "deliverable"), table.get("control", ())
+                    if (role in ("deliverable", "control") and isinstance(control, (list, tuple))
+                            and all(isinstance(p, str) and p for p in control)):
+                        entries[ref] = Repository(ref, role, tuple(control))
+            return cls(tuple(entries), tuple(entries.values()))
         for key in ("monitors", "boards"):
             listed = document.get(key)
             if isinstance(listed, Iterable) and not isinstance(listed, (str, bytes, Mapping)):

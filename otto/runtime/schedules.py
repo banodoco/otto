@@ -598,7 +598,7 @@ def _binding_brief(binding: object) -> str:
 
 def _workspace_check_in(workspace: object) -> str:
     """The workspace's declared ``[orchestration] check_in``, or the default."""
-    from ..config import DEFAULT_CHECK_IN
+    from ..core.workspace import DEFAULT_CHECK_IN
 
     orchestration = getattr(getattr(workspace, "config", None), "orchestration", None)
     declared = getattr(orchestration, "check_in", None)

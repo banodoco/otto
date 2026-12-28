@@ -18,8 +18,9 @@ import unittest
 from pathlib import Path
 
 from otto.policies import (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN,
-                           BranchPolicy, PolicyError, check_pr_base, load_policy,
-                           main, parse_policy, policy_path, read_source_policy)
+                           BranchPolicy, PolicyError, check_pr_base, claimants,
+                           load_policy, main, parse_policy, policy_path,
+                           read_source_policy, resolve_project_lane, trusted_policies)
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ".otto/branch-policy.toml"
@@ -128,6 +129,19 @@ class ParseTests(PolicyCase):
     def test_slug_disagreement_with_key_refuses(self):
         with self.assertRaisesRegex(PolicyError, "disagrees"):
             parse_policy({"projects": {"alpha": {"kind": PROJECT_BRANCH, "slug": "beta"}}})
+
+    def test_aliases_name_one_project_or_none(self):
+        policies = parse_policy({"aliases": {"feat/pulse-*": "pulse", "feat/*-ui": "ui",
+                                             "feat/up[0-9]-*": "pulse"}})
+        self.assertEqual(policies.alias_for("feat/pulse-render"), "pulse")
+        self.assertEqual(policies.alias_for("feat/up5-live"), "pulse")
+        # Two projects claim it, a deeper path is another branch, and an alias is no base.
+        self.assertIsNone(policies.alias_for("feat/pulse-ui"))
+        self.assertIsNone(policies.alias_for("feat/pulse-render/part"))
+        self.assertFalse(policies.integrates("feat/pulse-render"))
+        for aliases in ({"feat/x": "Not A Slug"}, {"/feat/x": "pulse"}, ["pulse"]):
+            with self.subTest(aliases=aliases), self.assertRaises(PolicyError):
+                parse_policy({"aliases": aliases})
 
     def test_unsafe_policy_path_refuses(self):
         for path in ("/etc/passwd", "../outside.toml", ".git/config", "a/../b.toml", "./x.toml"):
@@ -250,6 +264,94 @@ kind = "direct-to-main"
                                      pattern="release/9/plan-*").matches("release/9/plan-02"))
 
 
+class AttributionTests(PolicyCase):
+    POLICIES = parse_policy({"trunk": "trunk", "projects": {
+        "alpha": {"kind": RELEASE_TRAIN, "release": 19, "plan": 4},
+        "beta": {"kind": RELEASE_TRAIN, "pattern": "release/19/plan-*"},
+        "delta": {"kind": RELEASE_TRAIN, "pattern": "release/19/main"},
+        "epsilon": {"kind": RELEASE_TRAIN, "pattern": "release/19/main"},
+        "direct": {"kind": DIRECT_TO_MAIN}}})
+    SCOPES = tuple(f"project:{slug}" for slug in ("alpha", "beta", "delta", "epsilon", "direct"))
+
+    def claims(self, base, head):
+        return [scope.split(":")[1] for scope in claimants(self.POLICIES, self.SCOPES, base, head)]
+
+    def test_a_shared_or_overlapping_base_belongs_to_no_single_project(self):
+        self.assertEqual(self.claims("release/19/main", "feat/x"), ["delta", "epsilon"])
+        self.assertEqual(self.claims("release/19/plan-04", "feat/x"), ["alpha", "beta"])
+        self.assertEqual(self.claims("release/19/plan-07", "feat/x"), ["beta"])
+        self.assertEqual(self.claims("release/19/plan-04", "alpha/x"), ["alpha"])
+        self.assertEqual(self.claims("release/19/main", "epsilon/x"), ["epsilon"])
+        self.assertEqual(self.claims("trunk", "direct/x"), ["direct"])
+        self.assertEqual(self.claims("trunk", "feat/x"), [])
+
+    def test_a_projects_records_and_review_branches_name_it(self):
+        scopes = ("project:alpha", "lane:alpha-train")
+
+        def named(head):
+            return claimants(None, scopes, "trunk", head)
+
+        # A workspace writes a project's records and its reviews under the
+        # project's own slug; both are its work, not unassigned work.
+        self.assertEqual(named("records/alpha"), ("project:alpha",))
+        self.assertEqual(named("records/alpha/rs1"), ("project:alpha",))
+        self.assertEqual(named("review/alpha/A-1"), ("project:alpha",))
+        self.assertEqual(named("lane/alpha-train/one"), ("lane:alpha-train",))
+        # A branch that names no scope is unassigned, never guessed.
+        self.assertEqual(named("feat/unlabelled"), ())
+        self.assertEqual(named("alphabet"), ())
+
+    def test_every_declared_base_is_a_valid_integration_base(self):
+        for branch in ("release/19/main", "release/19/plan-04", "release/19/plan-11"):
+            with self.subTest(branch=branch):
+                self.assertTrue(self.POLICIES.integrates(branch))
+        for branch in ("trunk", "main", "feat/x", "release/20/main", "project/alpha"):
+            with self.subTest(branch=branch):
+                self.assertFalse(self.POLICIES.integrates(branch))
+        template = parse_policy({"default": {"kind": PROJECT_BRANCH},
+                                 "projects": {"alpha": {"kind": DIRECT_TO_MAIN}}})
+        self.assertTrue(template.integrates("project/gamma"))
+        self.assertFalse(template.integrates("project/alpha"))
+        self.assertFalse(template.integrates("project/gamma/extra"))
+
+
+class TrustedPolicyTests(PolicyCase):
+    def test_only_the_trusted_ref_is_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            (repo / POLICY_PATH).write_text("schema = 1\ntrunk = \"feature\"\n", encoding="utf-8")
+            self.assertEqual(trusted_policies(repo).trunk, "main")
+
+    def test_a_custom_trunk_is_read_from_the_remote_default_branch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, text="schema = 1\ntrunk = \"trunk\"\n")
+            _git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+            _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+            _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+            self.assertEqual(trusted_policies(repo).trunk, "trunk")
+
+    def test_a_workspace_below_the_repository_root_reads_its_own_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            workspace = repo / "dev"
+            (workspace / ".otto").mkdir(parents=True)
+            self.assertIsNone(trusted_policies(workspace))
+            (workspace / POLICY_PATH).write_text("schema = 1\ntrunk = \"dev\"\n", encoding="utf-8")
+            self.assertIsNone(trusted_policies(workspace))  # uncommitted: not declared
+            _commit(repo, "dev policy")
+            _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(trusted_policies(workspace).trunk, "dev")
+
+    def test_an_unverifiable_declaration_is_refused_and_an_absent_one_is_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.assertIsNone(trusted_policies(root))
+            (root / ".otto").mkdir()
+            (root / POLICY_PATH).write_text(POLICY, encoding="utf-8")
+            with self.assertRaisesRegex(PolicyError, "cannot be trusted"):
+                trusted_policies(root)
+
+
 class CliTests(PolicyCase):
     def run_cli(self, *args, cwd=ROOT):
         env = dict(os.environ, PYTHONPATH=str(cwd))
@@ -300,6 +402,57 @@ class CliTests(PolicyCase):
                                    "--policy-ref", "origin/main", "--repo", str(repo)]), 0)
             self.assertEqual(main(["check-pr", "--project", "trunkly", "--base", "release/1/plan-01",
                                    "--policy-ref", "origin/main", "--repo", str(repo)]), 2)
+
+
+class ProjectLaneTests(unittest.TestCase):
+    """Plans 67, 116, 90 and 121 sat in the Release 16/17 lanes h3, dependable and core."""
+
+    RETIRED = {"lane:core": ["project:121"], "lane:dependable": ["project:90"],
+               "lane:h3": ["project:67", "project:116"]}
+    ACTIVE = {"lane:steerable-motion": [], "lane:fixes": []}
+    RELEASES = {"release:17": list(RETIRED), "release:19": list(ACTIVE)}
+
+    def lane(self, project, lanes, **options):
+        return resolve_project_lane(project, lane_projects=lanes, release_lanes=self.RELEASES,
+                                    active_lanes=self.ACTIVE, **options)
+
+    def test_a_retired_lane_never_claims_current_work(self):
+        for project in ("project:67", "project:116", "project:90", "project:121"):
+            with self.subTest(project=project):
+                lanes = {**self.RETIRED, **self.ACTIVE}
+                self.assertIsNone(self.lane(project, lanes))
+                self.assertIsNone(self.lane(project, lanes, release_scope="release:19"))
+
+    def test_the_active_lane_carrying_the_project_beats_a_retired_one_sorting_first(self):
+        lanes = {**self.RETIRED, "lane:steerable-motion": ["project:67", "project:116"],
+                 "lane:fixes": ["project:90", "project:121"]}
+        found = {project: self.lane(project, lanes, release_scope="release:19")
+                 for project in ("project:67", "project:116", "project:90", "project:121")}
+        self.assertEqual(found, {"project:67": "lane:steerable-motion",
+                                 "project:116": "lane:steerable-motion",
+                                 "project:90": "lane:fixes", "project:121": "lane:fixes"})
+
+    def test_work_of_a_release_keeps_that_releases_lane_even_once_retired(self):
+        lanes = {**self.RETIRED, "lane:steerable-motion": ["project:67"]}
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:17"), "lane:h3")
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:19"),
+                         "lane:steerable-motion")
+        # A release none of whose lanes carries the project says nothing about it.
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:20"),
+                         "lane:steerable-motion")
+        self.assertEqual(self.lane("project:67", lanes), "lane:steerable-motion")
+
+    def test_two_lanes_that_both_qualify_name_none(self):
+        both = {"lane:fixes": ["project:67"], "lane:steerable-motion": ["project:67"]}
+        self.assertIsNone(self.lane("project:67", both))
+        self.assertIsNone(self.lane("project:67", both, release_scope="release:19"))
+        # Two lanes of one release: the only active one of them, and never an outsider.
+        releases = {"release:19": ["lane:h3", "lane:fixes"]}
+        lanes = {"lane:h3": ["project:67"], "lane:fixes": ["project:67"],
+                 "lane:steerable-motion": ["project:67"]}
+        self.assertEqual(resolve_project_lane(
+            "project:67", release_scope="release:19", lane_projects=lanes,
+            release_lanes=releases, active_lanes=self.ACTIVE), "lane:fixes")
 
 
 if __name__ == "__main__":

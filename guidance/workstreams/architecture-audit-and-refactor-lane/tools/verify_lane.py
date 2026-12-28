@@ -61,11 +61,98 @@ UNIVERSAL_LENSES = (
     ("Pays twice", "pays twice"),
 )
 
+# The counter a counted stop's ``Progress`` cell must carry in a historical
+# six-column pack: an unspent ``[ ] rounds used: 0 of 1``, or a spent round
+# linked to its own receipt (a ticked ``ACCEPT`` or ``HOLD``, or a ``HOLD``
+# left open because it completes nothing). A pack on the event-backed contract
+# commits no counter -- its round is reserved and spent on the plan's task event
+# ref ``refs/otto/tasks/<plan>`` -- so a five-column row carries none.
+_RECEIPT = (r"(?:\[x\] \[(?:ACCEPT|HOLD)|\[ \] \[HOLD)(?: 1/1)?\]\("
+            r"https://github\.com/banodoco/otto/issues/[1-9]\d*#issuecomment-[1-9]\d*\)")
+COUNTER = re.compile(r"\[ \] rounds used: 0 of 1|" + _RECEIPT + r" rounds used: 1 of 1")
+_COUNTER_WORDING = re.compile(r"\brounds\s+used\b", re.I)
+_CELL_BREAK = re.compile(r"(?<!\\)\|")
+
 _PLACEHOLDER = {"", "-", "\u2014", "\u2013", "n/a", "tbd", "todo"}
 
 
 def _is_blank(cell):
     return cell.strip().lower() in _PLACEHOLDER
+
+
+def _named(value):
+    """True when ``value`` is a non-empty stop or route name."""
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _cells(line):
+    """The cells of one Markdown table row; an escaped pipe stays in its cell."""
+    return [cell.strip() for cell in _CELL_BREAK.split(line.strip().strip("|"))]
+
+
+def _stop_rows(text, stop):
+    """``(header cells, row cells)`` of every table row for ``stop``."""
+    header = None
+    for line in text.splitlines():
+        if not line.strip().startswith("|"):
+            header = None
+            continue
+        cells = _cells(line)
+        if header is None:
+            header = cells
+        elif cells[0].split(maxsplit=1)[:1] == [stop]:
+            yield header, cells
+
+
+def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
+    """Checks 3+4: the manifest parses and declares only well-formed stops.
+
+    The declared allowance is immutable: one non-empty, unique name per counted
+    stop, positionally matched to its route. Each declared stop must appear as
+    exactly one ``tasks.md`` row, as wide as its table. In a table with a ``Progress``
+    column the stop must carry the exact counted form; without that column it
+    carries no counter, so a half-written, missing or invented allowance is
+    refused.
+    """
+    raw = patch.read_text()
+    n_proj_headers = len(re.findall(r"^\s*\[projects\]\s*$", raw, re.M))
+    if n_proj_headers != 1:
+        fail("3", f"review-stops-patch.toml has {n_proj_headers} [projects] headers (want exactly 1)")
+    try:
+        data = tomllib.loads(raw)
+    except Exception as e:
+        fail("4", f"review-stops-patch.toml is not valid TOML: {e}")
+        return
+    for slug, spec in data.get("projects", {}).items():
+        stops = spec.get("stops", [])
+        routes = spec.get("routes", [])
+        if len(stops) != len(routes):
+            fail("3", f"{slug}: stops/routes length mismatch")
+        if len(set(stops)) != len(stops) or not all(_named(s) for s in stops):
+            fail("3", f"{slug}: duplicate or empty stop name")
+        if not all(_named(r) for r in routes):
+            fail("3", f"{slug}: empty route")
+        tp = projects_dir / slug / "tasks.md"
+        if stops and not tp.exists():
+            fail("3", f"{slug}: no tasks.md")
+            continue
+        if not tp.exists():
+            continue
+        ttext = tp.read_text()
+        for st in stops:
+            found = list(_stop_rows(ttext, st))
+            if len(found) != 1:
+                fail("3", f"{slug}: stop {st} has more than one row" if found
+                     else f"{slug}: declared stop {st} is not a tasks.md row")
+                continue
+            header, cells = found[0]
+            if len(cells) != len(header):
+                fail("3", f"{slug}: stop {st} row has {len(cells)} cells, its header {len(header)}")
+            elif "Progress" in header:
+                if not COUNTER.fullmatch(cells[header.index("Progress")]):
+                    fail("3", f"{slug}: stop {st} has a malformed counter cell")
+            elif any(map(_COUNTER_WORDING.search, cells)):
+                fail("3", f"{slug}: stop {st} has a malformed counter cell")
 
 
 def _table_rows(lines):
@@ -217,41 +304,7 @@ def run(root: Path) -> int:
         fail("2", "P4: RS4 does not gate P4-6")
 
     # ---------- check 3+4: review-stops ----------
-    patch = lane / "review-stops-patch.toml"
-    raw = patch.read_text()
-    n_proj_headers = len(re.findall(r"^\s*\[projects\]\s*$", raw, re.M))
-    if n_proj_headers != 1:
-        fail("3", f"review-stops-patch.toml has {n_proj_headers} [projects] headers (want exactly 1)")
-    try:
-        data = tomllib.loads(raw)
-    except Exception as e:
-        fail("4", f"review-stops-patch.toml is not valid TOML: {e}")
-        data = {}
-    else:
-        projs = data.get("projects", {})
-        for slug, spec in projs.items():
-            stops = spec.get("stops", [])
-            routes = spec.get("routes", [])
-            if len(stops) != len(routes):
-                fail("3", f"{slug}: stops/routes length mismatch")
-            tp = lane / "projects" / slug / "tasks.md"
-            if not tp.exists():
-                fail("3", f"{slug}: no tasks.md")
-                continue
-            ttext = tp.read_text()
-            for st in stops:
-                # find the row
-                found = False
-                for line in ttext.splitlines():
-                    if line.strip().startswith(f"| {st} ") or line.strip().startswith(f"| {st}\t"):
-                        found = True
-                        if "rounds used: 0 of 1" not in line:
-                            fail("3", f"{slug}: stop {st} row missing '[ ] rounds used: 0 of 1' in Progress")
-                        if "rounds used:" in line and "[ ] rounds used: 0 of 1" not in line:
-                            fail("3", f"{slug}: stop {st} has malformed counter cell")
-                        break
-                if not found:
-                    fail("3", f"{slug}: counted stop {st} not found as a tasks.md row")
+    check_review_stops(lane / "review-stops-patch.toml", lane / "projects", fail)
 
     # ---------- check 5: broken relative links ----------
     LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")

@@ -3,9 +3,9 @@ from copy import deepcopy
 from dataclasses import replace
 import unittest
 
-from otto import boards
-from otto.dispatch_ports import resolve_actor
-from otto.dispatch_types import ScopeGraph
+from otto.packs.boards import boards
+from otto.packs.delivery.dispatch_ports import resolve_actor
+from otto.packs.delivery.dispatch_types import ScopeGraph
 from test_dispatch_events import (
     CASES, FIXTURES, TASK, BOARD, RUN, EXTRA, World, FakeCapacity,
     actor_key, task_actors, fixture_card, capacity_receipt,

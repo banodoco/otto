@@ -64,10 +64,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 import otto
 from otto import cli
-from otto.contribution import EvidenceError, inventory
-from otto.contribution_intake import IntakePolicy, route_event
-from otto.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
-from otto.contribution_setup import (
+from otto.packs.delivery.contribution import EvidenceError, inventory
+from otto.packs.delivery.contribution_intake import IntakePolicy, route_event
+from otto.packs.delivery.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
+from otto.packs.delivery.contribution_setup import (
     CALLER_PATH, FUTURE_CREDENTIAL_NAMES, SettingsObservation,
     preview_contribution_setup,
 )
@@ -565,7 +565,7 @@ class InstalledContributionTests(unittest.TestCase):
                      "--require-hashes", "--find-links", self.wheelhouse, "--force-reinstall", "-r", pin)
         self.assertEqual(self.command(self.otto, "--version").decode().strip(), "otto " + version)
         probe = ("import importlib.metadata, otto, sys; from pathlib import Path; "
-                 "from otto import contribution, contribution_intake, contribution_setup, contribution_auto_merge; "
+                 "from otto.packs.delivery import contribution, contribution_intake, contribution_setup, contribution_auto_merge; "
                  "from otto.templates import PACKAGE_ROOT; "
                  "assert importlib.metadata.version('banodoco-otto') == otto.__version__; "
                  "assert all(Path(m.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()) "

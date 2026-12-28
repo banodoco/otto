@@ -1,0 +1,43 @@
+# ``marketing`` — the first-party marketing pack (P3-4).
+#
+# Marketing is the second organisation template that ships as a default in-wheel
+# pack (P3-4a carries its starter values). P3-4 co-locates the pack here so the
+# template is *only* a named pack selection: there is no template-specific
+# loader, path, registry or Core special case, and nothing activates until a
+# workspace names this pack in its own ``[[packs]]`` selection.
+version = 1
+id = "marketing"
+name = "Marketing"
+
+# Only a marketing organisation hosts it.
+applies_to = ["marketing"]
+
+[requires]
+capabilities = ["boards", "checks"]
+
+[contributes.roles.campaign-lead]
+description = "Owns the marketing pipeline and the pieces it publishes."
+
+# --- The ``marketing`` workspace template (P3-4a) ----------------------------
+#
+# The ``marketing`` selection is a **named pack selection plus starter values**:
+# it binds the common project manifests and ships the packaged production
+# procedure with its own project manifest, so ``otto new --template marketing``
+# selects a workspace that passes ``otto check`` from an installed wheel. Core
+# holds none of these values; it reads them through the one PK-S loader
+# (``otto/pack_manifest.py``), so this pack is the template's only home.
+#
+# The workspace owns the rest of its operating model — its record kinds
+# (piece, series, channel, campaign), local checks, view registrations and
+# pipelines are authored during adoption, so only Astrid Marketing supplies
+# them and only its owner switches the live pin after T1.
+[contributes.organisation_templates.marketing]
+version = "1"
+project_templates = ["standard", "loop", "marketing"]
+starter_paths = [
+    "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+    "agent-tests/README.md", "agent-tests/golden-path.md",
+    "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+]
+documents = ["templates/marketing/*"]
+replaceable = ["otto:workstreams/plan", "otto:workstreams/iterate"]

@@ -281,6 +281,9 @@ Launch preflight (assert, do not assume — fail loudly, never degrade silently)
     its workflows BEFORE the first live pass; a passed preflight with an unauthenticated
     broker is void.
   - Record each assertion's exact command and exit on the Qualification issue.
+  - Wake delivery: prove both wake proofs by job id on this role's own host — the scheduled
+    clock and the event wake, dry-run with eight waiting asks ([Start a session](start-session.md)
+    assertions 6 and 7). Neither proof stands in for the other.
 
 Feedback loop (durable, not ad-hoc):
   - Every 3h, fold live qualification friction back into the CANONICAL sources:
@@ -312,6 +315,9 @@ Requests to the Lead:
     that one instead of filing another.
   - Full text lives on one board; the other gets a link. Passing results and restated
     context are not REQUESTs.
+  - Each wake starts by listing every Lead ruling that carries a deadline as done or overdue.
+    If a deadline passes with no reply, the Lead has the machinery owner check the host for a
+    job id and relaunch the role directly; a second board request uses the same failed path.
 
 Phases:
   - Phase-0 Pre-Qual — cheap preflight started as soon as the candidate ref exists:

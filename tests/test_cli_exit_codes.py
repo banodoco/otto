@@ -9,10 +9,9 @@ mask a violation:
    ``SystemExit`` (the P4-5a controller leaf is the one documented exception —
    its import closure is proved in ``tests/test_controller_p4_5a.py``, so it may
    not import the helper);
-2. ``otto/cli.py`` reaches no ``parser.error(...)``: that refusal is
-   ``otto.exits.refuse``;
-3. every integer literal ``otto/cli.py`` returns is a canonical
-   ``otto.exits`` code.
+2. every module of the ``otto/cli/`` package reaches no ``parser.error(...)``:
+   that refusal is ``otto.exits.refuse``;
+3. every integer literal those modules return is a canonical ``otto.exits`` code.
 """
 from __future__ import annotations
 
@@ -43,6 +42,11 @@ CANONICAL_CODES = frozenset({0, 1, 2, 3})
 
 def _modules() -> list[Path]:
     return sorted(p for p in PACKAGE.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def _cli_modules() -> list[Path]:
+    """Every module of the ``otto/cli/`` package (P3-2's per-noun surface)."""
+    return sorted(p for p in (PACKAGE / "cli").rglob("*.py") if "__pycache__" not in p.parts)
 
 
 def _tree(path: Path) -> ast.AST:
@@ -120,13 +124,17 @@ class ExitSurfaceTests(unittest.TestCase):
             self.assertTrue((REPO_ROOT / name).exists(), f"{name} is exempt but absent")
 
     def test_cli_reaches_no_parser_error(self):
-        cli = REPO_ROOT / "otto" / "cli.py"
-        self.assertEqual([], _parser_error_lines(_tree(cli)),
-                         "otto/cli.py refuses through otto.exits.refuse, not parser.error")
+        # P3-2 tore ``otto/cli.py`` into the ``otto/cli/`` package, so the
+        # refusal surface is every module of the package, not one file.
+        offenders = {path.name: _parser_error_lines(_tree(path))
+                     for path in _cli_modules()}
+        offenders = {name: lines for name, lines in offenders.items() if lines}
+        self.assertEqual({}, offenders,
+                         "otto/cli/** refuses through otto.exits.refuse, not parser.error")
 
     def test_every_cli_integer_return_is_a_canonical_code(self):
-        cli = REPO_ROOT / "otto" / "cli.py"
-        offenders = [entry for entry in _integer_literal_returns(_tree(cli))
+        offenders = [(path.name, entry) for path in _cli_modules()
+                     for entry in _integer_literal_returns(_tree(path))
                      if entry[1] not in CANONICAL_CODES]
         self.assertEqual([], offenders,
                          "name the code in otto.exits; a bare literal outside "
