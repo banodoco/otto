@@ -183,6 +183,38 @@ class Attribution(unittest.TestCase):
         live = {c.id: c.scope for c in changes if c.step == 'live'}
         self.assertEqual(live, {'org/app#1': 'task:alpha/A', 'org/app#2': None, 'org/app#3': None})
 
+    def test_a_named_branch_is_read_as_its_own_scope_and_still_rolls_up(self):
+        read = read_pages([pull(1, 'task/alpha/B', merged='10:00'),
+                           pull(2, 'records/beta/rs1', merged='10:00')])
+        changes, errors = observe(read)
+        self.assertEqual(errors, [])
+        self.assertEqual({c.id: c.scope for c in changes if c.step == 'live'},
+                         {'org/app#1': 'task:alpha/B', 'org/app#2': 'project:beta'})
+        for scope, seen in (('task:alpha/B', ['org/app#1']),
+                            ('project:alpha', ['org/app#1']),
+                            ('lane:alpha', ['org/app#1']),
+                            ('release:fixture', ['org/app#1']),
+                            ('task:beta/X', []),
+                            ('project:beta', ['org/app#2'])):
+            with self.subTest(scope=scope):
+                report = output(changes, scope)
+                self.assertEqual(report['output']['live'], seen)
+                self.assertEqual(report['output']['unattributed'], [])
+                self.assertTrue(report['coverage']['attribution'])
+        self.assertEqual(output(changes)['output']['live'],
+                         ['org/app#1', 'org/app#2'])
+
+    def test_an_unlabelled_branch_is_disclosed_rather_than_guessed_into_a_scope(self):
+        read = read_pages([pull(1, 'task/alpha/B', merged='10:00'),
+                           pull(2, 'feat/unlabelled', merged='10:00')])
+        changes, _ = observe(read)
+        self.assertEqual(output(changes)['output']['unattributed'], ['org/app#2'])
+        report = output(changes, 'project:alpha')
+        self.assertEqual(report['output']['live'], ['org/app#1'])
+        # The unlabelled branch could be anyone's, so a scoped read keeps saying so
+        # rather than claiming coverage it cannot prove.
+        self.assertFalse(report['coverage']['attribution'])
+
     def test_unassigned_trunk_work_does_not_poison_a_project_with_its_own_base(self):
         changes, _ = observe(read_pages([pull(1, 'feat/other', merged='10:00')]), policies=DEDICATED)
         self.assertEqual(output(changes)['output']['unattributed'], ['org/app#1'])

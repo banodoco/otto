@@ -27,10 +27,10 @@ class InheritanceTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.outer = Path(scratch.name).resolve()
         self.assets = self.outer / "assets"
-        for folder in ("templates", "guidance"):
+        # The fixture is the shipped asset tree, so it carries every folder the
+        # package ships -- including `docs/`, which the guidance links into.
+        for folder in ("templates", "guidance", "docs"):
             shutil.copytree(templates.PACKAGE_ROOT / folder, self.assets / folder)
-        (self.assets / "docs").mkdir()
-        shutil.copyfile(templates.PACKAGE_ROOT / "docs/contract.md", self.assets / "docs/contract.md")
         for module in (templates, cli):
             self.enterContext(patch.object(module, "PACKAGE_ROOT", self.assets))
         first = templates.ORGANISATION_CATALOGUE["projects"]

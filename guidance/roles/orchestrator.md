@@ -256,6 +256,8 @@ Record the agreed cadence and end condition on the plan's `Run start` line, and 
 
 Each check-in compares the run with the previous check-in. To gather the facts (logs, CI runs, the manager's recent events), send N helpers; keep the judgment yourself.
 
+- **Take the lane's facts from one read.** `otto pulse lane:<id> [--window <duration>] [--json]` reports the lane's output, flow, causes and effort, with each project already reduced in `children`, so one command covers the level you supervise instead of one read per project. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref (`otto task-events show --plan <plan>`), so recording progress never opens a pull request. A scope whose sources are incomplete reads `UNKNOWN` and names them in `coverage.reasons`: treat that as a finding about the run and report it, never as a gap to fill with an estimate ([Read the pulse](../../docs/pulse.md)).
+
 - **Liveness (every check-in):** if the manager is idle while work is in flight, wake it with one next action.
 
 - **Moving:** tasks finished or candidates landed since last time. **Stuck:** the same failure twice, the same open question, or idle agents. **Blocked:** waiting on a person, an event or a dependency, and for how long.

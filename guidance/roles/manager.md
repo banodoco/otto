@@ -169,6 +169,8 @@ Report whole-project completion evidence as set out in [Final handoff](../workst
 
 Post STATUS on the plan's board under the [check-in rules](../workstreams/check-in.md#report-by-role).
 
+A card's execution state — its claim, ticks, holds and evidence — belongs on the plan's append-only task event ref, never in a pull request: record it with `otto task-events emit --plan <plan> --task <card> --kind <kind> --actor <you>` and read it back with `otto task-events show --plan <plan>`. `otto pulse project:<slug> [--window <duration>] [--json]` reports that state as output, flow, causes and effort, so one read replaces the board sweep ([Read the pulse](../../docs/pulse.md)).
+
 ## Workstreams
 
 For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
