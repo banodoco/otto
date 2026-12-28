@@ -738,33 +738,26 @@ packs.delivery.dispatch_ports -> hosts.schedule
 packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
-templates -> cli packs.delivery.delivery_navigation skills.documents
+templates -> packs.delivery.delivery_navigation skills.documents
 transitions -> packs.delivery.delivery_guards
 views -> packs.delivery.delivery_navigation packs.delivery.lifecycle packs.guidance.workstreams
     skills.documents
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
-templates -> cli
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence builtins calibration.capture calibration.card calibration.cli calibration.controller
-calibration.corpus calibration.judge calibration.ledger calibration.models calibration.providers
-calibration.sandbox checks cli config conformance declarations effects gh host_profile impact
-managed_models packs.boards.boards packs.boards.comms packs.boards.comms_inbox
-packs.boards.correspondence packs.boards.health packs.boards.provisioning packs.delivery.broker
-packs.delivery.contribution packs.delivery.contribution_auto_merge
-packs.delivery.contribution_setup packs.delivery.delivery packs.delivery.delivery_guards
+adherence builtins checks config conformance declarations effects managed_models
+packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
+packs.boards.health packs.delivery.delivery packs.delivery.delivery_guards
 packs.delivery.delivery_navigation packs.delivery.dispatch_admission
 packs.delivery.dispatch_capacity packs.delivery.dispatch_commands packs.delivery.dispatch_config
 packs.delivery.dispatch_decisions packs.delivery.dispatch_events packs.delivery.dispatch_holders
-packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_queues
-packs.delivery.dispatch_review packs.delivery.dispatch_state packs.delivery.dispatch_types
-packs.delivery.dispatch_views packs.delivery.software_lifecycle packs.guidance.agent_tests
-packs.guidance.workstreams pipelines records relationships runs runtime runtime.allocation
-runtime.brief runtime.github_authority runtime.lanes runtime.launch runtime.quick_chat
-runtime.supervisor shared_reads skills.builder skills.documents skills.installer templates
-transitions views wake
+packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_review
+packs.delivery.dispatch_state packs.delivery.dispatch_types packs.delivery.software_lifecycle
+packs.guidance.agent_tests packs.guidance.workstreams pipelines records relationships runtime
+runtime.allocation runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder
+skills.documents templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
