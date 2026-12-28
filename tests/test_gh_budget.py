@@ -161,7 +161,7 @@ class CallerRoutingTests(GhBudgetTestCase):
         deltas = ledger.deltas()
         self.assertEqual({name: deltas[name]["reads"] for name in gb.OPERATION_BUDGET},
                          {"task-flow": 1, "pulse": 1, "ready": 1, "pr-checks": 1,
-                          "branch-tips": 0, "search": 0})
+                          "branch-tips": 0, "pulse-graphql": 0, "search": 0})
         self.assertEqual(deltas["pulse"]["requests"], 1)
         # The three REST operations spend the core budget, the rollup GraphQL.
         snapshot = ledger.budget.snapshot()
@@ -179,7 +179,8 @@ class CallerRoutingTests(GhBudgetTestCase):
 
     def test_the_dashboard_operations_are_exactly_the_graded_label_set(self):
         self.assertEqual(tuple(gh.DASHBOARD_OPERATIONS),
-                         ("task-flow", "pulse", "ready", "pr-checks", "branch-tips", "search"))
+                         ("task-flow", "pulse", "ready", "pr-checks", "branch-tips",
+                          "pulse-graphql", "search"))
         run = GhRun(rest_replies=[rest({"n": 1})])
         with self.assertRaises(gb.GitHubBudgetError):
             gh.read(ENDPOINT, run=run, operation="teleport", scope=SCOPE_A)

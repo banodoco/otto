@@ -12,6 +12,12 @@ it cheap, and both have a single home here:
   REST call per check, and `watch` bounds the polling with a fixed interval, an
   overall timeout and a wait for the reported rate-limit reset. Commit dates are
   likewise batched: `commit_dates` spends one GraphQL point per hundred commits.
+* A repository's pull requests, their changed paths and branch comparisons are
+  batched over GraphQL by `RepositoryBatch`, which lists pushed branches from the
+  repository activity log rather than walking every branch.
+
+No more than `MAX_CONCURRENCY` `gh` processes run at once, however many threads
+are reading.
 
 Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
 `(credential, endpoint)`, written atomically so concurrent processes on one
@@ -22,6 +28,7 @@ prints a one-line `304`/`200` count to stderr when the process exits.
 from __future__ import annotations
 
 import atexit
+import functools
 import hashlib
 import json
 import math
@@ -33,6 +40,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -51,6 +60,10 @@ _GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 _CACHE_SCOPES: dict[str, str] = {}
 # The scope probe (a `gh` CLI round trip) runs once, not once per reader.
 _CACHE_LOCK = threading.Lock()
+_STATS_LOCK = threading.Lock()
+#: ``gh`` processes this process runs at once; GitHub throttles wider bursts.
+MAX_CONCURRENCY = 8
+_IN_FLIGHT = threading.BoundedSemaphore(MAX_CONCURRENCY)
 
 
 class GitHubUnavailable(RuntimeError):
@@ -189,10 +202,16 @@ if os.environ.get("OTTO_GH_CACHE_STATS") == "1":
 def _run(command, text=""):
     """The single `gh` subprocess seam; tests replace it or preload a fake `gh`."""
     try:
-        return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
-                              timeout=_TIMEOUT, check=False)
+        with _IN_FLIGHT:
+            return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
+                                  timeout=_TIMEOUT, check=False)
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"gh {' '.join(command[1:])} could not complete") from exc
+
+
+def _count(status: str) -> None:
+    with _STATS_LOCK:
+        STATS[status] += 1
 
 
 def _check_endpoint(endpoint: str) -> None:
@@ -201,7 +220,7 @@ def _check_endpoint(endpoint: str) -> None:
         raise ValueError("endpoint must be a printable slash-prefixed REST path")
 
 
-def _rest_reply(endpoint: str, run, scope: str):
+def _rest_reply(endpoint: str, run, scope: str, *, cache: bool = True):
     """One `gh api` REST GET as a budget :class:`github_budget.Reply`.
 
     A 200 payload is the parsed body and a 304 payload the cached body, so the
@@ -211,9 +230,11 @@ def _rest_reply(endpoint: str, run, scope: str):
     the shared quota. Any other status is returned unreconciled — the budget,
     not this function, classifies and bounds it — and a missing status line
     (``gh`` itself failed, e.g. exit 4 on a broker host) reports as a transient
-    502 so a bounded retry still applies.
+    502 so a bounded retry still applies. ``cache=False`` always fetches, for a
+    caller that needs this reply's own headers.
     """
-    cached = _load(scope, endpoint) if enabled() else None
+    cache = cache and enabled()
+    cached = _load(scope, endpoint) if cache else None
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -221,7 +242,7 @@ def _rest_reply(endpoint: str, run, scope: str):
     result = run(command)
     status, etag, body, headers = _parse_headers(result.stdout or "")
     if status == 304 and cached is not None:
-        STATS["304"] += 1
+        _count("304")
         try:
             os.utime(_entry_path(scope, endpoint))
         except OSError:
@@ -232,8 +253,8 @@ def _rest_reply(endpoint: str, run, scope: str):
             parsed = json.loads(body)
         except ValueError as exc:
             raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
-        STATS["200"] += 1
-        if etag and enabled():
+        _count("200")
+        if etag and cache:
             _store(scope, endpoint, etag, parsed)
         return budget.Reply(200, headers, parsed)
     return budget.Reply(status if status is not None else 502, headers, None)
@@ -320,7 +341,7 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     status, etag, body = _parse(result.stdout or "")
     if status == 304 and cached is not None:
         # gh exits 1 on a 304; the status line, not the exit code, says what happened.
-        STATS["304"] += 1
+        _count("304")
         try:
             os.utime(_entry_path(scope, endpoint))
         except OSError:
@@ -332,7 +353,7 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
         parsed = json.loads(body)
     except ValueError as exc:
         raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
-    STATS["200"] += 1
+    _count("200")
     if etag and enabled():
         _store(scope, endpoint, etag, parsed)
     return parsed
@@ -436,8 +457,12 @@ def _graphql_limits(payload) -> dict:
 
 
 def _graphql(query: str, variables: dict, label: str, *, run, operation: str | None,
-             control: bool, scope: str | None):
-    """POST one GraphQL query, budgeted when ``operation`` names a dashboard read."""
+             control: bool, scope: str | None, partial: bool = False):
+    """POST one GraphQL query, budgeted when ``operation`` names a dashboard read.
+
+    ``partial`` accepts an answer that carries the repository beside errors, for a
+    batched query whose caller reports each missing alias itself.
+    """
     body = json.dumps({"query": query, "variables": variables})
 
     def send():
@@ -450,20 +475,40 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
         except ValueError as exc:
             raise ValueError("gh api graphql returned invalid JSON") from exc
 
+    def usable(result):
+        """The payload of a failed exit that still answered, under ``partial``."""
+        if not partial:
+            return None
+        try:
+            payload = parse(result)
+        except ValueError:
+            return None
+        data = payload.get("data") if isinstance(payload, dict) else None
+        return payload if isinstance(data, dict) and data.get("repository") else None
+
     if operation is None:
         result = send()
-        if result.returncode:
+        if not result.returncode:
+            return parse(result)
+        payload = usable(result)
+        if payload is None:
             raise ValueError(f"gh api graphql failed (exit {result.returncode})")
-        return parse(result)
+        return payload
 
     def request():
         result = send()
         if result.returncode:
-            return budget.Reply(502, {}, None)
-        payload = parse(result)
+            payload = usable(result)
+            if payload is None:
+                # A throttle is named only on stderr and needs its long wait, unlike a 5xx.
+                if "rate limit" in (result.stderr or "").lower():
+                    return budget.Reply(403, {}, {"message": result.stderr})
+                return budget.Reply(502, {}, None)
+        else:
+            payload = parse(result)
         return budget.Reply(200, _graphql_limits(payload), payload)
 
-    outcome = _credential(scope).read(operation, request, control=control)
+    outcome = _credential(_cache_scope(scope)).read(operation, request, control=control)
     if not outcome.known:
         raise GitHubUnavailable(f"gh {label} {operation} incomplete: {outcome.reason}")
     return outcome.payload
@@ -520,6 +565,290 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
             if isinstance(node, dict) and isinstance(node.get("committedDate"), str):
                 dates[sha] = node["committedDate"]
     return dates
+
+
+_PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: [PullRequestState!]) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, after: $after, states: $states,
+                 orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title url isDraft createdAt updatedAt closedAt mergedAt
+        headRefName headRefOid baseRefName headRepository { nameWithOwner }
+        author { login } mergedBy { login }
+      }
+    }
+  }
+}"""
+#: Aliases per batched query: few requests, each well inside GitHub's time limit
+#: even for large file lists.
+_BATCH = 25
+
+
+def _pull_row(node: dict) -> dict:
+    """A GraphQL pull request in the shape the REST list returns it."""
+    home = node["headRepository"]
+    author, merger = node["author"], node["mergedBy"]
+    return {
+        "number": node["number"], "title": node["title"], "html_url": node["url"],
+        "draft": node["isDraft"], "created_at": node["createdAt"],
+        "updated_at": node["updatedAt"], "closed_at": node["closedAt"],
+        "merged_at": node["mergedAt"],
+        "head": {"ref": node["headRefName"], "sha": node["headRefOid"],
+                 "repo": {"full_name": home["nameWithOwner"]} if home else None},
+        "base": {"ref": node["baseRefName"]},
+        "user": {"login": author["login"]} if author else None,
+        "merged_by": {"login": merger["login"]} if merger else None,
+    }
+
+
+class RepositoryBatch:
+    """One ``owner/name`` repository's pulse reads, batched and run concurrently.
+
+    Nothing here depends on the workspace asking, and every listing is kept, so
+    one instance serves every workspace that shares the repository. Pull requests,
+    changed paths and comparisons come from GraphQL; REST is used only for the
+    activity log, a comparison's files, and the files GraphQL cannot give (more
+    than a hundred, or a rename whose old path is needed).
+    """
+
+    def __init__(self, repository: str, *, run=None, operation: str | None = None,
+                 control: bool = False, scope: str | None = None):
+        self.repository = _repository_name(repository)
+        self.owner, self.name = self.repository.split("/")
+        self._run = run or _run
+        self._operation = operation
+        self._graph_operation = None if operation is None else "pulse-graphql"
+        self._control = control
+        self._scope = _cache_scope(scope)
+        self._memo: dict = {}
+        self._lock = threading.Lock()
+
+    def _once(self, key, load):
+        """Run ``load`` once per ``key``, keeping its answer or its failure."""
+        with self._lock:
+            future = self._memo.get(key)
+            owner = future is None
+            if owner:
+                future = self._memo[key] = Future()
+        if owner:
+            try:
+                future.set_result(load())
+            except BaseException as exc:
+                future.set_exception(exc)
+        return future.result()
+
+    def _query(self, query: str, variables: dict, label: str, *, partial: bool = False) -> dict:
+        payload = _graphql(query, {"owner": self.owner, "name": self.name, **variables}, label,
+                           run=self._run, operation=self._graph_operation,
+                           control=self._control, scope=self._scope, partial=partial)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        found = data.get("repository") if isinstance(data, dict) else None
+        if not isinstance(found, dict) or (payload.get("errors") and not partial):
+            raise ValueError(f"GitHub rejected the {label} query for {self.repository}")
+        return found
+
+    def _aliases(self, fields: list[str], label: str) -> dict:
+        return self._query(
+            "query($owner: String!, $name: String!) { rateLimit { cost remaining resetAt } "
+            f"repository(owner: $owner, name: $name) {{ {' '.join(fields)} }} }}",
+            {}, label, partial=True)
+
+    def _get(self, endpoint: str):
+        return read(endpoint, run=self._run, operation=self._operation,
+                    control=self._control, scope=self._scope)
+
+    def _page(self, endpoint: str):
+        """``(body, next endpoint)`` of one cursor-paged REST read."""
+        def request():
+            return _rest_reply(endpoint, self._run, self._scope, cache=False)
+
+        if self._operation is None:
+            reply = request()
+            if reply.status != 200:
+                raise ValueError(f"gh api GET {endpoint} failed (HTTP {reply.status})")
+        else:
+            seen = []
+
+            def observed():
+                seen[:] = [request()]
+                return seen[0]
+
+            outcome = _credential(self._scope).read(self._operation, observed,
+                                                    control=self._control)
+            if not outcome.known:
+                raise GitHubUnavailable(
+                    f"gh read {self._operation} incomplete: {outcome.reason}")
+            reply = seen[0]
+        link = re.search(r'<https://api\.github\.com(/[^>]*)>;\s*rel="next"',
+                         reply.header("link") or "")
+        return reply.payload, link[1] if link else None
+
+    def prefetch(self, since: datetime, page_cap: int, branch_page_cap: int) -> None:
+        """Start the three independent listings together; each caller reports its own failure."""
+        listings = (lambda: self.pulls(since, page_cap), lambda: self.open_pulls(page_cap),
+                    lambda: self.branches(since, branch_page_cap))
+        with ThreadPoolExecutor(max_workers=len(listings)) as pool:
+            for future in [pool.submit(listing) for listing in listings]:
+                future.exception()
+
+    def _pull_pages(self, states, page_cap, done):
+        """``(rows, status)``: ``exhausted``, ``windowed`` (``done``) or ``capped``."""
+        rows, after = [], None
+        for _ in range(page_cap):
+            found = self._query(_PULL_PAGE, {"after": after, "states": states}, "pull requests")
+            listing = found["pullRequests"]
+            page = [_pull_row(node) for node in listing["nodes"]]
+            rows.extend(page)
+            if not listing["pageInfo"]["hasNextPage"]:
+                return rows, "exhausted"
+            if done(page):
+                return rows, "windowed"
+            after = listing["pageInfo"]["endCursor"]
+        return rows, "capped"
+
+    def pulls(self, since: datetime, page_cap: int):
+        """``(rows, status)`` of pull requests by newest activity, back to ``since``."""
+        def before_window(page):
+            return all(datetime.fromisoformat(row["updated_at"].replace("Z", "+00:00")) < since
+                       for row in page)
+        return self._once(("pulls", since, page_cap),
+                          lambda: self._pull_pages(None, page_cap, before_window))
+
+    def open_pulls(self, page_cap: int):
+        """``(rows, complete)`` of every open pull request."""
+        def load():
+            rows, status = self._pull_pages(["OPEN"], page_cap, lambda page: False)
+            return rows, status == "exhausted"
+        return self._once(("open", page_cap), load)
+
+    def branches(self, since: datetime, page_cap: int):
+        """``(rows, complete)`` of the branches pushed since ``since``, at their latest head."""
+        def load():
+            heads: dict[str, str | None] = {}
+            endpoint = f"/repos/{self.repository}/activity?per_page=100"
+            complete = False
+            for _ in range(page_cap):
+                events, endpoint = self._page(endpoint)
+                if not isinstance(events, list):
+                    raise ValueError(f"{self.repository}: invalid activity response")
+                for event in events:
+                    if datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")) < since:
+                        complete = True
+                        break
+                    prefix, _, branch = event["ref"].partition("refs/heads/")
+                    if not prefix and branch:
+                        deleted = event["activity_type"] == "branch_deletion"
+                        heads.setdefault(branch, None if deleted else event["after"])
+                if complete or endpoint is None:
+                    complete = True
+                    break
+            return ([{"name": branch, "commit": {"sha": sha}}
+                     for branch, sha in heads.items() if sha], complete)
+        return self._once(("branches", since, page_cap), load)
+
+    def _file_pages(self, number: int, page_cap: int):
+        """``(rows, complete)`` from REST, which names a renamed file's old path."""
+        rows = []
+        for page in range(1, page_cap + 2):
+            found = self._get(f"/repos/{self.repository}/pulls/{number}/files"
+                              f"?per_page=100&page={page}")
+            if not isinstance(found, list):
+                raise ValueError(f"{self.repository}: invalid pulls/{number}/files response")
+            if page > page_cap:
+                return rows, not found
+            rows.extend(found)
+            if len(found) < 100:
+                break
+        return rows, True
+
+    def files(self, numbers, page_cap: int) -> dict:
+        """``{number: (rows, complete) | Exception}`` of each pull request's changed files."""
+        numbers = list(dict.fromkeys(_number(number) for number in numbers))
+
+        def batch(chunk):
+            try:
+                found = self._aliases(
+                    [f"p{number}: pullRequest(number: {number}) {{ files(first: 100) "
+                     "{ pageInfo { hasNextPage } nodes { path changeType } } }"
+                     for number in chunk], "pull request files")
+            except (OSError, RuntimeError, ValueError) as exc:
+                return {number: exc for number in chunk}, []
+            known, rest = {}, []
+            for number in chunk:
+                files = (found.get(f"p{number}") or {}).get("files")
+                if (not files or files["pageInfo"]["hasNextPage"]
+                        or any(node["changeType"] == "RENAMED" for node in files["nodes"])):
+                    rest.append(number)
+                else:
+                    known[number] = ([{"filename": node["path"]} for node in files["nodes"]], True)
+            return known, rest
+
+        def pages(number):
+            try:
+                return self._file_pages(number, page_cap)
+            except (OSError, RuntimeError, ValueError) as exc:
+                return exc
+
+        result, paged = {}, []
+        with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+            for known, rest in pool.map(batch, (numbers[i:i + _BATCH]
+                                                for i in range(0, len(numbers), _BATCH))):
+                result.update(known)
+                paged.extend(rest)
+            result.update(zip(paged, pool.map(pages, paged)))
+        return result
+
+    def compare(self, comparisons) -> list:
+        """``[{'ahead_by', 'files'} | Exception]`` for each ``(base, head sha, wants files)``.
+
+        Files are read, over REST, only for a head that is ahead and wants them.
+        """
+        comparisons = list(comparisons)
+
+        def batch(chunk):
+            try:
+                found = self._aliases(
+                    [f"c{index}: ref(qualifiedName: {json.dumps('refs/heads/' + base)}) "
+                     f"{{ compare(headRef: {json.dumps(head)}) {{ aheadBy }} }}"
+                     for index, (base, head, _) in enumerate(chunk)], "branch comparison")
+            except (OSError, RuntimeError, ValueError) as exc:
+                return [exc] * len(chunk)
+            answers = []
+            for index, (base, head, _) in enumerate(chunk):
+                comparison = (found.get(f"c{index}") or {}).get("compare")
+                answers.append(
+                    {"ahead_by": comparison["aheadBy"], "files": []} if comparison else
+                    ValueError(f"cannot compare {base}...{head}"))
+            return answers
+
+        def with_files(comparison, answer):
+            if isinstance(answer, Exception) or not comparison[2] or not answer["ahead_by"]:
+                return answer
+            base, head = (urllib.parse.quote(part, safe="") for part in comparison[:2])
+            try:
+                found = self._get(f"/repos/{self.repository}/compare/{base}...{head}?per_page=1")
+                return {"ahead_by": answer["ahead_by"], "files": found["files"]}
+            except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+                return exc
+
+        with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+            answers = [answer for chunk in pool.map(
+                batch, (comparisons[i:i + _BATCH] for i in range(0, len(comparisons), _BATCH)))
+                for answer in chunk]
+            return list(pool.map(with_files, comparisons, answers))
+
+
+def _batched(repository: str, reader) -> RepositoryBatch:
+    """The batched source equivalent to ``reader``, a :func:`read` or a partial of it."""
+    bound = reader.keywords if isinstance(reader, functools.partial) else {}
+    return RepositoryBatch(repository, **bound)
+
+
+#: ``otto/surfaces.py`` (which may not import this adapter) asks the reader it was
+#: handed for a batched source; any other reader is called path by path.
+read.batched = _batched
 
 
 def _delay(rollup: dict, interval: float, clock) -> float:
