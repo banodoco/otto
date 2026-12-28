@@ -31,7 +31,7 @@ from .checks import Context
 from .config import Workspace, _path_reason, load_workspace, read_declaration
 from .core.documents import matches as _matches
 from .core.records import Record
-from .core.resources import PACKAGE_ROOT, resource_root
+from .core.resources import PACKAGE_ROOT, PACKS_ROOT, resource_root
 from .core.workspace import EffectiveSetting, OrganisationSelection, RecordKind
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
@@ -1328,8 +1328,9 @@ TEMPLATE_KEYS = frozenset({"version", "project_templates", "starter_paths", "doc
 DIGESTED_FIELDS = ("version", "project_templates", "starter_paths", "settings",
                    "replaceable", "documents", "declarations", "copies")
 #: Where a pack ships its manifest beside its modules (P3-4): ``otto/packs/<id>``
-#: in a checkout and in an installed wheel alike.
-PACKS_ROOT = Path(__file__).resolve().parent / "packs"
+#: in a checkout and in an installed wheel alike. The one directory lives in
+#: :mod:`otto.core.resources` (imported above), so the template walk, the
+#: inventory resolver and the runtime context cannot drift apart.
 
 
 def _template_names(body, key: str, where: str) -> tuple[str, ...]:

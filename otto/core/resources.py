@@ -45,3 +45,23 @@ def resource_root(package: Path) -> Path:
 #: This module is ``otto/core/resources.py``, so the package directory is its
 #: parent's parent — the locator finds ``otto/_assets`` or the checkout.
 PACKAGE_ROOT = resource_root(Path(__file__).resolve().parent.parent)
+
+
+def packs_root(package: Path) -> Path:
+    """The first-party packs ship *beside the modules*, never in the assets.
+
+    ``package`` is the ``otto`` package directory; the four families PK-S
+    resolves as ``wheel`` packs live at ``<package>/packs/<id>`` — the same
+    ``otto/packs/<id>`` in an authored checkout and in an installed wheel, since
+    the wheel keeps its ``otto.packs`` package data where the modules are. The
+    checkout's own ``packs/`` collection is *not* this directory: it is the
+    caller's ``package_root`` (``PACKAGE_ROOT``), and the one resolver falls
+    back to it so those bytes stay reachable.
+    """
+    return package / "packs"
+
+
+#: ``otto/packs`` — the one directory a shipped ``wheel`` pack resolves under,
+#: read by :func:`otto.inventory.resolve_pack` (RS3 finding 5). Its single home
+#: is here so the inventory engine and the runtime context share one answer.
+PACKS_ROOT = packs_root(Path(__file__).resolve().parent.parent)

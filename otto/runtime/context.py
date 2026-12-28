@@ -36,6 +36,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from ..core.resources import PACKS_ROOT
 from ..pack_manifest import contribution_entries, load_pack
 
 __all__ = [
@@ -100,8 +101,9 @@ ROLE_LADDER_CAPABILITY = "role_ladder"
 ROLE_LADDER_KEYS = frozenset({"id", "canonical", "cadence", "scope", "lane", "lane_always",
                               "coordinates", "route", "release_rubric", "default_role",
                               "authors", "read_only", "lane_orientation", "prose"})
-#: Where the shipped packs live beside this module's package (``otto/packs``).
-PACKS_ROOT = Path(__file__).resolve().parents[1] / "packs"
+# ``PACKS_ROOT`` (``otto/packs``) is imported above from ``otto.core.resources``
+# so the shipped pack directory has one home: this module, the template walk and
+# the inventory resolver all read the same path.
 
 
 @dataclass(frozen=True)
@@ -189,39 +191,85 @@ def declared_role_ladder(*packs: Any) -> Mapping[str, RoleLadderEntry]:
     return MappingProxyType(entries)
 
 
-#: The declared ladder itself, keyed by brief role id, in declaration order.
-ROLE_LADDER: Mapping[str, RoleLadderEntry] = declared_role_ladder()
+#: The declared ladder itself, keyed by brief role id, in declaration order —
+#: read on demand, never at import (RS3 finding 5). ``ROLE_LADDER`` and every
+#: taxonomy below it resolve through :func:`__getattr__`, so importing this
+#: module reads no pack: a process that never renders a brief activates nothing.
+_BASE_LADDER: Mapping[str, RoleLadderEntry] | None = None
 
-#: The role ids a brief may render scoped execution policy for -- the workspace's
-#: declared roles. ``lead`` is the brief's spelling of the guidance ``leader``
-#: role; ``chairman`` is the machinery/fault-escalation role (see
-#: :data:`ROLE_ALIASES`).
-BRIEF_ROLES: tuple[str, ...] = tuple(ROLE_LADDER)
-ROLE_ALIASES: Mapping[str, str] = MappingProxyType(
-    {role: entry.canonical for role, entry in ROLE_LADDER.items()
-     if entry.canonical != role})
 
-#: Roles a lane scope may be rendered for: each coordinates rather than authors
-#: one card, so ``lane`` selects lane scope for them (one role always did).
-LANE_ROLES: tuple[str, ...] = tuple(role for role, entry in ROLE_LADDER.items() if entry.lane)
+def base_role_ladder() -> Mapping[str, RoleLadderEntry]:
+    """The shipped base vocabulary, read from its packs on first use and cached."""
+    global _BASE_LADDER
+    if _BASE_LADDER is None:
+        _BASE_LADDER = declared_role_ladder()
+    return _BASE_LADDER
 
-#: The guidance roles whose brief carries the per-project execution-policy
-#: breakdown — the same taxonomy in canonical guidance-role spelling.
-COORDINATING_ROLES: tuple[str, ...] = tuple(entry.canonical for entry in ROLE_LADDER.values()
-                                            if entry.coordinates)
 
-#: The role a bare launch renders when the caller names none.
-DEFAULT_BRIEF_ROLE: str = next((entry.id for entry in ROLE_LADDER.values()
-                                 if entry.default_role), "")
+def _derived(name: str) -> Any:
+    """The one taxonomy ``name`` derives from the base ladder."""
+    ladder = base_role_ladder()
+    if name == "ROLE_LADDER":
+        return ladder
+    if name == "BRIEF_ROLES":
+        # The role ids a brief may render scoped execution policy for -- the
+        # workspace's declared roles. ``lead`` is the brief's spelling of the
+        # guidance ``leader`` role; ``chairman`` is the machinery/fault-
+        # escalation role (see ``ROLE_ALIASES``).
+        return tuple(ladder)
+    if name == "ROLE_ALIASES":
+        return MappingProxyType({role: entry.canonical for role, entry in ladder.items()
+                                 if entry.canonical != role})
+    if name == "LANE_ROLES":
+        # Roles a lane scope may be rendered for: each coordinates rather than
+        # authors one card, so ``lane`` selects lane scope for them.
+        return tuple(role for role, entry in ladder.items() if entry.lane)
+    if name == "COORDINATING_ROLES":
+        # The same taxonomy in canonical guidance-role spelling.
+        return tuple(entry.canonical for entry in ladder.values() if entry.coordinates)
+    if name == "DEFAULT_CHECK_IN_CADENCE":
+        # Cadence per guidance role when the run declares none (narrower wins).
+        return MappingProxyType({entry.canonical: entry.cadence
+                                 for entry in ladder.values() if entry.cadence})
+    if name == "CHECK_IN_SCOPE":
+        # What each role's check-in window actually reads.
+        return MappingProxyType({entry.canonical: entry.scope
+                                 for entry in ladder.values() if entry.cadence})
+    if name == "DEFAULT_BRIEF_ROLE":
+        # The role a bare launch renders when the caller names none.
+        return next((entry.id for entry in ladder.values() if entry.default_role), "")
+    if name == "RELEASE_RUBRIC_CADENCE":
+        # The cadence the release-rubric role's own check-in runs on.
+        return next((entry.cadence for entry in ladder.values()
+                     if entry.release_rubric and entry.cadence), "")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-#: The cadence the release-rubric role's own check-in runs on.
-RELEASE_RUBRIC_CADENCE: str = next((entry.cadence for entry in ROLE_LADDER.values()
-                                    if entry.release_rubric and entry.cadence), "")
+
+#: Every name this module derives from the declared ladder.
+_DERIVED = frozenset({"ROLE_LADDER", "BRIEF_ROLES", "ROLE_ALIASES", "LANE_ROLES",
+                      "COORDINATING_ROLES", "DEFAULT_CHECK_IN_CADENCE", "CHECK_IN_SCOPE",
+                      "DEFAULT_BRIEF_ROLE", "RELEASE_RUBRIC_CADENCE"})
+
+
+def _cached(name: str) -> Any:
+    """The derived name ``name``, resolved once and kept in this module's globals."""
+    value = globals().get(name)
+    if value is None:
+        value = _derived(name)
+        globals()[name] = value
+    return value
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve a declared-vocabulary name on first access, never at import."""
+    if name not in _DERIVED:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _cached(name)
 
 
 def role_ladder_entry(role: str) -> RoleLadderEntry | None:
     """The declared entry for a brief role, or ``None`` for an undeclared one."""
-    return ROLE_LADDER.get(str(role))
+    return _cached("ROLE_LADDER").get(str(role))
 
 
 def lane_scope_for(role: str, *, reference_docs: object = None) -> bool:
@@ -250,7 +298,7 @@ def carries_release_rubric(role: str) -> bool:
 
 def release_row_label() -> str:
     """The role id the release page's ``Lanes`` table labels the release row with."""
-    entry = next((item for item in ROLE_LADDER.values() if item.release_rubric), None)
+    entry = next((item for item in _cached("ROLE_LADDER").values() if item.release_rubric), None)
     return entry.id if entry is not None else ""
 
 
@@ -271,7 +319,7 @@ def fallback_role_prose(role: str) -> str:
     entry = role_ladder_entry(role)
     if entry is not None and entry.prose:
         return entry.prose
-    return next((item.prose for item in ROLE_LADDER.values() if item.prose), "")
+    return next((item.prose for item in _cached("ROLE_LADDER").values() if item.prose), "")
 
 
 #: The only two dispatch modes. ``programmatic`` demands a trusted dispatcher.
@@ -283,7 +331,7 @@ PREDICATE_SCOPES: tuple[str, ...] = ("workspace", "release", "lane", "project")
 
 def canonical_role(role: str) -> str:
     """The guidance role id for a brief role (``lead`` → ``leader``)."""
-    return ROLE_ALIASES.get(role, role)
+    return _cached("ROLE_ALIASES").get(role, role)
 
 
 # --------------------------------------------------------------------------- #
@@ -522,7 +570,7 @@ class ExecutionContext:
             cadence = getattr(scope, "check_in_cadence", None) if scope is not None else None
             if cadence:
                 return cadence
-        return DEFAULT_CHECK_IN_CADENCE.get(canonical)
+        return _cached("DEFAULT_CHECK_IN_CADENCE").get(canonical)
 
 
 # --------------------------------------------------------------------------- #
@@ -561,14 +609,10 @@ def match_predicate(pred: str | WhenPredicate, ctx: ExecutionContext,
 # --------------------------------------------------------------------------- #
 # check-in policy
 # --------------------------------------------------------------------------- #
-#: Default cadence per guidance role when the run declares none (narrower wins),
-#: read from the declared ladder rather than held as a Core literal.
-DEFAULT_CHECK_IN_CADENCE: Mapping[str, str] = MappingProxyType(
-    {entry.canonical: entry.cadence for entry in ROLE_LADDER.values() if entry.cadence})
-
-#: What each role's check-in window actually reads.
-CHECK_IN_SCOPE: Mapping[str, str] = MappingProxyType(
-    {entry.canonical: entry.scope for entry in ROLE_LADDER.values() if entry.cadence})
+#: ``DEFAULT_CHECK_IN_CADENCE`` (default cadence per guidance role when the run
+#: declares none; narrower wins) and ``CHECK_IN_SCOPE`` (what each role's
+#: check-in window reads) are ``__getattr__`` names above, derived from the
+#: declared ladder rather than held as Core literals.
 
 #: The four bias-to-action questions every continuing check-in answers.
 #: ``{window}`` interpolates the declared cadence.
@@ -707,10 +751,10 @@ def resolve_check_in_policy(role: str, ctx: ExecutionContext | None = None, *,
     reports milestones instead, so this returns ``None`` for any other role.
     """
     canonical = canonical_role(role)
-    if canonical not in DEFAULT_CHECK_IN_CADENCE:
+    cadences = _cached("DEFAULT_CHECK_IN_CADENCE")
+    if canonical not in cadences:
         return None
-    cadence = ctx.check_in_cadence(canonical) if ctx is not None \
-        else DEFAULT_CHECK_IN_CADENCE[canonical]
+    cadence = ctx.check_in_cadence(canonical) if ctx is not None else cadences[canonical]
     verified = schedule_verified or (ctx.schedule_verified if ctx is not None else False)
-    return CheckInPolicy(canonical, cadence, CHECK_IN_SCOPE[canonical],
+    return CheckInPolicy(canonical, cadence, _cached("CHECK_IN_SCOPE")[canonical],
                          schedule_verified=verified)
