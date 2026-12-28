@@ -367,9 +367,11 @@ steps = { draft = "in-progress", submitted = "in-review", approved = "accepted",
             return [dict(number=7, head=dict(ref='p', sha='a'), base=dict(ref='main'),
                          created_at='2026-12-10T10:00:00Z')]
         report = read_pulse(workspace, read=read, at=WINDOW.end, window='3h')
-        self.assertEqual(report['verdict'], 'MOVING')
-        self.assertFalse(report['coverage']['complete'])
+        self.assertEqual(report['verdict'], 'UNKNOWN')
+        self.assertFalse(report['coverage']['output'])
         self.assertEqual(report['output']['in_review'], ['org/good#7'])
+        self.assertIn(('output', 'unavailable', 'offline'),
+                      [(r['axis'], r['code'], r['detail']) for r in report['coverage']['reasons']])
         earlier = read_pulse(workspace, read=read, at=WINDOW.start, window='3h')
         self.assertEqual(earlier['verdict'], 'UNKNOWN')
         self.assertEqual(earlier['output']['in_review'], [])

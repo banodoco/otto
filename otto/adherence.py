@@ -55,6 +55,7 @@ __all__ = [
     "UNKNOWN",
     "append_tick",
     "build_tick",
+    "due_windows",
     "evaluate",
     "max_concurrency",
     "missing_markers",
@@ -136,6 +137,20 @@ def window_start(moment: datetime, *, width_seconds: int) -> datetime:
 def window_key(start: datetime) -> str:
     """The canonical identity of a window: the stamp of its start instant."""
     return _stamp(start)
+
+
+def due_windows(start: datetime, end: datetime, *, width_seconds: int) -> list[str]:
+    """Keys of the windows lying wholly inside ``[start, end)``, oldest first.
+
+    Only a completed window is due, so one still open at ``end`` is never missed.
+    """
+    boundary = window_start(end, width_seconds=width_seconds)
+    keys = []
+    while boundary > start:
+        boundary -= timedelta(seconds=width_seconds)
+        if boundary >= start:
+            keys.append(window_key(boundary))
+    return keys[::-1]
 
 
 # --------------------------------------------------------------------------- #
