@@ -542,7 +542,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(set(subparsers.choices), {
             "list", "launch", "start", "stop", "terminate", "status", "ready",
             "extend", "run", "collect", "messages", "outputs", "result",
-            "reconcile-branch"})
+            "reconcile-branch", "reconcile-task"})
         for argv in (["--help"], *[[name, "--help"] for name in subparsers.choices]):
             with self.assertRaises(SystemExit) as caught:
                 with contextlib.redirect_stdout(io.StringIO()):

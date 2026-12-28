@@ -60,7 +60,10 @@ from .ec2_fleet_transport import (
     InvocationError,
     ValidationError,
     build_invocation,
+    check_pre_proof_budget,
+    compute_remaining_job_timeout,
     detect_aws_bin,
+    worker_deadline_env,
 )
 from .ec2_task_driver import Ec2TaskDriverTransport
 
@@ -101,5 +104,8 @@ __all__ = [
     "UnknownOperation",
     "ValidationError",
     "build_invocation",
+    "check_pre_proof_budget",
+    "compute_remaining_job_timeout",
     "detect_aws_bin",
+    "worker_deadline_env",
 ]

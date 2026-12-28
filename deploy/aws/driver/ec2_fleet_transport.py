@@ -63,6 +63,12 @@ INNER_RESERVE_FRACTION = 0.15
 #: job reserves 90s and never 600s.
 INNER_MAX_RESERVE_SECONDS = 600
 
+#: The smallest remaining worker budget, in seconds, a bounded job will accept
+#: after setup delay and drain reserve are deducted (``#646``). Below this floor
+#: the launcher refuses or hands off early rather than rounding up past the
+#: supervisor deadline.
+MIN_SAFE_WORKER_SECONDS = 60.0
+
 #: The workspaces a ``ready`` probe may report on: the operator home or the
 #: astrid checkout. A host that predates workspace-aware readiness answers
 #: ``UNKNOWN`` for either without requiring a Lambda or CloudFormation change.
@@ -473,6 +479,135 @@ def compute_inner_job_timeout(lease_minutes: int, requested_timeout: float | Non
     if requested_timeout <= 0:
         raise ValidationError("requested_timeout must be positive", field="requested_timeout")
     return min(derived, float(requested_timeout))
+
+
+def compute_remaining_job_timeout(
+    lease_minutes: int,
+    setup_elapsed_seconds: float = 0.0,
+    *,
+    min_safe_seconds: float = MIN_SAFE_WORKER_SECONDS,
+    requested_timeout: float | None = None,
+) -> float:
+    """Remaining worker budget (seconds) after setup wait and drain reserve (``#646``).
+
+    Derived strictly from the outer supervisor lease minus ``setup_elapsed_seconds``
+    and the finalization reserve from :func:`compute_inner_job_timeout`. When
+    setup delay leaves less than ``min_safe_seconds`` the call raises
+    :class:`ValidationError` — refusing early instead of rounding up past the
+    supervisor deadline.
+    """
+
+    derived_without_setup = compute_inner_job_timeout(lease_minutes)
+    if isinstance(setup_elapsed_seconds, bool) or not isinstance(setup_elapsed_seconds, (int, float)):
+        raise ValidationError("setup_elapsed_seconds must be a non-negative number",
+                              field="setup_elapsed_seconds")
+    if setup_elapsed_seconds < 0:
+        raise ValidationError("setup_elapsed_seconds must be non-negative",
+                              field="setup_elapsed_seconds")
+    if isinstance(min_safe_seconds, bool) or not isinstance(min_safe_seconds, (int, float)):
+        raise ValidationError("min_safe_seconds must be a positive number",
+                              field="min_safe_seconds")
+    if min_safe_seconds <= 0:
+        raise ValidationError("min_safe_seconds must be positive", field="min_safe_seconds")
+    available = derived_without_setup - float(setup_elapsed_seconds)
+    if available < float(min_safe_seconds):
+        raise ValidationError(
+            f"remaining worker budget ({available:.1f}s) after {setup_elapsed_seconds:.1f}s "
+            f"setup wait is below minimum safe worker time ({min_safe_seconds:.1f}s); "
+            f"refuse or hand off early rather than exceeding the supervisor deadline",
+            field="setup_elapsed_seconds",
+            remaining_seconds=available,
+            min_safe_seconds=float(min_safe_seconds),
+        )
+    if requested_timeout is None:
+        return available
+    if isinstance(requested_timeout, bool) or not isinstance(requested_timeout, (int, float)):
+        raise ValidationError("requested_timeout must be a number of seconds",
+                              field="requested_timeout")
+    if requested_timeout <= 0:
+        raise ValidationError("requested_timeout must be positive", field="requested_timeout")
+    return min(available, float(requested_timeout))
+
+
+def worker_deadline_env(
+    lease_minutes: int,
+    *,
+    started_epoch: float,
+    setup_elapsed_seconds: float = 0.0,
+    min_safe_seconds: float = MIN_SAFE_WORKER_SECONDS,
+    requested_timeout: float | None = None,
+) -> dict[str, str]:
+    """Environment variables a supervisor/wrapper exports into ``omp-job`` (``#646``).
+
+    Exports the actual remaining worker timeout and deadline epochs computed
+    after setup wait and drain reserve, so ``omp-job`` finalizes and uploads
+    ``$OMP_OUT`` before the outer process-group ``SIGTERM`` fires.
+    """
+
+    if isinstance(started_epoch, bool) or not isinstance(started_epoch, (int, float)):
+        raise ValidationError("started_epoch must be a unix timestamp", field="started_epoch")
+    remaining = compute_remaining_job_timeout(
+        lease_minutes,
+        setup_elapsed_seconds,
+        min_safe_seconds=min_safe_seconds,
+        requested_timeout=requested_timeout,
+    )
+    outer_deadline = int(float(started_epoch) + float(lease_minutes) * 60.0)
+    worker_deadline = int(float(started_epoch) + float(setup_elapsed_seconds) + remaining)
+    # Never round up to or past the outer deadline.
+    if worker_deadline >= outer_deadline:
+        worker_deadline = outer_deadline - 1
+    return {
+        "OMP_JOB_TIMEOUT": str(int(remaining)),
+        "OMP_JOB_DEADLINE_EPOCH": str(worker_deadline),
+        "OMP_JOB_OUTER_DEADLINE_EPOCH": str(outer_deadline),
+    }
+
+
+def check_pre_proof_budget(
+    remaining_seconds: float,
+    estimated_proof_seconds: float,
+    *,
+    drain_reserve_seconds: float = 0.0,
+    checkpoint_ref: str = "",
+) -> dict[str, Any]:
+    """Gate a long proof behind a durable checkpoint and remaining supervisor time (``#646``)."""
+
+    for name, val in (
+        ("remaining_seconds", remaining_seconds),
+        ("estimated_proof_seconds", estimated_proof_seconds),
+        ("drain_reserve_seconds", drain_reserve_seconds),
+    ):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
+            raise ValidationError(f"{name} must be a non-negative number", field=name)
+    required = float(estimated_proof_seconds) + float(drain_reserve_seconds)
+    ref = str(checkpoint_ref or "").strip()
+    if not ref:
+        return {
+            "action": "checkpoint_required",
+            "proceed": False,
+            "reason": "durable pre-proof checkpoint required before starting proof",
+            "remaining_seconds": float(remaining_seconds),
+            "required_seconds": required,
+            "checkpoint_ref": "",
+        }
+    if float(remaining_seconds) < required:
+        return {
+            "action": "handoff",
+            "proceed": False,
+            "reason": "remaining supervisor budget is insufficient for proof plus drain reserve",
+            "remaining_seconds": float(remaining_seconds),
+            "required_seconds": required,
+            "checkpoint_ref": ref,
+        }
+    return {
+        "action": "proceed",
+        "proceed": True,
+        "reason": "pre-proof checkpoint persisted and remaining budget covers proof plus drain",
+        "remaining_seconds": float(remaining_seconds),
+        "required_seconds": required,
+        "checkpoint_ref": ref,
+    }
 
 
 def workspace_readiness(instance_id: str, workspace: str, reply: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -983,6 +1118,7 @@ __all__ = [
     "MAX_EXTEND_MINUTES",
     "MAX_MINUTES",
     "MIN_MINUTES",
+    "MIN_SAFE_WORKER_SECONDS",
     "NAME_PATTERN",
     "OWNER_PATTERN",
     "PAYLOAD_FILE_MODE",
@@ -999,9 +1135,12 @@ __all__ = [
     "WORKSPACES",
     "build_invocation",
     "canonical_payload",
+    "check_pre_proof_budget",
     "codex_models",
     "compute_inner_job_timeout",
+    "compute_remaining_job_timeout",
     "detect_aws_bin",
     "session_provider",
+    "worker_deadline_env",
     "workspace_readiness",
 ]
