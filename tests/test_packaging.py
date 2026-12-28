@@ -149,8 +149,8 @@ class PackagingTests(unittest.TestCase):
                     content = f"{title}\n\n**Template:** {name}\n{rest}"
                 if document == "tasks.md" and name == "loop":
                     content = content.replace(
-                        "| | | | | | |",
-                        "| **LOOP-1** Observe | N | — | Example | Record observation | [ ] |",
+                        "| | | | | |",
+                        "| **LOOP-1** Observe | N | — | Example | Record observation |",
                     )
                 self.write(pack / document, content)
             if name == "loop":
