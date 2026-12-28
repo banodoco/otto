@@ -3,6 +3,7 @@ HB-2a: board read/watch transport (cursor, wake filter, watermark, journal,
 continuation, conditional cache) over a fake GitHub transport."""
 
 from dataclasses import replace
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -13,11 +14,12 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from otto.packs.boards import boards
 from otto.packs.boards.checkin import render_checkin
-from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, RecipientState, acknowledge, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
+from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, MalformedComment, RecipientState, acknowledge, attempts_board_message, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, read_messages, read_messages_with_findings, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
 
 
 MESSAGE = (
@@ -2500,6 +2502,124 @@ class RecipientLiveness(unittest.TestCase):
                 self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
         # A genuinely non-interrupt type still needs a reason to be promoted.
         self.assertIsNotNone(interrupt_gate("STATUS", interrupt=True, reason=None))
+
+
+class BoardReaderFindingTests(unittest.TestCase):
+    """RM#22: the raw reader reports a malformed board post, never drops it silently.
+
+    ``read_messages`` skips any comment it cannot parse. A headerless human
+    comment is not a board message and stays silent; a comment laid out in the
+    board's own header grammar that fails to parse is a real malformed post and
+    must be surfaced as a finding (the incident: an otherwise canonical post
+    carrying a non-canonical ``cc:`` header vanished from the read).
+    """
+
+    CC = ("run: run-1\n"
+          "message_id: m-cc\n"
+          "from: author\n"
+          "to: manager\n"
+          "type: STATUS\n"
+          "cc: reviewer\n"
+          "\n"
+          "A STATUS the board never read.\n")
+    MISSING_TYPE = ("run: run-1\n"
+                    "message_id: m-missing\n"
+                    "from: author\n"
+                    "to: manager\n"
+                    "\n"
+                    "Missing the required type field.\n")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+
+    def read(self, transport, **kwargs):
+        kwargs.setdefault("repository", "example/board-repo")
+        kwargs.setdefault("root_issue", 1)
+        kwargs.setdefault("run", "run-1")
+        reader = ConditionalBoardReader(transport, scope="scope-findings", cache_dir=self.cache)
+        return reader, read_messages_with_findings(reader, **kwargs)
+
+    def test_attempts_board_message_separates_a_header_from_prose(self):
+        self.assertTrue(attempts_board_message(self.CC))
+        self.assertTrue(attempts_board_message("run: run-1\nmessage_id: m\nnotice"))
+        self.assertFalse(attempts_board_message("Great work everyone -- merging now.\n"))
+        # A leading field the board never declared is prose, not a board header.
+        self.assertFalse(attempts_board_message("cc: reviewer\n\nnote\n"))
+        self.assertFalse(attempts_board_message("TL;DR: all green, no action needed.\n"))
+        self.assertFalse(attempts_board_message(None))
+
+    def test_a_malformed_board_post_is_reported_as_a_finding(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, board_text("m-ok")),
+            comment(2, self.CC),
+            comment(3, self.MISSING_TYPE)]})
+        _reader, (records, findings) = self.read(transport)
+        self.assertEqual([message.message_id for message, _ in records], ["m-ok"])
+        self.assertEqual([finding.comment_id for finding in findings], [2, 3])
+        self.assertEqual([finding.error for finding in findings],
+                         ["unknown board header field 'cc'",
+                          "missing board header field 'type'"])
+        cc = findings[0]
+        self.assertIsInstance(cc, MalformedComment)
+        self.assertEqual((cc.segment_issue, cc.author, cc.url),
+                         (1, "sender", "https://example.test/c/2"))
+        self.assertEqual(cc.to_dict(), {
+            "comment_id": 2, "segment_issue": 1, "author": "sender",
+            "url": "https://example.test/c/2", "error": "unknown board header field 'cc'"})
+
+    def test_a_headerless_human_comment_stays_silently_skipped(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, "Great work everyone -- merging now.\n"),
+            comment(2, "TL;DR: all green, no action needed.\n"),
+            comment(3, board_text("m-ok"))]})
+        _reader, (records, findings) = self.read(transport)
+        self.assertEqual([message.message_id for message, _ in records], ["m-ok"])
+        self.assertEqual(findings, ())
+
+    def test_read_messages_keeps_its_bare_tuple_contract(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-ok")), comment(2, self.CC)]})
+        reader, (records, _findings) = self.read(transport)
+        self.assertEqual(
+            read_messages(reader, repository="example/board-repo", root_issue=1, run="run-1"),
+            records)
+
+
+class PulseCodecFindingTests(unittest.TestCase):
+    """The pulse codec applies the same headerless-vs-malformed distinction."""
+
+    def setUp(self):
+        from otto.cli import _board_codec
+
+        self.codec = _board_codec
+        self.workspace = SimpleNamespace(config=SimpleNamespace(board_type_extensions=None))
+        self.now = datetime(2026, 12, 28, 18, 0, tzinfo=timezone.utc)
+
+    def post(self, comment_id, body):
+        return SimpleNamespace(comment_id=comment_id, body=body, board="example/board-repo#1",
+                               author="sender", url=f"https://example.test/c/{comment_id}",
+                               at=self.now)
+
+    def test_a_malformed_post_is_a_finding_and_prose_is_not(self):
+        findings = []
+        waiting = self.codec(self.workspace, findings=findings).waiting
+        waiting([self.post(1, board_text("m-ok")),
+                 self.post(2, BoardReaderFindingTests.CC),
+                 self.post(3, "Great work -- merging now.\n")],
+                role="manager", run="run-1", now=self.now)
+        self.assertEqual([finding["comment_id"] for finding in findings], [2])
+        self.assertEqual(findings[0]["error"], "unknown board header field 'cc'")
+        self.assertEqual((findings[0]["board"], findings[0]["author"], findings[0]["url"]),
+                         ("example/board-repo#1", "sender", "https://example.test/c/2"))
+
+    def test_a_caller_without_a_finding_sink_is_unaffected(self):
+        waiting = self.codec(self.workspace).waiting
+        self.assertEqual(
+            waiting([self.post(2, BoardReaderFindingTests.CC)], role="manager", run="run-1",
+                    now=self.now),
+            {})
 
 
 if __name__ == "__main__":

@@ -293,6 +293,7 @@ _OPTIONAL = frozenset({"from_session", "to_session", "activity",
                        FAULT_KEY_FIELD, EXPECT_FIELD,
                        "generation", "seen_through"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
+_HEADER_FIELD_NAMES = frozenset(key for key, _ in _HEADER)
 #: ``generation`` is the coordination generation the Hub composed an envelope
 #: at: a nonnegative integer, on the same rule as ``otto/coordination.py``.
 _GENERATION_DIGITS = re.compile(r"[0-9]+")
@@ -1442,6 +1443,80 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                      reader.stats)
 
 
+def attempts_board_message(text: str) -> bool:
+    """Whether an unparseable comment was *attempting* a board message.
+
+    The board format is ``name: value`` header lines naming canonical fields,
+    a blank line, then the body (:func:`format_message`). A plain human
+    comment carries no such header -- prose, or a field block naming no field
+    the board has ever declared -- and is not a board message: it must stay
+    silently skipped. A comment whose leading block names any canonical header
+    field is laid out in the board's own grammar, so a parse failure on it is
+    a malformed post a reader must surface, never drop in silence (RM#22: a
+    non-canonical ``cc:`` header hid a lane's STATUSes).
+    """
+    if not isinstance(text, str):
+        return False
+    for line in re.split(r"\r?\n", text):
+        if not line.strip():
+            break
+        name, colon, _value = line.partition(":")
+        if colon and name.strip() in _HEADER_FIELD_NAMES:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class MalformedComment:
+    """A comment that tried to be a board message but did not parse.
+
+    The raw :func:`read_messages` transport skips any comment it cannot parse.
+    A headerless human comment is not a board message and stays silent; a
+    comment laid out in the board's header grammar that fails to parse is a
+    real malformed post. This record names what was skipped -- the comment id,
+    its author and URL, and the parse error -- so a lane can tell that a post
+    never landed instead of reading a short board as complete.
+    """
+    comment_id: int
+    segment_issue: int
+    author: str | None
+    url: str | None
+    error: str
+
+    def to_dict(self) -> dict:
+        return {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+
+def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: str,
+                                root_issue: int, run: str,
+                                logical_board: str | None = None,
+                                extra_types: Mapping[str, str] | None = None,
+                                ) -> tuple[tuple, tuple[MalformedComment, ...]]:
+    """``read_messages`` plus a structured finding for every malformed post.
+
+    Same transport and ``(BoardMessage, created_at)`` message contract as
+    :func:`read_messages`; the returned findings name each comment that
+    attempted a board message (:func:`attempts_board_message`) but did not
+    parse. A headerless human comment stays silent -- it is not a board
+    message -- so the ``comms`` callers that legitimately skip prose are
+    unaffected.
+    """
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
+    records, findings = [], []
+    for segment, _issue in segments:
+        for (comment_id, body, author, url, created, _updated), _page in _iter_segment_comments(
+                reader, repository, segment, expected_count=_issue["comments"]):
+            try:
+                message = parse_message(body, extra_types=extra_types)
+            except BoardFormatError as exc:
+                if attempts_board_message(body):
+                    findings.append(MalformedComment(comment_id, segment, author, url, str(exc)))
+                continue
+            records.append((message, created))
+    return tuple(records), tuple(findings)
+
+
 def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
                   run: str, logical_board: str | None = None,
                   extra_types: Mapping[str, str] | None = None) -> tuple:
@@ -1452,20 +1527,13 @@ def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue
     recipient-filtered classification cannot give it: the ask index that
     ``--for-ask`` validates against, and the just-posted comment's authoritative
     ``created_at`` for its ``reply due by`` receipt. A comment that does not
-    parse as a message (headerless or malformed) is skipped rather than failing
-    the read -- it is not an ask."""
-    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
-                                     run=run, logical_board=logical_board)
-    records = []
-    for segment, _issue in segments:
-        for (comment_id, body, _author, _url, created, _updated), _page in _iter_segment_comments(
-                reader, repository, segment, expected_count=_issue["comments"]):
-            try:
-                message = parse_message(body, extra_types=extra_types)
-            except BoardFormatError:
-                continue
-            records.append((message, created))
-    return tuple(records)
+    parse as a message is skipped rather than failing the read -- it is not an
+    ask. A caller that must tell a skipped *board* post from a plain human
+    comment reads :func:`read_messages_with_findings` instead, which reports
+    every header-shaped comment that failed to parse."""
+    return read_messages_with_findings(
+        reader, repository=repository, root_issue=root_issue, run=run,
+        logical_board=logical_board, extra_types=extra_types)[0]
 
 
 def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
