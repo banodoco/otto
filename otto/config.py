@@ -357,6 +357,9 @@ class WorkspaceConfig:
     # workspace enrols, or ``None`` to resolve the packaged nested-pyramid
     # defaults. Absence is the unenrolled case and changes nothing.
     permissions: str | None = None
+    # The authoritative remote task events publish to (``[task_events]``);
+    # ``None`` declares a single offline checkout that writes its local ref only.
+    task_events_remote: str | None = "origin"
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
@@ -1527,7 +1530,7 @@ class WorkspaceReader:
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
             "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "contribution",
-            "permissions", "packs", "accounting"},
+            "permissions", "packs", "accounting", "task_events"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1649,8 +1652,26 @@ class WorkspaceReader:
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None,
                                  permissions=self.permissions_declaration(data.get("permissions")),
+                                 task_events_remote=self.task_events_declaration(
+                                     data.get("task_events", {})),
                                  packs=self.packs_declaration(data.get("packs")))
         return config, authored, adapter_path
+
+    def task_events_declaration(self, raw) -> str | None:
+        """``[task_events]``: the authoritative remote, or ``None`` for ``local = true``."""
+        key = ("task_events",)
+        raw = self.table(raw, key, {"remote", "local"})
+        local = raw.get("local", False)
+        if type(local) is not bool:
+            self.fail(key + ("local",), "local must be true or false")
+        if local:
+            if "remote" in raw:
+                self.fail(key + ("remote",), "a local workspace declares no remote")
+            return None
+        remote = self.string(raw.get("remote", "origin"), key + ("remote",))
+        if not re.fullmatch(r"[A-Za-z0-9][\w./-]*", remote):
+            self.fail(key + ("remote",), f"invalid remote name {remote!r}")
+        return remote
 
     def permissions_declaration(self, raw) -> str | None:
         """Read the optional top-level ``permissions`` enrolment key (SP-1).

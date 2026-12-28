@@ -26,12 +26,22 @@ record.
   ``events.jsonl``; each write is a child commit that appends lines. Existing
   lines are copied byte for byte, so unknown fields and unknown kinds written by
   a newer Otto survive every later write.
-* **Compare-and-swap only.** Without a remote a write is
-  ``git update-ref <ref> <new> <expected>``; with a remote it is
+* **One authoritative remote.** A shared workspace publishes every write to the
+  remote it declares (``[task_events] remote``, default ``origin``): the remote
+  tip is read, the write is a compare-and-swap against it, and it succeeds only
+  once the remote accepted it. An unreachable remote refuses; a ref the remote
+  does not have yet is an empty log. ``[task_events] local = true`` declares a
+  single offline checkout, which writes the local ref only.
+* **Compare-and-swap only.** A local write is
+  ``git update-ref <ref> <new> <expected>``; a published one is
   ``git push <remote> <new>:<ref> --force-with-lease=<ref>:<expected>``. A ref
   that moved raises :class:`TaskEventConflictError` and nothing is written.
-  :meth:`TaskEventStore.append_with_retry` re-reads the tip and appends again,
-  deduplicating by ``event_id``.
+  :meth:`TaskEventStore.append_with_retry` re-reads the tip, re-runs the
+  caller's check against it and appends again, deduplicating by ``event_id``.
+* **A published write is never silently overridden.** Events held only by this
+  clone are published by :meth:`TaskEventStore.sync` alone, and one that moves a
+  card the remote has moved since is refused and kept aside under
+  ``refs/otto/superseded/``.
 * **Log order is the order of record.** :func:`project_task_states` folds the log
   in the order the compare-and-swap accepted it, never by clock time.
 
@@ -43,7 +53,7 @@ generated from a bare tick carries :data:`PROJECTION_MARKER`;
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
@@ -64,11 +74,16 @@ __all__ = [
     "KINDS",
     "VERDICTS",
     "PROJECTION_MARKER",
+    "DEFAULT_REMOTE",
     "TaskEventError",
     "TaskEventConflictError",
+    "TaskEventRefusedError",
     "TaskEvent",
     "TaskState",
     "TaskEventStore",
+    "workspace_remote",
+    "card_generation",
+    "custody_refusal",
     "new_event",
     "is_complete",
     "is_consumed_hold",
@@ -84,7 +99,11 @@ __all__ = [
 ]
 
 SCHEMA_VERSION = 1
+#: The authoritative remote of a workspace that declares no ``[task_events]``.
+DEFAULT_REMOTE = "origin"
 REF_PREFIX = "refs/otto/tasks/"
+#: Local events the remote refused to take, kept so nothing is lost.
+SUPERSEDED_PREFIX = "refs/otto/superseded/"
 EVENTS_BLOB = "events.jsonl"
 KINDS = ("claim", "release", "tick", "untick", "hold", "unhold",
          "route_override", "board_ref", "evidence")
@@ -127,6 +146,21 @@ class TaskEventError(ValueError):
 
 class TaskEventConflictError(TaskEventError):
     """The ref moved under this writer; nothing was written."""
+
+
+class TaskEventRefusedError(TaskEventError):
+    """A write the recorded custody does not allow; retrying cannot help."""
+
+
+def workspace_remote(workspace) -> str | None:
+    """The remote ``workspace`` publishes task events to; ``None`` when local only."""
+    config = getattr(workspace, "config", None)
+    return DEFAULT_REMOTE if config is None else config.task_events_remote
+
+
+def _moves_state(event: "TaskEvent") -> bool:
+    """Whether an event changes custody, completion or a card's recorded state."""
+    return event.kind != "evidence" or "status" in (event.meta or {})
 
 
 def is_complete(cell: str) -> bool:
@@ -300,7 +334,7 @@ def _parse_line(line: bytes, where: str) -> TaskEvent:
 # The ref
 # --------------------------------------------------------------------------- #
 class TaskEventStore:
-    """One plan's event ref in ``repo_dir``, optionally shared through ``remote``."""
+    """One plan's event ref in ``repo_dir``, published through ``remote`` when given."""
 
     def __init__(self, repo_dir, plan: str, *, remote: str | None = None) -> None:
         if not _PLAN.fullmatch(plan) or plan.endswith(".lock"):
@@ -322,6 +356,9 @@ class TaskEventStore:
         return result.stdout
 
     # -- read ------------------------------------------------------------
+    def in_repository(self) -> bool:
+        return self._run("rev-parse", "--git-dir").returncode == 0
+
     def head(self) -> str | None:
         """The local ref's commit, or ``None`` when the ref does not exist here."""
         result = self._run("rev-parse", "--verify", "--quiet", f"{self.ref}^{{commit}}")
@@ -330,13 +367,19 @@ class TaskEventStore:
     def remote_head(self) -> str | None:
         """The remote ref's commit, with its objects fetched; no ref is updated."""
         oid = None
-        for line in self._git("ls-remote", self.remote, self.ref).decode().splitlines():
-            sha, _, name = line.partition("\t")
-            if name == self.ref:
-                oid = sha
-        if oid is not None and self._run("cat-file", "-e", f"{oid}^{{commit}}").returncode:
-            self._git("fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
-                      self.remote, self.ref)
+        try:
+            for line in self._git("ls-remote", self.remote, self.ref).decode().splitlines():
+                sha, _, name = line.partition("\t")
+                if name == self.ref:
+                    oid = sha
+            if oid is not None and self._run("cat-file", "-e", f"{oid}^{{commit}}").returncode:
+                self._git("fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
+                          self.remote, self.ref)
+        except TaskEventError as exc:
+            raise TaskEventError(
+                f"authoritative remote {self.remote!r} is unavailable for {self.ref} ({exc}); "
+                "restore it, or declare [task_events] local = true for a single offline "
+                "checkout") from exc
         return oid
 
     def tip(self) -> str | None:
@@ -359,24 +402,17 @@ class TaskEventStore:
     def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
         return self._run("merge-base", "--is-ancestor", ancestor, descendant).returncode == 0
 
-    def _build(self, base: str | None, local: str | None,
-               events: Sequence[TaskEvent]) -> str | None:
-        """A commit appending, to ``base``, unseen ``local`` events then ``events``.
+    def _build(self, base: str | None,
+               pending: Sequence[tuple[bytes, TaskEvent]]) -> str | None:
+        """A child of ``base`` appending the ``pending`` lines it does not hold.
 
-        ``base`` lines are kept verbatim. ``local`` becomes a second parent when
-        it holds history that ``base`` lacks. Returns ``base`` if nothing is new.
+        ``base`` lines are kept verbatim. Returns ``base`` if nothing is new.
         """
         lines = self._lines(base) if base else []
         known = {}
         for line in lines:
             event = _parse_line(line, self.ref)
             known.setdefault(event.event_id, event.to_line())
-        parents = [base] if base else []
-        pending: list[tuple[bytes, TaskEvent]] = []
-        if local and local != base and not (base and self._is_ancestor(local, base)):
-            parents.append(local)
-            pending += [(line, _parse_line(line, self.ref)) for line in self._lines(local)]
-        pending += [(event.to_line(), event) for event in events]
         added = 0
         for line, event in pending:
             canonical = event.to_line()
@@ -388,17 +424,66 @@ class TaskEventStore:
             elif prior != canonical:
                 raise TaskEventError(
                     f"event {event.event_id} is already recorded with different content")
-        if not added and len(parents) <= 1:
+        if not added:
             return base
         blob = self._git("hash-object", "-w", "--stdin",
                          data=b"".join(line + b"\n" for line in lines)).decode().strip()
         tree = self._git("mktree", data=f"100644 blob {blob}\t{EVENTS_BLOB}\n".encode()
                          ).decode().strip()
-        args = ["commit-tree", tree]
-        for parent in parents:
-            args += ["-p", parent]
-        args += ["-m", f"task events: {self.plan} (+{added})"]
-        return self._git(*args).decode().strip()
+        parent = ("-p", base) if base else ()
+        return self._git("commit-tree", tree, *parent,
+                         "-m", f"task events: {self.plan} (+{added})").decode().strip()
+
+    def _unpublished(self, remote: str | None, local: str | None) -> tuple[list, list]:
+        """``local``'s events ``remote`` lacks, as ``(publishable, superseded)``.
+
+        Both are ``(line, event)`` pairs. An event is superseded when it moves a
+        card that ``remote`` has moved since the two histories parted.
+        """
+        if local is None or local == remote or (remote and self._is_ancestor(local, remote)):
+            return [], []
+        published = {event.event_id: event for event in (self.read(remote) if remote else ())}
+        mine = [(line, _parse_line(line, self.ref)) for line in self._lines(local)]
+        held = {event.event_id for _, event in mine}
+        moved = {event.task_id for key, event in published.items()
+                 if key not in held and _moves_state(event)}
+        publishable, superseded = [], []
+        for line, event in mine:
+            prior = published.get(event.event_id)
+            if prior is None:
+                stale = event.task_id in moved and _moves_state(event)
+                (superseded if stale else publishable).append((line, event))
+            elif prior.to_line() != event.to_line():
+                raise TaskEventError(
+                    f"event {event.event_id} is already recorded with different content")
+        return publishable, superseded
+
+    def _require_published(self, remote: str | None, local: str | None) -> None:
+        publishable, superseded = self._unpublished(remote, local)
+        if publishable or superseded:
+            raise TaskEventRefusedError(
+                f"{self.ref} holds {len(publishable) + len(superseded)} event(s) that "
+                f"{self.remote} does not; reconcile them first with "
+                f"`otto task-events sync --plan {self.plan}`")
+
+    def preflight(self) -> None:
+        """Refuse, before any irreversible effect, a write that could not be recorded.
+
+        Checks the repository and, for a published ref, that the remote is
+        reachable, accepts a push and holds everything this clone does. Nothing
+        is written here or there.
+        """
+        if not self.in_repository():
+            raise TaskEventError(f"{self.repo_dir} is not a git repository; "
+                                 f"{self.ref} cannot be written")
+        if not self.remote:
+            return
+        tip = self.remote_head()
+        self._require_published(tip, self.head())
+        # The empty tree exists in every repository without being written.
+        probe = tip or self._git("hash-object", "-t", "tree", "--stdin").decode().strip()
+        self._git("push", "--dry-run", "--porcelain", self.remote, f"{probe}:{self.ref}",
+                  f"--force-with-lease={self.ref}:{tip or ''}")
 
     def _update_local(self, new: str, expected: str | None) -> None:
         """``git update-ref`` CAS; all zeros means the ref must not exist yet."""
@@ -417,7 +502,10 @@ class TaskEventStore:
         if result.returncode == 0:
             return
         detail = (result.stdout + result.stderr).decode("utf-8", "replace").strip()
-        if any(marker in detail for marker in _LOCK_REFUSALS) or self.remote_head() != expected:
+        current = self.remote_head()
+        if current == new:
+            return  # the remote took it; only the acknowledgement was lost
+        if any(marker in detail for marker in _LOCK_REFUSALS) or current != expected:
             raise TaskEventConflictError(
                 f"{self.ref} on {self.remote} moved under this writer; nothing was "
                 f"written ({detail})")
@@ -426,9 +514,10 @@ class TaskEventStore:
     def append(self, events: Iterable[TaskEvent], *, expected: str | None) -> str:
         """One compare-and-swap append on top of ``expected`` (``None`` creates).
 
-        With a remote, the remote ref must still equal ``expected``; the local ref
-        then follows it, keeping any events only this clone held. Without one, the
-        local ref must equal ``expected``. Returns the ref's new commit.
+        With a remote, the remote ref must still equal ``expected``, this clone
+        must hold no unpublished event, and the local ref follows the remote.
+        Without one, the local ref must equal ``expected``. Returns the ref's new
+        commit.
         """
         events = tuple(events)
         if not events:
@@ -437,51 +526,91 @@ class TaskEventStore:
             _validate_new(event)
             if event.plan != self.plan:
                 raise TaskEventError(f"event for plan {event.plan!r} cannot go on {self.ref}")
+        pending = [(event.to_line(), event) for event in events]
         if not self.remote:
-            new = self._build(expected, None, events)
+            new = self._build(expected, pending)
             self._update_local(new, expected)
             return new
         local = self.head()
-        new = self._build(expected, local, events)
+        self._require_published(expected, local)
+        new = self._build(expected, pending)
         if new != expected:
             self._push(new, expected)
         elif self.remote_head() != expected:
             raise TaskEventConflictError(f"{self.ref} on {self.remote} moved under this writer")
-        try:
-            self._update_local(new, local)
-        except TaskEventConflictError:
-            # Another writer in this clone moved the local ref. The remote write
-            # already succeeded, so reconcile rather than report a lost write.
-            self.sync()
+        if new != local:
+            try:
+                self._update_local(new, local)
+            except TaskEventConflictError:
+                pass  # published; the next sync reconciles this clone's ref
         return new
 
-    def append_with_retry(self, events: Iterable[TaskEvent], *, attempts: int = 5) -> str:
-        """:meth:`append` on the latest tip, re-reading after each lost race."""
+    def append_with_retry(self, events: Iterable[TaskEvent], *,
+                          check: Callable[[list[TaskEvent]], bool] | None = None,
+                          attempts: int = 5) -> str | None:
+        """:meth:`append` on the latest tip, re-reading after each lost race.
+
+        ``check`` binds the write to the state it was decided on. It sees the
+        events of exactly the tip each attempt swaps against, returns ``False``
+        when nothing is left to record and raises when the write is no longer
+        allowed. With a ``check``, events already recorded are a duplicate retry
+        that writes nothing; both cases return ``None``.
+        """
         events = tuple(events)
         for attempt in range(1, attempts + 1):
+            tip = self.tip()
+            if check is not None:
+                current = self.read(tip) if tip else []
+                recorded = {e.event_id for e in current}
+                if recorded.issuperset(e.event_id for e in events) or not check(current):
+                    return None
             try:
-                return self.append(events, expected=self.tip())
+                return self.append(events, expected=tip)
             except TaskEventConflictError:
                 if attempt == attempts:
                     raise
         raise TaskEventError("attempts must be at least 1")
 
-    def sync(self) -> str | None:
-        """Bring the remote's events into the local ref, which the bridge reads.
+    def sync(self, *, attempts: int = 5) -> str | None:
+        """Reconcile the local ref, which the bridge reads, with the remote's.
 
-        Nothing is pushed; local-only events are kept and go out with the next
-        append.
+        Events only this clone holds are published, except those that move a
+        card the remote has moved since: they are never published, are kept under
+        ``refs/otto/superseded/`` and raise :class:`TaskEventRefusedError` once
+        the rest is reconciled.
         """
-        local = self.head()
         if not self.remote:
-            return local
-        remote = self.remote_head()
-        if remote is None or remote == local or (local and self._is_ancestor(remote, local)):
-            return local
-        new = remote if local is None or self._is_ancestor(local, remote) \
-            else self._build(remote, local, ())
-        self._update_local(new, local)
-        return new
+            return self.head()
+        for attempt in range(1, attempts + 1):
+            local, remote = self.head(), self.remote_head()
+            publishable, superseded = self._unpublished(remote, local)
+            parked = None
+            try:
+                if not publishable and not superseded:
+                    new = remote or local
+                elif not superseded and (remote is None or self._is_ancestor(remote, local)):
+                    new = local
+                else:
+                    new = self._build(remote, publishable)
+                if new != remote:
+                    self._push(new, remote)
+                if superseded:
+                    parked = f"{SUPERSEDED_PREFIX}{self.plan}/{local}"
+                    self._git("update-ref", parked, local)
+                if new != local:
+                    self._update_local(new, local)
+            except TaskEventConflictError:
+                if attempt == attempts:
+                    raise
+                continue
+            if parked:
+                raise TaskEventRefusedError(
+                    f"not published, because {self.remote} moved these cards since: "
+                    + ", ".join(f"{event.kind} {event.task_id} ({event.event_id})"
+                                for _, event in superseded)
+                    + f"; the refused history is kept at {parked}")
+            return new
+        raise TaskEventError("attempts must be at least 1")
 
 
 # --------------------------------------------------------------------------- #
@@ -507,6 +636,31 @@ class TaskState:
     board_ref: str | None = None
     last_event_ts: str | None = None
     status: str | None = None
+
+
+def card_generation(events: Sequence[TaskEvent], task_id: str, kind: str,
+                    meta: Mapping[str, Any]) -> str | None:
+    """The card state a ``kind``/``meta`` write builds on: its last other event.
+
+    Other cards' events never change it, and the same write seen before or after
+    it lands names the same generation.
+    """
+    for event in reversed(events):
+        if event.task_id == task_id and (event.kind, event.meta) != (kind, meta):
+            return event.event_id
+    return None
+
+
+def custody_refusal(state: "TaskState | None", kind: str, holder: str | None) -> str | None:
+    """Why ``holder``'s ``claim`` or ``release`` cannot land on ``state``."""
+    if state is None:
+        return None
+    if kind == "claim" and state.held:
+        return f"task {state.task_id} is held" + (
+            f": {state.hold_reason}" if state.hold_reason else "")
+    if kind in ("claim", "release") and holder and state.claimer not in (None, holder):
+        return f"task {state.task_id} is claimed by {state.claimer}, not {holder}"
+    return None
 
 
 def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:

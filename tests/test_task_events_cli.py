@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -130,6 +131,55 @@ class TaskEventsCliTests(unittest.TestCase):
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(output.strip(), f"refs/otto/tasks/plan-a {pushed}")
         self.assertEqual(TaskEventStore(clone, "plan-a").head(), pushed)
+
+    def clone(self, name):
+        path = self.base / name
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(path)], check=True)
+        return path
+
+    def test_a_fresh_checkout_observes_every_move_after_the_writer_is_deleted(self):
+        other = self.clone("other")
+        moves = ((self.root, "A-1", "claim", ()), (other, "A-1", "release", ()),
+                 (self.root, "A-2", "tick", ("--meta", RECEIPT)),
+                 (other, "A-3", "evidence", ("--meta", '{"status": "[ ] [PR](url)"}')))
+        for root, task, kind, extra in moves:
+            status, _, error = self.invoke("task-events", "emit", "--plan", "plan-a",
+                                           "--task", task, "--kind", kind, "--actor", "worker",
+                                           *extra, root=root)
+            self.assertEqual((status, error), (0, ""))
+        shutil.rmtree(self.root)
+        fresh = self.clone("fresh")
+        status, _, error = self.invoke("task-events", "sync", "--plan", "plan-a", root=fresh)
+        self.assertEqual((status, error), (0, ""))
+        status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a", "--json",
+                                        root=fresh)
+        payload = json.loads(output)
+        self.assertEqual([(e["task_id"], e["kind"]) for e in payload["events"]],
+                         [(task, kind) for _, task, kind, _ in moves])
+        tasks = payload["tasks"]
+        self.assertIsNone(tasks["A-1"]["claimer"])
+        self.assertTrue(tasks["A-2"]["done"])
+        self.assertEqual(tasks["A-3"]["status"], "[ ] [PR](url)")
+
+    def test_offline_publication_fails_until_the_workspace_declares_local(self):
+        self.origin.rename(self.base / "gone.git")
+        claim = ("--task", "A-1", "--kind", "claim", "--actor", "worker")
+        status, _, error = self.emit(*claim)
+        self.assertEqual(status, 1)
+        self.assertIn("unavailable", error)
+        self.assertIsNone(TaskEventStore(self.root, "plan-a").head())
+        (self.root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "w"\nskill_namespace = "w-"\n'
+            '[task_events]\nlocal = true\n')
+        status, _, error = self.emit(*claim)
+        self.assertEqual((status, error), (0, ""))
+        self.assertIsNotNone(TaskEventStore(self.root, "plan-a").head())
+
+    def test_a_claim_over_another_claimer_is_refused(self):
+        self.emit("--task", "A-1", "--kind", "claim", "--actor", "one")
+        status, _, error = self.emit("--task", "A-1", "--kind", "claim", "--actor", "two")
+        self.assertEqual(status, 1)
+        self.assertIn("claimed by one, not two", error)
 
     def test_show_on_an_absent_ref_is_empty_not_an_error(self):
         status, output, error = self.invoke("task-events", "show", "--plan", "plan-none")

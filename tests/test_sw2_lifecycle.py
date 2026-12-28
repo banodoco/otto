@@ -306,7 +306,8 @@ class PackagedWorkspace(Fixture):
             '[adapters]\nmodule = "reader.py"\n'
             '[boards.types]\n' + types +
             f'[transitions]\ndirectory = "{directory.as_posix()}"\nrules = "packaged:software"\n'
-            f'[dispatch]\nmanifest = "{declared.as_posix()}"\n',
+            f'[dispatch]\nmanifest = "{declared.as_posix()}"\n'
+            '[task_events]\nlocal = true\n',
             encoding="utf-8")
         (root / "reader.py").write_text(READER_MODULE, encoding="utf-8")
         FIXTURES[str(root)] = self
@@ -411,7 +412,7 @@ class PackagedWorkspace(Fixture):
         (self.root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
             '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "fixture"\n'
-            'rules = "rules"\n', encoding="utf-8")
+            'rules = "rules"\n[task_events]\nlocal = true\n', encoding="utf-8")
         (self.root / "reader.py").write_text(
             "from test_dispatch_commands import fixture_registry\n"
             "def rules(workspace):\n    return fixture_registry(workspace)\n", encoding="utf-8")

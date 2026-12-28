@@ -433,6 +433,10 @@ class DevAdoptionTests(unittest.TestCase):
         # authored configuration and declare the planning origin it names.
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", "https://github.com/banodoco/otto.git")
+        # The origin is only the trusted planning identity here; task events stay
+        # in this scratch checkout.
+        with (self.root / "otto.toml").open("a", encoding="utf-8") as config:
+            config.write("\n[task_events]\nlocal = true\n")
         self.commit_workspace("fixture workspace")
         self.workspace = load_workspace(self.root)
         self.manifest = load_manifest(
@@ -681,6 +685,10 @@ class ClosureReceiptTests(unittest.TestCase):
                         ignore=shutil.ignore_patterns(".generated"))
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", "https://github.com/banodoco/otto.git")
+        # The origin is only the trusted planning identity here; task events stay
+        # in this scratch checkout.
+        with (self.root / "otto.toml").open("a", encoding="utf-8") as config:
+            config.write("\n[task_events]\nlocal = true\n")
         self.commit_workspace("fixture workspace")
         self.workspace = load_workspace(self.root)
         self.module = self.workspace._module

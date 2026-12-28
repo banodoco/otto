@@ -22,7 +22,8 @@ from typing import Callable, Mapping
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
-from .task_events import STATUS_COLUMN, card_status, live_task_states
+from .task_events import (STATUS_COLUMN, TaskEventStore, card_status, project_task_states,
+                          workspace_remote)
 from .templates import _tables, _task_cell
 from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
                           OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
@@ -397,8 +398,9 @@ class RowHandle:
     file: str | None = None
     key_mode: str | None = None
     #: Set for a ``tasks.md`` task card: ``(plan, task id, committed status or
-    #: None)``. Its ``Progress`` cell is projected from the plan's task event ref
-    #: and written there; the file may not carry the column at all.
+    #: None, observed event ref commit or None)``. Its ``Progress`` cell is
+    #: projected from the plan's authoritative task event ref and written there,
+    #: bound to that commit; the file may not carry the column at all.
     card: tuple | None = None
 
 
@@ -1965,12 +1967,14 @@ def _resolve_bindings(workspace, decl, env, records):
             if card_table and (task_id := _task_cell(matches[0][0])[0]) is not None:
                 plan = Path(rel).parent.name
                 try:
-                    states = live_task_states(root, plan) or {}
-                except ValueError as exc:
+                    store = TaskEventStore(root, plan, remote=workspace_remote(workspace))
+                    observed = store.tip() if store.in_repository() else None
+                    states = project_task_states(store.read(observed)) if observed else {}
+                except (OSError, ValueError) as exc:
                     gates.append(Gate("binding-unresolved",
                                       f"binding {spec['name']!r} task events unreadable: {exc}", src))
                     continue
-                card = (plan, task_id, values.get(STATUS_COLUMN))
+                card = (plan, task_id, values.get(STATUS_COLUMN), observed)
                 values[STATUS_COLUMN] = card_status(card[2], states.get(task_id), plan)
             handles[spec["name"]] = RowHandle(
                 spec["name"], owner, rel, header, tuple(spec["key_columns"]),

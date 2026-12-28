@@ -10,8 +10,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 import unittest
+from unittest.mock import patch
 
 from otto import boards
 from otto.config import load_workspace
@@ -31,7 +33,7 @@ from otto.dispatch_state import read_dispatch
 from otto.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
-from otto.task_events import TaskEventStore, new_event
+from otto.task_events import TaskEventError, TaskEventStore, new_event
 from otto.transitions import Effect, invoke
 from test_dispatch_admission import (Rig, card, raw_manifest, FakeHBTransport,
     FakePromotionVenue, POOL, OTHER_POOL, DISPATCHER, HOLDER, ORCH, WORKER2,
@@ -120,8 +122,12 @@ def init_event_repository(root):
 
 
 class Fixture:
-    def __init__(self, test, *, cards=None, raw=None, multi=False):
+    def __init__(self, test, *, cards=None, raw=None, multi=False, events="bare"):
+        """``events``: a ``bare`` local-only event repository, a ``checkout``
+        publishing to its own origin, or ``none``: not a repository at all."""
         self.test = test
+        self.events = events
+        self.request = "fixture"
         self.raw = raw or raw_commands(multi=multi)
         self.rig = Rig(test, cards=cards or [card(repos=("fixture/one", "fixture/two") if multi else ("fixture/one",)),
                                            card(S, row_order=1)], raw=self.raw)
@@ -163,14 +169,24 @@ class Fixture:
 
     def _write_workspace(self):
         root = self.rig.root
-        init_event_repository(root)
+        if self.events == "bare":
+            init_event_repository(root)
+        elif self.events == "checkout":
+            temp = TemporaryDirectory()
+            self.test.addCleanup(temp.cleanup)
+            self.origin = Path(temp.name) / "origin.git"
+            init_event_repository(self.origin)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "remote", "add", "origin",
+                            str(self.origin)], check=True)
         (root / "transitions").mkdir()
         for name in ("task-claim", "task-accept", "task-release"):
             (root / "transitions" / (name + ".toml")).write_text(
                 (ROOT / "templates/dispatch" / (name + ".toml")).read_text(), encoding="utf-8")
         (root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "fixture"\nskill_namespace = "fixture-"\n'
-            '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "transitions"\nrules = "rules"\n',
+            '[adapters]\nmodule = "reader.py"\n[transitions]\ndirectory = "transitions"\nrules = "rules"\n'
+            + ('[task_events]\nlocal = true\n' if self.events == "bare" else ""),
             encoding="utf-8")
         (root / "reader.py").write_text(
             "from test_dispatch_commands import fixture_registry\n"
@@ -297,7 +313,7 @@ class Fixture:
 
     def call(self, command, *args, session=None, dry_run=False):
         return invoke(self.workspace, command, (TASK, "--session", session or self.actor.ref,
-                        "--request", "fixture", *args), dry_run=dry_run)
+                        "--request", self.request, *args), dry_run=dry_run)
 
     def claim(self, holder=HOLDER, operation="claim-one", *, session=None, dry_run=False):
         return self.call("task-claim", "--holder", holder, "--operation", operation,
@@ -1230,6 +1246,87 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assert_done(f)
         self.assertEqual(len(f.rig.sent), 1)
         self.assertEqual(len(f.venue.applied), 1)
+
+    def test_a_directory_that_cannot_record_events_posts_nothing(self):
+        for events, message in (("none", "not a git repository"),
+                                ("checkout", "unavailable")):
+            with self.subTest(events=events):
+                f = self.fixture(events=events)
+                if events == "checkout":
+                    f.origin.rename(f.origin.with_name("gone.git"))
+                native = list(f.rig.world.native)
+                receipt = self.refused(f.claim(), message)
+                self.assertEqual((receipt.posted, f.rig.sent, f.rig.world.native),
+                                 ((), [], native))
+
+    def test_a_confirmed_reservation_is_recorded_after_restart_without_a_second_post(self):
+        f = self.fixture(events="checkout")
+        hook = f.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'fixture rejects the event push' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        failed = self.refused(f.claim(), "rerun this command with a new --request")
+        self.assertIn("fixture rejects the event push", failed.render())
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+        self.assertIsNone(TaskEventStore(f.rig.root, "alpha", remote="origin").remote_head())
+
+        hook.unlink()
+        f.rig.restart()
+        f.workspace = load_workspace(f.rig.root)
+        self.refused(f.claim(), "lost-ack")  # the journal still protects that request
+        f.request = "recover"
+        self.accepted(f.claim())
+        self.accepted(f.claim())  # replaying the recovery records nothing more
+
+        published = TaskEventStore(f.rig.root, "alpha", remote="origin")
+        (claim,) = published.read(published.remote_head())
+        self.assertEqual((claim.kind, claim.meta["holder"]), ("claim", HOLDER_KEY.ref))
+        self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+        self.assert_custody(f, HOLDER)
+
+    def test_a_release_recorded_late_never_clears_the_newer_holder(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        first = self.assert_custody(f, HOLDER).attempt
+        append = TaskEventStore.append
+
+        def fail_release(store, events, *, expected):
+            if any(e.kind == "release" for e in events):
+                raise TaskEventError("fixture lost the release record")
+            return append(store, events, expected=expected)
+
+        with patch.object(TaskEventStore, "append", fail_release):
+            self.refused(f.release(attempt=first), "fixture lost the release record")
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.accepted(f.claim(WORKER2, "second"))
+        second = self.assert_custody(f, WORKER2).attempt
+        self.accepted(f.release(HOLDER, first))  # replays the confirmed release
+        self.assertEqual([(e.kind, e.meta["attempt"]) for e in f.task_events()],
+                         [("claim", first), ("claim", second)])
+        self.assert_custody(f, WORKER2)
+
+    def test_a_write_on_the_card_during_the_record_refuses_it_and_others_do_not(self):
+        for moved, lands in ((S.rsplit("/", 1)[1], True), (TASK.rsplit("/", 1)[1], False)):
+            with self.subTest(moved=moved):
+                f = self.fixture()
+                update, raced = TaskEventStore._update_local, []
+
+                def lose_the_race(store, new, expected):
+                    if not raced:
+                        raced.append(True)
+                        TaskEventStore(f.rig.root, "alpha").append_with_retry(
+                            [new_event("alpha", moved, "claim", "someone-else")])
+                    update(store, new, expected)
+
+                with patch.object(TaskEventStore, "_update_local", lose_the_race):
+                    receipt = f.claim()
+                recorded = [(e.task_id, e.actor) for e in f.task_events()]
+                if lands:
+                    self.accepted(receipt)
+                    self.assertEqual(recorded, [(moved, "someone-else"),
+                                                (TASK.rsplit("/", 1)[1], DISPATCHER.ref)])
+                else:
+                    self.refused(receipt, "landed since preflight")
+                    self.assertEqual(recorded, [(moved, "someone-else")])
 
     def test_confirmed_custody_moves_are_recorded_once_on_the_task_event_ref(self):
         f = self.proof()

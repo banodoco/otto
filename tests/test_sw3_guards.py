@@ -138,7 +138,7 @@ class SoftwareProofTests(unittest.TestCase):
         declarations, errors = discover_declarations(ROOT, "templates/dispatch")
         self.assertFalse(errors)
         close, = (d for d in declarations if d.name == "task-close")
-        workspace = SimpleNamespace(root=ROOT, record_kinds=(), config=SimpleNamespace(transitions=None))
+        workspace = SimpleNamespace(root=ROOT, record_kinds=(), config=SimpleNamespace(transitions=None, task_events_remote=None))
         table = (ROOT / "templates/project/tasks.md").read_text().replace(
             "| | | | | |", "| A-1 Build | X | — | lib | tests |")
         registry = RuleRegistry(readers={"software.lifecycle": RuleEntry(lambda inv: self.read(invocation=inv))})
