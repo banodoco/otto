@@ -86,6 +86,7 @@ const ASSUMED_B = `arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-b/i-0abcde1234
 const REPO = "example-org/example-repo";
 const OTHER_REPO = "example-org/other-repo";
 const SHA = "a".repeat(40);
+const BASE_SHA = "b".repeat(40);
 const MOVED_SHA = "c".repeat(40);
 const TOKEN = `ghs_${"0".repeat(36)}`;
 /** One board issue the fixture's lead role may comment on. */
@@ -247,7 +248,12 @@ function world(opts = {}) {
       draft: opt(opts, "draft", false),
       user: { login: opt(opts, "author", AUTHOR) },
       head: { sha: opt(opts, "headSha", SHA) },
-      base: { ref: pullReads > 1 && opts.rereadBaseRef ? opts.rereadBaseRef : opt(opts, "baseRef", "main") },
+      base: {
+        ref: pullReads > 1 && opts.rereadBaseRef ? opts.rereadBaseRef : opt(opts, "baseRef", "main"),
+        // The base commit is returned too, and can move between the two reads
+        // so a test can prove the merge compares commits rather than names.
+        sha: pullReads > 1 && opts.rereadBaseSha ? opts.rereadBaseSha : opt(opts, "baseSha", BASE_SHA),
+      },
     };
   }
 
@@ -268,7 +274,11 @@ function world(opts = {}) {
     review: { status: opts.reviewStatus ?? 200, body: opts.reviewStatus ? { message: "Unprocessable" } : { id: 999, state: "APPROVED" } },
     merge: {
       status: opts.mergeStatus ?? 200,
-      body: opts.mergeStatus ? { message: "Pull Request is not mergeable" } : { sha: SHA, merged: true, message: "Pull Request successfully merged" },
+      body:
+        opts.mergeBody ??
+        (opts.mergeStatus
+          ? { message: "Pull Request is not mergeable" }
+          : { sha: SHA, merged: true, message: "Pull Request successfully merged" }),
     },
     close: { status: 200, body: { state: "closed" } },
     automerge: {
@@ -687,7 +697,9 @@ test("the token that mints the review is scoped to the one repository", async ()
   assert.match(tokenCall.url, /\/app\/installations\/4242\/access_tokens$/);
   assert.deepEqual(JSON.parse(tokenCall.body), {
     repositories: [REPO.split("/")[1]],
-    permissions: { contents: "write", pull_requests: "write" },
+    // The merge-capable verb reads the commit's checks, so its token carries
+    // the read scopes that a private repository refuses to do without.
+    permissions: { contents: "write", pull_requests: "write", checks: "read", statuses: "read" },
   });
   const review = stores.githubCalls.find((call) => call.url.endsWith("/reviews"));
   assert.equal(JSON.parse(review.body).commit_id, SHA);
@@ -1588,8 +1600,9 @@ test("a green release/19/* product pull request is merged directly at the pinned
         baseRef,
         checkRuns,
         statuses: [{ context: "ci/legacy", state: "success" }],
-        // An installed app that never reports leaves a queued suite behind.
-        checkSuites: [{ app: { slug: "idle" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
+        // A dormant app (Claude Code) leaves a queued, run-less suite behind
+        // forever; only an app on the dormant list is ignored this way.
+        checkSuites: [{ app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
       },
       ASSUMED_C, request({ repo: PRODUCT }));
     assert.equal(response.statusCode, 200, response.body);
@@ -1629,6 +1642,83 @@ test("a release/19/* merge is refused unless every check is finished and green",
     assert.equal(payload.error, "checks_not_green");
     assert.equal(payload.retryable, retryable, response.body);
     assert.equal(mutated(stores), false);
+  }
+});
+
+test("an unfinished github-actions suite is never ignored, even with no runs", async () => {
+  // Astra P0 #3: a suite that is not `completed` blocks the merge. A run-less
+  // suite is only ignorable for an explicitly dormant, non-CI app, so an
+  // `in_progress` or `queued` `github-actions` suite with zero (or a missing)
+  // run count must be refused, and so must an app nobody has vetted.
+  const cases = [
+    // green run + in_progress github-actions suite with zero runs
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "in_progress", latest_check_runs_count: 0 }] },
+    // green run + queued github-actions suite with the count missing entirely
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "queued" }] },
+    // green run + queued suite from an app that is not on the dormant list
+    { checkSuites: [{ app: { slug: "some-unvetted-app" }, status: "queued", latest_check_runs_count: 0 }] },
+    // a running github-actions suite that does carry pending runs
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "in_progress", latest_check_runs_count: 2 }] },
+    // the dormant app is only exempt while `queued`: once it is running, stop
+    { checkSuites: [{ app: { slug: "claude" }, status: "in_progress", latest_check_runs_count: 0 }] },
+  ];
+  for (const opts of cases) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", checkRuns: [GREEN_RUN], ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 409, JSON.stringify(opts) + response.body);
+    assert.equal(payload.error, "checks_not_green", JSON.stringify(opts));
+    assert.equal(payload.retryable, true, JSON.stringify(opts));
+    assert.equal(mutated(stores), false, JSON.stringify(opts));
+  }
+});
+
+test("only a dormant app's run-less queued suite is ignored", async () => {
+  const { response, payload } = await send(
+    {
+      baseRef: "release/19/main",
+      checkRuns: [GREEN_RUN],
+      checkSuites: [
+        { app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 },
+        { app: { slug: "github-actions" }, status: "completed", conclusion: "success", latest_check_runs_count: 3 },
+      ],
+    },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.green_checks_merge, true);
+});
+
+test("a base that moved or is unreadable after the checks were read stops the merge", async () => {
+  // Astra P2 #29: the base commit is re-read and compared, not just its name.
+  for (const opts of [{ rereadBaseSha: MOVED_SHA }, { baseSha: null }]) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 502, JSON.stringify(opts) + response.body);
+    assert.equal(payload.error, "automerge_failed", JSON.stringify(opts));
+    assert.equal(stores.githubCalls.some((call) => call.method === "PUT"), false, JSON.stringify(opts));
+  }
+});
+
+test("a merge GitHub does not confirm is never reported as merged", async () => {
+  // Astra P2 #29: `merged: true` and the resulting commit sha are both
+  // required. A 200 without them fails closed, and the pull request head sha is
+  // never substituted for a merge commit GitHub did not return.
+  for (const mergeBody of [
+    { merged: false, message: "Pull Request is not mergeable" },
+    { merged: true, message: "GitHub did not name a commit" },
+    { sha: MOVED_SHA, message: "GitHub did not say it merged" },
+  ]) {
+    const { handler } = world({
+      automergeErrors: [{ message: "Pull request is in clean status" }],
+      mergeBody,
+    });
+    const response = await handler(iamEvent(ASSUMED_A, request()));
+    assert.equal(response.statusCode, 502, JSON.stringify(mergeBody) + response.body);
+    const payload = JSON.parse(response.body);
+    assert.equal(payload.error, "automerge_failed", JSON.stringify(mergeBody));
+    // The falsy/unconfirmed response never produces a merge outcome at all.
+    assert.equal(payload.github, undefined, JSON.stringify(mergeBody));
+    assert.equal(payload.merge_sha, undefined, JSON.stringify(mergeBody));
   }
 });
 
