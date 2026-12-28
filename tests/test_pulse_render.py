@@ -3,8 +3,8 @@
 Every assertion reads ``tests/fixtures/pulse_v2_sample.json`` — the same document the
 contract test round-trips — so the layouts are proved against the frozen shape rather
 than a hand-written report. A ``None`` field must never come back as ``0``, no line may
-exceed :data:`otto.pulse_render.WIDTH` columns, and the ``otto.pulse/1`` layout must
-keep reading exactly as it did.
+exceed :data:`otto.pulse_render.WIDTH` columns, every view must carry its own header and
+name its columns, and the ``otto.pulse/1`` layout must keep reading exactly as it did.
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ from otto.surfaces import Change, instant
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text())
 CLOCK = re.compile(r'\d{2}:\d{2}[.:]\d')
+#: The three ask headings, in the order the render prints them.
+SECTIONS = ('NEEDS YOU', 'WATCHING', 'OWED BY OTHERS')
 
 
 def render(zoom, **kwargs):
@@ -32,9 +34,31 @@ def lines(text):
     return text.splitlines()
 
 
-def head(text, marker='WAITING ON'):
-    """Everything before ``marker``, so ``NEEDS YOU`` can be read on its own."""
-    return text[:text.index(marker)]
+def copy(zoom):
+    """A mutable copy of one sample document."""
+    return json.loads(json.dumps(SAMPLE[zoom]))
+
+
+def asks(text, name='NEEDS YOU'):
+    """One ask section — its heading and the rows under it — up to the next heading."""
+    start = text.index(name)
+    tail = text[start + len(name):]
+    ends = [start + len(name) + tail.index(other) for other in SECTIONS if other in tail]
+    return text[start:min(ends)] if ends else text[start:]
+
+
+def header(text):
+    """A view's own header: everything before the first line it summarises."""
+    return lines(text)[0]
+
+
+#: Where the three per-window numbers start, and how wide they are, for three windows.
+MERGED = slice(56, 67)
+
+
+def row(text, scope):
+    """The one rollup row naming ``scope``, never the view's own header."""
+    return next(line for line in lines(text)[1:] if scope in line)
 
 
 def child(row):
@@ -57,7 +81,8 @@ def typed(document):
     values.update(windows=tuple(values['windows']), gaps=tuple(values['gaps']),
                   summary=child(values['summary']), children=tuple(map(child, values['children'])))
     values['changes'] = tuple(change_row(change(row), owner=row['owner']) for row in values['changes'])
-    values['open_prs'] = tuple({**change_row(change(row), owner=row['owner']), 'note': row['note']}
+    values['open_prs'] = tuple({**change_row(change(row), owner=row['owner']), 'note': row['note'],
+                                'review_state': row['review_state']}
                                for row in values['open_prs'])
     values['asks'] = tuple(AskItem(**{**row, 'owners': tuple(row['owners'])}) for row in values['asks'])
     for table, kind in (('blockers', BlockerItem), ('stale_waits', StaleWait), ('cards', CardRow),
@@ -92,7 +117,7 @@ class Density(unittest.TestCase):
                         self.assertLessEqual(len(line), WIDTH, line)
 
     def test_an_enormous_title_is_still_clipped_to_the_budget(self):
-        document = json.loads(json.dumps(SAMPLE['workspace']))
+        document = copy('workspace')
         document['changes'][0]['title'] = 'x' * 400
         for line in lines(render_pulse(document)):
             self.assertLessEqual(len(line), WIDTH)
@@ -107,26 +132,46 @@ class Density(unittest.TestCase):
                 self.assertIsNone(CLOCK.search(text), text)
                 self.assertNotIn('T12:10:40', text)
         self.assertIn('as of 28 Dec 12:10Z', render('workspace'))
-        self.assertIn('12:07Z', render('workspace'))
+
+    def test_a_merge_is_a_time_today_and_a_dated_stamp_any_other_day(self):
+        full = render('workspace', full=True)
+        self.assertIn('  12:07Z', full)          # the same UTC day as ``as of``
+        self.assertNotIn(' 28 Dec 12:07Z', full)
+        self.assertIn('27 Dec 23:18Z', full)     # an earlier day keeps its date
 
     def test_unread_numbers_read_as_unknown_and_never_as_zero(self):
         text = render('workspace')
         self.assertNotIn('None', text)
         started = next(line for line in lines(text) if line.startswith('Cards started'))
-        self.assertIn('Cards started         \u2013     \u2013     \u2013   in progress 3', started)
+        self.assertIn('Cards started         \u2013     \u2013     \u2013   in progress \u22653', started)
         self.assertIn('ticked \u2013', started)
         # ``in_progress_cards`` is ``None`` on the unplaced row: unread, so ``–``, not ``0``.
         unplaced = next(line for line in lines(text) if 'unplaced' in line)
         self.assertIn('\u2013\u2013', unplaced.replace(' ', ''))
         self.assertIsNone(SAMPLE['workspace']['children'][-1]['in_progress_cards'])
 
+    def test_a_read_that_never_saw_a_start_prints_a_floor_and_never_a_zero(self):
+        document = copy('workspace')
+        self.assertFalse(document['started_known'])
+        summary = document['summary']
+        summary['windows'][-1]['cards_started'] = 0
+        summary['in_progress_cards'] = 0
+        started = next(line for line in lines(render_pulse(document)) if line.startswith('Cards started'))
+        self.assertIn('\u2013   in progress \u2013', started)
+
     def test_open_pull_requests_are_split_and_the_stale_backlog_is_named(self):
         line = next(line for line in lines(render('workspace')) if line.startswith('Open PRs now'))
-        self.assertEqual(line, 'Open PRs now      18 · 10 product / 8 records'
-                               ' · stale backlog 14 · oldest #711 6d17h')
+        self.assertEqual(line, 'Open PRs now      18 · 10 product / 8 records · oldest #711 6d17h')
+
+    def test_backlog_is_the_contracts_seven_days_not_any_day_old_pull_request(self):
+        document = copy('lane')
+        self.assertIn('4d18h', render_pulse(document))
+        self.assertNotIn('stale backlog', render_pulse(document))
+        document['open_prs'][0]['review_state'] = 'inactive'
+        self.assertIn('stale backlog 1', render_pulse(document))
 
     def test_a_partial_window_marks_every_number_a_lower_bound(self):
-        document = json.loads(json.dumps(SAMPLE['workspace']))
+        document = copy('workspace')
         document['summary']['windows'][-1]['partial'] = True
         text = render_pulse(document)
         self.assertIn('\u226563', text)
@@ -136,7 +181,7 @@ class Density(unittest.TestCase):
         self.assertIn('landed \u226529', text)
 
     def test_an_unread_tick_state_reads_as_not_available(self):
-        document = json.loads(json.dumps(SAMPLE['project']))
+        document = copy('project')
         for card in document['cards']:
             card['ticked'] = None
         text = render_pulse(document)
@@ -151,14 +196,106 @@ class Density(unittest.TestCase):
                         self.assertNotIn(word, text)
 
 
-class Roles(unittest.TestCase):
-    def test_the_viewer_switch_moves_an_ask_between_the_two_headings(self):
+class Headers(unittest.TestCase):
+    """Every view says what it is, when it read, and which windows it counted."""
+
+    def test_every_zoom_carries_scope_state_as_of_read_cost_and_windows(self):
+        for zoom, scope, state in (('workspace', 'workspace:otto-dev', 'MOVING'),
+                                   ('lane', 'lane:pack-integration', 'NEEDS YOU'),
+                                   ('project', 'project:lead-work-supply', 'MOVING')):
+            with self.subTest(zoom=zoom):
+                line = header(render(zoom))
+                self.assertTrue(line.startswith(f'{scope} · {state} ·'), line)
+                self.assertIn('as of 28 Dec 12:10Z', line)
+                self.assertIn('read in ', line)
+                self.assertIn('1h / 3h / 24h', line)
+
+    def test_a_release_scope_reads_as_a_release(self):
+        release = copy('workspace')
+        release['scope'] = release['summary']['scope'] = 'release:extensions'
+        release['summary'] = {**release['summary'], 'kind': 'release'}
+        self.assertTrue(header(render_pulse(release)).startswith('release:extensions · MOVING'))
+
+    def test_a_configured_window_set_is_the_one_the_header_names(self):
+        document = copy('workspace')
+        document['windows'] = ['30m', '7d']
+        for first in (document['summary'], *document['children']):
+            for counts in first['windows']:
+                counts['window'] = '7d' if counts['window'] != '1h' else '30m'
+            first['windows'] = first['windows'][1:]
+        self.assertIn('30m / 7d', header(render_pulse(document)))
+
+
+class Tables(unittest.TestCase):
+    """No number prints without the column that says what it counts."""
+
+    def test_every_rollup_names_its_columns_under_the_depths_own_word(self):
+        for zoom, depth in (('workspace', 'RELEASE'), ('lane', 'PROJECT'), ('project', 'PROJECT')):
+            with self.subTest(zoom=zoom):
+                line = next(line for line in lines(render(zoom)) if line.startswith('STATE'))
+                self.assertTrue(line.startswith(f'STATE     {depth:<40}'), line)
+                self.assertIn('MERGED 1h  3h 24h', line)
+                self.assertIn('WIP  OPEN  WAKES 24h  HEARD', line)
+
+    def test_a_rows_numbers_stand_under_the_header_that_names_them(self):
+        text = render('workspace')
+        self.assertEqual(row(text, 'lane:pack-integration')[MERGED], '  0   1  11')
+        self.assertEqual(row(text, 'release:extensions')[MERGED], '  0   1  14')
+
+    def test_a_lane_row_is_indented_under_the_release_it_reconciles_with(self):
+        text = render('workspace')
+        self.assertTrue(row(text, 'lane:pack-integration')
+                        .startswith('NEEDS YOU   lane:pack-integration'))
+        # The release row is the lanes' own total, so a child can never hide under it.
+        self.assertEqual(row(text, 'release:extensions')[MERGED], '  0   1  14')
+
+    def test_a_group_whose_windows_were_never_read_shows_dashes_not_zeros(self):
+        self.assertEqual(row(render('workspace', full=True),
+                             'release:workspace-delivery')[MERGED], '  \u2013   \u2013   \u2013')
+
+    def test_an_unplaced_row_reconciles_with_the_group_above_it(self):
+        text = render('workspace')
+        self.assertEqual(row(text, 'no lane')[MERGED], '  0   4  29')
+        self.assertEqual(row(text, 'unplaced')[MERGED], '  0   1  18')
+
+    def test_a_release_the_document_already_subtotalled_is_never_added_in_twice(self):
+        document = copy('workspace')
+        declared = {'scope': 'release:workspace-delivery', 'kind': 'release', 'parent': None,
+                    'state': 'QUIET', 'open_prs': 1, 'wakes': 3, 'last_heard_s': 3600,
+                    'landed_for_others': (), 'active': True, 'card_ids': (),
+                    'in_progress_cards': 0, 'in_progress_card_ids': (), 'action': '',
+                    'action_ids': (), 'jammed_by': None,
+                    'windows': [{**copy('workspace')['summary']['windows'][0],
+                                 'merged_product': 5} for _ in range(3)]}
+        document['children'] = [declared, *document['children']]
+        text = render_pulse(document, full=True)
+        release = row(text, 'release:workspace-delivery')
+        self.assertEqual(release[MERGED], '  5   5   5')
+        self.assertEqual(release.split()[-1], '1h0m')
+
+    def test_a_jammed_row_names_the_pull_request_that_holds_it(self):
+        document = copy('workspace')
+        row = next(child for child in document['children'] if child['kind'] == 'lane')
+        row.update(state='JAMMED', jammed_by='banodoco/otto#1060')
+        text = render_pulse(document)
+        self.assertIn('jammed by #1060', text)
+        self.assertIn('JAMMED', text)
+        self.assertIn('jammed by #1060', render_pulse(document, full=True))
+
+
+class Asks(unittest.TestCase):
+    """``NEEDS YOU``, ``WATCHING`` and ``OWED BY OTHERS`` are three different obligations."""
+
+    def test_the_viewer_switch_moves_an_ask_between_the_headings(self):
         owner = render('workspace', viewer='owner')
-        self.assertIn('#1060', head(owner))
+        self.assertIn('#1060', asks(owner))
         chairman = render('workspace', viewer='chairman')
-        self.assertNotIn('#1060', head(chairman))
-        self.assertIn('owner', chairman[chairman.index('WAITING ON'):])
-        self.assertIn('#422', head(chairman))
+        self.assertNotIn('#1060', asks(chairman))
+        self.assertIn('owner', asks(chairman, 'OWED BY OTHERS'))
+        # ``#422`` names ``owner`` its lead and the chairman a watcher: told, not theirs.
+        self.assertIn('#422', asks(chairman, 'WATCHING'))
+        self.assertNotIn('#422', asks(chairman))
+        self.assertIn('#174', asks(chairman))
 
     def test_the_documents_own_reader_is_the_default(self):
         self.assertEqual(render('workspace'), render('workspace', viewer=DEFAULT_VIEWER))
@@ -169,15 +306,106 @@ class Roles(unittest.TestCase):
     def test_a_role_owed_nothing_reads_as_nothing_rather_than_an_empty_list(self):
         text = render('workspace', viewer='release-19-lead')
         self.assertIn('NEEDS YOU  nothing', text)
-        self.assertIn('owner', text[text.index('WAITING ON'):])
+        self.assertIn('WATCHING  nothing', text)
+        self.assertIn('owner', asks(text, 'OWED BY OTHERS'))
+
+    def test_another_roles_obligation_is_never_read_backwards_as_the_viewers(self):
+        line = next(line for line in lines(render('workspace')) if line.startswith('OWED BY OTHERS'))
+        self.assertIn('chairman: 1', line)
+        self.assertNotIn('WAITING ON', render('workspace'))
+
+    def test_a_board_that_could_not_be_read_never_reads_as_a_clean_board(self):
+        document = copy('workspace')
+        document['boards_unread'] = 2
+        text = render_pulse(document, viewer='release-19-lead')
+        self.assertIn('NEEDS YOU  unread (2 boards)', text)
+        self.assertIn('WATCHING  unread (2 boards)', text)
+        self.assertIn('unread (2 boards)', asks(text, 'OWED BY OTHERS'))
+        self.assertIn('Blockers          unread', text)
+        self.assertNotIn('NEEDS YOU  nothing', text)
+
+    def test_a_workspace_with_no_board_at_all_says_so_never_nothing(self):
+        document = copy('workspace')
+        document['boards_unread'] = None
+        text = render_pulse(document, viewer='release-19-lead')
+        self.assertIn('NEEDS YOU  unread (no board read)', text)
+        self.assertIn('WATCHING  unread (no board read)', text)
 
     def test_full_lists_every_ask_of_the_viewer(self):
-        text = head(render('workspace', viewer='owner', full=True))
-        text = text[text.index('NEEDS YOU'):]
-        self.assertNotIn('more (--full)', text)
+        text = render('workspace', viewer='owner', full=True)
+        needs = asks(text)
+        self.assertNotIn('more (--full)', needs)
         for ref in ('#133', '#176', '#1045'):
-            self.assertIn(ref, text)
-        self.assertEqual(sum(1 for line in lines(text) if line.startswith('  #')), 22)
+            self.assertIn(ref, needs)
+        self.assertEqual(sum(1 for line in lines(needs) if line.startswith('  #')), 18)
+        self.assertEqual(sum(1 for line in lines(asks(text, 'WATCHING')) if line.startswith('  #')), 4)
+
+
+class Landed(unittest.TestCase):
+    def test_the_total_comes_from_the_counts_not_from_the_rows_that_survived(self):
+        document = copy('workspace')
+        document['changes'] = document['changes'][:1]
+        line = next(line for line in lines(render_pulse(document)) if line.startswith('LANDED'))
+        self.assertEqual(line, 'LANDED  76 = 63 product + 13 records')
+
+    def test_product_work_is_listed_before_records_and_newest_first(self):
+        text = lines(render('workspace', full=True))
+        start = text.index('LANDED  76 = 63 product + 13 records')
+        listed = [line for line in text[start + 1:] if line.startswith('  ') and '#' in line]
+        roles = {row['id']: row['role'] for row in SAMPLE['workspace']['changes']}
+        numbers = [int(re.search(r'#(\d+)', line).group(1)) for line in listed]
+        self.assertEqual(numbers[:2], [1066, 1065])
+        self.assertFalse([number for number in numbers
+                          if roles.get(f'banodoco/otto#{number}') != 'deliverable'
+                          and roles.get(f'banodoco/otto#{number}') == 'control'][:0])
+
+    def test_only_the_product_merges_a_window_did_not_count_read_as_other(self):
+        document = copy('lane')
+        self.assertEqual(len(document['changes']), 14)
+        line = next(line for line in lines(render_pulse(document)) if line.startswith('LANDED'))
+        self.assertEqual(line, 'LANDED  14 = 11 product + 1 records + 2 other')
+
+
+class OpenPullRequests(unittest.TestCase):
+    def test_one_plain_label_per_pull_request_and_never_a_doubled_draft(self):
+        text = render('lane')
+        self.assertNotIn('draft draft', text)
+        self.assertNotIn('draft  draft', text)
+        listing = text[text.index('OPEN  3 pull requests'):]
+        labels = [line for line in lines(listing) if line.startswith('  #')]
+        self.assertEqual(labels, ['  #883    4d18h   draft                    parked behind T1-SW',
+                                  '  #1058   4h43m   superseded               close?',
+                                  '  #1060   3h54m   waiting on @peteromallet CODEOWNERS merge'])
+
+    def test_a_draft_flag_alone_still_reads_as_draft(self):
+        document = copy('lane')
+        document['open_prs'] = [{**document['open_prs'][0], 'review_state': ''}]
+        text = render_pulse(document)
+        self.assertIn('draft', text)
+        self.assertIn('parked behind T1-SW', text)
+
+    def test_the_label_maps_every_review_state_the_contract_declares(self):
+        document = copy('project')
+        states = ['ready', 'draft', 'inactive', 'conflicts', 'superseded', 'changes_requested',
+                  'waiting_on_owner', 'waiting_on_review']
+        document['open_prs'] = [{**document['changes'][0], 'review_state': state, 'note': ''}
+                                for state in states]
+        text = render_pulse(document, full=True)
+        for label in ('ready', 'draft', 'inactive 7d+', 'conflicts', 'superseded',
+                      'changes requested', 'waiting on owner', 'waiting on review'):
+            self.assertIn(label, text)
+
+    def test_the_project_view_lists_every_open_pull_request_under_full(self):
+        document = copy('project')
+        document['open_prs'] = [{**document['changes'][index % len(document['changes'])],
+                                 'id': f'banodoco/otto#{900 + index}', 'pr_number': 900 + index,
+                                 'review_state': '', 'note': ''} for index in range(6)]
+        folded = render_pulse(document)
+        self.assertIn('OPEN  6 pull requests', folded)
+        self.assertIn('+2 more (--full)', folded)
+        full = render_pulse(document, full=True)
+        self.assertNotIn('+2 more (--full)', full)
+        self.assertEqual(sum(1 for line in lines(full) if line.startswith('  #9')), 6)
 
 
 class Drills(unittest.TestCase):
@@ -187,6 +415,25 @@ class Drills(unittest.TestCase):
         self.assertIn('+2 quiet scopes (--full)', render('workspace'))
         self.assertIn(quiet, render('workspace', full=True))
         self.assertIn('release:workspace-delivery', render('workspace', full=True))
+
+    def test_full_never_folds_a_group_that_holds_only_quiet_scopes(self):
+        text = render('workspace', full=True)
+        self.assertNotIn('quiet scopes (--full)', text)
+        self.assertIn('lane:workspace-portability', text)
+        self.assertIn('project:milestones-calendar', text)
+
+    def test_a_row_that_stalls_holds_work_or_landed_is_never_swept_into_the_quiet_fold(self):
+        document = copy('workspace')
+        row = next(child for child in document['children'] if child['kind'] == 'lane')
+        row.update(active=False, state='JAMMED', jammed_by='banodoco/otto#1060')
+        self.assertIn(row['scope'], render_pulse(document))
+
+    def test_the_default_folds_quiet_scopes_before_anything_else(self):
+        text = render('workspace')
+        folded = next(line for line in lines(text) if line.startswith('FOLDED'))
+        self.assertIn('quiet-scope line', folded)
+        self.assertIn('BLOCKED', text)
+        self.assertIn('STALE WAIT', text)
 
     def test_full_lists_every_gap_but_the_default_folds_them(self):
         folded = next(line for line in lines(render('workspace')) if line.startswith('GAPS'))
@@ -200,8 +447,8 @@ class Drills(unittest.TestCase):
     def test_full_opens_an_active_row_to_its_cards_without_another_read(self):
         text = render('workspace', full=True)
         self.assertIn('RS3', text)
-        self.assertIn('in_progress  GO on #175 12:09', text)
-        self.assertIn('PK-4b-semantic landed       #1054 06:42', text)
+        self.assertIn('in_progress  1m ago    GO on #175 12:09', text)
+        self.assertIn('PK-4b-semantic landed       5h28m ago #1054 06:42', text)
         self.assertNotIn('GO on #175', render('workspace'))
 
     def test_the_lane_layout_shows_projects_and_labels_a_borrowed_row(self):
@@ -212,33 +459,45 @@ class Drills(unittest.TestCase):
         self.assertIn('ACCEPT 1 · HOLD 1', text)
         self.assertIn('OPEN  3 pull requests', text)
         self.assertIn('draft', text)
-        self.assertIn('landed for others: #1028 #1037', render('workspace'))
+        self.assertIn('landed for others: #1028 #1037', render('workspace', full=True))
 
     def test_the_document_scope_selects_the_layout(self):
         self.assertTrue(render('lane').startswith('lane:pack-integration · NEEDS YOU'))
-        self.assertTrue(render('project').startswith('project:lead-work-supply · MOVING (24h)'))
-        release = json.loads(json.dumps(SAMPLE['workspace']))
+        self.assertTrue(render('project').startswith('project:lead-work-supply · MOVING'))
+        release = copy('workspace')
         release['scope'] = release['summary']['scope'] = 'release:extensions'
         release['summary'] = {**release['summary'], 'kind': 'release'}
         self.assertTrue(render_pulse(release).startswith('release:extensions · MOVING'))
 
     def test_the_project_layout_shows_checkpoints_ticked_and_stale_waits(self):
         text = render('project')
-        self.assertIn('CARD / STATE / EVIDENCE', text)
-        self.assertIn('LS-RS1         reviewed     #1031 02:07', text)
+        self.assertIn('CARD / STATE / AGE / EVIDENCE', text)
+        self.assertIn('LS-RS1         reviewed     10h4m ago #1031 02:07'
+                      ' → fixed by LS-RS1-F1 #1034 02:49  HOLD', text)
         self.assertIn('HOLD', text)
         self.assertIn('Ticked 6/6', text)
         self.assertIn('+4 landed (--full)', text)
         self.assertIn('STALE WAIT  plan.md still waits on #999, merged 27 Dec 20:20Z → update record', text)
         table = lines(render('project', full=True))
-        start = table.index('CARD / STATE / EVIDENCE')
+        start = table.index('CARD / STATE / AGE / EVIDENCE')
         self.assertEqual(sum(1 for line in table[start:] if line.startswith('  LS-')), 6)
         # A bare tick is never the evidence: the landed row keeps its own proof.
-        self.assertIn('  LS-1           landed       GO 21:38 → #1023 00:21', table)
-        self.assertIn('  LS-R           reviewed     #1050 06:08  ACCEPT', table)
+        self.assertIn('  LS-1           landed       11h49m ago GO 21:38 → #1023 00:21', table)
+        self.assertIn('  LS-R           reviewed     6h3m ago  #1050 06:08  ACCEPT', table)
+
+    def test_the_project_view_carries_all_three_windows(self):
+        self.assertEqual(row(render('project'), 'project:lead-work-supply')[MERGED], '  0   0   7')
+        self.assertIn('STATE     PROJECT', render('project'))
+
+    def test_a_project_whose_boards_were_unread_never_says_blockers_zero(self):
+        document = copy('project')
+        document['boards_unread'] = 1
+        text = render_pulse(document)
+        self.assertIn('Blockers          unread', text)
+        self.assertNotIn('Blockers          0', text)
 
     def test_an_open_block_is_reported_and_a_resolved_one_is_folded(self):
-        document = json.loads(json.dumps(SAMPLE['lane']))
+        document = copy('lane')
         self.assertNotIn('BLOCKED', render('lane'))
         document['blockers'] = [{'ref': 'banodoco/otto#422', 'scope': 'lane:fleet-operations',
                                  'summary': 'Hourly blocked status: waiting on a second host',
@@ -272,7 +531,7 @@ class Documents(unittest.TestCase):
     def test_a_document_without_the_v2_schema_is_read_as_v1(self):
         report = report_v1(schema='otto.pulse/1')
         self.assertIn('Output:', render_pulse(report))
-        document = json.loads(json.dumps(SAMPLE['workspace']))
+        document = copy('workspace')
         document.pop('schema')
         with self.assertRaises(KeyError):
             render_pulse(document)

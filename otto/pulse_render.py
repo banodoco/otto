@@ -8,45 +8,79 @@ it always has, so the old layouts keep working while readers migrate.
 
 The dense layouts obey the vocabulary of the document they read:
 
+* Every view opens with its scope, its state, ``as of <DD Mon HH:MMZ>``, what the read
+  cost and the windows it counted, so no reader has to guess which hour a number is for.
+* Every rollup is a table whose columns are named once, so a number is never read without
+  the word that says what it counts, and a child row reconciles visibly with its parent.
 * ``None`` is unread, never zero: it renders ``–`` (or ``n/a`` where a number is not
-  known at all) and is never coerced to ``0``.
-* A partial window's numbers render with a ``≥`` prefix, so a lower bound is never
-  mistaken for a total.
-* Instants render as plain ``DD Mon HH:MMZ`` stamps and ages as ``3h54m``; nothing
-  prints a microsecond timestamp.
-* Detail is folded, not dropped: ``full=True`` expands quiet scopes, every gap and
-  each active row down to its cards, all from the one document already read.
-* What is being done about a stall prints directly under its row, block, pull
-  request or card. A compact workspace or lane layout stays within :data:`HEIGHT`
-  lines: late and unknown actions are kept longest and what it folds is counted.
+  known at all) and is never coerced to ``0``. A count read from a partial source renders
+  ``≥N``, so a lower bound is never mistaken for a total.
+* Asks read three ways — ``NEEDS YOU`` for the ones whose lead is the viewer,
+  ``WATCHING`` for the ones naming the viewer as a watcher, and ``OWED BY OTHERS`` for
+  the rest — so no reader takes another role's obligation for their own. When a board
+  was not read whole, the head says so instead of reading as a clean empty board.
+* Instants never print bare: an age is ``19h ago``, and a merge is ``HH:MMZ`` on the
+  reader's own day and ``DD Mon HH:MMZ`` on any other, so no clock can be misread as age.
+* One pull request carries one plain label, mapped from its ``review_state``.
+* Detail is folded, not dropped: ``full=True`` expands quiet scopes, every gap and each
+  active row down to its cards, all from the one document already read. Nothing is
+  folded under ``full``, and a row that stalls, holds work or landed something is never
+  swept into the quiet fold.
+* What is being done about a stall prints directly under its row, block, pull request or
+  card. A compact workspace or lane layout stays within :data:`HEIGHT` lines: late and
+  unknown actions are kept longest and what it folds is counted.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, NO_ACTION, PULSE_SCHEMA_V2, WORKED_SHOWN,
-                           PulseV2, acting_known, age_text, intervention_phrase,
-                           intervention_urgency)
+from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, NO_ACTION, PULSE_SCHEMA_V2, STALE_REVIEW,
+                           STALLED_STATES, STATES, WORKED_SHOWN, PulseV2, acting_known, age_text,
+                           intervention_phrase, intervention_urgency)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
 WIDTH = 100
 #: The most lines a compact workspace, release or lane layout takes.
 HEIGHT = 45
-#: How readily a line folds past :data:`HEIGHT`: never, then the higher first.
-_KEEP, _ASK, _URGENT, _ROW, _ACTION, _DETAIL = range(6)
+#: How readily a line folds past :data:`HEIGHT`, from never folded to folded first: the
+#: header, the asks, what is stuck, the rows, what was quietly folded, what is being
+#: done about a row that is moving, and the detail behind it all.
+_KEEP, _ASK, _URGENT, _ROW, _QUIET, _ACTION, _DETAIL = range(7)
 #: ``None`` reads as this, never as ``0``.
 DASH = '\u2013'
 #: Where a card's tick state was never read.
 UNKNOWN = 'n/a'
-#: How many asks, merges and roles a compact layout shows before folding the rest.
+#: How many asks, merges, pull requests and roles a compact layout shows before folding.
 ASK_LIMIT = 3
 LANDED_LIMIT = 4
+OPEN_LIMIT = 4
 ROLE_LIMIT = 3
-#: The label column of the workspace summary block.
+#: The label column of a view's summary block.
 FIELD = 18
+#: The rollup table's column widths, so a header and the rows under it always line up.
+STATE_W, SCOPE_W, MERGED_W, WIP_W, OPEN_W, WAKES_W, HEARD_W = 9, 40, 3, 4, 4, 9, 5
+#: The ``MERGED`` group label a row's window numbers start under.
+MERGED_LABEL_W = 6
+#: The label column of a pull request line.
+LABEL_W = 24
+#: A row in one of these states is a stall, whoever is acting on it.
+LOUD_STATES = ('NEEDS YOU', 'BLOCKED', *STALLED_STATES)
+#: The scope word each depth's table lists, so a header names what its rows are.
+DEPTHS = {'workspace': 'RELEASE', 'release': 'LANE', 'unplaced': 'RELEASE',
+          'lane': 'PROJECT', 'project': 'PROJECT', 'task': 'PROJECT'}
+#: The group holding rows no release claims.
+NO_LANE = 'no lane'
+#: One plain label per ``review_state``; ``ready`` and ``draft`` read as themselves.
+REVIEW_LABELS = {'ready': 'ready', 'draft': 'draft', 'inactive': 'inactive 7d+',
+                 'conflicts': 'conflicts', 'superseded': 'superseded',
+                 'changes_requested': 'changes requested',
+                 'waiting_on_owner': 'waiting on owner', 'waiting_on_review': 'waiting on review'}
+#: A watcher past `waited`, matched in the label column a pull request prints.
+_LOGIN = re.compile(r'@([\w.-]+)')
 
 
 def render_pulse(report, *, full: bool = False, viewer: str | None = None):
@@ -104,6 +138,11 @@ def _instant(value):
     return datetime.fromisoformat(value).astimezone(timezone.utc)
 
 
+def _epoch(value) -> float:
+    at = _instant(value)
+    return at.timestamp() if at is not None else float('-inf')
+
+
 def _stamp(value, *, date=True):
     """``28 Dec 12:10Z`` (or ``12:10Z``): a plain instant, never a microsecond one."""
     at = _instant(value)
@@ -112,11 +151,38 @@ def _stamp(value, *, date=True):
     return at.strftime('%d %b %H:%MZ' if date else '%H:%MZ')
 
 
+def _day_stamp(value, as_of):
+    """``12:07Z`` on the reader's own day, ``27 Dec 23:14Z`` on any earlier one."""
+    at, today = _instant(value), _instant(as_of)
+    if at is None:
+        return DASH
+    return at.strftime('%H:%MZ' if today is not None and at.date() == today.date()
+                       else '%d %b %H:%MZ')
+
+
 def _value(value, partial=False):
     """A count: ``–`` when unread, ``≥N`` when a lower bound, ``N`` otherwise."""
     if value is None:
         return DASH
     return f'\u2265{value}' if partial else str(value)
+
+
+def _bound(value, known):
+    """``N`` when the read was whole, ``≥N`` when it is a floor, ``–`` when unread.
+
+    A zero nobody could have observed reads as ``–``, so no unread source can put an
+    empty board where the truth is simply unknown.
+    """
+    if value is None or not (value or known):
+        return DASH
+    return f'\u2265{value}' if not known else str(value)
+
+
+def _started(row, known):
+    """One ``cards_started`` figure per window, ``–`` whenever starts were unread."""
+    if not known:
+        return tuple(DASH for _ in row.get('windows') or ())
+    return _series(row, 'cards_started')
 
 
 def _series(row, key):
@@ -185,12 +251,143 @@ def _elapsed(end, at):
     return None if started is None or stopped is None else (stopped - started).total_seconds()
 
 
+def _age(value, as_of):
+    """``19h ago``: the age a reader sorts by, never a bare clock they could misread."""
+    seconds = _elapsed(as_of, value)
+    return f'{age_text(seconds)} ago' if seconds is not None else DASH
+
+
+# --- the one rollup table every depth shares ----------------------------------------
+
+class _Table:
+    """One rollup table: a named column header and the rows that must line up under it."""
+
+    def __init__(self, depth, windows):
+        self.depth = str(depth)
+        self.windows = tuple(windows)
+        count = len(self.windows)
+        #: How wide the per-window numbers are, so the header and the rows agree.
+        self.merged = count * MERGED_W + count - 1 if count else 1
+
+    def head(self):
+        """The columns, named once: ``STATE  LANE  MERGED 1h 3h 24h  WIP  OPEN  WAKES …``."""
+        widest = self.windows[-1] if self.windows else ''
+        return _clip(f'{"STATE":<{STATE_W}} {self.depth:<{SCOPE_W}} {"MERGED":<{MERGED_LABEL_W}}'
+                     f'{_cells(self.windows, MERGED_W)}  {"WIP":>{WIP_W}}  {"OPEN":>{OPEN_W}}'
+                     f'  {f"WAKES {widest}":>{WAKES_W}}  {"HEARD":>{HEARD_W}}')
+
+    def row(self, state, scope, merged, *, wip=DASH, open_prs=DASH, wakes=DASH, heard=DASH,
+            indent=''):
+        """One row, in the same columns as :meth:`head`."""
+        return _clip(f'{state:<{STATE_W}} {_scope_cell(scope, indent)}{"":<{MERGED_LABEL_W}}'
+                     f'{merged:<{self.merged}}  {wip:>{WIP_W}}  {open_prs:>{OPEN_W}}'
+                     f'  {wakes:>{WAKES_W}}  {heard:>{HEARD_W}}')
+
+    def cells(self, row):
+        """``row``'s product merges, one number per window, lower bounds marked."""
+        return _cells(_series(row, 'merged_product'), MERGED_W)
+
+
+def _release_row(doc, table, label, rows, own):
+    """One release's own row: the subtotal the document declared, else its rows' sum."""
+    if own is not None:
+        return _own_row(doc, table, own, label)
+    totals = _aggregate(rows, table)
+    return table.row(_group_state(rows), label, totals.pop('merged'), **totals)
+
+
+def _scope_cell(scope, indent=''):
+    """One row's name, in exactly the header's scope column whatever the indent."""
+    width = SCOPE_W - len(indent)
+    return f'{indent}{_clip(scope, width):<{width}}'
+
+
+def _own_row(doc, table, row, label, indent=''):
+    """One scope's own row: what it merged per window beside the work it holds now."""
+    known = bool(doc.get('started_known', True))
+    return table.row(str(row.get('state') or 'UNKNOWN').upper(), label, table.cells(row),
+                     wip=_bound(row.get('in_progress_cards'), known),
+                     open_prs=_value(row.get('open_prs')), wakes=_value(row.get('wakes')),
+                     heard=age_text(row.get('last_heard_s')), indent=indent)
+
+
+def _aggregate(rows, table):
+    """A group's own rollup: its rows added up, so a child never hides behind a parent.
+
+    A window no row in the group was read in stays ``–``, so a group is never given a
+    zero nobody observed.
+    """
+    merged = [None] * len(table.windows)
+    totals = {'wip': None, 'open_prs': None, 'wakes': None}
+    heard = None
+    for row in rows:
+        for index, counts in enumerate(row.get('windows') or ()):
+            if index < len(merged):
+                merged[index] = _add(merged[index], counts.get('merged_product'))
+        totals['wip'] = _add(totals['wip'], row.get('in_progress_cards'))
+        totals['open_prs'] = _add(totals['open_prs'], row.get('open_prs'))
+        totals['wakes'] = _add(totals['wakes'], row.get('wakes'))
+        if row.get('last_heard_s') is not None:
+            heard = row['last_heard_s'] if heard is None else min(heard, row['last_heard_s'])
+    return dict(merged=_cells([_value(value) for value in merged], MERGED_W),
+                wip=_value(totals['wip']), open_prs=_value(totals['open_prs']),
+                wakes=_value(totals['wakes']), heard=age_text(heard))
+
+
+def _add(total, value):
+    """Add one row's count; ``None`` is unread, so a group stays ``–`` until one was."""
+    return total if value is None else (int(value) if total is None else total + int(value))
+
+
+def _group_state(rows):
+    """A group's own word: the loudest of its rows, so a quiet parent cannot hide one."""
+    words = [str(row.get('state') or 'UNKNOWN') for row in rows]
+    if not words:
+        return 'QUIET'
+    return min(words, key=lambda word: STATES.index(word) if word in STATES else len(STATES))
+
+
+def _loud(row) -> bool:
+    """Whether ``row`` may never be swept into the quiet fold: it stalls or holds work."""
+    if str(row.get('state') or '') in LOUD_STATES:
+        return True
+    if row.get('jammed_by') or row.get('action'):
+        return True
+    if row.get('in_progress_cards'):
+        return True
+    return any(int(counts.get('merged_product') or 0) for counts in row.get('windows') or ())
+
+
+def _partition(rows):
+    """``rows`` as ``(loud, quiet)``: what must be shown now, and what may fold."""
+    loud, quiet = [], []
+    for row in rows:
+        (loud if row.get('active', True) or _loud(row) else quiet).append(row)
+    return loud, quiet
+
+
 # --- the seeks and the facts both dense views share ----------------------------------
 
+def _view_header(doc):
+    """Scope, state, ``as of``, what the read cost and the windows it counted."""
+    summary = doc.get('summary') or {}
+    elapsed = doc.get('elapsed_s')
+    parts = [str(doc.get('scope') or ''), str(summary.get('state') or 'UNKNOWN').upper(),
+             f'as of {_stamp(doc.get("generated_at"))}',
+             f'read in {round(elapsed)}s' if elapsed is not None else f'read in {DASH}']
+    if _windows(doc):
+        parts.append(' / '.join(_windows(doc)))
+    return _clip(' · '.join(parts))
+
+
 def _ask_lines(doc, viewer, full):
+    """The viewer's asks, then what they watch, then what they owe nobody but another."""
     asks = list(doc.get('asks') or ())
-    needs = [ask for ask in asks if viewer in (ask.get('owners') or ())]
-    waits = [ask for ask in asks if viewer not in (ask.get('owners') or ())]
+    needs = [ask for ask in asks if _leads(ask, viewer)]
+    watching = [ask for ask in asks
+                if not _leads(ask, viewer) and viewer in (ask.get('watchers') or ())]
+    others = [ask for ask in asks
+              if not _leads(ask, viewer) and viewer not in (ask.get('watchers') or ())]
     unread = _unread(doc)
     if needs:
         lines = [f'NEEDS YOU  {_plural(len(needs), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
@@ -201,8 +398,19 @@ def _ask_lines(doc, viewer, full):
         lines.append('  ' + _ask_text(ask))
     if len(needs) > len(shown):
         lines.append(f'  +{len(needs) - len(shown)} more (--full)')
-    lines.append(_waiting_line(waits, viewer, full, unread))
+    lines.extend(_watching_lines(watching, unread, full))
+    lines.append(_owed_line(others, unread, full))
     return lines
+
+
+def _leads(ask, viewer) -> bool:
+    """Whether ``viewer`` is the role that moves ``ask``."""
+    return _lead(ask) == viewer
+
+
+def _lead(ask) -> str:
+    """The role a posted ask names first, whoever moves it."""
+    return str(ask.get('lead') or next(iter(ask.get('owners') or ()), ''))
 
 
 def _unread(doc) -> str:
@@ -220,39 +428,75 @@ def _ask_text(ask):
                  f'  \u2192  {action}', WIDTH - 2)
 
 
-def _waiting_line(waits, viewer, full, unread):
-    owed = Counter()
-    for ask in waits:
-        for owner in sorted(set(ask.get('owners') or ())):
-            if owner != viewer:
-                owed[owner] += 1
-    if not owed:
-        return f'WAITING ON  {unread or "nothing owed by other roles"}'
-    ranked = sorted(owed.items(), key=lambda item: (-item[1], item[0]))
-    shown = ranked if full else ranked[:ROLE_LIMIT]
-    body = ' · '.join(f'{role} {count}' for role, count in shown)
-    if len(ranked) > len(shown):
-        body += f'   · +{len(ranked) - len(shown)} roles (--full)'
-    return _clip(f'WAITING ON  {body}')
-
-
-def _landed_lines(doc, full):
-    """Recent merges: ``HH:MM  #num  card  title``, oldest folded into one count."""
-    changes = list(doc.get('changes') or ())
-    widest = (_windows(doc) or (DASH,))[-1]
-    lines = [f'LANDED  {_plural(len(changes), "merge")} in {widest}']
-    shown = changes if full else changes[:LANDED_LIMIT]
-    for row in shown:
-        lines.append('  ' + _merge_text(row))
-    if len(changes) > len(shown):
-        lines.append(f'  +{len(changes) - len(shown)} more in {widest}')
+def _watching_lines(watching, unread, full):
+    """The asks naming the viewer as a watcher: told, never theirs to move."""
+    if not watching:
+        return [f'WATCHING  {unread or "nothing"}']
+    lines = [f'WATCHING  {_plural(len(watching), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
+    shown = watching if full else watching[:ASK_LIMIT]
+    for ask in shown:
+        lines.append('  ' + _ask_text(ask))
+    if len(watching) > len(shown):
+        lines.append(f'  +{len(watching) - len(shown)} more (--full)')
     return lines
 
 
-def _merge_text(row):
-    at = _stamp(row.get('at'), date=False)
+def _owed_line(others, unread, full):
+    """``OWED BY OTHERS  otto-lead: 4`` — never ``WAITING ON otto-lead``, read backwards."""
+    owed = Counter(_lead(ask) for ask in others)
+    owed.pop('', None)
+    if not owed:
+        return f'OWED BY OTHERS  {unread or "nothing owed by other roles"}'
+    ranked = sorted(owed.items(), key=lambda item: (-item[1], item[0]))
+    shown = ranked if full else ranked[:ROLE_LIMIT]
+    body = ' · '.join(f'{role}: {count}' for role, count in shown)
+    if len(ranked) > len(shown):
+        body += f' · +{len(ranked) - len(shown)} roles (--full)'
+    return _clip(f'OWED BY OTHERS  {body}' + (f' · {unread}' if unread else ''))
+
+
+def _merge_totals(doc):
+    """``(product, records, others, total)``: the summary's counts, never the listed rows."""
+    counts = _widest_counts(doc)
+    product = int(counts.get('merged_product') or 0)
+    records = int(counts.get('merged_records') or 0)
+    others = max(0, len(doc.get('changes') or ()) - product - records)
+    return product, records, others, product + records + others
+
+
+def _widest_counts(doc):
+    """The counts of the widest window the document declares."""
+    windows = (doc.get('summary') or {}).get('windows') or ()
+    return windows[-1] if windows else {}
+
+
+def _landed_lines(doc, full):
+    """Recent merges: product work first and newest first, over the summary's totals."""
+    changes = _ranked_changes(doc)
+    product, records, others, total = _merge_totals(doc)
+    label = f'LANDED  {total} = {product} product + {records} records'
+    if others:
+        label += f' + {others} other'
+    lines = [label]
+    shown = changes if full else changes[:LANDED_LIMIT]
+    for row in shown:
+        lines.append('  ' + _merge_text(doc, row))
+    if len(changes) > len(shown):
+        lines.append(f'  +{len(changes) - len(shown)} more (--full)')
+    return lines
+
+
+def _ranked_changes(doc):
+    """The document's merges, deliverable work first and newest first within each."""
+    rows = list(doc.get('changes') or ())
+    rows.sort(key=lambda row: (0 if row.get('role') == 'deliverable' else 1, -_epoch(row.get('at'))))
+    return rows
+
+
+def _merge_text(doc, row):
+    at = _day_stamp(row.get('at'), doc.get('generated_at'))
     number = f'#{row["pr_number"]}' if row.get('pr_number') else _short_ref(row.get('id'))
-    return _clip(f'{at}  {number:<7} {_card_name(row.get("scope")):<14}'
+    return _clip(f'{at:<14} {number:<7} {_card_name(row.get("scope")):<14}'
                  f' {row.get("title") or ""}', WIDTH - 2)
 
 
@@ -289,8 +533,8 @@ def _fit(entries, full):
     folded = set(foldable[:len(entries) - HEIGHT + 1])
     counts = Counter(entries[index][2] for index in sorted(folded))
     lines = [entry[1] for index, entry in enumerate(entries) if index not in folded]
-    lines.append('FOLDED  ' + ' \u00b7 '.join(_plural(n, f'{kind} line'.lstrip()) for kind, n in counts.items())
-                 + ' (--full)')
+    lines.append('FOLDED  ' + ' \u00b7 '.join(_plural(count, f'{kind} line'.lstrip())
+                                                 for kind, count in counts.items()) + ' (--full)')
     return lines
 
 
@@ -344,19 +588,25 @@ class _Actions:
         return [entry for iid in found for entry in self.line(iid, indent)], bool(found)
 
     def about_stall(self, matches, indent):
+        """What is being done about a block or a stale wait: never folded away.
+
+        ``NO RECORDED ACTION`` is a fact about an unaddressed stall, not detail, so it
+        ranks with the other things a reader must see before the budget runs out.
+        """
         entries, recorded = self.about(matches, indent)
         if recorded:
             return entries
-        priority = _ACTION if self.missing == NO_ACTION else _URGENT
-        return [(priority, f'{indent}\u21b3 {self.missing}', 'action')]
+        return [(_URGENT, f'{indent}\u21b3 {self.missing}', 'action')]
 
 
 # --- workspace / release / unplaced -------------------------------------------------
 
 def _workspace_view(doc, *, full, viewer):
     actions = _Actions(doc, full)
-    entries = _entries([_workspace_header(doc), *_summary_block(doc)], head=9)
-    entries.extend(actions.under(doc.get('summary') or {}, '  '))
+    summary = doc.get('summary') or {}
+    head = [_view_header(doc), *_summary_block(doc)]
+    entries = _entries(head, head=len(head))
+    entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
@@ -366,34 +616,29 @@ def _workspace_view(doc, *, full, viewer):
     return _finish(_fit(entries, full))
 
 
-def _workspace_header(doc):
+def _summary_block(doc, *, merged=True):
+    """The view's own totals: every window side by side, and nothing unread as zero."""
     summary = doc.get('summary') or {}
-    parts = [str(doc.get('scope') or ''), str(summary.get('state') or 'UNKNOWN').upper(),
-             f'as of {_stamp(doc.get("generated_at"))}']
-    if doc.get('elapsed_s') is not None:
-        parts.append(f'read in {round(doc["elapsed_s"])}s')
-    if _windows(doc):
-        parts.append(' / '.join(_windows(doc)))
-    return _clip(' · '.join(parts))
-
-
-def _summary_block(doc):
-    summary = doc.get('summary') or {}
-    widest = summary.get('windows')[-1] if summary.get('windows') else {}
-    lines = [_field('Merged product', _cells(_series(summary, 'merged_product'))
-                    + f"   records {' / '.join(_series(summary, 'merged_records'))}"
-                    + _split_text(summary))]
+    widest = _widest_counts(doc)
+    known = bool(doc.get('started_known', True))
     partial = bool(widest.get('partial'))
-    lines.append(_field('Cards started', _cells(_series(summary, 'cards_started'))
-                        + f'   in progress {_value(summary.get("in_progress_cards"))}'
+    lines = []
+    if merged:
+        lines.append(_field('Merged product', _cells(_series(summary, 'merged_product'))
+                            + f"   records {' / '.join(_series(summary, 'merged_records'))}"
+                            + _split_text(summary)))
+    lines.append(_field('Cards started', _cells(_started(summary, known))
+                        + f'   in progress {_bound(summary.get("in_progress_cards"), known)}'
                           f' · landed {_value(widest.get("cards_landed"), partial)}'
                           f' · ticked {_value(widest.get("cards_ticked"), partial)}'))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
     lines.append(_field('Wakes', _cells([_value(counts.get('wakes'), bool(counts.get('partial')))
-                                         for counts in summary.get('windows') or ()])))
+                                         for counts in summary.get('windows') or ()])
+                        + f'   last heard {age_text(summary.get("last_heard_s"))}'))
     lines.append(_field('Open PRs now', _open_summary(doc)))
+    lines.append(_field('Blockers', _blocked_summary(doc)))
     return lines
 
 
@@ -416,7 +661,7 @@ def _open_summary(doc):
         parts.append(f'{product} product / {len(rows) - product} records')
     ages = [(row, _elapsed(doc.get('generated_at'), row.get('at'))) for row in rows]
     ages = [item for item in ages if item[1] is not None]
-    stale = sum(1 for _, age in ages if age > 86400)
+    stale = sum(1 for row, age in ages if _backlog(row, age))
     if stale:
         parts.append(f'stale backlog {stale}')
     if ages:
@@ -425,73 +670,100 @@ def _open_summary(doc):
     return ' · '.join(parts)
 
 
+def _backlog(row, age) -> bool:
+    """Whether an open pull request is backlog: declared inactive, or untouched 7 days.
+
+    A pull request a day old is an active review, not backlog, so the reader's own
+    ``inactive`` state leads and the contract's line is only the fallback.
+    """
+    if str(row.get('review_state') or '') == 'inactive':
+        return True
+    return age is not None and age > STALE_REVIEW.total_seconds()
+
+
+def _blocked_summary(doc):
+    """How many blocks stand, or that no board could be read far enough to say."""
+    if doc.get('boards_unread', 0) != 0:
+        return 'unread'
+    rows = list(doc.get('blockers') or ())
+    standing = sum(1 for row in rows if not row.get('resolved'))
+    resolved = len(rows) - standing
+    return f'{standing} open' + (f' · {resolved} resolved' if resolved else '')
+
+
 def _rollup_entries(doc, full, actions):
-    """The release/lane rollup: active rows first, quiet scopes folded."""
-    children = list(doc.get('children') or ())
+    """The release/lane rollup: rows that must be seen first, quiet scopes folded."""
+    table = _Table(DEPTHS.get(_kind(doc), 'RELEASE'), _windows(doc))
     groups = OrderedDict()
-    for row in children:
-        if row.get('kind') == 'lane':
-            groups.setdefault(str(row.get('parent') or 'no lane'), []).append(row)
-    projects = [row for row in children
-                if row.get('kind') in ('project', 'unplaced')]
-    entries = [(_KEEP, 'RELEASE / LANE', '')]
-    for release, rows in groups.items():
-        entries.extend(_group_entries(doc, release, rows, full, actions))
-    if projects:
-        entries.extend(_group_entries(doc, 'no lane', projects, full, actions))
+    for row in doc.get('children') or ():
+        group = groups.setdefault(_parent_of(row), {'rows': [], 'own': None})
+        if row.get('kind') == 'release':
+            group['own'] = row
+        else:
+            group['rows'].append(row)
+    entries = [(_KEEP, table.head(), '')]
+    for label, group in groups.items():
+        entries.extend(_group_entries(doc, table, label, group['rows'], group['own'], full, actions))
     return entries
 
 
-def _group_entries(doc, label, rows, full, actions):
-    active = [row for row in rows if row.get('active', True)]
-    quiet = [row for row in rows if not row.get('active', True)]
-    if not active:
-        return [(_DETAIL, _clip(f'{label}   {_plural(len(quiet), "quiet scope")} (--full)'), 'quiet-scope')]
+def _parent_of(row) -> str:
+    """Where a child reconciles: its own ``parent``, else the release an unplaced row is for."""
+    if row.get('kind') == 'release':
+        return str(row.get('scope') or NO_LANE)
+    if row.get('parent'):
+        return str(row['parent'])
+    scope = str(row.get('scope') or '')
+    return f'release:{scope.partition(":")[2]}' if scope.startswith('unplaced:') else NO_LANE
+
+
+def _group_entries(doc, table, label, rows, own, full, actions):
+    """One release — or the group nothing claims — and the rows it holds.
+
+    A release the document already subtotalled prints from its own row, so a child is
+    never added in twice; anything else is summed from the rows beneath it.
+    """
+    root = label == str(doc.get('scope') or '')
+    loud, quiet = _partition(rows)
+    if own is None and not loud and not full:
+        return [(_ACTION, _clip(f'{label}   {_plural(len(quiet), "quiet scope")} (--full)'),
+                 'quiet-scope')]
+    indent = '' if root else '  '
     entries = []
-    for row in active:
-        under = actions.under(row, '      ')
+    if not root:
+        entries.append((_ROW, _release_row(doc, table, label, rows, own), 'release'))
+    for row in (rows if full else loud):
+        under = actions.under(row, indent + '    ')
         # A row is never folded before what is printed under it.
         priority = min([_ROW, *(entry[0] for entry in under)])
-        entries.append((priority, _row_line(row), 'row'))
-        if row.get('landed_for_others'):
-            others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
-            entries.append((_DETAIL, _clip(f'      landed for others: {others}'), 'landed-for-others'))
-        entries.extend((_DETAIL, line, 'card') for line in _card_lines(doc, row, full, indent='      '))
+        entries.append((priority, _own_row(doc, table, row, str(row.get('scope') or ''), indent),
+                        'row'))
+        entries.extend(_row_detail(doc, row, full, indent))
         entries.extend(under)
-    header = (min(entry[0] for entry in entries if entry[2] == 'row'),
-              _clip(_group_header(label, active)), 'release')
-    if quiet:
-        if full:
-            entries.extend((_DETAIL, _row_line(row), 'row') for row in quiet)
-        else:
-            entries.append((_DETAIL, f'  +{_plural(len(quiet), "quiet scope")} (--full)', 'quiet-scope'))
-    return [header, *entries]
+    if quiet and not full:
+        entries.append((_ACTION, f'{indent}+{_plural(len(quiet), "quiet scope")} (--full)',
+                        'quiet-scope'))
+    return entries
 
 
-def _group_header(label, rows):
-    """A release's own rollup: its lanes' merges per window, plus open pull requests."""
-    spans = _windows_of(rows)
-    merged = [sum(int((row.get('windows') or ())[index].get('merged_product') or 0)
-                  for row in rows if index < len(row.get('windows') or ()))
-              for index in range(len(spans))]
-    open_prs = sum(int(row.get('open_prs') or 0) for row in rows)
-    wip = sum(int(row.get('in_progress_cards') or 0) for row in rows)
-    return f'{label:<34}{_cells(merged, 4)}   open {open_prs}   wip {wip}'
+def _row_detail(doc, row, full, indent):
+    """What the columns cannot carry: the pull request jamming a row, and borrowed work."""
+    entries = []
+    if row.get('jammed_by'):
+        entries.append((_URGENT, _clip(f'{indent}  jammed by {_short_ref(row["jammed_by"])}'),
+                        'jammed'))
+    if row.get('landed_for_others'):
+        others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
+        entries.append((_DETAIL, _clip(f'{indent}  landed for others: {others}'), 'landed-for-others'))
+    entries.extend((_DETAIL, line, 'card') for line in _card_lines(doc, row, full, indent + '  '))
+    return entries
 
 
-def _windows_of(rows):
-    for row in rows:
-        if row.get('windows'):
-            return row['windows']
-    return ()
-
-
-def _row_line(row, indent='  '):
-    merged = _cells(_series(row, 'merged_product'), 4) or DASH
-    return _clip(f'{indent}{str(row.get("state") or "?"):<9} {str(row.get("scope") or ""):<36}'
-                 f' {merged}  {_value(row.get("in_progress_cards")):>3}'
-                 f' {_value(row.get("open_prs")):>4} {_value(row.get("wakes")):>5}'
-                 f'  {age_text(row.get("last_heard_s"))}')
+def _card_row(as_of, name, state, point, indent=''):
+    """One card line: aged from ``checkpoint.at``, so no bare clock reads as an age."""
+    verdict = f'  {point["verdict"]}' if point.get('verdict') else ''
+    return _clip(f'{indent}{name:<14} {state:<12} {_age(point.get("at"), as_of):<9}'
+                 f' {point.get("evidence") or DASH}{verdict}')
 
 
 def _card_lines(doc, row, full, indent=''):
@@ -505,9 +777,9 @@ def _card_lines(doc, row, full, indent=''):
         card = cards.get(card_id)
         if card is None:
             continue
-        evidence = points[card_id][-1].get('evidence', '') if points.get(card_id) else ''
-        lines.append(_clip(f'{indent}{_card_name(card_id):<14} {str(card.get("state") or "?"):<12}'
-                           f' {evidence}'))
+        point = (points.get(card_id) or [{}])[-1]
+        lines.append(_card_row(doc.get('generated_at'), _card_name(card_id),
+                               str(card.get('state') or '?'), point, indent))
     return lines
 
 
@@ -515,18 +787,14 @@ def _card_lines(doc, row, full, indent=''):
 
 def _lane_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
+    table = _Table('PROJECT', _windows(doc))
     actions = _Actions(doc, full)
-    entries = _entries([
-        _lane_header(doc),
-        _field('Merged', _cells(_series(summary, 'merged_product'))
-               + f"   records {' / '.join(_series(summary, 'merged_records'))}"),
-        _field('Wakes', _cells([_value(counts.get('wakes'), bool(counts.get('partial')))
-                                for counts in summary.get('windows') or ()])
-               + f'   last heard {age_text(summary.get("last_heard_s"))}'
-                 f'   WIP {_value(summary.get("in_progress_cards"))}')], head=3)
+    head = [_view_header(doc), _field('Release', summary.get('parent') or NO_LANE),
+            *_summary_block(doc)]
+    entries = _entries(head, head=len(head))
     entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
-    entries.extend(_project_entries(doc, full, actions))
+    entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
     entries.extend(_open_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
@@ -535,41 +803,39 @@ def _lane_view(doc, *, full, viewer):
     return _finish(_fit(entries, full))
 
 
-def _lane_header(doc):
-    summary = doc.get('summary') or {}
-    return _clip(f'{doc.get("scope")} · {str(summary.get("state") or "UNKNOWN").upper()}'
-                 f' · {summary.get("parent") or "no release"}'
-                 f' · as of {_stamp(doc.get("generated_at"), date=False)}')
-
-
-def _project_entries(doc, full, actions):
-    rows = [row for row in doc.get('children') or () if row.get('kind') == 'project']
-    entries = [(_KEEP, 'PROJECT', '')]
+def _project_entries(doc, table, full, actions):
+    """The lane's projects, in the rollup table's columns."""
+    rows = [row for row in doc.get('children') or () if row.get('kind') in ('project', 'task')]
+    entries = [(_KEEP, table.head(), '')]
     if not rows:
-        return entries + [(_KEEP, '  nothing', '')]
-    active = [row for row in rows if row.get('active', True)]
-    for row in (rows if full else active):
+        return entries + [(_KEEP, '  nothing under this lane', '')]
+    loud, quiet = _partition(rows)
+    for row in (rows if full else loud):
         under = actions.under(row, '      ')
-        entries.append((min([_ROW, *(entry[0] for entry in under)]), _project_row(doc, row), 'row'))
+        entries.append((min([_ROW, *(entry[0] for entry in under)]), _project_row(doc, table, row),
+                        'row'))
+        entries.append((_DETAIL, _project_detail(doc, row), 'detail'))
         entries.extend(under)
-    if len(rows) > len(active) and not full:
-        entries.append((_DETAIL, f'  +{_plural(len(rows) - len(active), "quiet scope")} (--full)',
-                        'quiet-scope'))
+    if quiet and not full:
+        entries.append((_QUIET, f'  +{_plural(len(quiet), "quiet scope")} (--full)', 'quiet-scope'))
     return entries
 
 
-def _project_row(doc, row):
-    """``STARTED``/``WIP``/``MERGED``/``OPEN``/``VERDICTS``; borrowed rows say so."""
-    widest = row.get('windows')[-1] if row.get('windows') else {}
+def _project_row(doc, table, row):
+    """One project's row; a borrowed row says whose work it moved."""
     label = str(row.get('scope') or '').removeprefix('project:')
     if row.get('parent') and row.get('parent') != doc.get('scope'):
         label += ' (for others)'
-    return _clip(f'  {label:<23} started {_compact(_series(row, "cards_started"))}'
-                 f'   wip {_value(row.get("in_progress_cards"))}'
-                 f'   merged {_compact(_series(row, "merged_product"))}'
-                 f'   open {_value(row.get("open_prs"))}'
-                 f'   ACCEPT {widest.get("verdicts_accept", 0)}'
-                 f' · HOLD {widest.get("verdicts_hold", 0)}')
+    return _own_row(doc, table, row, label)
+
+
+def _project_detail(doc, row):
+    """What the columns cannot carry: cards started and the verdicts the window returned."""
+    widest = row.get('windows')[-1] if row.get('windows') else {}
+    partial = bool(widest.get('partial'))
+    return _clip(f'      started {_compact(_started(row, bool(doc.get("started_known", True))))}'
+                 f'   ACCEPT {_value(widest.get("verdicts_accept"), partial)}'
+                 f' · HOLD {_value(widest.get("verdicts_hold"), partial)}')
 
 
 def _open_entries(doc, full, actions):
@@ -577,18 +843,49 @@ def _open_entries(doc, full, actions):
     if not rows:
         return [(_KEEP, 'OPEN  none', '')]
     entries = [(_KEEP, f'OPEN  {_plural(len(rows), "pull request")}', '')]
-    shown = rows if full else rows[:LANDED_LIMIT]
+    shown = rows if full else rows[:OPEN_LIMIT]
     for row in shown:
-        age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
-        flags = ' draft' if row.get('draft') else ''
-        entries.append((_ROW, _clip(f'  {_short_ref(row.get("id"))}  {age:<7}{flags}'
-                                    f'  {row.get("note") or "waiting"}', WIDTH - 2), 'pull request'))
-        under, _ = actions.about(lambda item: row.get('id') == item['ref'] or any(
-            p['kind'] == 'pr' and p['target'] == row.get('id') for p in item['proofs']), '    ')
+        entries.append((_ROW, _open_line(doc, row), 'pull request'))
+        under, _ = actions.about(lambda item, ref=row.get('id'): ref == item['ref'] or any(
+            proof['kind'] == 'pr' and proof['target'] == ref for proof in item['proofs']), '    ')
         entries.extend(under)
     if len(rows) > len(shown):
-        entries.append((_DETAIL, f'  +{len(rows) - len(shown)} more (--full)', ''))
+        entries.append((_DETAIL, f'  +{len(rows) - len(shown)} more (--full)', 'pull request'))
     return entries
+
+
+def _open_line(doc, row):
+    """One pull request: its age, its one plain label, and the rest of its own note."""
+    age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
+    return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {_review_label(row):<{LABEL_W}}'
+                 f' {_note_rest(row)}', WIDTH - 2)
+
+
+def _review_label(row):
+    """One plain label for a pull request's review state — never ``draft draft``."""
+    state = str(row.get('review_state') or '')
+    if state == 'waiting_on_owner':
+        login = _login(row)
+        return f'waiting on @{login}' if login else 'waiting on owner'
+    if state:
+        return REVIEW_LABELS.get(state, '')
+    return 'draft' if row.get('draft') else ''
+
+
+def _login(row):
+    """The ``@login`` a pull request's own note names, when it names one."""
+    match = _LOGIN.search(str(row.get('note') or ''))
+    return match.group(1) if match else ''
+
+
+def _note_rest(row):
+    """A note without the clause its label already states, so nothing is read twice."""
+    note = str(row.get('note') or '').strip()
+    for separator in (':', '\u00b7'):
+        head, found, rest = note.partition(separator)
+        if found and rest.strip():
+            return rest.strip()
+    return note
 
 
 def _blocked_entries(doc, full, actions):
@@ -607,7 +904,7 @@ def _blocked_entries(doc, full, actions):
                      f'  {row.get("summary")}{mark}', WIDTH - 2)
         receipt = row.get('receipt')
         under = [] if row.get('resolved') else actions.about_stall(
-            lambda item: bool(receipt) and item['ref'] == receipt, '    ')
+            lambda item, ref=receipt: bool(ref) and item['ref'] == ref, '    ')
         entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'block'))
         entries.extend(under)
     return entries
@@ -617,20 +914,13 @@ def _blocked_entries(doc, full, actions):
 
 def _project_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
-    widest = (_windows(doc) or (DASH,))[-1]
-    counts = summary.get('windows')[-1] if summary.get('windows') else {}
-    state = str(summary.get('state') or 'UNKNOWN').upper()
-    head = f'{doc.get("scope")} · {state} ({widest}) · {summary.get("parent") or "no lane"}'
-    blocked = sum(1 for row in doc.get('blockers') or () if not row.get('resolved'))
-    lines = [_clip(head)]
-    lines.append(f'Merged {widest}: {counts.get("merged_product", 0)} product'
-                 f' · {counts.get("merged_records", 0)} records'
-                 f'   In progress {_value(summary.get("in_progress_cards"))}'
-                 f'   Open PRs {_value(summary.get("open_prs"))}'
-                 f'   Blockers {blocked}')
+    table = _Table('PROJECT', _windows(doc))
     actions = _Actions(doc, full)
+    lines = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
+             _own_row(doc, table, summary, str(doc.get('scope') or ''))]
+    lines.extend(_summary_block(doc, merged=False))
     cards = list(doc.get('cards') or ())
-    watched = {s for item in actions.rows.values() for s in item['on_scopes']}
+    watched = {scope for item in actions.rows.values() for scope in item['on_scopes']}
     shown = cards if full else [card for card in cards
                                 if card.get('state') != 'landed' or card.get('id') in watched] or cards
     # What concerns one card prints under it; the rest sits under the head.
@@ -643,6 +933,7 @@ def _project_view(doc, *, full, viewer):
     lines.extend(_checkpoint_table(doc, shown, actions))
     lines.extend(line for _, line, _ in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))
+    lines.extend(line for _, line, _ in _open_entries(doc, full, actions))
     lines.extend(line for _, line, _ in _blocked_entries(doc, full, actions))
     lines.extend(_gap_lines(doc, full))
     return _finish(lines)
@@ -650,16 +941,15 @@ def _project_view(doc, *, full, viewer):
 
 def _checkpoint_table(doc, shown, actions):
     cards = list(doc.get('cards') or ())
-    lines = ['CARD / STATE / EVIDENCE']
+    lines = ['CARD / STATE / AGE / EVIDENCE']
     if not cards:
         return lines + [f'  nothing read   Ticked {UNKNOWN}']
     latest = _evidence(doc)
     for card in shown:
         point = (latest.get(card.get('id')) or [{}])[-1]
-        verdict = f'  {point["verdict"]}' if point.get('verdict') else ''
-        lines.append(_clip(f'  {_card_name(card.get("id")):<14} {str(card.get("state") or "?"):<12}'
-                           f' {point.get("evidence") or DASH}{verdict}'))
-        under, _ = actions.about(lambda item: card.get('id') in item['on_scopes'], '    ')
+        lines.append(_card_row(doc.get('generated_at'), _card_name(card.get('id')),
+                               str(card.get('state') or '?'), point, '  '))
+        under, _ = actions.about(lambda item, cid=card.get('id'): cid in item['on_scopes'], '    ')
         lines.extend(line for _, line, _ in under)
     if len(cards) > len(shown):
         lines.append(f'  +{len(cards) - len(shown)} landed (--full)')
@@ -686,7 +976,8 @@ def _stale_entries(doc, actions):
                      f' {_short_ref(wait.get("ref"))},'
                      f' merged {_stamp(wait.get("merged_at"))} \u2192 update record')
         under = actions.about_stall(
-            lambda item: item['ref'] == wait.get('ref') and scope in item['on_scopes'], '    ')
+            lambda item, ref=wait.get('ref'), scope=scope: item['ref'] == ref
+            and scope in item['on_scopes'], '    ')
         entries.append((min([_ROW, *(entry[0] for entry in under)]), line, 'stale wait'))
         entries.extend(under)
     return entries
