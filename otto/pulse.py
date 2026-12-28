@@ -260,11 +260,15 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
                 continue
             if c.role == 'control':
                 control += c.id in accepted_ids
-            else:
-                accepted += c.id in accepted_ids
-                output[c.step.replace('-', '_')].append(c.id)
-                if not c.scope:
-                    unattributed.append(c.id)
+                continue
+            if c.step == 'in-review' and c.closed_at and c.closed_at < window.end:
+                # A pull request closed without advancing the trunk is neither output nor
+                # standing review, whatever the reader's surface label calls it.
+                continue
+            accepted += c.id in accepted_ids
+            output[c.step.replace('-', '_')].append(c.id)
+            if not c.scope:
+                unattributed.append(c.id)
         moved = any(output.values())
         pending = [c for c in reviews.values() if selected == graph.workspace or c.scope in included]
         oldest = min((c.at for c in pending), default=None)
@@ -426,17 +430,24 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
         errors.append(error)
     options = dict(scope=scope, changes=changes, waits=waits, cadence=cadence,
                    effort_known=record.is_file() and not error)
+    # `Changed` is a stateless `--at` diff between two observation instants, so
+    # only an explicit `--at` asks for the preceding window. A plain read has no
+    # prior instant to diff against and must not invent one.
+    compare = bool(historical)
     historical = snapshot is not None and historical and snapshot.identity.observed_at != end
     if historical:
         errors.append('dispatch reader cannot reconstruct the requested instant')
     current_errors = tuple(errors)
-    # A live-only reader cannot establish historical readiness. Do not copy
-    # today's task/holder states into the previous window.
-    old = dispatch(previous.end) if snapshot and not historical else None
-    if old and old.identity.observed_at != previous.end:
-        old = None
-    slots, faults = pulse_slots(ticks, previous, cadence, adherence)
-    before = build_pulse(graph, previous, snapshot=old, errors=errors, slots=slots, faults=faults, **options)
+    before = None
+    if compare:
+        # A live-only reader cannot establish historical readiness. Do not copy
+        # today's task/holder states into the previous window.
+        old = dispatch(previous.end) if snapshot and not historical else None
+        if old and old.identity.observed_at != previous.end:
+            old = None
+        slots, faults = pulse_slots(ticks, previous, cadence, adherence)
+        before = build_pulse(graph, previous, snapshot=old, errors=errors, slots=slots,
+                             faults=faults, **options)
     slots, faults = pulse_slots(ticks, current, cadence, adherence)
     return build_pulse(graph, current, snapshot=None if historical else snapshot, errors=current_errors,
                        slots=slots, faults=faults, previous=before, **options)
@@ -450,9 +461,11 @@ def render_pulse(report):
         state += ', NOTHING LANDED'
     lines = [f"{state} · {report['scope']} · {report['window']['start']} → {report['window']['end']}"]
     if not report['coverage']['complete']:
-        lines.append('Partial coverage: ' + ('; '.join(report['coverage']['errors']) or
-                                             'flow, attribution or schedule unavailable'))
-    lines.append('Output: ' + ' · '.join(f"{len(output[step.replace('-', '_')])} {step}" for step in STEPS))
+        lines.append('Partial coverage: ' + _coverage_line(report['coverage']['errors']))
+    totals = ' · '.join(f"{len(output[step.replace('-', '_')])} {step}" for step in STEPS)
+    if output['unattributed']:
+        totals += f" ({len(output['unattributed'])} unattributed)"
+    lines.append('Output: ' + totals)
     if report['scope'].startswith(('project:', 'task:')):
         for step in ('in_progress', 'accepted', 'live'):
             for key in output[step]:
@@ -468,11 +481,30 @@ def render_pulse(report):
         lines.append('Waiting, no recorded cause: ' + ', '.join(report['unexplained_waits']))
     for child in report['children']:
         lines.append(f"{child['scope']} · {child['verdict']}")
-    for review in report['reviews']:
+    for review in report['reviews'][:5]:
         lines.append(f"{review['id']} · in review since {review['since']} · accept or return")
+    if len(report['reviews']) > 5:
+        lines.append(f"+{len(report['reviews']) - 5} more in review")
     for alert in report['alerts']:
-        lines.append(alert['name'] + ': ' + ' '.join(f'{k}={v}' for k, v in alert.items() if k != 'name'))
+        lines.append(alert['name'] + ': ' + ' '.join(
+            f'{key}={_short(value)}' for key, value in alert.items() if key != 'name'))
     cost = 'unknown cost' if effort['cost_usd'] is None else f"${effort['cost_usd']:.2f}"
     wakes = effort['wakes'] if effort['wakes'] is not None else 'unknown'
     lines.append(f"Effort: {wakes} wakes · {cost} · {effort['control_accepted']} control accepted")
     return '\n'.join(lines)
+
+
+def _coverage_line(errors, limit=3):
+    """The partial-coverage detail, bounded so a wide window cannot flood the render."""
+    if not errors:
+        return 'flow, attribution or schedule unavailable'
+    detail = '; '.join(errors[:limit])
+    return detail + (f' (+{len(errors) - limit} more)' if len(errors) > limit else '')
+
+
+def _short(value, limit=4):
+    """Bound an alert field so one wide diff cannot flood the human render."""
+    if isinstance(value, (list, tuple)) and len(value) > limit:
+        return f'{len(value)} [' + ', '.join(str(item) for item in value[:limit]) + \
+               f', +{len(value) - limit} more]'
+    return value

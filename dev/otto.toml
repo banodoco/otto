@@ -12,6 +12,14 @@ tag = "v0.5.0"
 name = "otto-dev"
 skill_namespace = "otto-dev-"
 
+# UP-5: declare this repository's pull-request role once, so `otto pulse` reads
+# Otto's own progress from deliverable changes and never counts a planning-record
+# commit (`dev/**`) as product output. The default role is `deliverable`; the
+# `control` globs name the paths whose changes are control, not product.
+[[repos]]
+ref = "banodoco/otto"
+control = ["dev/**"]
+
 # Publish Otto development roles and procedures under the workspace namespace.
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"

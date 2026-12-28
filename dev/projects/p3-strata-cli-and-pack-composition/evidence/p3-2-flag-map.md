@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records 148 verb paths including the root and the `board repair-root` and `board reset-reserved` additions.
+This table records 161 verb paths including the root, the `board repair-root` and `board reset-reserved` additions, and UP-5's `task-events sync|emit|show`.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
@@ -144,6 +144,10 @@ The mechanical allowlist checks the full current parser.
 | `task flow` | `scope` | `--at`, `--json`, `--window-seconds` | output |
 | `task pulse` | `scope` | `--at`, `--full`, `--hours`, `--json`, `--window-seconds` | output |
 | `task queue` | `scope` | `--at`, `--json`, `--owed-by`, `--window-seconds` | output |
+| `task-events` | — | — | — |
+| `task-events sync` | — | `--json`, `--plan`, `--remote`, `--repo` | output, path/state |
+| `task-events emit` | — | `--actor`, `--board`, `--commit`, `--json`, `--kind`, `--meta`, `--plan`, `--reason`, `--remote`, `--repo`, `--route`, `--task` | role/actor, output, path/state |
+| `task-events show` | — | `--json`, `--plan`, `--repo` | output, path/state |
 | `wake-role` | — | `--account`, `--at`, `--attempt-id`, `--board-issue`, `--cache-dir`, `--comment-id`, `--deploy-root`, `--envelope`, `--event-secret-file`, `--exit`, `--health-observations`, `--instance-id`, `--json`, `--lease-store`, `--ledger`, `--manifests`, `--operation-id`, `--reason`, `--repo`, `--role`, `--run`, `--session`, `--state-dir`, `--tail-limit`, `--trusted-sender`, `--ttl-seconds` | role/actor, output, path/state |
 | `lanes` | — | `--alert-command`, `--config`, `--control`, `--dry-run`, `--free-disk-gib`, `--json`, `--lane`, `--launch`, `--model`, `--resume`, `--session-root`, `--timeout`, `--workspace` | output |
 | `schedules` | `briefs` | `--default-check-in`, `--format`, `--json`, `--out` | output, path/state |
