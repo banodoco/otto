@@ -1,0 +1,98 @@
+# Otto declaration schema version; the installed package version is separate.
+version = 1
+
+# The Otto release this workspace is written for. CI installs this tag.
+[otto]
+commit = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
+tag = "v0.5.0"
+
+[workspace]
+name = "astrid-marketing"
+skill_namespace = "astrid-marketing-"
+
+# Record kinds. The table key is the stable kind; `name` is our word for it.
+
+[kinds.piece]
+# One editorial production (including a Made with Astrid package): projects/<slug>/README.md.
+name = "piece"
+files = ["projects/*/README.md"]
+id = { source = "parent" }
+fields = {Status = {type = "text", required = true}, Series = {type = "ref", ref = "series", required = true, relation = "in-series", role = "member"}, Channels = {type = "ref", ref = "channel", many = true, allow_empty = true, relation = "on-channel", role = "planned"}, Campaign = {type = "ref", ref = "campaign", allow_empty = true, relation = "in-campaign", role = "included"}}
+
+[kinds.project]
+# Work measured in rounds or steps: projects/<slug>/plan.md with inputs.md and
+# tasks.md (Otto's common pack). Loop projects add rounds.md and say
+# **Template:** loop. A project folder holds either a piece or a pack, not both.
+name = "project"
+folder = "projects"
+fields = {Campaign = {type = "ref", ref = "campaign", allow_empty = true, relation = "in-campaign", role = "included"}}
+
+[kinds.series]
+# A recurring format: what we make, length, voice, tone, default channels.
+name = "series"
+files = ["series/*/README.md"]
+id = { source = "parent" }
+fields = {Format = {type = "text", required = true}, Length = {type = "text", required = true}, Voice = {type = "text", required = true}, Tone = {type = "text", required = true}, "Default channels" = {type = "ref", ref = "channel", many = true, allow_empty = true, relation = "defaults-to", role = "default"}}
+
+[kinds.channel]
+# A destination: platform, owner, handle, specs, who may post.
+name = "channel"
+files = ["channels/[a-z]*.md"]
+fields = {Platform = {type = "text", required = true}, Owner = {type = "one_of", required = true, one_of = ["Astrid", "POM"]}, Handle = {type = "text", required = true}, "Aspect ratio" = {type = "text", required = true}, "Max length" = {type = "text", required = true}, "Who may post" = {type = "text", required = true}}
+
+[kinds.campaign]
+# An optional, dated push toward the goal.
+name = "campaign"
+files = ["campaigns/[a-z]*.md"]
+fields = {Status = {type = "text", required = true}, Dates = {type = "text", required = true}, Owner = {type = "text", required = true}}
+
+# Relations. Links point one way, upward: a piece or project names its series,
+# channels and campaign in its header; a series names its default channels.
+# The declared field bindings below and the tables exported by
+# scripts/candidate_adapter.py turn those header lines into these typed edges, so
+# `otto check` fails when a named series, channel or campaign does not exist.
+
+[[relation_kinds]]
+name = "in-series"
+sources = ["piece"]
+targets = ["series"]
+roles = ["member"]
+per_source = "at-most-one"
+per_target = "any"
+
+[[relation_kinds]]
+name = "on-channel"
+sources = ["piece"]
+targets = ["channel"]
+roles = ["planned"]
+per_source = "any"
+per_target = "any"
+
+[[relation_kinds]]
+name = "in-campaign"
+sources = ["piece", "project"]
+targets = ["campaign"]
+roles = ["included"]
+per_source = "at-most-one"
+per_target = "any"
+
+[[relation_kinds]]
+name = "defaults-to"
+sources = ["series"]
+targets = ["channel"]
+roles = ["default"]
+per_source = "any"
+per_target = "any"
+
+# Workspace code: the header-line reader, local checks and generated views.
+[adapters]
+module = "scripts/candidate_adapter.py"
+tables = "declared_tables"
+grandfather = "grandfather_boundary"
+
+[checks]
+register = "register_checks"
+
+[views]
+register = "register_views"
+hint = "run otto views generate"
