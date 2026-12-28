@@ -18,7 +18,7 @@ import tomllib
 
 from ..boards.boards import BoardFormatError, read_board, validate_body_form
 from ...checks import Check, LINK
-from ...config import load_workspace, read_declaration
+from ...config import RESERVED_NAMESPACE, load_workspace, read_declaration
 from ...ids import RecordRef
 from ...markdown import named_field_matches
 from ...records import load_records, live_lines
@@ -292,6 +292,11 @@ def _source_snapshot(workspace, source, target):
     No fetch, checkout, ref update, or execution of the advertised adapter.
     Any local adapter is already an explicitly trusted workspace policy; the
     snapshot uses an inert placeholder, never code from the selected commit.
+    The copied tree is the planning records, the local policy files, and the
+    workspace's vendored packs (``.otto/``): a declared ``[[packs]]`` entry
+    resolves the workspace's organisation and its project templates from those
+    bytes, so the snapshot's own ``load_workspace`` succeeds exactly as the
+    live root does.
     """
     adapter = workspace.config.adapters
     module = adapter.module if adapter else None
@@ -330,7 +335,13 @@ def _source_snapshot(workspace, source, target):
             continue
         path = PurePosixPath(full[len(prefix):])
         name = path.as_posix()
-        if name not in policy and path.suffix != ".md":
+        # The planning records (``*.md``), the policy files, and the workspace's
+        # vendored packs under the reserved namespace. A declared ``[[packs]]``
+        # entry resolves its organisation and project templates from those bytes,
+        # so ``load_workspace`` below reads the exact advertised tree, not a
+        # partial one.
+        if (name not in policy and path.suffix != ".md"
+                and not name.startswith(RESERVED_NAMESPACE + "/")):
             continue
         if path.is_absolute() or ".." in path.parts or metadata.split()[0] not in {b"100644", b"100755"}:
             raise ValueError(f"unverifiable planning source: {name}")
