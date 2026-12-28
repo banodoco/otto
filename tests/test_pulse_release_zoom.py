@@ -1,6 +1,7 @@
 """Release and card zooms read what the branches name, not only lane membership."""
 import unittest
 
+from otto.core.observations import JoinRecord
 from otto.dispatch_types import ScopeGraph
 from otto.policies import parse_policy
 from otto.pulse import build_pulse
@@ -115,6 +116,45 @@ class NarrowedReads(unittest.TestCase):
             narrowed, _ = reads(PULLS, BRANCHES, scope=scope)
             self.assertEqual(zoom(narrowed, scope)['output'], zoom(everything, scope)['output'],
                              f'{scope} reads a different answer when narrowed')
+
+
+class MaintenanceJoins(unittest.TestCase):
+    """An integration branch merged onward moves its release and counts as nothing new."""
+
+    CARD = pull(1, 'task/55/LS-20', base='release/19/plan-55', merged='2026-12-09T10:00:00Z',
+                updated='09:30')
+    PLAN = pull(2, 'release/19/plan-55', base='release/19/main', merged='10:00')
+    TRUNK = pull(3, 'release/19/main', base='main', merged='11:00')
+
+    def observe(self, rows, joins):
+        changes, errors = repository_changes(
+            Repository('org/app'), read_pages(rows), dates=tips, since=WINDOW.start, end=WINDOW.end,
+            graph=GRAPH, proofs={}, policies=POLICIES, joins=joins)
+        self.assertEqual(errors, [])
+        return changes
+
+    def merged(self, changes):
+        counts = build_pulse(GRAPH, end=WINDOW.end, windows=('3h',), changes=changes).summary.windows[0]
+        return counts.merged_product, counts.merged_release, counts.merged_main
+
+    def test_a_window_of_joins_alone_merges_nothing(self):
+        joins = []
+        changes = self.observe([self.PLAN, self.CARD], joins)
+        self.assertEqual(joins, [JoinRecord('org/app#2', 'org/app', '2026-12-10T10:00:00+00:00',
+                                            'release/19/plan-55', 'release/19/main', 'project:55')])
+        self.assertEqual([c.id for c in changes], ['org/app#1', 'org/app#1'])
+        self.assertEqual(self.merged(changes), (0, 0, 0))
+        self.assertEqual(changes, self.observe([self.PLAN, self.CARD], None))
+
+    def test_a_later_trunk_promotion_moves_the_constituent_and_adds_no_other(self):
+        joins = []
+        changes = self.observe([self.TRUNK, self.PLAN, self.CARD], joins)
+        self.assertEqual([(j.id, j.base, j.scope) for j in sorted(joins, key=lambda j: j.id)],
+                         [('org/app#2', 'release/19/main', 'project:55'),
+                          ('org/app#3', 'main', 'release:19')])
+        self.assertEqual([(c.id, c.step, c.promoted) for c in changes if c.step == 'live'],
+                         [('org/app#1', 'live', True)])
+        self.assertEqual({c.id for c in changes}, {'org/app#1'})
 
 
 #: Only project 32 declares a release train of its own, so a pull request on the

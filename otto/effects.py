@@ -849,12 +849,23 @@ class _BoardTransport:
             target = item.get("issue_url")
             expected_target = self.repository_url + "/issues/" + issue
         user = item.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
         if (not isinstance(item.get("html_url"), str)
                 or item["html_url"].lower() != url.lower()
                 or not isinstance(target, str) or target.lower() != expected_target.lower()
-                or not isinstance(user, dict) or not isinstance(user.get("login"), str)
-                or user["login"].lower() != spec.destination.poster
                 or item.get("body") != self.payload["body"]):
+            raise SendError("confirmation")
+        if not isinstance(login, str) or login.lower() != spec.destination.poster:
+            # A GitHub App's installation token posts as its canonical
+            # ``<slug>[bot]`` login, so a bare configured poster can never
+            # match. That one misconfiguration names itself across the transport
+            # boundary; the send is still refused, never confirmed for another
+            # identity, and its row stays ``attempted``.
+            poster = spec.destination.poster
+            if (isinstance(poster, str) and isinstance(login, str)
+                    and not poster.endswith("[bot]")
+                    and login.lower() == poster.lower() + "[bot]"):
+                raise SendError("poster-mismatch")
             raise SendError("confirmation")
         if self.issues:
             labels = item.get("labels")

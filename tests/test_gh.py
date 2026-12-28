@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -437,6 +439,225 @@ class ImmutableReadTests(GhTestCase):
         spent = len(self.calls())
         gh.RepositoryBatch(REPOSITORY).files([7], 1)
         self.assertEqual(len(self.calls()), spent + 1)
+
+
+class CheckSeam:
+    """A ``gh`` answering one GraphQL check query, or refusing it and answering REST."""
+
+    def __init__(self, graphql=None, *, rest=None, hang=0.0):
+        self.graphql, self.rest, self.hang = graphql, rest, hang
+        self.queries, self.gets = [], []
+        self.lock = threading.Lock()
+
+    def __call__(self, command, text=""):
+        if command[-1] == "graphql":
+            with self.lock:
+                self.queries.append(json.loads(text)["query"])
+            if self.graphql is None:
+                return subprocess.CompletedProcess(command, 4, "", "refused")
+            body = self.graphql
+            return subprocess.CompletedProcess(command, int("errors" in body), json.dumps(body), "")
+        with self.lock:
+            self.gets.append(command[-1])
+        time.sleep(self.hang)
+        return subprocess.CompletedProcess(
+            command, 0, "HTTP/2.0 200\n\n" + json.dumps(self.rest(command[-1])), "")
+
+
+def check_run(name, conclusion, *, at="2026-12-10T10:00:00Z", status="COMPLETED", workflow=11):
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
+            "startedAt": at, "completedAt": at if status == "COMPLETED" else None,
+            "checkSuite": {"app": {"slug": "github-actions"},
+                           "workflowRun": {"workflow": {"databaseId": workflow, "name": "Tests"}}}}
+
+
+def checked_commit(sha, state, *nodes, more=False):
+    return {"oid": sha, "statusCheckRollup": {
+        "state": state, "contexts": {"pageInfo": {"hasNextPage": more}, "nodes": list(nodes)}}}
+
+
+class BranchCheckTests(GhTestCase):
+    SHA, OTHER = "a" * 40, "b" * 40
+
+    def read_checks(self, refs, seam, seconds=30.0):
+        # A budget is kept per credential scope for the process, so each test has its own.
+        return gh.branch_checks(refs, deadline=time.monotonic() + seconds, run=seam,
+                                scope=self.id())
+
+    def test_one_query_reads_every_repository_and_a_failed_alias_leaves_the_rest(self):
+        legacy = {"__typename": "StatusContext", "context": "cla", "state": "SUCCESS",
+                  "createdAt": "2026-12-10T09:00:00Z"}
+        commit = checked_commit(self.SHA, "SUCCESS", check_run("unit", "SUCCESS"), legacy)
+        seam = CheckSeam({"data": {"rateLimit": {"cost": 1, "remaining": 4999},
+                                   "r0": {"c0": {"target": commit}, "c1": None}, "r1": None},
+                          "errors": [{"path": ["r1"], "message": "not found"}]})
+        answers = self.read_checks([("org/app", "main"), ("org/app", "release/1/gone"),
+                                    ("org/private", self.OTHER), ("not a repo", "main")], seam)
+        self.assertEqual(len(seam.queries), 1)
+        main_head = answers["org/app", "main"]
+        self.assertEqual((main_head.sha, main_head.state, main_head.complete),
+                         (self.SHA, "SUCCESS", True))
+        self.assertEqual([(c.kind, c.app_slug, c.workflow_id, c.name) for c in main_head.contexts],
+                         [("check_run", "github-actions", "11", "unit"), ("status", "", "", "cla")])
+        for key in (("org/app", "release/1/gone"), ("org/private", self.OTHER),
+                    ("not a repo", "main")):
+            with self.subTest(key=key):
+                self.assertEqual((answers[key].state, answers[key].complete), (None, False))
+        self.assertEqual((answers["org/private", self.OTHER].branch,
+                          answers["org/private", self.OTHER].sha), ("", self.OTHER))
+
+    def test_a_truncated_or_partly_denied_list_proves_red_but_never_green(self):
+        green, red = check_run("unit", "SUCCESS"), check_run("lint", "FAILURE")
+        seam = CheckSeam({"data": {"r0": {
+            "c0": checked_commit(self.SHA, "SUCCESS", green, more=True),
+            "c1": checked_commit(self.OTHER, "FAILURE", red, more=True),
+            "c2": checked_commit("c" * 40, "SUCCESS", green, None)}},
+            "errors": [{"path": ["r0", "c2", "statusCheckRollup"], "message": "denied"}]})
+        answers = self.read_checks(
+            [("org/app", self.SHA), ("org/app", self.OTHER), ("org/app", "c" * 40)], seam)
+        self.assertEqual([(a.state, a.complete) for a in answers.values()],
+                         [(None, False), ("FAILURE", False), (None, False)])
+
+    def test_cancelled_and_stale_runs_are_neither_red_nor_green(self):
+        cancelled, stale = check_run("e2e", "CANCELLED"), check_run("docs", "STALE")
+        seam = CheckSeam({"data": {"r0": {
+            "c0": checked_commit(self.SHA, "FAILURE", cancelled, stale,
+                                 check_run("skipped", "SKIPPED")),
+            "c1": checked_commit(self.OTHER, "FAILURE", cancelled,
+                                 check_run("unit", "TIMED_OUT", at="2026-12-10T11:00:00Z"),
+                                 check_run("lint", "FAILURE", at="2026-12-10T08:00:00Z"))}}})
+        answers = self.read_checks([("org/app", self.SHA), ("org/app", self.OTHER)], seam)
+        quiet, red = answers.values()
+        self.assertEqual((quiet.state, quiet.failing, quiet.observed_red_at), (None, (), None))
+        self.assertEqual([c.state for c in quiet.contexts], [None, None, "SUCCESS"])
+        self.assertEqual((red.state, red.failing, red.observed_red_at),
+                         ("FAILURE", ("unit", "lint"), "2026-12-10T08:00:00Z"))
+
+    def rest(self, endpoint):
+        path = endpoint.split("?")[0]
+        sha = self.SHA if "/heads/" in path else path.split("/")[-2]
+        if path.endswith("/status"):
+            return {"sha": sha, "state": "failure", "total_count": 1,
+                    "statuses": [{"context": "deploy", "state": "failure",
+                                  "updated_at": "2026-12-10T09:00:00Z"}]}
+        return {"total_count": 1, "check_runs": [
+            {"name": "unit", "status": "completed", "conclusion": "success",
+             "app": {"slug": "github-actions"}, "completed_at": "2026-12-10T10:00:00Z"}]}
+
+    def test_a_refused_host_reads_both_surfaces_of_one_sha_under_a_hard_cap(self):
+        seam = CheckSeam(rest=self.rest)
+        refs = [("org/app", "release/1/main")] + [("org/app", f"{n:040x}") for n in range(1, 10)]
+        answers = self.read_checks(refs, seam)
+        self.assertEqual((len(seam.queries), len(seam.gets)), (1, 12))
+        base = answers["org/app", "release/1/main"]
+        self.assertEqual((base.sha, base.branch, base.state, base.complete, base.failing),
+                         (self.SHA, "release/1/main", "FAILURE", True, ("deploy",)))
+        self.assertIn(f"/repos/org/app/commits/{self.SHA}/check-runs?per_page=100", seam.gets)
+        self.assertEqual(sum(answer.complete for answer in answers.values()), 6)
+        self.assertEqual([answers[key].state for key in refs[6:]], [None] * 4)
+
+    def test_a_hung_read_answers_unread_at_the_deadline(self):
+        seam = CheckSeam(rest=self.rest, hang=20)
+        started = time.monotonic()
+        answers = self.read_checks([("org/app", n * 40) for n in "abcde"], seam, seconds=1.5)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual({(a.state, a.complete) for a in answers.values()}, {(None, False)})
+        self.assertEqual(len(seam.gets), 2)  # the two in flight; none is queued behind them
+
+    def test_no_gh_process_outlives_the_deadline(self):
+        (self.root / "gh").write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+        gh._DEADLINE.at = time.monotonic() + 1.5
+        self.addCleanup(delattr, gh._DEADLINE, "at")
+        started = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "could not complete"):
+            gh._run(["gh", "api", "--hostname", "github.com", "/x"])
+        self.assertLess(time.monotonic() - started, 5)
+
+
+class ActivityTests(GhTestCase):
+    SINCE = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+
+    def pages(self, *pages):
+        """A ``gh`` serving ``pages`` of the activity log, each linking the next."""
+        calls = []
+
+        def run(command, text=""):
+            calls.append(command[-1])
+            at = int(command[-1].partition("after=")[2] or 0)
+            link = (f'Link: <https://api.github.com/repositories/1/activity?after={at + 1}>; '
+                    'rel="next"\n' if at + 1 < len(pages) else "")
+            if pages[at] is None:
+                return subprocess.CompletedProcess(command, 1, "HTTP/2.0 502\n\n{}", "")
+            return subprocess.CompletedProcess(
+                command, 0, f"HTTP/2.0 200\n{link}\n{json.dumps(pages[at])}", "")
+        return run, calls
+
+    def event(self, number, ref="refs/heads/task/x", at="10:00", day=10, kind="push"):
+        return {"id": number, "ref": ref, "before": "0" * 40, "after": f"{number:040x}",
+                "activity_type": kind, "timestamp": f"2026-12-{day:02}T{at}:00Z"}
+
+    def test_pages_are_read_back_to_the_window_and_answered_oldest_first(self):
+        run, calls = self.pages(
+            [self.event(5, at="12:00", kind="force_push"), self.event(4, "refs/tags/v1")],
+            [self.event(3, "refs/heads/release/1/main", kind="pr_merge"), self.event(2, day=9)],
+            [self.event(1, day=8)])
+        batch = gh.RepositoryBatch(REPOSITORY, run=run, scope="test")
+        snapshot = batch.activity(self.SINCE, 5)
+        self.assertTrue(snapshot.complete)
+        self.assertEqual([(r.event_id, r.ref, r.activity_type) for r in snapshot.records],
+                         [("3", "release/1/main", "pr_merge"), ("5", "task/x", "force_push")])
+        self.assertEqual(len(calls), 2)
+        # The branch listing reads the same log, and spends nothing more on it.
+        batch.branches(self.SINCE, 5)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_cut_or_failed_log_is_incomplete_and_keeps_what_was_read(self):
+        for pages, cap, expected in (
+                (([self.event(2)], [self.event(1)]), 1, ["2"]),
+                (([self.event(2)], None), 5, ["2"]),
+                ((None,), 5, [])):
+            with self.subTest(cap=cap, expected=expected):
+                run, _ = self.pages(*pages)
+                snapshot = gh.RepositoryBatch(REPOSITORY, run=run, scope="test").activity(
+                    self.SINCE, cap)
+                self.assertFalse(snapshot.complete)
+                self.assertEqual([r.event_id for r in snapshot.records], expected)
+
+
+class PullHeadTests(GhTestCase):
+    def test_graphql_rows_date_their_head_and_name_their_merge_commit(self):
+        node = {"number": 7, "title": "t", "url": "u", "isDraft": False,
+                "createdAt": "2026-12-10T09:00:00Z", "updatedAt": "2026-12-10T10:00:00Z",
+                "closedAt": None, "mergedAt": None, "mergeCommit": {"oid": "c" * 40},
+                "headRefName": "b", "headRefOid": "a" * 40, "baseRefName": "main",
+                "headRepository": None, "author": None, "mergedBy": None, "mergeable": "UNKNOWN",
+                "reviewDecision": None, "reviewRequests": {"nodes": []},
+                "commits": {"nodes": [{"commit": {"committedDate": "2026-12-09T08:00:00Z",
+                                                  "statusCheckRollup": None}}]}}
+        row = gh._pull_row(node)
+        self.assertEqual((row["head_committed_at"], row["head"]["sha"], row["merge_commit_sha"]),
+                         ("2026-12-09T08:00:00Z", "a" * 40, "c" * 40))
+
+    def test_rest_checks_are_read_failure_first_and_only_for_recently_active_pulls(self):
+        rows = [{"number": number, "head": {"sha": letter * 40, "ref": letter},
+                 "updated_at": f"2026-12-{day:02}T10:00:00Z",
+                 "requested_reviewers": [{"login": "owner"}]}
+                for number, letter, day in ((1, "a", 20), (2, "b", 13), (3, "c", 12))]
+        calls = []
+
+        def run(command, text=""):
+            if command[-1] == "graphql":
+                return subprocess.CompletedProcess(command, 4, "", "refused")
+            calls.append(command[-1])
+            body = rows if "/pulls?" in command[-1] else {"total_count": 1, "check_runs": [
+                {"status": "completed", "conclusion": "failure"}]}
+            return subprocess.CompletedProcess(command, 0, f"HTTP/2.0 200\n\n{json.dumps(body)}", "")
+
+        found = gh.RepositoryBatch(REPOSITORY, run=run, scope="test").review_states(1, [1, 2, 3])
+        self.assertEqual([found[n].get("check_state") for n in (1, 2, 3)],
+                         ["FAILURE", "FAILURE", None])
+        self.assertEqual(sorted(path.split("/commits/")[1] for path in calls if "/commits/" in path),
+                         [f"{letter * 40}/check-runs?per_page=100" for letter in "ab"])
 
 
 if __name__ == "__main__":

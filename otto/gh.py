@@ -20,6 +20,9 @@ it cheap, and both have a single home here:
   REST instead. There each REST read is a slow round trip, so `RepositoryBatch`
   answers pushed branches, commit dates, comparisons and changed files from a
   git mirror (`otto/git_mirror.py`) when git can fetch the repository in time.
+* The CI of many immutable commits across repositories is one more batched query,
+  `branch_checks`; over REST it is two reads a commit under a hard cap. Nothing
+  it starts outlives the deadline it was given.
 
 No more than `MAX_CONCURRENCY` `gh` processes run at once, however many threads
 are reading.
@@ -46,11 +49,13 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import git_mirror, github_budget as budget
+from .core.observations import ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext
 from .effects import _repository_name
 
 STATS = {"304": 0, "200": 0}
@@ -64,6 +69,12 @@ _REPORTED = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure",
 _GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 #: GitHub's REST comparison lists no more changed files than this.
 _REST_COMPARE_FILES = 300
+#: An open pull request this long without activity has no checks read over REST.
+_INACTIVE = timedelta(days=7)
+#: The deadline of the current thread's reads; see :func:`branch_checks`.
+_DEADLINE = threading.local()
+#: Seconds a request needs left before a deadline to be started at all.
+_MIN_REQUEST = 1.0
 _CACHE_SCOPES: dict[str, str] = {}
 # The scope probe (a `gh` CLI round trip) runs once, not once per reader.
 _CACHE_LOCK = threading.Lock()
@@ -225,14 +236,32 @@ if os.environ.get("OTTO_GH_CACHE_STATS") == "1":
     atexit.register(_report)
 
 
+def _time_left() -> float | None:
+    """Seconds until this thread's deadline; ``None`` when it has none."""
+    deadline = getattr(_DEADLINE, "at", None)
+    return None if deadline is None else deadline - time.monotonic()
+
+
 def _run(command, text=""):
-    """The single `gh` subprocess seam; tests replace it or preload a fake `gh`."""
+    """The single `gh` subprocess seam; tests replace it or preload a fake `gh`.
+
+    On a thread with a deadline, neither the wait for a slot nor the process
+    outlives it.
+    """
+    refusal = f"gh {' '.join(command[1:])} could not complete"
+    left = _time_left()
+    if not _IN_FLIGHT.acquire(timeout=None if left is None else max(0.0, left)):
+        raise ValueError(refusal)
     try:
-        with _IN_FLIGHT:
-            return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
-                                  timeout=_TIMEOUT, check=False)
+        left = _time_left()
+        if left is not None and left < _MIN_REQUEST:
+            raise ValueError(refusal)
+        return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
+                              timeout=_TIMEOUT if left is None else min(_TIMEOUT, left), check=False)
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f"gh {' '.join(command[1:])} could not complete") from exc
+        raise ValueError(refusal) from exc
+    finally:
+        _IN_FLIGHT.release()
 
 
 def _count(status: str) -> None:
@@ -516,9 +545,10 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
              control: bool, scope: str | None, partial: bool = False):
     """POST one GraphQL query, budgeted when ``operation`` names a dashboard read.
 
-    ``partial`` accepts an answer that carries the repository beside errors, for a
+    ``partial`` accepts an answer that carries any repository beside errors, for a
     batched query whose caller reports each missing alias itself. A ``gh`` that
-    will not send the query raises :class:`GraphQLRefused` before any retry.
+    will not send the query raises :class:`GraphQLRefused` before any retry. On a
+    thread with a deadline a failed reply is final, since a backoff would outlive it.
     """
     body = json.dumps({"query": query, "variables": variables})
     seam = run or _run
@@ -591,7 +621,9 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
         except ValueError:
             return None
         data = payload.get("data") if isinstance(payload, dict) else None
-        return payload if isinstance(data, dict) and data.get("repository") else None
+        answered = isinstance(data, dict) and any(
+            value for key, value in data.items() if key != "rateLimit")
+        return payload if answered else None
 
     if operation is None:
         result = probe()
@@ -607,6 +639,8 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
         if result.returncode:
             payload = usable(result)
             if payload is None:
+                if _time_left() is not None:
+                    return budget.Reply(422, {}, None)
                 # A throttle is named only on stderr and needs its long wait, unlike a 5xx.
                 if "rate limit" in (result.stderr or "").lower():
                     return budget.Reply(403, {}, {"message": result.stderr})
@@ -690,6 +724,228 @@ def _rest_commit_dates(repository: str, shas: list, **options) -> dict[str, str]
         return {sha: found for sha, found in zip(shas, pool.map(date, shas)) if found}
 
 
+#: GitHub's check run conclusions that fail a commit. ``CANCELLED`` and ``STALE``
+#: are neither a failure nor a pass.
+_CHECK_FAILED = frozenset({"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
+#: REST requests one :func:`branch_checks` call may make, two for each commit.
+_REST_CHECK_GETS = 12
+#: Commits one GraphQL query of :func:`branch_checks` asks about.
+_CHECK_BATCH = 50
+_COMMIT_CHECKS = """fragment Checks on Commit { oid statusCheckRollup { state contexts(first: 100) {
+  pageInfo { hasNextPage }
+  nodes {
+    __typename
+    ... on CheckRun { name status conclusion startedAt completedAt
+      checkSuite { app { slug } workflowRun { workflow { databaseId name } } } }
+    ... on StatusContext { context state createdAt }
+  }
+} } }"""
+
+
+def _check_word(reported) -> str | None:
+    """A rollup or commit status state as ``SUCCESS``, ``FAILURE``, ``PENDING`` or ``None``."""
+    word = _REPORTED.get(str(reported).upper())
+    return word.upper() if word else None
+
+
+def _run_context(name, app_slug, workflow, status, conclusion, observed_at) -> CheckContext:
+    """A check run; ``workflow`` is GraphQL's ``{databaseId, name}``, which REST cannot name."""
+    pending = status.upper() != "COMPLETED"
+    conclusion = "" if pending else (conclusion or "").upper()
+    state = ("PENDING" if pending else "SUCCESS" if conclusion in _GREEN
+             else "FAILURE" if conclusion in _CHECK_FAILED else None)
+    workflow = workflow or {}
+    return CheckContext("check_run", name, app_slug or "", str(workflow.get("databaseId") or ""),
+                        workflow.get("name") or "", state, conclusion, observed_at)
+
+
+def _status_context(name, reported, observed_at) -> CheckContext:
+    """A legacy commit status."""
+    return CheckContext("status", name, state=_check_word(reported),
+                        conclusion=str(reported).upper(), observed_at=observed_at)
+
+
+def _graphql_context(node: dict) -> CheckContext:
+    if node["__typename"] != "CheckRun":
+        return _status_context(node["context"], node["state"], node.get("createdAt"))
+    suite = node.get("checkSuite") or {}
+    return _run_context(node["name"], (suite.get("app") or {}).get("slug"),
+                        (suite.get("workflowRun") or {}).get("workflow"), node["status"],
+                        node.get("conclusion"), node.get("completedAt") or node.get("startedAt"))
+
+
+def _branch_check(key: tuple[str, str], sha: str = "", contexts=(), reported: str | None = None,
+                  complete: bool = False) -> BranchCheck:
+    """The :class:`BranchCheck` of ``key`` from the contexts read on ``sha``.
+
+    ``reported`` is GitHub's combined state of them, which also covers contexts
+    past the ones listed. Without ``complete`` the answer is never ``SUCCESS``.
+    """
+    repository, ref = key
+    pinned = _OID.fullmatch(ref) is not None
+    found = {context.state for context in contexts}
+    failed = [context for context in contexts if context.state == "FAILURE"]
+    # GitHub rolls a cancelled run up as a failure; alone it proves none.
+    if failed or reported == "FAILURE" and None not in found:
+        state = "FAILURE"
+    elif "PENDING" in found or reported == "PENDING":
+        state = "PENDING"
+    else:
+        state = "SUCCESS" if complete and found and None not in found else None
+    return BranchCheck(
+        repository, "" if pinned else ref, sha or (ref if pinned else ""), state, complete,
+        min((context.observed_at for context in failed if context.observed_at), default=None),
+        tuple(contexts), tuple(dict.fromkeys(context.name for context in failed)))
+
+
+def _graphql_branch_checks(answers: dict, keys: list, **options) -> None:
+    """Answer ``keys`` into ``answers`` with one query across their repositories."""
+    repositories: dict[str, list] = {}
+    for key in keys:
+        repositories.setdefault(key[0], []).append(key)
+    fields, aliases = [], {}
+    for at, (repository, held) in enumerate(repositories.items()):
+        owner, name = repository.split("/")
+        objects = []
+        for index, key in enumerate(held):
+            ref = key[1]
+            objects.append(
+                f"c{index}: object(oid: {json.dumps(ref)}) {{ ...Checks }}" if _OID.fullmatch(ref) else
+                f"c{index}: ref(qualifiedName: {json.dumps('refs/heads/' + ref)}) "
+                "{ target { ...Checks } }")
+            aliases[f"r{at}", f"c{index}"] = key
+        fields.append(f"r{at}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+                      f"{{ {' '.join(objects)} }}")
+    payload = _graphql(f"query {{ rateLimit {{ cost remaining resetAt }} {' '.join(fields)} }} "
+                       f"{_COMMIT_CHECKS}", {}, "branch checks", partial=True, **options)
+    data = payload["data"]
+    # An error under an alias leaves that commit's list short; one with no path, any of them.
+    tainted = {tuple(error.get("path") or ())[:2] for error in payload.get("errors") or ()}
+    for alias, key in aliases.items():
+        try:
+            commit = data[alias[0]][alias[1]]
+            if not _OID.fullmatch(key[1]):
+                commit = commit["target"]
+            sha = commit["oid"]
+            rollup = commit.get("statusCheckRollup")
+            nodes = rollup["contexts"]["nodes"] if rollup else []
+            complete = (not tainted & {(), alias[:1], alias} and all(nodes)
+                        and not (rollup and rollup["contexts"]["pageInfo"]["hasNextPage"]))
+            answers[key] = _branch_check(
+                key, sha, [_graphql_context(node) for node in nodes if node],
+                _check_word(rollup["state"]) if rollup else None, complete)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # unread
+
+
+def _rest_branch_check(answers: dict, key: tuple[str, str], get) -> None:
+    """Answer ``key`` over REST: the combined status pins the commit its check runs are read on."""
+    repository, ref = key
+    pinned = _OID.fullmatch(ref) is not None
+    head = ref if pinned else urllib.parse.quote(f"heads/{ref}", safe="/")
+    combined = get(f"/repos/{repository}/commits/{head}/status?per_page=100")
+    sha = combined["sha"]
+    if not _OID.fullmatch(sha) or pinned and sha != ref:
+        return
+    total = combined["total_count"]
+    statuses = [_status_context(row["context"], row["state"],
+                                row.get("updated_at") or row.get("created_at"))
+                for row in combined["statuses"]]
+    # With no statuses GitHub calls the combined state ``pending``.
+    reported = _check_word(combined["state"]) if total else None
+    answers[key] = _branch_check(key, sha, statuses, reported)  # kept if the runs cannot be read
+    checks = get(f"/repos/{repository}/commits/{sha}/check-runs?per_page=100")
+    runs = [_run_context(run["name"], (run.get("app") or {}).get("slug"), None, run["status"],
+                         run.get("conclusion"), run.get("completed_at") or run.get("started_at"))
+            for run in checks["check_runs"]]
+    complete = len(statuses) >= total and len(runs) >= checks["total_count"]
+    answers[key] = _branch_check(key, sha, runs + statuses, reported, complete)
+
+
+def _rest_branch_checks(answers: dict, keys: list, deadline: float, *, run, control: bool,
+                        scope: str) -> None:
+    """Answer ``keys`` in the order asked, two at a time, within the request cap."""
+    waiting, lock, gets = deque(keys), threading.Lock(), [_REST_CHECK_GETS]
+
+    def get(endpoint: str):
+        if deadline - time.monotonic() < _MIN_REQUEST:
+            raise ValueError("no time left to read")
+
+        def request():
+            reply = _rest_reply(endpoint, run, scope)
+            # A failed reply is final: the budget's backoff would outlive the deadline.
+            return reply if reply.status in (200, 304) else budget.Reply(422, reply.headers, None)
+
+        outcome = _credential(scope).read("pulse", request, control=control)
+        if not outcome.known:
+            raise GitHubUnavailable(f"gh read pulse incomplete: {outcome.reason}")
+        return outcome.payload
+
+    def work():
+        _DEADLINE.at = deadline
+        while True:
+            with lock:
+                if not waiting or gets[0] < 2:
+                    return
+                gets[0] -= 2
+                key = waiting.popleft()
+            try:
+                _rest_branch_check(answers, key, get)
+            except (AttributeError, KeyError, TypeError, OSError, RuntimeError, ValueError):
+                pass  # it stays as far as it was read
+
+    # Daemons: a hung read never holds up the process's exit.
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(min(2, len(keys)))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+
+def branch_checks(refs, *, deadline: float, run=None, control: bool = False,
+                  scope: str | None = None) -> dict[tuple[str, str], BranchCheck]:
+    """The CI of each ``(repository, ref)``, ``ref`` a branch name or a full commit sha.
+
+    This is :class:`~otto.core.observations.BranchChecksPort`. One GraphQL query
+    reads every commit, spending the ``pulse-graphql`` budget. Where GraphQL is
+    refused each commit is two REST reads of one sha, at most
+    ``_REST_CHECK_GETS`` of them in the order asked. A ref not read by
+    ``deadline``, a :func:`time.monotonic` instant, answers unread; the call
+    returns by then and raises for no single ref.
+    """
+    answers = {(repository, ref): _branch_check((repository, ref)) for repository, ref in refs}
+    readable = []
+    for key in answers:
+        try:
+            _repository_name(key[0])
+        except ValueError:
+            continue
+        readable.append(key)
+    if not readable or deadline - time.monotonic() < _MIN_REQUEST:
+        return answers
+
+    def read_all():
+        _DEADLINE.at = deadline
+        label = _cache_scope(scope)
+        for start in range(0, len(readable), _CHECK_BATCH):
+            if deadline - time.monotonic() < _MIN_REQUEST:
+                return
+            try:
+                _graphql_branch_checks(answers, readable[start:start + _CHECK_BATCH], run=run,
+                                       operation="pulse-graphql", control=control, scope=label)
+            except GraphQLRefused:
+                _rest_branch_checks(answers, readable[start:], deadline, run=run or _run,
+                                    control=control, scope=label)
+                return
+            except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+                continue  # unread
+
+    reader = threading.Thread(target=read_all, daemon=True)
+    reader.start()
+    reader.join(max(0.0, deadline - time.monotonic()))
+    return dict(answers)
+
+
 _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: [PullRequestState!]) {
   rateLimit { cost remaining resetAt }
   repository(owner: $owner, name: $name) {
@@ -697,7 +953,7 @@ _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: 
                  orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title url isDraft createdAt updatedAt closedAt mergedAt
+        number title url isDraft createdAt updatedAt closedAt mergedAt mergeCommit { oid }
         headRefName headRefOid baseRefName headRepository { nameWithOwner }
         author { login } mergedBy { login }%s
       }
@@ -710,7 +966,7 @@ _REVIEW_FIELDS = """
         mergeable reviewDecision
         reviewRequests(first: 20) { nodes { requestedReviewer {
           ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
 _MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
 #: Aliases per batched query: few requests, each well inside GitHub's time limit
 #: even for large file lists.
@@ -719,15 +975,18 @@ _BATCH = 25
 
 def _review_fields(node: dict) -> dict:
     """``requested_reviewers`` and ``mergeable`` as REST names them, with the review
-    decision and the head commit's ``SUCCESS``/``FAILURE``/``PENDING``/``None`` rollup.
+    decision, the head commit's ``SUCCESS``/``FAILURE``/``PENDING``/``None`` rollup and
+    its ``head_committed_at``, the commit's own time and never a push time.
 
     A requested team carries no login and is left out, as REST leaves it out of
     ``requested_reviewers``. ``mergeable`` is ``None`` while GitHub computes it.
     """
     commits = node["commits"]["nodes"]
-    rollup = commits[0]["commit"]["statusCheckRollup"] if commits else None
+    commit = commits[0]["commit"] if commits else {}
+    rollup = commit.get("statusCheckRollup")
     state = rollup and _REPORTED.get(rollup["state"])
     return {
+        "head_committed_at": commit.get("committedDate"),
         "requested_reviewers": [
             {"login": reviewer["login"]} for request in node["reviewRequests"]["nodes"]
             if (reviewer := request["requestedReviewer"]) and reviewer.get("login")],
@@ -749,6 +1008,7 @@ def _pull_row(node: dict) -> dict:
         "head": {"ref": node["headRefName"], "sha": node["headRefOid"],
                  "repo": {"full_name": home["nameWithOwner"]} if home else None},
         "base": {"ref": node["baseRefName"]},
+        "merge_commit_sha": (node.get("mergeCommit") or {}).get("oid"),
         "user": {"login": author["login"]} if author else None,
         "merged_by": {"login": merger["login"]} if merger else None,
     }
@@ -789,6 +1049,8 @@ class RepositoryBatch:
         self._lock = threading.Lock()
         #: A ``gh`` that refuses GraphQL is asked once for this batch, never per read.
         self._graphql_refused = False
+        #: The latest window start asked for, which is never after now.
+        self._since: datetime | None = None
 
     def _refused(self) -> bool:
         """Whether this host's ``gh`` refuses GraphQL, asked of it at most once."""
@@ -947,7 +1209,8 @@ class RepositoryBatch:
 
     def _with_checks(self, row: dict) -> dict:
         """``row`` with the ``check_state`` of its head's check runs and commit statuses
-        together, if it asks anyone for review; unread unless both are read."""
+        together, if it asks anyone for review; unread unless both are read, except
+        that a failing check run is a failure whatever the statuses say."""
         if not row.get("requested_reviewers"):
             return row
         try:
@@ -957,11 +1220,12 @@ class RepositoryBatch:
             found = {"PENDING" if run["status"] != "completed"
                      else "SUCCESS" if (run["conclusion"] or "").upper() in _GREEN else "FAILURE"
                      for run in runs}
-            statuses = self._get(f"{commit}/status?per_page=100")
-            # With no statuses GitHub calls the combined state ``pending``; otherwise it
-            # covers every context, those on unread pages too.
-            if statuses["total_count"]:
-                found.add(_REPORTED[statuses["state"].upper()].upper())
+            if "FAILURE" not in found:
+                statuses = self._get(f"{commit}/status?per_page=100")
+                # With no statuses GitHub calls the combined state ``pending``; otherwise it
+                # covers every context, those on unread pages too.
+                if statuses["total_count"]:
+                    found.add(_REPORTED[statuses["state"].upper()].upper())
             state = next((bad for bad in ("FAILURE", "PENDING") if bad in found), None)
             # Unread check-run pages could still hold a failure.
             if state is None and found and checks["total_count"] <= len(runs):
@@ -972,6 +1236,8 @@ class RepositoryBatch:
 
     def pulls(self, since: datetime, page_cap: int):
         """``(rows, status)`` of pull requests by newest activity, back to ``since``."""
+        self._since = max(self._since or since, since)
+
         def before_window(page):
             return all(datetime.fromisoformat(row["updated_at"].replace("Z", "+00:00")) < since
                        for row in page)
@@ -989,7 +1255,9 @@ class RepositoryBatch:
     def review_states(self, page_cap: int, numbers) -> dict:
         """``{number: open row}``; empty, leaving review state unread, when the listing fails.
 
-        A REST row lacks its head's check state, which is read only for ``numbers``.
+        A REST row lacks its head's check state, which is read only for those of
+        ``numbers`` active in the last week, and its ``head_committed_at``, which
+        only the mirror gives.
         """
         try:
             rows = {row["number"]: row for row in self.open_pulls(page_cap)[0]}
@@ -999,12 +1267,43 @@ class RepositoryBatch:
                      if (row := rows.get(number)) and "check_state" not in row
                      and row.get("requested_reviewers")]
         if unchecked:
+            unchecked = self._active(rows, unchecked)
+        if unchecked:
             def checked(number):
                 return self._once(("checks", number),
                                   functools.partial(self._with_checks, rows[number]))
             with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
                 rows.update(zip(unchecked, pool.map(checked, unchecked)))
+        self._date_heads(rows)
         return rows
+
+    def _active(self, rows: dict, numbers: list) -> list:
+        """``numbers`` without the pull requests provably inactive for a week.
+
+        The window start and the newest activity listed are both no later than now,
+        so a row a week older than either is that old whatever the time is.
+        """
+        def updated(row):
+            at = row.get("updated_at")
+            return datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None
+
+        latest = max(filter(None, (self._since, *map(updated, rows.values()))), default=None)
+        if latest is None:
+            return numbers
+        return [number for number in numbers
+                if (at := updated(rows[number])) is None or latest - at <= _INACTIVE]
+
+    def _date_heads(self, rows: dict) -> None:
+        """Add ``head_committed_at`` from the mirror to REST rows whose head it holds."""
+        if all("head_committed_at" in row for row in rows.values()) or not (local := self._local()):
+            return
+        try:
+            dates = local.pull_head_dates()
+        except git_mirror.MirrorError:
+            return
+        for number, row in rows.items():
+            if date := dates.get((row.get("head") or {}).get("sha")):
+                rows[number] = {**row, "head_committed_at": date}
 
     def branches(self, since: datetime, page_cap: int):
         """``(rows, complete)`` of the branches pushed since ``since``, at their latest head.
@@ -1020,9 +1319,7 @@ class RepositoryBatch:
             endpoint = f"/repos/{self.repository}/activity?per_page=100"
             complete = False
             for _ in range(page_cap):
-                events, endpoint = self._page(endpoint)
-                if not isinstance(events, list):
-                    raise ValueError(f"{self.repository}: invalid activity response")
+                events, endpoint = self._activity_page(endpoint)
                 for event in events:
                     if datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")) < since:
                         complete = True
@@ -1037,6 +1334,46 @@ class RepositoryBatch:
             return ([{"name": branch, "commit": {"sha": sha}}
                      for branch, sha in heads.items() if sha], complete)
         return self._once(("branches", since, page_cap), load)
+
+    def _activity_page(self, endpoint: str):
+        """``(events, next endpoint)`` of one activity page, newest first, read once."""
+        def load():
+            events, following = self._page(endpoint)
+            if not isinstance(events, list):
+                raise ValueError(f"{self.repository}: invalid activity response")
+            return events, following
+        return self._once(("activity-page", endpoint), load)
+
+    def activity(self, since: datetime, page_cap: int) -> ActivitySnapshot:
+        """The branch updates since ``since``, oldest first, from the activity log.
+
+        It is incomplete, never an error, when a page cannot be read or ``page_cap``
+        pages do not reach back to ``since``; what was read is still returned.
+        """
+        def load():
+            records, complete = [], False
+            endpoint = f"/repos/{self.repository}/activity?per_page=100"
+            try:
+                for _ in range(page_cap):
+                    events, endpoint = self._activity_page(endpoint)
+                    for event in events:
+                        at = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+                        if at < since:
+                            complete = True
+                            break
+                        prefix, _, branch = event["ref"].partition("refs/heads/")
+                        if not prefix and branch:
+                            records.append(ActivityRecord(
+                                str(event["id"]), self.repository, branch, event["before"],
+                                event["after"], event["activity_type"], at))
+                    if complete or endpoint is None:
+                        complete = True
+                        break
+            except (AttributeError, KeyError, TypeError, OSError, RuntimeError, ValueError):
+                complete = False
+            records.reverse()
+            return ActivitySnapshot(tuple(records), complete)
+        return self._once(("activity", since, page_cap), load)
 
     def _file_pages(self, number: int, page_cap: int, *, immutable: bool = False):
         """``(rows, complete)`` from REST, which names a renamed file's old path."""

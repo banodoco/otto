@@ -1,12 +1,16 @@
 """A held mirror lock or a hung git costs a bounded wait, then the caller reads REST."""
+from datetime import datetime
 import fcntl
+import json
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest import mock
 
+from otto import gh
 from otto.git_mirror import GitMirror, MirrorError
 
 
@@ -50,6 +54,45 @@ class Deadlines(unittest.TestCase):
         with self.assertRaises(MirrorError):
             mirror.branches(None, deadline=time.monotonic() - 1)
         self.assertLess(time.monotonic() - started, 5)
+
+
+class PullHeads(unittest.TestCase):
+    """On a host that refuses GraphQL, the mirror dates each open pull request's head."""
+
+    def test_a_rest_row_takes_its_head_commit_time_from_the_mirrored_pull_ref(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        patched = mock.patch.dict(os.environ, {
+            'XDG_CACHE_HOME': str(root / 'cache'), 'GIT_AUTHOR_NAME': 'a',
+            'GIT_AUTHOR_EMAIL': 'a@example.com', 'GIT_COMMITTER_NAME': 'a',
+            'GIT_COMMITTER_EMAIL': 'a@example.com',
+            'GIT_COMMITTER_DATE': '2026-12-09T08:00:00+00:00'})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+        def git(*args):
+            return subprocess.run(['git', '-C', str(root / 'remote'), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(['git', 'init', '-q', str(root / 'remote')], check=True)
+        git('commit', '-q', '--allow-empty', '-m', 'head')
+        head = git('rev-parse', 'HEAD')
+        git('update-ref', 'refs/pull/7/head', head)
+        rows = [{'number': number, 'head': {'sha': sha, 'ref': 'b'},
+                 'updated_at': '2026-12-10T10:00:00Z', 'requested_reviewers': []}
+                for number, sha in ((7, head), (8, 'f' * 40))]
+
+        def run(command, text=''):
+            if command[-1] == 'graphql':
+                return subprocess.CompletedProcess(command, 4, '', 'refused')
+            return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(rows)}', '')
+
+        mirror = GitMirror('org/app', remote=str(root / 'remote'))
+        states = gh.RepositoryBatch('org/app', run=run, scope='test', mirror=mirror).review_states(1, [])
+        self.assertEqual(datetime.fromisoformat(states[7]['head_committed_at']),
+                         datetime.fromisoformat('2026-12-09T08:00:00+00:00'))
+        self.assertNotIn('head_committed_at', states[8])  # its head is not the mirrored one
 
 
 if __name__ == '__main__':

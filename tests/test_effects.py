@@ -1272,8 +1272,8 @@ class GhCliTransportTests(unittest.TestCase):
         self.board_issue(body=header_body)
         # Simulate a GitHub App host that posted with bare OTTO_BOARD_POSTER:
         # GitHub authored the comment as `<slug>[bot]`, so post failed readback
-        # (`unknown`) leaving root, message, and sends (state='attempted') bound
-        # to the bare slug.
+        # with the explicit poster-mismatch diagnostic leaving root, message, and
+        # sends (state='attempted') bound to the bare slug.
         body = "run: r19-open-h3\nmessage_id: openh3-orch-status-1\n\nStatus body.\n"
         marker = "message_id: openh3-orch-status-1"
         self.gh.author = "astrid-worker-c954b8f9[bot]"
@@ -1282,7 +1282,7 @@ class GhCliTransportTests(unittest.TestCase):
             REPO, 7, body, marker, run="r19-open-h3", logical_board="issue-7"
         )
         effect.needed()
-        with self.assertRaisesRegex(self.effects.SendError, "unknown"):
+        with self.assertRaisesRegex(self.effects.SendError, "poster-mismatch"):
             effect.apply()
         self.assertEqual(len(self.load()["comments"]), 1)
 
@@ -1828,6 +1828,53 @@ class GhCliTransportTests(unittest.TestCase):
         }])
         with self.assertRaisesRegex(self.effects.SendError, "confirmation"):
             transport._readback("5000", spec, "attempt-1", None)
+
+    def test_bare_poster_refusal_names_the_missing_bot_suffix(self):
+        from types import SimpleNamespace
+        from otto.send import Credentials, Destination
+
+        self.board_issue()
+        # A GitHub App's installation token posts as its canonical ``<slug>[bot]``
+        # login, so a bare configured poster can never match the posted author.
+        # The refusal must name that gap (and the required ``[bot]``) instead of
+        # the opaque confirmation code — while still never confirming the send.
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, {"body": "message"}, MARK, issues=False)
+        spec = SimpleNamespace(
+            operation_id="op", binding_digest="digest",
+            destination=Destination("github", COMMENTS, "astrid-worker-c954b8f9",
+                                    "astrid-worker-c954b8f9"))
+        with self.assertRaisesRegex(self.effects.SendError, r"\[bot\]") as refusal:
+            transport.send(spec, "attempt", b"{}", Credentials(spec.destination),
+                           follow_redirects=False)
+        self.assertEqual(refusal.exception.code, "poster-mismatch")
+        self.assertEqual(len(self.load()["comments"]), 1)
+
+    def test_bare_poster_mismatch_names_itself_at_the_caller_and_confirms_nothing(self):
+        from otto.send import SQLiteStore
+
+        self.board_issue()
+        # The bare-slug misconfiguration must reach the caller as the fixed
+        # ``poster-mismatch`` diagnostic, not the generic recoded transport
+        # code, and the landed item must never become a confirmed send.
+        with patch.dict(os.environ, {"OTTO_BOARD_POSTER": "astrid-worker-c954b8f9"}):
+            self.gh.author = "astrid-worker-c954b8f9[bot]"
+            receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+            self.assertFalse(receipt.ok)
+            self.assertEqual(receipt.posted, ())
+            failure = " ".join(receipt.errors)
+            self.assertIn("poster-mismatch", failure)
+            self.assertIn("[bot]", failure)
+            self.assertEqual(len(self.load()["comments"]), 1)
+            row = SQLiteStore(self.store_path).read(MARK)
+            self.assertEqual(row.state, "attempted")
+            self.assertIsNone(row.confirmation)
+            # A retry reconciles the landed item; it never resends.
+            retry = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+            self.assertFalse(retry.ok)
+            self.assertIn("poster-mismatch", " ".join(retry.errors))
+            self.assertEqual(len(self.load()["comments"]), 1)
 
     def test_lost_reply_reconciles_exactly_once_without_a_duplicate(self):
         self.board_issue()

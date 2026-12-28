@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import dated_source
+from . import dated_source, exits
 from .dated_work import DATES, civil_instant
 
 _VIEWS = ("all", "day", "ready", "waiting", "later", "unscheduled", "proposed",
@@ -283,42 +283,42 @@ def _line(item):
     return line
 
 
-def _print_read(report):
+def _print_read(report, out):
     if report.get("private"):
-        print(f"Private · {report['workspace']} · {report['revision'][:12]} · "
+        out(f"Private · {report['workspace']} · {report['revision'][:12]} · "
               f"{len(report['coverage'])} selected records")
     else:
-        print("Permitted view · " + report["audience"])
-    print(f"{report['day']} · {report['zone']} · observed {report['observed_at']} · no dispatch")
+        out("Permitted view · " + report["audience"])
+    out(f"{report['day']} · {report['zone']} · observed {report['observed_at']} · no dispatch")
     if report.get("partial"):
-        print("Partial coverage. Unavailable sources could contain more work.")
+        out("Partial coverage. Unavailable sources could contain more work.")
     if "week" in report:
         rows = {r.get("ref") or r["workspace"] + "::" + r["id"]: r for r in report["items"]}
         week = report["week"]
         if week["carry_in"]:
-            print("\nDue before this week")
+            out("\nDue before this week")
             for key in week["carry_in"]:
-                print(_line(rows[key]))
+                out(_line(rows[key]))
         for day, entries in week["days"].items():
-            print("\n" + day + " · " + date.fromisoformat(day).strftime("%A"))
+            out("\n" + day + " · " + date.fromisoformat(day).strftime("%A"))
             for entry in entries:
-                print(_line(rows[entry["key"]]))
+                out(_line(rows[entry["key"]]))
             if not entries:
-                print("  No listed dates")
+                out("  No listed dates")
         if week["undated"]:
-            print("\nUnscheduled")
+            out("\nUnscheduled")
             for key in week["undated"]:
-                print(_line(rows[key]))
+                out(_line(rows[key]))
         return
     if not report["items"]:
-        print("No matching work in the visible selection.")
+        out("No matching work in the visible selection.")
     for title in ("Today and overdue", "Follow up", "Agent pickup", "Waiting",
                   "Unscheduled", "Later", "Proposals", "Done"):
         matches = [r for r in report["items"] if _section(r) == title]
         if matches:
-            print("\n" + title)
+            out("\n" + title)
             for item in matches:
-                print(_line(item))
+                out(_line(item))
 
 
 def _unique(pairs):
@@ -357,37 +357,41 @@ def _write(args, at):
                               change=_change(args.change), apply=args.apply)
 
 
-def _print_edit(report):
+def _print_edit(report, out):
     if report["replay"]:
-        print("Already recorded. No second effect.")
+        out("Already recorded. No second effect.")
         return
     if report["applied"]:
-        print("Applied · " + report["after_revision"])
+        out("Applied · " + report["after_revision"])
     elif report["can_apply"]:
-        print("Preview only · repeat the same command with --apply " + report["preview_id"])
+        out("Preview only · repeat the same command with --apply " + report["preview_id"])
     else:
-        print("Proposal patch only · " + " · ".join(report["reasons"]))
+        out("Proposal patch only · " + " · ".join(report["reasons"]))
     for change in report["changed"]:
-        print("Changed", change["ref"])
+        out("Changed", change["ref"])
         for label in ("before", "after"):
             item = change[label]
             if item is None:
-                print(f"  {label.capitalize()} · absent")
+                out(f"  {label.capitalize()} · absent")
                 continue
             needs = ", ".join(item["requires"]) or "none"
             details = " · ".join(_planning_details(item)) or "undated"
-            print(f"  {label.capitalize()} · {item['state']} · requires {needs} · {details}")
+            out(f"  {label.capitalize()} · {item['state']} · requires {needs} · {details}")
     for label in ("newly_blocked", "newly_unblocked", "newly_ready", "invalidated", "affected_holders"):
         if report[label]:
-            print(label.replace("_", " ").capitalize(), " · ", ", ".join(report[label]))
+            out(label.replace("_", " ").capitalize(), " · ", ", ".join(report[label]))
     for label in ("critical_path", "conflicts"):
         if report[label]["before"] != report[label]["after"] or report[label]["after"]:
-            print(label.replace("_", " ").capitalize(), json.dumps(report[label], ensure_ascii=False))
-    print(report["patch"], end="")
+            out(label.replace("_", " ").capitalize(), json.dumps(report[label], ensure_ascii=False))
+    out(report["patch"], end="")
 
 
-def run(args):
-    """The CLI never routes a dated-work result into a legacy dispatcher."""
+def run(args, *, out):
+    """The CLI never routes a dated-work result into a legacy dispatcher.
+
+    ``out`` is ``otto.cli.emitter.out``, injected rather than imported: this
+    module is the ``application`` stratum and must not reach ``otto.cli``.
+    """
     at, display = _clock_args(args)
     reading = args.command == "today" or args.work_command == "portfolio"
     calendar = args.command == "work" and args.work_command == "calendar"
@@ -403,11 +407,11 @@ def run(args):
     except OverflowError:
         raise ValueError("date outside supported range") from None
     if args.json:
-        print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
+        out(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
     elif calendar:
-        print(render_calendar(report))
+        out(render_calendar(report))
     elif reading:
-        _print_read(report)
+        _print_read(report, out)
     else:
-        _print_edit(report)
-    return 0
+        _print_edit(report, out)
+    return exits.OK

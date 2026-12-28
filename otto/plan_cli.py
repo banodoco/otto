@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from . import dated_cli, dated_source, plan
+from . import dated_cli, dated_source, exits, plan
 
 
 def add_command(commands):
@@ -109,7 +109,12 @@ def _read(args, actor):
         due_only=args.due_only, overdue=args.overdue)
 
 
-def run(args):
+def run(args, *, out):
+    """Render one plan through the caller's single writer.
+
+    ``out`` is ``otto.cli.emitter.out``, injected rather than imported: this
+    module is the ``application`` stratum and must not reach ``otto.cli``.
+    """
     if args.workspace:
         args.workspace = [Path(dated_source._text(root, "workspace")) for root in args.workspace]
     actor = args.actor
@@ -127,14 +132,14 @@ def run(args):
     except OverflowError:
         raise ValueError("date outside supported range") from None
     if args.json:
-        print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
+        out(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
     elif editing and "workspaces" in report:
         for workspace, patch in report["workspaces"].items():
-            print(f"\n{workspace}  ·  preview only")
-            dated_cli._print_edit(patch)
+            out(f"\n{workspace}  ·  preview only")
+            dated_cli._print_edit(patch, out)
     elif editing:
-        dated_cli._print_edit(report)
+        dated_cli._print_edit(report, out)
     else:
         from .plan_text import render
-        print(render(report, dependencies=args.dependencies))
-    return 0
+        out(render(report, dependencies=args.dependencies))
+    return exits.OK

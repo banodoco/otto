@@ -19,13 +19,17 @@ from unittest import mock
 from otto import cli, gh
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import (NO_ACTION, AskItem, ChildRow, InterventionRow, ProofRow, PulseV2,
-                               UnknownViewer, WindowCounts, age_text)
+from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow,
+                               InterventionRow, ProofRow, PulseV2, UnknownViewer, WindowCounts,
+                               age_text)
 from otto import pulse_portfolio as portfolio
 from otto.pulse_render import render_interventions
 
+
 END = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 WINDOWS = ('1h', '3h', '24h')
+FIXTURES = Path(__file__).parent / 'fixtures'
+HOLISTIC = json.loads((FIXTURES / 'pulse_v2_holistic_sample.json').read_text(encoding='utf-8'))
 
 
 def stamp(hours):
@@ -341,23 +345,32 @@ def counts(merged=0, partial=False):
                  for window in WINDOWS)
 
 
-def child(scope, state, action=''):
+def child(scope, state, action='', bottleneck_ids=()):
     return ChildRow(scope=scope, kind='lane', parent=None, state=state, windows=counts(),
-                    open_prs=0, wakes=None, last_heard_s=None, action=action)
+                    open_prs=0, wakes=None, last_heard_s=None, action=action,
+                    bottleneck_ids=tuple(bottleneck_ids))
 
 
 def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
-           interventions=lambda name: (), unread=0, state='QUIET'):
-    """A member reader answering from fixtures, as the workspace named by its checkout."""
+           interventions=lambda name: (), unread=0, state='QUIET', bottlenecks=lambda name: (),
+           bases=lambda name: (), shown=None):
+    """A member reader answering from fixtures, as the workspace named by its checkout.
+
+    ``bottlenecks`` is the member's own table; ``shown`` the ids its row names, ``None``
+    for all of them. ``bases`` is its base CI, one ``BranchCheck`` per branch.
+    """
     def read_member(workspace, *, viewer, windows, end, **_):
         name = workspace.name
+        listed = tuple(bottlenecks(name))
+        named = tuple(row.id for row in listed) if shown is None else tuple(shown(name))
         return PulseV2(
             scope=f'workspace:{name}', generated_at=end.isoformat(), windows=windows,
             summary=ChildRow(scope=f'workspace:{name}', kind='workspace', parent=None,
                              state=state, windows=counts(1), open_prs=2, wakes=None,
-                             last_heard_s=None),
+                             last_heard_s=None, bottleneck_ids=named),
             children=tuple(children(name)), asks=tuple(asks(name)), gaps=tuple(gaps(name)),
             interventions=tuple(interventions(name)), boards_unread=unread,
+            bottlenecks=listed, base_checks=tuple(bases(name)),
             viewer=viewer, workspace=f'workspace:{name}')
     return read_member
 
@@ -382,6 +395,20 @@ def row_of(text, workspace):
 def ask(subject, *, owners=('owner',), receipt=None, ident='', action='decide'):
     return AskItem(owners=owners, scope='lane:x', subject=subject, action=action, receipt=receipt,
                    id=ident, age_s=3600)
+
+
+def card_bottleneck(index, *, kind='card', loud=True, reason='', held=8, workspace_id='alpha',
+                    refs=(), **overrides):
+    """One member's bottleneck, as a workspace reader hands it over."""
+    subject = overrides.pop('subject', f'task:{workspace_id}/C-{index}')
+    return Bottleneck(id=f'{kind}:{subject}', kind=kind, scope=f'project:{workspace_id}',
+                      subject=subject, held=held, frees_now=tuple(refs), loud=loud,
+                      quiet_reason=reason, **overrides)
+
+
+def fixture_bottleneck(row):
+    """One ``bottlenecks`` row of the holistic sample, read back as the type declares it."""
+    return Bottleneck(**{**row, 'frees_now': tuple(row['frees_now']), 'refs': tuple(row['refs'])})
 
 
 class CombineTests(Fixture):
@@ -512,6 +539,173 @@ class CombineTests(Fixture):
         self.assertEqual((len(whole['asks']), len(whole['gaps']), whole['omitted']),
                          (390, 260, {}))
         self.assertGreater(len(portfolio.render_portfolio(result, full=True).splitlines()), 390)
+
+
+class BottleneckTests(Fixture):
+    """What a portfolio owes the bottlenecks its members show, and never invents."""
+
+    def members(self, *names):
+        for name in names:
+            self.member(name, [(f'acme/{name}', 'deliverable')])
+        self.hub()
+
+    def line(self, result, prefix):
+        line, = [line for line in portfolio.render_portfolio(result).splitlines()
+                 if line.startswith(prefix)]
+        return line
+
+    def test_a_bottleneck_two_members_report_is_listed_once_in_order(self):
+        self.members('alpha', 'beta')
+        shared = card_bottleneck(1, kind='gate', subject='release:1|native-consumer', held=2)
+        mine = card_bottleneck(2, held=9)
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: (shared, mine) if name in ('alpha', 'beta') else ()))
+
+        listed = result.document.bottlenecks
+        self.assertEqual([row['id'] for row in listed],
+                         ['gate:release:1|native-consumer', 'card:task:alpha/C-2'])
+        self.assertEqual([row['workspace'] for row in listed], ['alpha', 'alpha'])
+        self.assertEqual(self.line(result, 'Bottlenecks'),
+                         'Bottlenecks  2 total \u00b7 alpha 2 \u00b7 worst: alpha '
+                         'release:1|native-consumer, 2 lanes')
+
+    def test_a_base_one_member_reads_speaks_under_its_own_workspace(self):
+        self.members('alpha', 'beta')
+        # alpha is read first, but acme/beta is beta's repository.
+        base = card_bottleneck(1, kind='base', subject='acme/beta@main', held=3, head_age_s=7200)
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: (base,) if name in ('alpha', 'beta') else ()))
+
+        listed, = result.document.bottlenecks
+        self.assertEqual((listed['id'], listed['workspace']), ('base:acme/beta@main', 'beta'))
+        self.assertEqual([line for line in portfolio.render_portfolio(result).splitlines()
+                          if line.startswith('  BASE')],
+                         ['  BASE     beta \u00b7 acme/beta@main \u00b7 3 live PRs behind it '
+                          '\u00b7 red \u22652h0m'])
+
+    def test_a_member_shows_the_bottlenecks_its_own_row_names(self):
+        self.members('alpha')
+        loud, quiet = card_bottleneck(1, held=9), card_bottleneck(2, loud=False, reason='idle')
+        table = lambda name: (loud, quiet) if name == 'alpha' else ()  # noqa: E731
+
+        named = self.read(read_member=reader(bottlenecks=table, shown=lambda name: (loud.id,)
+                                             if name == 'alpha' else ()))
+        self.assertEqual([row['id'] for row in named.document.bottlenecks], [loud.id])
+        # A member that trims its row without naming ids still hands over what it read loud.
+        fallback = self.read(read_member=reader(bottlenecks=table, shown=lambda name: ()))
+        self.assertEqual([row['id'] for row in fallback.document.bottlenecks], [loud.id])
+
+    def test_a_row_says_what_waits_and_full_shows_every_one_of_them(self):
+        self.members('alpha')
+        loud = card_bottleneck(1, held=12, steps=8, head_state='ready', head_age_s=7200,
+                               refs=('task:alpha/C-2', 'task:alpha/C-3'))
+        quiet = card_bottleneck(2, kind='serial', loud=False, reason='serial', held=6, steps=3)
+        table = lambda name: (loud, quiet) if name == 'alpha' else ()  # noqa: E731
+        result = self.read(read_member=reader(bottlenecks=table,
+                                             shown=lambda name: (loud.id, quiet.id)))
+
+        self.assertEqual([line for line in portfolio.render_portfolio(result, full=True).splitlines()
+                          if line.startswith(('  CARD', '  SERIAL'))],
+                         ['  CARD     alpha \u00b7 task:alpha/C-1 \u00b7 12 wait \u00b7 2 free at once '
+                          '\u00b7 8 in a row \u00b7 head ready \u22652h0m',
+                          '  SERIAL   alpha \u00b7 task:alpha/C-2 \u00b7 6 wait \u00b7 3 in a row '
+                          '\u00b7 quiet: serial'])
+        self.assertIn('BOTTLENECKS  still moving, but work queues behind one thing',
+                      portfolio.render_portfolio(result).splitlines())
+
+    def test_an_unread_member_makes_the_count_a_floor_and_is_never_a_zero(self):
+        self.members('alpha', 'beta')
+        del self.checkouts['acme/beta']
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: (card_bottleneck(1),) if name == 'alpha' else ()))
+
+        line = self.line(result, 'Bottlenecks')
+        self.assertEqual(line, 'Bottlenecks  \u22651 total \u00b7 alpha 1 \u00b7 '
+                               'unread (1 workspace) \u00b7 worst: alpha task:alpha/C-1, 8 wait')
+        self.assertNotIn(' 0 ', line)
+        self.assertEqual(self.line(result, 'Base CI'), 'Base CI   unread (1 workspace)')
+
+    def test_a_large_portfolio_stays_inside_its_bytes_leaving_no_dangling_id(self):
+        self.members('alpha')
+        rows = tuple(card_bottleneck(index, loud=index < 30, reason='' if index < 30 else 'idle',
+                                     refs=tuple(f'task:alpha/free-{n}' for n in range(40)))
+                     for index in range(300))
+        ids = tuple(row.id for row in rows)
+        result = self.read(read_member=reader(
+            children=lambda name: [child('lane:x', 'SILENT', NO_ACTION, ids)] if name == 'alpha'
+            else (), bottlenecks=lambda name: rows if name == 'alpha' else ()))
+
+        text = portfolio.portfolio_json(result.document)
+        emitted = json.loads(text)
+        self.assertLess(len(text.encode()), 100_000)
+        kept = [row['id'] for row in emitted['bottlenecks']]
+        self.assertEqual(len(kept) + emitted['omitted']['bottlenecks'], len(rows))
+        self.assertTrue(all(row['loud'] for row in emitted['bottlenecks']))
+        self.assertLessEqual(set(emitted['stalls'][0].get('bottleneck_ids', ())), set(kept))
+        self.assertLess(len(kept), len(rows))
+        whole = json.loads(portfolio.portfolio_json(result.document, full=True))
+        self.assertEqual((len(whole['bottlenecks']), whole['omitted']), (300, {}))
+        self.assertLessEqual(max(map(len, portfolio.render_portfolio(result, full=True)
+                                     .splitlines())), 100)
+
+    def test_one_base_is_listed_once_with_the_red_head_first(self):
+        self.members('alpha', 'beta')
+        red = BranchCheck('acme/beta', 'main', sha='a' * 8, state='FAILURE',
+                          observed_red_at=stamp(6), failing=('unit',), live_prs=4)
+        green = BranchCheck('acme/alpha', 'main', sha='b' * 8, state='SUCCESS', complete=True,
+                            live_prs=2)
+        result = self.read(read_member=reader(
+            bases=lambda name: (red, green) if name in ('alpha', 'beta') else ()))
+
+        self.assertEqual([(row['repo'], row['workspace'], row['live_prs']) for row in result.bases],
+                         [('acme/beta', 'beta', 4), ('acme/alpha', 'alpha', 2)])
+        self.assertEqual(self.line(result, 'Base CI'),
+                         'Base CI   1 red: acme/beta main \u22656h0m \u00b7 1 green')
+
+    def test_a_whole_read_of_every_base_is_the_only_all_green(self):
+        self.members('alpha', 'beta')
+        green = BranchCheck('acme/alpha', 'main', state='SUCCESS', complete=True)
+        read = lambda name: (green,) if name == 'alpha' else ()  # noqa: E731
+        self.assertEqual(self.line(self.read(read_member=reader(bases=read)), 'Base CI'),
+                         'Base CI   all green (1)')
+        # beta's never read: the line still counts what was, and never calls it all green.
+        del self.checkouts['acme/beta']
+        self.assertEqual(self.line(self.read(read_member=reader(bases=read)), 'Base CI'),
+                         'Base CI   1 green \u00b7 unread (1 workspace)')
+
+    def test_the_sampled_portfolio_is_what_its_members_add_up_to(self):
+        """The frozen sample's portfolio rows are its members' own rows, stamped and sorted."""
+        self.members('astrid-dev', 'otto-dev')
+        sample, expected = HOLISTIC['workspace'], HOLISTIC['portfolio']['bottlenecks']
+        tables = {'otto-dev': tuple(map(fixture_bottleneck, sample['bottlenecks'])),
+                  'astrid-dev': tuple(fixture_bottleneck(row) for row in expected
+                                      if row['workspace'] == 'astrid-dev')}
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: tables.get(name, ()),
+            shown=lambda name: sample['summary']['bottleneck_ids'] if name == 'otto-dev' else ()))
+
+        self.assertEqual(json.loads(result.document.to_json())['bottlenecks'], expected)
+        self.assertEqual(self.line(result, 'Bottlenecks'),
+                         'Bottlenecks  5 total \u00b7 astrid-dev 1 \u00b7 otto-dev 4 '
+                         '\u00b7 worst: otto-dev banodoco/otto@main, 5 live PRs')
+        lines = portfolio.render_portfolio(result, full=True).splitlines()
+        self.assertEqual([line for line in lines
+                          if line.startswith(('  BASE', '  GATE', '  READY'))],
+                         ['  BASE     otto-dev \u00b7 banodoco/otto@main \u00b7 5 live PRs behind it '
+                          '\u00b7 red \u22656h5m',
+                          '  GATE     otto-dev \u00b7 release:extensions|native-consumer \u00b7 '
+                          '2 lanes report it \u00b7 \u22655h0m',
+                          '  READY    astrid-dev \u00b7 lane:agent-green \u00b7 14 ready',
+                          '  READY    otto-dev \u00b7 lane:templates \u00b7 14 ready '
+                          '\u00b7 provisional'])
+        # This row is the one the sample makes wider than the render's bound, so its tail is
+        # the render's usual ellipsis: the facts that fit it are read first.
+        card, = [line for line in lines if line.startswith('  CARD')]
+        self.assertTrue(card.startswith('  CARD     otto-dev \u00b7 '
+                                        'task:interoperable-packs/PK-15 \u00b7 8 wait \u00b7 '
+                                        '3 free at once \u00b7 4 in a row'), card)
+        self.assertTrue(card.endswith('\u2026'), card)
+        self.assertLessEqual(len(card), 100)
 
 
 class ChairmanTests(Fixture):

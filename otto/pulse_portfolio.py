@@ -10,6 +10,10 @@ and GitHub ports: they sit in an import cycle this module stays out of. Combined
   Hub reads only its own repository. No merge is counted twice, and every GitHub
   GET is shared between the reads.
 * An ask is counted once, however many boards' readers saw it.
+* A bottleneck is listed once too: each row keeps the workspace it came from, and the
+  portfolio's own line counts them per workspace and names the worst one.
+* Base CI is listed once per ``repo@branch``, spoken for by the member that reads it, so
+  no repository is counted under two workspaces.
 * A member that cannot be synced, loaded or read is an ``unread`` row carrying why,
   and every total it could change reads as a lower bound.
 
@@ -24,6 +28,7 @@ record that differs from it is not synced.
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -39,12 +44,13 @@ import threading
 from time import monotonic
 from typing import NamedTuple
 
+from .core.observations import ActivitySnapshot
 from .git import git_result, git_show
 from .git_mirror import lock_before
 from .pulse import duration
 from .pulse_events import (NO_ACTION, STALLED_STATES, SUMMARY_LIMIT, PortfolioDocument,
                            PortfolioWorkspaceRow, UnknownViewer, acting_known, age_text,
-                           intervention_order, intervention_urgency, login, short)
+                           bottleneck_order, intervention_order, intervention_urgency, login, short)
 from .pulse_render import (boards_unread_text, interventions_text, lead_of, leads, plural,
                            watches)
 from .repos import REF_PATTERN
@@ -93,10 +99,15 @@ class Member(NamedTuple):
 
 class Portfolio(NamedTuple):
     """The emitted document, and each read workspace's ``merged_product`` per window as
-    ``(count, is_lower_bound)``, narrowest first, which the render tabulates."""
+    ``(count, is_lower_bound)``, narrowest first, which the render tabulates.
+
+    ``bases`` is every member's base CI as one row per ``repo@branch``, red first, which
+    the render reads as one line; the document itself carries the ``bottlenecks``.
+    """
 
     document: PortfolioDocument
     merged: dict
+    bases: tuple = ()
 
 
 def repository_of(value: str) -> str:
@@ -245,6 +256,9 @@ class _Elsewhere:
     def branches(self, since, page_cap):
         return [], True
 
+    def activity(self, since, page_cap):
+        return ActivitySnapshot(complete=True)
+
     def compare(self, comparisons):
         return []
 
@@ -312,6 +326,83 @@ def _owners(members, loaded, hub_own: set) -> dict[str, str | None]:
 
 def _why(exc: BaseException) -> str:
     return short(' '.join(str(exc).split()) or type(exc).__name__, _ERROR_LIMIT)
+
+
+#: What a bottleneck's ``held`` count is worth, per kind: cards, live PRs, ready cards or lanes.
+_HELD = {'card': 'wait', 'serial': 'wait', 'ready': 'ready', 'review': 'live PRs',
+         'base': 'live PRs behind it', 'gate': 'lanes report it'}
+#: The same, said short enough for the summary line.
+_HELD_SHORT = {'card': 'wait', 'serial': 'wait', 'ready': 'ready', 'review': 'live PRs',
+               'base': 'live PRs', 'gate': 'lanes'}
+#: The most workspaces a summary line counts one by one before it says how many more.
+_WORKSPACES_SHOWN = 3
+#: What the bottleneck rows are, said once, under the heading.
+_STILL_MOVING = 'BOTTLENECKS  still moving, but work queues behind one thing'
+
+
+def _shown_bottlenecks(document) -> tuple:
+    """A member's own bottlenecks as its row shows them: the ids it names, else its loud ones.
+
+    A workspace trims its own list before showing it, so the portfolio lists what that
+    row lists rather than every row its table happens to hold.
+    """
+    rows = {row.id: row for row in document.bottlenecks}
+    named = tuple(rows[ident] for ident in document.summary.bottleneck_ids if ident in rows)
+    return named or tuple(row for row in document.bottlenecks if row.loud)
+
+
+def _names_repo(row: dict) -> str:
+    """``owner/name`` a ``base`` bottleneck is about, casefolded; ``''`` for any other kind."""
+    return row['subject'].partition('@')[0].casefold() if row['kind'] == 'base' else ''
+
+
+def _bottlenecks(members, documents, owners) -> tuple[dict, ...]:
+    """Every member's bottlenecks as one list: each stamped with its workspace, listed once.
+
+    One fact two members report is one bottleneck, not two: the member that reads the
+    repository it names speaks for it, else the first to report it, which is the Hub's
+    own order. The result is in :func:`bottleneck_order`, ready to render or emit.
+    """
+    kept: dict[str, dict] = {}
+    for member in members:
+        document = documents.get(member.name)
+        for row in (_shown_bottlenecks(document) if document else ()):
+            row = {**asdict(row), 'workspace': member.name}
+            held = kept.get(row['id'])
+            if held is None or (owners.get(_names_repo(row)) == member.name
+                                and held['workspace'] != member.name):
+                kept[row['id']] = row
+    return tuple(sorted(kept.values(), key=bottleneck_order))
+
+
+def _age_since(value, end) -> int | None:
+    """Whole seconds from a written instant to ``end``; ``None`` when nobody wrote one."""
+    written = _moment(value)
+    return None if written == float('inf') else max(0, round(end.timestamp() - written))
+
+
+def _bases(members, documents, owners, end) -> tuple[dict, ...]:
+    """Every member's base CI as one list: one row per ``repo@branch``, red first.
+
+    A repository is read by one member — the ``read.owned`` rule the port hands each of
+    them — so its base is listed once, spoken for by that member: a copy another member
+    read is never counted beside it. Red first, then the most live PRs behind the branch.
+    """
+    kept: dict[tuple[str, str], dict] = {}
+    for member in members:
+        document = documents.get(member.name)
+        for check in (document.base_checks if document else ()):
+            key = (check.repo.casefold(), check.branch)
+            if key in kept and owners.get(key[0], '') != member.name:
+                continue
+            kept[key] = {
+                'workspace': member.name, 'repo': check.repo, 'branch': check.branch,
+                'sha': check.sha, 'state': check.state, 'complete': check.complete,
+                'live_prs': check.live_prs, 'failing': len(check.failing),
+                'red_age_s': _age_since(check.observed_red_at, end)}
+    return tuple(sorted(kept.values(), key=lambda row: (row['state'] != 'FAILURE',
+                                                       -row['live_prs'], row['repo'],
+                                                       row['branch'])))
 
 
 def _pieces(workspace, records) -> int:
@@ -434,7 +525,8 @@ def _read(*, hub, members, read_member, load, records, viewer, windows, end, pro
     if readable and len(rejected) == len(readable):
         raise rejected[0]
     return _combine([m for m, _ in targets], documents, errors, pieces, viewer=viewer,
-                    windows=windows, end=end, read_s=round(monotonic() - started, 1))
+                    windows=windows, end=end, read_s=round(monotonic() - started, 1),
+                    owners=owners)
 
 
 def _ask_key(ask):
@@ -538,7 +630,8 @@ def _stall_rank(state) -> int:
     return STALLED_STATES.index(state) if state in STALLED_STATES else len(STALLED_STATES)
 
 
-def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s) -> Portfolio:
+def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s,
+             owners=None) -> Portfolio:
     seen: dict = {}
     watched: dict = {}
     for member in members:
@@ -612,7 +705,9 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         workspaces=tuple(rows), asks=tuple(asks), stalls=tuple(stalls),
         gaps=(*unread, *gaps), inboxes_unread=inboxes_unread, watching=len(watched),
         interventions=tuple(interventions),
-        interventions_unread=tuple(interventions_unread)), merged)
+        interventions_unread=tuple(interventions_unread),
+        bottlenecks=_bottlenecks(members, documents, owners or {})), merged,
+        _bases(members, documents, owners or {}, end))
 
 
 def _floor(rows, merged) -> bool:
@@ -629,6 +724,83 @@ def portfolio_json(document: PortfolioDocument, *, full: bool = False) -> str:
     dropped = len(document.gaps) - len(listed)
     omitted = {**document.omitted, 'gaps': dropped} if dropped else document.omitted
     return replace(document, gaps=listed, omitted=omitted).to_json()
+
+
+def _bottleneck_line(row: dict) -> str:
+    """One listed bottleneck as the row it prints under: its kind, workspace and what waits."""
+    facts = [f'{row["held"]} {_HELD.get(row["kind"], "held")}']
+    if row['kind'] in ('card', 'serial') and row.get('frees_now'):
+        facts.append(f'{len(row["frees_now"])} free at once')
+    if row.get('joint_gate'):
+        facts.append('joint gate')
+    if row.get('steps', 0) > 1:
+        facts.append(f'{row["steps"]} in a row')
+    age = row.get('head_age_s')
+    if age is not None:
+        # A base stands red, a card at the state it reached; a kind with neither just waits.
+        state = row.get('head_state') or ''
+        stood = 'red' if row['kind'] == 'base' else (f'head {state}' if state else '')
+        facts.append(f'{stood} {_AT_LEAST}{age_text(age)}'.lstrip())
+    if row.get('provisional'):
+        facts.append('provisional')
+    if not row.get('loud') and row.get('quiet_reason'):
+        facts.append(f'quiet: {row["quiet_reason"]}')
+    return f'  {row["kind"].upper():<8} {row["workspace"]} \u00b7 {row["subject"]} \u00b7 ' \
+           + ' \u00b7 '.join(facts)
+
+
+def _bottleneck_summary(document: PortfolioDocument, unread) -> str:
+    """The bottlenecks counted per workspace, then the worst one work queues behind."""
+    rows = sorted(document.bottlenecks, key=bottleneck_order)
+    counts = Counter(row['workspace'] for row in rows)
+    order = dict.fromkeys([row.workspace for row in document.workspaces] + list(counts))
+    counted = [(name, counts[name]) for name in order if counts[name]]
+    parts = [f'{name} {count}' for name, count in counted[:_WORKSPACES_SHOWN]]
+    if len(counted) > _WORKSPACES_SHOWN:
+        parts.append(f'+{len(counted) - _WORKSPACES_SHOWN} more')
+    floor = _AT_LEAST if unread else ''
+    # A workspace nobody read can hold any number of them, so this count is a floor too.
+    parts.insert(0, f'{floor}{len(rows)} total')
+    if unread:
+        parts.append(f'unread ({plural(len(unread), "workspace")})')
+    line = 'Bottlenecks  ' + ' \u00b7 '.join(parts)
+    if not rows:
+        return line
+    worst = rows[0]
+    tail = f', {worst["held"]} {_HELD_SHORT.get(worst["kind"], "held")}'
+    room = WIDTH - len(line) - len(' \u00b7 worst: ') - len(worst['workspace']) - len(tail) - 1
+    subject = short(worst['subject'], max(12, room))
+    return f'{line} \u00b7 worst: {worst["workspace"]} {subject}{tail}'
+
+
+def _base_head(row: dict) -> str:
+    """One red base as ``repo branch ≥how long``; an unread observation time says nothing."""
+    age = f' {_AT_LEAST}{age_text(row["red_age_s"])}' if row['red_age_s'] is not None else ''
+    return f'{row["repo"]} {row["branch"]}{age}'
+
+
+def _bases_line(rows, unread) -> str:
+    """The portfolio's base CI as one line: the red heads first, then what nobody read.
+
+    ``unread`` names the workspaces whose base CI was never read, so while it names any,
+    neither a green nor a zero here is the whole truth.
+    """
+    if not rows and not unread:
+        return ''
+    red = [row for row in rows if row['state'] == 'FAILURE']
+    parts = [f'{len(red)} red: ' + ', '.join(_base_head(row) for row in red[:2])] if red else []
+    for state, said in (('PENDING', 'pending'), (None, 'unread')):
+        count = sum(row['state'] == state for row in rows)
+        if count:
+            parts.append(f'{count} {said}')
+    green = sum(row['state'] == 'SUCCESS' for row in rows)
+    if green:
+        # Only a whole read says all green; beside a red, a pending or an unread one it is
+        # just a count, and never a claim about the branches nobody looked at.
+        parts.append(f'all green ({green})' if not parts and not unread else f'{green} green')
+    if unread:
+        parts.append(f'unread ({plural(len(unread), "workspace")})')
+    return 'Base CI   ' + ' \u00b7 '.join(parts or ['unread'])
 
 
 def _verdict(document: PortfolioDocument) -> str:
@@ -666,6 +838,11 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     header.append('Interventions ' + interventions_text(
         document.interventions,
         f'unread ({plural(len(unseen), "workspace")})' if unseen else '', zeros=False))
+    # A workspace nobody read can hold bottlenecks, so its count is never a zero here.
+    blind = [row.workspace for row in rows if row.status != 'ok']
+    header.append(_bottleneck_summary(document, blind))
+    if bases := _bases_line(portfolio.bases, blind):
+        header.append(bases)
 
     if document.asks:
         title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}'
@@ -684,6 +861,8 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     stalls = [f'  {s["state"]:<9} {s["workspace"]} \u00b7 {s["scope"]}'
               + (f' \u00b7 {s["action"]}' if s['action'] else '') for s in document.stalls]
     gaps = [f'  {gap}' for gap in document.gaps]
+    bottlenecks = [_bottleneck_line(row)
+                   for row in sorted(document.bottlenecks, key=bottleneck_order)]
 
     table = ['WORKSPACES',
              f'  {"STATE":<9}  {"WORKSPACE":<22} {"MERGED " + windows[0]:>10}'
@@ -704,7 +883,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
         if row.error:
             table.append(f'      unread: {row.error}')
 
-    limits = {'asks': 8, 'stalls': 8, 'gaps': 6}
+    limits = {'asks': 8, 'stalls': 8, 'gaps': 6, 'bottlenecks': 6}
 
     def section(heading, items, key):
         shown = items if full else items[:limits[key]]
@@ -713,6 +892,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
 
     def compose():
         return [*header, *section(title, asks, 'asks'), *table,
+                *section(_STILL_MOVING, bottlenecks, 'bottlenecks'),
                 *section('STALLS', stalls, 'stalls'), *section('GAPS', gaps, 'gaps')]
 
     lines = compose()

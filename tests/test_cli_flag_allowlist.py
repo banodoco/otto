@@ -8,6 +8,7 @@ deliberate new flag is added here and to that table in the same change.
 
 """
 import argparse
+import copy
 import unittest
 
 from otto.cli import _parser
@@ -29,6 +30,40 @@ def _flag_inventory(parser, path=()):
             for name, sub in action.choices.items():
                 inventory.update(_flag_inventory(sub, path + (name,)))
     return inventory
+
+
+def _subparsers(parser):
+    """The parser's verb table — argparse's own ``_SubParsersAction``."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+
+
+def _unexpected_flags(inventory, allowlist):
+    """``verb -> sorted flags`` the allowlist does not accept for that verb."""
+    return {verb: sorted(flags - allowlist.get(verb, frozenset()))
+            for verb, flags in inventory.items()
+            if flags - allowlist.get(verb, frozenset())}
+
+
+def _verbs_outside(inventory, allowlist):
+    """The verb spellings (a public alias is one) the allowlist does not record."""
+    return sorted(set(inventory) - set(allowlist))
+
+
+def _parser_with_injected_flag(flag="--frobnicate"):
+    """The live parser with one unlisted flag added to ``plan``."""
+    parser = copy.deepcopy(_parser())
+    _subparsers(parser).choices["plan"].add_argument(flag, action="store_true")
+    return parser
+
+
+def _parser_with_injected_alias(alias="plan-alias"):
+    """The live parser with one extra public spelling for ``plan``."""
+    parser = copy.deepcopy(_parser())
+    choices = _subparsers(parser).choices
+    choices[alias] = choices["plan"]
+    return parser
 
 
 #: verb -> the exact set of flags P3-2 accepts for it.
@@ -222,15 +257,19 @@ ALLOWLIST = {
 
 class FlagAllowlistTests(unittest.TestCase):
     def test_no_flag_outside_the_allowlist(self):
-        inventory = _flag_inventory(_parser())
-        unexpected = {}
-        for verb, flags in inventory.items():
-            extra = flags - ALLOWLIST.get(verb, frozenset())
-            if extra:
-                unexpected[verb] = sorted(extra)
+        unexpected = _unexpected_flags(_flag_inventory(_parser()), ALLOWLIST)
         self.assertEqual(
             unexpected, {},
             f"flags outside the P3-2 allowlist: {unexpected}")
+
+    def test_no_verb_spelling_outside_the_allowlist(self):
+        # argparse records a public alias as its own verb spelling, so a rename
+        # that silently adds or drops one is refused here, not only by the
+        # per-flag comparison above.
+        outside = _verbs_outside(_flag_inventory(_parser()), ALLOWLIST)
+        self.assertEqual(
+            outside, [],
+            f"verb spellings outside the P3-2 allowlist: {outside}")
 
     def test_the_allowlist_names_no_retired_verb(self):
         inventory = _flag_inventory(_parser())
@@ -238,6 +277,21 @@ class FlagAllowlistTests(unittest.TestCase):
         self.assertEqual(
             stale, [],
             f"allowlist names verbs the parser no longer has: {stale}")
+
+    def test_an_injected_unlisted_flag_is_refused(self):
+        inventory = _flag_inventory(_parser_with_injected_flag())
+        self.assertEqual(
+            {"plan": ["--frobnicate"]}, _unexpected_flags(inventory, ALLOWLIST),
+            "the check must name the flag and the verb that carries it")
+        self.assertEqual([], _verbs_outside(inventory, ALLOWLIST),
+                         "a new flag does not invent a verb")
+
+    def test_an_injected_public_alias_is_refused(self):
+        inventory = _flag_inventory(_parser_with_injected_alias())
+        self.assertEqual(["plan-alias"], _verbs_outside(inventory, ALLOWLIST),
+                         "an unrecorded spelling of a verb is refused by name")
+        self.assertEqual(["plan-alias"], sorted(_unexpected_flags(inventory, ALLOWLIST)),
+                         "the alias's own row is not in the allowlist")
 
     def test_synonym_clusters_are_pinned_for_the_rename_plan(self):
         """A silent collapse of a synonym cluster is caught; see the mapping table."""
