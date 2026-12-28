@@ -87,10 +87,11 @@ PACK_BYTES_SCHEMA = "pack-bytes-v1"
 
 #: The ordered phases one pack transaction commits (plan principle 9): the
 #: selection changes first, the derived state is recomputed from the new
-#: composition, and only then are the pack's bytes released. A removal and a
-#: pin move are the same three phases over different steps — one transaction,
-#: one reviewed diff, never a second write path.
-PACK_PHASES = ("deselect", "repin", "regenerate", "finalize")
+#: composition, the prose a removal must unwind is reverted before anything it
+#: described is released, and only then are the pack's bytes released. A
+#: removal and a pin move are the same phases over different steps — one
+#: transaction, one reviewed diff, never a second write path.
+PACK_PHASES = ("deselect", "repin", "regenerate", "unwind", "finalize")
 
 
 def file_digest(path: os.PathLike[str] | str) -> str:

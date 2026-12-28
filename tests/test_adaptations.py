@@ -268,6 +268,66 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "span-conflict")
 
 
+class UnwindTests(unittest.TestCase):
+    """Reverting a pack's owned intent spans to their ``before`` bytes (§12)."""
+
+    def target(self, edited: str, *, lead: str = "Human prose.\n",
+               sibling: str = "") -> tuple[str, "A.OwnedSpan"]:
+        key = A.OwnershipKey("cost-accounting", "cost-drivers", "main", "1", "0")
+        text = (f"{lead}<!-- otto:span {key} -->\n{edited}"
+                f"<!-- otto:end {key} -->\n{sibling}")
+        span = A.adapter_for("markdown").spans(text)[0]
+        return text, A.OwnedSpan(key, "docs/costs.md", span.start, span.end,
+                                 "Prior prose.\n", span.body, "markdown")
+
+    def test_a_revert_moves_only_the_owned_bytes(self):
+        text, owned = self.target("Adapted prose.\n")
+        unwound = A.unwind_text(text, [owned])
+        self.assertEqual(unwound, text.replace("Adapted prose.\n", "Prior prose.\n"))
+        self.assertTrue(unwound.startswith("Human prose.\n"))
+
+    def test_a_sibling_packs_span_is_byte_identical_afterwards(self):
+        sibling = ("<!-- otto:span other/pass/main/1/0 -->\n"
+                   "<!-- otto:end other/pass/main/1/0 -->\n")
+        text, owned = self.target("Adapted prose.\n", sibling=sibling)
+        unwound = A.unwind_text(text, [owned])
+        self.assertEqual(unwound, text.replace("Adapted prose.\n", "Prior prose.\n"))
+        self.assertIn(sibling, unwound)
+
+    def test_a_second_revert_changes_nothing(self):
+        text, owned = self.target("Adapted prose.\n")
+        once = A.unwind_text(text, [owned])
+        self.assertEqual(A.unwind_text(once, [owned]), once)
+
+    def test_a_span_that_is_not_yet_unwound_is_refused_by_name(self):
+        text, owned = self.target("Adapted prose.\n")
+        with self.assertRaises(A.AdaptationRefused) as caught:
+            A.unwind_text(text.replace("Adapted prose.\n", "Tampered.\n"), [owned])
+        self.assertEqual(caught.exception.code, "unwind")
+        self.assertIn("not yet unwound", str(caught.exception))
+
+    def test_a_recorded_range_is_reverted_when_the_format_has_no_inline_grammar(self):
+        owned = A.OwnedSpan(A.OwnershipKey("p", "s", "main", "1", "0"), "cfg.toml",
+                            0, 8, "prior", "recorded", "text")
+        once = A.unwind_text("recorded tail\n", [owned])
+        self.assertEqual(once, "prior tail\n")
+        self.assertEqual(A.unwind_text(once, [owned]), once)
+
+    def test_an_unknown_format_is_refused_by_name(self):
+        owned = A.OwnedSpan(A.OwnershipKey("p", "s", "main", "1", "0"), "f.x", 0, 1,
+                           "a", "b", "parquet")
+        with self.assertRaises(A.AdaptationRefused) as caught:
+            A.unwind_text("b", [owned])
+        self.assertEqual(caught.exception.code, "adapter")
+
+    def test_a_removal_releases_a_pass_through_retire_then_release(self):
+        for state in A.STATES:
+            self.assertEqual(A.released_state(state), "superseded")
+        with self.assertRaises(A.AdaptationRefused) as caught:
+            A.released_state("nonsense")
+        self.assertEqual(caught.exception.code, "pass-state")
+
+
 class FactsTests(unittest.TestCase):
     def facts(self) -> A.Facts:
         return A.Facts(upstream="origin@v1 -> origin@v2",

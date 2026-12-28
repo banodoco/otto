@@ -78,7 +78,8 @@ __all__ = [
     "PROVENANCE_ROOT", "SNAPSHOT_ROOT", "OVERRIDE_ROOT", "BINDINGS_ROOT",
     "TRACKED_ROOTS", "GITIGNORED_ROOTS", "is_tracked", "is_gitignored",
     "AdaptationRefused",
-    "STATES", "EVENTS", "TRANSITIONS", "advance", "HELD", "QUEUE_STATES",
+    "STATES", "EVENTS", "TRANSITIONS", "advance", "released_state",
+    "HELD", "QUEUE_STATES",
     "TRIGGERS", "DUE_MATRIX", "due_matrix",
     "Input", "BindingInputs", "Workspace", "Pass", "Due",
     "changed_inputs", "evaluate",
@@ -88,7 +89,8 @@ __all__ = [
     "Override", "parse_overrides", "split_against", "resolve_override",
     "resolve_overrides", "override_conflicts",
     "Span", "OwnershipKey", "OwnedSpan", "SpanMap",
-    "TargetAdapter", "adapter_for", "FORMATS", "MarkdownAdapter", "TomlAdapter",
+    "TargetAdapter", "adapter_for", "unwind_text", "FORMATS", "MarkdownAdapter",
+    "TomlAdapter",
     "FACTS_START", "FACTS_END", "Facts", "render_facts", "parse_facts",
     "facts_digest", "verify_facts", "chunk_digest", "facts_block",
     "SEMANTICS_ROOT", "ContextPacket", "packet_path", "packet_digest",
@@ -240,6 +242,18 @@ def advance(state: str, event: str) -> str:
     except KeyError:
         raise AdaptationRefused(
             "illegal-transition", f"{state} --{event}--> refused (closed machine)") from None
+
+
+def released_state(state: str) -> str:
+    """The state a removal drives a pass to once its spans are unwound (§6, §12).
+
+    A removal *retires* every pass whose state still owns workspace bytes and
+    then *releases* its spans, so ``retiring --release--> superseded`` is the
+    one legal release; the closed machine refuses a state that can reach
+    neither, so an unknown or terminal-only state is refused by name.
+    """
+    retired = state if state == "retiring" else advance(state, "retire")
+    return advance(retired, "release")
 
 
 # ========================================================================== #
@@ -959,6 +973,51 @@ def adapter_for(fmt: str, **kwargs: Any) -> TargetAdapter:
     if fmt == "text":
         return _TextAdapter()
     raise AdaptationRefused("adapter", f"no target adapter for format {fmt!r}")
+
+
+def unwind_text(text: str, spans: Iterable["OwnedSpan"]) -> str:
+    """Revert one pack's owned intent spans in ``text`` to their ``before`` bytes (§12).
+
+    Only the bytes *inside* an owned span move, and each moves through its own
+    ``format`` adapter, so human prose and every sibling pack's span outside them
+    are byte-identical afterwards. The revert is idempotent — a span already
+    holding its ``before`` bytes is left untouched — so a resumed removal
+    re-derives the same result instead of reverting twice. A span whose live
+    bytes match neither its recorded ``after`` nor its ``before`` has moved under
+    the record, so the pass is **not yet unwound** and the revert is refused by
+    name rather than guessed at.
+    """
+    result = text
+    for owned in sorted(spans, key=lambda span: span.start, reverse=True):
+        result = _reverted(result, adapter_for(owned.format), owned)
+    return result
+
+
+def _reverted(text: str, adapter: "TargetAdapter", owned: "OwnedSpan") -> str:
+    """``text`` with ``owned``'s bytes restored to ``before``; a re-run changes nothing.
+
+    A format whose grammar names the ownership inline (markdown) locates the
+    span through the adapter, so an edit elsewhere in the file cannot move it;
+    every other format falls back to the recorded byte range, which is the
+    lossless record the shard keeps.
+    """
+    located = next((span for span in adapter.spans(text) if span.key == str(owned.key)), None)
+    if located is None:
+        if owned.start < 0 or owned.end < owned.start or owned.end > len(text):
+            raise AdaptationRefused(
+                "unwind", f"{owned.key} [{owned.start}:{owned.end}] is out of range "
+                          f"in {owned.target}")
+        start, end = owned.start, owned.end
+    else:
+        start, end = located.start, located.end
+    live = text[start:end]
+    if text[start:start + len(owned.before)] == owned.before and live != owned.after:
+        return text  # already unwound: the prior bytes are back in place
+    if live != owned.after:
+        raise AdaptationRefused(
+            "unwind", f"{owned.key} in {owned.target} is not yet unwound: its bytes match "
+                      "neither the recorded edit nor the bytes before it")
+    return adapter.replace(text, Span(str(owned.key), start, end, live), owned.before)
 
 # ========================================================================== #
 # §12 — Facts v1: the byte-checked generated block
