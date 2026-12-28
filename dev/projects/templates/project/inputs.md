@@ -24,6 +24,12 @@ A compact record for a new project's decision. A draft may record pending eviden
 
 Record each unresolved decision with options and a recommendation, then the date and actual choice when decided. If there are none, write None and retain the heading.
 
+A decision is one top-level `- [ ]` item. It may carry its neutral binding — the actor who must decide, the card, phase or scope it holds (`blocks`) and its `status` — in one leading directive, read the same way for every organisation type:
+
+`[actor: <role>, blocks: <card, phase or scope>, status: <status>] <the decision, its options and recommendation>`
+
+The actor is one of the declared roles (`worker`, `orchestrator`, `lead`, `chairman`, `owner`). A typed row whose actor binding is missing or unknown is refused, named at its file and line. A row with no directive keeps reading exactly as before, so every existing row works until it is typed.
+
 ## Source identities
 
 Before implementation, record the actual source identities, revisions, retained changes, dependencies and intended integration destination. Distinguish historical snapshots from current source.

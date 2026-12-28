@@ -898,7 +898,79 @@ def _now_label(value: str) -> str:
                    for char in escaped)
 
 
-def _open_decisions(text: str) -> list[str]:
+# The one neutral decision row (LS-1). A row may bind its actor, the card,
+# phase or scope it holds (``blocks``) and its ``status`` in one leading
+# directive::
+#
+#     - [ ] [actor: <role>, blocks: <target>, status: <status>] <the decision>
+#
+# The actor is any role of the declared role vocabulary, resolved through the
+# existing known-actor helper, so Core names no role and every organisation
+# type reads the row the same way. A row with no directive keeps reading
+# exactly as it always has -- the migration until it is typed -- and a typed
+# row whose actor binding is missing or unknown is refused at its own line.
+_DECISION_BINDINGS = ("actor", "blocks", "status")
+
+
+@dataclass(frozen=True)
+class DecisionRow:
+    """One open row under ``## Owner decisions``.
+
+    ``actor``, ``blocks`` and ``status`` carry the typed binding when the row
+    declares one; all three are ``None`` for a legacy untyped row, which keeps
+    rendering as it always has.
+    """
+
+    text: str
+    actor: str | None = None
+    blocks: str | None = None
+    status: str | None = None
+
+    @property
+    def typed(self) -> bool:
+        return self.actor is not None
+
+
+def _read_decision_row(text: str, line: int) -> DecisionRow:
+    """Read one authored row, refusing a malformed or unbound typed directive."""
+    from . import permissions
+
+    directive = re.match(r"^\[([^\[\]]*)\][ \t]*(.*)$", text, re.DOTALL)
+    if directive is None:
+        return DecisionRow(text)
+    pairs = []
+    for part in directive.group(1).split(","):
+        key, colon, value = part.partition(":")
+        if not colon or key.strip().lower() not in _DECISION_BINDINGS:
+            # A Markdown link or plain prose, never a decision directive.
+            return DecisionRow(text)
+        pairs.append((key.strip().lower(), value.strip()))
+    if not pairs:
+        return DecisionRow(text)
+    bound: dict[str, str] = {}
+    for key, value in pairs:
+        if key in bound:
+            raise ValueError(f"line {line}: decision row repeats the {key!r} binding")
+        bound[key] = value
+    for key in _DECISION_BINDINGS:
+        if key not in bound:
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding but no "
+                f"{key!r}; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+    if not bound["actor"]:
+        raise ValueError(f"line {line}: decision row declares no actor binding")
+    try:
+        permissions._known_actor(bound["actor"])
+    except permissions.PermissionError as exc:
+        raise ValueError(
+            f"line {line}: decision row actor binding {bound['actor']!r}: {exc}"
+        ) from exc
+    return DecisionRow(directive.group(2).strip(), bound["actor"], bound["blocks"],
+                       bound["status"])
+
+
+def _open_decisions(text: str) -> list[DecisionRow]:
     """The starter's Owner decisions section uses open/closed Markdown boxes."""
     from .markdown import _heading_spans
     from .records import live_lines
@@ -912,11 +984,27 @@ def _open_decisions(text: str) -> list[str]:
     start = headings[index][2]
     end = headings[index + 1][1] if index + 1 < len(headings) else len(text)
     body = text[start:end]
+    first_line = text.count("\n", 0, start) + 1
     # Only top-level authored decision rows, not examples or nested subtasks.
-    return [match[1].strip()
-            for line in live_lines(body)
-            if (match := re.fullmatch(r"[-*+] \[ \] (.+)", line))
-            and match[1].strip()]
+    rows = []
+    for number, line in enumerate(live_lines(body)):
+        match = re.fullmatch(r"[-*+] \[ \] (.+)", line)
+        if match and match[1].strip():
+            rows.append(_read_decision_row(match[1].strip(), first_line + number))
+    return rows
+
+
+def _decision_line(link: str, row: DecisionRow) -> str:
+    """One generated ``### Open decisions`` bullet.
+
+    A legacy row renders exactly as it always has. A typed row keeps its prose
+    and shows the binding it declared, so the type is observable in the view.
+    """
+    parts = [_now_label(row.text)] if row.text else []
+    if row.typed:
+        parts.append(f"actor {_now_label(row.actor)}, blocks {_now_label(row.blocks)},"
+                     f" status {_now_label(row.status)}")
+    return f"- {link}:" + (" " + " — ".join(parts) if parts else "")
 
 
 def _render_now(workspace, root: Path) -> str:
@@ -949,7 +1037,7 @@ def _render_now(workspace, root: Path) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active projects\n\n"
         + ("\n".join(active) if active else "None.")
@@ -1337,7 +1425,7 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active\n\n"
         + ("\n".join(active) if active else "None.")
