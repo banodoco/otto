@@ -63,6 +63,7 @@ from otto.runtime.lanes import (
     parse_session_usage,
     release_flock,
 )
+from otto.policies import parse_policy
 from otto.runtime.lead_digest import (
     DEFAULT_WIP_LIMIT,
     SUMMARY_KEYS,
@@ -74,6 +75,7 @@ from otto.runtime.lead_digest import (
     format_lead_digest_markdown,
     hold_label,
     read_dispatcher_health,
+    scope_pull_requests,
 )
 
 #: The repository's own routing file: the only home for route → model bindings.
@@ -1053,6 +1055,51 @@ class DigestOpenQueueTests(unittest.TestCase):
 # --------------------------------------------------------------------------- #
 # lanes
 # --------------------------------------------------------------------------- #
+class DigestBranchPolicyTests(unittest.TestCase):
+    """The digest attributes and validates by the same declaration ``otto pulse`` reads."""
+
+    POLICIES = parse_policy({"trunk": "trunk", "projects": {
+        "alpha": {"kind": "release-train", "pattern": "release/19/main"},
+        "beta": {"kind": "release-train", "pattern": "release/19/main"},
+        "gamma": {"kind": "release-train", "pattern": "release/19/plan-*"}}})
+
+    def _graphql(self, number, base, head):
+        return {"number": number, "baseRefName": base, "headRefName": head, "checks": "success",
+                "updatedAt": NOW.isoformat()}
+
+    def test_declared_bases_and_the_declared_trunk_are_valid(self):
+        queue = classify_open_pr_queue([
+            self._graphql(1, "release/19/main", "feat/a"),
+            self._graphql(2, "release/19/plan-04", "feat/b"),
+            self._graphql(3, "trunk", "release/19/main"),
+            self._graphql(4, "main", "feat/c"),
+            self._graphql(5, "feat/stack", "feat/d"),
+        ], now=NOW, policies=self.POLICIES)
+        self.assertEqual([row["number"] for row in queue["ready"]], [1, 2, 3])
+        self.assertEqual([row["number"] for row in queue["needs_decision"]], [4, 5])
+
+    def test_a_shared_base_is_marked_and_a_dedicated_one_is_not(self):
+        pulls = [self._graphql(1, "release/19/main", "feat/a"),
+                 self._graphql(2, "release/19/plan-04", "alpha/looks-like-alpha"),
+                 self._graphql(3, "release/19/main", "alpha/own")]
+        report = build_lead_digest(_inputs(), hours=3.0, now=NOW, project="alpha",
+                                   header_parser=parse_board_header, open_pulls=pulls,
+                                   policies=self.POLICIES)
+        rows = {row["number"]: row.get("shared_projects")
+                for row in report["open_pr_queue"]["ready"]}
+        # gamma's declared base outranks an alpha-looking head; the head narrows a shared one.
+        self.assertEqual(rows, {1: ["alpha", "beta"], 3: None})
+
+    def test_fetched_rows_keep_their_base_for_attribution(self):
+        class Client:
+            def get_json(self, path):
+                return [{"number": 1, "created_at": NOW.isoformat(),
+                         "head": {"ref": "feat/a"}, "base": {"ref": "release/19/plan-04"}}]
+        pulled = fetch_pull_requests(Client(), "org/app", hours=3.0, now=NOW)
+        rows = scope_pull_requests([pulled], project="gamma", policies=self.POLICIES)
+        self.assertEqual([row["number"] for row in rows[0]["opened"]], [1])
+
+
 class CircuitBreakerTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

@@ -14,7 +14,7 @@ from otto.adherence import Tick, window_key
 from otto.config import load_workspace
 from otto.dispatch_types import Card, ScopeGraph, TaskState
 from otto.idle_detection import assess_session_activity
-from otto.policies import BranchPolicy
+from otto.policies import BranchPolicy, BranchPolicySet
 from otto.pulse import build_pulse, pulse_slots
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
 from otto.surfaces import Change
@@ -205,12 +205,13 @@ class ReaderRegressions(unittest.TestCase):
 
     def test_release_policy_not_global_exemption_and_titles_never_assign_a_pull(self):
         policy = BranchPolicy('release-train', 'release/19/plan-04', slug='alpha')
+        policies = BranchPolicySet('main', None, {'alpha': policy})
         pull = _open_pr(1, base=policy.base)
-        self.assertEqual(classify_open_pr_queue([pull], now=PR_NOW, policy=policy)['ready'][0]['number'], 1)
+        self.assertEqual(classify_open_pr_queue([pull], now=PR_NOW, policies=policies)['ready'][0]['number'], 1)
         self.assertIn('non_trunk_base', classify_open_pr_queue([pull], now=PR_NOW)['needs_decision'][0]['reasons'])
         opened = [dict(head_ref=name, title='alpha') for name in ('alphabet', 'alpha', 'lane/alpha/t',
                                                                   'fix/not-alpha', policy.base)]
-        rows = scope_pull_requests([dict(opened=opened)], project='alpha', policy=policy)
+        rows = scope_pull_requests([dict(opened=opened)], project='alpha', policies=policies)
         self.assertEqual([p['head_ref'] for p in rows[0]['opened']], ['alpha', 'lane/alpha/t', policy.base])
 
     def test_workspace_graph_reads_the_third_project_without_expanding_authority(self):

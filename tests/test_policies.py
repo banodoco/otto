@@ -18,8 +18,9 @@ import unittest
 from pathlib import Path
 
 from otto.policies import (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN,
-                           BranchPolicy, PolicyError, check_pr_base, load_policy,
-                           main, parse_policy, policy_path, read_source_policy)
+                           BranchPolicy, PolicyError, check_pr_base, claimants,
+                           load_policy, main, parse_policy, policy_path,
+                           read_source_policy, trusted_policies)
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ".otto/branch-policy.toml"
@@ -248,6 +249,78 @@ kind = "direct-to-main"
         self.assertFalse(BranchPolicy(DIRECT_TO_MAIN, "main").matches("release/1/plan-01"))
         self.assertTrue(BranchPolicy(RELEASE_TRAIN, "release/9/plan-*",
                                      pattern="release/9/plan-*").matches("release/9/plan-02"))
+
+
+class AttributionTests(PolicyCase):
+    POLICIES = parse_policy({"trunk": "trunk", "projects": {
+        "alpha": {"kind": RELEASE_TRAIN, "release": 19, "plan": 4},
+        "beta": {"kind": RELEASE_TRAIN, "pattern": "release/19/plan-*"},
+        "delta": {"kind": RELEASE_TRAIN, "pattern": "release/19/main"},
+        "epsilon": {"kind": RELEASE_TRAIN, "pattern": "release/19/main"},
+        "direct": {"kind": DIRECT_TO_MAIN}}})
+    SCOPES = tuple(f"project:{slug}" for slug in ("alpha", "beta", "delta", "epsilon", "direct"))
+
+    def claims(self, base, head):
+        return [scope.split(":")[1] for scope in claimants(self.POLICIES, self.SCOPES, base, head)]
+
+    def test_a_shared_or_overlapping_base_belongs_to_no_single_project(self):
+        self.assertEqual(self.claims("release/19/main", "feat/x"), ["delta", "epsilon"])
+        self.assertEqual(self.claims("release/19/plan-04", "feat/x"), ["alpha", "beta"])
+        self.assertEqual(self.claims("release/19/plan-07", "feat/x"), ["beta"])
+        self.assertEqual(self.claims("release/19/plan-04", "alpha/x"), ["alpha"])
+        self.assertEqual(self.claims("release/19/main", "epsilon/x"), ["epsilon"])
+        self.assertEqual(self.claims("trunk", "direct/x"), ["direct"])
+        self.assertEqual(self.claims("trunk", "feat/x"), [])
+
+    def test_every_declared_base_is_a_valid_integration_base(self):
+        for branch in ("release/19/main", "release/19/plan-04", "release/19/plan-11"):
+            with self.subTest(branch=branch):
+                self.assertTrue(self.POLICIES.integrates(branch))
+        for branch in ("trunk", "main", "feat/x", "release/20/main", "project/alpha"):
+            with self.subTest(branch=branch):
+                self.assertFalse(self.POLICIES.integrates(branch))
+        template = parse_policy({"default": {"kind": PROJECT_BRANCH},
+                                 "projects": {"alpha": {"kind": DIRECT_TO_MAIN}}})
+        self.assertTrue(template.integrates("project/gamma"))
+        self.assertFalse(template.integrates("project/alpha"))
+        self.assertFalse(template.integrates("project/gamma/extra"))
+
+
+class TrustedPolicyTests(PolicyCase):
+    def test_only_the_trusted_ref_is_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            (repo / POLICY_PATH).write_text("schema = 1\ntrunk = \"feature\"\n", encoding="utf-8")
+            self.assertEqual(trusted_policies(repo).trunk, "main")
+
+    def test_a_custom_trunk_is_read_from_the_remote_default_branch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory, text="schema = 1\ntrunk = \"trunk\"\n")
+            _git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+            _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+            _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+            self.assertEqual(trusted_policies(repo).trunk, "trunk")
+
+    def test_a_workspace_below_the_repository_root_reads_its_own_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = self.repo(directory)
+            workspace = repo / "dev"
+            (workspace / ".otto").mkdir(parents=True)
+            self.assertIsNone(trusted_policies(workspace))
+            (workspace / POLICY_PATH).write_text("schema = 1\ntrunk = \"dev\"\n", encoding="utf-8")
+            self.assertIsNone(trusted_policies(workspace))  # uncommitted: not declared
+            _commit(repo, "dev policy")
+            _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(trusted_policies(workspace).trunk, "dev")
+
+    def test_an_unverifiable_declaration_is_refused_and_an_absent_one_is_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.assertIsNone(trusted_policies(root))
+            (root / ".otto").mkdir()
+            (root / POLICY_PATH).write_text(POLICY, encoding="utf-8")
+            with self.assertRaisesRegex(PolicyError, "cannot be trusted"):
+                trusted_policies(root)
 
 
 class CliTests(PolicyCase):
