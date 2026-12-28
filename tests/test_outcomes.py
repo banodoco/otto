@@ -25,9 +25,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from otto import health
+from otto.packs.boards import health
 from otto.builtins import Refusal
-from otto.health import HealthError
+from otto.packs.boards.health import HealthError
 from otto.ids import LocatedError, SourceLocation
 from otto.outcomes import CODES, CodeRegistry, Outcome, REQUIRED_CODES, Refused
 from otto.transitions import Gate
@@ -164,7 +164,7 @@ class CatchMatrixTests(unittest.TestCase):
     swallow a refusal a caller needed to rethrow unchanged.
     """
 
-    #: The two boundary translations kept until their atomic removal at P3-4.
+    #: Where the two temporary boundary translations lived until P3-4.
     TRANSLATION_SITE = "declarations.py"
 
     def _try_blocks(self, path):
@@ -203,13 +203,16 @@ class CatchMatrixTests(unittest.TestCase):
         self.assertEqual(offenders, [],
                          f"specific refusal handler after a broad ValueError: {offenders}")
 
-    def test_the_two_declaration_boundary_translations_are_still_present(self):
+    def test_the_two_declaration_boundary_translations_are_gone(self):
+        # P3-4 removed both translations atomically: the effect path catches the
+        # carrier itself and keeps its Gate, and the record path lets the refusal
+        # cross the boundary unchanged (so `code` survives, which the old
+        # `ValueError(gate.message)` translation dropped).
         text = (PKG / self.TRANSLATION_SITE).read_text(encoding="utf-8")
-        # Effect path -> _GateFailure(gate); record path -> ValueError(message).
-        self.assertIn("except _builtins.Refusal as exc:\n        raise _GateFailure(exc.gate)",
-                      text)
-        self.assertIn("except _builtins.Refusal as exc:\n        raise ValueError(exc.gate.message)",
-                      text)
+        self.assertNotIn("_GateFailure", text)
+        self.assertNotIn("raise ValueError(exc.gate.message)", text)
+        self.assertIn("except _builtins.Refusal as exc:\n"
+                      "            prep_gates.append(exc.gate)", text)
 
 
 class HealthExitTests(unittest.TestCase):
@@ -225,7 +228,7 @@ class HealthExitTests(unittest.TestCase):
         return code, json.loads(buf.getvalue())
 
     def test_unevaluable_load_exits_nonzero(self):
-        from otto.boards import BoardMessage, format_message
+        from otto.packs.boards.boards import BoardMessage, format_message
         # An untimed observation cannot be placed in the load window, so load
         # is unevaluable -- never measured healthy -- and the command exits 1:
         # `int(load_state == 'unevaluable' or bool(findings))`.
@@ -242,7 +245,7 @@ class HealthExitTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_resolution_ok_is_independent_of_the_health_exit(self):
-        from otto import release_graph
+        from otto.packs.delivery import release_graph
         from otto.cli import main
         # `otto graph resolve` returns `0 if resolution["ok"] else 1`: its exit
         # is the resolver's own verdict, never a re-read of a health exit code.

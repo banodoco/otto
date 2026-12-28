@@ -1,0 +1,30 @@
+{
+  "$comment": "The `cost-drivers` binding's answer schema (pack.toml v1, contract section 9). It is the closed, dependency-free JSON-Schema subset the installed prover understands: type, required, properties, items, enum, minimum and pattern. Nothing here names a role, grants authority or reads the network.",
+  "type": "object",
+  "required": ["drivers", "allocation", "currency"],
+  "properties": {
+    "drivers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "basis"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "basis": {"type": "string", "enum": ["measured", "allocated", "estimate"]},
+          "holder": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"}
+        }
+      }
+    },
+    "allocation": {
+      "type": "object",
+      "required": ["shared-pool", "idle-policy"],
+      "properties": {
+        "shared-pool": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "idle-policy": {"type": "string", "enum": ["retain-visible", "absorb"]},
+        "snapshot": {"type": "string"}
+      }
+    },
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+    "period-cap-minutes": {"type": "integer", "minimum": 1}
+  }
+}

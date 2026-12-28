@@ -1,0 +1,64 @@
+schema = "otto.commitments.v1"
+workspace = "studio"
+record = "project:launch"
+source = "projects/launch/tasks.md"
+zone = "UTC"
+priority = 3
+
+[timing]
+deadline = "2027-01-11T17:00:00Z"
+intent = "confirmed"
+follow_up = "role:producer"
+
+[[item]]
+id = "A"
+kind = "task"
+action = "input"
+subject = "print-options-v1"
+assignee = "person:owner"
+follow_up = "role:producer"
+deadline = "2027-01-11T09:00:00Z"
+priority = 1
+intent = "confirmed"
+
+[[item]]
+id = "V"
+kind = "task"
+subject = "poster-v1"
+assignee = "agent:design"
+holder = "agent:design-1"
+generation = 1
+follow_up = "role:producer"
+deadline = "2027-01-11T12:00:00Z"
+intent = "confirmed"
+
+[[item]]
+id = "C"
+kind = "task"
+subject = "invitation-v1"
+assignee = "agent:writing"
+holder = "agent:writing-1"
+generation = 1
+follow_up = "role:producer"
+target = "2027-01-11T13:00:00Z"
+intent = "confirmed"
+
+[[item]]
+id = "B"
+kind = "block"
+summary = "Both market drafts ready"
+members = ["V", "C"]
+follow_up = "role:producer"
+deadline = "2027-01-11T14:30:00Z"
+intent = "confirmed"
+
+[[item]]
+id = "D"
+kind = "task"
+action = "review"
+needs = ["B"]
+assignee = "person:owner"
+follow_up = "role:producer"
+deadline = "2027-01-11T16:00:00Z"
+priority = 2
+intent = "confirmed"

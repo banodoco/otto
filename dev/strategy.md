@@ -27,7 +27,7 @@ This map follows the recorded relationships. Read the [project directory](projec
 | [Complete workspace delivery](releases/workspace-delivery.md) (done) | [Workspace delivery](releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](releases/workspace-independence.md) (draft) | [Workspace portability](releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 
-**No lane declared** · [Actor agenda](projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Operational issues](projects/operational-issues/plan.md) (queued) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](projects/pluggable-cli-executors/plan.md) (queued) · [Project state and handoffs](projects/project-state-and-handoffs/plan.md) (queued) · [Workspace management](projects/workspace-management/plan.md) (active)
+**No lane declared** · [Actor agenda](projects/actor-agenda/plan.md) (queued) · [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md) (queued) · [Guided organisation design](projects/guided-organisation-design/plan.md) (queued) · [Live improvement loop](projects/live-improvement-loop/plan.md) (active) · [Operational issues](projects/operational-issues/plan.md) (queued) · [Otto Controller](projects/otto-controller/plan.md) (queued) · [Otto Hub Chat](projects/otto-hub-chat/plan.md) (active) · [Pluggable CLI executors](projects/pluggable-cli-executors/plan.md) (queued) · [Project state and handoffs](projects/project-state-and-handoffs/plan.md) (queued) · [Stateless role jobs](projects/stateless-role-jobs/plan.md) (queued) · [Unified pulse and task events](projects/unified-pulse-and-task-events/plan.md) (active) · [Workspace management](projects/workspace-management/plan.md) (active)
 <!-- block:delivery-map:end -->
 
 ## Release sequencing and gating rules
@@ -45,6 +45,16 @@ This map follows the recorded relationships. Read the [project directory](projec
 **If only one lane becomes free**, first protect reviews and handoffs for the running releases. Give the next available slot to visibility into stalled work across those lanes if the owner accepts the scope and the project records have landed. If those decisions are still open, take the first ready Extensions lane. Architecture consolidation follows once the owner opens it: all six `RS0` forks are ruled (22 December 2026) and `PK-S` is the single pack resolution and composition path. Collect environment evidence alongside SW-10 before committing a separate team to portability.
 
 The four proposed releases have independent entry conditions. The owner chooses which to open. No draft starts a worker, moves a task, grants spend or selects a package. A project may supply evidence to several releases while one lane retains the work. If the boundary changes, record the receiving holder and remaining work before moving it.
+
+## Approved project references
+
+**Accountable writer:** the owner ([`@peteromallet`](https://github.com/banodoco/otto/issues/174)). The owner writes this order and its ceilings; the **Lead** consumes them and never rewrites the order or a ceiling. This is the minimal **ordered** approved-project reference list the bounded delegation (`LS-D1`, [owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749)) draws from: the Lead may pull and place the projects below, in this order, within the owner's stored spend and standing WIP ceiling (WIP ≤ 8), for 30 days through 26 January 2027 or until the delegation is revoked. Scope add/drop, permissions, credentials and security, irreversible deletion and public publication stay **`owner_only`**.
+
+Listing a reference authorizes no run by itself. The Lead reads placement only through the workspace's **trusted effective authority** — never [`dev/.otto/permissions.toml`](.otto/permissions.toml), which is inert while [`dev/otto.toml`](otto.toml) is unenrolled — and the existing **`FEED`** check-in word is a non-authorizing signal and ask that joins to it.
+
+1. [Organisation templates](projects/organisation-templates/plan.md) — the template contract both real consumers read.
+2. [Software development template](projects/software-development-template/plan.md) — the reusable software procedure a second team installs.
+3. [Structured sense-checks](projects/structured-sense-checks/plan.md) — the two-workspace sense-check procedure; queued, and not launched.
 
 ## Where to invest
 

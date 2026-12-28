@@ -18,16 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards, effects
-from otto.boards import (ACTIONABLE, BoardMessage, ConditionalBoardReader,
-                         FetchResult)
+from otto import effects
+from otto.packs.boards import boards
+from otto.packs.boards.boards import ACTIONABLE, BoardMessage, ConditionalBoardReader, FetchResult
 from otto.cli import main
-from otto.correspondence import (
-    REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions,
-    held_checkins, message_semantics, outstanding, render_directory,
-    render_outstanding, reroute_chain, rerouted_entries, resolve_line,
-    role_directory)
-from otto.health import ObservedMessage, collect_from_board, health_settings
+from otto.packs.boards.correspondence import REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions, held_checkins, message_semantics, outstanding, render_directory, render_outstanding, reroute_chain, rerouted_entries, resolve_line, role_directory
+from otto.packs.boards.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
@@ -110,6 +106,24 @@ class RolloverTests(unittest.TestCase):
                          reply_to="delivery-1"), 103, when(3), segment=91)
         report = outstanding([ask, answer], health_settings(), role="lead",
                              run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+    def test_to_session_all_ask_is_cleared_by_concrete_session_answer(self):
+        ask = obs(msg("delivery-all-1", frm="contributor",
+                      frm_session="contrib-1", to="lead", to_session="all"),
+                  101, when(1))
+        open_report = outstanding([ask], health_settings(), role="lead",
+                                  session="lead-1", run="delivery", now=NOW)
+        self.assertEqual(len(rows_by_group(open_report, "needs-reply")), 1)
+        self.assertNotIn("exact session all",
+                         rows_by_group(open_report, "needs-reply")[0]["reason_open"])
+        answer = obs(msg("delivery-all-2", frm="lead", frm_session="lead-1",
+                         to="contributor", to_session="contrib-1",
+                         kind="DECISION", reply_to="delivery-all-1"),
+                     102, when(2))
+        report = outstanding([ask, answer], health_settings(), role="lead",
+                             session="lead-1", run="delivery", now=NOW)
         self.assertEqual(report["rows"], [])
         self.assertTrue(report["all_clear"])
 
@@ -572,11 +586,11 @@ class CheckedPostTests(unittest.TestCase):
         return sum(method == "POST" for method, _ in self.calls)
 
     def _reader(self):
-        creds = effects._board_credentials(effects.Destination(
+        creds = effects.board_credentials(effects.Destination(
             "github", f"/repos/{REPO}/issues/7", "fixture-poster", "fixture-poster"))
         return ConditionalBoardReader(
             lambda endpoint, etag: FetchResult(
-                200, None, effects._api("GET", endpoint, credentials=creds)),
+                200, None, effects.github_api("GET", endpoint, credentials=creds)),
             scope="oc5", cache_dir=None)
 
     def test_unknown_outcome_retry_is_refused_and_reconcile_does_not_resend(self):
@@ -756,8 +770,8 @@ class RenderedCommandTests(unittest.TestCase):
             return observed, {}
 
         out = io.StringIO()
-        with patch("otto.boards.default_board_reader", lambda **k: object()), \
-                patch("otto.health.collect_from_board", fake_collect), \
+        with patch("otto.packs.boards.boards.default_board_reader", lambda **k: object()), \
+                patch("otto.packs.boards.health.collect_from_board", fake_collect), \
                 redirect_stdout(out):
             code = main(["--root", str(self.ROOT), "board", "outstanding",
                          "banodoco/otto#176", "--to", "lead", "--run", "delivery",
@@ -770,7 +784,7 @@ class RenderedCommandTests(unittest.TestCase):
                           if r["group"] == "needs-reply"], ["delivery-1"])
 
     def test_a_ref_conflicting_with_flags_is_refused(self):
-        from otto.correspondence import _resolve_board_target
+        from otto.packs.boards.correspondence import _resolve_board_target
         args = type("A", (), {"ref": "banodoco/otto#176", "repo": "other/repo",
                               "issue": 1})()
         with self.assertRaises(CorrespondenceError):

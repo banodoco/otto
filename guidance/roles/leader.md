@@ -65,7 +65,7 @@ One `Lead` role covers every delivery lead; only the scope changes. An **Initiat
 
 ## Always: Lead responsibilities
 
-- **Judge results.** Accept a submission or name its rework; landed work shows in `tasks.md`, not a second checklist.
+- **Judge results.** Accept a submission or name its rework; landed work shows on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), not a second checklist, and never as a committed `Progress` column in `tasks.md`.
 
 - **Distinguish a quiet run from a block.** Compare each plan and packet with the last report. Check activity, expected waits and the next due result before intervening. If tools, access, wake support or capacity prevent progress, fix the cause within your delegation or bring the owner the exact step.
 
@@ -91,6 +91,11 @@ Report the machinery failure, not the judgement call: spend, capacity, publicati
 
 At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
 
+- **Read the pulse before writing the digest.** `<name>` is exactly what you post in `from:`.
+  - Release Lead: `otto pulse release:<id> --for <name>`
+  - Initiative Lead: `otto pulse --for <name>`, for the whole workspace
+  - Add `--full` for a Deep Dive or to open a folded stall. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
+
 - **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
 
 - **Throughput gate: two consecutive zero-product ticks force a redirect or an escalation.** Count the window's mechanical product ticks — merged pull requests, gates passed, stalls cleared. When two consecutive check-in windows show zero, the Lead does not post a third flat status: it either **redirects the lane** at the boundary (a different next actor, owner or work split, as one decision carrying its condition and verification trigger) or **escalates to the deciding role** when the block is beyond its delegation — a product or delivery block to the Lead above it, a machinery fault to the Chairman, and spend, scope or publication to the Owner ([who decides what](../operating-contract.md#who-decides-what)). A third zero-product window with neither a redirect nor an escalation is itself a failed check-in.
@@ -106,7 +111,15 @@ At your check-in, answer the shared [four labels](../workstreams/check-in.md#whe
 - **RIGHT** — which **product or qualification** stage moved since the last check-in, with the receipt that proves it (merged PR, gate passed, intake row landed).
 - **WRONG** — the **critical path** item: the single thing the release's next stage waits on, its owner and its cause.
 - **NOW** — the one **ruling, `FEED`/`DRAIN` prompt or redirect** you issued this pass, with its receipt.
-- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates.
+- **LAST** — the outcome of your **previous intervention**, and any **target slip** it caused or exposed, against the plan's dates, followed by one [closed-loop carry-over line](../workstreams/check-in.md#closed-loop-carry-over) per open loop.
+
+### Own every approved PR until merged
+
+An **approved pull request is owned work, not a finished one.** From the moment a PR is approved it belongs to the Lead that owns its release, and it stays owned until it is **merged** — never abandoned as "not 100%-green". **Cancelled CI is not a failed PR:** a cancelled check run is infrastructure, not a verdict, so it is re-run, split, or landed through the four-condition path, and it is never a reason to leave an approved PR sitting. A PR approved and then parked with no recorded reason is an open loop on the Lead, carried hourly in `LAST` until its `expect` artifact (the merge) exists.
+
+**The `blocked` count must equal your open `WRONG` items.** The machine line's `blocked=<n>` is arithmetic, not prose: it is the count of items currently under `WRONG`. A `WRONG` line with `blocked=0` — or a `blocked` count with no matching `WRONG` item — is inconsistent and reads as a false liveness claim, exactly the class where a stalled item is listed as the critical path while the line reports nothing blocked.
+
+**Deep dives carry the loops.** The **Release Lead owns the `6h` Deep Dive** and the **Initiative Lead owns the `12h` Deep Dive**, each as its own scheduled top-level session, and each dive **carries the open loops hourly** until their `expect` artifacts exist ([cadence](../settings.md#check-in-cadence)). There are **no per-orchestrator dives** — a Lead's dive covers the level below it in one pass, never one dive per lane.
 
 ## Standby Lead
 

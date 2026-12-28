@@ -52,7 +52,12 @@ class StarterTaskContractTests(unittest.TestCase):
             self.write("items/sample/" + name, self.asset(name))
 
     def asset(self, name):
-        return (PACKAGE_ROOT / "templates" / "project" / name).read_text(encoding="utf-8")
+        text = (PACKAGE_ROOT / "templates" / "project" / name).read_text(encoding="utf-8")
+        if name == "tasks.md":  # a historical pack, which still commits its status
+            text = text.replace(
+                "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+                "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n" + BLANK_ROW)
+        return text
 
     def write(self, name, text):
         path = self.root / name
@@ -110,7 +115,9 @@ class StarterTaskContractTests(unittest.TestCase):
         self.write("otto.toml", BASE + LEGACY.replace('pack_templates = "local-pack"\n', ''))
         self.tasks(INVALID)
         self.assertEqual(self.check(), [])
-        self.assertEqual(self.check(base_packs={}), [])
+        # Only a new pack may not commit the status column; its rows stay unflagged.
+        (error,) = self.check(base_packs={})
+        self.assertIn("new Progress column", error)
 
     def test_compact_workspace_with_its_own_pack_shape_keeps_legacy_rules(self):
         self.write("otto.toml", BASE + '\n[paths]\npack_templates = "local-pack"\n' + COMPACT)

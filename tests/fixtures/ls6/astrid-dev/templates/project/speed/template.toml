@@ -1,0 +1,9 @@
+version = 1
+name = "speed"
+workstream = "agent/roles/manager/speed.md#procedure"
+
+[[documents]]
+path = "costs.md"
+source = "costs.md"
+headings = ["Budget", "Meter", "Floor", "Rounds", "Costs", "Follow-ups"]
+task_reference_field = "Standing task"

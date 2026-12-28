@@ -137,7 +137,7 @@ class JsonAdapter:
     """
 
     def __init__(self, transport: Transport, *, repository: str, ack_timeout: float):
-        from otto import boards  # imported by the caller's configured path
+        from otto.packs.boards import boards  # imported by the caller's configured path
 
         self._transport = transport
         self._repository = repository
@@ -242,7 +242,7 @@ def main() -> int:
     otto_path = config["ottoPath"]
     sys.path.insert(0, otto_path)
     try:
-        from otto import boards
+        from otto.packs.boards import boards
     except ModuleNotFoundError as exc:
         _fail(f"cannot import otto from ottoPath {otto_path}: {exc}")
 

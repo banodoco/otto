@@ -10,8 +10,8 @@ from pathlib import Path
 from otto.cli import _parser, _task_queue_dispatch, _task_views_dispatch
 from otto.config import load_workspace
 from otto.declarations import RuleEntry, RuleRegistry, StateRead
-from otto.dispatch_ports import HealthObservation
-from otto.dispatch_types import ActorBinding, ActorKey, ScopeSignal
+from otto.packs.delivery.dispatch_ports import HealthObservation
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey, ScopeSignal
 from test_dispatch_views import DISPATCHER, ORCH, RUN, WORKER, at, event, snapshot, state
 
 SRC = "transitions/dispatch/manifest.toml"

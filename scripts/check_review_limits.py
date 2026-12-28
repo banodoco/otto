@@ -1,7 +1,11 @@
 """Protect the agreed review stops of every project pack.
 
 Run at the repo root with --base <trusted commit> [--candidate <merge commit>].
-Without --candidate, read the working tree. The declared stops live in
+Without --candidate, read the working tree. A pack's tasks.md is the planning
+snapshot: five columns, or six where it still commits a Progress cell. Consumed
+rounds come from the plan's trusted refs/otto/tasks/<plan> ref in this checkout,
+with a committed cell as the historical record; a candidate cannot reset either.
+The declared stops live in
 scripts/review-stops.toml, a base policy read at the trusted commit, and
 discovery walks dev/projects at both the trusted base and the candidate, so a
 pack cannot leave coverage by moving or by being added. A policy amendment
@@ -11,11 +15,22 @@ PR-text override.
 """
 import argparse
 from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tomllib
+
+if not __package__:
+    # A direct or isolated run uses the Otto beside this file; CI takes both
+    # from the trusted base.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from otto.core.task_text import _cells, _tables
+from otto.task_events import (TaskEventStore, card_status, is_complete, is_consumed_hold,
+                              project_task_states, review_round, review_spent)
 
 
 MANIFEST = Path("scripts/review-stops.toml")
@@ -35,16 +50,16 @@ DECLARATIONS = (
 )
 STOP_ROW = re.compile(r"RS?\d*", re.I)
 COUNTER = re.compile(r"\brounds\s+used\b", re.I)
-# Counted form: the prior linked verdict plus its counter. Consumed non-counted
-# form: the canonical review entry alone, with no second wording to drift.
-PROGRESS = re.compile(
-    r"\[x\] \[(?:ACCEPT|HOLD)(?: 1/1)?\]\(https://github\.com/banodoco/otto/issues/"
-    r"([1-9]\d*)#issuecomment-([1-9]\d*)\) rounds used: 1 of 1"
-)
-ENTRY = re.compile(
-    r"\[x\] \[(?:ACCEPT|HOLD)\]\(https://github\.com/banodoco/otto/issues/"
+# A committed verdict: a ticked ACCEPT or HOLD, or a HOLD left open because it
+# completes nothing. The counted form adds its counter; the other is the
+# canonical review entry alone, with no second wording to drift.
+_RECEIPT = (
+    r"(?:\[x\] \[(?:ACCEPT|HOLD)|\[ \] \[HOLD)(?: 1/1)?\]\(https://github\.com/banodoco/otto/issues/"
     r"([1-9]\d*)#issuecomment-([1-9]\d*)\)"
 )
+PROGRESS = re.compile(_RECEIPT + r" rounds used: 1 of 1")
+ENTRY = re.compile(_RECEIPT)
+_RESERVED = re.compile(r"\breserved 1/1\b")
 # Match explicit additional gates, not references to an approval in a fixture,
 # a route change, a rework row (RS1.1, R1.1), or a focused test.
 EXTRA = re.compile(
@@ -54,6 +69,52 @@ EXTRA = re.compile(
     r"|\b(?:(?-i:APPROVED?)|review required|review round \d+|review stop|sign[- ]?off)\b",
     re.I,
 )
+
+
+@dataclass(frozen=True)
+class Reviews:
+    """What one plan's task event ref records beside its planning snapshot."""
+
+    plan: str = ""
+    states: Mapping = field(default_factory=dict)
+    #: Card -> status of the first review round an event consumed.
+    rounds: Mapping = field(default_factory=dict)
+    #: Cards an event records a reserved round on.
+    reserved: frozenset = frozenset()
+
+    def status(self, task, committed, *, stop=False):
+        """A card's current status over its committed cell (``None``: five columns).
+
+        Completion is what the records show now, so a reopened stop releases
+        nothing. A stop left open whose round ended in ``HOLD``, by either record
+        and whatever later wording says, reads as that ``HOLD``: it releases its
+        own fix rows.
+        """
+        current = card_status(committed, self.states.get(task), self.plan)
+        if stop and not is_complete(current):
+            for held in (committed, self.rounds.get(task)):
+                if held and is_consumed_hold(held):
+                    return "[ ]" + held[3:]
+        return current
+
+    def spent(self, task, committed):
+        """Whether a stop's one round is consumed; no later write hands it back."""
+        return review_spent(committed, self.states.get(task))
+
+
+NO_REVIEWS = Reviews()
+
+
+def recorded_reviews(plan, repo="."):
+    """Read ``plan``'s event ref in the trusted checkout ``repo``; absent is empty."""
+    events = TaskEventStore(repo, plan).read()
+    rounds, reserved = {}, set()
+    for event in events:
+        if status := review_round(event):
+            rounds.setdefault(event.task_id, status)
+        if _RESERVED.search(str((event.meta or {}).get("status", ""))):
+            reserved.add(event.task_id)
+    return Reviews(plan, project_task_states(events), rounds, frozenset(reserved))
 
 
 def read_record(ref, path):
@@ -125,25 +186,30 @@ def declaration(inputs, spec=LEGACY_SPEC):
     return policy
 
 
+def committed_cell(cells):
+    """A row's committed Progress cell; a five-column row has none."""
+    return cells[5] if len(cells) == 6 else None
+
+
 def review_rows(tasks, spec=LEGACY_SPEC):
     stops, routes = spec["stops"], spec["routes"]
-    counters = len(stops) if spec["counters"] else 0
-    if len(re.findall(r"\brounds\s+used\b", tasks, re.I)) != counters:
-        raise ValueError(f"expected exactly {counters} review counters")
+    # A row is as wide as its table: five columns, or six with a Progress cell.
+    widths = {line: len(header) for header, _, table in _tables(tasks) for line, _ in table}
     rows = {}
-    for line in tasks.splitlines():
+    for number, line in enumerate(tasks.splitlines(), 1):
         if "|" not in line:
             continue
         cells = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
         name = cells[0].split(maxsplit=1)[0] if cells[0] else ""
         if name not in stops:
             if (STOP_ROW.fullmatch(name)
-                    or re.search(r"\brounds\s+used\b", line, re.I)
+                    or COUNTER.search(line)
                     or re.match(r"\S+\s+(?:final |integrated |code )?review\b",
                                 cells[0].strip("* ").replace("**", ""), re.I)):
                 raise ValueError("unexpected review row or counter")
             continue
-        if name in rows or len(cells) != 6 or not line.startswith("|"):
+        if (name in rows or len(cells) not in (5, 6)
+                or len(cells) != widths.get(number, len(cells)) or not line.startswith("|")):
             raise ValueError(f"{name}: duplicate or malformed review row")
         if cells[1] != routes[stops.index(name)]:
             raise ValueError(f"{name}: expected route {routes[stops.index(name)]}")
@@ -153,6 +219,9 @@ def review_rows(tasks, spec=LEGACY_SPEC):
     if set(rows) != set(stops):
         raise ValueError("missing declared stop: "
                          + ", ".join(sorted(set(stops) - set(rows))))
+    counters = sum(len(cells) == 6 for cells in rows.values()) if spec["counters"] else 0
+    if len(COUNTER.findall(tasks)) != counters:
+        raise ValueError(f"expected exactly {counters} review counters")
     return rows
 
 
@@ -175,28 +244,35 @@ def progress(cell, name, spec):
     return 1, receipt.groups()
 
 
-def parse(inputs, tasks, spec=LEGACY_SPEC):
-    """Read each declared stop's (used, limit) pair, refusing ambiguous records."""
+def parse(inputs, tasks, spec=LEGACY_SPEC, reviews=NO_REVIEWS):
+    """Read each declared stop's (used, limit) pair, refusing ambiguous records.
+
+    A stop starts unused from its declared policy. ``reviews`` adds the rounds
+    the event ref records; committed cells keep the historical receipt rules.
+    """
     declaration(inputs, spec)
     budget = {}
     reports = {}
     for stage, cells in review_rows(tasks, spec).items():
-        used, receipt = progress(cells[-1], stage, spec)
+        cell = committed_cell(cells)
+        used, receipt = (0, None) if cell is None else progress(cell, stage, spec)
         if receipt is not None:
             reports[stage] = receipt
-        if spec["counters"]:
+        if spec["counters"] and cell is not None:
             for state, count, limit in re.findall(
                     rf"\b{stage} is (unused|consumed),? (\d+) of (\d+)", inputs):
                 if (int(count), int(limit)) != (used, 1) or (state == "consumed") != bool(used):
                     raise ValueError(f"{stage}: inputs.md disagrees with tasks.md")
-        budget[stage] = (used, 1)
+        budget[stage] = (1 if stage in reviews.rounds else used, 1)
     stops = spec["stops"]
     for index, stage in enumerate(stops):
         if stage not in reports:
             continue
         for earlier in stops[:index]:
-            if earlier not in reports:
+            if not budget[earlier][0]:
                 raise ValueError(f"{stage} cannot precede {earlier}")
+            if earlier not in reports:
+                continue
             if reports[earlier][0] != reports[stage][0]:
                 raise ValueError(f"{stage} requires its own receipt on the pack's board")
             if reports[earlier][1] == reports[stage][1]:
@@ -211,27 +287,42 @@ def extra_gates(inputs, tasks, spec=LEGACY_SPEC):
         text = " ".join(line.translate(str.maketrans("", "", "*_`[]")).split())
         row = re.match(r"\|\s*(\S+)", text)
         key = row[1] if row else "prose"
+        # A five-column row ends in its proof, not in a Progress cell.
+        planned = row is not None and len(_cells(line)) == 5
         if key in spec["stops"]:
             # Progress is checked separately. Do not count the planned verdict.
-            text = text.rstrip("|").rsplit("|", 1)[0]
-        elif row and re.search(r"\bapproved?\b", text.rstrip("|").rsplit("|", 1)[-1], re.I):
+            if not planned:
+                text = text.rstrip("|").rsplit("|", 1)[0]
+        elif row and not planned and re.search(
+                r"\bapproved?\b", text.rstrip("|").rsplit("|", 1)[-1], re.I):
             phrases[key, "approval in progress column"] += 1
         for match in EXTRA.finditer(text):
             phrases[key, match[0].lower()] += 1
     return phrases
 
 
-def compare(before, after, spec=LEGACY_SPEC):
-    previous = parse(*before, spec)
-    current = parse(*after, spec)
+def compare(before, after, spec=LEGACY_SPEC, reviews=NO_REVIEWS):
+    parse(*before, spec, reviews)
+    current = parse(*after, spec, reviews)
     if declaration(before[0], spec) != declaration(after[0], spec):
         raise ValueError("changed review agreement in inputs.md")
     old, new = review_rows(before[1], spec), review_rows(after[1], spec)
     for stage in spec["stops"]:
         if old[stage][0] != new[stage][0]:
             raise ValueError(f"{stage}: changed review definition")
-        if previous[stage][0] and old[stage][-1] != new[stage][-1]:
+        was, now = committed_cell(old[stage]), committed_cell(new[stage])
+        if now == was:
+            continue
+        if was is not None and progress(was, stage, spec)[0]:
             raise ValueError(f"{stage}: cannot reset or replace a consumed verdict")
+        if now is None or not progress(now, stage, spec)[0]:
+            continue
+        if was is None:
+            raise ValueError(f"{stage}: a five-column stop records its verdict "
+                             "on the task event ref, not in tasks.md")
+        if (is_consumed_hold(reviews.rounds.get(stage, ""))
+                and not is_consumed_hold(now)):
+            raise ValueError(f"{stage}: cannot overrule the recorded HOLD")
     if extra_gates(*after, spec) - extra_gates(*before, spec):
         raise ValueError("new review or approval outside a declared verdict")
     return current
@@ -240,6 +331,32 @@ def compare(before, after, spec=LEGACY_SPEC):
 def manifest_at(base, candidate):
     """The base policy wins; a candidate supplies it only at first installation."""
     return load_manifest(read_record(base if present(base, MANIFEST) else candidate, MANIFEST))
+
+
+def record_at(base, candidate, path):
+    """A record read at the base; a candidate supplies it only at first installation.
+
+    A declared pack whose records first appear in the pull request under test --
+    the normal shape when a records PR installs its pack -- has no copy at the
+    base, so the trusted-base read would raise. Mirror ``manifest_at``: read the
+    base whenever the record exists there (the tamper and round guards are
+    unchanged), and fall back to the candidate only while the pack is not yet
+    installed at the base.
+    """
+    return read_record(base if present(base, path) else candidate, path)
+
+
+def pack_at(ref, fallback, root):
+    """The (inputs, tasks) pair read at ``ref``, ``fallback`` at first install.
+
+    ``before`` reads the trusted base and ``after`` the candidate; passing the
+    same ``fallback`` as the candidate for ``before`` is what makes a first
+    installation readable and what keeps an already-installed pack's comparison
+    honest -- the base is the trusted record, and the candidate must differ from
+    it for ``compare`` to see a change.
+    """
+    return tuple(record_at(ref, fallback, root / name)
+                 for name in ("inputs.md", "tasks.md"))
 
 
 def main(argv=None):
@@ -264,9 +381,9 @@ def main(argv=None):
             if not spec["stops"]:
                 print(slug, "exempt")
                 continue
-            records = [tuple(read_record(ref, root / name) for name in ("inputs.md", "tasks.md"))
-                       for ref in (args.base, args.candidate)]
-            budget = compare(*records, spec)
+            before = pack_at(args.base, args.candidate, root)
+            after = pack_at(args.candidate, args.candidate, root)
+            budget = compare(before, after, spec, recorded_reviews(slug))
             print(slug, " ".join(f"{k} {used}/{limit}" for k, (used, limit) in budget.items()))
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             print(f"{slug}: {exc}", file=sys.stderr)

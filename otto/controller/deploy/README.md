@@ -10,8 +10,8 @@ root:
 
 | Platform | Surface | Cadence |
 | --- | --- | --- |
-| Linux | `systemd --user` oneshot service + timer | `OnCalendar=*:0/5`, `Persistent=false` |
-| macOS | **observer-only** `launchd` LaunchAgent | `StartInterval=300` |
+| Linux | `systemd --user` oneshot service + timer | `OnCalendar` **generated from the declared schedule**, `Persistent=false` |
+| macOS | **observer-only** `launchd` LaunchAgent | `StartInterval` **generated from the same declaration** |
 
 ```sh
 # Render without touching the host (used by the focused test):
@@ -24,6 +24,35 @@ bash install.sh
 # Write the units but do not touch systemd/launchd:
 bash install.sh --no-apply --unit-dir /tmp/units
 ```
+
+## The tick is generated from the declared schedule
+
+The unit is a function of what the host **declared**, never of a cadence binding
+committed in git. Before rendering, `install.sh` reads the schedule document it
+is about to bind (`--schedules`, default
+`~/.config/otto/controller-schedules.json`) and asks the leaf for the tick that
+declaration needs ([`cadence.py`](../cadence.py)):
+
+```sh
+python -m otto.controller --print-cadence --schedules ~/.config/otto/controller-schedules.json
+# 300
+# *:0/5
+```
+
+The rule is the finest declared cadence: a schedule's period is the smallest gap
+between two consecutive slot instants it produces (`interval` `15m` → 900 s,
+`cron` `0 */6 * * *` → 21600 s, `weekly` `mon 09:30` → 7 d, `once` → none), the
+tick is the finest of those across the enabled schedules, and it is rounded down
+to a cadence `systemd` can express exactly. `--window-seconds` is set equal to
+it, so each wake-up replays exactly the interval it slept through.
+
+Two operator escape hatches and one default:
+
+* `--cadence CRON --interval SECONDS` pins the tick explicitly (give both);
+* `--interval SECONDS` alone derives the matching `OnCalendar`;
+* a host that **declares nothing** keeps today's 5-minute timer (300 s), with an
+  informational notice — the same "a workspace that declares nothing keeps
+  today's behaviour" rule the pack states.
 
 ## The gate: observe, never claim
 
@@ -50,17 +79,27 @@ the leaf already reads (`otto/controller/__main__.py`). Every value is a path or
 an identity — never a credential:
 
 `--once` evaluates a single instant, so a periodic tick must replay the interval
-it slept through: the surface passes `--window-seconds` equal to the cadence
-(300s by default). A zero-width window is empty, and nothing would ever be due —
-the fence keys on the slot, so the replay is idempotent.
+it slept through: the surface passes `--window-seconds` equal to the generated
+cadence. A zero-width window is empty, and nothing would ever be due — the fence
+keys on the slot, so the replay is idempotent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PYTHONPATH` | the checkout root | makes `otto.controller` importable |
+| `OTTO_CONTROLLER_WORKSPACE` | `<checkout>/dev` | the **dispatch-enabled** workspace root the pinned `otto task pulse --root` reads (`dev/otto.toml`) |
+| `OTTO_CONTROLLER_CONFIG` | `~/.config/otto/controller.toml` | host-local authority; when present it must be a regular file at mode `0600` |
 | `OTTO_CONTROLLER_SCHEDULES` | `~/.config/otto/controller-schedules.json` | the schedule document (`load_schedules`) |
 | `OTTO_CONTROLLER_FENCE_REPO` | `~/.local/state/otto/coordination.git` | the git remote the fence refs live on |
 | `OTTO_CONTROLLER_LEDGER` | `~/.local/state/otto/controller-shadow.jsonl` | the shadow decision ledger |
 | `OTTO_CONTROLLER_HOLDER` | `controller-<hostname>` | this host's identity in the ownership generation |
+
+`--workspace` binds the pulse venue (`dev/otto.toml`, never a bare repository
+root), and `--config` names the host-local authority file. The leaf loads
+`controller.toml` **strictly** ([`config.py`](../config.py)): an existing file
+must be a regular file at mode `0600`, an unknown key is fatal, and a config that
+git tracks is refused — authority bindings never live in version control. A real
+install (`install.sh` with no `--print`/`--no-apply`) requires the config to
+exist; rendering first is allowed.
 
 `schedules.example.json` shows the document shape; a schedule with no `command`
 is bookkeeping-only, so a shadow run over it launches nothing.

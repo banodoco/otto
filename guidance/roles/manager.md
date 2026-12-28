@@ -43,7 +43,7 @@ Own the engineering quality of **the assignment you were given**. Work from its 
 
 6. **Decisions must survive the session.** Record consequential rulings in the existing plan record (whole project) or packet handoff (fresh session); never treat another agent's advice as authority.
 
-7. **Progress has one home.** A whole-project manager owns its plan's `tasks.md` progress PRs. A fresh packet manager submits PRs and evidence; the Lead reconciles the plan after acceptance.
+7. **Execution state has one home.** A card's claim, release, hold, evidence, tick and review verdict are appended to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never committed to `tasks.md` in a progress PR. A fresh packet manager submits its candidate PR and evidence; the Lead reconciles the plan after acceptance.
 
 8. **Test what people actually use.** Exercise the real entry point early where the accepted task requires it.
 
@@ -51,15 +51,15 @@ Own the engineering quality of **the assignment you were given**. Work from its 
 
 ## Progress is always current
 
-For the whole-project manager, **progress is always current.** This is a key responsibility. `tasks.md` is the run's only progress record; the owner and every check-in read it on `main`, and a record that isn't there doesn't count.
+For the whole-project manager, **a card's execution state is always current.** This is a key responsibility. The plan's task event ref `refs/otto/tasks/<plan>` is the run's only progress record; the owner and every check-in read it there, and a record that isn't on the ref doesn't count. `tasks.md` holds the plan — its cards, routes, dependencies, scope and focused proof — and `templates/project/tasks.md` forbids a committed `Progress` column, so a progress PR can never carry execution state.
 
-- Update the plan's `tasks.md` when a task lands (`[x]`, with its merge), is blocked (and why), or is created or stopped. Batch the rest, such as which tasks started, into the next of those updates.
+- Append an event with `otto task-events emit` whenever a card is claimed, released, held, given evidence, ticked or reviewed. A tick records the completion and links its terminal receipt; a blocking review is evidence with verdict `HOLD` and an open box. The ref is cheap to append, so nothing waits for a batch.
 
-- Keep at most one progress branch open.
+- Never also write the status into `tasks.md`, and never open a progress PR for it. A new pack has no `Progress` column; a historical 6-column pack stays readable — its cell is the starting value until an event overrides it — but neither takes fresh progress commits.
 
-- At the next update confirm the last one merged. A progress PR that conflicts never merges by itself: close it and reopen from current `main`.
+- A reviewed PR carries plan, scope and card-definition decisions and the `Final` result only.
 
-- Edit `tasks.md` only through these PRs, not on the plan branch, or the two copies conflict when the project lands.
+- Edit `tasks.md` on the plan branch with the plan it belongs to; because execution state lives on the ref, there are no second copies to conflict.
 
 ## Decide
 
@@ -79,7 +79,7 @@ You are expected to decide. The advisor is for thinking that is bigger than your
 
 The advisor reads the decision log at check-ins and writes back only on disagreement.
 
-Findings, rulings, scope trades and contained incidents go in the decision log, progress in `tasks.md`. Send one question with its evidence: the versions, the brief, the first failing command and its output, and what was tried. Use the run's advisor, or start one on its `advisor` setting. If a rule or permission is missing or refused, do not assume it: stop dependent work, record the exact request and ask the owner or authorized decision maker. Continue only independently authorized work.
+Findings, rulings, scope trades and contained incidents go in the decision log; a card's execution state goes on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`). Send one question with its evidence: the versions, the brief, the first failing command and its output, and what was tried. Use the run's advisor, or start one on its `advisor` setting. If a rule or permission is missing or refused, do not assume it: stop dependent work, record the exact request and ask the owner or authorized decision maker. Continue only independently authorized work.
 
 - **Verify an alarm before you escalate it:** when a worker reports something serious, have an independent reviewer confirm or refute it from the code first.
 
@@ -97,7 +97,7 @@ An accepted project managed through verified task delivery, integrated progress 
 
 The accepted plan and tasks, current run identity, named owner, working repositories, dependencies, proof requirements and permissions.
 
-Keep task progress current, make scope decisions within authority, coordinate implementation and proof, integrate work and report accurately.
+Keep each card's execution state current on its plan's task event ref, make scope decisions within authority, coordinate implementation and proof, integrate work and report accurately.
 
 Accepted tasks and completion evidence are recorded in the project's canonical files, or precise blockers remain visible for the owner.
 
@@ -119,7 +119,7 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - Keep independent tasks moving while one is blocked.
 
-- **Do a task yourself** when no worker can be started for it, or briefing one costs more than the work: on its task branch, to the same card, if [your route](orchestrator.md#choose-the-managers-route) is at least the task's. Note it in the progress row; the independent-review rule in [The answer](#the-answer) still applies.
+- **Do a task yourself** when no worker can be started for it, or briefing one costs more than the work: on its task branch, to the same card, if [your route](orchestrator.md#choose-the-managers-route) is at least the task's. Note it on the plan's task event ref; the independent-review rule in [The answer](#the-answer) still applies.
 
 - A CI step running past one and a half times its usual time is a hang: cancel it and don't wait; use the [hang diagnosis](../workstreams/green.md#diagnose-before-qualification) rules to identify the test.
 
@@ -161,13 +161,15 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - **No advisor model available:** ask the owner. **Owner asked for advisor check-ins:** answer them briefly; treat their next step like any other advice.
 
-If you're resumed after a restart, rebuild your state from durable records first: the mailbox, the workspace-owned run binding record (for example, `run.yaml`), `tasks.md`, the branches and the worktrees. Check any half-done work before you trust it.
+If you're resumed after a restart, rebuild your state from durable records first: the mailbox, the workspace-owned run binding record (for example, `run.yaml`), the plan's task event ref `refs/otto/tasks/<plan>`, `tasks.md`, the branches and the worktrees. Check any half-done work before you trust it.
 
 ## Report
 
 Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports according to the [check-in rules](../workstreams/check-in.md#report-by-role); packet sessions submit PRs/proof on their board and stop.
 
 Post STATUS on the plan's board under the [check-in rules](../workstreams/check-in.md#report-by-role).
+
+A card's execution state — its claim, ticks, holds and evidence — belongs on the plan's append-only task event ref, never in a pull request: record it with `otto task-events emit --plan <plan> --task <card> --kind <kind> --actor <you>` and read it back with `otto task-events show --plan <plan>`. Start each check-in with `otto pulse project:<slug> --for <name>`, where `<name>` is exactly what you post in `from:`. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
 
 ## Workstreams
 

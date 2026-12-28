@@ -12,7 +12,7 @@ from otto.config import load_skill_config, load_workspace
 from otto import cli, templates, views
 from otto.skills.builder import expected_packages
 from otto.skills.documents import discover_documents
-from otto.workstreams import render_workstreams, select_workstreams
+from otto.packs.guidance.workstreams import render_workstreams, select_workstreams
 
 
 CONFIG = """version = 1

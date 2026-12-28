@@ -1,0 +1,24 @@
+# This fictional workspace declares its local sources only.
+version = 1
+
+[workspace]
+name = "studio"
+skill_namespace = "studio-"
+
+[kinds.document]
+name = "documents"
+files = ["documents/*.md"]
+
+[kinds.project]
+name = "projects"
+folder = "projects"
+
+[kinds.project.fields.Status]
+type = "lifecycle"
+required = true
+categories = { queued = "waiting" }
+
+# Otto's starter default for an unbuilt workspace. Check skill sources
+# and any generated output without distributing an installation.
+[check_policies.skill-packages-current]
+allow_missing_output = true

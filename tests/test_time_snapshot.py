@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import unittest
 
 from otto.ids import RecordRef, SourceLocation
-from otto.records import Record, RecordBatch
-from otto.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
+from otto.core.records import Record
+from otto.records import RecordBatch
+from otto.packs.delivery.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
 
 
 def row(key, **overrides):

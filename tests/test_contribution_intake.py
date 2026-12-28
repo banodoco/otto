@@ -8,14 +8,13 @@ import unittest
 from urllib.error import HTTPError
 from urllib.parse import unquote
 
-from otto.config import DeclarationSourceMap, RecordKind, Workspace, WorkspaceConfig
-from otto.contribution import EvidenceError, Target, _blob, _plain
-from otto.contribution_intake import (
-    AboutRule, IntakePolicy, MAX_ABOUT_LABELS, about_labels, classify_review,
-    label_event, parse_intent, route_event, type_label,
-)
+from otto.config import DeclarationSourceMap, Workspace, WorkspaceConfig
+from otto.core.workspace import RecordKind
+from otto.packs.delivery.contribution import EvidenceError, Target, _blob, _plain
+from otto.packs.delivery.contribution_intake import AboutRule, IntakePolicy, MAX_ABOUT_LABELS, about_labels, classify_review, label_event, parse_intent, route_event, type_label
 from otto.ids import IdPolicy, RecordRef, SourceLocation, identity_from_path
-from otto.records import Record, RecordBatch
+from otto.core.records import Record
+from otto.records import RecordBatch
 
 from test_contribution import (
     BASE, HEAD, BASE_TREE, HEAD_TREE, DECLARATION, entry, git_blob, pull,

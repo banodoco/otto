@@ -1,0 +1,359 @@
+# Read the pulse
+
+`otto pulse` is one read-only command that answers "what is moving, what is gated
+and why" at every zoom of a workspace **for one viewer**. It reads output, flow,
+causes and effort over one or more windows and prints one verdict per scope. It
+writes nothing: no claim, resume, wake, close or publication follows from it.
+
+```sh
+otto pulse                              # the workspace, the viewer's windows (1h, 3h, 24h)
+otto pulse --for chairman               # the same read from the Chairman's seat
+otto pulse release:organisations --for release-19-lead
+otto pulse workspace:my-team            # the same read, named explicitly
+otto pulse lane:templates               # one lane
+otto pulse project:actor-agenda         # one project
+otto pulse task:actor-agenda/AG-1       # one card
+otto pulse project:actor-agenda --window 7d --json
+otto pulse --window 1h,3h,24h --full   # a wide read, every folded row
+otto pulse --at 2026-12-27T09:00Z       # that instant, diffed against the window before it
+```
+
+Run it from a workspace root, or point at one with `otto --root <dir> pulse`;
+`python3 -m otto pulse …` runs the same command straight from a checkout, with no
+console script installed.
+
+- **`--window`** takes one positive duration — `30m`, `24h`, `7d` — or a
+  comma-separated list of them, and defaults to **`1h,3h,24h`**, so one read shows
+  the last hour's motion beside the day's. Every token is validated before the
+  workspace is loaded, so a typo (`--window foo`) is refused with exit 2 and never
+  spends a single network read.
+- **`--for <role>`** names the reader: `owner` (the default), `chairman`, an
+  initiative, release or lane lead, a project manager, or `@login` for a person.
+  A lane id (`--for templates`) reads as that lane's orchestrator, and a code
+  owner's `@login` as `owner`. A name no role could answer to is refused with
+  exit 2 before anything is read from GitHub.
+  The read is personal, not generic — a row whose open ask is the viewer's reads
+  **`NEEDS YOU`**, and every other row reads **`WAITING ON`** its own owner, so
+  each role sees the line that is actually theirs to move first. When a board was
+  not read whole, it says `NEEDS YOU  unread (N boards)`, never `nothing`.
+- **`--full`** asks for every row the compact layout folds away, so a reader can
+  drill the whole way down instead of the first few rows per section.
+- **`--json`** emits the machine document (`schema = "otto.pulse/2"`), the same
+  structure the human render reads, so one parser serves every consumer —
+  including the `cards` table and per-row `card_ids` a reader opens to reach any
+  card from one document.
+- **`--at`** reads the instant named and, because every source is then asked to
+  prove that instant rather than today, a source that cannot reconstruct it
+  reports `historical_unavailable` instead of its current state.
+
+## Who reads it
+
+One command serves the whole chain of responsibility; only the scope and the
+`--for` viewer change. Each role reads at its own zoom and passes no verbal
+roll-up upward:
+
+| Reader | Reads | Sees first |
+| --- | --- | --- |
+| **Owner** | the workspace, or one release | every ask addressed to the owner, `NEEDS YOU`, over all hands |
+| **Chairman** | each workspace in turn, above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
+| **Initiative Lead** | `workspace:<name>`, above one or more Release Leads | cross-release conflicts and the releases that are not moving |
+| **Release Lead** | `release:<id>` | lane handoffs, base drift and failing CI inside one release |
+| **Lane Orchestrator** | `lane:<id>` | the lane's cross-project flow and any stalled card |
+| **Project Manager** | `project:<slug>` (and one card at `task:<project>/<card>`) | the cards it owns and the one unblock that frees the most work |
+
+A role reads the level below it from the already-reduced `children` a read
+carries, never by re-reading the boards below — see [Check in](../guidance/workstreams/check-in.md)
+for how a role folds the read into its cadence.
+
+A scope the workspace does not declare is refused as `unknown scope …` (exit 1)
+before a single network read is spent. Grouping coarser than the scope is refused
+and a leaf scope returns itself. A workspace with no declared deliverable
+repository reads `UNKNOWN`, never a fabricated verdict.
+
+## Stalls and what is being done about them
+
+A stalled row, an open block and a stale wait each show what is recorded about
+them directly underneath, or `NO RECORDED ACTION`. When a board was not read
+whole, or an older intervention could not be followed, they read
+`acting: unknown` instead.
+
+To record an action, post an `INTERVENTION` to a board. It is informational, so
+it asks nobody for anything, and it never counts as hearing from a stalled scope.
+
+```text
+run: <run>
+message_id: <id>
+from: <role>
+from_session: <session>
+to: all
+to_session: all
+type: INTERVENTION
+reply_to: none
+
+on: lane:templates
+stall: silent
+do: restart the lane orchestrator
+expect: pr:my-org/my-app#41
+deadline: 2027-01-05T18:00Z
+```
+
+Post it with the checked command, which refuses a malformed record and prints the comment URL:
+
+```sh
+otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
+    --actor-session <session> --message-file intervention.md
+```
+
+`--actor` and `--actor-session` must match `from:` and `from_session:`. A plain GitHub comment is not checked, and a malformed one appears only under `GAPS`. For when to post, see [Act on what the pulse shows](../guidance/workstreams/check-in.md#act-on-what-the-pulse-shows).
+
+- `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`
+  or `blocked` when it is one of those; any other stall holds until the scope
+  reads `MOVING`.
+- `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post) or
+  `card:<project>/<card>` (started or landed after it, as a task event or a
+  repository change shows; a board post does not count). Several are comma
+  separated, and all must happen. `ci:`, `placed:` and `tag:` are not accepted.
+- `deadline` is at most 12 hours ahead. Two minutes after it the action reads
+  `LATE`.
+- Optional: `owner:`; `ref:` (the block's comment URL, or the pull request the
+  stall is about); `receipt:` (a pull request, commit, workflow run or task that
+  proves the action was launched); `request:` (the `REQUEST` that delegated it);
+  `origin:` (the first attempt's comment URL, on a repeat).
+
+The line reads `acted` with a verified launch receipt, `asked` with an open
+routed `REQUEST`, and otherwise `reported`. It reads `WORKED` only when the proof
+has come true **and** the stall is gone; if the stall remains, it reads
+`fix landed … ago, still silent · NO RECORDED ACTION`. An edited post reads as
+unknown. After a missed deadline, a repeat must change `do:` or `owner:`, and the
+third attempt is warned about. A check-in line `intervention: <comment URL>`
+keeps a loop older than the read in view.
+
+A lane whose own work is moving still shows each project under it whose
+intervention is late or not working. The compact workspace, release and lane
+layouts stay within 45 lines: late and unknown actions are kept longest, and a
+last line counts what was folded.
+
+## Five zoom levels
+
+One command, one parser, five zooms. `release:`, `lane:` and `project:` ids are
+the record stems the workspace declares; a `task:` scope is
+`task:<project-slug>/<card-id>`.
+
+| Zoom | Scope | Reads | Children |
+| --- | --- | --- | --- |
+| Initiative | no scope at all (the default), or `workspace:<name>` | every release, lane and project | each release, plus any lane or project no release names |
+| Release | `release:<id>` | its lanes, every project it names directly and their cards | its lanes, plus any named project no lane carries |
+| Orchestrator / lane | `lane:<id>` | the lane's projects and cards | its projects |
+| Project / manager | `project:<slug>` | the project's cards | its cards |
+| Card | `task:<project>/<card>` | one card | none |
+
+Every scope reduces evidence for itself; a parent never sums its children's
+totals, and `children` carries one already-reduced report per child so a reader
+can descend without re-reading anything.
+
+## The four axes
+
+Each scope reports four orthogonal axes, so throughput is never confused with
+flow, cause or effort.
+
+**Output — the deliverable's own lifecycle.** `in_progress → in_review →
+accepted → live`. Only *deliverable* changes advance it: the workspace declares
+which repositories and paths are product and which are control, so records, docs
+and planning churn never read as output.
+
+```toml
+[[repos]]
+ref = "my-org/my-app"          # role defaults to "deliverable"
+control = ["docs/**"]          # these paths are control, not product
+
+[[repos]]
+ref = "my-org/board-ops"
+role = "control"
+```
+
+An optional `[[surfaces]]` table binds a record status or a registered read-only
+reader to the same steps:
+
+```toml
+[[surfaces]]
+kind = "releases"              # a declared record kind …
+steps = { active = "in-review", published = "live" }
+
+[[surfaces]]
+reader = "myorg.surface"       # … or a registered reader name
+```
+
+The report also separates two review populations: `in_review` counts the changes
+that entered review *inside the window*, while `reviews` lists every review still
+open at the window end, oldest first, with `review_counts` giving both sizes.
+
+**Flow — task readiness.** Each card reads `READY`, `HELD`, `WAITING` or
+`CHECK`, counted per scope. `CHECK` is what the records cannot prove: an unknown
+dependency, an unread task table or an unresolved state. A scope whose only
+unresolved work is `CHECK` reads `UNKNOWN`, never `DRY`.
+
+**Cause — the wait graph.** Roots are resolved through the declared `waits-on`
+relations and the cards' dependencies, never by counting. Each root carries the
+`owner` who moves it, the `action` that clears it, the set of `holds` it blocks
+and the tasks it `frees_now`, ranked so the one unblock that frees the most work
+is named first. A cycle is reported as one root at the lowest scope that
+contains it.
+
+**Effort — a denominator only.** Wakes, dollars and control pull requests:
+`wakes`, `cost_usd`, `control_accepted`, `served`, `missed`, `unscheduled` and
+`dark`. Effort is attributable per lane, so a project or card borrows nothing but
+silence, and an unattributable number is `null`, never `0`.
+
+## Verdicts
+
+Each scope reads as exactly one verdict, decided first-match-wins in this order:
+
+| Verdict | Read |
+| --- | --- |
+| `UNKNOWN` | A required source is missing or incomplete; the positive evidence that was read stays listed |
+| `JAMMED` | A review has waited past twice the cadence and nothing has been accepted |
+| `MOVING` | Something advanced in this window (rendered `MOVING, NOTHING LANDED` when nothing reached `accepted` or `live`). In `otto.pulse/2` a lane or release needs a merge within 3h, or within the narrowest window when that is wider |
+| `DRY` | Nothing is waiting on anything and nothing is actionable |
+| `GATED` | Work is waiting, and every wait names an owner and an action |
+| `QUIET` | Actionable work exists but is not moving, or fewer than three wakes served it |
+| `DARK` | A lane with actionable work has missed two or more scheduled wakes |
+| `SPINNING` | Three or more wakes served a lane without advancing accepted output |
+
+`UNKNOWN` is never a failure of nerve: it means the read cannot support a
+verdict, and `coverage.reasons` names the source, the owner and the repair action.
+
+## Coverage, honesty and alerts
+
+Coverage is tracked per axis, and a scope with incomplete coverage says so
+rather than rounding up. `coverage.complete` is false when any reason is
+outstanding; `coverage.output`, `attribution`, `flow`, `cause`, `effort`,
+`effort_counts` and `effort_cost` report each axis separately, and
+`coverage.errors` repeats the unread output sources. `coverage.reasons` lists one
+`{axis, code, detail, owner, action}` row per reason.
+
+Four alerts fire off the same read:
+
+- **Bureaucracy** — six or more control pull requests at more than three times
+  the accepted deliverable count.
+- **Tool fault** — three consecutive identical failures on one lane, collapsed to
+  one root cause.
+- **Wasted wakes** — at least a quarter of the window's wakes landed on a `GATED`
+  or `DRY` scope.
+- **Changed** — only for `--at`: the verdict and root-set difference from the
+  window before the instant, marked `partial` when either read was incomplete. A
+  plain read has no prior instant to diff against and never invents one.
+
+## Attribution
+
+Output is attributed by reading the change's own branches and its declared base,
+**never its title**. Each change records the strongest evidence that placed it in
+its `attribution_basis`, and the bases are tried **strongest-first**, first match
+wins:
+
+| `attribution_basis` | The change is placed by |
+| --- | --- |
+| `proof` | a proof or receipt that names the scope outright |
+| `declared-base` | the base branch `.otto/branch-policy.toml` declares for a project |
+| `scope-branch` | its head branch naming the scope: `<slug>`, `lane/<slug>`, `project/<slug>`, `task/<slug>`, `records/<slug>` or `review/<slug>` |
+| `release-plan-branch` | a `release/<N>/plan-<NN>` branch, which names its release and plan |
+| `card-id` | a card id in the branch, unique across the workspace (a split like `p3-3a` counts for its parent card's project) |
+| `alias` | a branch glob in the `[aliases]` table, mapped to a project slug |
+| `single-project-files` | changed files touching exactly one project folder — control paths only |
+| `unplaced` | nothing above claims it; it is disclosed, never guessed into a scope |
+
+A branch that names a scope *exactly* outranks one merely nested under it: a
+`task/<project-slug>/<card>` branch is that card's work, not only its project's,
+so the card zoom has something real to read. A change several scopes claim is
+attributed to none of them and reports its candidates; a change that names no
+scope stays `unplaced` and is disclosed as such instead of being guessed into the
+scope you asked about. A change that is still a draft carries `draft: true`, so a
+reader can tell work in flight from work landed.
+
+A project may also declare the base branch its pull requests target, in
+`.otto/branch-policy.toml`, read only from the trusted ref (`origin/main`) and
+never from a pull-request head:
+
+```toml
+schema = 1
+trunk = "main"
+
+[default]
+kind = "direct-to-main"          # every project lands on main
+
+[projects.my-app]
+kind = "project-branch"          # base: project/my-app
+
+[projects.release-9]
+kind = "release-train"
+pattern = "release/9/plan-*"     # base: any matching branch
+```
+
+The `[aliases]` table maps a branch glob to a project slug, so a branch that
+names no scope in its own name still places by its pattern:
+
+```toml
+[aliases]
+"pb-*" = "platform-baseline"     # a `pb-*` branch is platform-baseline work
+```
+
+A declared base claims a pull request by its base or head, and a merge into a
+declared integration base reads `accepted` rather than an undeclared-base error.
+The declaration is checked on its own, without the command surface, against the
+trusted ref:
+
+```sh
+python3 -m otto.policies check-pr --repo . --project my-app --base project/my-app
+```
+
+## `otto task-events`
+
+Execution state — a claim, a tick, a hold, evidence, a review verdict — is
+appended to one Git ref per plan, `refs/otto/tasks/<plan>`, under
+compare-and-swap. It is never a pull request and never a committed cell in
+`tasks.md`, so routine progress opens no review and cancels no `main` CI.
+
+```sh
+otto task-events emit --plan my-project --task AG-1 --kind claim --actor manager/01
+otto task-events emit --plan my-project --task AG-1 --kind tick --actor manager/01 \
+    --commit <sha> --meta '{"status": "[x] [MERGED](https://…)"}'
+otto task-events sync --plan my-project --remote origin
+otto task-events show --plan my-project --json
+```
+
+- `emit` appends one typed event: `claim`, `tick`, `untick`, `hold`, `unhold`,
+  `route_override`, `board_ref` or `evidence`. `--task`, `--kind` and `--actor`
+  are required; `--commit`, `--route`, `--reason`, `--board` and `--meta` carry
+  the kind's payload. `--remote origin` pushes through a force-with-lease;
+  without it only the local ref is written.
+- `sync` brings the remote ref into the local one and pushes nothing: events held
+  only by one checkout block its shared writes until they are published, and a
+  card the remote has moved since is kept under `refs/otto/superseded/` rather
+  than overwritten.
+- `show` prints the projected per-task state the readers see — `done`, `held`,
+  `claimer`, `route`, `board_ref`, `commit` and the last event time — as lines or
+  as JSON with the raw events beside it.
+
+`otto pulse` folds exactly these events, so `show` is the same state a pulse or a
+review reads. Every card command checks the repository, the remote and its push
+access before its first effect, so a command that cannot record posts nothing.
+
+## Try it from this checkout
+
+```sh
+python3 -B -m otto --root dev pulse --window 1h,3h,24h
+python3 -B -m otto --root dev pulse project:lead-work-supply --for project-manager --json
+python3 -B -m otto --root dev pulse --for chairman --full
+```
+
+`python3 -m otto.cli …` runs the same command; both doors share one exit helper.
+
+Read [Check in](../guidance/workstreams/check-in.md) for how a role folds a pulse
+into its cadence, and the [contract](contract.md) for the workspace declaration
+`otto pulse` reads. The prompt for a new workspace is
+[Start a workspace](../README.md#start-a-workspace).
+
+**Limits of the read.** `otto pulse` proves what the declared repositories and
+records expose over a bounded window. It is not a portfolio-wide census, it
+publishes nothing, and a source it cannot reach makes the scope `UNKNOWN` rather
+than a claim it cannot support. Retirement of the older heartbeat readers is a
+separate, owner-ruled decision.

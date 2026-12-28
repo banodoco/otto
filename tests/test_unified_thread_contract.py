@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from otto import boards  # noqa: E402
+from otto.packs.boards import boards  # noqa: E402
 from otto.hosts.worker_checkpoint import REDACTED, Assignment, CheckpointStore, Redactor  # noqa: E402
 from otto.runtime import directory as directory_mod  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402

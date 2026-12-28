@@ -4,14 +4,13 @@ from dataclasses import replace
 import unittest
 
 from otto.declarations import DecisionEvidence, MissingDecision
-from otto.dispatch_decisions import (RunObservation, match_decision, no_new_failures_subject,
-    forward_subject, claims_digest)
-from otto.dispatch_types import EventRef
+from otto.packs.delivery.dispatch_decisions import RunObservation, match_decision, no_new_failures_subject, forward_subject, claims_digest
+from otto.packs.delivery.dispatch_types import EventRef
 from test_dispatch_commands import (Fixture, CommandAssertions, raw_commands, repository_gate,
     ORCHESTRATOR, ORCH, HOLDER, HOLDER_KEY, DISPATCHER, TASK, BOARD, WORKFLOW, BASE)
 from test_dispatch_events import CASES, actor_key
 from test_dispatch_known_red import entry_raw, STEWARD, DECIDERS
-from otto.dispatch_known_red import parse_register
+from otto.packs.delivery.dispatch_known_red import parse_register
 
 
 class ContractFixtures(CommandAssertions, unittest.TestCase):

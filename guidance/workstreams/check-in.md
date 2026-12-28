@@ -26,9 +26,23 @@ Read by [cursor](boards.md#read-by-cursor), reconcile active work against canoni
 
 The addressed STATUS or milestone names what changed, next action, blockers and cursor, with no claimed wake or progress unsupported by evidence.
 
+## The reporting contract
+
+The one contract, stated here and repeated verbatim in [coordination](coordination.md#message-routing), [boards](boards.md#check-ins-and-liveness) and the dev workstream check-in:
+
+**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+
+The `check-in:` grammar (`otto/checkin.py`, the authority for the line) carries no evidence field, so a legacy line with nothing below it parses unchanged and its coverage reads **incomplete** — a reader never invents the missing evidence. The clauses are elaborated below: silence in [Fast Pulse and Deep Dive](#fast-pulse-and-deep-dive), the idle line in [Labeled-line rules](#labeled-line-rules), and counts and evidence in [Where STATUS is written](#where-status-is-written-and-how-the-four-labels-read).
+
 ## Report by role
 
-Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing. It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
+Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing **when no unblock loop is open** — see [closed-loop carry-over](#closed-loop-carry-over). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
+
+## Host-disk hygiene
+
+A wake reads its host before starting new work. When the runtime envelope (`otto/runtime/brief.py`, layer 3) reports host disk **at or above 70% used**, its compact summary — `df -h /`, the largest directories/worktrees, and each worktree's clean/merged vs dirty/unpushed status — is **step 1 of the check-in**: clean finished or merged worktrees and push or resolve dead branches **before** starting new work. Never delete rebuildable caches (`node_modules`, `.remotion`, virtualenvs) on an **active live-test worktree** on a timer; keep those warm and make the waking role responsible for its own host.
+
+At or above **90% used** this becomes **emergency-cleanup-first mode**: do **not** start new feature work — clean finished or merged worktrees and re-measure `df -h /` first, and only if it is still at or above 90% after cleanup post one `TOOL-FAULT` for the host and stop, rather than running into `ENOSPC`. The gate is never allowed to block the cleanup it is asking for, so a full disk cannot dead-end a wake that is trying to free space. The durable rule and thresholds live once in `otto/runtime/context.py` (`DISK_HYGIENE_STEPS`), so the rendered check-in contract and this page cannot drift.
 
 ## The check-in line
 
@@ -40,13 +54,13 @@ check-in: ok | slot=timeline-fit@2026-12-22T18:10Z | did=3 | blocked=1 | ack=788
 
 - **state** — `ok` (progress), `idle` (healthy, nothing changed), `blocked` or `failed`.
 - **slot** — the obligation it answers; a worker names its `job:<id>`.
-- **did** / **blocked** — counts, and zero is a valid answer.
-- **ack** — every ask it handled, comma-separated, or `none`.
+- **did** / **blocked** — nonnegative integer counts; zero is a valid answer, and a negative or non-integer value does not parse.
+- **ack** — every ask it handled, as comma-separated integer comment ids, or `none`.
 - **next** — when it will next report, or `none` when finished.
 
 **Liveness is the output delta, never the post.** `did` is the delta since the last report, so a role that posts on cadence but advances nothing is **not** alive: a `STATUS` with `did=0` for **two consecutive cycles reads as `STALLED`**, however tidy the posts are. `idle` is honest only for a genuinely unchanged pass; repeating `did=0` is not. The one exemption is a lane with a **declared external gate** — for example R20 waiting on the R19 publish — which is `QUIET` by contract: the gate is named in the line, so a real wait is neither scored as a stall nor used to excuse one. A reader (the Chairman's [meta check-in](#report-by-role)) counts the delta, never the number of comments.
 
-**Two operational invariants ride on the same line.** **Merged = Scheduled or Parked** — a merged plan PR whose host carries no schedule is a finding until it has an explicit **park record**; merged work is never left unscheduled without a recorded decision. **Scheduled = Running & Renewed** — a scheduled host that is stopped, or **within 30 minutes of lease expiry with no renewal**, is a finding; a host held but not running is the slot-reserve trap, caught at source rather than after the expiry. Both read from the schedule binding and the lease clock, never from a report that claims them.
+**Two operational invariants ride on the same line.** **Merged = Scheduled or Parked** — a merged plan PR whose host carries no schedule is a finding until it has an explicit **park record**; merged work is never left unscheduled without a recorded decision. **Scheduled = Running & Renewed** — a scheduled host that is stopped, or **within 4 hours of lease expiry with no renewal**, is a finding; a host held but not running is the slot-reserve trap, caught at source rather than after the expiry. Both read from the schedule binding and the lease clock, never from a report that claims them.
 
 It is a plain field, not an `@` marker: `@line` and `@interrupt` are values the system writes, this one is written by the sender, and an `@word` in a GitHub comment can notify a real user. It goes at the **top of the body**, never in the header, where the parser rejects it as an unknown field. `next` becomes the next slot, capped at the role's cadence, so a role with no cron row still promises its next report; `next=none` is refused while its assignment is still active. Below the line, [what each role adds](#report-by-role) and the existing `DEEP` and `PASSIVE-FLAG` records are unchanged, and the line is the one the relay reads, so the board copy and the `omp-send` copy parse identically. A pulse with nothing changed posts no board message but still sends the line (`idle`) as its own `omp-send`, so "alive with nothing to say" looks different from "dead". This is the only home of the line and its grammar.
 
@@ -74,6 +88,39 @@ A **Fast Pulse** is cheap and event-driven: it reads only what changed since the
 
 A **Deep Dive** is a fresh, independent look at the level below, run only when its cadence makes it due and on its **own scheduled pointer or trigger**, never a soft clause buried inside a pulse, so it fires on schedule and is never skipped by a busy pulse tick.
 
+### Read the facts, never re-derive them
+
+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
+
+A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../docs/pulse.md).
+
+### Act on what the pulse shows
+
+This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.
+
+Keep the default windows: a narrower `--window` also hides older asks and interventions. For each line, use the first row that fits.
+
+| The pulse shows | Do this |
+| --- | --- |
+| `NEEDS YOU` with an ask | Do it or answer it first. |
+| `UNKNOWN`, `unread` or `acting: unknown`, or the command fails | Treat it as neither stalled nor healthy. Repair the read, or report it once as a `TOOL-FAULT`, and continue from your board. |
+| An action that is still `due` | Someone is on it. Leave it alone. |
+| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
+| `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
+| The same after a replacement | Escalate one level. |
+| `STALE WAIT` | Correct the record it names. |
+| `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+
+**Whose stall it is.** A jammed or blocked scope belongs to its own holder. A silent or dark one belongs to the level above, because its holder is not there to act. The level above also takes a stall its holder has left unrecorded or late for a full check-in cycle. Anyone further up leaves it alone.
+
+**Post** only after the action is launched. Name what you did in `do:`, the pull request or card that will prove it in `expect:`, and a `deadline:` within 12 hours. If another role must act, send the `REQUEST` first and put its id in `request:`. Address the record `to: all`, on the stalled scope's own board. If no pull request or card can prove it, post no `INTERVENTION`; carry a `LOOP:` line instead. [Format and command](../../docs/pulse.md#stalls-and-what-is-being-done-about-them).
+
+**Replace** a record on the same board with the same `run:`, the first attempt's URL in `origin:`, and a different `do:` or `owner:`. Never edit one: an edited record reads as unknown.
+
+**Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
+
+Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
+
 ### Deep Dive — the fresh-eyes pattern
 
 - **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope and its operational boards, rendered by `otto comms dive-brief --pass 1`. The brief **carries no prior `DEEP` records and no curated summary**: the audited role prepares no dossier, and a summary would pass that role's blind spots straight through. The workspace **Deep Dive log** is named in the brief as a **"Pass 2 only"** link — never opened in Pass 1, and `--pass 1` refuses the log address outright — and Pass 1 skips any older dive comments still sitting on its operational boards.
@@ -84,6 +131,8 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 ### Fast Pulse and Deep Dive by role
 
 Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).
+
+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.
 
 **Orchestrator** — the lane's cross-project flow:
 
@@ -100,7 +149,7 @@ Every continuing role reads the same two depths; only its window differs. No int
 - Fast Pulse: reconcile release and workspace throughput on a real wake, act in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.
 
-**Chairman** — the portfolio, above every Lead:
+**Chairman** — the portfolio, above every Lead (`--for chairman`):
 
 - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).
 - Deep Dive (`24h`): the systemic cross-org pass, scoring conformance and the responsibility chain from machine evidence ([Chairman meta check-in](chairman-meta-checkin.md#fast-pulse-and-deep-dive)).
@@ -138,7 +187,7 @@ Final STATUS is the check-in's **settlement**, not its reservation. Keep the two
 - A **CLAIM** is immediate **occupancy evidence only** — proof the wake arrived and picked up its slot. It settles no obligation and no CLAIM may be read as a completed check-in. A role may still CLAIM early to reserve its slot before it has anything to report.
 - The **terminal `check-in:` line is final STATUS**, written once, at the top of the message body, as [The check-in line](#the-check-in-line) fixes it. An obligation is settled **only** by that terminal STATUS; a CLAIM alone, or a missing terminal line, leaves it open. For continuing roles the terminal STATUS is a scheduled reply; a `failed` check-in **settles the reporting obligation** but **never marks execution healthy**.
 
-Its wire format above is unchanged. The one addition is that `next` may also carry **optional seconds**, `next=<YYYY-MM-DDTHH:MM:SSZ>`, alongside the existing minute form and `none`.
+Its wire format above is unchanged and is the exact spelling `otto/checkin.py` accepts: `next` is a **minute-precision** UTC instant `YYYY-MM-DDTHH:MMZ`, or `none`. A seconds-bearing `next=` is refused by the parser rather than read as a promise, so no spelling drifts between the board copy and the `omp-send` copy.
 
 Below the machine line each check-in answers **four labels**, in this fixed order, as terse prose — one short line apiece, never a second serialization:
 
@@ -153,7 +202,33 @@ LAST: <previous check-in comment ID> | moved / flat / worse | <evidence>
 - **RIGHT** — one result you actually verified, named with its receipt (a commit, PR, check run or board id). It reports what moved; never a re-summary of the machine line.
 - **WRONG** — the single live blocker, the role responsible for it, and its cause. Write `none` when nothing blocks.
 - **NOW** — the one intervention you completed this wake with its receipt, **or** the next action with the observable result to expect. Keep it to the single most useful item.
-- **LAST** — continuity with your **previous check-in comment ID**, then `moved`, `flat` or `worse`, then its evidence.
+- **LAST** — continuity with your **previous check-in comment ID**, then one [closed-loop carry-over line](#closed-loop-carry-over) per open loop, or `none | no open loop`.
+
+### Closed-loop carry-over
+
+Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one `LOOP:` line per open loop, in exactly this form. If the loop has an `INTERVENTION`, add the second line:
+
+```text
+LOOP: <repo#N> | VERIFIED_MOVING|PENDING|RE_STALLED | owner=<role> | receipt=<url> | expect=<artifact>@<UTC>
+intervention: <full comment URL of the newest attempt>
+```
+
+Start each on its own line, with no bullet or label before it, or the pulse cannot read it. The `intervention:` line keeps a record older than 24 hours in view, so never repost one to keep it visible.
+
+- **`<repo#N>`** — the card, pull request or blocker the loop was opened against.
+- **state** — `VERIFIED_MOVING` (a raw artifact shows real movement), `PENDING` (launched, `expect` not yet due) or `RE_STALLED` (an `expect` was missed).
+- **`owner`** — the role that must act, even when it is not you.
+- **`receipt`** — the artifact that proves the current state, never a nudge.
+- **`expect`** — the **one artifact** whose existence closes the loop, and the UTC time it is due.
+
+**The four closed-loop rules.**
+
+1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`.
+2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
+3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
+4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
+
+**Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from "unchanged posts nothing". With **zero** open loops **and** nothing changed, post nothing.
 
 ### Labeled-line rules
 

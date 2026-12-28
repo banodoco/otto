@@ -8,7 +8,7 @@ applies_to: leader, orchestrator, manager
 
 ## When to use
 
-The accountable release lead has a selected release outcome, joined project evidence or a package milestone ready to assess. This procedure complements [release and lane delivery](release-lane-delivery.md), the [operating contract](../operating-contract.md), [proof](green.md), [review](review.md) and [handover](hand-over.md). It grants no publication, installation, spending, migration or scope authority.
+The accountable release lead has a selected release outcome, joined project evidence or a package milestone ready to assess. This procedure complements [release and lane delivery](release-lane-delivery.md), the [operating contract](../operating-contract.md), [proof](green.md), [review](review.md) and [handover](hand-over.md). It grants no publication, installation, spending, migration or scope authority. Where the candidate carries packs, the `packs-adapted` core gate refuses `freeze` while any selected pass is due, held or untrusted — see [Manage packs](manage-packs.md).
 
 ## Outcome
 

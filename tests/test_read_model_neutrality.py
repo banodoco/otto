@@ -134,13 +134,14 @@ class OneDefinitionOnly(unittest.TestCase):
 
     def test_one_finding_projection(self) -> None:
         # P1-3: one pure projection serves both framework Findings.
-        self.assertEqual(self._top_level("project_finding"), ["otto/health.py"])
+        self.assertEqual(self._top_level("project_finding"), ["otto/packs/boards/health.py"])
 
-        from otto.health import project_finding
-        carrier = ast.parse((REPO / "otto/dispatch_types.py").read_text(encoding="utf-8"))
+        from otto.packs.boards.health import project_finding
+        carrier = ast.parse((REPO / "otto/packs/delivery/dispatch_types.py").read_text(encoding="utf-8"))
         delegated = any(
             isinstance(node, ast.ImportFrom)
-            and node.module == "health"
+            and node.level == 2  # `from ..boards.health import ...` (pack-nested)
+            and node.module == "boards.health"
             and any(alias.name == "project_finding" for alias in node.names)
             for node in ast.walk(carrier)
         )

@@ -6,7 +6,6 @@ factory assembly belong to their respective consumers, not to configuration.
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 import errno
 from fnmatch import fnmatchcase
@@ -21,20 +20,34 @@ import sys
 import tomllib
 from uuid import uuid4
 from types import MappingProxyType, ModuleType
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Iterable, Mapping, Union
 
-from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
+from .packs.boards.boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
-from .lifecycle import CATEGORIES, DATE_ROLES
+from .packs.delivery.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
     _validate_generated_header,
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
+from .surfaces import STEPS, Surface
+from .core.declaration_text import DeclarationSourceMap, KeyPath, parse_declaration
 from .core.inputs import capture_workspace_inputs
+from .core.workspace import (
+    DEFAULT_CHECK_IN, DEFAULT_ISOLATION, DEFAULT_PUBLIC_SUMMARY,
+    RUNTIME_CAPABILITIES, RUNTIME_ISOLATIONS,
+    AdapterRegistration, AccountingConfig, CheckRegistration, CommsBinding,
+    CommsConfig, CommsLine, ContributionConfig, DispatchRegistration,
+    EffectiveSetting, FieldBinding, IntakeSelector, OrchestrationConfig,
+    OrganisationSelection, PackSelection, Pin, RecordKind, RuntimeConfig,
+    TransitionRegistration, UnverifiedRuntime, ViewRegistration,
+    runtime_capability_schema,
+)
+from .outcomes import Outcome, Refused
 
-KeyPath = tuple[str | int, ...]
+PathLike = Union[str, Path]
+
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _NAMESPACE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -68,226 +81,81 @@ def pack_vendor_path(pack_id: str) -> str:
     """The one workspace-relative home of a vendored or local pack's bytes."""
     return f"{RESERVED_NAMESPACE}/packs/{pack_id}"
 
+# -- the ``[[packs]]`` selection's one text editor (PK-4b-core) --------------- #
+#
+# ``otto packs remove`` deselects a pack and ``otto packs update`` re-pins one,
+# and both land through the one multi-file transaction. The two edits below are
+# the *structural* mirror of :meth:`WorkspaceReader.packs_declaration`: they
+# touch exactly the lines of one ``[[packs]]`` table and leave every other byte
+# of the declaration — comments, spacing, key order — exactly as authored, so a
+# reviewed diff shows the selection change and nothing else.
 
-@dataclass(frozen=True)
-class PackSelection:
-    """One ``[[packs]]`` entry over the three origins (pack contract §3).
 
-    ``select`` names the data explicitly activated; an empty ``select`` makes
-    the pack available but contributes nothing. ``vendor`` is the workspace-
-    relative directory holding a ``git`` or ``local`` pack's bytes (``None`` for
-    ``wheel``, whose bytes are pinned by Otto's own release).
+def pack_table_span(text: str, pack_id: str, *, display: str = "otto.toml") -> tuple[int, int]:
+    """The 1-based inclusive line span of one ``[[packs]]`` table in ``text``.
+
+    A TOML array-of-tables element owns every line from its ``[[packs]]`` header
+    to the line before the next declaration it does not contain, so the span is
+    read from the parsed structure rather than guessed from the text: the
+    parser's own source map names the header line and the first line of whatever
+    follows.
     """
-    id: str
-    origin: str
-    select: tuple[str, ...] = ()
-    repo: str | None = None
-    commit: str | None = None
-    sha256: str | None = None
-    vendor: str | None = None
+    data, source = parse_declaration(text, display)
+    entries = data.get("packs") or []
+    index = next((i for i, entry in enumerate(entries)
+                  if isinstance(entry, Mapping) and entry.get("id") == pack_id), None)
+    if index is None:
+        raise ValueError(f"no [[packs]] entry for {pack_id!r}")
+    start = source.line(("packs", index))
+    following = [line for path, line in source.locations.items()
+                 if line > start and path[:2] != ("packs", index)]
+    return start, (min(following) - 1 if following else len(text.splitlines()))
 
-# Runtime declaration (C8). A workspace declares *what* runtime it needs and an
-# operator declares *where* work runs; nothing here names a cloud account, ARN,
-# endpoint or host, so a checkout stays publishable. The capability vocabulary
-# is the one schema an image layer is validated against
-# (`deploy/aws/image/image.py`), never a second list.
-DEFAULT_ISOLATION = "dedicated"
-RUNTIME_ISOLATIONS = ("dedicated", "shared")
-DEFAULT_CHECK_IN = "3h"
-RUNTIME_CAPABILITIES = (
-    "browser",
-    "docker",
-    "gpu",
-    "network",
-    "ssm-agent",
-)
+
+def drop_pack_selection(text: str, pack_id: str, *, display: str = "otto.toml") -> str:
+    """``text`` without one ``[[packs]]`` table, and nothing else changed.
+
+    Only the removed table's own lines and the single blank separator it was
+    written with are dropped; the document ends as it began, so a selection
+    change reads as an insertion or a deletion of one table.
+    """
+    start, end = pack_table_span(text, pack_id, display=display)
+    lines = text.splitlines(keepends=True)
+    before, after = lines[:start - 1], lines[end:]
+    if before and before[-1].strip() == "" and (not after or after[0].strip() == ""):
+        before = before[:-1]
+    return "".join(before + after)
+
+
+def repin_pack_selection(text: str, pack_id: str, *, commit: str, sha256: str,
+                         display: str = "otto.toml") -> str:
+    """``text`` with one ``git`` table's ``commit`` and ``sha256`` re-pinned.
+
+    Both values are validated here, exactly as the reader validates them, so a
+    re-pin can never write a floating ref or a malformed digest into the one
+    selection key; every other line of the table is left untouched.
+    """
+    if not _EXACT_COMMIT.fullmatch(commit):
+        raise ValueError(f"commit {commit!r} is not an exact commit (40 or 64 lowercase hex)")
+    if not _SHA256.fullmatch(sha256):
+        raise ValueError("bad digest: sha256 must be 64 lowercase hex characters")
+    start, end = pack_table_span(text, pack_id, display=display)
+    lines = text.splitlines(keepends=True)
+    wanted = {"commit": commit, "sha256": sha256}
+    for key, value in wanted.items():
+        pattern = re.compile(rf"^([ \t]*){key}([ \t]*=[ \t]*)(.*?)(\r?\n)?$")
+        for index in range(start - 1, end):
+            match = pattern.match(lines[index])
+            if match:
+                lines[index] = f"{match.group(1)}{key}{match.group(2)}\"{value}\"{match.group(4) or ''}"
+                break
+        else:
+            raise ValueError(f"the [[packs]] entry for {pack_id!r} declares no {key}")
+    return "".join(lines)
+
+
 _DURATION = re.compile(r"^[1-9]\d*[smhd]$")
 _PRIVILEGE = ("sudo", "doas", "su", "pkexec")
-
-
-def runtime_capability_schema() -> frozenset[str]:
-    """The capability vocabulary every runtime or image layer is checked against."""
-
-    return frozenset(RUNTIME_CAPABILITIES)
-
-
-@dataclass(frozen=True)
-class DeclarationSourceMap:
-    """Full structural key paths, including zero-based array-table occurrences."""
-
-    path: str
-    locations: Mapping[KeyPath, int]
-
-    def line(self, key_path: KeyPath) -> int:
-        """Absent keys point to the closest containing declaration."""
-        while key_path not in self.locations and key_path:
-            key_path = key_path[:-1]
-        return self.locations.get(key_path, 1)
-
-    def location(self, key_path: KeyPath) -> SourceLocation:
-        return SourceLocation(self.path, self.line(key_path))
-
-    def error(self, key_path: KeyPath, message: str) -> LocatedError:
-        return LocatedError(self.location(key_path), message)
-
-
-@dataclass(frozen=True)
-class _Token:
-    text: str
-    line: int
-
-
-def _tokens(text: str) -> list[_Token]:
-    """Lex positions only, after tomllib has accepted the complete document.
-
-    Quoted strings (including multiline strings), comments and line breaks
-    are kept distinct from the structural delimiters inside them. Scalar
-    TOML values are not interpreted here; tomllib is the only value parser.
-    """
-    newlines = [match.start() for match in re.finditer("\n", text)]
-    result = []
-    i = 0
-    while i < len(text):
-        start = i
-        char = text[i]
-        if char in " \t\r":
-            i += 1
-            continue
-        if char == "#":
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end
-            continue
-        if char in "\"'":
-            width = 3 if text.startswith(char * 3, i) else 1
-            i += width
-            while i < len(text):
-                if char == '"' and text[i] == "\\":
-                    i += 2
-                    continue
-                if text.startswith(char * width, i):
-                    i += width
-                    if width == 3:
-                        while i < len(text) and text[i] == char:
-                            i += 1
-                    break
-                i += 1
-        elif char in "\n[]{}=,.":
-            i += 1
-        else:
-            i += 1
-            while i < len(text) and text[i] not in " \t\r\n[]{}=,.#\"'":
-                i += 1
-        result.append(_Token(text[start:i], bisect_right(newlines, start - 1) + 1))
-    return result
-
-
-class _SourceIndexer:
-    """Walk the structure of an already valid TOML document."""
-
-    def __init__(self, text: str):
-        self.tokens = _tokens(text)
-        self.i = 0
-        self.locations: dict[KeyPath, int] = {(): 1}
-        self.latest: dict[KeyPath, int] = {}
-
-    def peek(self) -> str:
-        return self.tokens[self.i].text if self.i < len(self.tokens) else ""
-
-    def pop(self) -> _Token:
-        token = self.tokens[self.i]
-        self.i += 1
-        return token
-
-    def skip_lines(self):
-        while self.peek() == "\n":
-            self.pop()
-
-    def key(self) -> list[tuple[str, int]]:
-        parts = []
-        while True:
-            token = self.pop()
-            # Decode quoted/escaped keys using the same parser as the document.
-            name = (next(iter(tomllib.loads(token.text + " = 0")))
-                    if token.text.startswith(("'", '"')) else token.text)
-            parts.append((name, token.line))
-            if self.peek() != ".":
-                return parts
-            self.pop()
-
-    def assignment(self, parent: KeyPath):
-        parts = self.key()
-        path = parent
-        for name, line in parts:
-            path += (name,)
-            self.locations.setdefault(path, line)
-        self.pop()  # =
-        self.skip_lines()
-        self.value(path)
-
-    def value(self, path: KeyPath):
-        if self.peek() == "[":
-            self.pop()
-            self.skip_lines()
-            index = 0
-            while self.peek() != "]":
-                child = path + (index,)
-                self.locations[child] = self.tokens[self.i].line
-                self.value(child)
-                self.skip_lines()
-                if self.peek() == ",":
-                    self.pop()
-                    self.skip_lines()
-                index += 1
-            self.pop()
-        elif self.peek() == "{":
-            self.pop()
-            self.skip_lines()
-            while self.peek() != "}":
-                self.assignment(path)
-                self.skip_lines()
-                if self.peek() == ",":
-                    self.pop()
-                    self.skip_lines()
-            self.pop()
-        else:
-            # A scalar may have multiple lexical tokens (e.g. a float or
-            # a local datetime). Its delimiters are outside quoted strings.
-            while self.peek() not in {"", "\n", ",", "]", "}"}:
-                self.pop()
-
-    def header(self) -> KeyPath:
-        opening = self.pop()
-        array = self.peek() == "["
-        if array:
-            self.pop()
-        parts = self.key()
-        self.pop()
-        if array:
-            self.pop()
-        path: KeyPath = ()
-        for index, (name, line) in enumerate(parts):
-            path += (name,)
-            self.locations.setdefault(path, line)
-            last = index == len(parts) - 1
-            if last and array:
-                occurrence = self.latest.get(path, -1) + 1
-                self.latest[path] = occurrence
-                path += (occurrence,)
-            elif path in self.latest:
-                path += (self.latest[path],)
-        self.locations[path] = opening.line
-        return path
-
-    def index(self) -> Mapping[KeyPath, int]:
-        parent: KeyPath = ()
-        self.skip_lines()
-        while self.peek():
-            if self.peek() == "[":
-                parent = self.header()
-            else:
-                self.assignment(parent)
-            self.skip_lines()
-        return MappingProxyType(self.locations)
 
 
 def read_declaration(path: Path, *, display_path: str | None = None
@@ -305,152 +173,6 @@ def read_declaration(path: Path, *, display_path: str | None = None
         raise LocatedError(SourceLocation(display, 1),
                            f"cannot read {display}: {getattr(exc, 'strerror', None) or exc}") from exc
     return parse_declaration(text, display)
-
-
-def parse_declaration(text: str, display: str = "otto.toml") -> tuple[dict, DeclarationSourceMap]:
-    """Parse proposed as well as on-disk declarations without staging a file."""
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        line = getattr(exc, "lineno", None)
-        if line is None:
-            position = re.search(r"\(at line (\d+), column \d+\)$", str(exc))
-            line = int(position[1]) if position else text.count("\n") + 1
-        raise LocatedError(SourceLocation(display, line), f"invalid TOML: {exc}") from exc
-    return data, DeclarationSourceMap(display, _SourceIndexer(text).index())
-
-
-@dataclass(frozen=True)
-class FieldBinding:
-    """One declared header field of a record kind (DS-2, both config forms).
-
-    `type` is one of text, one_of, date, date-range, url, ref or lifecycle.
-    A `ref` binding without `relation` is validation-only. A `lifecycle`
-    binding maps authored state words onto the shared categories. Dates
-    declare their role; a range provides starts and ends.
-    """
-
-    name: str
-    type: str = "text"
-    required: bool = False
-    allow_empty: bool = False
-    one_of: tuple[str, ...] = ()
-    ref: str | None = None
-    relation: str | None = None
-    role: str | None = None
-    many: bool = False
-    date_role: str | None = None
-    categories: Mapping[str, str] = field(default_factory=dict)
-
-    def __post_init__(self):
-        object.__setattr__(self, "one_of", tuple(self.one_of))
-        object.__setattr__(self, "categories", MappingProxyType(dict(self.categories)))
-
-
-@dataclass(frozen=True)
-class RecordKind:
-    name: str
-    root: str
-    files: tuple[str, ...]
-    reader: str = "headers"
-    pack: bool = False
-    label: str | None = None
-    fields: tuple[FieldBinding, ...] = ()
-    unset: str | None = None
-
-    def __post_init__(self):
-        # Graph identities keep their stable kind name when a workspace
-        # chooses another word for people and agents to use.
-        if self.label is None:
-            object.__setattr__(self, "label", self.name)
-        object.__setattr__(self, "fields", tuple(self.fields))
-
-    @property
-    def field_bindings(self) -> Mapping[str, FieldBinding]:
-        return MappingProxyType({binding.name: binding for binding in self.fields})
-
-    @property
-    def template_field(self) -> str:
-        """Use the reader's field spelling for a record template selection."""
-        return "template" if self.reader == "frontmatter" else "Template"
-
-
-@dataclass(frozen=True)
-class Pin:
-    commit: str
-    tag: str | None = None
-
-
-@dataclass(frozen=True)
-class OrganisationSelection:
-    """The chosen bundle has its own identity, independent of the Otto pin."""
-
-    name: str
-    version: str
-    sha256: str
-
-
-@dataclass(frozen=True)
-class EffectiveSetting:
-    value: int
-    source: str
-    default: int
-    default_source: str
-    consumer: str
-    unit: str
-    overridable: bool
-    overridden: bool
-
-
-@dataclass(frozen=True)
-class AdapterRegistration:
-    module: str
-    records: str | None = None
-    tables: str | None = None
-    grandfather: str | None = None
-
-
-@dataclass(frozen=True)
-class CheckRegistration:
-    register: str
-
-
-@dataclass(frozen=True)
-class ViewRegistration:
-    register: str
-    marker_prefix: str | None = None
-    hint: str = "regenerate the view"
-
-
-@dataclass(frozen=True)
-class TransitionRegistration:
-    register: str | None = None
-    directory: str | None = None
-    rules: str | None = None
-    packaged: str | None = None
-
-
-@dataclass(frozen=True)
-class DispatchRegistration:
-    manifest: str
-
-
-@dataclass(frozen=True)
-class RuntimeConfig:
-    """What runtime a workspace needs, with no cloud identifier in it.
-
-    A workspace that declares no ``[runtime]`` block resolves these defaults
-    locally; only an operator profile can move the work elsewhere.
-    """
-
-    isolation: str = DEFAULT_ISOLATION
-    capabilities: tuple[str, ...] = ()
-    git_lfs: bool = False
-    setup_cmd: str | None = None
-
-
-class UnverifiedRuntime(ValueError):
-    """A workspace declared repositories but no runtime to prepare them."""
 
 
 def _setup_command_reason(command: str) -> str | None:
@@ -539,23 +261,26 @@ def preflight_runtime(workspace: "Workspace",
     return RuntimePreflight(registry, runtime)
 
 
-@dataclass(frozen=True)
-class OrchestrationConfig:
-    """How often a lane is expected to check in."""
-
-    check_in: str = DEFAULT_CHECK_IN
-
-
-@dataclass(frozen=True)
-class ContributionConfig:
-    """Whether this workspace activates the SW-6 planning auto-merge effect.
-
-    Default off: a workspace opts in with an explicit ``[contribution]
-    auto_merge = true`` table and the scoped caller reads the resolved value
-    rather than hardcoding activation. Absence keeps today's refusal (RS1-F1).
-    """
-
-    auto_merge: bool = False
+# The local-accounting enrolment (CA-1a, decisions D1-D8). This is a *closed*
+# block: the keys below are the whole vocabulary, and a workspace that declares
+# ``[accounting]`` owes every required one of them — nothing is defaulted except
+# ``public_summary``, whose safe default is the owner's ``none``.
+#
+# The *values* of the pricing bases and the credit pools belong to the
+# accounting pack: their one home is ``otto.accounting.schema`` (CA-1a.0), and
+# technical philosophy §2 forbids a ``workspace`` module importing a ``packs``
+# module, so this block holds the workspace's policy and never a second copy of
+# that schema's vocabulary. The pack that reads this block resolves the names
+# against the schema; the seam is pinned by ``tests/test_config_accounting.py``.
+ACCOUNTING_KEYS = frozenset({"bases", "credit_pools", "public_summary",
+                             "breaker", "backup"})
+#: The keys ``[accounting]`` must carry. Only ``public_summary`` is optional.
+ACCOUNTING_REQUIRED = ("bases", "credit_pools", "breaker", "backup")
+PUBLIC_SUMMARY_MODES = ("none",)
+#: D5a: the live-spend breaker mode. ``observe`` logs ``would_have_paused`` and
+#: ``unpriced_share`` for the one-week rollout; ``enforce`` acts on them. Both
+#: fail safe on a missing or unpriced reader.
+BREAKER_MODES = ("observe", "enforce")
 
 
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
@@ -584,108 +309,6 @@ COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_i
                                 "reports_to", "repo_id", "intake"})
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
-
-
-@dataclass(frozen=True)
-class CommsLine:
-    """One declared abstract line: who a role may message, and how hard."""
-
-    name: str
-    to: str
-    purpose: str
-    tier: str
-    when: str
-    reply_within: str | None = None
-    interrupt_kinds: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class IntakeSelector:
-    """One assignment's read-only discovery selector (CL-5).
-
-    ``repo`` names a repository as ``owner/name`` and ``label`` the one label an
-    issue must carry to be discovered.  A selector is a *query*, never a
-    subscription: it holds no cursor, no ACK, no wake owner and no approval, and
-    resolving the immutable ``repo_id`` it names is the whole of its power, so an
-    assignment's issues become discoverable without a second poller or inbox.
-    """
-
-    repo: str
-    label: str
-
-    @property
-    def key(self) -> tuple[str, str]:
-        """The declared identity an identical row is deduplicated by."""
-        return (self.repo, self.label)
-
-
-@dataclass(frozen=True)
-class CommsBinding:
-    """One concrete assignment: its abstract role and the projection's facts."""
-
-    assignment: str
-    role: str
-    board: str | None = None
-    wake_owner: str | None = None
-    run: str | None = None
-    binding_id: str | None = None
-    generation: int | None = None
-    session: str | None = None
-    timezone: str | None = None
-    due_minutes: tuple[int, ...] = ()
-    trusted: tuple[str, ...] = ()
-    wake: bool | None = None
-    governs: tuple[str, ...] = ()
-    # CL-4a: the three schedule fields the relay projection carries that the
-    # route facts do not — so one binding is the whole HB-3 row, not a subset.
-    scope: str | None = None
-    resource_policy: str | None = None
-    check_in: str | None = None
-    # §7 Phase 3: the parent this assignment reports to — the relay's escalation
-    # chain. Optional; carried straight onto the generated route row, so a relay
-    # schedule that names ``reports_to`` is generated from the binding, never
-    # typed twice.
-    reports_to: str | None = None
-    #: The repository's immutable numeric id (HC-4b.6): a Quick-chat route
-    #: resolves by ``(repo_id, issue)``, so ``#12`` in one repository can never
-    #: bind to ``#12`` in another.
-    repo_id: int | None = None
-    #: CL-5: this assignment's read-only discovery selectors.  Empty for an
-    #: assignment that declares none, so such a binding discovers nothing.
-    intake: tuple[IntakeSelector, ...] = ()
-
-
-@dataclass(frozen=True)
-class CommsConfig:
-    """The workspace's declared line policy and assignment bindings (CL-1).
-
-    ``lines`` maps an abstract role to its declared lines; ``bindings`` maps an
-    assignment to its concrete facts. Both are empty for a workspace that
-    declares neither, so such a workspace resolves exactly as it does today.
-    """
-
-    lines: Mapping[str, tuple[CommsLine, ...]] = field(
-        default_factory=lambda: MappingProxyType({}))
-    bindings: Mapping[str, CommsBinding] = field(
-        default_factory=lambda: MappingProxyType({}))
-
-    def intake_selectors(self, assignment: str | None = None) -> tuple[IntakeSelector, ...]:
-        """Every declared discovery selector, in assignment then declared order.
-
-        The selectors are read off the bindings and never cached, so reassigning
-        an assignment re-targets discovery with no stale target left behind, and
-        a row declared twice — in one assignment or across two — is deduplicated
-        and selects its issues once.  ``assignment`` restricts the read to one
-        assignment; ``None`` reads them all.
-        """
-        rows: list[IntakeSelector] = []
-        for name, binding in self.bindings.items():
-            if assignment is not None and name != assignment:
-                continue
-            for selector in binding.intake:
-                if selector not in rows:
-                    rows.append(selector)
-        return tuple(rows)
 
 
 @dataclass(frozen=True)
@@ -734,12 +357,19 @@ class WorkspaceConfig:
     # workspace enrols, or ``None`` to resolve the packaged nested-pyramid
     # defaults. Absence is the unenrolled case and changes nothing.
     permissions: str | None = None
+    # The authoritative remote task events publish to (``[task_events]``);
+    # ``None`` declares a single offline checkout that writes its local ref only.
+    task_events_remote: str | None = "origin"
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
+    surfaces: tuple[Surface, ...] = ()
     # The workspace's one pack selection (``[[packs]]``, PK-4a), in declared
     # order; order is never meaning, composition sorts by ``(kind, id)``.
     packs: tuple[PackSelection, ...] = ()
+    # The workspace's local-accounting enrolment (CA-1a); ``None`` is the
+    # unenrolled case, which keeps today's behaviour exactly.
+    accounting: AccountingConfig | None = None
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -853,6 +483,10 @@ class Workspace:
     @property
     def issue_inventory(self) -> tuple[str, ...] | None:
         return self.config.issue_inventory
+
+    @property
+    def accounting(self) -> AccountingConfig | None:
+        return self.config.accounting
 
     def export(self, name: str, *, declaration: KeyPath) -> Callable:
         """Resolve a callable in the already loaded, explicitly named module."""
@@ -1599,7 +1233,7 @@ class WorkspaceReader:
     def registrations(self, kinds):
         data = self.data
         if "delivery" in data:
-            from .delivery_guards import validate_planning_trust
+            from .packs.delivery.delivery_guards import validate_planning_trust
             try:
                 validate_planning_trust(data["delivery"])
             except ValueError as exc:
@@ -1883,7 +1517,7 @@ class WorkspaceReader:
                 if section == "boards":
                     # Validate the optional field declaration at its authored
                     # type location, using the same registry as post/read.
-                    from .boards import body_form_registry
+                    from .packs.boards.boards import body_form_registry
                     body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
@@ -1895,8 +1529,8 @@ class WorkspaceReader:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "role", "bindings", "contribution",
-            "permissions", "packs"},
+            "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "contribution",
+            "permissions", "packs", "accounting", "task_events"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -2009,14 +1643,35 @@ class WorkspaceReader:
                                      data.get("orchestration", {})),
                                  contribution=self.contribution_declaration(
                                      data.get("contribution", {})),
+                                 accounting=self.accounting_declaration(
+                                     data.get("accounting")),
                                  repositories=self.repos_declaration(data.get("repos")),
+                                 surfaces=self.surfaces_declaration(data.get("surfaces", [])),
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None,
                                  permissions=self.permissions_declaration(data.get("permissions")),
+                                 task_events_remote=self.task_events_declaration(
+                                     data.get("task_events", {})),
                                  packs=self.packs_declaration(data.get("packs")))
         return config, authored, adapter_path
+
+    def task_events_declaration(self, raw) -> str | None:
+        """``[task_events]``: the authoritative remote, or ``None`` for ``local = true``."""
+        key = ("task_events",)
+        raw = self.table(raw, key, {"remote", "local"})
+        local = raw.get("local", False)
+        if type(local) is not bool:
+            self.fail(key + ("local",), "local must be true or false")
+        if local:
+            if "remote" in raw:
+                self.fail(key + ("remote",), "a local workspace declares no remote")
+            return None
+        remote = self.string(raw.get("remote", "origin"), key + ("remote",))
+        if not re.fullmatch(r"[A-Za-z0-9][\w./-]*", remote):
+            self.fail(key + ("remote",), f"invalid remote name {remote!r}")
+        return remote
 
     def permissions_declaration(self, raw) -> str | None:
         """Read the optional top-level ``permissions`` enrolment key (SP-1).
@@ -2063,7 +1718,15 @@ class WorkspaceReader:
         for index, entry in enumerate(raw):
             location = key + (index,)
             if isinstance(entry, Mapping):
-                table = self.table(entry, location, {"ref"}, ("ref",))
+                table = self.table(entry, location, {"ref", "role", "control"}, ("ref",))
+                if table.get("role", "deliverable") not in ("deliverable", "control"):
+                    self.fail(location + ("role",), "repos.role must be deliverable or control")
+                if "control" in table:
+                    patterns = self.strings(table["control"], location + ("control",))
+                    for i, pattern in enumerate(patterns):
+                        if _path_reason(pattern, allow_dot=False) or any(
+                                "**" in part and part != "**" for part in pattern.split("/")):
+                            self.fail(location + ("control", i), "expected a relative control glob")
                 value, location = table["ref"], location + ("ref",)
             else:
                 value = entry
@@ -2074,7 +1737,28 @@ class WorkspaceReader:
             if ref in refs:
                 self.fail(location, f"duplicate repository {ref!r}")
             refs.append(ref)
-        return RepositoryRegistry(tuple(refs))
+        return RepositoryRegistry.from_document({"repos": raw})
+
+    def surfaces_declaration(self, raw) -> tuple[Surface, ...]:
+        """Bind record statuses or the rows of a registered read-only reader."""
+        result = []
+        for i, row in enumerate(self.tables(raw, ("surfaces",))):
+            key = ("surfaces", i)
+            self.table(row, key, {"kind", "steps", "reader"})
+            reader = self.string(row["reader"], key + ("reader",)) if "reader" in row else None
+            if not reader or "kind" in row or "steps" in row:
+                self.table(row, key, required=("kind", "steps"))
+            kind = self.string(row["kind"], key + ("kind",)) if "kind" in row else reader
+            if any(surface.kind == kind for surface in result):
+                self.fail(key, f"duplicate surface {kind!r}")
+            steps = self.table(row.get("steps", {}), key + ("steps",))
+            if "steps" in row and not steps:
+                self.fail(key + ("steps",), "expected at least one status mapping")
+            for status, step in steps.items():
+                if not status.strip() or step not in STEPS:
+                    self.fail(key + ("steps", status), f"expected one of {', '.join(STEPS)}")
+            result.append(Surface(kind, _freeze(steps), reader))
+        return tuple(result)
 
     def packs_declaration(self, raw) -> tuple[PackSelection, ...]:
         """Read the optional ``[[packs]]`` selection (pack contract §3).
@@ -2205,6 +1889,57 @@ class WorkspaceReader:
                           "orchestration.check_in must be a duration such as '3h' or '30m'")
         return OrchestrationConfig(check_in=check_in)
 
+    def accounting_declaration(self, raw) -> AccountingConfig | None:
+        """Read the optional closed ``[accounting]`` block (CA-1a, D1-D8).
+
+        Absence is the unenrolled case and changes nothing. Presence is
+        fail-closed: the key set is exactly :data:`ACCOUNTING_KEYS`, every key in
+        :data:`ACCOUNTING_REQUIRED` must be authored (a missing one refuses,
+        never defaults), and the two policy words this block owns are checked
+        here — ``breaker`` against :data:`BREAKER_MODES` and ``public_summary``
+        against :data:`PUBLIC_SUMMARY_MODES`.
+
+        The bases, the credit pools and the backup target are held as authored
+        and resolved against the accounting schema by the pack that owns it
+        (technical philosophy §2 forbids a workspace module importing a pack
+        module); ``tests/test_config_accounting.py`` pins that seam.
+        """
+        if raw is None:
+            return None
+        key = ("accounting",)
+        table = self.table(raw, key, ACCOUNTING_KEYS, ACCOUNTING_REQUIRED)
+        bases = self.strings(table["bases"], key + ("bases",))
+        if not bases:
+            self.fail(key + ("bases",),
+                      "accounting.bases must enable at least one basis")
+        self._distinct(bases, key + ("bases",), "basis")
+        pools = self.strings(table["credit_pools"], key + ("credit_pools",),
+                             nonempty=False)
+        self._distinct(pools, key + ("credit_pools",), "credit pool")
+        breaker = self.string(table["breaker"], key + ("breaker",))
+        if breaker not in BREAKER_MODES:
+            self.fail(key + ("breaker",),
+                      f"accounting.breaker must be one of {', '.join(BREAKER_MODES)}")
+        backup = self.string(table["backup"], key + ("backup",))
+        summary = DEFAULT_PUBLIC_SUMMARY
+        if "public_summary" in table:
+            summary = self.string(table["public_summary"], key + ("public_summary",))
+            if summary not in PUBLIC_SUMMARY_MODES:
+                self.fail(key + ("public_summary",),
+                          "accounting.public_summary must be "
+                          f"{' or '.join(repr(mode) for mode in PUBLIC_SUMMARY_MODES)}")
+        return AccountingConfig(bases=tuple(bases), credit_pools=tuple(pools),
+                                breaker=breaker, backup=backup,
+                                public_summary=summary)
+
+    def _distinct(self, values, key: KeyPath, label: str) -> None:
+        """Refuse a repeated ``values`` entry, naming its authored location."""
+        seen = set()
+        for index, value in enumerate(values):
+            if value in seen:
+                self.fail(key + (index,), f"duplicate {label} {value!r}")
+            seen.add(value)
+
     def contribution_declaration(self, raw) -> ContributionConfig:
         """Read the optional ``[contribution]`` block; ``auto_merge`` is a flag.
 
@@ -2240,8 +1975,8 @@ class WorkspaceReader:
         neither table keeps today's behaviour exactly.
         """
 
-        from .boards import INTERRUPT_TYPES
-        from .correspondence import LINE_PURPOSES
+        from .packs.boards.boards import INTERRUPT_TYPES
+        from .packs.boards.correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)
@@ -2466,8 +2201,8 @@ class WorkspaceReader:
             self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
         if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
             self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
-        from .dispatch_config import load_manifest
-        from .dispatch_ports import validate_board_forms
+        from .packs.delivery.dispatch_config import load_manifest
+        from .packs.delivery.dispatch_ports import validate_board_forms
         manifest = load_manifest(path, display_path=authored)
         try:
             validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))
@@ -2722,6 +2457,13 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     return config.skills
 
 
+#: A value :func:`set_declaration_value` may splice: one bare TOML literal token
+#: with every character a pin, digest, tag, vendor path or ``owner/repo`` URL
+#: actually carries (``/`` and ``:``), and none of the characters that would
+#: change the line's meaning (quote, whitespace, ``#``, ``=``, brackets).
+_SETTABLE_LITERAL = re.compile(r"[A-Za-z0-9._:/@+-]+")
+
+
 def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath,
                           value: str, *, current: str | None = None) -> str:
     """Rewrite exactly one standalone string value, addressed by its key path.
@@ -2729,7 +2471,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     The editor is structural: the line comes from the declaration's own source
     map, so the same call reaches a dotted table key (``("organisation",
     "version")``) and a value inside an array-of-tables entry (``("packs", 0,
-    "ref")``), and every other byte of the document is returned unchanged. The
+    "commit")``), and every other byte of the document is returned unchanged. The
     call is refused at its own line, never spliced in, when the located line is
     not a standalone single- or double-quoted string, when its literal does not
     equal ``current``, or when ``value`` is not a bare TOML literal token.
@@ -2740,7 +2482,7 @@ def set_declaration_value(text: str, source: DeclarationSourceMap, path: KeyPath
     match = re.fullmatch(rf"([ \t]*{re.escape(str(key))}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
                          r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
     if (not match or (current is not None and match[3] != current)
-            or not re.fullmatch(r"[a-zA-Z0-9._-]+", value)):
+            or not _SETTABLE_LITERAL.fullmatch(value)):
         label = ".".join(str(part) for part in path if not isinstance(part, int))
         raise source.error(path, f"upgrade needs a standalone {label} string")
     lines[index] = match[1] + match[2] + value + match[2] + match[4]
@@ -2791,3 +2533,24 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
 def load_workspace(root: Path | str, *, validate_registrations=True) -> Workspace:
     """Select exactly this root; validate the declaration and its contained inputs."""
     return _read_validator(root).validate(validate_registrations=validate_registrations)
+
+
+def resolve(root: "PathLike", *, validate_registrations: bool = True) -> Outcome:
+    """Resolve ``root`` into a ``Workspace`` as an ``Outcome`` on the channel.
+
+    A malformed declaration surfaces as a ``LocatedError`` (a ``Refused``) with
+    its ``path:line``; a missing root or an absent ``otto.toml`` is the loader's
+    own ``ValueError``. Both become a refused ``Outcome``, so a caller guards a
+    single shape and never a bare exception.
+
+    This is the P1-4 Resolve seam; ``otto.workspace`` publishes it beside
+    ``Workspace`` (the public type of a resolved root). It lives here, with the
+    loader it wraps, so a consumer that resolves a root imports no other layer.
+    """
+    try:
+        workspace = load_workspace(root, validate_registrations=validate_registrations)
+    except Refused as refusal:
+        return Outcome.from_refused(refusal)
+    except ValueError as exc:
+        return Outcome.refused("unresolved-binding", str(exc))
+    return Outcome.resolved(workspace=workspace)

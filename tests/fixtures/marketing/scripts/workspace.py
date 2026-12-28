@@ -4,7 +4,8 @@ import re
 from otto.checks import Check
 from otto.ids import LocatedError, RecordRef, SourceLocation, validate_identity
 from otto.markdown import _heading_spans, split_table_row
-from otto.records import Record, RecordBatch, read_record
+from otto.core.records import Record
+from otto.records import RecordBatch, read_record
 from otto.views import View
 
 

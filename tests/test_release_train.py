@@ -17,28 +17,10 @@ from unittest import mock
 
 from otto import checks, templates
 from otto.config import load_workspace
-from otto.release_graph import capture_graph
-from otto.release_graph import dumps as graph_dumps
-from otto.release_graph import loads as graph_loads
-from otto.release_train import (
-    CONTRACT_GATE,
-    DEFAULT_GATES,
-    GRAPH_GATE,
-    MANIFEST_NAME,
-    SCOPE_GATE,
-    TRAIN_VERSION,
-    CycleError,
-    InvalidTrainError,
-    ManifestMutationError,
-    digest_of,
-    dumps,
-    freeze,
-    loads,
-    ordering,
-    publish,
-    read_manifest,
-    write_manifest,
-)
+from otto.packs.delivery.release_graph import capture_graph
+from otto.packs.delivery.release_graph import dumps as graph_dumps
+from otto.packs.delivery.release_graph import loads as graph_loads
+from otto.packs.delivery.release_train import CONTRACT_GATE, CORE_GATES, DEFAULT_GATES, GRAPH_GATE, MANIFEST_NAME, PACK_GATE, SCOPE_GATE, TRAIN_VERSION, CycleError, InvalidTrainError, ManifestMutationError, PackState, digest_of, dumps, freeze, loads, ordering, publish, read_manifest, write_manifest
 
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Release Train Test",
@@ -96,11 +78,11 @@ class TrainTestCase(unittest.TestCase):
                 {"id": "web", "repository": "web", "needs": ["core"]},
                 {"id": "docs", "repository": "web", "needs": ["core"]}]
 
-    def frozen(self, graph=None, steps=None, gates=DEFAULT_GATES, owner=OWNER):
+    def frozen(self, graph=None, steps=None, gates=DEFAULT_GATES, owner=OWNER, packs=()):
         graph = self.graph()[0] if graph is None else graph
         text = graph_dumps(graph)
         manifest = freeze("release-2", text, steps=self.steps() if steps is None else steps,
-                          owner=owner, gates=gates)
+                          owner=owner, gates=gates, packs=packs)
         return manifest, text
 
     def approval(self, manifest, **overrides):
@@ -359,9 +341,9 @@ class PublicationTests(TrainTestCase):
 
     def test_a_composed_gate_is_resolved_from_the_module_that_owns_it(self):
         manifest, text = self.frozen()
-        module = types.ModuleType("otto.landing_scope")
+        module = types.ModuleType("otto.packs.delivery.landing_scope")
         module.release_train_gate = lambda m, g: ["scope proof is not satisfied"]
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": module}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": module}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())
@@ -370,7 +352,7 @@ class PublicationTests(TrainTestCase):
 
     def test_a_module_without_the_provider_attribute_is_not_installed(self):
         manifest, text = self.frozen()
-        with mock.patch.dict(sys.modules, {"otto.landing_scope": types.ModuleType("x")}):
+        with mock.patch.dict(sys.modules, {"otto.packs.delivery.landing_scope": types.ModuleType("x")}):
             result = publish(dumps(manifest), graph_text=text,
                              gates={CONTRACT_GATE: lambda m, g: []},
                              approval=self.approval(manifest), done=self.everything_done())
@@ -539,6 +521,48 @@ class WorkspaceSelectionTests(unittest.TestCase):
         train = templates.project_template_files(workspace, "release-train", title="Sample")
         self.assertEqual(set(train), {"plan.md", "inputs.md", "tasks.md", "manifest.md"})
         self.assertIn("**Template:** release-train", train["plan.md"].decode("utf-8"))
+
+
+class PackGateFreezeTests(TrainTestCase):
+    """PK-9b: the manifest carries the core gates, and a no-pack train is unchanged."""
+
+    def test_a_train_that_covers_no_pack_freezes_exactly_as_before(self):
+        graph = self.graph()[0]
+        text = graph_dumps(graph)
+        manifest = freeze("release-2", text, steps=self.steps(), owner=OWNER)
+        self.assertEqual(manifest["gates"], list(DEFAULT_GATES))
+        self.assertNotIn(PACK_GATE, manifest["gates"])
+        # The manifest's own shape and bytes are unchanged: the join adds no
+        # recorded field, and freezing the same graph text twice is byte-identical.
+        self.assertEqual(sorted(manifest), ["digest", "gates", "graph", "owner",
+                                            "release", "steps", "train", "version"])
+        self.assertEqual(dumps(freeze("release-2", text, steps=self.steps(), owner=OWNER)),
+                         dumps(manifest))
+
+    def test_the_core_gates_are_retained_however_the_caller_spells_gates(self):
+        graph = self.graph()[0]
+        text = graph_dumps(graph)
+        manifest = freeze("release-2", text, steps=self.steps(), owner=OWNER,
+                          gates=(SCOPE_GATE,))
+        self.assertEqual(manifest["gates"], [SCOPE_GATE, GRAPH_GATE])
+
+    def test_a_duplicate_gate_is_still_refused_before_the_union(self):
+        with self.assertRaisesRegex(InvalidTrainError, "repeats"):
+            self.frozen(gates=[SCOPE_GATE, SCOPE_GATE])
+
+    def test_a_train_that_covers_a_pack_carries_the_pack_gate(self):
+        manifest, _ = self.frozen(gates=CORE_GATES, packs=[PackState("demo")])
+        self.assertEqual(manifest["gates"], [GRAPH_GATE, PACK_GATE])
+
+    def test_freeze_refuses_an_unadapted_pack_and_succeeds_once_adapted(self):
+        graph = self.graph()[0]
+        text = graph_dumps(graph)
+        with self.assertRaisesRegex(InvalidTrainError, "demo: is due"):
+            freeze("release-2", text, steps=self.steps(), owner=OWNER,
+                   packs=[PackState("demo", due=("update",))])
+        manifest = freeze("release-2", text, steps=self.steps(), owner=OWNER,
+                          packs=[PackState("demo")])
+        self.assertIn(PACK_GATE, manifest["gates"])
 
 
 if __name__ == "__main__":

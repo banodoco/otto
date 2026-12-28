@@ -125,7 +125,7 @@ class BuiltinTemplateTests(unittest.TestCase):
             "Planning evidence", "Owner decisions", "Source identities", "References",
         ))
         self.assertEqual(shape.task_header, (
-            "Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress",
+            "Task / outcome", "Route", "Depends on", "Scope", "Focused proof",
         ))
 
     def test_new_standard_pack_has_no_loop_document(self):
@@ -147,8 +147,8 @@ class BuiltinTemplateTests(unittest.TestCase):
         message = "template loop: rounds.md needs **Standing task:** naming one existing task"
         self.assertEqual(self.check(), [f"{ROUND_PATH}:3: {message}"])
         tasks = self.asset("project/tasks.md").replace(
-            "| | | | | | |",
-            "| **LOOP-1** Observe | N | — | Example | Record observation | [ ] |",
+            "| | | | | |",
+            "| **LOOP-1** Observe | N | — | Example | Record observation |",
         )
         self.write(TASK_PATH, tasks)
         self.assertEqual(self.check(), [])

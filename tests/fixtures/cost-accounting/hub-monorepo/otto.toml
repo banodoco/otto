@@ -1,0 +1,24 @@
+version = 1
+
+[workspace]
+name = "acme-digital-hub"
+skill_namespace = "acme-hub-"
+
+# The base pack the stacked cost-accounting pack requires (never auto-activated).
+[[packs]]
+id = "delivery"
+origin = "local"
+path = ".otto/packs/delivery"
+
+# The stacked competence pack. No `select` key: this Hub takes all of it.
+[[packs]]
+id = "cost-accounting"
+origin = "local"
+path = ".otto/packs/cost-accounting"
+
+# A Hub this size writes its own check-in procedure, so it replaces the
+# inherited one (the documented `_SOFTWARE_REPLACEABLE` rail, plan section 15).
+# The pack's Chairman step is contributed at a *point*, so the replacement
+# cannot move, drop or duplicate it.
+[guidance.replacements]
+"otto:workstreams/check-in" = "workspace:acme-digital-hub:workstreams/check-in"

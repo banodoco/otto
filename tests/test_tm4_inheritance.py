@@ -27,10 +27,10 @@ class InheritanceTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.outer = Path(scratch.name).resolve()
         self.assets = self.outer / "assets"
-        for folder in ("templates", "guidance"):
+        # The fixture is the shipped asset tree, so it carries every folder the
+        # package ships -- including `docs/`, which the guidance links into.
+        for folder in ("templates", "guidance", "docs"):
             shutil.copytree(templates.PACKAGE_ROOT / folder, self.assets / folder)
-        (self.assets / "docs").mkdir()
-        shutil.copyfile(templates.PACKAGE_ROOT / "docs/contract.md", self.assets / "docs/contract.md")
         for module in (templates, cli):
             self.enterContext(patch.object(module, "PACKAGE_ROOT", self.assets))
         first = templates.ORGANISATION_CATALOGUE["projects"]
@@ -69,7 +69,9 @@ class InheritanceTests(unittest.TestCase):
                                            "\nDecision D1 permits the pin update only.\n")
         tasks = project / "tasks.md"
         tasks.write_text(tasks.read_text().replace(
-            "| | | | | | |", "| R-1 Review | S | — | Plan | Report | [ ] HOLD, rounds used 1/1 |"))
+            "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
+            "| R-1 Review | S | — | Plan | Report | [ ] HOLD, rounds used 1/1 |"))
         declaration = root / "otto.toml"
         text = declaration.read_text()
         if "[otto]" not in text:
