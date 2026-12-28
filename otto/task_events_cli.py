@@ -125,7 +125,7 @@ def _state_dict(state) -> dict:
     return {"task_id": state.task_id, "done": state.done, "commit": state.commit,
             "held": state.held, "hold_reason": state.hold_reason, "route": state.route,
             "claimer": state.claimer, "board_ref": state.board_ref,
-            "last_event_ts": state.last_event_ts}
+            "status": state.status, "last_event_ts": state.last_event_ts}
 
 
 def _state_line(state) -> str:
