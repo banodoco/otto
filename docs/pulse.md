@@ -178,15 +178,29 @@ Four alerts fire off the same read:
 
 ## Attribution
 
-Output is attributed by reading the pull request's own branches, never its
-title. A branch names a scope when it starts with `<slug>`, `lane/<slug>`,
-`project/<slug>`, `task/<slug>`, `records/<slug>` or `review/<slug>`, and a
-branch that names a scope *exactly* outranks one merely nested under it: a
+Output is attributed by reading the change's own branches and its declared base,
+**never its title**. Each change records the strongest evidence that placed it in
+its `attribution_basis`, and the bases are tried **strongest-first**, first match
+wins:
+
+| `attribution_basis` | The change is placed by |
+| --- | --- |
+| `proof` | a proof or receipt that names the scope outright |
+| `declared-base` | the base branch `.otto/branch-policy.toml` declares for a project |
+| `scope-branch` | its head branch naming the scope: `<slug>`, `lane/<slug>`, `project/<slug>`, `task/<slug>`, `records/<slug>` or `review/<slug>` |
+| `release-plan-branch` | a `release/<N>/plan-<NN>` branch, which names its release and plan |
+| `card-id` | a card id in the branch, unique across the workspace (a split like `p3-3a` counts for its parent card's project) |
+| `alias` | a branch glob in the `[aliases]` table, mapped to a project slug |
+| `single-project-files` | changed files touching exactly one project folder — control paths only |
+| `unplaced` | nothing above claims it; it is disclosed, never guessed into a scope |
+
+A branch that names a scope *exactly* outranks one merely nested under it: a
 `task/<project-slug>/<card>` branch is that card's work, not only its project's,
 so the card zoom has something real to read. A change several scopes claim is
 attributed to none of them and reports its candidates; a change that names no
-scope stays unattributed and is disclosed as such instead of being guessed into
-the scope you asked about.
+scope stays `unplaced` and is disclosed as such instead of being guessed into the
+scope you asked about. A change that is still a draft carries `draft: true`, so a
+reader can tell work in flight from work landed.
 
 A project may also declare the base branch its pull requests target, in
 `.otto/branch-policy.toml`, read only from the trusted ref (`origin/main`) and
@@ -205,6 +219,14 @@ kind = "project-branch"          # base: project/my-app
 [projects.release-9]
 kind = "release-train"
 pattern = "release/9/plan-*"     # base: any matching branch
+```
+
+The `[aliases]` table maps a branch glob to a project slug, so a branch that
+names no scope in its own name still places by its pattern:
+
+```toml
+[aliases]
+"pb-*" = "platform-baseline"     # a `pb-*` branch is platform-baseline work
 ```
 
 A declared base claims a pull request by its base or head, and a merge into a
