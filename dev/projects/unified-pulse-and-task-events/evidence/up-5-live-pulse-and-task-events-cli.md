@@ -147,3 +147,14 @@ cannot be read and are refused rather than guessed:
   `document_snapshot` from `otto.skills.documents`, which `f05194df` no longer
   defines, so the new reader cannot load that workspace at all; the astrid-dev run
   above used a local, uncommitted shim for that import.
+
+## 7. Provenance note on the excerpts above
+
+The dev and astrid-dev readings in §3 and §4 were taken with the reader at
+`58f44bbf`; §5.2–§5.4 were written against the same readings afterwards, and the
+human renders in this file are the fixed ones re-rendered from the captured JSON
+(`_coverage_line` shows three errors plus a count). Only §5.3 changes a number
+rather than a line: the astrid-dev `245 in-review` was captured before the closed
+pull request fix, so it still counts the 79-odd already-closed pull requests the
+probe measured on `banodoco/astrid-app`. A re-read with the fixed reader
+(`/tmp/up5-proof/astrid2/astrid-workspace.json`) is the number to quote.
