@@ -13,7 +13,10 @@ arguments = [
 # hard-coded ``[ ]``, so Otto's own counted packs (``[ ] rounds used: 0 of 1``
 # under ``scripts/review-stops.toml`` ``counters = true``) and uncounted packs
 # (``[ ]``) both pass. The workspace authors the reservation, which keeps the
-# ledger's counter; ``review-verdict`` then records the spent counter.
+# ledger's counter; ``review-verdict`` then records the spent counter. A typed
+# verdict recorded without status wording (``otto task-events emit --kind
+# evidence --meta '{"verdict": "HOLD"}'``) projects the spent round's open
+# status, so ``#unspent`` refuses a second reservation for it too.
 [state]
 reader = "software.lifecycle"
 

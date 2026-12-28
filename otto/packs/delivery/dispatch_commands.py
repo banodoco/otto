@@ -28,7 +28,7 @@ from .dispatch_ports import (DecisionAuthorityPort, PromotionPort, ProofPortAdap
 from .dispatch_state import read_dispatch
 from .dispatch_types import ActorKey, DispatchSnapshot, EventRef, CapacityReceipt, canonical_task, frozen
 from ...task_events import (TaskEventError, TaskEventRefusedError, TaskEventStore, new_event,
-                            workspace_remote)
+                            project_task_states, workspace_remote)
 from ...transitions import Effect, Gate, Decision
 from ...send import SendSpec, Destination, content_digest
 
@@ -36,6 +36,7 @@ SOURCE = "dispatch command"
 COMMANDS = {"task-claim", "task-accept", "task-release"}
 #: The task event each confirmed custody move records.
 _TASK_EVENTS = {"reserved": "claim", "released": "release", "merged": "tick"}
+_BOARD_EVENTS = {task_kind: board_kind for board_kind, task_kind in _TASK_EVENTS.items()}
 
 
 def require(test, code, detail):
@@ -799,7 +800,7 @@ def claim_effects(session, plan):
                 require(len(rows) == 1, "custody-coverage-unknown", "exact existing allocation unavailable")
                 finish_worker_claim(current, fresh_plan, rows[0])
                 return None
-            require_recordable(current)
+            require_recordable(current, "reserved", eid, fresh_plan.holder)
             # Preserve the initial proposal: commit_admission performs its
             # own exact fresh-plan comparison under TaskRef then pool lock.
             # Keep the invocation-local ports that produced the exact
@@ -841,7 +842,7 @@ def claim_effects(session, plan):
                 require(spec == initial[3] and body == initial[4],
                         "stale-admission-plan", "claim request changed after preflight")
                 preflight(prepared)
-                require_recordable(current)
+                require_recordable(current, "reserved", eid, fresh_plan.holder)
                 first = guard.register_chatless(current.task, current.snapshot, (),
                     event_payload, spec, body=body, board=binding.board, sender=binding.sender)
                 if first:
@@ -866,27 +867,95 @@ def task_event_store(session):
     return TaskEventStore(session.invocation.root, project, remote=remote), task_id
 
 
-def require_recordable(session):
-    """Refuse, before an irreversible effect, a custody move the ref could not record."""
+def board_move(session, record):
+    """The authenticated board event a task event record mirrors, or ``None``."""
+    kind, meta = _BOARD_EVENTS.get(record.kind), record.meta or {}
+    for event in session.snapshot.events:
+        if (event.task == session.task and event.kind == kind
+                and event.attempt == meta.get("attempt") and record.actor == event.actor.ref
+                and record.event_id == f"dispatch:{kind}:{event.event_id}"):
+            if kind != "reserved":
+                return event
+            holder = actor_for(session, event.subject)
+            if holder is not None and meta.get("holder") == holder.ref:
+                return event
+    return None
+
+
+def custody_conflict(session, card_events, kind, attempt, holder, *, posting):
+    """Why the card's recorded custody cannot take a board move, or ``None``.
+
+    ``card_events`` are the card's records without the move's own. The ref may
+    trail the board but never contradict it: a standing claim is the move's
+    predecessor only when authenticated board history accounts for it (this
+    attempt, or one since released or merged), or it is ``holder``'s own claim
+    naming no attempt. Anything else is a competing writer's and is never
+    replaced. ``posting`` says the move is not on the board yet, so a held card
+    refuses a reservation or a closure.
+    """
+    state = next(iter(project_task_states(card_events).values()), None)
+    if state is None:
+        return None
+    if posting and state.held and kind != "released":
+        return "the card is held" + (f" ({state.hold_reason})" if state.hold_reason else "")
+    if kind == "reserved" and state.done:
+        return "the card is recorded complete"
+    claim = None
+    for event in card_events:
+        if event.kind in {"claim", "release"}:
+            claim = event if event.kind == "claim" else None
+    if claim is None:
+        return None
+    meta = claim.meta or {}
+    claimer = meta.get("holder") or claim.actor
+    move = board_move(session, claim)
+    if move is not None:
+        if move.attempt == attempt or any(
+                e.task == session.task and e.attempt == move.attempt
+                and e.kind in {"released", "merged"} for e in session.snapshot.events):
+            return None
+    elif (meta.get("attempt") is None and holder is not None
+            and (claimer == holder.ref or actor_for(session, claimer) == holder)):
+        return None
+    return f"the card is claimed by {claimer} and the board does not account for it"
+
+
+def require_recordable(session, kind, eid, holder):
+    """Refuse, before an irreversible effect, a custody move the ref could not record.
+
+    A move the board does not hold yet is also refused over recorded custody it
+    does not follow (:func:`custody_conflict`), before anything is posted.
+    """
     ledger = task_event_store(session)
-    if ledger is not None:
-        ledger[0].preflight()
+    if ledger is None:
+        return
+    store, task_id = ledger
+    store.preflight()
+    if event_by_id(session, eid, kind) is not None:
+        return
+    tip = store.tip()
+    events = [e for e in (store.read(tip) if tip else [])
+              if e.task_id == task_id and e.event_id != f"dispatch:{kind}:{eid}"]
+    attempt = eid if kind == "reserved" else session.args["attempt"]
+    if reason := custody_conflict(session, events, kind, attempt, holder, posting=True):
+        raise TaskEventRefusedError(f"{store.ref}: {task_id}: {reason}; nothing was posted")
 
 
 def task_event_effects(session, kind, eid, note="", holder=None):
     """Record one confirmed custody move on the plan's task event ref.
 
-    Composing the effect preflights the ref, so a repository or remote that
-    cannot take the record refuses the command before anything is posted. A move
+    Composing the effect preflights the ref and the card's recorded custody, so
+    a move that could not be recorded refuses before anything is posted. A move
     that was confirmed and could not be recorded is recovered by the same command
     under a new ``--request``: it verifies the original board evidence, posts
-    nothing and appends the one missing event.
+    nothing and appends the one missing event, unless the card meanwhile records
+    custody the board does not account for.
     """
     ledger = task_event_store(session)
     if ledger is None:
         return ()
     store, task_id = ledger
-    store.preflight()
+    require_recordable(session, kind, eid, holder)
     event_id = f"dispatch:{kind}:{eid}"
     text = ("notes before claim on reservation " + eid + "; holder: " + holder.ref
             if kind == "reserved" and note else "")
@@ -914,14 +983,19 @@ def task_event_effects(session, kind, eid, note="", holder=None):
             return False
         elif kind == "merged" and state.lifecycle != "done":
             return False
-        # A writer that names no board attempt is not covered by the board read.
-        foreign = [e for e in events if e.task_id == task_id and e.event_id not in observed
+        card_events = [e for e in events if e.task_id == task_id and e.event_id != event_id]
+        # A write the board does not account for is not covered by the board read.
+        foreign = [e for e in card_events if e.event_id not in observed
                    and e.kind in {"claim", "release", "tick", "untick"}
-                   and (e.meta or {}).get("attempt") is None]
+                   and board_move(current, e) is None]
         if foreign:
             raise TaskEventRefusedError(
                 f"{store.ref}: {foreign[-1].kind} of {task_id} by {foreign[-1].actor} landed "
                 "since preflight; inspect before recording")
+        if reason := custody_conflict(current, card_events, kind, event.attempt,
+                                      actor_for(current, event.subject), posting=False):
+            raise TaskEventRefusedError(f"{store.ref}: {task_id}: {reason}; "
+                                        "inspect before recording")
         return True
     def apply():
         with session.store.guard(session.task):
@@ -965,7 +1039,7 @@ def release_effects(session, plan):
                 return None
         return (Effect("reconcile original release", "post", lambda: preflight(effect), reconcile),
                 *task_event_effects(session, "released", plan.replay.event_id,
-                                    note=bool(plan.replay.data["notes"])))
+                                    note=bool(plan.replay.data["notes"]), holder=plan.holder))
     board, payload = plan.request
     eid = payload["event_id"]
     initial = checked_request(session, board, plan.holder, payload, reply=payload["causes"][0])
@@ -982,7 +1056,7 @@ def release_effects(session, plan):
                     fresh_plan.holder, fresh_plan.request[1], reply=payload["causes"][0])
             require(spec == initial[3], "operation-collision", "prepared release request changed")
             preflight(e)
-            require_recordable(current)
+            require_recordable(current, "released", eid, fresh_plan.holder)
             intents = guard.observe_releases(current.task, current.snapshot)
             old = next((i for i in intents if i.operation_id == spec.operation_id), None)
             if old is not None and old.receipt.state in {"attempted", "confirmed"}:
@@ -1004,7 +1078,8 @@ def release_effects(session, plan):
                     "custody-conflict", "release result not confirmed")
             return "release " + event.event_id if old is None else None
     return (Effect("guarded release", "post", lambda: preflight(initial[2]), apply),
-            *task_event_effects(session, "released", eid, note=bool(payload["data"]["notes"])))
+            *task_event_effects(session, "released", eid, note=bool(payload["data"]["notes"]),
+                                holder=plan.holder))
 
 
 def acceptance_request(session, plan):
@@ -1057,7 +1132,7 @@ def acceptance_effects(session, plan):
             for effect in effects.values():
                 preflight(effect)
             preflight(post)
-            require_recordable(current)
+            require_recordable(current, "merged", eid, current.state.holder)
             kw = dict(holder=selected.holder, attempt=current.args["attempt"], payload=payload,
                       spec=spec, body=body, board=board, sender=sender, invocation=current.invocation,
                       ports=current.ports, promotions=selected.targets, readback=venue.readback)
@@ -1086,7 +1161,7 @@ def acceptance_effects(session, plan):
                       lambda r=repo: advance(repository=r)) for repo in sorted(initial))
     return (*promotions, Effect("guarded MERGED", "post",
                               lambda: preflight(original[3]) or True, lambda: advance(close=True)),
-            *task_event_effects(session, "merged", eid))
+            *task_event_effects(session, "merged", eid, holder=session.state.holder))
 
 
 def register_command_decisions(registry):

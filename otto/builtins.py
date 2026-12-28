@@ -445,7 +445,7 @@ def _status_effect(root, target: RowHandle, status, kind=None, actor="otto", hol
         return state_of(store.read(tip)) if tip else None
 
     seen = str(target.cells[STATUS_COLUMN])
-    claimant = holder or (actor if kind == "claim" else None)
+    claimant = holder or (actor if kind in ("claim", "release") else None)
 
     def done(state):
         if card_status(committed, state, plan) != status:

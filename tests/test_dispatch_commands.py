@@ -1300,16 +1300,20 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assert_custody(f, WORKER2)
 
     def test_a_write_on_the_card_during_the_record_refuses_it_and_others_do_not(self):
-        for moved, lands in ((S.rsplit("/", 1)[1], True), (TASK.rsplit("/", 1)[1], False)):
-            with self.subTest(moved=moved):
+        card_id, other = TASK.rsplit("/", 1)[1], S.rsplit("/", 1)[1]
+        forged = {"attempt": "forged", "holder": HOLDER_KEY.ref}
+        for moved, meta, lands in ((other, None, True), (card_id, None, False),
+                                   (card_id, forged, False)):
+            with self.subTest(moved=moved, meta=meta):
                 f = self.fixture()
                 update, raced = TaskEventStore._update_local, []
+                ledger = TaskEventStore(f.rig.root, "alpha")
 
                 def lose_the_race(store, new, expected):
                     if not raced:
                         raced.append(True)
-                        TaskEventStore(f.rig.root, "alpha").append_with_retry(
-                            [new_event("alpha", moved, "claim", "someone-else")])
+                        ledger.append_with_retry(
+                            [new_event("alpha", moved, "claim", "someone-else", meta=meta)])
                     update(store, new, expected)
 
                 with patch.object(TaskEventStore, "_update_local", lose_the_race):
@@ -1318,10 +1322,56 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
                 if lands:
                     self.accepted(receipt)
                     self.assertEqual(recorded, [(moved, "someone-else"),
-                                                (TASK.rsplit("/", 1)[1], DISPATCHER.ref)])
-                else:
-                    self.refused(receipt, "landed since preflight")
-                    self.assertEqual(recorded, [(moved, "someone-else")])
+                                                (card_id, DISPATCHER.ref)])
+                    continue
+                self.refused(receipt, "landed since preflight")
+                self.assertEqual(recorded, [(moved, "someone-else")])
+
+                # A restarted recovery sees the same write and still cannot replace it.
+                f.rig.restart()
+                f.workspace = load_workspace(f.rig.root)
+                f.request = "recover"
+                ledger.append_with_retry([new_event("alpha", other, "claim", "bystander")])
+                claimer = meta["holder"] if meta else "someone-else"
+                self.refused(f.claim(), "claimed by " + claimer)
+                self.assertEqual([(e.task_id, e.actor) for e in f.task_events()],
+                                 [(card_id, "someone-else"), (other, "bystander")])
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+                # Once the competing claim is released, the record lands without a post.
+                ledger.append_with_retry(
+                    [new_event("alpha", card_id, "release", "someone-else")])
+                f.request = "resolved"
+                self.accepted(f.claim())
+                self.assertEqual([(e.task_id, e.kind, e.actor) for e in f.task_events()][-1],
+                                 (card_id, "claim", DISPATCHER.ref))
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
+    def test_recorded_custody_the_board_does_not_hold_is_refused_before_posting(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        for kind, fields, message in (
+                ("hold", {"reason": "owner"}, "the card is held (owner)"),
+                ("claim", {}, "claimed by someone-else"),
+                ("claim", {"meta": {"attempt": "forged", "holder": HOLDER_KEY.ref}},
+                 "claimed by " + HOLDER_KEY.ref),
+                ("tick", {"meta": {"status": "[x] [MERGED](url)"}}, "recorded complete")):
+            with self.subTest(kind=kind, fields=fields):
+                f = self.fixture()
+                TaskEventStore(f.rig.root, "alpha").append_with_retry(
+                    [new_event("alpha", card_id, kind, "someone-else", **fields)])
+                self.refused(f.claim(), message)
+                self.assertEqual((f.rig.sent, f.messages("RESERVE")), ([], []))
+                self.assertEqual(len(f.task_events()), 1)
+
+    def test_a_release_over_a_competing_recorded_claim_posts_nothing(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        attempt = self.assert_custody(f, HOLDER).attempt
+        TaskEventStore(f.rig.root, "alpha").append_with_retry(
+            [new_event("alpha", TASK.rsplit("/", 1)[1], "claim", "someone-else")])
+        self.refused(f.release(HOLDER, attempt), "claimed by someone-else")
+        self.assertEqual((len(f.rig.sent), len(f.messages("RELEASE"))), (1, 0))
+        self.assertEqual([e.kind for e in f.task_events()], ["claim", "claim"])
 
     def test_confirmed_custody_moves_are_recorded_once_on_the_task_event_ref(self):
         f = self.proof()

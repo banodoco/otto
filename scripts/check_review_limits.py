@@ -29,8 +29,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from otto.core.task_text import _cells, _tables
-from otto.task_events import (TaskEventStore, card_status, is_complete, is_consumed_hold,
-                              project_task_states)
+from otto.task_events import (REVIEWED, TaskEventStore, card_status, is_consumed_hold,
+                              project_task_states, review_round)
 
 
 MANIFEST = Path("scripts/review-stops.toml")
@@ -59,8 +59,6 @@ _RECEIPT = (
 )
 PROGRESS = re.compile(_RECEIPT + r" rounds used: 1 of 1")
 ENTRY = re.compile(_RECEIPT)
-# A review badge: the round it names is spent, whatever its box says.
-_REVIEWED = re.compile(r"\[(?: |x)\]\s+\[(?:ACCEPT|HOLD)\b")
 _RESERVED = re.compile(r"\breserved 1/1\b")
 # Match explicit additional gates, not references to an approval in a fixture,
 # a route change, a rework row (RS1.1, R1.1), or a focused test.
@@ -94,7 +92,7 @@ class Reviews:
             recorded = self.rounds.get(task)
             if recorded and not (committed and is_consumed_hold(committed)):
                 return recorded
-            if committed and _REVIEWED.match(committed):
+            if committed and REVIEWED.match(committed):
                 return committed
         return card_status(committed, self.states.get(task), self.plan)
 
@@ -102,29 +100,12 @@ class Reviews:
 NO_REVIEWS = Reviews()
 
 
-def _consumed_round(event):
-    """The status of the review round ``event`` consumes, or ``None``."""
-    meta = event.meta or {}
-    status = meta.get("status")
-    status = status if isinstance(status, str) else ""
-    verdict = meta.get("verdict")
-    if is_consumed_hold(status):
-        return status
-    if verdict in ("HOLD", "REJECT"):
-        return "[ ] [HOLD 1/1]"
-    if project_task_states((event,))[event.task_id].done:
-        return status
-    if verdict or is_complete(status) or _REVIEWED.match(status):
-        return "[ ] [ACCEPT 1/1]"  # spent, but only a tick's receipt clears it
-    return None
-
-
 def recorded_reviews(plan, repo="."):
     """Read ``plan``'s event ref in the trusted checkout ``repo``; absent is empty."""
     events = TaskEventStore(repo, plan).read()
     rounds, reserved = {}, set()
     for event in events:
-        if status := _consumed_round(event):
+        if status := review_round(event):
             rounds.setdefault(event.task_id, status)
         if _RESERVED.search(str((event.meta or {}).get("status", ""))):
             reserved.add(event.task_id)

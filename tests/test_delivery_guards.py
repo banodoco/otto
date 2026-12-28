@@ -236,6 +236,12 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
         events = TaskEventStore(self.repo, "first")
         merged = {"status": f"[x] [MERGED]({RECEIPT})"}
+        # A verdict with no status wording still spends A-1's review round.
+        events.append_with_retry([new_event("first", "A-1", "evidence", "reviewer",
+                                            meta={"verdict": "HOLD"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "evidence", "worker",
+                                            meta={"status": "[ ] resubmitted"})])
         for kind, meta in (("claim", {"status": "[ ] reserved"}),
                            ("evidence", {"status": f"[ ] [PR]({RECEIPT})"}),
                            ("evidence", {"verdict": "HOLD",

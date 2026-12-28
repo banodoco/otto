@@ -1,16 +1,22 @@
 """Regression cases for the declared review stops of every project pack."""
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = spec_from_file_location("check_review_limits", ROOT / "scripts/check_review_limits.py")
 limits = module_from_spec(SPEC)
 SPEC.loader.exec_module(limits)
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    import review_budget
+from otto import cli
 from otto.task_events import TaskEventStore, new_event
 load_manifest, compare, parse, spec_for = (
     limits.load_manifest, limits.compare, limits.parse, limits.spec_for)
@@ -315,6 +321,22 @@ class EventBackedRounds(unittest.TestCase):
         self.assertEqual(parse(*pack_, LEGACY, self.reviews()), spent)
         self.assertEqual(self.reviews().status("RS1", None, stop=True),
                          "[ ] [HOLD 1/1](report.md)")
+
+    def test_the_documented_hold_verdict_spends_the_round_and_releases_no_dependent(self):
+        (self.repo / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "w"\nskill_namespace = "w-"\n'
+            "[task_events]\nlocal = true\n", encoding="utf-8")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as error:
+            status = cli.main(["--root", str(self.repo), "task-events", "emit", "--plan",
+                               "alpha", "--task", "RS1", "--kind", "evidence", "--actor",
+                               "reviewer", "--meta", '{"verdict": "HOLD"}'])
+        self.assertEqual(status, 0, error.getvalue())
+        reviews = self.reviews()
+        self.assertEqual(parse(*counted(), LEGACY, reviews), {"RS1": (1, 1), "R": (0, 1)})
+        self.assertEqual(reviews.status("RS1", None, stop=True), "[ ] [HOLD 1/1]")
+        self.assertEqual(reviews.status("RS1", None), "[ ] [HOLD 1/1]")
+        with self.assertRaisesRegex(ValueError, "open or missing review dependencies: .*RS1"):
+            review_budget.require_ready(counted()[1], "R", LEGACY, reviews)
 
     def test_committed_hold_counts_open_or_ticked(self):
         for box in ("[ ]", "[x]"):

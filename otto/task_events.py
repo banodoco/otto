@@ -78,6 +78,7 @@ __all__ = [
     "TaskEventError",
     "TaskEventConflictError",
     "TaskEventRefusedError",
+    "TaskEventUnavailableError",
     "TaskEvent",
     "TaskState",
     "TaskEventStore",
@@ -87,6 +88,8 @@ __all__ = [
     "new_event",
     "is_complete",
     "is_consumed_hold",
+    "REVIEWED",
+    "review_round",
     "releases",
     "project_task_states",
     "live_task_states",
@@ -124,6 +127,8 @@ _BOX = re.compile(r"\[(?: |x)\](?:\s|$)")
 _ACCEPTANCE = re.compile(
     r"\[x\]\s+\[(?:MERGED|ACCEPTED|ACCEPT|AMENDED|TRIAL RELEASE|LANDED)\]\([^\s)]+\)")
 _HOLD = re.compile(r"\[(?: |x)\]\s+\[?HOLD\b")
+#: A review badge: the round it names is spent, whatever its box says.
+REVIEWED = re.compile(r"\[(?: |x)\]\s+\[(?:ACCEPT|HOLD)\b")
 _FIX_SUFFIX = re.compile(r"\.?\d+(?:\.\d+)*")
 _REQUIRED = ("event_id", "ts", "plan", "task_id", "kind", "actor")
 _OPTIONAL = ("commit", "route", "reason", "board")
@@ -152,6 +157,10 @@ class TaskEventRefusedError(TaskEventError):
     """A write the recorded custody does not allow; retrying cannot help."""
 
 
+class TaskEventUnavailableError(TaskEventError):
+    """The authoritative remote cannot be read, so the current state is unknown."""
+
+
 def workspace_remote(workspace) -> str | None:
     """The remote ``workspace`` publishes task events to; ``None`` when local only."""
     config = getattr(workspace, "config", None)
@@ -161,6 +170,27 @@ def workspace_remote(workspace) -> str | None:
 def _moves_state(event: "TaskEvent") -> bool:
     """Whether an event changes custody, completion or a card's recorded state."""
     return event.kind != "evidence" or "status" in (event.meta or {})
+
+
+def review_round(event: "TaskEvent") -> str | None:
+    """The status of the review round ``event`` consumes, or ``None``.
+
+    A typed verdict consumes a round without any prose: ``HOLD`` and ``REJECT``
+    leave it held, and an ``ACCEPT`` stays open until a tick records its receipt.
+    """
+    meta = event.meta or {}
+    status = meta.get("status")
+    status = status if isinstance(status, str) else ""
+    verdict = meta.get("verdict")
+    if is_consumed_hold(status):
+        return status
+    if verdict in ("HOLD", "REJECT"):
+        return "[ ] [HOLD 1/1]"
+    if event.kind == "tick" and _ACCEPTANCE.match(status):
+        return status
+    if verdict in VERDICTS or is_complete(status) or REVIEWED.match(status):
+        return "[ ] [ACCEPT 1/1]"  # spent, but only a tick's receipt clears it
+    return None
 
 
 def is_complete(cell: str) -> bool:
@@ -205,6 +235,8 @@ def _status_contradiction(kind: str, status: str | None, verdict: str | None) ->
             return f"meta.verdict must be one of {', '.join(VERDICTS)}"
         if kind == "tick" and verdict != "ACCEPT":
             return f"a {verdict} review does not complete a card; record it as evidence"
+        if kind not in ("evidence", "tick"):
+            return f"a {kind} event cannot carry a review verdict; record it as evidence"
         if verdict == "HOLD" and status is not None and not is_consumed_hold(status):
             return "a HOLD verdict's status records the hold, e.g. '[ ] [HOLD 1/1](<report>)'"
     if status is None:
@@ -376,7 +408,7 @@ class TaskEventStore:
                 self._git("fetch", "--no-tags", "--quiet", "--no-write-fetch-head",
                           self.remote, self.ref)
         except TaskEventError as exc:
-            raise TaskEventError(
+            raise TaskEventUnavailableError(
                 f"authoritative remote {self.remote!r} is unavailable for {self.ref} ({exc}); "
                 "restore it, or declare [task_events] local = true for a single offline "
                 "checkout") from exc
@@ -434,6 +466,18 @@ class TaskEventStore:
         return self._git("commit-tree", tree, *parent,
                          "-m", f"task events: {self.plan} (+{added})").decode().strip()
 
+    def fetch_ref(self) -> list[TaskEvent]:
+        """The events a read must decide on; no ref is written or published.
+
+        The authoritative remote's log, then the events only this clone holds
+        that :meth:`sync` would publish. Without a remote, the local log.
+        """
+        if not self.remote:
+            return self.read()
+        tip = self.remote_head()
+        publishable, _ = self._unpublished(tip, self.head())
+        return (self.read(tip) if tip else []) + [event for _, event in publishable]
+
     def _unpublished(self, remote: str | None, local: str | None) -> tuple[list, list]:
         """``local``'s events ``remote`` lacks, as ``(publishable, superseded)``.
 
@@ -445,8 +489,9 @@ class TaskEventStore:
         published = {event.event_id: event for event in (self.read(remote) if remote else ())}
         mine = [(line, _parse_line(line, self.ref)) for line in self._lines(local)]
         held = {event.event_id for _, event in mine}
+        # A remote verdict moves its card too: a stale local claim never follows it.
         moved = {event.task_id for key, event in published.items()
-                 if key not in held and _moves_state(event)}
+                 if key not in held and (_moves_state(event) or "verdict" in (event.meta or {}))}
         publishable, superseded = [], []
         for line, event in mine:
             prior = published.get(event.event_id)
@@ -621,9 +666,11 @@ class TaskState:
     """One task's state as the log leaves it.
 
     ``done`` is ``None`` until a ``tick`` or ``untick`` is recorded, ``status``
-    until an event carries a ``meta.status`` consistent with its kind, and
-    ``route`` is ``None`` without a standing override: readers then keep
-    ``tasks.md``. ``status`` never changes whether a card is complete.
+    until an event carries a ``meta.status`` consistent with its kind or a typed
+    verdict, and ``route`` is ``None`` without a standing override: readers then
+    keep ``tasks.md``. ``status`` never changes whether a card is complete.
+    ``verdict`` is the last typed review verdict, and ``review_consumed`` stays
+    true once any event spends a review round, whatever later wording says.
     """
 
     task_id: str
@@ -636,10 +683,12 @@ class TaskState:
     board_ref: str | None = None
     last_event_ts: str | None = None
     status: str | None = None
+    verdict: str | None = None
+    review_consumed: bool = False
 
 
 def card_generation(events: Sequence[TaskEvent], task_id: str, kind: str,
-                    meta: Mapping[str, Any]) -> str | None:
+                    meta: Mapping[str, Any] | None) -> str | None:
     """The card state a ``kind``/``meta`` write builds on: its last other event.
 
     Other cards' events never change it, and the same write seen before or after
@@ -658,7 +707,7 @@ def custody_refusal(state: "TaskState | None", kind: str, holder: str | None) ->
     if kind == "claim" and state.held:
         return f"task {state.task_id} is held" + (
             f": {state.hold_reason}" if state.hold_reason else "")
-    if kind in ("claim", "release") and holder and state.claimer not in (None, holder):
+    if kind in ("claim", "release") and state.claimer not in (None, holder):
         return f"task {state.task_id} is claimed by {state.claimer}, not {holder}"
     return None
 
@@ -677,19 +726,29 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
         status = meta.get("status")
         if not isinstance(status, str) or _BOX.match(status) is None:
             status = None
+        spent = review_round(event)
+        if spent is not None:
+            changes["review_consumed"] = True
+        if meta.get("verdict") in VERDICTS:
+            changes["verdict"] = meta["verdict"]
+            if status is None:
+                status = spent
         if event.kind == "claim":
             changes["claimer"] = meta.get("holder") or event.actor
         elif event.kind == "release":
             changes["claimer"] = None
             # The custody note goes; a completion or a consumed round stays.
-            if not state.done and not is_consumed_hold(state.status or ""):
+            current = state.status or ""
+            if not state.done and not (is_consumed_hold(current) or REVIEWED.match(current)):
                 changes["status"] = None
         elif event.kind == "tick":
             # A tick without a terminal receipt is only a claim of completion.
             if status is not None and _ACCEPTANCE.match(status):
                 changes.update(done=True, commit=event.commit, status=status)
         elif event.kind == "untick":
-            changes.update(done=False, commit=None, status=None)
+            # A HOLD never completed anything, so reopening does not clear it.
+            held = state.status if is_consumed_hold(state.status or "") else None
+            changes.update(done=False, commit=None, status=held)
         elif event.kind == "hold":
             changes.update(held=True, hold_reason=event.reason)
         elif event.kind == "unhold":
@@ -709,25 +768,29 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
 # --------------------------------------------------------------------------- #
 # Bridge to tasks.md readers
 # --------------------------------------------------------------------------- #
-def live_task_states(directory, plan: str, *,
+def live_task_states(directory, plan: str, *, remote: str | None = None,
                      until: datetime | None = None) -> dict[str, TaskState] | None:
-    """States from the local event ref of the repository holding ``directory``.
+    """States from the event ref of the repository holding ``directory``.
 
-    ``None`` when there is nothing to overlay: no repository, no ref, or a name
-    that cannot name a ref. A ref that exists but cannot be read raises
-    :class:`TaskEventError` rather than silently showing stale ``tasks.md``.
-    ``until`` keeps only events recorded at or before that instant.
+    The local ref, or with ``remote`` the authoritative log fetched without
+    writing any ref (:meth:`TaskEventStore.fetch_ref`), which raises when the
+    remote is unavailable. ``None`` when there is nothing to overlay: no
+    repository, no event, or a name that cannot name a ref. A ref that exists
+    but cannot be read raises :class:`TaskEventError` rather than silently
+    showing stale ``tasks.md``. ``until`` keeps only events recorded at or
+    before that instant.
     """
     if not directory or not _PLAN.fullmatch(plan or "") or plan.endswith(".lock"):
         return None
-    store = TaskEventStore(directory, plan)
+    store = TaskEventStore(directory, plan, remote=remote)
     try:
-        oid = store.head()
+        if remote and not store.in_repository():
+            return None
+        events = store.fetch_ref()
     except OSError:
         return None
-    if oid is None:
+    if not events:
         return None
-    events = store.read(oid)
     if until is not None:
         try:
             events = [e for e in events if datetime.fromisoformat(e.ts) <= until]

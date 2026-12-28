@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from otto.cli import main
 from otto.task_events import TaskEventStore, live_task_states
@@ -180,6 +181,95 @@ class TaskEventsCliTests(unittest.TestCase):
         status, _, error = self.emit("--task", "A-1", "--kind", "claim", "--actor", "two")
         self.assertEqual(status, 1)
         self.assertIn("claimed by one, not two", error)
+
+    def raced(self, *moves):
+        """Another clone records ``moves`` just before the command's first append."""
+        other = self.clone("rival")
+        append, raced = TaskEventStore.append, []
+
+        def lose_the_race(store, events, *, expected):
+            if not raced:
+                raced.append(True)
+                for move in moves:
+                    status, _, error = self.invoke("task-events", "emit", "--plan", "plan-a",
+                                                   *move, root=other)
+                    self.assertEqual((status, error), (0, ""))
+            return append(store, events, expected=expected)
+
+        return patch.object(TaskEventStore, "append", lose_the_race)
+
+    def remote_history(self):
+        store = TaskEventStore(self.root, "plan-a", remote="origin")
+        return [(e.task_id, e.kind, e.actor) for e in store.read(store.remote_head())]
+
+    def claimer(self, task="A-1"):
+        status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a", "--json")
+        self.assertEqual(status, 0)
+        return json.loads(output)["tasks"][task]["claimer"]
+
+    def test_only_the_holder_or_one_naming_it_releases_a_claim(self):
+        self.assertEqual(self.emit("--task", "A-1", "--kind", "claim", "--actor", "x")[0], 0)
+        other = self.clone("other")
+        status, _, error = self.invoke("task-events", "emit", "--plan", "plan-a", "--task",
+                                       "A-1", "--kind", "release", "--actor", "y", root=other)
+        self.assertEqual(status, 1)
+        self.assertIn("claimed by x, not y", error)
+        self.assertEqual(self.remote_history(), [("A-1", "claim", "x")])
+        status, _, error = self.emit("--task", "A-1", "--kind", "release", "--actor", "lead",
+                                     "--meta", '{"holder": "x"}')
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.remote_history(),
+                         [("A-1", "claim", "x"), ("A-1", "release", "lead")])
+
+    def test_a_release_never_clears_a_reclaim_made_while_it_was_running(self):
+        claim = ("--task", "A-1", "--kind", "claim", "--actor", "x")
+        release = ("--task", "A-1", "--kind", "release", "--actor", "x")
+        self.assertEqual(self.emit(*claim)[0], 0)
+        with self.raced(release, claim):
+            status, _, error = self.emit(*release)
+        self.assertEqual(status, 1)
+        self.assertIn("changed since this command observed it", error)
+        self.assertEqual(self.remote_history(), [("A-1", "claim", "x"), ("A-1", "release", "x"),
+                                                 ("A-1", "claim", "x")])
+        self.assertEqual(self.claimer(), "x")
+
+    def test_a_competing_claim_made_first_wins(self):
+        with self.raced(("--task", "A-1", "--kind", "claim", "--actor", "y")):
+            status, _, error = self.emit("--task", "A-1", "--kind", "claim", "--actor", "x")
+        self.assertEqual(status, 1)
+        self.assertIn("claimed by y, not x", error)
+        self.assertEqual(self.remote_history(), [("A-1", "claim", "y")])
+
+    def test_another_cards_write_only_costs_a_retry(self):
+        with self.raced(("--task", "A-2", "--kind", "claim", "--actor", "y")):
+            status, _, error = self.emit("--task", "A-1", "--kind", "claim", "--actor", "x")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.remote_history(), [("A-2", "claim", "y"), ("A-1", "claim", "x")])
+        self.assertEqual((self.claimer(), self.claimer("A-2")), ("x", "y"))
+
+    def test_the_documented_hold_verdict_shows_a_consumed_open_hold(self):
+        status, _, error = self.emit("--task", "R", "--kind", "evidence", "--actor", "reviewer",
+                                     "--meta", '{"verdict": "HOLD"}')
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(self.emit("--task", "R", "--kind", "release", "--actor",
+                                   "reviewer")[0], 0)
+        status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a", "--json")
+        state = json.loads(output)["tasks"]["R"]
+        self.assertEqual((state["status"], state["verdict"], state["review_consumed"],
+                          state["done"]), ("[ ] [HOLD 1/1]", "HOLD", True, None))
+        status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a")
+        self.assertIn("R · unknown · verdict=HOLD · review consumed", output)
+
+        for kind in ("claim", "hold", "tick"):
+            with self.subTest(kind=kind):
+                meta = {"verdict": "HOLD"}
+                if kind == "tick":
+                    meta["status"] = "[x] [MERGED](url)"
+                status, _, error = self.emit("--task", "A-1", "--kind", kind, "--actor", "w",
+                                             "--meta", json.dumps(meta))
+                self.assertEqual(status, 1)
+                self.assertIn("review", error)
+        self.assertEqual(len(self.remote_history()), 2)
 
     def test_show_on_an_absent_ref_is_empty_not_an_error(self):
         status, output, error = self.invoke("task-events", "show", "--plan", "plan-none")

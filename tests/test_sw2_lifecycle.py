@@ -4,15 +4,18 @@ The workspace supplies authenticated observations through its DT state reader.
 These fixtures stand in for local evidence, never for a guard or a writer.
 Catalogue installation and verification of external receipts are separate proof.
 """
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
+import io
 from pathlib import Path
 import re
 import sys
 import unittest
 from unittest.mock import patch
 
+from otto import cli
 from otto.config import load_workspace
 from otto.declarations import ConfirmedResult, discover, validate_declarations
 from otto.packs.delivery.delivery import RESOURCES
@@ -854,6 +857,23 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         self.assertIn("[HOLD 1/1](report.md) fix R.1", f.task_rows()[0].progress)
         self.assertFalse(f.rig.sent)
+
+    def test_a_hold_recorded_with_only_a_verdict_spends_the_review_stop(self):
+        f = self.fx
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        reservation = f"[ ] reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.author_pack(plan=_doc("plan.md", Status="active", Owner="manager-1"),
+                      inputs=_doc("inputs.md", Task="R", Reviewer="reviewer-2", Round="1",
+                                  Base="b" * 40, Head=HEAD, Reservation=reservation),
+                      tasks=_tasks("| R Final review | S | — | R | independent verdict |"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as error:
+            status = cli.main(["--root", str(f.root), "task-events", "emit", "--plan", "alpha",
+                               "--task", "R", "--kind", "evidence", "--actor", "reviewer-2",
+                               "--meta", '{"verdict": "HOLD"}'])
+        self.assertEqual(status, 0, error.getvalue())
+        self.refused(self.run_command("review-start", "alpha", "R"),
+                     "field-in-denied", "#unspent")
+        self.assertEqual(f.task_rows()[0].progress, "[ ] [HOLD 1/1]")
 
     def test_counted_review_stop_keeps_the_ledger_counter(self):
         """A counted pack's real review row starts, recovers and verifies.

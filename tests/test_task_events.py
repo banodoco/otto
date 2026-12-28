@@ -1,13 +1,17 @@
 """Task event refs: real Git compare-and-swap, projection and the tasks.md bridge."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
+from otto import cli
 from otto.builtins import _status_effect
 from otto.declarations import RowHandle
 from otto.runtime.brief import render_brief
@@ -380,6 +384,8 @@ class ProjectionTests(unittest.TestCase):
                 ("tick", {}), ("tick", {"status": "[ ] [PR](u)"}), ("tick", {"status": "[x]"}),
                 ("tick", {"status": "[x] [PR](u)"}), ("tick", {"status": "[x] [HOLD 1/1](r)"}),
                 ("tick", {"status": MERGED, "verdict": "HOLD"}),
+                ("claim", {"verdict": "HOLD"}), ("release", {"verdict": "ACCEPT"}),
+                ("unhold", {"verdict": "REJECT"}),
                 ("evidence", {"verdict": "HOLD", "status": "[ ] pending"}),
                 ("evidence", {"verdict": "MAYBE"}), ("evidence", {"status": "done"}),
                 ("evidence", {"status": "a | b"}), ("evidence", {"status": "two\nlines"}),
@@ -400,6 +406,26 @@ class ProjectionTests(unittest.TestCase):
         ])
         self.assertEqual((states["A-1"].done, states["A-1"].status), (None, None))
         self.assertEqual((states["A-2"].done, states["A-2"].status), (True, MERGED))
+
+    def test_a_typed_verdict_spends_the_round_without_prose(self):
+        def event(task, kind, **meta):
+            return new_event("plan-a", task, kind, "reviewer", meta=meta or None)
+
+        states = project_task_states([
+            event("A-1", "evidence", verdict="HOLD"),
+            event("A-1", "release"), event("A-1", "untick"),
+            event("A-2", "evidence", verdict="REJECT"),
+            event("A-2", "evidence", status="[ ] [PR](u)"),
+            event("A-3", "evidence", verdict="ACCEPT"), event("A-3", "release"),
+        ])
+        first, resubmitted, accepted = states["A-1"], states["A-2"], states["A-3"]
+        self.assertEqual((first.status, first.verdict, first.review_consumed),
+                         ("[ ] [HOLD 1/1]", "HOLD", True))
+        # Later wording replaces the status, never the spent round.
+        self.assertEqual((resubmitted.status, resubmitted.verdict, resubmitted.review_consumed),
+                         ("[ ] [PR](u)", "REJECT", True))
+        self.assertEqual((accepted.status, accepted.done, accepted.review_consumed),
+                         ("[ ] [ACCEPT 1/1]", None, True))
 
     def test_a_new_status_column_is_refused_and_a_historical_one_kept(self):
         old = "| Task / outcome | Focused proof | Progress |\n|---|---|---|\n| A-1 x | p | [ ] |\n"
@@ -512,6 +538,75 @@ class BriefBridgeTests(TwoClones):
         self.record("C1", "tick", commit=sha)
         result = self.brief(**kwargs)
         self.assertTrue(result["ok"], result.get("reasons"))
+
+    def test_a_clone_without_the_ref_observes_a_remote_hold_and_publishes_nothing(self):
+        self.b.append_with_retry([new_event("plan-a", "C1", "hold", "lead", reason="owner"),
+                                  new_event("plan-a", "C2", "evidence", "lead",
+                                            meta={"verdict": "HOLD"})])
+        published = self.remote_tip()
+        self.assertIsNone(self.a.head())
+        held = self.brief("C1")
+        self.assertEqual(held["reasons"], [
+            "card C1 is held on refs/otto/tasks/plan-a (owner) and override_hold is not set"])
+        # A local event this clone never published counts, and stays unpublished.
+        local = TaskEventStore(self.a.repo_dir, "plan-a")
+        local.append([new_event("plan-a", "C1", "unhold", "lead")], expected=None)
+        unpublished = local.head()
+        self.assertEqual(self.brief("C2")["reasons"], ["unmet dependencies for C2: C1"])
+        self.assertEqual((self.remote_tip(), local.head()), (published, unpublished))
+
+        self.record_remote("C1", "tick")
+        result = self.brief("C2")
+        self.assertTrue(result["ok"], result.get("reasons"))
+        self.assertIn("[ ] [HOLD 1/1]", result["task"]["raw_status"])
+
+    def record_remote(self, task, kind):
+        meta = {"status": MERGED} if kind == "tick" else None
+        self.b.append_with_retry([new_event("plan-a", task, kind, "lead", meta=meta)])
+
+    def declare(self, table):
+        (self.a.repo_dir / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "w"\nskill_namespace = "w-"\n'
+            f"[task_events]\n{table}\n", encoding="utf-8")
+
+    def submit(self, brief):
+        """Run the brief's own submission command, from outside the planning checkout."""
+        line = next(line for line in brief.splitlines() if "task-events emit" in line)
+        argv = shlex.split(line.split("`")[1])
+        replace = {"<you>": "worker", "<sha>": "abc1234"}
+        argv = [replace.get(arg, arg.replace("<pr url>", "u")) for arg in argv[1:]]
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(cli.main(argv), 0, error.getvalue())
+
+    def test_the_brief_reads_and_publishes_only_on_the_declared_remote(self):
+        planning = self.base / "planning.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(planning)], check=True)
+        git(self.a.repo_dir, "remote", "add", "planning", str(planning))
+        git(self.b.repo_dir, "remote", "add", "planning", str(planning))
+        self.declare('remote = "planning"')
+        elsewhere = TaskEventStore(self.b.repo_dir, "plan-a", remote="planning")
+        elsewhere.append_with_retry([new_event("plan-a", "C1", "hold", "lead")])
+        self.assertIn("card C1 is held", self.brief("C1")["reasons"][0])
+
+        result = self.brief("C1", override_hold=True)
+        self.submit(result["brief"])
+        self.assertEqual([e.kind for e in elsewhere.read(elsewhere.remote_head())],
+                         ["hold", "evidence"])
+        self.assertIsNone(self.a.remote_head())
+
+        planning.rename(self.base / "gone.git")
+        refused = self.brief("C1", override_hold=True)
+        self.assertFalse(refused["ok"])
+        self.assertIn("cannot be verified", refused["reasons"][0])
+
+    def test_a_local_workspace_reads_and_records_in_the_checkout_only(self):
+        self.declare("local = true")
+        self.origin.rename(self.base / "gone.git")
+        result = self.brief("C1")
+        self.assertTrue(result["ok"], result.get("reasons"))
+        self.submit(result["brief"])
+        self.assertEqual([e.kind for e in TaskEventStore(self.a.repo_dir, "plan-a").read()],
+                         ["evidence"])
 
     def test_unreadable_ref_is_an_error_not_a_silent_fallback(self):
         blob = git(self.a.repo_dir, "hash-object", "-w", "--stdin", data=b"not json\n")
