@@ -722,6 +722,32 @@ class Drills(unittest.TestCase):
         self.assertIn('  - 630 cards read CHECK: no authoritative board binding', full)
         self.assertFalse([line for line in full if line.startswith('GAPS') and 'unread' in line])
 
+    def test_a_read_with_few_kinds_of_gap_names_every_one_and_folds_none(self):
+        """A whole gap kind is never hidden behind ``+N more`` while the kinds are few."""
+        document = copy('workspace')
+        document['gaps'] = [
+            'banodoco/astrid-dev#6464: promotion of release/19/plan-78: '
+            'constituents accepted before the window are unknown',
+            'task-event refs not on remote: card starts are unread',
+            'no adherence record',
+        ]
+        folded = next(line for line in lines(render_pulse(document)) if line.startswith('GAPS'))
+        self.assertIn('3 unread', folded)
+        for kind in ('banodoco/astrid-dev#6464', 'task-event refs not on remote',
+                     'no adherence record'):
+            self.assertIn(kind, folded)
+        self.assertNotIn('more (--full)', folded)
+
+    def test_a_read_with_many_kinds_of_gap_still_counts_every_one_it_folds(self):
+        """Past :data:`GAP_KINDS` kinds the line names two and counts the rest, never losing one."""
+        document = copy('workspace')
+        document['gaps'] = [f'board org/app#{n}: unread: offline' for n in range(10, 15)]
+        folded = next(line for line in lines(render_pulse(document)) if line.startswith('GAPS'))
+        self.assertIn('5 unread', folded)
+        self.assertIn('+3 more (--full)', folded)
+        self.assertEqual(len([line for line in lines(render_pulse(document, full=True))
+                              if line.startswith('  - board ')]), 5)
+
     def test_full_opens_an_active_row_to_its_cards_without_another_read(self):
         text = render('workspace', full=True)
         self.assertIn('RS3', text)
