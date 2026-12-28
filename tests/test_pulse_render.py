@@ -393,6 +393,22 @@ class Holistic(unittest.TestCase):
                 continue
             self.assertTrue(text[index - 1].startswith('  CARD'), line)
 
+    def test_a_named_stall_is_never_folded_away_by_a_run_of_bottlenecks(self):
+        """Bottlenecks are advice; a block still standing is not folded to keep one."""
+        lane = holistic('lane')
+        lane['asks'] = []
+        lane['blockers'] = holistic('workspace')['blockers']
+        lane['stale_waits'] = holistic('workspace')['stale_waits']
+        lane['bottlenecks'] = [bottleneck('card', f'task:x/head-{index}', held=9,
+                                          frees_now=('task:x/next',), steps=6,
+                                          head_state='ready') for index in range(40)]
+        text = render_pulse(lane)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+        self.assertIn('BLOCKED  1 open block', text)
+        self.assertIn('STALE WAIT', text)
+        self.assertIn('FOLDED', text)
+        self.assertTrue(any(line.startswith('  CARD') for line in lines(text)), text)
+
     def test_a_lane_names_the_head_commit_and_the_checks_of_each_pull_request(self):
         lane = render_pulse(holistic('lane'))
         # ``head_committed_at`` is commit time: never read as a push that proves activity.
