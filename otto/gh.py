@@ -72,6 +72,14 @@ _IN_FLIGHT = threading.BoundedSemaphore(MAX_CONCURRENCY)
 _AUTH_EXIT = 4
 #: The ``gh`` seams found to refuse GraphQL; asking again only spawns a refusal.
 _NO_GRAPHQL: set = set()
+#: Per credential partition, the verdict of its one ``gh api graphql`` probe:
+#: ``True`` once it refused, ``False`` once it answered. One probe per partition
+#: is remembered for the process, whatever workspace or repository asks next.
+_GRAPHQL_PROBED: dict[str, bool] = {}
+#: The lock that serializes a partition's first probe, so readers that start
+#: together spend one probe rather than one each; and the lock over both tables.
+_GRAPHQL_PROBES: dict[str, threading.Lock] = {}
+_GRAPHQL_LOCK = threading.Lock()
 
 
 class GraphQLRefused(ValueError):
@@ -232,12 +240,34 @@ def _check_endpoint(endpoint: str) -> None:
         raise ValueError("endpoint must be a printable slash-prefixed REST path")
 
 
-def _rest_reply(endpoint: str, run, scope: str, *, cache: bool = True):
+#: A content-addressed REST path: ``/git/commits/{sha}`` names one commit, and
+#: a commit is immutable, so its stored body is its answer. A merged pull
+#: request's file list is final too, but a number is not a digest, so a caller
+#: that knows names it (`immutable=`).
+_IMMUTABLE = re.compile(r"/repos/[^/\s]+/[^/\s]+/git/commits/[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _immutable(endpoint: str, named: bool) -> bool:
+    """Whether ``endpoint``'s answer can never change; ``named`` is the caller's own word."""
+    return bool(named) or _IMMUTABLE.fullmatch(endpoint) is not None
+
+
+def _touch(scope: str, endpoint: str) -> None:
+    """Re-stamp a served entry, so the prune keeps what is still being read."""
+    try:
+        os.utime(_entry_path(scope, endpoint))
+    except OSError:
+        pass
+
+
+def _rest_reply(endpoint: str, run, scope: str, *, cache: bool = True, immutable: bool = False):
     """One `gh api` REST GET as a budget :class:`github_budget.Reply`.
 
     A 200 payload is the parsed body and a 304 payload the cached body, so the
     free revalidation still serves the last good body and the cache and the
-    ``304``/``200`` counters are updated exactly as on the plain path. The
+    ``304``/``200`` counters are updated exactly as on the plain path. A reply
+    for an immutable resource (see :func:`_immutable`) is its stored body
+    without a round trip at all, since no revalidation could change it. The
     response's rate-limit headers are carried through, so the budget observes
     the shared quota. Any other status is returned unreconciled — the budget,
     not this function, classifies and bounds it — and a missing status line
@@ -247,6 +277,10 @@ def _rest_reply(endpoint: str, run, scope: str, *, cache: bool = True):
     """
     cache = cache and enabled()
     cached = _load(scope, endpoint) if cache else None
+    if cached is not None and _immutable(endpoint, immutable):
+        _count("304")
+        _touch(scope, endpoint)
+        return budget.Reply(304, {}, cached["body"])
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -255,10 +289,7 @@ def _rest_reply(endpoint: str, run, scope: str, *, cache: bool = True):
     status, etag, body, headers = _parse_headers(result.stdout or "")
     if status == 304 and cached is not None:
         _count("304")
-        try:
-            os.utime(_entry_path(scope, endpoint))
-        except OSError:
-            pass
+        _touch(scope, endpoint)
         return budget.Reply(304, headers, cached["body"])
     if status == 200:
         try:
@@ -316,8 +347,13 @@ def _credential(scope: str | None):
 
 
 def read(endpoint: str, *, run=None, operation: str | None = None,
-         control: bool = False, scope: str | None = None):
+         control: bool = False, scope: str | None = None, immutable: bool = False):
     """GET a GitHub REST endpoint as parsed JSON; free when it has not changed.
+
+    ``immutable`` says the endpoint's answer can never change — a merged pull
+    request's file list — and is detected for the content-addressed
+    ``/git/commits/{sha}`` path besides (see :func:`_immutable`). A read of one
+    that is already cached is answered from disk, with no round trip.
 
     With no ``operation`` this is the plain cached GET: the ETag makes an
     unchanged read free and any failure raises ``ValueError``. When
@@ -337,7 +373,8 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     if operation is not None:
         scope = _cache_scope(scope)
         outcome = _credential(scope).read(
-            operation, lambda: _rest_reply(endpoint, run, scope), control=control)
+            operation, lambda: _rest_reply(endpoint, run, scope, immutable=immutable),
+            control=control)
         if not outcome.known:
             raise GitHubUnavailable(f"gh read {operation} incomplete: {outcome.reason}")
         return outcome.payload
@@ -345,6 +382,10 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     if enabled():
         scope = _cache_scope(scope)
         cached = _load(scope, endpoint)
+    if cached is not None and _immutable(endpoint, immutable):
+        _count("304")
+        _touch(scope, endpoint)
+        return cached["body"]
     command = ["gh", "api", "--hostname", "github.com", "--include"]
     if cached is not None:
         command += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -354,10 +395,7 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     if status == 304 and cached is not None:
         # gh exits 1 on a 304; the status line, not the exit code, says what happened.
         _count("304")
-        try:
-            os.utime(_entry_path(scope, endpoint))
-        except OSError:
-            pass
+        _touch(scope, endpoint)
         return cached["body"]
     if status != 200 or result.returncode:
         raise ValueError(f"gh api GET {endpoint} failed (exit {result.returncode or 1})")
@@ -492,6 +530,45 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
             raise refused()
         return result
 
+    def probe():
+        """One GraphQL probe per credential partition, never two side by side.
+
+        The production seam is one process-wide function, so a host whose ``gh``
+        will not send a query is asked once and remembered for every later
+        reader. Readers that start together would each spend a probe before the
+        first answer arrived, so a partition's first probe runs alone and the
+        rest wait for its verdict; a partition that answered never waits again.
+        An injected seam keeps the narrower per-seam memory, so one test's
+        refusal never reaches another.
+        """
+        if run is not None and run is not _run:
+            return send()
+        label = _cache_scope(scope)
+        with _GRAPHQL_LOCK:
+            verdict = _GRAPHQL_PROBED.get(label)
+            if verdict is None:
+                gate = _GRAPHQL_PROBES.setdefault(label, threading.Lock())
+            elif verdict:
+                raise refused()
+            else:
+                return send()
+        with gate:
+            with _GRAPHQL_LOCK:
+                verdict = _GRAPHQL_PROBED.get(label)
+                if verdict is not None:
+                    if verdict:
+                        raise refused()
+                    return send()
+            try:
+                result = send()
+            except GraphQLRefused:
+                with _GRAPHQL_LOCK:
+                    _GRAPHQL_PROBED[label] = True
+                raise
+            with _GRAPHQL_LOCK:
+                _GRAPHQL_PROBED[label] = False
+            return result
+
     def parse(result):
         try:
             return json.loads(result.stdout or "")
@@ -510,7 +587,7 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
         return payload if isinstance(data, dict) and data.get("repository") else None
 
     if operation is None:
-        result = send()
+        result = probe()
         if not result.returncode:
             return parse(result)
         payload = usable(result)
@@ -519,7 +596,7 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
         return payload
 
     def request():
-        result = send()
+        result = probe()
         if result.returncode:
             payload = usable(result)
             if payload is None:
@@ -696,6 +773,8 @@ class RepositoryBatch:
         self._scope = _cache_scope(scope)
         self._memo: dict = {}
         self._lock = threading.Lock()
+        #: A ``gh`` that refuses GraphQL is asked once for this batch, never per read.
+        self._graphql_refused = False
 
     def _each(self, keys, load) -> list:
         """One answer per key, each loaded once.
@@ -728,9 +807,16 @@ class RepositoryBatch:
         return self._each((key,), lambda _: (load(),))[0]
 
     def _query(self, query: str, variables: dict, label: str, *, partial: bool = False) -> dict:
-        payload = _graphql(query, {"owner": self.owner, "name": self.name, **variables}, label,
-                           run=self._run, operation=self._graph_operation,
-                           control=self._control, scope=self._scope, partial=partial)
+        """This batch's one GraphQL read; a refusal is remembered, never retried."""
+        if self._graphql_refused:
+            raise GraphQLRefused(f"{self.repository}: gh api graphql is refused here")
+        try:
+            payload = _graphql(query, {"owner": self.owner, "name": self.name, **variables}, label,
+                               run=self._run, operation=self._graph_operation,
+                               control=self._control, scope=self._scope, partial=partial)
+        except GraphQLRefused:
+            self._graphql_refused = True
+            raise
         data = payload.get("data") if isinstance(payload, dict) else None
         found = data.get("repository") if isinstance(data, dict) else None
         if not isinstance(found, dict) or (payload.get("errors") and not partial):
@@ -743,9 +829,9 @@ class RepositoryBatch:
             f"repository(owner: $owner, name: $name) {{ {' '.join(fields)} }} }}",
             {}, label, partial=True)
 
-    def _get(self, endpoint: str):
-        return read(endpoint, run=self._run, operation=self._operation,
-                    control=self._control, scope=self._scope)
+    def _get(self, endpoint: str, *, immutable: bool = False):
+        return read(endpoint, run=self._run, operation=self._operation, control=self._control,
+                    scope=self._scope, immutable=immutable)
 
     def _page(self, endpoint: str):
         """``(body, next endpoint)`` of one cursor-paged REST read."""
@@ -892,12 +978,12 @@ class RepositoryBatch:
                      for branch, sha in heads.items() if sha], complete)
         return self._once(("branches", since, page_cap), load)
 
-    def _file_pages(self, number: int, page_cap: int):
+    def _file_pages(self, number: int, page_cap: int, *, immutable: bool = False):
         """``(rows, complete)`` from REST, which names a renamed file's old path."""
         rows = []
         for page in range(1, page_cap + 2):
             found = self._get(f"/repos/{self.repository}/pulls/{number}/files"
-                              f"?per_page=100&page={page}")
+                              f"?per_page=100&page={page}", immutable=immutable)
             if not isinstance(found, list):
                 raise ValueError(f"{self.repository}: invalid pulls/{number}/files response")
             if page > page_cap:
@@ -907,17 +993,23 @@ class RepositoryBatch:
                 break
         return rows, True
 
-    def files(self, numbers, page_cap: int) -> dict:
-        """``{number: (rows, complete) | Exception}`` of each pull request's changed files."""
+    def files(self, numbers, page_cap: int, *, immutable=()) -> dict:
+        """``{number: (rows, complete) | Exception}`` of each pull request's changed files.
+
+        ``immutable`` names the merged pull requests, whose file list GitHub will
+        never change again: their cached pages answer without a round trip (see
+        :func:`read`).
+        """
         numbers = list(dict.fromkeys(_number(number) for number in numbers))
+        settled = frozenset(immutable)
 
         def load(keys):
-            found = self._read_files([number for _, number, _ in keys], page_cap)
+            found = self._read_files([number for _, number, _ in keys], page_cap, settled)
             return [found[number] for _, number, _ in keys]
         keys = [("files", number, page_cap) for number in numbers]
         return dict(zip(numbers, self._each(keys, load)))
 
-    def _read_files(self, numbers: list, page_cap: int) -> dict:
+    def _read_files(self, numbers: list, page_cap: int, immutable=frozenset()) -> dict:
         def batch(chunk):
             try:
                 found = self._aliases(
@@ -940,7 +1032,7 @@ class RepositoryBatch:
 
         def pages(number):
             try:
-                return self._file_pages(number, page_cap)
+                return self._file_pages(number, page_cap, immutable=number in immutable)
             except (OSError, RuntimeError, ValueError) as exc:
                 return exc
 

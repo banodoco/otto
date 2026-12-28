@@ -3,12 +3,14 @@
 `gh` is always the fake below; no test touches GitHub, and the fake rejects every
 command shape the module is not allowed to build.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -50,6 +52,11 @@ rest = args[3:]
 
 if rest == ["--input", "-", "graphql"]:
     payload = json.load(sys.stdin)
+    save()
+    if state.get("graphql_exit"):
+        # A host whose ``gh`` will not send a query at all refuses it before
+        # looking at it, exactly as the fleet wrapper does.
+        sys.exit(state["graphql_exit"])
     if set(payload) != {"query", "variables"} or payload["variables"].keys() != {"owner", "name", "number"}:
         reject()
     if "statusCheckRollup" not in payload["query"]:
@@ -61,8 +68,6 @@ if rest == ["--input", "-", "graphql"]:
     answer = queue.pop(0)
     state["graphql"] = queue
     save()
-    if state.get("graphql_exit"):
-        sys.exit(state["graphql_exit"])
     print(json.dumps(answer))
     sys.exit(0)
 
@@ -135,6 +140,11 @@ class GhTestCase(unittest.TestCase):
         self.addCleanup(environment.stop)
         os.environ.pop("OTTO_GH_CACHE", None)
         gh.STATS.update({"304": 0, "200": 0})
+        # One probe per credential partition is remembered for the process, which
+        # is the point; each test starts from no verdict of its own.
+        for table in (gh._GRAPHQL_PROBED, gh._GRAPHQL_PROBES, gh._NO_GRAPHQL):
+            table.clear()
+            self.addCleanup(table.clear)
 
     def save(self, data):
         self.state_path.write_text(json.dumps(data), encoding="utf-8")
@@ -329,6 +339,104 @@ class WatchTests(GhTestCase):
                 gh.watch(REPOSITORY, 7, sleep=lambda _seconds: None, clock=lambda: 0.0,
                          **arguments)  # type: ignore[arg-type]
         self.assertEqual(self.calls(), [])
+
+
+class RefusingSeam:
+    """A ``gh`` that will not send GraphQL (exit 4) and answers REST with one empty page."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, command, text=""):
+        self.calls.append(list(command))
+        if command[-1] == "graphql":
+            return subprocess.CompletedProcess(command, 4, "",
+                                               "gh: set the GH_TOKEN environment variable.\n")
+        return subprocess.CompletedProcess(command, 0, "HTTP/2.0 200\n\n[]", "")
+
+    def graphql(self):
+        return sum(call[-1] == "graphql" for call in self.calls)
+
+
+class GraphQLProbeTests(GhTestCase):
+    """A ``gh`` that refuses GraphQL is probed once, never once per reader."""
+
+    def test_a_probe_with_a_custom_seam_still_never_repeats(self):
+        seam = RefusingSeam()
+        batch = gh.RepositoryBatch(REPOSITORY, run=seam)
+        with self.assertRaises(gh.GraphQLRefused):
+            batch._query("query { viewer { login } }", {}, "label")
+        self.assertTrue(batch._graphql_refused)
+        gh._NO_GRAPHQL.clear()  # even with no memory of the seam, this batch has its own
+        with self.assertRaises(gh.GraphQLRefused):
+            batch._query("query { viewer { login } }", {}, "label")
+        self.assertEqual(seam.graphql(), 1)
+
+    def test_one_probe_answers_every_batch_and_commit_date_of_the_process(self):
+        seam = RefusingSeam()
+        since = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+        with patch.object(gh, "_run", seam):
+            for _ in range(2):
+                batch = gh.RepositoryBatch(REPOSITORY)
+                batch.pulls(since, 1)
+                batch.open_pulls(1)
+                batch.files([1, 2], 1)
+            gh.commit_dates(REPOSITORY, ["a" * 40])
+        self.assertEqual(seam.graphql(), 1)
+        self.assertTrue(gh._GRAPHQL_PROBED[gh._cache_scope(None)])
+
+    def test_readers_that_start_together_still_probe_once(self):
+        seam = RefusingSeam()
+        since = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+        with patch.object(gh, "_run", seam):
+            batches = [gh.RepositoryBatch(REPOSITORY) for _ in range(4)]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda batch: batch.pulls(since, 1), batches))
+        self.assertEqual(seam.graphql(), 1)
+
+
+class ImmutableReadTests(GhTestCase):
+    """A content-addressed read is answered from the cache, with no round trip at all."""
+
+    SHA = "a" * 40
+
+    def endpoint(self):
+        return f"/repos/{REPOSITORY}/git/commits/{self.SHA}"
+
+    def test_a_cached_commit_is_served_without_a_revalidation(self):
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        spent = len(self.calls())
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        self.assertEqual(len(self.calls()), spent)
+        self.assertEqual(gh.STATS["304"], 1)
+
+    def test_a_commit_never_read_before_is_still_fetched(self):
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(gh.STATS["200"], 1)
+
+    def test_a_mutable_endpoint_still_revalidates(self):
+        gh.read(ENDPOINT)
+        spent = len(self.calls())
+        gh.read(ENDPOINT)
+        self.assertEqual(len(self.calls()), spent + 1)
+
+    def test_a_merged_pull_requests_files_are_final_and_read_once(self):
+        # A GraphQL-refusing host falls back to the file pages, which are final
+        # for a merged pull request and so never asked for a second time.
+        self.seed(body=[{"filename": "src/a.py"}], graphql=[], graphql_exit=4)
+        listing = {7: ([{"filename": "src/a.py"}], True)}
+        self.assertEqual(gh.RepositoryBatch(REPOSITORY).files([7], 1, immutable={7}), listing)
+        spent = len(self.calls())
+        self.assertEqual(gh.RepositoryBatch(REPOSITORY).files([7], 1, immutable={7}), listing)
+        self.assertEqual(len(self.calls()), spent)
+
+    def test_an_open_pull_requests_files_are_still_revalidated(self):
+        self.seed(body=[{"filename": "src/a.py"}], graphql=[], graphql_exit=4)
+        gh.RepositoryBatch(REPOSITORY).files([7], 1)
+        spent = len(self.calls())
+        gh.RepositoryBatch(REPOSITORY).files([7], 1)
+        self.assertEqual(len(self.calls()), spent + 1)
 
 
 if __name__ == "__main__":

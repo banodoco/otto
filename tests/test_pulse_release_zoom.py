@@ -34,6 +34,26 @@ def zoom(changes, scope):
     return build_pulse(GRAPH, WINDOW, changes=changes, scope=scope)
 
 
+def reads(pulls=(), branches=(), *, scope=None, repository=None, files=()):
+    """The observation plus the reads it spent: which tips were dated, what was compared."""
+    pages = read_pages(pulls, branches=branches, ahead={sha for _, sha in branches}, files=files)
+    spent = []
+
+    def read(path):
+        spent.append(path)
+        return pages(path)
+
+    def dates(name, shas):
+        spent.extend(f'date:{sha}' for sha in shas)
+        return tips(name, shas)
+
+    changes, errors = repository_changes(
+        repository or Repository('org/app'), read, dates=dates, since=WINDOW.start, end=WINDOW.end,
+        graph=GRAPH, proofs={}, policies=POLICIES, scope=scope)
+    assert not errors, errors
+    return changes, spent
+
+
 class ReleaseAndCardZooms(unittest.TestCase):
     def test_a_release_holds_its_own_branches_and_members_only(self):
         changes = observe(
@@ -62,6 +82,73 @@ class ReleaseAndCardZooms(unittest.TestCase):
         # LS-20.2 is no card: the project keeps it rather than a look-alike card taking it.
         self.assertEqual(sorted(zoom(changes, 'project:55')['output']['in_progress']),
                          ['org/app:task/55/LS-20.1', 'org/app:task/55/LS-20.2'])
+
+
+PULLS = [pull(1, 'work/a', base='release/19/plan-55', merged='10:00'),
+         pull(3, 'work/c', base='release/18/plan-32', merged='10:00')]
+BRANCHES = [('task/55/LS-20', 'b1'), ('task/32/A', 'b2'), ('release/18/fixtures', 'b3'),
+            ('work/x', 'b4')]
+
+
+class NarrowedReads(unittest.TestCase):
+    """A read narrowed to one scope spends nothing on what the names prove is elsewhere."""
+
+    def test_a_project_read_never_dates_or_compares_a_branch_another_project_names(self):
+        _, spent = reads(branches=BRANCHES, scope='project:32')
+        self.assertNotIn('date:b1', spent)  # a card of project 55, which project 32 is not
+        self.assertEqual(sorted(sha for sha in spent if sha.startswith('date:')),
+                         ['date:b2', 'date:b3', 'date:b4'])
+        self.assertEqual(sorted(path for path in spent if '/compare/' in path),
+                         ['/repos/org/app/compare/main...b2', '/repos/org/app/compare/main...b3',
+                          '/repos/org/app/compare/main...b4'])
+
+    def test_a_branch_the_names_do_not_place_is_read_whatever_the_scope(self):
+        everything, _ = reads(branches=BRANCHES)
+        narrowed, _ = reads(branches=BRANCHES, scope='project:32')
+        self.assertEqual([c.branch for c in narrowed if c.branch == 'work/x'], ['work/x'])
+        self.assertEqual([c.step for c in narrowed if c.branch == 'release/18/fixtures'],
+                         [c.step for c in everything if c.branch == 'release/18/fixtures'])
+
+    def test_a_narrowed_read_answers_its_scope_exactly_as_the_whole_read_does(self):
+        everything, _ = reads(PULLS, BRANCHES)
+        for scope in ('release:18', 'release:19', 'project:32', 'project:55'):
+            narrowed, _ = reads(PULLS, BRANCHES, scope=scope)
+            self.assertEqual(zoom(narrowed, scope)['output'], zoom(everything, scope)['output'],
+                             f'{scope} reads a different answer when narrowed')
+
+
+#: Only project 32 declares a release train of its own, so a pull request on the
+#: trunk is placed by the names in project 55 alone.
+DEDICATED = parse_policy({'projects': {'32': {'kind': 'release-train',
+                                              'pattern': 'release/*/plan-32'}}})
+
+
+class NarrowedFileReads(unittest.TestCase):
+    """A narrowed read never lists files of a pull request the candidates rule out."""
+
+    def spent(self, scope):
+        spent = []
+        pages = read_pages([pull(1, 'work/a', base='main', merged='10:00')], files={1: ['dev/x.py']})
+
+        def read(path):
+            spent.append(path)
+            return pages(path)
+
+        changes, errors = repository_changes(
+            Repository('org/app', role='control'), read, dates=tips, since=WINDOW.start,
+            end=WINDOW.end, graph=GRAPH, proofs={}, policies=DEDICATED, scope=scope)
+        self.assertEqual(errors, [])
+        return spent, changes
+
+    def test_a_scope_the_candidates_rule_out_never_lists_its_files(self):
+        spent, changes = self.spent('task:32/A')
+        self.assertEqual([path for path in spent if '/files' in path], [])
+        self.assertEqual(sorted(c.candidates for c in changes), [frozenset(('project:55',))] * 2)
+
+    def test_a_scope_the_candidates_allow_still_lists_its_files(self):
+        spent, _ = self.spent('task:55/LS-20')
+        self.assertEqual([path for path in spent if '/files' in path],
+                         ['/repos/org/app/pulls/1/files?per_page=100&page=1'])
 
 
 if __name__ == '__main__':

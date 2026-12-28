@@ -37,6 +37,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import lru_cache
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 import re
@@ -1404,6 +1405,46 @@ def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts,
                           viewer=viewer, board_codec=board_codec, **ports)
 
 
+#: The ``owner/name`` of a GitHub remote, however its URL is spelled.
+_REMOTE = re.compile(r'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$', re.IGNORECASE)
+
+
+@lru_cache(maxsize=None)
+def _checkout_repository(root: str) -> str | None:
+    """The ``owner/name`` the checkout at ``root`` tracks, or ``None`` when it has none."""
+    result = git_result(Path(root), 'config', '--get', 'remote.origin.url')
+    found = None if result.returncode else _REMOTE.search(result.stdout.strip())
+    return found[1].casefold() if found else None
+
+
+def _local_files(root, ref):
+    """``(sha) -> changed paths`` from the checkout at ``root``, or ``None`` for another repo.
+
+    A merged pull request's commit is already in the workspace's own checkout, so
+    its changed paths — a rename's old path as well as its new one — cost no
+    network read at all. ``otto.surfaces.repository_changes`` asks this for every
+    merged pull request that carries a merge commit, and reads over its source
+    for anything this cannot answer: another repository, or a commit the checkout
+    does not hold.
+    """
+    if not ref or ref.casefold() != _checkout_repository(str(root)):
+        return None
+
+    def changed(sha):
+        result = git_result(Path(root), 'diff-tree', '--no-commit-id', '--name-status',
+                            '-r', '-M', '-m', '--first-parent', sha)
+        if result.returncode:
+            return None
+        paths = []
+        for line in result.stdout.splitlines():
+            fields = line.split('\t')
+            if len(fields) > 1:
+                paths.extend(fields[1:])
+        return paths
+
+    return changed
+
+
 def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
                      contracts, progress, dispatched, control_since=None):
     """The graph, task inventory, surface rows and repository changes from ``since``;
@@ -1441,7 +1482,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         inventory = _inventory(workspace, graph, records, contracts)
         graph = inventory[0]
     # Refuse a scope this workspace does not declare before spending a single read on it.
-    resolve_scope(graph, scope)
+    narrowed = resolve_scope(graph, scope)
     for surface in surfaces:
         try:
             rows = (invoke(surface.reader, end, since)['changes'] if surface.reader
@@ -1475,7 +1516,8 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         start = control_since if control_since and repo.role == 'control' else since
         return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
-                                  on_progress=progress)
+                                  on_progress=progress, scope=narrowed,
+                                  local_files=_local_files(workspace.root, repo.ref))
 
     # Repositories are independent reads; results keep the declared order.
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
