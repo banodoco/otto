@@ -167,7 +167,8 @@ class Stalls(Case):
     def test_a_silent_lane_with_nothing_recorded_says_so_when_every_board_was_read(self):
         result = self.pulse(Github())
         self.assertEqual(rows(result)['lane:alpha'].action, 'NO RECORDED ACTION')
-        self.assertIn('NEEDS YOU  nothing', render_pulse(result))
+        self.assertIn('NEEDS YOU  no asks \u00b7 3 stalls below have no recorded action',
+                      render_pulse(result))
 
     def test_no_declared_board_is_never_a_healthy_silence(self):
         events = PulseEventsBundle(gaps=('no board declared: wakes, asks and blockers unread',),
@@ -447,7 +448,7 @@ class Budget(Case):
         lanes = {name: [f'project:p{n:02}'] for n, name in enumerate(names)}
         graph_ = ScopeGraph('workspace:w', {'release:r': list(lanes)}, lanes,
                             {f'project:p{n:02}': [] for n in range(30)})
-        boards = {10: [intervention(n, 4, on=name, deadline=instant_in(-1 if n == 29 else 1),
+        boards = {10: [intervention(n, 4, on=name, deadline=instant_in(-1 if n == 0 else 1),
                                     do='x' * 300)
                        for n, name in enumerate(names)]}
         _, records, _ = workspace_scope_graph(self.workspace)

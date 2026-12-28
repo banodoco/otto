@@ -418,7 +418,46 @@ def _read(*, hub, members, read_member, load, records, viewer, windows, end, pro
 
 
 def _ask_key(ask):
-    return (ask.receipt, ask.id) if ask.receipt and ask.id else (ask.scope, ask.subject, ask.action)
+    """One obligation's own identity: its whole topic, never ``(ref, lead)``.
+
+    ``id`` is the full ``LOOP:`` topic (``astrid-dev#125:R1.4``), so nine obligations on
+    one pull request stay nine; ``ref`` is only what they concern and ``lead`` only who
+    moves them, and collapsing on either would read them as one. A post that carried no
+    id at all is identified by everything else it declared.
+    """
+    ident = str(getattr(ask, 'id', '') or '')
+    if ident:
+        return ('topic', ident)
+    return ('post',) + tuple(str(getattr(ask, name, '') or '') for name in
+                             ('receipt', 'ref', 'scope', 'subject', 'action'))
+
+
+def _merge_asks(first, ask):
+    """Two boards' readings of one obligation: the earliest deadline, and every role named.
+
+    Merging can only make an obligation read more urgent or reach more roles: the earlier
+    deadline wins whichever board posted it, and no watcher a board named is dropped.
+    """
+    owners = tuple(dict.fromkeys((*first.owners, *ask.owners)))
+    lead = first.lead or ask.lead
+    return replace(first, owners=owners, lead=lead,
+                   watchers=tuple(owner for owner in owners if owner != lead),
+                   deadline=_earliest(first.deadline, ask.deadline),
+                   since=_earliest(first.since, ask.since))
+
+
+def _earliest(*values):
+    """The earliest instant of those read; a value nobody read (``None``) never wins."""
+    known = [value for value in values if value]
+    return min(known, key=_moment) if known else None
+
+
+def _moment(value) -> float:
+    """A written instant as seconds, so deadlines compare however they were spelled."""
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except ValueError:
+        return float('inf')
 
 
 def _missed(item) -> bool:
@@ -475,8 +514,14 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
                 # The workspace whose repository holds the board owns a shared ask.
                 home = bool(member.repo) and f'github.com/{member.repo}/'.casefold() in (
                     ask.receipt or '').casefold()
-                if key not in seen or home and not seen[key][2]:
+                if key not in seen:
                     seen[key] = member.name, ask, home
+                else:
+                    # The same obligation read on another board is still one ask: it keeps
+                    # the earliest deadline it was given and every role either board named.
+                    name, first, held = seen[key]
+                    seen[key] = (member.name if home and not held else name,
+                                 _merge_asks(first, ask), held or home)
             elif watches(ask, document.viewer):
                 watched.setdefault(key, member.name)
     asks = []

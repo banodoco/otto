@@ -273,14 +273,16 @@ class Tables(unittest.TestCase):
         self.assertEqual(release[MERGED], '  5   5   5')
         self.assertEqual(release.split()[-1], '1h0m')
 
-    def test_a_jammed_row_names_the_pull_request_that_holds_it(self):
+    def test_a_jammed_row_names_the_pull_request_and_the_branch_it_is_landing_on(self):
         document = copy('workspace')
         row = next(child for child in document['children'] if child['kind'] == 'lane')
         row.update(state='JAMMED', jammed_by='banodoco/otto#1060')
+        document['open_prs'] = [{**document['open_prs'][0], 'id': 'banodoco/otto#1060',
+                                 'base': 'main', 'note': ''}]
         text = render_pulse(document)
-        self.assertIn('jammed by #1060', text)
+        self.assertIn('jammed by otto#1060 \u2192 main', text)
         self.assertIn('JAMMED', text)
-        self.assertIn('jammed by #1060', render_pulse(document, full=True))
+        self.assertIn('jammed by otto#1060 \u2192 main', render_pulse(document, full=True))
 
     def test_a_gated_row_names_the_wait_that_gated_it(self):
         """R2-B1 writes the parked wait onto the row; a gated row that hides it says nothing."""
@@ -296,6 +298,46 @@ class Tables(unittest.TestCase):
 
 class Asks(unittest.TestCase):
     """``NEEDS YOU``, ``WATCHING`` and ``OWED BY OTHERS`` are three different obligations."""
+
+    def test_an_ask_that_carried_only_a_deadline_reads_due_or_late_never_a_dash(self):
+        """An unread age is not nothing owed: the deadline it was given says what and when."""
+        document = copy('workspace')
+        document['asks'] = [pending(age_s=None, deadline='2026-12-28T12:50:40+00:00')]
+        self.assertIn('the pin \u00b7 due 40m  \u2192  land it', render_pulse(document, viewer='owner'))
+        document['asks'][0]['deadline'] = '2026-12-28T10:10:40+00:00'
+        self.assertIn('\u00b7 LATE 2h0m  \u2192  land it', render_pulse(document, viewer='owner'))
+
+    def test_a_deadline_is_read_under_every_name_a_board_writes_it(self):
+        document = copy('workspace')
+        ask = pending(age_s=None)
+        ask.pop('deadline')
+        for key in ('due', 'expect_at'):
+            with self.subTest(key=key):
+                document['asks'] = [{**ask, key: '2026-12-28T12:50:40+00:00'}]
+                self.assertIn('due 40m', render_pulse(document, viewer='owner'))
+
+    def test_an_ask_whose_age_was_read_still_reads_its_age(self):
+        document = copy('workspace')
+        document['asks'] = [pending(deadline='2026-12-28T12:50:40+00:00')]
+        self.assertIn('10m  \u2192  land it', render_pulse(document, viewer='owner'))
+        self.assertNotIn('due 40m', render_pulse(document, viewer='owner'))
+
+    def test_a_viewer_owed_nothing_is_told_how_many_stalls_have_no_recorded_action(self):
+        document = astrid(waits=0)
+        # Three lanes that stall with nothing recorded and one open block: ``MOVING · nothing``
+        # above them is what a reader must never be shown. The workspace's own summary row is
+        # the page, not a stall below it, and is never counted.
+        document['blockers'] = [row for row in document['blockers'] if not row['resolved']]
+        self.assertIn('NEEDS YOU  no asks \u00b7 4 stalls below have no recorded action',
+                      render_pulse(document))
+
+    def test_one_unaddressed_stall_reads_as_one_and_not_as_a_plural(self):
+        document = astrid(waits=0)
+        document['children'] = [next(row for row in document['children']
+                                     if row['scope'] == 'lane:silent')]
+        document['blockers'] = []
+        self.assertIn('NEEDS YOU  no asks \u00b7 1 stall below has no recorded action',
+                      render_pulse(document))
 
     def test_the_viewer_switch_moves_an_ask_between_the_headings(self):
         owner = render('workspace', viewer='owner')
@@ -314,11 +356,20 @@ class Asks(unittest.TestCase):
         self.assertEqual(render_pulse(typed(SAMPLE['workspace'])),
                          render_pulse(SAMPLE['workspace'], viewer=DEFAULT_VIEWER))
 
-    def test_a_role_owed_nothing_reads_as_nothing_rather_than_an_empty_list(self):
+    def test_a_role_owed_nothing_is_told_what_it_owes_rather_than_shown_an_empty_list(self):
         text = render('workspace', viewer='release-19-lead')
-        self.assertIn('NEEDS YOU  nothing', text)
+        self.assertRegex(next(line for line in lines(text) if line.startswith('NEEDS YOU')),
+                         r'^NEEDS YOU  no asks \u00b7 \d+ stalls? below (has|have) no recorded action$')
         self.assertIn('WATCHING  nothing', text)
         self.assertIn('owner', asks(text, 'OWED BY OTHERS'))
+
+    def test_a_view_that_owes_nothing_and_stalls_nowhere_still_reads_nothing(self):
+        document = copy('workspace')
+        document['asks'] = []
+        document['blockers'] = []
+        for row in document['children']:
+            row['state'] = 'GATED'
+        self.assertIn('NEEDS YOU  nothing', render_pulse(document))
 
     def test_another_roles_obligation_is_never_read_backwards_as_the_viewers(self):
         line = next(line for line in lines(render('workspace')) if line.startswith('OWED BY OTHERS'))
@@ -420,7 +471,7 @@ class OpenPullRequests(unittest.TestCase):
 
 
 #: The pull request each named stall is jammed by, and the row that names it.
-JAMS = {'#993': 'lane:fixes', '#541': 'lane:dark'}
+JAMS = {'otto#993': 'lane:fixes', 'otto#541': 'lane:dark'}
 #: The lanes that are not moving, and the word their own row carries.
 STALLS = (('JAMMED', 'lane:fixes'), ('DARK', 'lane:dark'), ('SILENT', 'lane:silent'))
 
@@ -430,14 +481,31 @@ def stalled(text, state, scope):
     return next((line for line in lines(text) if line.startswith(state) and scope in line), '')
 
 
-def lane(scope, state, *, action='', jammed_by=None):
+def lane(scope, state, *, action='', jammed_by=None, parent='release:release-19'):
     """One lane row of the sample workspace, in the state and release asked for."""
     row = next(child for child in copy('workspace')['children'] if child['kind'] == 'lane')
     windows = [{**counts, 'merged_product': 0, 'merged_records': 0, 'cards_landed': 0,
                 'wakes': None} for counts in row['windows']]
     return {**row, 'scope': scope, 'state': state, 'action': action, 'jammed_by': jammed_by,
-            'parent': 'release:release-19', 'windows': windows, 'action_ids': (),
+            'parent': parent, 'windows': windows, 'action_ids': (),
             'card_ids': (), 'in_progress_cards': 0, 'landed_for_others': ()}
+
+
+def release(scope, merged):
+    """A release row the document already subtotalled, over lanes that do not move."""
+    row = next(child for child in copy('workspace')['children'] if child['kind'] == 'lane')
+    return {**row, 'scope': scope, 'kind': 'release', 'state': 'MOVING', 'parent': None,
+            'windows': [{**counts, 'merged_product': merged, 'merged_records': 0}
+                        for counts in row['windows']],
+            'action': '', 'action_ids': (), 'jammed_by': None, 'card_ids': (),
+            'in_progress_cards': 0, 'landed_for_others': ()}
+
+
+def pending(subject='the pin', *, ref='banodoco/otto#1060', action='land it', **overrides):
+    """One ask of the viewer's, self-contained so no fixture edit can move what it reads."""
+    return {'owners': ['owner'], 'lead': 'owner', 'scope': None, 'subject': subject,
+            'action': action, 'ref': ref, 'age_s': 600, 'since': None, 'deadline': None,
+            'receipt': None, 'watchers': [], 'id': f'{ref}:R1', **overrides}
 
 
 def astrid(waits=14, **overrides):
@@ -468,15 +536,15 @@ class Folds(unittest.TestCase):
                         continue
                     row = text[index - 1]
                     self.assertTrue(row.startswith(('JAMMED', 'DARK')), line)
-                    self.assertIn(JAMS[line.split()[-1]], row)
+                    self.assertIn(JAMS[line.split()[2]], row)
 
     def test_a_named_stall_survives_a_deep_run_of_parked_waits(self):
         text = render_pulse(astrid())
         for state, scope in STALLS:
             self.assertTrue(stalled(text, state, scope), f'{state} {scope}')
         joined = '\n'.join(lines(text))
-        self.assertIn('jammed by #993', joined)
-        self.assertIn('jammed by #541', joined)
+        self.assertIn('jammed by otto#993', joined)
+        self.assertIn('jammed by otto#541', joined)
         self.assertIn('STALE WAIT', joined)
         # The parked waits are what folds: they never push a stall off the page.
         self.assertIn('FOLDED', joined)
@@ -491,6 +559,122 @@ class Folds(unittest.TestCase):
             self.assertTrue(stalled(text, state, scope), f'{state} {scope}')
         self.assertIn('STALE WAIT', joined)
         self.assertIn('open block', joined)
+
+    def test_a_release_header_never_folds_away_from_the_lanes_that_are_not_moving(self):
+        """``release:19`` heads the page: it is never folded above its own jammed lanes."""
+        document = copy('workspace')
+        document['children'] = [
+            release('release:19', 5),
+            *[lane(f'lane:waiting-{index:02}', 'GATED', parent='release:19',
+                   action='waiting on @owner: the brief \u00b7 3h') for index in range(40)],
+            *[lane(f'lane:stuck-{index:02}', 'JAMMED', parent='release:19',
+                   jammed_by=f'banodoco/astrid-agent#{900 + index}') for index in range(40)]]
+        document['asks'] = []
+        text = lines(render_pulse(document))
+        self.assertLessEqual(len(text), HEIGHT)
+        header = [line for line in text if line.startswith('MOVING') and 'release:19' in line]
+        self.assertTrue(header, '\n'.join(text))
+        self.assertEqual(header[0][MERGED], '  5   5   5')
+        # The header is above the lanes it holds, and the lanes it holds are still named.
+        self.assertLess(text.index(header[0]),
+                        text.index(next(line for line in text if 'lane:stuck-' in line)))
+
+
+class Jams(unittest.TestCase):
+    """``jammed by`` names which repository, which pull request, and where it lands."""
+
+    def fixes(self, document):
+        return next(row for row in document['children'] if row['scope'] == 'lane:fixes')
+
+    def test_a_jam_names_its_repository_its_base_and_the_other_pull_requests_holding_it(self):
+        document = astrid(waits=0)
+        self.fixes(document)['overdue_jams'] = [
+            {'id': 'banodoco/astrid-agent#993', 'base_ref': 'release/19/main'},
+            {'id': 'banodoco/astrid-agent#994', 'base_ref': 'release/19/main'},
+            {'id': 'banodoco/astrid-agent#995', 'base_ref': 'release/19/main'}]
+        text = render_pulse(document)
+        self.assertIn('jammed by astrid-agent#993 \u2192 release/19/main \u00b7 +2 more', text)
+        self.fixes(document)['overdue_jams'] = self.fixes(document)['overdue_jams'][:1]
+        self.assertIn('jammed by astrid-agent#993 \u2192 release/19/main', render_pulse(document))
+        self.assertNotIn('+1 more', render_pulse(document))
+
+    def test_a_jam_without_a_base_is_looked_up_in_the_documents_own_pull_requests(self):
+        """``#1075 → main`` on a release lane is base drift, and it has to read as drift."""
+        document = astrid(waits=0)
+        self.fixes(document).update(jammed_by='banodoco/otto#1075', overdue_jams=[
+            {'id': 'banodoco/otto#1075'}])
+        document['open_prs'] = [{**document['open_prs'][0], 'id': 'banodoco/otto#1075',
+                                 'base': 'main'}]
+        self.assertIn('jammed by otto#1075 \u2192 main', render_pulse(document))
+
+    def test_a_jam_whose_base_was_never_read_names_only_the_pull_request(self):
+        document = astrid(waits=0)
+        self.fixes(document).update(jammed_by='acme/other#7', overdue_jams=[])
+        self.assertIn('jammed by other#7', render_pulse(document))
+
+
+class Waits(unittest.TestCase):
+    """What a reader sees when a board was read whole, and when it was never read."""
+
+    def test_a_row_read_whole_that_heard_nothing_reads_as_more_than_the_window(self):
+        document = astrid(waits=0)
+        silent = next(row for row in document['children'] if row['scope'] == 'lane:silent')
+        self.assertTrue(row(render_pulse(document), 'lane:silent').endswith('\u2013'))
+        silent['heard_read'] = True
+        heard = row(render_pulse(document), 'lane:silent').rstrip()
+        self.assertTrue(heard.endswith('>24h'), heard)
+        silent['last_heard_s'] = 39600
+        self.assertTrue(row(render_pulse(document), 'lane:silent').rstrip().endswith('11h0m'),
+                        row(render_pulse(document), 'lane:silent'))
+
+    def test_a_lane_says_how_many_projects_wait_beyond_the_one_it_already_names(self):
+        document = astrid(waits=0)
+        document['children'][0]['waiting_projects_count'] = 3
+        self.assertIn('+2 more projects waiting', render_pulse(document))
+        document['children'][0]['waiting_projects_count'] = 1
+        self.assertNotIn('projects waiting', render_pulse(document))
+
+
+class Compliance(unittest.TestCase):
+    """``loop DROPPED`` findings: the sender's own, never a gap that was never read."""
+
+    def dropped(self, document):
+        """Two senders' findings in the model's own words: the sentence names its sender."""
+        document['dropped'] = [
+            {'sender': document['viewer'], 'refs': ['#1', '#2'], 'latest': 'https://x/#1',
+             'summary': f'loop DROPPED: {document["viewer"]} left 2 unresolved out of its '
+                        f'ledger: #1, #2 (latest https://x/#1)'},
+            {'sender': 'someone-else', 'refs': ['#3'], 'latest': 'https://x/#3',
+             'summary': 'loop DROPPED: someone-else left 1 unresolved out of its ledger: '
+                        '#3 (latest https://x/#3)'}]
+        return document
+
+    def test_a_dropped_loop_is_shown_to_the_sender_it_names_and_full_shows_every_sender(self):
+        document = self.dropped(copy('workspace'))
+        folded = render_pulse(document)
+        self.assertIn('DROPPED  2 loops \u00b7 1 loop by another sender (--full)', folded)
+        self.assertIn(f'loop DROPPED: {document["viewer"]} left 2 unresolved out of its ledger',
+                      folded)
+        self.assertNotIn('someone-else', folded)
+        full = render_pulse(document, full=True)
+        self.assertIn('DROPPED  2 loops', full)
+        self.assertNotIn('another sender', full)
+        self.assertIn('loop DROPPED: someone-else left 1 unresolved', full)
+
+    def test_a_dropped_loop_another_sender_owns_is_never_put_under_the_viewers_name(self):
+        document = self.dropped(copy('workspace'))
+        document['viewer'] = 'nobody-appointed'
+        folded = render_pulse(document)
+        self.assertIn('DROPPED  2 loops \u00b7 2 loops by another sender (--full)', folded)
+        self.assertNotIn('loop DROPPED:', folded)
+        self.assertIn('loop DROPPED: someone-else', render_pulse(document, full=True))
+
+    def test_a_dropped_loop_is_never_counted_as_a_gap_or_as_a_board_left_unread(self):
+        def gap_line(document):
+            return next(line for line in lines(render_pulse(document)) if line.startswith('GAPS'))
+
+        self.assertEqual(gap_line(copy('workspace')), gap_line(self.dropped(copy('workspace'))))
+        self.assertNotIn('DROPPED', gap_line(self.dropped(copy('workspace'))))
 
 
 class Drills(unittest.TestCase):
