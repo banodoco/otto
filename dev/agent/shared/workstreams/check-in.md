@@ -58,7 +58,10 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
 | The same after a replacement | Escalate one level. |
 | `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
+| Your own `expect` has newly expired without proof, even if the scope is moving | Change holder or method; on a second miss escalate. Only if the new action is launched, outlasts this pass, has a supported proof (`pr:`, `closed:`, or `card:`) and has no current intervention, post one `INTERVENTION` (one record per distinct action, full `owner/repo#N` for PRs, keep the 12h intervention deadline distinct from longer loop promises) and link it below `LOOP:`. Otherwise carry or replace the existing record. |
 | `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+
+**Fresh source.** Before telling another role or the owner that work is open, missing or unstarted, read it from freshly fetched `origin/main` or the GitHub API and cite the SHA. A local checkout is not proof.
 
 **Correct a `STALE WAIT` in the same pass.** A `STALE WAIT` names the record — usually a project's `plan.md` — whose `**Waiting on:**` line still names a pull request that has already merged. The correction is one line inside your own authority, so make it here: open the **tiny records pull request** that rewrites the line, and treat its merge as the receipt. Bouncing a one-line record fix to the owner, or carrying it as an open loop, spends the owner's attention on an edit the reader already told you how to make, and the next read reports the same stale wait until it is fixed.
 
@@ -71,6 +74,8 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 **Replace** a record on the same board with the same `run:`, the first attempt's URL in `origin:`, and a different `do:` or `owner:`. Never edit one: an edited record reads as unknown.
 
 **Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
+
+**Moved deadlines.** A new deadline needs new evidence, a new holder or a new method. Moving it twice without one is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
 
