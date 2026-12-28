@@ -648,6 +648,42 @@ def github_cli_api(method, endpoint, payload=None, *, credentials=None):
         raise ValueError("GitHub board request could not be verified") from None
 
 
+def _parse_gh_paginated_pages(out):
+    """Parse concatenated JSON arrays from ``gh api --paginate`` (no ``--slurp``)."""
+    decoder = json.JSONDecoder()
+    pages = []
+    index = 0
+    length = len(out)
+    while True:
+        while index < length and out[index].isspace():
+            index += 1
+        if index >= length:
+            break
+        try:
+            page, index = decoder.raw_decode(out, index)
+        except ValueError:
+            raise ValueError("GitHub board request could not be verified") from None
+        if not isinstance(page, list) or len(page) > 100:
+            raise ValueError("GitHub board lookup returned a malformed page")
+        pages.append(page)
+        if len(pages) > 10000:
+            raise ValueError("GitHub board lookup exceeded bounded pagination")
+    if not pages:
+        raise ValueError("GitHub board request could not be verified")
+    return pages
+
+
+def _github_cli_api_pages(endpoint):
+    """Read all pages of one GET endpoint in a single ``gh api --paginate`` call."""
+    if (not isinstance(endpoint, str) or not endpoint.startswith("/")
+            or endpoint.startswith("//") or any(c.isspace() for c in endpoint)):
+        raise ValueError("invalid GitHub board request")
+    status, out = _gh_run(["api", "--hostname", "github.com", endpoint, "--paginate"])
+    if status != 0:
+        raise ValueError("GitHub board request could not be verified")
+    return _parse_gh_paginated_pages(out)
+
+
 @contextmanager
 def _gh_body_file(body):
     """A private temp file holding exactly one board body; always removed."""
@@ -764,6 +800,20 @@ class _BoardTransport:
         self.api = api or github_api
         self.repository_url = "https://api.github.com/repos/" + repo
 
+    def _collect_candidates(self, items, found):
+        if not isinstance(items, list) or len(items) > 100:
+            raise ValueError("GitHub board lookup returned a malformed page")
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("GitHub board lookup returned a malformed item")
+            if self.issues and "pull_request" in item:
+                continue
+            if "body" not in item or (item["body"] is not None
+                                     and not isinstance(item["body"], str)):
+                raise ValueError("GitHub board lookup returned a malformed body")
+            if self.marker in (item["body"] or "").splitlines():
+                found.append(item)
+
     def candidates(self, credentials):
         found = []
         # A scan is only a discovery hint. Even a complete scan cannot prove
@@ -771,18 +821,7 @@ class _BoardTransport:
         for page in range(1, 10001):
             query = ("state=all&" if self.issues else "") + f"per_page=100&page={page}"
             items = self.api("GET", self.endpoint + "?" + query, credentials=credentials)
-            if not isinstance(items, list) or len(items) > 100:
-                raise ValueError("GitHub board lookup returned a malformed page")
-            for item in items:
-                if not isinstance(item, dict):
-                    raise ValueError("GitHub board lookup returned a malformed item")
-                if self.issues and "pull_request" in item:
-                    continue
-                if "body" not in item or (item["body"] is not None
-                                         and not isinstance(item["body"], str)):
-                    raise ValueError("GitHub board lookup returned a malformed body")
-                if self.marker in (item["body"] or "").splitlines():
-                    found.append(item)
+            self._collect_candidates(items, found)
             if len(items) < 100:
                 return found
         raise ValueError("GitHub board lookup exceeded bounded pagination")
@@ -867,6 +906,16 @@ class _GhCliTransport(_BoardTransport):
 
     def __init__(self, repo, endpoint, payload, marker, *, issues):
         super().__init__(repo, endpoint, payload, marker, issues=issues, api=github_cli_api)
+
+    def candidates(self, credentials):
+        # Scan all pages in one broker subprocess (one token mint) instead of
+        # N sequential subprocesses that cross command deadlines under SQLite
+        # reservation on high-volume boards.
+        query = ("state=all&" if self.issues else "") + "per_page=100"
+        found = []
+        for items in _github_cli_api_pages(self.endpoint + "?" + query):
+            self._collect_candidates(items, found)
+        return found
 
     def _item(self, native):
         """The one provider object for this native id, or a refusal."""
