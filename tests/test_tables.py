@@ -5,7 +5,7 @@ from pathlib import Path
 
 from otto import effects
 from otto.ids import LocatedError, RecordRef, SourceLocation
-from otto.records import Record
+from otto.core.records import Record
 from otto.tables import RowAddress, resolve_document, select_table
 
 OWNER_PATH = "plans/107-example/plan.md"

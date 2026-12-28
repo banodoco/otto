@@ -13,8 +13,9 @@ from typing import Iterable, Mapping
 import re
 
 from .config import DeclarationSourceMap, Workspace
+from .core.records import Record, RelationshipRow
 from .ids import LocatedError, RecordRef, SourceLocation
-from .records import Record, RecordBatch, RelationshipRow
+from .records import RecordBatch
 
 # The built-in external kind (DS-2): an issue identity with no owned file,
 # anchor document or effect target. Its canonical id is the qualified

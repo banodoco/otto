@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from otto.cli import main
-from otto.config import DEFAULT_CHECK_IN
+from otto.core.workspace import DEFAULT_CHECK_IN
 from otto.hosts.schedule import plan_schedule
 from otto.runtime.schedules import (
     DEFAULT_WAKE_OWNER,

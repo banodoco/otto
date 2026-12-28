@@ -17,7 +17,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from otto.cli import main
-from otto.config import CommsBinding, load_workspace
+from otto.config import load_workspace
+from otto.core.workspace import CommsBinding
 from otto.runtime.schedules import (
     RELAY_PROJECTION_VERSION,
     binding_declaration,

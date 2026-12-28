@@ -4,11 +4,12 @@ from __future__ import annotations
 from collections import defaultdict
 from .checks import Check, Context
 from .config import Workspace, load_workspace
+from .core.records import Record
 from .ids import LocatedError, RecordRef, SourceLocation
 from .inventory import ComposedInventory, compose_workspace
 from .templates import PACKAGE_ROOT
 from .pipelines import Pipeline, PipelineLink, Stage, effective_bounds, load_pipelines
-from .records import Record, RecordBatch, load_records
+from .records import RecordBatch, load_records
 from .relationships import Relationship, RelationshipIndex, RelationshipSchema
 
 

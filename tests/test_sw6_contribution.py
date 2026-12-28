@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from otto import contribution_auto_merge as planning
-from otto.config import ContributionConfig
+from otto.core.workspace import ContributionConfig
 from test_contribution import (
     BASE, BASE_TREE, DOC, EDIT, HEAD, HEAD_TREE, FakeRead, changed, fixture, permission, tree_response,
 )

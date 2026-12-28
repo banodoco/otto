@@ -332,6 +332,7 @@ def _removed_sources(workspace, kind, tracked, subjects):
 def _software_changes(workspace, base, batch, name):
     """Yield the affected canonical records and the two document versions."""
     from . import records, templates
+    from .core.records import Record
     from .ids import RecordRef, SourceLocation, identity_from_path
 
     root = workspace.root
@@ -351,7 +352,7 @@ def _software_changes(workspace, base, batch, name):
         removed = set(_removed_sources(workspace, declaration, tracked, subjects))
         for path in sorted(removed):
             ref = RecordRef(kind, identity_from_path(kind, workspace.ids[kind], path))
-            subjects.append(records.Record(ref, SourceLocation(path, 1)))
+            subjects.append(Record(ref, SourceLocation(path, 1)))
 
     for record in subjects:
         path = record.source.path
@@ -368,6 +369,7 @@ def _software_changes(workspace, base, batch, name):
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
     from . import lifecycle, records, templates
+    from .core.records import Record
     from .delivery_guards import _project_done, _state
 
     base = templates._base_commit(workspace.root, context.base)
@@ -411,7 +413,7 @@ def _software_findings(workspace, context, name, body, assess, reviews, approval
                 continue
             if not body.strip():
                 raise ValueError("supply the PR assessment")
-            if not isinstance(evidence, records.Record) or evidence.ref != record.ref:
+            if not isinstance(evidence, Record) or evidence.ref != record.ref:
                 raise ValueError(f"supply verified evidence for {record.ref}")
             if name == "planning-evidence" and "pending" in evidence.fields:
                 required.append("next-decision")
@@ -967,8 +969,8 @@ def _evaluate_declared_tables(workspace, batch, tables):
     and row state gates pass, and any named local gate hook accepts it.
     Invalid or gated rows emit nothing and materialize no record.
     """
+    from .core.records import RelationshipRow
     from .ids import LocatedError
-    from .records import RelationshipRow
     from .tables import resolve_document
     tables = tuple(tables)
     for table in tables:

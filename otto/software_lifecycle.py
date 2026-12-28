@@ -713,9 +713,9 @@ def read_lifecycle(invocation, composed=None):
     resolved here from the workspace's own records and left unset when no
     single live lane resolves one.
     """
+    from .core.records import Record
     from .declarations import RecordHandle, StateRead
     from .ids import RecordRef, SourceLocation
-    from .records import Record
     from .transitions import Gate
 
     workspace = invocation.workspace

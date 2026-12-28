@@ -676,8 +676,8 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
 
 
 def _task_rows(text: str) -> tuple[Any, ...]:
-    """The one card-row reader (``otto.templates.read_task_rows``), imported late."""
-    from ..templates import read_task_rows
+    """The one card-row reader (``otto.core.task_text.read_task_rows``), imported late."""
+    from ..core.task_text import read_task_rows
     return read_task_rows(text)
 
 

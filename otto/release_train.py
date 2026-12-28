@@ -512,7 +512,7 @@ def pack_states(root: str | Path, selection: Sequence[object] = (), *,
                 lease_store: object | None = None) -> tuple[PackState, ...]:
     """Assemble the released selection's release state from the layers that own it.
 
-    ``selection`` is the resolved ``[[packs]]`` list (``otto.config.PackSelection``
+    ``selection`` is the resolved ``[[packs]]`` list (``otto.core.workspace.PackSelection``
     values, read by attribute).  The two verdicts this module's stratum may not
     read are **injected**, never imported: ``otto/release_train.py`` is a
     ``packs:delivery`` module, and ``philosophy §2`` forbids a pack reaching the
