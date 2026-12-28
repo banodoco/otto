@@ -13,6 +13,11 @@
 #              ``--mode shadow``; ``--mode live`` is refused here, because the
 #              leaf authors the fence on the Linux host and only observes on macOS.
 #
+# The tick is **generated from the declared schedule**: the installer reads the
+# schedule document the leaf will evaluate and binds the finest cadence it needs,
+# so the committed tree carries no machine cadence binding. An operator may pin
+# one explicitly by giving both ``--cadence`` and ``--interval``.
+#
 # The gate (fleet-operations brief, P4-5a support): the leaf holds **zero launch
 # credentials** until RS4 returns ACCEPT, and support work must not create a
 # production slot claim. So ``--mode shadow`` is the default on both platforms and
@@ -40,6 +45,8 @@ set -euo pipefail
 PROGRAM="${0##*/}"
 LABEL="com.otto.controller"
 UNIT_STEM="otto-controller"
+#: The cadence a host that declares nothing keeps — the fleet's existing timer.
+DEFAULT_TICK_SECONDS=300
 
 info() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; }
 die() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; exit 2; }
@@ -55,8 +62,10 @@ ledger=""
 fence_repo=""
 holder=""
 unit_dir=""
-cadence="*:0/5"
-interval_seconds="300"
+# ``--cadence``/``--interval`` are unset by default so the tick is derived from
+# the declared schedule below; an operator pinning one must pin both.
+cadence=""
+interval_seconds=""
 # ``--once`` evaluates a single instant, so a periodic tick must replay the
 # interval it slept through: a zero-width window is empty and nothing is ever
 # due. The window is idempotent — the fence keys on the slot — so a window equal
@@ -66,7 +75,7 @@ print_only=0
 apply=1
 
 usage() {
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -142,6 +151,40 @@ elif [ "$apply" = "1" ]; then
 fi
 
 : "${schedules:=${XDG_CONFIG_HOME:-$HOME/.config}/otto/controller-schedules.json}"
+if [ -z "$cadence" ] && [ -z "$interval_seconds" ]; then
+    # Generate the tick from the declared schedule — never from a constant. The
+    # leaf owns the derivation (otto/controller/cadence.py), so the installer and
+    # the runner agree on what "the declared cadence" means by construction.
+    derived=""
+    if [ -f "$schedules" ]; then
+        derived="$(PYTHONPATH="$project_root${PYTHONPATH:+:$PYTHONPATH}" \
+            "$python_bin" -m otto.controller --print-cadence --schedules "$schedules" \
+            2>/dev/null || true)"
+    fi
+    derived_seconds="$(printf '%s\n' "$derived" | sed -n '1p')"
+    derived_calendar="$(printf '%s\n' "$derived" | sed -n '2p')"
+    case "$derived_seconds" in
+        ''|*[!0-9]*)
+            # Nothing declared (or a document the leaf refused): a workspace that
+            # declares nothing keeps today's behaviour.
+            info "no declared schedule at '$schedules': using the default ${DEFAULT_TICK_SECONDS}s cadence"
+            interval_seconds=300
+            cadence="*:0/5"
+            ;;
+        *)
+            interval_seconds="$derived_seconds"
+            cadence="${derived_calendar:-*:0/5}"
+            info "tick generated from the declared schedule: ${cadence} (${interval_seconds}s)"
+            ;;
+    esac
+elif [ -n "$cadence" ] && [ -z "$interval_seconds" ]; then
+    die "--cadence needs --interval too (a systemd expression cannot be read back as seconds)"
+elif [ -z "$cadence" ] && [ -n "$interval_seconds" ]; then
+    derived_calendar="$(PYTHONPATH="$project_root${PYTHONPATH:+:$PYTHONPATH}" \
+        "$python_bin" -c 'import sys; from otto.controller.cadence import on_calendar; print(on_calendar(int(sys.argv[1])))' \
+        "$interval_seconds" 2>/dev/null || true)"
+    cadence="${derived_calendar:-*:0/5}"
+fi
 : "${ledger:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/controller-shadow.jsonl}"
 : "${fence_repo:=${XDG_DATA_HOME:-$HOME/.local/state}/otto/coordination.git}"
 : "${window_seconds:=$interval_seconds}"
