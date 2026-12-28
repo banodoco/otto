@@ -13,9 +13,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
+import otto.pulse as pulse_module
 from otto.cli import (DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _PULSE_SCHEMA_VERSION, _parser,
                       main)
+from otto.pulse_events import SIZE_LIMIT, ChildRow, PulseV2
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -173,6 +176,52 @@ class PulseWindowRefusal(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(output, "")
         self.assertIn("LOAD FAILED", error)
+
+
+class PulseJsonFull(unittest.TestCase):
+    """``--json --full`` is unbounded: the flag reaches the writer, so nothing is folded.
+
+    The compact document is a copy trimmed to :data:`SIZE_LIMIT`; a reader who asked
+    for every row must get every row, which is the promise ``--json`` cannot keep alone.
+    """
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / "otto.toml").write_text(HEALTHY, encoding="utf-8")
+
+    def invoke(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, out.getvalue(), err.getvalue()
+
+    def test_json_full_emits_every_row_the_bounded_document_folds(self):
+        rows = 2000
+        document = PulseV2(
+            scope="workspace:sample", generated_at="2026-12-28T00:00:00+00:00",
+            windows=("24h",),
+            summary=ChildRow("workspace:sample", "workspace", None, "MOVING", (), 0, 0, None),
+            changes=tuple({"id": f"banodoco/otto#{1000 + index}", "role": "deliverable",
+                           "owner": "project:sample", "at": "2026-12-28T00:00:00+00:00",
+                           "title": "a merged title " * 20} for index in range(rows)))
+
+        def reader(workspace, *, scope=None, windows=None, viewer=None, **ports):
+            return document
+
+        with mock.patch.object(pulse_module, "read_pulse", reader):
+            status, bounded, _ = self.invoke("pulse", "--json")
+            self.assertEqual(status, 0)
+            status, whole, _ = self.invoke("pulse", "--json", "--full")
+            self.assertEqual(status, 0)
+        self.assertLess(len(bounded.encode()), SIZE_LIMIT)
+        self.assertLess(len(json.loads(bounded)["changes"]), rows)
+        self.assertEqual(len(json.loads(whole)["changes"]), rows)
+        self.assertGreater(len(whole.encode()), SIZE_LIMIT)
 
 
 class PulseModuleEntryPoint(unittest.TestCase):

@@ -2801,7 +2801,7 @@ def _pulse_command(args) -> int:
         emitter.err(f"otto pulse: {exc}")
         return 2
     if args.json:
-        document = report.to_json() if hasattr(report, "to_json") \
+        document = report.to_json(full=args.full) if hasattr(report, "to_json") \
             else json.dumps(report, indent=2, sort_keys=True)
         emitter.out(document)
         return 0
