@@ -282,6 +282,17 @@ class Tables(unittest.TestCase):
         self.assertIn('JAMMED', text)
         self.assertIn('jammed by #1060', render_pulse(document, full=True))
 
+    def test_a_gated_row_names_the_wait_that_gated_it(self):
+        """R2-B1 writes the parked wait onto the row; a gated row that hides it says nothing."""
+        document = copy('workspace')
+        gated = next(child for child in document['children'] if child['kind'] == 'lane')
+        gated.update(state='GATED', action='waiting on @owner: the lane brief \u00b7 3h',
+                     action_ids=[])
+        sub = '      \u21b3 waiting on @owner: the lane brief \u00b7 3h'
+        folded = lines(render_pulse(document))
+        self.assertEqual(folded[folded.index(row(render_pulse(document), gated['scope'])) + 1], sub)
+        self.assertIn(sub, lines(render_pulse(document, full=True)))
+
 
 class Asks(unittest.TestCase):
     """``NEEDS YOU``, ``WATCHING`` and ``OWED BY OTHERS`` are three different obligations."""

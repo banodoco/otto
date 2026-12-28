@@ -573,13 +573,19 @@ class _Actions:
     def under(self, row, indent):
         """What prints under one summary or child row."""
         entries = []
-        if row.get('action') in (NO_ACTION, ACTION_UNKNOWN):
-            priority = _ACTION if row['action'] == NO_ACTION else _URGENT
-            entries.append((priority, f'{indent}\u21b3 {row["action"]}', 'action'))
+        action = str(row.get('action') or '')
+        recorded = action in (NO_ACTION, ACTION_UNKNOWN)
+        if recorded:
+            entries.append((_ACTION if action == NO_ACTION else _URGENT,
+                            f'{indent}\u21b3 {action}', 'action'))
         scope = row.get('scope')
         for iid in row.get('action_ids') or ():
             if iid not in self.elsewhere or scope not in self.rows.get(iid, {}).get('on_scopes', (scope,)):
                 entries.extend(self.line(iid, indent, scope))
+        if action and not recorded and not entries and str(row.get('state') or '').upper() == 'GATED':
+            # A row parked behind another scope's ask has no intervention to print, so the
+            # wait the row was computed from is named here rather than read as no reason.
+            entries.append((_URGENT, _clip(f'{indent}\u21b3 {action}'), 'action'))
         return entries
 
     def about(self, matches, indent):
