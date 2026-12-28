@@ -202,10 +202,16 @@ class AdoptionTests(unittest.TestCase):
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
         self.assertEqual((published["tag"], published["tag_commit"]),
                          ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
-        pin = {"commit": "304f7169e1e3121d56bad2ead61f5f10aafd55c8"}
-        self.assertEqual(config["otto"], pin)
+        # The pin is the commit-only local form, and its value is the known-good
+        # fallback: assert that shape and the absence of a release tag rather
+        # than a literal commit, so adopting a new fallback never edits a
+        # rehearsal.
+        pin = config["otto"]
+        self.assertEqual(sorted(pin), ["commit"])
+        self.assertRegex(pin["commit"], r"\A[0-9a-f]{40}\Z")
         with patch.object(cli, "_verify_release_pin",
-                          side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
+                          side_effect=lambda commit, tag: self.assertEqual(
+                              (commit, tag), (pin["commit"], None))):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
                 owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
