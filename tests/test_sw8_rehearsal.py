@@ -202,7 +202,7 @@ class AdoptionTests(unittest.TestCase):
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
         self.assertEqual((published["tag"], published["tag_commit"]),
                          ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
-        pin = {"commit": "0daa5e6db8a685f17fa47507b8c5388d6ff06f24"}
+        pin = {"commit": "0d0e91d8e9623a60b314e45e1380e77a30d40f92"}
         self.assertEqual(config["otto"], pin)
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
