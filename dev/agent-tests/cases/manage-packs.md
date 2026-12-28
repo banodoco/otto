@@ -2,7 +2,7 @@
 id: manage-packs
 role: release lead adopting a pack into a workspace
 covers:
-  - otto:workstreams/manage-packs
+  - agent/start.md
 host: chatgpt-web
 actor: T
 ---

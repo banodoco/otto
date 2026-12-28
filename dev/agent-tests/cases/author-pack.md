@@ -2,7 +2,7 @@
 id: author-pack
 role: workspace author building a reusable pack
 covers:
-  - otto:workstreams/author-pack
+  - agent/start.md
 host: chatgpt-web
 actor: T
 ---
