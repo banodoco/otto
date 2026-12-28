@@ -1029,7 +1029,8 @@ def _parser() -> argparse.ArgumentParser:
     pulse = commands.add_parser(
         "pulse", help="read output, flow, causes and effort for one scope, for one viewer")
     pulse.add_argument("scope", nargs="?",
-                       help="workspace:, release:, lane:, project: or task:project/id")
+                       help="workspace:, release:, lane:, project: or task:project/id; "
+                            "`portfolio` reads every workspace a Hub lists")
     pulse.add_argument("--window", default=DEFAULT_PULSE_WINDOWS, type=_pulse_windows,
                        help="one duration or a comma-separated list, e.g. 30m, 24h, 7d "
                             f"or 1h,3h,24h (default {DEFAULT_PULSE_WINDOWS})")
@@ -2651,13 +2652,14 @@ def _board_codec(workspace):
 
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
-                windows=None, viewer=None, progress=None):
+                windows=None, viewer=None, progress=None, end=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers.
 
     One function serves both contract versions. Against ``otto.pulse/1`` it reads
     the single ``window``; when the v2 reader answers to ``windows`` and ``viewer``
     the same call reads every window for the named viewer. The version is read from
-    the reader's own signature, so the CLI needs no flag to switch.
+    the reader's own signature, so the CLI needs no flag to switch. ``end`` is the
+    present instant a caller reading several workspaces shares; ``at`` reads the past.
     """
     import os
     from datetime import datetime, timezone
@@ -2671,7 +2673,8 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     from ..runtime.lanes import CONTROL_ENV
 
     spans = tuple(windows) if windows else ((window,) if isinstance(window, str) else tuple(window))
-    end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
+    end = end or (datetime.fromisoformat(at) if isinstance(at, str)
+                  else at or datetime.now(timezone.utc))
     readers = load_rule_registry(workspace).readers
 
     def invoke(name, when, since):
@@ -2787,6 +2790,8 @@ def _pulse_command(args) -> int:
         workspace = load_workspace(args.root, validate_registrations=False)
     except (OSError, ValueError, RuntimeError) as exc:
         return _pulse_load_failure(args, exc)
+    if args.scope == "portfolio":
+        return _portfolio_command(args, workspace, progress)
     progress(f"reading {args.scope or 'the workspace'} for {viewer} over {','.join(windows)}")
     from ..pulse_events import UnknownViewer
     try:
@@ -2796,13 +2801,50 @@ def _pulse_command(args) -> int:
         emitter.err(f"otto pulse: {exc}")
         return 2
     if args.json:
-        document = report.to_json() if hasattr(report, "to_json") \
+        document = report.to_json(full=args.full) if hasattr(report, "to_json") \
             else json.dumps(report, indent=2, sort_keys=True)
         emitter.out(document)
         return 0
     # The reader resolved an alias to its role; render for that role, not the spelling.
     viewer = getattr(report, "viewer", viewer)
     emitter.out(render_pulse(report, **_supported(render_pulse, full=args.full, viewer=viewer)))
+    return 0
+
+
+def _portfolio_command(args, hub, progress) -> int:
+    """``otto pulse portfolio``: every workspace ``hub`` lists, read and combined."""
+    from functools import partial
+    from .. import gh
+    from ..packs.delivery.dispatch_types import workspace_scope_graph
+    from ..pulse_events import UnknownViewer
+    from ..pulse_portfolio import NotAHub, portfolio_json, read_portfolio, render_portfolio
+    if args.at:
+        emitter.err("otto pulse portfolio: --at is not supported; the portfolio reads the present")
+        return 2
+    try:
+        portfolio = read_portfolio(
+            hub, read_member=_read_pulse,
+            load=partial(load_workspace, validate_registrations=False),
+            records=lambda workspace: workspace_scope_graph(workspace)[1],
+            read=partial(gh.read, operation="pulse"),
+            dates=partial(gh.commit_dates, operation="branch-tips"),
+            viewer=args.for_role, windows=args.window, progress=progress)
+    except UnknownViewer as exc:
+        emitter.err(f"otto pulse: {exc}")
+        return 2
+    except NotAHub as exc:
+        payload = {"schema_version": _PULSE_SCHEMA_VERSION, "verdict": "NOT_A_HUB",
+                   "workspace": str(hub.root), "cause": str(exc),
+                   "remedy": "run it with --root on a Hub workspace (`otto new --template hub`)"}
+        if args.json:
+            emitter.out(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            emitter.err(f"NOT A HUB \u00b7 {hub.root}")
+            emitter.err(f"  cause: {exc}")
+            emitter.err(f"  remedy: {payload['remedy']}")
+        return 1
+    emitter.out(portfolio_json(portfolio.document, full=args.full) if args.json
+                else render_portfolio(portfolio, full=args.full))
     return 0
 
 

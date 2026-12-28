@@ -1,0 +1,415 @@
+"""``otto pulse portfolio``: a Hub reads every workspace it lists, once, and trusts
+only default-branch code. The fixtures are a Hub repository with three members —
+a control repository with its product repository, a workspace under ``dev/`` and
+an editorial one with pieces — served by a fake GitHub."""
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from functools import partial
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from otto import cli, gh
+from otto.config import load_workspace
+from otto.packs.delivery.dispatch_types import workspace_scope_graph
+from otto.pulse_events import NO_ACTION, AskItem, ChildRow, PulseV2, UnknownViewer, WindowCounts
+from otto import pulse_portfolio as portfolio
+
+END = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+WINDOWS = ('1h', '3h', '24h')
+
+
+def stamp(hours):
+    return (END - timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def pull(repo, number, hours, *, merged=True):
+    return dict(number=number, title=f'change {number}',
+                html_url=f'https://github.com/{repo}/pull/{number}',
+                head=dict(ref=f'feature-{number}', sha=f'sha{number}'), base=dict(ref='main'),
+                created_at=stamp(hours + 1), updated_at=stamp(hours),
+                merged_at=stamp(hours) if merged else None,
+                closed_at=stamp(hours) if merged else None)
+
+
+class GitHub:
+    """Every GET a pulse makes, counted."""
+
+    def __init__(self, pulls=None, down=()):
+        self.pulls, self.down, self.calls = pulls or {}, set(down), Counter()
+
+    def __call__(self, path, **_):
+        self.calls[path] += 1
+        repo = '/'.join(path.split('/')[2:4])
+        if repo in self.down:
+            raise ValueError(f'gh api GET {path} failed: could not resolve host')
+        if '/branches?' in path or '/comments?' in path or '/files?' in path:
+            return []
+        if '/pulls?' in path:
+            return [row for row in self.pulls.get(repo, ())
+                    if 'state=all' in path or not row['merged_at']]
+        raise ValueError(f'unexpected read {path}')
+
+
+def declaration(name, repos, extra=''):
+    entries = ''.join(f'\n[[repos]]\nref = "{ref}"\nrole = "{role}"\n' for ref, role in repos)
+    return (f'version = 1\n\n[workspace]\nname = "{name}"\nskill_namespace = "{name}-"\n'
+            f'{entries}\n{extra}')
+
+
+HUB_KINDS = '''[kinds.workspace]
+name = "workspaces"
+files = ["workspaces/*.md"]
+
+[kinds.workspace.fields]
+Repository = { type = "text", required = true }
+"Otto root" = { type = "text", required = true }
+"Lead board" = { type = "text", required = true }
+'''
+
+PIECES = '''[kinds.piece]
+name = "piece"
+files = ["projects/*/README.md"]
+id = { source = "parent" }
+'''
+
+
+def git(root, *args):
+    return subprocess.run(['git', '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', *args],
+                          cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name).resolve()
+        # No fixture reads the network: the Hub's origin URL names a real host.
+        environment = mock.patch.dict(os.environ, {'GIT_ALLOW_PROTOCOL': 'file',
+                                                   'XDG_CACHE_HOME': str(self.scratch / 'cache')})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('OTTO_CONTROL_DIR', None)
+        self.hub_root = self.scratch / 'hub'
+        self.checkouts = {}
+        self.synced = []
+
+    def write(self, root, path, text):
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding='utf-8')
+
+    def member(self, record, repos, *, name=None, root='./', extra='', repo=None):
+        """Declare a member on the Hub and give its repository a checkout."""
+        repo = repo or repos[0][0]
+        self.write(self.hub_root, f'workspaces/{record}.md',
+                   f'# {record}\n\n**Repository:** github.com/{repo}\n\n**Otto root:** {root}\n\n'
+                   f'**Lead board:** github.com/{repo}/issues/1\n')
+        checkout = self.checkouts[repo] = self.scratch / 'checkouts' / record
+        self.write(checkout / root, 'otto.toml', declaration(name or record, repos, extra))
+        return checkout
+
+    def hub(self, extra_repos=()):
+        """Commit the Hub and publish it as its ``origin/main``."""
+        repos = [('acme/hub', 'control'), *((repo, 'deliverable') for repo in extra_repos)]
+        self.write(self.hub_root, 'otto.toml', declaration('hub', repos, HUB_KINDS))
+        git(self.hub_root, 'init', '-q', '-b', 'main')
+        git(self.hub_root, 'add', '-A')
+        git(self.hub_root, 'commit', '-qm', 'hub')
+        git(self.hub_root, 'remote', 'add', 'origin', 'https://github.com/acme/hub.git')
+        git(self.hub_root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+    def checkout(self, repo):
+        self.synced.append(repo)
+        if repo not in self.checkouts:
+            raise RuntimeError(f'git clone: repository {repo} not found')
+        return self.checkouts[repo]
+
+    def standard(self):
+        self.member('alpha', [('acme/alpha', 'control'), ('acme/alpha-app', 'deliverable')],
+                    name='alpha-dev')
+        self.member('beta', [('acme/beta', 'deliverable')], name='beta-dev', root='dev/')
+        marketing = self.member('marketing', [('acme/marketing', 'deliverable')], extra=PIECES)
+        for slug, status in (('one', 'active'), ('two', 'queued'), ('three', 'done')):
+            self.write(marketing, f'projects/{slug}/README.md',
+                       f'# {slug}\n\n**Status:** {status}\n')
+        # A Hub may list itself; that record is the Hub's own row, not a second member.
+        self.write(self.hub_root, 'workspaces/self.md',
+                   '# self\n\n**Repository:** github.com/acme/hub\n\n**Otto root:** ./\n\n'
+                   '**Lead board:** github.com/acme/hub/issues/1\n')
+        # Like a real Hub, it declares every member repository as its own to read.
+        self.hub(extra_repos=('acme/alpha', 'acme/alpha-app', 'acme/beta', 'acme/marketing'))
+
+    def read(self, github=None, *, read_member=cli._read_pulse, viewer='owner', checkout=None):
+        return portfolio.read_portfolio(
+            load_workspace(self.hub_root), read_member=read_member,
+            load=partial(load_workspace, validate_registrations=False),
+            records=lambda workspace: workspace_scope_graph(workspace)[1],
+            read=github or GitHub(), dates=lambda repo, shas: {}, viewer=viewer, windows=WINDOWS,
+            end=END, checkout=checkout or self.checkout)
+
+
+def github():
+    return GitHub({repo: [pull(repo, number, hours)] for repo, number, hours in (
+        ('acme/hub', 1, 0.5), ('acme/alpha', 2, 0.5), ('acme/alpha-app', 3, 2),
+        ('acme/beta', 4, 10), ('acme/marketing', 5, 0.5))})
+
+
+def rows(result):
+    return {row.workspace: row for row in result.document.workspaces}
+
+
+class ReadTests(Fixture):
+    def test_each_repository_is_read_once_and_each_merge_counted_once(self):
+        self.standard()
+        api = github()
+        result = self.read(api)
+        found = rows(result)
+
+        self.assertEqual([row.status for row in result.document.workspaces], ['ok'] * 4)
+        # The control repository's merge is its owner's record, never a Hub deliverable.
+        self.assertEqual((found['alpha'].merged_product, found['alpha'].merged_records), (1, 1))
+        self.assertEqual((found['hub'].merged_product, found['hub'].merged_records), (0, 1))
+        self.assertEqual(found['beta'].merged_product, 1)
+        self.assertEqual(sum(r.merged_product + r.merged_records for r in found.values()), 5)
+        self.assertEqual([count for count, _ in result.merged['alpha']], [0, 1, 1])
+        self.assertEqual(found['hub'].repo, 'acme/hub')
+        self.assertEqual(found['beta'].board, 'acme/beta#1')
+        listings = {path: n for path, n in api.calls.items() if 'state=all' in path}
+        self.assertEqual(len(listings), 5)
+        self.assertEqual(set(api.calls.values()), {1})
+
+    def test_pieces_are_their_own_work_type(self):
+        self.standard()
+        result = self.read(github())
+        self.assertEqual(rows(result)['marketing'].pieces_active, 2)
+        line, = [line for line in portfolio.render_portfolio(result).splitlines()
+                 if ' marketing ' in line and 'pieces' in line]
+        self.assertTrue(line.endswith('pieces 2'))
+
+    def test_an_unreadable_member_is_a_row_and_totals_become_lower_bounds(self):
+        self.standard()
+        api = github()
+        api.down = {'acme/beta'}
+        self.write(self.checkouts['acme/marketing'], 'otto.toml', declaration(
+            'marketing', [('acme/marketing', 'deliverable')],
+            '[adapters]\nmodule = "reader.py"\nrecords = "records"\n'))
+        self.write(self.checkouts['acme/marketing'], 'reader.py', 'import not_installed_anywhere\n')
+        del self.checkouts['acme/alpha']
+        result = self.read(api)
+        found = rows(result)
+
+        for name, cause in (('alpha', 'not found'), ('beta', 'could not resolve host'),
+                            ('marketing', 'not_installed_anywhere')):
+            self.assertEqual((found[name].status, found[name].verdict), ('unread', 'UNREAD'))
+            self.assertIn(cause, found[name].error)
+        self.assertFalse(result.document.complete)
+        self.assertEqual(found['hub'].status, 'ok')
+        # An unread member's repositories are not counted under anybody else.
+        self.assertFalse([path for path in api.calls if path.startswith('/repos/acme/alpha/')])
+        text = portfolio.render_portfolio(result)
+        self.assertIn('merged \u22650 / \u22650 / \u22650', text)
+        self.assertIn('3 unread', text)
+        self.assertIn('beta: unread:', text)
+
+    def test_a_workspace_without_member_records_is_not_a_hub(self):
+        self.write(self.hub_root, 'otto.toml', declaration('plain', []))
+        with self.assertRaises(portfolio.NotAHub):
+            self.read()
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio', '--json'])
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(out.getvalue())['verdict'], 'NOT_A_HUB')
+
+    def test_the_command_reads_managed_checkouts_and_emits_the_portfolio_schema(self):
+        self.standard()
+        api = github()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(portfolio, 'sync_checkout',
+                               lambda repo, *, cache: self.checkout(repo)), \
+                mock.patch.object(gh, 'read', api), redirect_stdout(out), redirect_stderr(err):
+            status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio', '--json',
+                               '--window', '24h'])
+        self.assertEqual(status, 0, err.getvalue())
+        document = json.loads(out.getvalue())
+        self.assertEqual(document['schema'], 'otto.pulse.portfolio/1')
+        self.assertEqual(document['windows'], ['24h'])
+        self.assertEqual(sorted(row['workspace'] for row in document['workspaces']),
+                         ['alpha', 'beta', 'hub', 'marketing'])
+
+
+class TrustTests(Fixture):
+    def test_a_member_record_not_on_the_hubs_default_branch_is_never_synced(self):
+        self.standard()
+        edited = self.hub_root / 'workspaces/beta.md'
+        edited.write_text(edited.read_text().replace('acme/beta', 'evil/beta'), encoding='utf-8')
+        self.write(self.hub_root, 'workspaces/extra.md',
+                   '# extra\n\n**Repository:** github.com/evil/extra\n\n**Otto root:** ./\n\n'
+                   '**Lead board:** \u2014 (none appointed)\n')
+        result = self.read(github())
+        found = rows(result)
+        self.assertEqual({found['beta'].status, found['extra'].status}, {'unread'})
+        self.assertIn('differs from', found['extra'].error)
+        self.assertEqual(sorted(self.synced), ['acme/alpha', 'acme/marketing'])
+
+    def test_an_otto_root_outside_the_repository_is_refused(self):
+        self.member('alpha', [('acme/alpha', 'deliverable')])
+        self.member('escape', [('acme/escape', 'deliverable')])
+        record = self.hub_root / 'workspaces/escape.md'
+        record.write_text(record.read_text().replace('**Otto root:** ./', '**Otto root:** ../alpha'),
+                          encoding='utf-8')
+        self.hub()
+        found = rows(self.read())
+        self.assertIn('leaves the repository', found['escape'].error)
+        self.assertEqual(found['alpha'].status, 'ok')
+
+    def test_a_managed_checkout_holds_only_the_default_branch(self):
+        remote = self.scratch / 'remote'
+        remote.mkdir()
+        git(remote, 'init', '-q', '-b', 'trunk')
+        self.write(remote, 'adapter.py', 'trusted\n')
+        self.write(remote, 'clip.mp4', 'media\n')
+        git(remote, 'add', '-A')
+        git(remote, 'commit', '-qm', 'trusted')
+        git(remote, 'checkout', '-qb', 'proposal')
+        self.write(remote, 'adapter.py', 'untrusted\n')
+        git(remote, 'commit', '-qam', 'proposed')
+
+        def sync():
+            cache = self.scratch / 'managed'
+            cache.mkdir(exist_ok=True)
+            return portfolio.sync_checkout('acme/member', cache=cache, url=remote.as_uri())
+
+        # The remote's HEAD follows its checkout, so put it back on the default branch.
+        git(remote, 'checkout', '-q', 'trunk')
+        path = sync()
+        self.assertEqual((path / 'adapter.py').read_text(), 'trusted\n')
+        self.assertFalse((path / 'clip.mp4').exists())
+        (path / 'adapter.py').write_text('edited here\n', encoding='utf-8')
+        self.write(path, 'planted.py', 'planted\n')
+        self.write(remote, 'adapter.py', 'merged since\n')
+        git(remote, 'commit', '-qam', 'merge')
+
+        self.assertEqual(sync(), path)
+        self.assertEqual((path / 'adapter.py').read_text(), 'merged since\n')
+        self.assertFalse((path / 'planted.py').exists())
+
+
+def counts(merged=0, partial=False):
+    return tuple(WindowCounts(window, merged, 0, merged, 0, 0, 0, 0, 0, 0, 0, partial)
+                 for window in WINDOWS)
+
+
+def child(scope, state, action=''):
+    return ChildRow(scope=scope, kind='lane', parent=None, state=state, windows=counts(),
+                    open_prs=0, wakes=None, last_heard_s=None, action=action)
+
+
+def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: ()):
+    """A member reader answering from fixtures, as the workspace named by its checkout."""
+    def read_member(workspace, *, viewer, windows, end, **_):
+        name = workspace.name
+        return PulseV2(
+            scope=f'workspace:{name}', generated_at=end.isoformat(), windows=windows,
+            summary=ChildRow(scope=f'workspace:{name}', kind='workspace', parent=None,
+                             state='QUIET', windows=counts(1), open_prs=2, wakes=None,
+                             last_heard_s=None),
+            children=tuple(children(name)), asks=tuple(asks(name)), gaps=tuple(gaps(name)),
+            viewer=viewer, workspace=f'workspace:{name}')
+    return read_member
+
+
+def ask(subject, *, owners=('owner',), receipt=None, ident='', action='decide'):
+    return AskItem(owners=owners, scope='lane:x', subject=subject, action=action, receipt=receipt,
+                   id=ident, age_s=3600)
+
+
+class CombineTests(Fixture):
+    def members(self, *names):
+        for name in names:
+            self.member(name, [(f'acme/{name}', 'deliverable')])
+        self.hub()
+
+    def test_an_ask_seen_by_several_workspaces_counts_once_for_its_boards_owner(self):
+        self.members('alpha', 'beta')
+        shared = ask('ship it', receipt='https://github.com/acme/beta/issues/1#issuecomment-9',
+                     ident='go-9')
+
+        def asks(name):
+            own = ask(f'{name} only')
+            theirs = ask('not the viewer', owners=('lead',))
+            # No receipt: scope, subject and action identify it.
+            return (shared, own, theirs, ask('unposted')) if name != 'hub' else (shared,)
+
+        result = self.read(read_member=reader(asks=asks))
+        self.assertEqual(sorted(row['subject'] for row in result.document.asks),
+                         ['alpha only', 'beta only', 'ship it', 'unposted'])
+        found = rows(result)
+        self.assertEqual(
+            (found['alpha'].asks_for_viewer, found['beta'].asks_for_viewer,
+             found['hub'].asks_for_viewer), (2, 2, 0))
+        shown, = [row for row in result.document.asks if row['subject'] == 'ship it']
+        self.assertEqual(shown['workspace'], 'beta')
+
+    def test_a_viewer_one_member_does_not_declare_is_still_read_there(self):
+        self.members('alpha', 'beta')
+        inner = reader(asks=lambda name: (ask('yours', owners=('a-orchestrator',)),))
+
+        def read_member(workspace, *, viewer, **kwargs):
+            if viewer == 'a-orchestrator' and workspace.name == 'beta':
+                raise UnknownViewer('unknown role')
+            return inner(workspace, viewer=viewer, **kwargs)
+
+        result = self.read(read_member=read_member, viewer='a-orchestrator')
+        self.assertEqual(rows(result)['beta'].status, 'ok')
+
+        def nobody(workspace, **_):
+            raise UnknownViewer('unknown role')
+
+        with self.assertRaises(UnknownViewer):
+            self.read(read_member=nobody, viewer='zzz')
+
+    def test_the_render_and_the_json_stay_inside_their_bounds_and_count_what_they_fold(self):
+        names = [f'member-{index:02}' for index in range(12)]
+        self.members(*names)
+        long = 'a very long description ' * 20
+        result = self.read(read_member=reader(
+            asks=lambda name: [ask(f'{name} {index} {long}') for index in range(30)],
+            children=lambda name: [child(f'lane:{index}', 'SILENT', NO_ACTION)
+                                   for index in range(20)],
+            gaps=lambda name: [f'gap {index} {long}' for index in range(20)]))
+        document = result.document
+        self.assertEqual((len(document.asks), len(document.stalls)), (390, 260))
+
+        text = portfolio.render_portfolio(result).splitlines()
+        self.assertLessEqual(len(text), 45)
+        self.assertLessEqual(max(map(len, text)), 100)
+        table = text[text.index('WORKSPACES') + 1]
+        self.assertEqual(table.split(),
+                         ['STATE', 'WORKSPACE', 'MERGED', '1h', '3h', '24h', 'OPEN', 'ASKS',
+                          'STALLS'])
+        for name in (*names, 'hub'):
+            self.assertTrue([line for line in text if f' {name} ' in line], name)
+
+        emitted = portfolio.portfolio_json(document)
+        self.assertLess(len(emitted.encode()), 100_000)
+        bounded = json.loads(emitted)
+        for table_name in ('asks', 'stalls', 'gaps'):
+            self.assertEqual(len(bounded[table_name]) + bounded['omitted'].get(table_name, 0),
+                             len(getattr(document, table_name)), table_name)
+        self.assertEqual(len(bounded['workspaces']), 13)
+        whole = json.loads(portfolio.portfolio_json(document, full=True))
+        self.assertEqual((len(whole['asks']), len(whole['gaps']), whole['omitted']),
+                         (390, 260, {}))
+        self.assertGreater(len(portfolio.render_portfolio(result, full=True).splitlines()), 390)
+
+
+if __name__ == '__main__':
+    unittest.main()

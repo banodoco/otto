@@ -160,7 +160,7 @@ FLAT_MODULES = {
     "workspace": "config records repos relationships tables pipelines permissions policies surfaces",
     # The pulse command composes delivery and runtime readers with the GitHub adapter;
     # its event reader does the same, and its renderer reads their shared contract.
-    "bootstrap": "pulse pulse_events pulse_render",
+    "bootstrap": "pulse pulse_events pulse_portfolio pulse_render",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
