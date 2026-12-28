@@ -190,14 +190,16 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # M2 attests the historical publication. Otto dev subsequently moved
-        # to v0.5.0. Keep both identities independently pinned in this offline
-        # rehearsal. CI verifies the live tag against dev/otto.toml.
+        # M2 attests the historical publication. Otto dev subsequently moved past
+        # v0.6.0, whose Otto refuses the [[repos]] declaration the workspace now
+        # carries, so its pin is the commit-only local form. Keep both identities
+        # independently pinned in this offline rehearsal. CI resolves the live pin
+        # against the canonical repository.
         closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
         self.assertEqual((published["tag"], published["tag_commit"]),
                          ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
-        pin = {"commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2", "tag": "v0.5.0"}
+        pin = {"commit": "f05194df0c75df09ee2a3790c2fdd05ba1e7c932"}
         self.assertEqual(config["otto"], pin)
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):

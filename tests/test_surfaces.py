@@ -9,7 +9,7 @@ from otto.policies import BranchPolicy, BranchPolicySet
 from otto.cli import _read_pulse as read_pulse
 from otto.pulse import build_pulse
 from otto.repos import Repository
-from otto.surfaces import classify, repository_changes
+from otto.surfaces import PAGE_CAP, classify, repository_changes
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW, graph
 
@@ -56,16 +56,71 @@ steps = { draft = "in-progress", submitted = "in-review", approved = "accepted",
         self.assertEqual(report['output']['live'], ['film:film'])
         self.assertFalse(report['coverage']['flow'])
 
-    def test_full_page_does_not_hide_unread_older_changes(self):
-        workspace = self.load('repos=["org/app"]')
+    def pull_reader(self, calls, window_page, open_rows):
+        """A reader whose ``state=all`` pages come from ``window_page(number)``."""
         def read(path):
+            calls.append(path)
             if '/branches?' in path:
                 return []
-            return [dict(number=i, head=dict(ref=f'p{i}', sha=str(i)), base=dict(ref='main'),
-                         created_at='2026-12-10T10:00:00Z') for i in range(100)]
-        report = read_pulse(workspace, at=WINDOW.end, window='3h', read=read)
-        self.assertEqual(report['verdict'], 'MOVING')
-        self.assertIn('truncated', report['coverage']['errors'][0])
+            if 'state=open' in path:
+                return open_rows
+            return window_page(int(path.rsplit('page=', 1)[1]))
+        return read
+
+    def test_pull_read_follows_every_page_the_window_reaches(self):
+        workspace = self.load('repos=["org/app"]')
+        calls = []
+
+        def window_page(number):
+            if number == 1:
+                return [dict(number=i, head=dict(ref=f'p{i}', sha=f'h{i}'), base=dict(ref='main'),
+                             created_at='2026-12-10T09:10:00Z', updated_at='2026-12-10T09:40:00Z')
+                        for i in range(100)]
+            if number == 2:
+                return [dict(number=100 + i, head=dict(ref=f'p{i}', sha=f'h{i}'),
+                             base=dict(ref='main'), created_at='2026-12-10T09:10:00Z',
+                             updated_at='2026-12-10T09:20:00Z') for i in range(100)]
+            return [dict(number=300, head=dict(ref='p300', sha='h300'), base=dict(ref='main'),
+                         created_at='2026-12-10T09:10:00Z', updated_at='2026-12-10T09:11:00Z')]
+        read = self.pull_reader(calls, window_page, [])
+        report = read_pulse(workspace, read=read, at=WINDOW.end, window='3h')
+        self.assertEqual(report['coverage']['errors'], [])
+        self.assertIn('org/app#100', report['output']['in_review'])
+        self.assertIn('org/app#300', report['output']['in_review'])
+        self.assertIn('/repos/org/app/pulls?state=all&sort=updated&direction=desc&per_page=100&page=3',
+                      calls)
+
+    def test_pull_read_stops_once_a_whole_page_predates_the_window(self):
+        workspace = self.load('repos=["org/app"]')
+        calls = []
+        dormant = dict(number=900, head=dict(ref='p900', sha='h900'), base=dict(ref='main'),
+                       created_at='2026-12-01T09:10:00Z', updated_at='2026-12-01T09:10:00Z')
+
+        def window_page(number):
+            updated = '2026-12-10T09:40:00Z' if number == 1 else '2026-12-01T09:40:00Z'
+            return [dict(number=100 * number + i, head=dict(ref=f'p{i}', sha=f'h{i}'),
+                         base=dict(ref='main'), created_at='2026-12-10T09:10:00Z', updated_at=updated)
+                    for i in range(100)]
+        read = self.pull_reader(calls, window_page, [dormant])
+        report = read_pulse(workspace, read=read, at=WINDOW.end, window='3h')
+        self.assertEqual([path for path in calls if 'page=2' in path],
+                         ['/repos/org/app/pulls?state=all&sort=updated&direction=desc&per_page=100&page=2'])
+        self.assertEqual(report['coverage']['errors'], [])
+        # A review that has waited since December is still a standing review.
+        self.assertIn('org/app#900', [row['id'] for row in report['reviews']])
+
+    def test_only_the_safety_cap_truncates_a_pull_read(self):
+        workspace = self.load('repos=["org/app"]')
+        calls = []
+
+        def window_page(number):
+            return [dict(number=100 * number + i, head=dict(ref=f'p{i}', sha=f'h{i}'),
+                         base=dict(ref='main'), created_at='2026-12-10T09:10:00Z',
+                         updated_at='2026-12-10T09:40:00Z') for i in range(100)]
+        read = self.pull_reader(calls, window_page, [])
+        report = read_pulse(workspace, read=read, at=WINDOW.end, window='3h')
+        self.assertEqual(len([path for path in calls if 'state=all' in path]), PAGE_CAP)
+        self.assertIn(f'pulls?state=all truncated at {PAGE_CAP} pages', report['coverage']['errors'][0])
 
     def test_missing_registered_reader_does_not_assert_quiet(self):
         workspace = self.load('[[surfaces]]\nreader="studio.renders"')

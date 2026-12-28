@@ -1028,6 +1028,8 @@ def _parser() -> argparse.ArgumentParser:
     pulse.add_argument("--at", help="ISO window end; compare with the preceding window")
     pulse.add_argument("--json", action="store_true")
 
+    from ..task_events_cli import add_command as add_task_events
+    add_task_events(commands)
     _task_views_parser(commands)
     _task_admission_parser(commands)
     _task_queue_parser(commands)
@@ -1381,6 +1383,8 @@ def _routing_bindings(pairs):
             raise ValueError(f"expected ROUTE=TARGET, got {pair!r}")
         bindings[route.strip()] = target.strip()
     return bindings
+
+
 
 
 def _task_views_parser(parser):
@@ -2575,6 +2579,19 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
     return read_pulse(workspace, scope=scope, current=current, historical=at is not None,
                       sources=workspace_scope_graph(workspace), invoke=invoke,
                       read=read or partial(gh.read, operation="pulse"), adherence=adherence)
+
+
+
+    parts = [status]
+    if state.held:
+        parts.append(f"held ({state.hold_reason})" if state.hold_reason else "held")
+    for name in ("claimer", "route", "board_ref"):
+        value = getattr(state, name)
+        if value:
+            parts.append(f"{name}={value}")
+    if state.commit:
+        parts.append(f"commit={state.commit}")
+    return " · ".join(parts)
 
 
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
@@ -4831,6 +4848,9 @@ def main(argv: list[str] | None = None) -> int:
             report = _read_pulse(workspace, scope=args.scope, window=args.window, at=args.at)
             emitter.out(json.dumps(report, indent=2, sort_keys=True) if args.json else render_pulse(report))
             return 0
+        if args.command == "task-events":
+            from ..task_events_cli import run as run_task_events
+            return run_task_events(args, out=emitter.out)
         if args.command == "task":
             workspace = load_workspace(args.root, validate_registrations=False)
             if args.task_command == "queue":

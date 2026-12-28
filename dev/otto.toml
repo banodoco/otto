@@ -4,13 +4,20 @@ version = 1
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
-commit = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
-tag = "v0.5.0"
+commit = "f05194df0c75df09ee2a3790c2fdd05ba1e7c932"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
 name = "otto-dev"
 skill_namespace = "otto-dev-"
+
+# UP-5: declare this repository's pull-request role once, so `otto pulse` reads
+# Otto's own progress from deliverable changes and never counts a planning-record
+# commit (`dev/**`) as product output. The default role is `deliverable`; the
+# `control` globs name the paths whose changes are control, not product.
+[[repos]]
+ref = "banodoco/otto"
+control = ["dev/**"]
 
 # Publish Otto development roles and procedures under the workspace namespace.
 [guidance.replacements]

@@ -1,0 +1,143 @@
+"""`otto task-events sync|emit|show`: the append-only ref through the CLI.
+
+The command is a thin binding over :mod:`otto.task_events`: ``emit`` appends one
+validated event under compare-and-swap, ``show`` projects the per-task state the
+bridge readers see, and ``sync`` brings the remote ref in. No path opens a pull
+request or edits ``tasks.md`` — the ref is the one home.
+"""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from otto.cli import main
+from otto.task_events import TaskEventStore, live_task_states
+
+
+def git(root, *args) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True,
+                          capture_output=True).stdout.decode().strip()
+
+
+class TaskEventsCliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.origin = self.base / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        self.root = self.base / "work"
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        git(self.root, "config", "user.email", "t@example.invalid")
+        git(self.root, "config", "user.name", "t")
+        (self.root / "README.md").write_text("scratch\n")
+        git(self.root, "add", "README.md")
+        git(self.root, "commit", "-qm", "init")
+        git(self.root, "remote", "add", "origin", str(self.origin))
+        git(self.root, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+    def invoke(self, *args, root=None):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = main(["--root", str(root or self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, out.getvalue(), err.getvalue()
+
+    def emit(self, *extra):
+        return self.invoke("task-events", "emit", "--plan", "plan-a", *extra)
+
+    def test_emit_show_and_json_round_trip(self):
+        status, output, error = self.emit("--task", "A-1", "--kind", "tick",
+                                          "--actor", "worker", "--commit", "abc1234")
+        self.assertEqual((status, error), (0, ""))
+        self.assertRegex(output.strip(), r"^refs/otto/tasks/plan-a [0-9a-f]{40}$")
+
+        status, output, error = self.invoke("task-events", "show", "--plan", "plan-a", "--json")
+        self.assertEqual((status, error), (0, ""))
+        payload = json.loads(output)
+        self.assertEqual(payload["ref"], "refs/otto/tasks/plan-a")
+        self.assertEqual(payload["tasks"]["A-1"]["done"], True)
+        self.assertEqual(payload["tasks"]["A-1"]["commit"], "abc1234")
+        self.assertEqual([e["kind"] for e in payload["events"]], ["tick"])
+
+        status, output, error = self.invoke("task-events", "show", "--plan", "plan-a")
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn("A-1 · done · commit=abc1234", output)
+
+        status, _, error = self.emit("--task", "A-2", "--kind", "evidence", "--actor", "worker",
+                                     "--meta", '{"status": "[x] [MERGED](url)"}')
+        self.assertEqual((status, error), (0, ""))
+        status, output, _ = self.invoke("task-events", "show", "--plan", "plan-a", "--json")
+        evidence = [e for e in json.loads(output)["events"] if e["task_id"] == "A-2"]
+        self.assertEqual(evidence[0]["meta"], {"status": "[x] [MERGED](url)"})
+        status, _, error = self.emit("--task", "A-3", "--kind", "tick", "--actor", "w",
+                                     "--meta", "not-json")
+        self.assertEqual(status, 1)
+        self.assertIn("--meta must be a JSON object", error)
+
+    def test_emit_appends_a_typed_event_and_the_bridge_reads_it_back(self):
+        for kind, extra in (("claim", []), ("hold", ["--reason", "owner"]),
+                            ("route_override", ["--route", "route:X"]),
+                            ("board_ref", ["--board", "o/r#1"]), ("tick", []),
+                            ("untick", []), ("unhold", [])):
+            status, _, error = self.emit("--task", "A-1", "--kind", kind, "--actor", "w", *extra)
+            self.assertEqual((status, error), (0, ""))
+        states = live_task_states(self.root, "plan-a")
+        self.assertIsNotNone(states)
+        state = states["A-1"]
+        self.assertEqual((state.done, state.held, state.route, state.board_ref, state.claimer),
+                         (False, False, "route:X", "o/r#1", "w"))
+
+    def test_the_event_ref_is_never_a_branch_and_the_worktree_is_untouched(self):
+        before = sorted(p.name for p in self.root.iterdir())
+        branches = git(self.root, "for-each-ref", "--format=%(refname)", "refs/heads")
+        self.emit("--task", "A-1", "--kind", "claim", "--actor", "worker")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
+        self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)", "refs/heads"), branches)
+        self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)",
+                             "refs/otto/tasks"), "refs/otto/tasks/plan-a")
+
+    def test_a_remote_append_pushes_the_ref_and_a_second_clone_syncs_it(self):
+        status, _, error = self.emit("--task", "A-1", "--kind", "tick", "--actor", "worker",
+                                     "--remote", "origin")
+        self.assertEqual((status, error), (0, ""))
+        pushed = git(self.origin, "rev-parse", "refs/otto/tasks/plan-a")
+        self.assertEqual(pushed, TaskEventStore(self.root, "plan-a").head())
+
+        clone = self.base / "second"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(clone)], check=True)
+        status, output, error = self.invoke("task-events", "sync", "--plan", "plan-a",
+                                            "--remote", "origin", root=clone)
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output.strip(), f"refs/otto/tasks/plan-a {pushed}")
+        self.assertEqual(TaskEventStore(clone, "plan-a").head(), pushed)
+
+    def test_show_on_an_absent_ref_is_empty_not_an_error(self):
+        status, output, error = self.invoke("task-events", "show", "--plan", "plan-none")
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn("refs/otto/tasks/plan-none (absent)", output)
+
+    def test_an_unknown_kind_is_refused_by_the_parser(self):
+        status, _, error = self.emit("--task", "A-1", "--kind", "teleport", "--actor", "w")
+        self.assertEqual(status, 2)
+        self.assertIn("invalid choice", error)
+
+    def test_an_invalid_plan_or_a_missing_board_is_refused_before_any_write(self):
+        for plan, kind, extra, message in (("../escape", "tick", (), "invalid plan name"),
+                                           ("plan-a", "board_ref", (), "needs a board")):
+            with self.subTest(plan=plan, kind=kind):
+                status, _, error = self.invoke("task-events", "emit", "--plan", plan,
+                                               "--task", "A-1", "--kind", kind, "--actor", "w",
+                                               *extra)
+                self.assertEqual(status, 1)
+                self.assertIn(message, error)
+        self.assertIsNone(TaskEventStore(self.root, "plan-a").head())
+
+
+if __name__ == "__main__":
+    unittest.main()
