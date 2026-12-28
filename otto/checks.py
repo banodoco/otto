@@ -2084,18 +2084,6 @@ _PROSE_VERB = re.compile(r"[a-z][a-z0-9-]*\Z")
 PROSE_SOURCES = ("guidance", "templates")
 
 
-def _otto_parser():
-    """The live argparse tree. Imported lazily: the tree's builders import this module.
-
-    ``tests/test_cli_noun_extraction.py`` reads this tree in a fresh interpreter
-    that imports only ``otto.checks``, so the tree cannot be handed over by a
-    registration the caller has to trigger first: the engine's own contract test
-    requires this module to remain able to build it on its own.
-    """
-    from .bootstrap.command_tree import _parser
-    return _parser()
-
-
 def _subcommands(parser):
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
@@ -2156,10 +2144,13 @@ def command_drift(text, path, *, verbs, global_options):
     return findings
 
 
-def prose_floor(context):
-    """Fail closed on any prose command the live parser cannot resolve."""
+def prose_floor(context, parser):
+    """Fail closed on any prose command ``parser`` (the live tree) cannot resolve.
+
+    The composition root builds the tree, since §2 forbids ``engine`` from
+    importing ``bootstrap``; this reads only the shipped prose sources.
+    """
     from .templates import PACKAGE_ROOT
-    parser = _otto_parser()
     verbs = _subcommands(parser)
     global_options = _options(parser)
     root = Path(PACKAGE_ROOT)
@@ -3203,8 +3194,6 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("adapt-facts", "pr",
               "Check a Semantic PR's Facts block bytes match its recorded digest (PK-12)",
               lambda context: _adapt_facts_findings(workspace, context.base)),
-        Check("executable-prose", "always",
-              "Check prose commands resolve against the live parser", prose_floor),
         Check("agent-test-coverage-floor", "always",
               "Check agent-test coverage has not regressed below its floor",
               coverage_floor),

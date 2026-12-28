@@ -82,7 +82,8 @@ class LibraryImportsNoCliTests(unittest.TestCase):
     def test_the_prose_floor_reads_the_live_tree_without_the_cli_facade(self):
         probe = ("import sys\n"
                  "from otto import checks\n"
-                 "verbs = checks._subcommands(checks._otto_parser())\n"
+                 "from otto.bootstrap import command_tree\n"
+                 "verbs = checks._subcommands(command_tree._parser())\n"
                  "assert 'setup' in verbs and 'new' in verbs, sorted(verbs)\n"
                  "sys.exit(1 if 'otto.cli' in sys.modules else 0)\n")
         result = subprocess.run([sys.executable, "-B", "-c", probe], cwd=REPO_ROOT,
