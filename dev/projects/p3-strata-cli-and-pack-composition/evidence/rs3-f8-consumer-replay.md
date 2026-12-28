@@ -66,12 +66,23 @@ Replay both baselines through both readers:
 python3 -m unittest discover -s tests -p 'test_p3_4a_consumer_replay.py' -v
 ```
 
-`Ran 17 tests … OK` (161 s: the three `LiveConsumerTests` clone
-`astrid-marketing` and fetch the four declaring commits). The same command with
-GitHub unreachable (`https_proxy=http://127.0.0.1:9`) exits 0 with
-`OK (skipped=3)` in 63 s — the replay itself is offline and deterministic; only
-the "these bytes are the live blobs" class needs the network, and it skips
-rather than errors.
+```
+Ran 17 tests in 152.285s
+OK
+```
+
+(the three `LiveConsumerTests` clone `astrid-marketing` and fetch its four
+declaring commits). The same command with GitHub unreachable
+(`https_proxy=http://127.0.0.1:9 http_proxy=… HTTPS_PROXY=… HTTP_PROXY=…`) exits
+0 in 61 s:
+
+```
+Ran 17 tests in 60.580s
+OK (skipped=3)
+```
+
+The replay itself is offline and deterministic; only the "these bytes are the
+live blobs" class needs the network, and it skips rather than errors.
 
 ## What the recorded evidence proves
 
