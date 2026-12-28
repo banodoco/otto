@@ -524,6 +524,15 @@ class Authority(Case):
                               END, 'w')
         self.assertEqual(sorted(ask.ref for ask in asks), ['org/app#7', 'org/other#7'])
 
+    def test_an_ask_that_only_names_the_owner_a_watcher_stays_its_leads(self):
+        pull = dict(title='t', url='u', owner='lane:alpha', since=ago(1))
+        theirs = AskItem(owners=('alpha-orchestrator', 'owner'), scope=None, subject='s',
+                         action='fix #7', ref='org/app#7', id='org/app#7:fix')
+        asks = _with_awaiting([theirs], ['org/app#7'], {'org/app#7': pull}, END, 'w')
+        self.assertEqual(asks[0], theirs)
+        self.assertEqual([(ask.lead, ask.action, ask.ref) for ask in asks[1:]],
+                         [('owner', 'review and merge', 'org/app#7')])
+
 
 class Viewer(Case):
     def resolve(self, name):

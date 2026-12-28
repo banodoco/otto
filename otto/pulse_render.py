@@ -621,20 +621,26 @@ def _dropped_lines(doc, viewer, full):
 
     A sender that left open loops out of its newer ledger is the sender's to repair, so a
     reader is shown the rows posted in their own name and ``--full`` holds the whole
-    supervisory audit; the count still says how many senders there are between them. The
-    rows are never a ``GAP`` and never a board left unread: this reader missed nothing.
+    supervisory audit; the header counts the loops dropped and, folded, how many other
+    senders dropped theirs. The rows are never a ``GAP`` and never a board left unread:
+    this reader missed nothing.
     """
     rows = list(doc.get('dropped') or ())
     if not rows:
         return []
-    mine = [row for row in rows if _same_role(_named(row, 'sender', ''), viewer)]
-    others = len(rows) - len(mine)
-    lines = [f'DROPPED  {plural(len(rows), "loop")}'
-             + (f' \u00b7 {plural(others, "loop")} by another sender (--full)'
-                if others and not full else '')]
-    for row in (rows if full else mine):
-        lines.append('  ' + _clip(str(_named(row, 'summary', '') or ''), WIDTH - 2))
-    return lines
+    mine, others = [], []
+    for row in rows:
+        (mine if _same_role(_named(row, 'sender', ''), viewer) else others).append(row)
+
+    def loops(found):
+        return plural(sum(len(_named(row, 'refs') or ()) for row in found), 'loop')
+
+    header = f'DROPPED  {loops(rows)}'
+    if others and not full:
+        senders = 'another sender' if len(others) == 1 else f'{len(others)} other senders'
+        header += f' \u00b7 {loops(others)} by {senders} (--full)'
+    return [header, *('  ' + _clip(str(_named(row, 'summary', '') or ''), WIDTH - 2)
+                      for row in (rows if full else mine))]
 
 
 def _same_role(one, other) -> bool:
@@ -1181,6 +1187,7 @@ def _project_view(doc, *, full, viewer):
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
     lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
     lines.extend(_ask_lines(doc, viewer, full))
+    lines.extend(_dropped_lines(doc, viewer, full))
     lines.extend(_checkpoint_table(doc, shown, actions))
     lines.extend(entry[1] for entry in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))

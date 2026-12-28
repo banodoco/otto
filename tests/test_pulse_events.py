@@ -377,6 +377,15 @@ class Collected(unittest.TestCase):
         self.assertEqual(row.state, 'UNKNOWN')
         self.assertTrue(all(counts.partial for counts in row.windows))
 
+    def test_a_board_with_an_unreadable_comment_is_not_read_whole(self):
+        broken = dict(post(2, 1, 'CLAIM orchestrator@i-1 lane=alpha;'), updated_at='not a time')
+        _, events = self.collect(Reader({10: [post(1, 1, 'CLAIM orchestrator@i-1 lane=alpha;'), broken]}))
+        self.assertTrue(any(gap.startswith('board org/app#10: unreadable comment') for gap in events.gaps))
+        self.assertEqual(events.boards_unread, 1)
+        self.assertEqual([read for board, _, read in events.boards if board == 'org/app#10'], [False])
+        # The comments that did parse are still heard.
+        self.assertTrue(events.wakes)
+
     def test_wake_claims_are_wakes_never_task_claims(self):
         boards = {10: [post(1, 1, 'CLAIM orchestrator@i-1 lane=alpha; slot=slot:x'),
                        post(2, 2, 'CLAIM lead@i-2 lane=otto-default;'),
