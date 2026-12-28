@@ -57,8 +57,8 @@ All five zooms, one read each, `--window 7d`, real GitHub data.
 `workspace:otto-dev` — MOVING:
 ```
 MOVING · workspace:otto-dev · 2026-12-21T01:06:54.425083+00:00 → 2026-12-28T01:06:54.425083+00:00
-Partial coverage: banodoco/otto: pulls?state=all&sort=updated&direction=desc truncated; banodoco/otto#975: undeclared integration base fix/board-root-run-guard-and-repair; banodoco/otto: branches truncated
-Output: 4 in-progress · 9 in-review · 0 accepted · 64 live (62 unattributed)
+Partial coverage: banodoco/otto#975: undeclared integration base fix/board-root-run-guard-and-repair; banodoco/otto: banodoco/otto: changed paths unavailable; banodoco/otto#597: undeclared integration base project/aws-worker-environment (+40 more)
+Output: 2 in-progress · 11 in-review · 0 accepted · 241 live (171 unattributed)
 task:dated-tasks-and-blocks/PT-01 · task:dated-tasks-and-blocks/PT-01: complete prerequisite · holds 47 · frees 0 now
 task:interoperable-packs/PK-0 · task:interoperable-packs/PK-0: complete prerequisite · holds 27 · frees 0 now
 task:declared-workspace-shapes/DS-1 · task:declared-workspace-shapes/DS-1: complete prerequisite · holds 23 · frees 0 now
@@ -83,22 +83,41 @@ Effort: unknown wakes · unknown cost · 0 control accepted
 ```
 
 Hand counts at the workspace zoom: 22 children (8 releases + 14 unassigned projects),
-91 roots, 4 standing reviews, 62 of the 64 `live` PRs carry no scope, 25 control
-changes accepted. `schema=otto.pulse/1`; JSON keys `alerts, children, coverage,
-effort, flow, output, reviews, roots, schema, scope, unexplained_waits, verdict,
-window` — the flag map and `test_pulse_multi_repo` pin that set.
+91 roots, 16 standing reviews, 171 of the 241 `live` pull requests carry no scope,
+88 control changes accepted. GitHub search counts 334 pull requests merged into
+`banodoco/otto` in the same seven days, and 241 + 88 = 329 read here: the paginated
+read now accounts for the window instead of its first hundred rows. `schema=otto.pulse/1`;
+JSON keys `alerts, children, coverage, effort, flow, output, reviews, roots, schema,
+scope, unexplained_waits, verdict, window` — the flag map and `test_pulse_multi_repo`
+pin that set.
 
 ## 4. Live read, `banodoco/astrid-dev`
 
 `workspace:astrid-dev` — MOVING (4 deliverable repos + 1 control repo, real data):
 ```
-MOVING · workspace:astrid-dev · ...
-Output: 2 in-progress · 245 in-review · 0 accepted · 4 live
-Bureaucracy: ratio=88:4
-Effort: unknown wakes · unknown cost · 88 control accepted
+MOVING · workspace:astrid-dev · 2026-12-21T01:52:38.172654+00:00 → 2026-12-28T01:52:38.172654+00:00
+Partial coverage: banodoco/astrid-dev#5485: undeclared integration base release/18/plan-138; banodoco/astrid-dev#5424: undeclared integration base release/18/plan-138; banodoco/astrid-dev#5415: undeclared integration base release/18/plan-138 (+888 more)
+Output: 2 in-progress · 66 in-review · 0 accepted · 4 live (72 unattributed)
+Flow: unknown
++125 more in review
+Bureaucracy: ratio=889:4
+Effort: unknown wakes · unknown cost · 889 control accepted
 ```
-That `Bureaucracy: 88:4` is the plan's own prediction, measured: 88 accepted control
-changes against 4 accepted deliverable changes is 22:1, far past the 3:1 rule.
+Hand counts: 146 project children, 11 release children, 130 standing reviews (against
+134 pull requests open across the four deliverable repositories), 66 of them created
+inside the window, and 2 branches ahead of their base. `banodoco/astrid-dev` merged
+903 pull requests in the same seven days and the read now counts 889 of them — the
+pagination fix working on the largest list in the fleet.
+
+**`4 live` is now a declaration gap, not a counting one.** An earlier reading
+reported `245 in-review` because closed pull requests were bucketed as standing
+reviews; that is fixed, and the 888 counted coverage errors name the real cause. The
+astrid repositories merge into `release/19/main`, `release/18/plan-138` and friends,
+and `astrid-dev` declares no integration base at all, so `repository_changes` refuses
+to call any of those merges accepted work and lists every one instead of inventing a
+step. Declaring the release bases (`.otto/branch-policy.toml`) is what would turn
+those ~348 deliverable merges into `accepted` and make the `Bureaucracy` ratio read
+true. The reader is honest about this today; the workspace is the thing that is short.
 `release:22` reads UNKNOWN and returns its single lane child.
 
 `astrid-dev` declares no lanes and no dispatch snapshot, so the two narrower zooms
@@ -108,7 +127,7 @@ cannot be read and are refused rather than guessed:
 * with the `[[repos]]` block removed, the same read reports `UNKNOWN` and names the
   missing deliverable source instead of a verdict.
 
-## 5. Findings and live fixes (all inside `otto/pulse.py`)
+## 5. Findings and live fixes (`otto/pulse.py`, except 5 in `otto/surfaces.py`)
 
 1. **A plain read invented a prior instant and emitted a `Changed` alert.** `read_pulse`
    built a previous window unconditionally, so `otto pulse` reported `Changed:
@@ -128,18 +147,28 @@ cannot be read and are refused rather than guessed:
    surface or repository read, so `otto pulse lane:nope` refuses in the time it takes to load
    the workspace instead of after every page. `test_an_unknown_scope_is_refused_before_anything_is_read`
    fails the read outright to pin the order.
-5. **Unbounded lists.** `reviews` now shows five and `+N more in review`; wide alert
+5. **One page per list, so the counts were floors.** `repository_changes` asked for
+   `per_page=100` once: on `banodoco/otto` it reported 64 `live` against 334 merged
+   pull requests in the same window, and on `banodoco/astrid-dev` 88 control merges
+   against its 903. It now walks
+   `pulls?state=all&sort=updated&direction=desc` page by page and stops at the first
+   page whose rows all predate the window, so no history outside the window is
+   fetched; `PAGE_CAP` (20 pages) is a safety net, and reaching it inside the window
+   is the only truncation. When the window closes the list before the list ends, it
+   also reads `pulls?state=open` so reviews that have waited longest are still
+   standing reviews. The same read now reports 241 `live` on `banodoco/otto` and 889
+   control merges on `banodoco/astrid-dev`.
+6. **Unbounded lists.** `reviews` now shows five and `+N more in review`; wide alert
    fields collapse through `_short`.
 
 ## 6. Open findings, not fixed here
 
-* **The read covers one page per list and says so.** `repository_changes` asks for
-  `per_page=100` once and appends `truncated` to coverage. GitHub search counts 334
-  merged pull requests in the same window for `banodoco/otto` against the 64 the read
-  reports, and 352 deliverable merges across the astrid-dev fleet against 4. The
-  counts are declared floors, not totals; `test_surfaces.py` pins the truncation, and
-  the fix belongs in `otto/surfaces.py` with that test.
-* **Attribution is mostly empty on real data.** 62 of otto-dev's 64 `live` pull
+* **The branch list is still one page.** `page('branches')` reads 100 branches and
+  declares `truncated`, because every branch past that needs its own `compare` call.
+  That keeps a permanent coverage error on a busy repository, so `complete` can never
+  be true there. A bound that says which branches it skipped, or a cheaper way to
+  find push-only work, is the next step.
+* **Attribution is mostly empty on real data.** 171 of otto-dev's 241 `live` pull
   requests carry no scope: the dev workspace declares no `.otto/branch-policy.toml`
   and its branches (`feat/…`, `docs/…`) carry no project slug, so every scoped zoom
   reports `0 live`. Honest, but the scoped zooms read thin until the declarations or

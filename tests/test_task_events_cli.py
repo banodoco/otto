@@ -95,9 +95,10 @@ class TaskEventsCliTests(unittest.TestCase):
 
     def test_the_event_ref_is_never_a_branch_and_the_worktree_is_untouched(self):
         before = sorted(p.name for p in self.root.iterdir())
+        branches = git(self.root, "for-each-ref", "--format=%(refname)", "refs/heads")
         self.emit("--task", "A-1", "--kind", "claim", "--actor", "worker")
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
-        self.assertEqual(git(self.root, "branch", "--list", "--format=%(refname:short)"), "main")
+        self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)", "refs/heads"), branches)
         self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)",
                              "refs/otto/tasks"), "refs/otto/tasks/plan-a")
 
