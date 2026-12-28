@@ -7,7 +7,8 @@ It retires no reader and rules nothing: `UP-D3` stays with the owner.
 
 | Item | Identity |
 | --- | --- |
-| Otto code under shadow | `1c4699b5d907c4cc8ce789d87952baa7c70e2451`: #1036 rebased on `origin/main` `3a5d1ba6` (after #1048–#1051). Later commits on the branch change only `dev/projects/unified-pulse-and-task-events/`. |
+| Otto code under shadow | `1c4699b5d907c4cc8ce789d87952baa7c70e2451`: #1036 rebased on `origin/main` `3a5d1ba6` (after #1048–#1051). |
+| Head offered for review | Rebased again, without conflict, on `cdd3be2e` (#1052–#1054: pack CLI, adaptations, guidance, `lead-work-supply` records); the code is at `7aa239c1`, and only this pack's records follow it. `pulse.py`, `surfaces.py`, `dispatch_types.py`, `dispatch_views.py`, `lead_digest.py`, `task_events.py` and `dev/dispatch_rules.py` are byte-identical to `1c4699b5`; `otto --root dev check` and `check_review_limits.py` exit 0, and 158 more targeted tests passed. |
 | Rebase conflict | One, in `otto/declarations.py::_builtin_effects`: #1049 (`P3-4`) removed the `_GateFailure` translation that #1036 edited next to. Kept #1036's `actor` argument; dropped the `try`/`except`. |
 | Reader files | `otto/pulse.py`, `surfaces.py`, `dispatch_types.py`, `records.py` and `relationships.py` are identical to `main`: every `otto pulse` behaviour below is `main`'s. |
 | Astrid consumer | [astrid-dev#6412](https://github.com/banodoco/astrid-dev/pull/6412) head `0737f447`, pin `eff6cda0`. **Merged** 28 Dec 06:19:33Z as `f8bba7f0` (64 checks passed, 6 skipped). `otto.toml`, `.otto/` and `scripts/otto_dev.py` are the same in both commits. |
