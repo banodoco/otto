@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""The ``desloppify`` command declared by the desloppify pack (owner decision D-2).
+
+Offline by construction: it reads JSON and TOML documents from its declared
+state directory and writes JSON documents to the output paths it is given. It
+opens no socket, reads no credential, installs no timer and reads no ambient
+``.desloppify`` policy - every number it reports comes from the documents it was
+pointed at, so the same bytes produce the same result on any machine.
+
+Usage (the one argv shape ``otto.tool_runner`` builds from a trust grant):
+
+    desloppify scan   --root <dir> [--out <path>]...
+    desloppify report --root <dir> [--out <path>]...
+    desloppify board  --root <dir> [--out <path>]...
+
+``--root`` is the declared input root: it is the one option ``otto tool`` binds
+through ``--input-root`` and the only directory a granted run is scoped to.
+``--state`` names the state directory *inside* it, defaulting to ``state`` -
+exactly the directory this pack ships and a workspace vendors beside its
+``otto.toml``. The canonical granted run therefore reads ``state/`` and records
+its result where ``otto check`` reads it::
+
+    otto tool desloppify scan --input-root . \
+        --out .otto/checks/desloppify/objective-score.json
+
+Inputs, relative to the state directory:
+
+    policy.toml    the declared scoring scope: zones, weights and threshold
+    findings.json  the finding ledger the reader normalises
+    board.toml     the declared *projected* sweep board (never written here)
+    items.json     the workspace's own sweep items and the state each is in
+
+Exit status: 0 ok, 2 usage error, 4 the declared data refused (the reason is
+reported, never hidden).
+
+Nothing here writes a board, a policy or a finding: the only paths written are
+the ``--out`` paths the caller declared.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from pathlib import Path, PurePosixPath
+
+#: The three declared operations. ``otto.tool_runner`` runs exactly these.
+OPERATIONS = ("scan", "report", "board")
+
+#: The zone vocabulary and its declared default weights. A state root may
+#: override the weights; it may not invent a zone outside this set.
+ZONES = ("mechanical", "subjective", "holistic", "test")
+DEFAULT_WEIGHTS = {"mechanical": 1, "subjective": 3, "holistic": 5, "test": 2}
+
+#: A finding is *resolved* once it is fixed or explicitly accepted as won't-fix.
+#: ``strict_score`` counts only ``fixed``, so an accepted risk stays visible.
+RESOLVED = ("fixed", "wontfix")
+FIXED = "fixed"
+OPEN = "open"
+
+#: The board's opening and terminal states. Everything between them is declared.
+ENTRY = "triaged"
+TERMINAL = "landed"
+
+#: The state directory a run reads its four declared documents from, relative to
+#: the declared input root. This pack ships it as ``state/`` and a workspace
+#: vendors it unchanged, so the shipped bytes and the read bytes are one copy.
+STATE_DIR = "state"
+
+#: Every document the tool is allowed to read, named so a missing one is
+#: reported against the state directory rather than discovered halfway through.
+INPUTS = ("policy.toml", "findings.json", "board.toml", "items.json")
+
+
+class Refused(Exception):
+    """The declared data refused: exit 4, with the reason on stderr."""
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise Refused(f"desloppify: missing declared input {path}")
+    except OSError as exc:
+        raise Refused(f"desloppify: cannot read {path}: {exc}")
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(_read_text(path))
+    except json.JSONDecodeError as exc:
+        raise Refused(f"desloppify: {path} is not valid JSON: {exc}")
+
+
+def _read_toml(path: Path) -> dict:
+    try:
+        return tomllib.loads(_read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        raise Refused(f"desloppify: {path} is not valid TOML: {exc}")
+
+
+def _round(value: float) -> float:
+    return round(value + 0.0, 1)
+
+
+def policy(state: Path) -> dict:
+    """The declared scoring scope: zones, their weights and the threshold.
+
+    The policy is read from the state directory and nowhere else, so no ambient
+    ``.desloppify`` directory can move a score behind the workspace's back.
+    """
+    data = _read_toml(state / "policy.toml")
+    scoring = data.get("scoring")
+    if not isinstance(scoring, dict):
+        raise Refused("desloppify: policy.toml declares no [scoring] scope")
+    zones = scoring.get("zones")
+    if not isinstance(zones, list) or not zones or not all(z in ZONES for z in zones):
+        raise Refused(f"desloppify: policy.toml zones must be a non-empty subset "
+                      f"of {list(ZONES)}")
+    weights = dict(DEFAULT_WEIGHTS)
+    declared = scoring.get("weights", {})
+    if not isinstance(declared, dict):
+        raise Refused("desloppify: policy.toml weights must be a table")
+    unknown = sorted(set(declared) - set(zones))
+    if unknown:
+        raise Refused(f"desloppify: policy.toml weights an undeclared zone "
+                      f"{unknown[0]!r}")
+    for zone, weight in declared.items():
+        if not isinstance(weight, int) or isinstance(weight, bool) or weight < 1:
+            raise Refused(f"desloppify: weight for {zone!r} must be a positive integer")
+        weights[zone] = weight
+    threshold = scoring.get("threshold", 0.0)
+    if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+        raise Refused("desloppify: policy.toml threshold must be a number")
+    return {"zones": tuple(zones), "weights": weights, "threshold": float(threshold)}
+
+
+def findings(state: Path) -> list[dict]:
+    """The declared finding ledger, normalised to stable, read-only records.
+
+    Each record carries the full source identity (repository and detector,
+    namespaced), the zone it is scored in, its severity and the state it is in.
+    A malformed row is refused by name rather than silently skipped.
+    """
+    raw = _read_json(state / "findings.json")
+    if not isinstance(raw, list):
+        raise Refused("desloppify: findings.json must hold a JSON array of findings")
+    normalised = []
+    for index, row in enumerate(raw):
+        where = f"findings.json[{index}]"
+        if not isinstance(row, dict):
+            raise Refused(f"desloppify: {where} is not a finding table")
+        missing = [key for key in ("id", "repo", "detector", "path", "zone", "state")
+                   if not isinstance(row.get(key), str) or not row[key]]
+        if missing:
+            raise Refused(f"desloppify: {where} is missing {missing[0]!r}")
+        if row["zone"] not in ZONES:
+            raise Refused(f"desloppify: {where} zone {row['zone']!r} is not one of "
+                          f"{list(ZONES)}")
+        if row["state"] not in (OPEN, FIXED, "wontfix"):
+            raise Refused(f"desloppify: {where} state {row['state']!r} is not one of "
+                          f"{[OPEN, FIXED, 'wontfix']}")
+        normalised.append({
+            "id": row["id"],
+            "source_identity": f"{row['repo']}:{row['detector']}",
+            "detector": row["detector"],
+            "path": row["path"],
+            "symbol": str(row.get("symbol", "")),
+            "zone": row["zone"],
+            "severity": str(row.get("severity", "medium")),
+            "state": row["state"],
+        })
+    return sorted(normalised, key=lambda item: item["id"])
+
+
+def score(rows: list[dict], declared: dict) -> dict:
+    """The one scoring core: a zone-weighted coverage score, and nothing else.
+
+    ``objective_score`` is the share of declared weight that is *resolved*
+    (fixed or accepted won't-fix); ``strict_score`` counts only *fixed*, so an
+    accepted risk lowers it. Both are monotonic in the ledger: fixing a finding
+    can only raise them, and a new open finding can only lower them.
+    """
+    weights = declared["weights"]
+    total = sum(weights[row["zone"]] for row in rows)
+    resolved = sum(weights[row["zone"]] for row in rows if row["state"] in RESOLVED)
+    fixed = sum(weights[row["zone"]] for row in rows if row["state"] == FIXED)
+    objective = 100.0 if total == 0 else _round(100 * resolved / total)
+    strict = 100.0 if total == 0 else _round(100 * fixed / total)
+    by_zone = {zone: sum(1 for row in rows if row["zone"] == zone)
+               for zone in declared["zones"]}
+    # ``score`` is the ratchet surface ``otto.checks.evaluate_check`` reads, and
+    # it is the objective score and nothing else: strict coverage stays visible
+    # beside it, so an accepted risk is never hidden behind a single number.
+    return {
+        "score": objective,
+        "strict_score": strict,
+        "overall_score": _round((objective + strict) / 2),
+        "stats": {"total": len(rows),
+                  "open": sum(1 for row in rows if row["state"] == OPEN),
+                  "resolved": sum(1 for row in rows if row["state"] in RESOLVED)},
+        "zone_distribution": by_zone,
+        "threshold": declared["threshold"],
+    }
+
+
+def scan(state: Path) -> dict:
+    """Measure one workspace's objective and strict score from its own ledger."""
+    declared = policy(state)
+    rows = findings(state)
+    measured = score(rows, declared)
+    return {"operation": "scan",
+            "policy": {"zones": list(declared["zones"]), "weights": declared["weights"],
+                       "threshold": declared["threshold"]},
+            **measured,
+            "findings": rows}
+
+
+def report(state: Path) -> dict:
+    """Normalise the pinned structured output into read-only finding records.
+
+    This is the reader's own operation: it hands Otto the full source identity of
+    every finding and where it stands, and nothing else. It admits nothing to
+    ``tasks.md`` - only a guarded Otto intake transition may do that.
+    """
+    rows = findings(state)
+    by_state: dict[str, int] = {}
+    for row in rows:
+        by_state[row["state"]] = by_state.get(row["state"], 0) + 1
+    return {"operation": "report",
+            "records": rows,
+            "counts": {"total": len(rows), "by_state": dict(sorted(by_state.items()))}}
+
+
+def board(state: Path) -> dict:
+    """Project the declared sweep board, refusing one that is not well formed.
+
+    The board is a *projection*: it is read, never written. Four invariants are
+    proved before anything is projected, and each is refused by name - a board
+    that declares itself writable, a transition with no guard, a progression
+    that is not one contiguous guarded chain from the entry state to the one
+    terminal state, and more open items than the declared rolling slots.
+    """
+    data = _read_toml(state / "board.toml")
+    if data.get("writable") is not False:
+        raise Refused("desloppify: board.toml must declare writable = false "
+                      "(a projected board is never written)")
+    statuses = data.get("statuses")
+    moves = data.get("moves")
+    slots = data.get("slots")
+    if not isinstance(statuses, list) or not statuses:
+        raise Refused("desloppify: board.toml declares no [[statuses]]")
+    if not isinstance(moves, list) or not moves:
+        raise Refused("desloppify: board.toml declares no [[moves]]")
+    if not isinstance(slots, int) or isinstance(slots, bool) or slots < 1:
+        raise Refused("desloppify: board.toml slots must be a positive integer")
+
+    names = [status.get("id") for status in statuses]
+    if any(not isinstance(name, str) or not name for name in names) or \
+            len(set(names)) != len(names):
+        raise Refused("desloppify: every status needs a distinct non-empty id")
+    terminal = [status.get("id") for status in statuses if status.get("terminal") is True]
+    if terminal != [TERMINAL]:
+        raise Refused(f"desloppify: board.toml must declare exactly one terminal "
+                      f"status, {TERMINAL!r}")
+    if names[0] != ENTRY:
+        raise Refused(f"desloppify: the board must open at {ENTRY!r}")
+
+    for move in moves:
+        guard = move.get("guard")
+        if not isinstance(guard, str) or not guard:
+            raise Refused(f"desloppify: move {move.get('id')!r} carries no guard "
+                          "(every fence is guarded)")
+    if len(moves) != slots:
+        raise Refused(f"desloppify: {len(moves)} fences for {slots} rolling slots; "
+                      "one guarded fence per slot is required")
+
+    # One contiguous chain: move N's target is move N+1's origin, the chain
+    # covers every declared status exactly once, and it ends at the terminal.
+    progression = [names[0]]
+    for move in moves:
+        if move.get("from") != progression[-1]:
+            raise Refused(f"desloppify: move {move.get('id')!r} leaves "
+                          f"{progression[-1]!r}, not {move.get('from')!r}")
+        progression.append(move.get("to"))
+    if progression != names:
+        raise Refused(f"desloppify: the guarded progression {progression} does not "
+                      f"cover the declared statuses {names}")
+
+    raw_items = _read_json(state / "items.json")
+    if not isinstance(raw_items, list):
+        raise Refused("desloppify: items.json must hold a JSON array of items")
+    counts = {name: 0 for name in names}
+    for index, item in enumerate(raw_items):
+        declared_state = item.get("state") if isinstance(item, dict) else None
+        if declared_state not in counts:
+            raise Refused(f"desloppify: items.json[{index}] state "
+                          f"{declared_state!r} is not a declared status")
+        counts[declared_state] += 1
+    open_items = sum(count for name, count in counts.items() if name != TERMINAL)
+    if open_items > slots:
+        raise Refused(f"desloppify: {open_items} items are open across {slots} rolling "
+                      "slots; the board refuses more work than it can carry")
+
+    return {"operation": "board",
+            "writable": False,
+            "slots": slots,
+            "entry": ENTRY,
+            "terminal": TERMINAL,
+            "progression": names,
+            "fences": [{"id": move["id"], "from": move["from"], "to": move["to"],
+                        "guard": move["guard"], "slot": move.get("slot")}
+                       for move in moves],
+            "counts": counts,
+            "open": open_items,
+            "free_slots": slots - open_items}
+
+
+def state_root(root: str, state: str) -> Path:
+    """The one state directory a run reads, always resolved under the input root.
+
+    ``--state`` is a relative path by construction: an absolute one, or one that
+    climbs out with ``..``, would let an argv read a directory the run never
+    declared, so it is refused as a usage error instead. ``.`` is the input root
+    itself, so a hand run can point the tool straight at a state directory
+    without naming a second root.
+    """
+    if not str(state).strip():
+        raise ValueError("--state must not be empty")
+    relative = PurePosixPath(state)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"--state must be a relative path inside the input root: {state!r}")
+    return Path(root, *relative.parts)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="desloppify", add_help=True)
+    parser.add_argument("operation", choices=OPERATIONS)
+    parser.add_argument("--root", "--input-root", dest="root", default=".",
+                        help="the declared input root (otto tool passes --root)")
+    parser.add_argument("--state", default=STATE_DIR,
+                        help=f"the state directory inside it (default: {STATE_DIR})")
+    parser.add_argument("--out", action="append", default=[])
+    args = parser.parse_args(argv)
+
+    try:
+        state = state_root(args.root, args.state)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        result = {"scan": scan, "report": report, "board": board}[args.operation](state)
+    except Refused as exc:
+        print(exc, file=sys.stderr)
+        return 4
+
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    for target in args.out:
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    summary = {"operation": args.operation, "outputs": list(args.out)}
+    if args.operation == "scan":
+        summary["score"] = result["score"]
+        summary["strict_score"] = result["strict_score"]
+    elif args.operation == "board":
+        summary["progression"] = result["progression"]
+        summary["fences"] = len(result["fences"])
+        summary["free_slots"] = result["free_slots"]
+    else:
+        summary["records"] = result["counts"]["total"]
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
