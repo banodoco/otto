@@ -6,7 +6,10 @@ Run from the exact candidate checkout:
 The corrected Plan 113 package inputs at 461ca5bc768c24882a363f95ff5c7a7e9239a3b3
 are unchanged by this test's commit. The first wheel is a deliberately synthetic
 older fixture (0.0.0.dev11306), not a historical release. Its only source
-differences from the candidate are the five exact substitutions below.
+differences from the candidate are the six exact substitutions below. The
+tasks.md substitution restores the pre-task-event 6-column pack (with a
+committed ``Progress`` column), so the upgrade observes a genuinely historical
+workspace, not one this candidate would have written.
 The second wheel is the unmodified candidate (the current version at that source identity).
 Both are built in scratch, identified by input-tree and wheel SHA-256, and
 installed by hash-pinned requirements in one isolated venv. Wheel digests
@@ -34,7 +37,7 @@ import venv
 from otto import __version__
 from otto.config import load_workspace
 from otto.records import load_records
-from otto.templates import create_project
+from otto.templates import PACKAGE_ROOT, check_pack_shape, create_project
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -62,6 +65,14 @@ OLD_DELTAS = (
      '    if not report:\n'
      '        raise EmptyActorReport(f"{case.id}: empty actor report; no behavioral verdict")\n',
      ""),
+    # The pre-task-event pack committed execution state in a Progress column.
+    # Revert the candidate template so the fixture's workspace is genuinely
+    # historical and the upgrade proves the column is read, not rewritten.
+    ("templates/project/tasks.md",
+     "| Task / outcome | Route | Depends on | Scope | Focused proof |\n"
+     "| --- | --- | --- | --- | --- |\n| | | | | |",
+     "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+     "| --- | --- | --- | --- | --- | --- |\n| | | | | | |"),
 )
 
 
@@ -664,6 +675,39 @@ class StarterUpgradeTests(unittest.TestCase):
                   f"all {len(authored)} workspace entries byte/link-identical "
                   f"sha256={digest(snapshot(workspace))}; creation version retained")
 
+
+    def test_new_workspace_uses_five_column_pack(self):
+        # The current pin writes a 5-column pack: execution state lives on the
+        # plan's task event ref, so a new pack commits no Progress column. A
+        # blank or valid 5-column pack checks clean, and a new pack that adds
+        # the column is refused -- while the historical 6-column pack above is
+        # still read (its cell is the starting value until an event overrides).
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "otto.toml").write_text(
+                'version = 1\n[workspace]\nname = "fresh"\nskill_namespace = "fresh-"\n'
+                '[kinds.project]\nname = "projects"\nfolder = "projects"\n', encoding="utf-8")
+            (root / "projects").mkdir()
+            tasks = create_project(load_workspace(root), "sample",
+                                   title="Fresh sample") / "tasks.md"
+            fresh = tasks.read_text(encoding="utf-8")
+            self.assertIn("| Task / outcome | Route | Depends on | Scope | Focused proof |\n", fresh)
+            self.assertIn("| | | | | |", fresh)
+            self.assertNotIn("Progress", fresh)
+            workspace = load_workspace(root)
+            records = load_records(workspace)
+            self.assertEqual(check_pack_shape(workspace, records), [])
+            self.assertEqual(check_pack_shape(workspace, records, base_packs={}), [])
+            tasks.write_text(fresh.replace(
+                "| | | | | |", "| A-1 Build | N | — | library | focused test |"),
+                encoding="utf-8")
+            self.assertEqual(check_pack_shape(workspace, records, base_packs={}), [])
+            tasks.write_text(fresh.replace(
+                "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+                "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
+                "| A-1 Build | N | — | library | focused test | [ ] |"), encoding="utf-8")
+            (error,) = check_pack_shape(workspace, records, base_packs={})
+            self.assertIn("new Progress column", error)
 
     def test_pre_f6_front_door_reviewed_upgrade(self):
         with tempfile.TemporaryDirectory(prefix="otto-pre-f6-review-") as directory:
