@@ -151,6 +151,29 @@ Every scope reduces evidence for itself; a parent never sums its children's
 totals, and `children` carries one already-reduced report per child so a reader
 can descend without re-reading anything.
 
+## The Hub portfolio
+
+On a Hub workspace, one whose `[kinds.workspace]` records name each member's
+`Repository` and `Otto root`, one command reads every workspace at once:
+
+```sh
+otto --root <hub> pulse portfolio [--for <role>] [--window <w>] [--full] [--json]
+```
+
+- Each repository is read once, by one workspace, so no merge is counted twice.
+  The Hub's own row counts only the Hub repository, and each ask appears once.
+- A member that cannot be synced, loaded or read is an `UNREAD` row with the
+  reason, and the totals read as `≥N`.
+- Editorial pieces still active or queued are counted as pieces, not as projects.
+- Member code runs only from checkouts Otto manages under
+  `~/.cache/otto/portfolio`, reset to each repository's default branch. A record
+  in `workspaces/` that differs from the Hub's default branch is not read.
+- Host-local adherence records are not in those checkouts, so unless
+  `OTTO_CONTROL_DIR` names one the read reports `no adherence record`.
+
+The default render fits 45 lines. `--json` emits `otto.pulse.portfolio/1` under
+100 KB with a count of anything left out; `--json --full` leaves nothing out.
+
 ## The four axes
 
 Each scope reports four orthogonal axes, so throughput is never confused with
