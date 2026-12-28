@@ -38,7 +38,7 @@ from .core.task_text import (
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .records import Record, RecordBatch, _read_source, load_records
-from .task_events import projection_violations
+from .task_events import STATUS_COLUMN, refuse_committed_execution_projections
 
 
 def _resource_root(module_file: Path) -> Path:
@@ -853,9 +853,18 @@ def _historical(workspace: Workspace, packs: tuple[Record, ...], commit: str
     return found
 
 
+def _base_tasks(root: Path, commit: str, plan_path: str) -> str | None:
+    """The base revision's ``tasks.md`` beside ``plan_path``, or ``None`` if absent."""
+    path = (PurePosixPath(plan_path).parent / "tasks.md").as_posix()
+    if not _git(root, "ls-tree", "--name-only", commit, "--", path).strip():
+        return None
+    return _git(root, "show", f"{commit}:./{path}")
+
+
 def _record_errors(workspace: Workspace, source: SourceLocation,
                    manifest: TemplateManifest, shape: CommonShape | None = None, *,
-                   strict_tasks: bool = False) -> list[LocatedError]:
+                   strict_tasks: bool = False, base_tasks: str | None = None,
+                   new_pack: bool = False) -> list[LocatedError]:
     errors = []
     authored = PurePosixPath(source.path).parent
     pack = (workspace.root / authored).resolve()
@@ -890,19 +899,26 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
         for name, required in (("plan.md", shape.plan_headings), ("inputs.md", shape.inputs_headings)):
             heading_errors(name, document(name, True), required, "common pack")
         tasks = document("tasks.md", True)
+        task_header = shape.task_header
         if tasks is not None:
             header = next(_tables(tasks), None)
             if header is None:
                 errors.append(LocatedError(source, "common pack: no task table; start the file's first table with the template's header row."))
+            elif header[0] == (*shape.task_header, STATUS_COLUMN):
+                task_header = header[0]  # a historical pack's committed status column
             elif header[0] != shape.task_header:
                 errors.append(LocatedError(SourceLocation((authored / "tasks.md").as_posix(), header[1]),
                                            "common pack: the first table's header row differs from the template's; copy it exactly."))
 
         rows = ()
         if tasks is not None:
-            errors.extend(projection_violations(tasks, (authored / "tasks.md").as_posix()))
+            # A workspace whose own common pack commits the column keeps it.
+            inherits = STATUS_COLUMN not in shape.task_header
+            errors.extend(refuse_committed_execution_projections(
+                tasks, (authored / "tasks.md").as_posix(),
+                base_text=base_tasks if inherits else None, new_pack=new_pack and inherits))
             try:
-                rows = read_task_rows(tasks, shape.task_header,
+                rows = read_task_rows(tasks, task_header,
                                       path=(authored / "tasks.md").as_posix())
             except LocatedError as exc:
                 # A task table cut from its rows by a blank line is a refusal at
@@ -1012,11 +1028,17 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 ("kinds", record.ref.kind) in workspace.source_map.locations
                 and "pack_templates" not in workspace.paths
             )
-            if strict_tasks or selection.explicit or (history is not None and previous is None):
+            new_pack = history is not None and previous is None
+            if strict_tasks or selection.explicit or new_pack:
                 manifest = _selected_manifest(templates, selection.name, "project", selection.location)
-                selected.append((source, manifest, strict_tasks))
+                base_tasks = None
+                if previous is not None and commit is not None:
+                    base_tasks = _base_tasks(workspace.root, commit, previous.path)
+                selected.append((source, manifest, strict_tasks, base_tasks, new_pack))
         except LocatedError as exc:
             errors.append(exc)
+        except (OSError, ValueError) as exc:
+            errors.append(LocatedError(source, f"cannot compare tasks.md with the base: {exc}"))
 
     if selected:
         try:
@@ -1024,9 +1046,10 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
         except LocatedError as exc:
             errors.append(exc)
         else:
-            for source, manifest, strict_tasks in selected:
+            for source, manifest, strict_tasks, base_tasks, new_pack in selected:
                 errors.extend(_record_errors(workspace, source, manifest, shape,
-                                             strict_tasks=strict_tasks))
+                                             strict_tasks=strict_tasks,
+                                             base_tasks=base_tasks, new_pack=new_pack))
     errors.sort(key=lambda error: (error.source.path, error.source.line, error.message))
     return [str(error) for error in errors]
 
@@ -1073,13 +1096,13 @@ def _seed_referenced_tasks(tasks: str, manifest: TemplateManifest,
     if not missing:
         return tasks
     header, line, rows = next(_tables(tasks))
-    if header[0] not in {"Task / outcome", "Task", "Unit / outcome", "Unit"} or "Progress" not in header:
+    if header[0] not in {"Task / outcome", "Task", "Unit / outcome", "Unit"}:
         _error(manifest.location,
                f"template {manifest.name}: cannot seed referenced tasks in this common task table")
     seed = []
     for task in missing:
         fields = {"Route": "—", "Depends on": "—", "Scope": "Pending definition",
-                  "Focused proof": "Pending definition", "Progress": "[ ]"}
+                  "Focused proof": "Pending definition", STATUS_COLUMN: "[ ]"}
         cells = [f"{task} Define the standing task"] + [fields.get(column, "") for column in header[1:]]
         seed.append("| " + " | ".join(cells) + " |\n")
     lines = tasks.splitlines(keepends=True)

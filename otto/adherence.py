@@ -170,7 +170,7 @@ class Subagent:
     file (``"unknown"`` when that file could not be read); ``check`` is the
     verdict of comparing the two, one of :data:`SUBAGENT_CHECKS`. Only ``ok``
     passes: a ``mismatch`` or ``unknown`` check fails the whole tick ``MISSED``, so
-    a subagent that silently ran on the wrong model can never read green.
+    a subagent that silently ran on the wrong model can never read ``SERVED``.
 
     ``started`` and ``ended`` are the instants that worker ran, as the wake read
     them back (``None`` when the wake could not place it in time). Both, when
@@ -343,7 +343,7 @@ class Tick:
         ``ok`` that is missing or not a boolean fails rather than defaulting to
         ``True``, and an executed outcome is re-validated for its model id, prompt
         digest, byte count and layer markers, so a record edited to drop a field
-        can no longer read green on its own word.
+        can no longer read ``SERVED`` on its own word.
         """
         markers = data.get("markers")
         reasons = data.get("reasons")
@@ -534,7 +534,7 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
 
     if artifact_at is not None and not isinstance(artifact_at, str):
         # A caller-supplied artifact fact that is not a stamp is a failure, not a
-        # value to drop: dropping it would read the lane green on no evidence.
+        # value to drop: dropping it would read the lane ``SERVED`` on no evidence.
         problems.append("artifact_at_invalid")
 
     return Tick(
@@ -654,7 +654,7 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
                     cell.update(state=MISSED, reason="failed")
                 elif tick.outcome == "unknown":
                     # An outcome the writer could not classify proves nothing: a
-                    # record that says "unknown" never reads green.
+                    # record that says "unknown" never reads ``SERVED``.
                     cell.update(state=MISSED, reason="outcome_unknown")
                 else:
                     cell.update(state=SERVED)

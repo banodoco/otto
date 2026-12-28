@@ -74,6 +74,11 @@ def branch_in_scope(branch: str, slug: str) -> bool:
                               for prefix in (slug, f'lane/{slug}', f'project/{slug}'))
 
 
+def policy_claims(policy, base: str, branch: str, trunk: str = 'main') -> bool:
+    """Whether a project's non-trunk branch policy claims a PR by base or head."""
+    return policy.base != trunk and (policy.matches(base) or policy.matches(branch))
+
+
 def repository_changes(repository, read, *, since, end, graph, proofs, policies=None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
@@ -94,7 +99,7 @@ def repository_changes(repository, read, *, since, end, graph, proofs, policies=
         if task:
             return task, assigned.get(graph.project_of(task))
         scopes = [scope for scope, policy in assigned.items()
-                  if policy.base != trunk and (policy.matches(base) or policy.matches(branch))]
+                  if policy_claims(policy, base, branch, trunk)]
         if not scopes:
             scopes = [scope for scope in (*graph.project_tasks, *graph.lane_projects)
                       if branch_in_scope(branch, scope.partition(':')[2])]

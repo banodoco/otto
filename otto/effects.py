@@ -454,15 +454,18 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
         _cell_value(suffix)
 
     def change(cells):
-        value = cells[column]
-        if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
-            raise ValueError("tick requires a leading [ ] or [x]")
-        return {column: ("[x]" + value[3:] if suffix is None
-                         else "[x]" + (" " + suffix if suffix else ""))}
+        return {column: _ticked_cell(cells[column], suffix)}
 
     return _row_effect(root, path, header, key, key_column, task_id, (column,),
                        change, "tick row", section=section,
                        heading_level=heading_level, match=match)
+
+
+def _ticked_cell(value: str, suffix: str | None) -> str:
+    """``value`` with its leading box ticked, keeping the tail unless replaced."""
+    if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
+        raise ValueError("tick requires a leading [ ] or [x]")
+    return "[x]" + value[3:] if suffix is None else "[x]" + (" " + suffix if suffix else "")
 
 
 def _repository_name(repo):

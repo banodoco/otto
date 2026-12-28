@@ -4,6 +4,10 @@ Execution state (claims, ticks, holds, route overrides, board links, evidence)
 changes far more often than the plan does, so it lives on its own Git ref
 instead of in committed ``tasks.md`` edits or a rewrite-on-save document.
 
+A card's status (the cell ``tasks.md`` historically kept under ``Progress``) is
+the event field ``meta.status``. New packs have no ``Progress`` column; a pack
+that still has one is read as the starting value until an event overrides it.
+
 * **One ref per plan, one blob.** The ref's tip is a commit whose tree holds
   ``events.jsonl``; each write is a child commit that appends lines. Existing
   lines are copied byte for byte, so unknown fields and unknown kinds written by
@@ -18,9 +22,10 @@ instead of in committed ``tasks.md`` edits or a rewrite-on-save document.
   in the order the compare-and-swap accepted it, never by clock time.
 
 Readers overlay the local ref onto ``tasks.md`` when it exists
-(:func:`live_task_states`) and behave as before when it does not. Overlaid status
-carries :data:`PROJECTION_MARKER` so :func:`projection_violations` can refuse it
-if it is copied back into ``tasks.md``.
+(:func:`live_task_states`) and behave as before when it does not. Status
+generated from a bare tick carries :data:`PROJECTION_MARKER`;
+:func:`refuse_committed_execution_projections` refuses it, and a new committed
+``Progress`` column, in ``tasks.md``.
 """
 from __future__ import annotations
 
@@ -35,7 +40,8 @@ import subprocess
 from typing import Any
 import uuid
 
-from .core.task_text import LocatedError, SourceLocation, TaskRow, live_lines
+from .core.task_text import (LocatedError, SourceLocation, TaskRow, _TASK_HEADERS, _tables,
+                             live_lines)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -54,14 +60,18 @@ __all__ = [
     "overlay_progress",
     "overlay_brief_rows",
     "overlay_task_rows",
+    "card_status",
     "projection_violations",
+    "refuse_committed_execution_projections",
 ]
 
 SCHEMA_VERSION = 1
 REF_PREFIX = "refs/otto/tasks/"
 EVENTS_BLOB = "events.jsonl"
-KINDS = ("claim", "tick", "untick", "hold", "unhold",
+KINDS = ("claim", "release", "tick", "untick", "hold", "unhold",
          "route_override", "board_ref", "evidence")
+#: The committed column the event ref replaces.
+STATUS_COLUMN = "Progress"
 #: Written into every status cell generated from an event ref.
 PROJECTION_MARKER = "otto:task-event-projection"
 
@@ -163,6 +173,10 @@ def _validate_new(event: TaskEvent) -> None:
         raise TaskEventError("task event commit must be 7 to 64 lowercase hex digits")
     if event.kind == "board_ref" and not event.board:
         raise TaskEventError("a board_ref event needs a board")
+    status = (event.meta or {}).get("status")
+    if status is not None and (not isinstance(status, str) or not status.strip()
+                               or any(c in status for c in "\r\n|")):
+        raise TaskEventError("task event meta.status must be one nonempty table cell")
     try:
         event.to_line()
     except (TypeError, ValueError) as exc:
@@ -385,8 +399,10 @@ class TaskEventStore:
 class TaskState:
     """One task's state as the log leaves it.
 
-    ``done`` is ``None`` until a ``tick`` or ``untick`` is recorded, and ``route``
-    is ``None`` without a standing override: readers then keep ``tasks.md``.
+    ``done`` is ``None`` until a ``tick``, ``untick`` or status is recorded,
+    ``status`` until an event carries ``meta.status`` (a later tick, untick or
+    release without one clears it), and ``route`` is ``None`` without a standing
+    override: readers then keep ``tasks.md``.
     """
 
     task_id: str
@@ -398,6 +414,7 @@ class TaskState:
     claimer: str | None = None
     board_ref: str | None = None
     last_event_ts: str | None = None
+    status: str | None = None
 
 
 def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
@@ -408,13 +425,19 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
         if event.event_id in seen:
             continue
         seen.add(event.event_id)
+        meta = event.meta or {}
+        state = states.get(event.task_id) or TaskState(event.task_id)
         changes: dict[str, Any] = {"last_event_ts": event.ts}
         if event.kind == "claim":
-            changes["claimer"] = event.actor
+            changes["claimer"] = meta.get("holder") or event.actor
+        elif event.kind == "release":
+            changes.update(claimer=None, status=None)
+            if state.status is not None:  # its box came from the released status
+                changes["done"] = None
         elif event.kind == "tick":
-            changes.update(done=True, commit=event.commit)
+            changes.update(done=True, commit=event.commit, status=None)
         elif event.kind == "untick":
-            changes.update(done=False, commit=None)
+            changes.update(done=False, commit=None, status=None)
         elif event.kind == "hold":
             changes.update(held=True, hold_reason=event.reason)
         elif event.kind == "unhold":
@@ -423,7 +446,9 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
             changes["route"] = event.route or None
         elif event.kind == "board_ref":
             changes["board_ref"] = event.board
-        state = states.get(event.task_id) or TaskState(event.task_id)
+        status = meta.get("status")
+        if isinstance(status, str):
+            changes.update(status=status, done=status.lstrip().lower().startswith("[x]"))
         states[event.task_id] = replace(state, **changes)
     return states
 
@@ -431,12 +456,14 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
 # --------------------------------------------------------------------------- #
 # Bridge to tasks.md readers
 # --------------------------------------------------------------------------- #
-def live_task_states(directory, plan: str) -> dict[str, TaskState] | None:
+def live_task_states(directory, plan: str, *,
+                     until: datetime | None = None) -> dict[str, TaskState] | None:
     """States from the local event ref of the repository holding ``directory``.
 
     ``None`` when there is nothing to overlay: no repository, no ref, or a name
     that cannot name a ref. A ref that exists but cannot be read raises
     :class:`TaskEventError` rather than silently showing stale ``tasks.md``.
+    ``until`` keeps only events recorded at or before that instant.
     """
     if not directory or not _PLAN.fullmatch(plan or "") or plan.endswith(".lock"):
         return None
@@ -445,11 +472,21 @@ def live_task_states(directory, plan: str) -> dict[str, TaskState] | None:
         oid = store.head()
     except OSError:
         return None
-    return None if oid is None else project_task_states(store.read(oid))
+    if oid is None:
+        return None
+    events = store.read(oid)
+    if until is not None:
+        try:
+            events = [e for e in events if datetime.fromisoformat(e.ts) <= until]
+        except (TypeError, ValueError) as exc:
+            raise TaskEventError(f"{store.ref}: unreadable task event ts: {exc}") from exc
+    return project_task_states(events)
 
 
 def overlay_progress(cell: str, state: TaskState, plan: str) -> str:
-    """``cell`` unchanged when it already agrees, else a marked generated status."""
+    """The recorded status; else ``cell`` unless a tick or untick disagrees with it."""
+    if state.status is not None:
+        return state.status
     if state.done is None or state.done == cell.lstrip().lower().startswith("[x]"):
         return cell
     commit = f" commit:{state.commit}" if state.done and state.commit else ""
@@ -463,8 +500,9 @@ def overlay_brief_rows(rows: Mapping[str, dict], states: Mapping[str, TaskState]
     result = dict(rows)
     for task_id in result.keys() & states.keys():
         state, row = states[task_id], dict(result[task_id])
-        if state.done is not None:
+        if state.done is not None or state.status is not None:
             row["raw_status"] = overlay_progress(row["raw_status"], state, plan)
+        if state.done is not None:
             row["done"] = state.done
         for key in ("commit", "route", "claimer", "board_ref"):
             value = getattr(state, key)
@@ -484,6 +522,40 @@ def overlay_task_rows(rows: tuple[TaskRow, ...], states: Mapping[str, TaskState]
             row, progress=overlay_progress(row.progress, state, plan),
             route=state.route or row.route)
         for row in rows)
+
+
+def card_status(cell: str | None, state: TaskState | None, plan: str) -> str:
+    """One card's current status: the event ref over the committed cell, if any."""
+    cell = "[ ]" if cell is None else cell
+    return cell if state is None else overlay_progress(cell, state, plan)
+
+
+def _status_column_line(tasks_text: str) -> int | None:
+    """The line of the first task table that commits a status column."""
+    for header, line, _ in _tables(tasks_text):
+        if header[0] in _TASK_HEADERS and STATUS_COLUMN in header:
+            return line
+    return None
+
+
+def refuse_committed_execution_projections(
+        tasks_text: str, path: str = "tasks.md", *, base_text: str | None = None,
+        new_pack: bool = False) -> list[LocatedError]:
+    """Refuse execution state newly committed into ``tasks.md``.
+
+    Generated status is always refused. A ``Progress`` column is refused in a
+    new pack, or when the base revision's table (``base_text``) had none; a
+    historical pack keeps the column it already had.
+    """
+    errors = projection_violations(tasks_text, path)
+    line = _status_column_line(tasks_text)
+    if line is not None and (new_pack or (base_text is not None
+                                          and _status_column_line(base_text) is None)):
+        errors.append(LocatedError(SourceLocation(path, line), (
+            f"new {STATUS_COLUMN} column: execution state lives on {REF_PREFIX}<plan>, "
+            "not in tasks.md; remove the column and record it with "
+            "`otto task-events emit`")))
+    return errors
 
 
 def projection_violations(tasks_text: str, path: str = "tasks.md") -> list[LocatedError]:

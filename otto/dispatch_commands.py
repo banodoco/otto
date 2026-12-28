@@ -3,6 +3,8 @@
 The workspace supplies authenticated input records, ref/evidence observations
 and registered effects. The only task reader is TD-7. The only custody writer
 boundary is TD-2b; the command never opens its index or a second send store.
+Each confirmed reservation, release and acceptance is then recorded on the
+plan's task event ref (``refs/otto/tasks/<plan>``), never in ``tasks.md``.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -26,11 +28,14 @@ from .dispatch_ports import (DecisionAuthorityPort, PromotionPort, ProofPortAdap
     command_port, read_wire_payload, resolve_actor, resolve_sender)
 from .dispatch_state import read_dispatch
 from .dispatch_types import ActorKey, DispatchSnapshot, EventRef, CapacityReceipt, canonical_task, frozen
+from .task_events import TaskEventStore, new_event
 from .transitions import Effect, Gate, Decision
 from .send import SendSpec, Destination, content_digest
 
 SOURCE = "dispatch command"
 COMMANDS = {"task-claim", "task-accept", "task-release"}
+#: The task event each confirmed custody move records.
+_TASK_EVENTS = {"reserved": "claim", "released": "release", "merged": "tick"}
 
 
 def require(test, code, detail):
@@ -847,25 +852,25 @@ def claim_effects(session, plan):
                         "custody-conflict", "chatless reservation remains unresolved")
                 return "reservation " + event.event_id if first else None
         effect = Effect("guarded chatless reservation", "post", lambda: preflight(preview), apply)
-    return (effect, *projection_effects(session, "reserved", eid, note, holder=plan.holder))
+    return (effect, *task_event_effects(session, "reserved", eid, note, holder=plan.holder))
 
 
-def projection_effects(session, kind, eid, note="", holder=None):
+def task_event_effects(session, kind, eid, note="", holder=None):
+    """Record one confirmed custody move on the plan's task event ref."""
     if session.state is None or session.state.card is None:
         return ()
-    registration = session.ports.manifest.bindings.get("projection")
-    require(registration in session.ports.rules, "projection-unavailable", "workspace projection binding required")
-    prepare = session.ports.rules[registration](session.invocation)
-    require(callable(prepare), "projection-unavailable", "registered projection effect factory required")
+    project, task_id = session.task.removeprefix("task:").split("/")
+    store = TaskEventStore(session.invocation.root, project)
+    event_id = f"dispatch:{kind}:{eid}"
     text = ("notes before claim on reservation " + eid + "; holder: " + holder.ref
             if kind == "reserved" and note else "")
     if kind == "released" and note:
         text = "notes on release " + eid
-    planned = prepare(session.invocation, session.task, kind, eid, text)
+    def needed():
+        return all(event.event_id != event_id for event in store.read())
     def apply():
         current, event = visible_event(session, eid, kind)
-        # A replay of an old event must not overwrite a later holder's
-        # generated record. The workspace owns the exact row effect.
+        # A replay of an old event must not override a later holder's state.
         if current.state is None or current.state.card is None:
             return None
         if kind == "reserved" and current.state.attempt != event.attempt:
@@ -875,8 +880,25 @@ def projection_effects(session, kind, eid, note="", holder=None):
             return None
         if kind == "merged" and current.state.lifecycle != "done":
             return None
-        return planned.apply()
-    return (Effect("project confirmed " + kind, "change", lambda: preflight(planned), apply),)
+        if not needed():
+            return None
+        meta = {"attempt": event.attempt}
+        commit = reason = None
+        if kind == "reserved":
+            meta["holder"] = holder.ref
+        elif kind == "released":
+            reason = event.data["reason"]
+        else:
+            commit = event.data["head"]
+            meta["status"] = f"[x] [MERGED]({event.data['verified_closure_receipt']})"
+        if text:
+            meta["note"] = text
+        store.append_with_retry([new_event(
+            project, task_id, _TASK_EVENTS[kind], event.actor.ref, commit=commit,
+            reason=reason, meta=meta, event_id=event_id,
+            ts=event.evidence.created_at.isoformat())])
+        return store.ref
+    return (Effect(f"record {_TASK_EVENTS[kind]} on {store.ref}", "change", needed, apply),)
 
 
 def release_effects(session, plan):
@@ -892,7 +914,7 @@ def release_effects(session, plan):
                 reconcile_post(current, effect, spec)
                 return None
         return (Effect("reconcile original release", "post", lambda: preflight(effect), reconcile),
-                *projection_effects(session, "released", plan.replay.event_id,
+                *task_event_effects(session, "released", plan.replay.event_id,
                                     note=bool(plan.replay.data["notes"])))
     board, payload = plan.request
     eid = payload["event_id"]
@@ -931,7 +953,7 @@ def release_effects(session, plan):
                     "custody-conflict", "release result not confirmed")
             return "release " + event.event_id if old is None else None
     return (Effect("guarded release", "post", lambda: preflight(initial[2]), apply),
-            *projection_effects(session, "released", eid, note=bool(payload["data"]["notes"])))
+            *task_event_effects(session, "released", eid, note=bool(payload["data"]["notes"])))
 
 
 def acceptance_request(session, plan):
@@ -1012,7 +1034,7 @@ def acceptance_effects(session, plan):
                       lambda r=repo: advance(repository=r)) for repo in sorted(initial))
     return (*promotions, Effect("guarded MERGED", "post",
                               lambda: preflight(original[3]) or True, lambda: advance(close=True)),
-            *projection_effects(session, "merged", eid))
+            *task_event_effects(session, "merged", eid))
 
 
 def register_command_decisions(registry):

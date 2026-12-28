@@ -1859,15 +1859,17 @@ def _record_field(record, names):
     return None
 
 
-def dependencies_from_canonical(batch, task_texts=None):
+def dependencies_from_canonical(batch, task_texts=None, *, task_states=None):
     """Project current dependency facts from canonical records and task rows.
 
     Keep record identities kind-qualified and resolve task ownership before
     joining state, release and pin. Multiple possible owners or releases
     remain unknown; neither record order nor a stale record value breaks ties.
     """
+    from .task_events import overlay_task_rows
     from .templates import read_task_rows
 
+    task_states = task_states or {}
     records = sorted(getattr(batch, "records", ()) or (),
                      key=lambda r: (str(r.ref), r.source.path, r.source.line))
     edges = list(getattr(batch, "relationships", ()) or ())
@@ -1963,7 +1965,8 @@ def dependencies_from_canonical(batch, task_texts=None):
     for key, body in sorted(pack_texts.items()):
         if key in unreadable:
             continue
-        for row in read_task_rows(body):
+        for row in overlay_task_rows(read_task_rows(body), task_states.get(key, {}),
+                                     Path(key).parent.name):
             if not row.task_id:
                 continue
             definitions.setdefault(row.task_id, {}).setdefault(key, []).append(row)
@@ -2095,7 +2098,8 @@ def canonical_dependencies(root):
         batch = load_records(workspace)
     except Exception:
         return None
-    task_texts = {}
+    from .task_events import live_task_states
+    task_texts, task_states = {}, {}
     for record in batch.records:
         directory = Path(record.source.path).parent
         candidate = Path(workspace.root) / directory / "tasks.md"
@@ -2111,9 +2115,10 @@ def canonical_dependencies(root):
             continue
         try:
             task_texts[key] = candidate.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
+            task_states[key] = live_task_states(candidate.parent, directory.name) or {}
+        except (OSError, ValueError):
             task_texts[key] = None
-    return dependencies_from_canonical(batch, task_texts=task_texts)
+    return dependencies_from_canonical(batch, task_texts=task_texts, task_states=task_states)
 
 
 def _blank_entry(role, session):

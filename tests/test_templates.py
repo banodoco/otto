@@ -537,6 +537,16 @@ class GitHistoryTests(TemplateFixture):
         self.assertEqual(self.git("status", "--porcelain"), before_status)
         self.assertEqual(self.git("diff", "--cached", "--binary"), before_diff)
 
+    def test_a_new_pack_may_not_commit_a_status_column(self):
+        self.pack()
+        base = self.init()
+        self.pack("beta")
+        self.write("items/beta/tasks.md",
+                   "# Tasks\n\n| Task | State | Progress |\n| --- | --- | --- |\n"
+                   "| **LOOP-1** standing | Open | [ ] |\n")
+        (error,) = self.check(base=base)
+        self.assertIn("items/beta/tasks.md:3: new Progress column", error)
+
     def test_same_path_removed_selector_and_explicit_switch(self):
         self.pack(template="loop", rounds=True)
         base = self.init()

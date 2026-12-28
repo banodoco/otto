@@ -23,13 +23,15 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..git import git_result
 from ..policies import BranchPolicy
-from ..surfaces import branch_in_scope
+from ..surfaces import branch_in_scope, policy_claims
 from ..repos import RepositoryRegistry, UnlistedRepository
+from ..task_events import (REF_PREFIX, TaskEventError, live_task_states,
+                           overlay_task_rows)
 
 
 __all__ = [
@@ -588,10 +590,11 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     still resolves the right one: the baseline at the window's start, the tip at
     ``now``. Reading the tip at ``now`` rather than at ``ref`` itself is what keeps
     ``otto task pulse --at <t>`` honest: a card completed after ``<t>`` is not in
-    ``<t>``'s window. Each side is then read with the one card-row reader, and the
-    two are reported side by side: ``+N new`` cards sit beside ``+M done`` so that
-    adding work can never masquerade as a regression. No baseline, or no commit at
-    the window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
+    ``<t>``'s window. Each side is then read with the one card-row reader, with the
+    local task event refs folded in up to that side's instant, and the two are
+    reported side by side: ``+N new`` cards sit beside ``+M done`` so that adding
+    work can never masquerade as a regression. No baseline, or no commit at the
+    window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
     """
     moment = _now(now)
     start = moment - timedelta(hours=float(hours))
@@ -623,8 +626,8 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     if not tip:
         result["note"] = "n/a — no commit at the window end (shallow or empty history)"
         return result
-    for label, revision in (("before", sha), ("after", tip)):
-        done, total = _count_cards(repo, revision)
+    for label, revision, until in (("before", sha, start), ("after", tip, moment)):
+        done, total = _count_cards(repo, revision, until)
         if total is None:
             result["note"] = f"n/a — {revision} could not be read"
             return result
@@ -644,8 +647,11 @@ def _run_git(repo: Path | str, *args: str) -> Any:
         return None
 
 
-def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
+def _count_cards(repo: Path | str, revision: str,
+                 until: datetime) -> tuple[int, int | None]:
     """``(done, total)`` task rows in every ``tasks.md`` at ``revision``.
+
+    Each plan's task event ref, as it stood at ``until``, overlays its rows.
 
     ``--full-tree`` keeps every listed path **repository-root relative**. The
     caller passes the workspace root, which is normally a subdirectory of the
@@ -659,8 +665,10 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
     """
     listing = _run_git(repo, "ls-tree", "-r", "--name-only", "--full-tree",
                        "-z", revision)
-    if listing is None or listing.returncode:
+    refs = _run_git(repo, "for-each-ref", "--format=%(refname)", REF_PREFIX)
+    if listing is None or listing.returncode or refs is None or refs.returncode:
         return 0, None
+    plans = {ref.removeprefix(REF_PREFIX) for ref in refs.stdout.split()}
     done = total = 0
     for path in (listing.stdout or "").split("\0"):
         if not (path == "tasks.md" or path.endswith("/tasks.md")):
@@ -668,7 +676,12 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
         blob = _run_git(repo, "show", f"{revision}:{path}")
         if blob is None or blob.returncode:
             return 0, None
-        for row in _task_rows(blob.stdout):
+        plan = PurePosixPath(path).parent.name
+        try:
+            states = live_task_states(repo, plan, until=until) if plan in plans else None
+        except TaskEventError:
+            return 0, None
+        for row in overlay_task_rows(_task_rows(blob.stdout), states or {}, plan):
             total += 1
             if row.progress.startswith("[x]"):
                 done += 1
@@ -691,6 +704,8 @@ def _pull_row(pull: Mapping[str, Any]) -> dict[str, Any]:
         "draft": bool(pull.get("draft")),
         "head_ref": str((pull.get("head") or {}).get("ref") or "")
         if isinstance(pull.get("head"), Mapping) else "",
+        "base_ref": str((pull.get("base") or {}).get("ref") or "")
+        if isinstance(pull.get("base"), Mapping) else "",
         "state": str(pull.get("state") or ""),
         "created_at": pull.get("created_at"),
         "merged_at": pull.get("merged_at"),
@@ -943,15 +958,20 @@ def scope_task_buckets(buckets: Mapping[str, Any], *, lane: str | None = None,
     }
 
 
-def _pull_in_scope(head_ref: str, *, lane: str | None, lane_projects: Sequence[str],
+def _pull_in_scope(pull: Mapping[str, Any], *, lane: str | None, lane_projects: Sequence[str],
                    project: str | None, policy: BranchPolicy | None = None) -> bool:
-    """Only branch identity can assign a PR; a title is never a scope."""
+    """Only branch identity can assign a PR; a title is never a scope.
+
+    The rule is ``otto pulse``'s attribution: a non-trunk branch policy claims
+    a PR by its base or head, else the head branch names the scope.
+    """
     if project is None and lane is None:
         return True
+    head = _pull_head_ref(pull)
     scopes = (project,) if project is not None else (lane, *lane_projects)
-    return any(branch_in_scope(head_ref, scope) for scope in scopes) or bool(
-        policy and policy.kind != "direct-to-main" and (policy.slug is None or policy.slug in scopes)
-        and policy.matches(head_ref))
+    return any(branch_in_scope(head, scope) for scope in scopes) or bool(
+        policy and (policy.slug is None or policy.slug in scopes)
+        and policy_claims(policy, _pull_base_ref(pull), head))
 
 
 def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None = None,
@@ -967,7 +987,7 @@ def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None 
         for bucket in ("opened", "merged", "closed"):
             row[bucket] = [
                 item for item in (pull.get(bucket) or [])
-                if _pull_in_scope(_pull_head_ref(item), lane=lane, lane_projects=lane_projects,
+                if _pull_in_scope(item, lane=lane, lane_projects=lane_projects,
                                   project=project, policy=policy)
             ]
         scoped.append(row)
@@ -1474,7 +1494,7 @@ def build_lead_digest(
         if lane or project:
             selected = [
                 pull for pull in selected
-                if _pull_in_scope(_pull_head_ref(pull), lane=lane,
+                if _pull_in_scope(pull, lane=lane,
                                   lane_projects=sorted(lane_projects), project=project,
                                   policy=policy)
             ]
