@@ -655,23 +655,16 @@ class DevAdoptionTests(unittest.TestCase):
             self.assertEqual(snap.tasks[closed_task].lifecycle, "done")
             self.assertEqual(snap.tasks[closed_task].readiness, "DONE")
 
-        # Open cards match the real unchecked rows in tasks.md (not all 70 rows).
-        expected_open = {c.task for c in observation.cards if not c.progress_closed}
+        # Outside the original two projects a bare tick is not a trusted closure.
+        expected_open = {c.task for c in observation.cards if not c.terminal_evidence}
         actual_open = {t for t, s in snap.tasks.items() if s.lifecycle != "done"}
         self.assertEqual(actual_open, expected_open)
-        self.assertEqual(
-            actual_open,
-            {
-                "task:declared-transitions/DT-M3",
-                "task:declared-transitions/DT-8",
-                "task:declared-transitions/DT-7.1",
-                "task:task-dispatch-and-flow/TD-5b",
-            },
-        )
         now = datetime.now(timezone.utc)
         lanes = executive_lanes(snap, Window(now - timedelta(hours=3), now))
-        self.assertEqual(len(lanes), 1)
-        self.assertEqual(lanes[0].open_cards, len(expected_open))
+        self.assertEqual({f"lane:{lane.name}" for lane in lanes}, set(snap.scope.lane_projects))
+        for lane in lanes:
+            members = snap.scope.tasks_for(f"lane:{lane.name}")
+            self.assertEqual(lane.open_cards, len(expected_open & members))
 
         # Fail-closed checks: bare [x] without receipt URL is not closed; forged URL
         # or progress_closed=False is refused by _DispatchProofs.closure(..., None).

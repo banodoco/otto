@@ -31,6 +31,7 @@ from .skills import (
     _validate_generated_header,
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
+from .surfaces import STEPS, Surface
 from .core.declaration_text import DeclarationSourceMap, KeyPath, parse_declaration
 from .core.inputs import capture_workspace_inputs
 
@@ -619,6 +620,7 @@ class WorkspaceConfig:
     # The repositories this workspace's fleet spans (WR-1), resolved into the
     # one registry in ``otto.repos``; empty when the workspace declares none.
     repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
+    surfaces: tuple[Surface, ...] = ()
     # The workspace's one pack selection (``[[packs]]``, PK-4a), in declared
     # order; order is never meaning, composition sorts by ``(kind, id)``.
     packs: tuple[PackSelection, ...] = ()
@@ -1777,7 +1779,7 @@ class WorkspaceReader:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "role", "bindings", "contribution",
+            "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "contribution",
             "permissions", "packs"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
@@ -1892,6 +1894,7 @@ class WorkspaceReader:
                                  contribution=self.contribution_declaration(
                                      data.get("contribution", {})),
                                  repositories=self.repos_declaration(data.get("repos")),
+                                 surfaces=self.surfaces_declaration(data.get("surfaces", [])),
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
@@ -1945,7 +1948,15 @@ class WorkspaceReader:
         for index, entry in enumerate(raw):
             location = key + (index,)
             if isinstance(entry, Mapping):
-                table = self.table(entry, location, {"ref"}, ("ref",))
+                table = self.table(entry, location, {"ref", "role", "control"}, ("ref",))
+                if table.get("role", "deliverable") not in ("deliverable", "control"):
+                    self.fail(location + ("role",), "repos.role must be deliverable or control")
+                if "control" in table:
+                    patterns = self.strings(table["control"], location + ("control",))
+                    for i, pattern in enumerate(patterns):
+                        if _path_reason(pattern, allow_dot=False) or any(
+                                "**" in part and part != "**" for part in pattern.split("/")):
+                            self.fail(location + ("control", i), "expected a relative control glob")
                 value, location = table["ref"], location + ("ref",)
             else:
                 value = entry
@@ -1956,7 +1967,28 @@ class WorkspaceReader:
             if ref in refs:
                 self.fail(location, f"duplicate repository {ref!r}")
             refs.append(ref)
-        return RepositoryRegistry(tuple(refs))
+        return RepositoryRegistry.from_document({"repos": raw})
+
+    def surfaces_declaration(self, raw) -> tuple[Surface, ...]:
+        """Bind record statuses or the rows of a registered read-only reader."""
+        result = []
+        for i, row in enumerate(self.tables(raw, ("surfaces",))):
+            key = ("surfaces", i)
+            self.table(row, key, {"kind", "steps", "reader"})
+            reader = self.string(row["reader"], key + ("reader",)) if "reader" in row else None
+            if not reader or "kind" in row or "steps" in row:
+                self.table(row, key, required=("kind", "steps"))
+            kind = self.string(row["kind"], key + ("kind",)) if "kind" in row else reader
+            if any(surface.kind == kind for surface in result):
+                self.fail(key, f"duplicate surface {kind!r}")
+            steps = self.table(row.get("steps", {}), key + ("steps",))
+            if "steps" in row and not steps:
+                self.fail(key + ("steps",), "expected at least one status mapping")
+            for status, step in steps.items():
+                if not status.strip() or step not in STEPS:
+                    self.fail(key + ("steps", status), f"expected one of {', '.join(STEPS)}")
+            result.append(Surface(kind, _freeze(steps), reader))
+        return tuple(result)
 
     def packs_declaration(self, raw) -> tuple[PackSelection, ...]:
         """Read the optional ``[[packs]]`` selection (pack contract §3).

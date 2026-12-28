@@ -157,7 +157,9 @@ FLAT_MODULES = {
     # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
     # trust grant reader in ``tool_runner`` composes against the workspace layer,
     # so ``application`` never has to reach into a pack to run a declared tool.
-    "workspace": "config records repos relationships tables pipelines permissions policies",
+    "workspace": "config records repos relationships tables pipelines permissions policies surfaces",
+    # The pulse command composes delivery and runtime readers with the GitHub adapter.
+    "bootstrap": "pulse",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "

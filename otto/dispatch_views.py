@@ -494,13 +494,25 @@ def flow_view(snapshot, scope, window, *, health=None, invocation=None, threshol
                     _coverage_findings(snapshot, health_obs))
 
 
-def _level_scopes(snapshot):
+def _level_scopes(snapshot, scope=None):
     graph = snapshot.scope
-    scopes = [graph.workspace, *graph.release_lanes, *graph.lane_projects, *graph.project_tasks]
-    return sorted(set(scopes), key=lambda s: (_SPECIFICITY[s.split(":", 1)[0]], s))
+    return sorted(graph.descendants(scope or graph.workspace),
+                  key=lambda s: (_SPECIFICITY[s.split(":", 1)[0]], s))
 
 
-def pulse_view(snapshot, window, *, health=None, invocation=None, thresholds=None,
+def queue_flags(snapshot, window, *, health=None, invocation=None, queued_projects=(),
+                next_mover_opportunities=None):
+    """Use the same flag reduction without building a pulse's event timelines."""
+    observation = observe_health(health, invocation)
+    unknown = bool(_incomplete_boards(snapshot))
+    return _dedupe_flags(
+        flag for scope in _level_scopes(snapshot)
+        for flag in task_flags(snapshot, scope, window, health_obs=observation,
+                               queued_projects=queued_projects, counts_unknown=unknown,
+                               next_mover_opportunities=next_mover_opportunities))
+
+
+def pulse_view(snapshot, window, *, scope=None, health=None, invocation=None, thresholds=None,
                queued_projects=(), next_mover_opportunities=None):
     """Window counts, held states, per-project timelines and flags per level.
 
@@ -512,7 +524,8 @@ def pulse_view(snapshot, window, *, health=None, invocation=None, thresholds=Non
     health_obs = observe_health(health, invocation)
     counts_unknown = bool(_incomplete_boards(snapshot))
     levels, capacities, candidates = {}, {}, []
-    for scope in _level_scopes(snapshot):
+    root = scope or snapshot.scope.workspace
+    for scope in _level_scopes(snapshot, root):
         tasks = _scope_tasks(snapshot, scope)
         events = _events_for(snapshot, tasks)
         counts = count_events(events, window)
@@ -532,16 +545,18 @@ def pulse_view(snapshot, window, *, health=None, invocation=None, thresholds=Non
                                      counts_unknown=counts_unknown))
     flags = _dedupe_flags(candidates)
     coverage_findings = _coverage_findings(snapshot, health_obs)
-    schedule_unknown = any(n is None for n in (next_mover_opportunities or {}).values())
+    selected = snapshot.scope.tasks_for(root)
+    schedule_unknown = any(n is None and task in selected
+                           for task, n in (next_mover_opportunities or {}).items())
     if schedule_unknown:
         coverage_findings += (Finding("schedule-coverage-unknown", "dispatch.cadence",
                                      "elapsed next-mover opportunities are unknown",
                                      "transport-owner", "observe-schedule"),)
-    workspace_capacity = capacities.get(snapshot.scope.workspace)
+    workspace_capacity = capacities.get(root)
     healthy = not counts_unknown and not schedule_unknown and health_obs.coverage == "complete" \
         and not health_obs.quiet_unknown \
         and workspace_capacity is not None and workspace_capacity.coverage == "complete"
-    findings = tuple(snapshot.findings) + coverage_findings
+    findings = tuple(f for f in snapshot.findings if not f.task or f.task in selected) + coverage_findings
     return PulseView(window, levels, flags, findings, healthy, counts_unknown, capacities)
 
 
@@ -915,7 +930,7 @@ def render_executive(view):
     return "\n".join(lines) + "\n"
 
 
-def executive_lanes(snapshot, window):
+def executive_lanes(snapshot, window, *, scope=None):
     """One ``LaneEvidence`` per lane scope, from the dispatch record alone.
 
     The record answers what moved inside the window (card ticks and dispatched
@@ -925,7 +940,8 @@ def executive_lanes(snapshot, window):
     """
     graph = snapshot.scope
     lanes = []
-    for lane in sorted(graph.lane_projects):
+    selected = graph.descendants(scope or graph.workspace)
+    for lane in sorted(selected.intersection(graph.lane_projects)):
         tasks = graph.tasks_for(lane)
         states = {task: snapshot.tasks[task] for task in tasks if task in snapshot.tasks}
         events = _events_for(snapshot, tasks)

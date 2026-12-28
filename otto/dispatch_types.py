@@ -140,6 +140,34 @@ class ScopeGraph:
         return owners[0] if len(owners) == 1 else None
 
 
+def workspace_scope_graph(workspace, *, declaration=None):
+    """Read membership once; observing a project confers no dispatch authority."""
+    from .records import load_records
+    from .relationships import RelationshipIndex, RelationshipSchema
+
+    batch = load_records(workspace)
+    index = RelationshipIndex.from_batch(batch, schema=RelationshipSchema.from_workspace(workspace))
+    declaration = declaration or {}
+    lane_relation = declaration.get("release_lane_relation", "has-lane")
+    project_relation = declaration.get("lane_project_relation", "includes-project")
+    tables = {kind: {str(ref): [] for ref in sorted(index.records) if ref.kind == kind}
+              for kind in ("release", "lane", "project")}
+    owners = {}
+    for edge in index.relationships:
+        source, target = str(edge.source), str(edge.target)
+        if edge.kind == lane_relation:
+            tables["release"][source].append(target)
+        elif edge.kind == project_relation:
+            tables["lane"][source].append(target)
+            owners.setdefault(target, []).append(source)
+    graph = ScopeGraph(declaration.get("workspace", "workspace:" + workspace.name),
+                       tables["release"], tables["lane"], tables["project"], owners)
+    waits = tuple((str(edge.source), str(edge.target)) for edge in index.relationships
+                  if edge.kind == "waits-on" and batch.category(edge.target, "Status")
+                  not in ("done", "cancelled"))
+    return graph, batch.records, waits
+
+
 @dataclass(frozen=True)
 class BoardBinding:
     logical_board: str

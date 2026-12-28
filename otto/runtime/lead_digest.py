@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from ..git import git_result
+from ..policies import BranchPolicy
+from ..surfaces import branch_in_scope
 from ..repos import RepositoryRegistry, UnlistedRepository
 
 
@@ -941,23 +943,21 @@ def scope_task_buckets(buckets: Mapping[str, Any], *, lane: str | None = None,
     }
 
 
-def _pull_in_scope(haystack: str, *, lane: str | None, lane_projects: Sequence[str],
-                   project: str | None) -> bool:
-    """A PR's ``head_ref``/title names the lane (or one of its projects), or the project."""
-    hay = str(haystack or "").lower()
-    if project is not None:
-        return str(project).lower() in hay
-    if lane is not None:
-        needle = str(lane).lower()
-        if f"{needle}/" in hay or needle in hay:
-            return True
-        return any(str(name).lower() in hay for name in lane_projects)
-    return True
+def _pull_in_scope(head_ref: str, *, lane: str | None, lane_projects: Sequence[str],
+                   project: str | None, policy: BranchPolicy | None = None) -> bool:
+    """Only branch identity can assign a PR; a title is never a scope."""
+    if project is None and lane is None:
+        return True
+    scopes = (project,) if project is not None else (lane, *lane_projects)
+    return any(branch_in_scope(head_ref, scope) for scope in scopes) or bool(
+        policy and policy.kind != "direct-to-main" and (policy.slug is None or policy.slug in scopes)
+        and policy.matches(head_ref))
 
 
 def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None = None,
                         lane_projects: Sequence[str] = (),
-                        project: str | None = None) -> list[dict[str, Any]]:
+                        project: str | None = None,
+                        policy: BranchPolicy | None = None) -> list[dict[str, Any]]:
     """Filter each repo's opened/merged/closed lists to the zoom."""
     if lane is None and project is None:
         return [dict(pull) for pull in pulls]
@@ -967,8 +967,8 @@ def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None 
         for bucket in ("opened", "merged", "closed"):
             row[bucket] = [
                 item for item in (pull.get(bucket) or [])
-                if _pull_in_scope(f"{item.get('head_ref') or ''} {item.get('title') or ''}",
-                                  lane=lane, lane_projects=lane_projects, project=project)
+                if _pull_in_scope(_pull_head_ref(item), lane=lane, lane_projects=lane_projects,
+                                  project=project, policy=policy)
             ]
         scoped.append(row)
     return scoped
@@ -1123,7 +1123,7 @@ def _pull_base_ref(pull: Mapping[str, Any]) -> str:
 
 
 def _pull_head_ref(pull: Mapping[str, Any]) -> str:
-    head = pull.get("head_ref") or pull.get("headRef")
+    head = pull.get("head_ref") or pull.get("headRef") or pull.get("headRefName")
     if not head:
         nested = pull.get("head")
         head = nested.get("ref") if isinstance(nested, Mapping) else nested
@@ -1195,6 +1195,7 @@ def classify_open_pr_queue(
     stale_hours: float = STALE_OPEN_PR_HOURS,
     wip_limit: int = DEFAULT_WIP_LIMIT,
     default_branch: str = "main",
+    policy: BranchPolicy | None = None,
     prior_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bucket the standing open-PR queue into accountable next actions.
@@ -1234,7 +1235,8 @@ def classify_open_pr_queue(
 
         conflicting = _pull_conflicting(pull)
         reasons: list[str] = []
-        if base_ref != default_branch:
+        valid_base = policy.matches(base_ref) if policy is not None else base_ref == default_branch
+        if not valid_base:
             reasons.append("non_trunk_base")
         if conflicting:
             reasons.append("conflicting")
@@ -1243,7 +1245,7 @@ def classify_open_pr_queue(
         if age_h is not None and age_h >= float(stale_hours):
             reasons.append("stale_over_48h")
 
-        is_ready = (not draft and base_ref == default_branch
+        is_ready = (not draft and valid_base
                     and checks == "passing" and not conflicting)
         hold = hold_label(pull)
         reason: str | None = None
@@ -1353,6 +1355,7 @@ def build_lead_digest(
     prior_open_queue: Mapping[str, Any] | None = None,
     wip_limit: int = DEFAULT_WIP_LIMIT,
     pack_obligations: Sequence[Mapping[str, Any]] | None = None,
+    policy: BranchPolicy | None = None,
 ) -> dict[str, Any]:
     """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
 
@@ -1439,9 +1442,10 @@ def build_lead_digest(
     if lane:
         for workspace in inputs.workspaces:
             lane_projects |= scope_lane_projects(workspace, lane)
-        pulls = scope_pull_requests(pulls, lane=lane, lane_projects=sorted(lane_projects))
+        pulls = scope_pull_requests(pulls, lane=lane, lane_projects=sorted(lane_projects),
+                                    policy=policy)
     elif project:
-        pulls = scope_pull_requests(pulls, project=project)
+        pulls = scope_pull_requests(pulls, project=project, policy=policy)
 
     cards_by_repo = {str(pull.get("repo") or ""): merged_card_ids(pull) for pull in pulls}
     for workspace_report in workspace_reports:
@@ -1470,11 +1474,12 @@ def build_lead_digest(
         if lane or project:
             selected = [
                 pull for pull in selected
-                if _pull_in_scope(f"{_pull_head_ref(pull)} {pull.get('title') or ''}",
-                                  lane=lane, lane_projects=sorted(lane_projects),
-                                  project=project)
+                if _pull_in_scope(_pull_head_ref(pull), lane=lane,
+                                  lane_projects=sorted(lane_projects), project=project,
+                                  policy=policy)
             ]
         open_pr_queue = classify_open_pr_queue(selected, now=moment,
+                                              policy=policy,
                                               wip_limit=wip_limit,
                                               prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)
