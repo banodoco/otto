@@ -167,7 +167,8 @@ class Stalls(Case):
     def test_a_silent_lane_with_nothing_recorded_says_so_when_every_board_was_read(self):
         result = self.pulse(Github())
         self.assertEqual(rows(result)['lane:alpha'].action, 'NO RECORDED ACTION')
-        self.assertIn('NEEDS YOU  nothing', render_pulse(result))
+        self.assertIn('NEEDS YOU  no asks \u00b7 3 stalls below have no recorded action',
+                      render_pulse(result))
 
     def test_no_declared_board_is_never_a_healthy_silence(self):
         events = PulseEventsBundle(gaps=('no board declared: wakes, asks and blockers unread',),
@@ -225,6 +226,20 @@ class Labels(Case):
         unrequested = [intervention(3, 1, owner='beta-orchestrator')]
         self.assertEqual(label(unrequested).kind_label, 'reported')
 
+    def test_delegation_is_asked_through_a_ruling_to_the_owner_about_the_same_thing(self):
+        def label(kind='RULING', *, to='beta-orchestrator', sender='otto-lead', body='Merge #5 today',
+                  hours=1.5, run='fixture'):
+            ruling = linked(1, hours, envelope(sender, kind, body, message_id='m1', to=to, run=run))
+            record = intervention(3, 1, owner='beta-orchestrator')
+            return self.only(self.pulse(Github({10: [ruling, record]}, single=merged_pull(5, 30))))
+
+        asked = label()
+        self.assertEqual((asked.kind_label, asked.request_receipt), ('asked', url(1)))
+        for change in (dict(kind='NOTE'), dict(to='alpha-orchestrator'), dict(sender='release-lead'),
+                       dict(body='Merge #50 today'), dict(hours=5), dict(run='other')):
+            with self.subTest(**change):
+                self.assertEqual(label(**change).kind_label, 'reported')
+
 
 class Records(Case):
     def test_an_edited_record_is_unknown(self):
@@ -267,7 +282,9 @@ class Records(Case):
             return self.only(self.pulse(Github({10: [*board, heard]}, single=merged_pull(5, 0.5)))).state
 
         self.assertEqual(state(intervention(1, 2, stall='blocked', ref=url(99))), 'UNKNOWN')
-        self.assertEqual(state(intervention(1, 2, stall='blocked')), 'UNKNOWN')
+        self.assertEqual(state(intervention(1, 3, stall='blocked', expect='card:a/A-1')), 'UNKNOWN')
+        # Naming no block, the record is about the pull request it expects, now merged.
+        self.assertEqual(state(intervention(1, 2, stall='blocked')), 'WORKED')
         blocked = linked(3, 3, envelope('alpha-orchestrator', 'BLOCKED', 'Needs a host',
                                         message_id='b1'))
         cleared = linked(4, 0.4, envelope('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0',
@@ -288,6 +305,60 @@ class Records(Case):
         freed = intervention(1, 3, stall='jammed', expect='pr:org/app#4')
         item = self.only(self.pulse(Github({10: [freed]}), changes=[merged(4, 0.5), sibling]))
         self.assertEqual(item.state, 'WORKED')
+
+    def test_a_batch_works_only_when_all_of_it_lands_whatever_else_is_blocked(self):
+        numbers = (6500, 6501, 6497, 6502, 6507)
+        batch = intervention(1, 3, stall='blocked',
+                             expect=' '.join(f'pr:org/app#{n}' for n in numbers))
+        other = linked(2, 4, envelope('alpha-orchestrator', 'BLOCKED', 'Fixes wait on a host',
+                                      message_id='b1'))
+
+        def item(landed, *board):
+            single = {f'/repos/org/app/pulls/{n}': {'merged_at': stamp(ago(1)) if n in landed else None}
+                      for n in numbers}
+            return self.only(self.pulse(Github({10: [other, batch, *board]}, single=single)))
+
+        worked = item(numbers)
+        self.assertEqual((worked.state, worked.still), ('WORKED', ''))
+        self.assertEqual(item(numbers[:1]).state, 'ACTING')
+        named = linked(3, 0.5, envelope('alpha-orchestrator', 'BLOCKED', '#6497 broke main',
+                                        message_id='b2'))
+        held = item(numbers, named)
+        self.assertEqual((held.state, held.still), ('MISSED', 'blocked'))
+
+    def test_closed_is_proved_only_by_an_unmerged_closure_after_the_post_still_in_force(self):
+        def proof(**pull):
+            single = {'/repos/org/app/pulls/5': {'state': 'closed', 'merged_at': None,
+                                                 'closed_at': stamp(ago(1)), **pull}}
+            item = self.only(self.pulse(Github({10: [intervention(1, 2, expect='closed:org/app#5')]},
+                                               single=single)))
+            self.assertEqual(item.proofs[0].kind, 'closed')
+            return item.proofs[0].met
+
+        self.assertIs(proof(), True)
+        self.assertIs(proof(closed_at=stamp(ago(3))), False)
+        self.assertIs(proof(merged_at=stamp(ago(1))), False)
+        self.assertIs(proof(state='open', closed_at=None), False)
+        # What the repository read already holds is never read again.
+        record = intervention(1, 2, expect='closed:org/app#4')
+        for changes in ([review(4, 30)], [merged(4, 1)]):
+            with self.subTest(changes=changes):
+                reader = Github({10: [record]})
+                item = self.only(self.pulse(reader, changes=changes))
+                self.assertIs(item.proofs[0].met, False)
+                self.assertNotIn('/repos/org/app/pulls/4', reader.paths)
+
+    def test_a_malformed_carry_link_is_reported_without_making_acting_unknown(self):
+        check_in = linked(2, 1, envelope(
+            'alpha-orchestrator', 'STATUS', 'intervention: https://github.com/org/app/issues/10',
+            message_id='s1'))
+        record = intervention(3, 1, origin='``')
+        result = self.pulse(Github({10: [check_in, record]}, single=merged_pull(5, 30)))
+        reported = [gap for gap in result.gaps if gap.startswith('intervention')]
+        self.assertEqual(reported, [f"intervention link {url(2)}: 'https://github.com/org/app/issues/10'"
+                                    ' is not a board comment permalink'])
+        self.assertNotIn('acting: unknown', render_pulse(result))
+        self.assertIn('NO RECORDED ACTION', render_pulse(result))
 
     def test_a_malformed_record_is_a_gap_and_earns_no_credit(self):
         bad = [intervention(1, 1, expect='the lane will recover'),
@@ -377,7 +448,7 @@ class Budget(Case):
         lanes = {name: [f'project:p{n:02}'] for n, name in enumerate(names)}
         graph_ = ScopeGraph('workspace:w', {'release:r': list(lanes)}, lanes,
                             {f'project:p{n:02}': [] for n in range(30)})
-        boards = {10: [intervention(n, 4, on=name, deadline=instant_in(-1 if n == 29 else 1),
+        boards = {10: [intervention(n, 4, on=name, deadline=instant_in(-1 if n == 0 else 1),
                                     do='x' * 300)
                        for n, name in enumerate(names)]}
         _, records, _ = workspace_scope_graph(self.workspace)
@@ -422,8 +493,9 @@ class Budget(Case):
 class Authority(Case):
     def test_a_shared_bot_cannot_speak_as_the_owner_or_close_an_owner_block(self):
         block = envelope('alpha-orchestrator', 'BLOCKED', 'Needs money', message_id='m1', to='owner')
-        ruling = lambda sender: envelope(sender, 'RULING', 'Spend it', message_id='m2',
-                                         reply_to='m1')
+        def ruling(sender):
+            return envelope(sender, 'RULING', 'Spend it', message_id='m2', reply_to='m1')
+
         unblock = envelope('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0', message_id='s')
         boards = {10: [linked(1, 3, block, bot=True),
                        linked(2, 2, ruling('owner'), bot=True),
@@ -451,6 +523,15 @@ class Authority(Case):
         asks = _with_awaiting([posted], ['org/app#7'], {'org/app#7': pull, 'org/other#7': pull},
                               END, 'w')
         self.assertEqual(sorted(ask.ref for ask in asks), ['org/app#7', 'org/other#7'])
+
+    def test_an_ask_that_only_names_the_owner_a_watcher_stays_its_leads(self):
+        pull = dict(title='t', url='u', owner='lane:alpha', since=ago(1))
+        theirs = AskItem(owners=('alpha-orchestrator', 'owner'), scope=None, subject='s',
+                         action='fix #7', ref='org/app#7', id='org/app#7:fix')
+        asks = _with_awaiting([theirs], ['org/app#7'], {'org/app#7': pull}, END, 'w')
+        self.assertEqual(asks[0], theirs)
+        self.assertEqual([(ask.lead, ask.action, ask.ref) for ask in asks[1:]],
+                         [('owner', 'review and merge', 'org/app#7')])
 
 
 class Viewer(Case):

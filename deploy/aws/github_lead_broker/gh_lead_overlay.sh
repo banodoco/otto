@@ -5,14 +5,14 @@
 #
 # On a Lead box, `gh` is either absent or read-only: the repository's merge
 # gates are enforced by GitHub Rulesets and CODEOWNERS, and the only actor
-# allowed to approve, close or ready a pull request, or to comment on an
-# allow-listed board issue, is the dedicated Lead GitHub App living in Secrets
-# Manager on the broker side. This script speaks to that broker instead of to
-# GitHub:
+# allowed to approve, close or ready a pull request, or to comment as the Lead,
+# is the dedicated Lead GitHub App living in Secrets Manager on the broker side.
+# This script speaks to that broker instead of to GitHub:
 #
 #   gh_lead_overlay.sh pr merge <number>       -> approve_and_automerge
 #   gh_lead_overlay.sh pr close <number>       -> close_pr
 #   gh_lead_overlay.sh pr ready <number>       -> ready_pr
+#   gh_lead_overlay.sh pr comment <number>     -> comment_pr
 #   gh_lead_overlay.sh issue comment <number>  -> post_board_comment
 #
 # Every call is SigV4-signed with the host's own instance-profile credentials
@@ -54,7 +54,7 @@ die_usage() {
 
 usage() {
     cat <<'USAGE'
-usage: gh_lead_overlay.sh [options] pr <merge|close|ready> <pull-number>
+usage: gh_lead_overlay.sh [options] pr <merge|close|ready|comment> <pull-number>
        gh_lead_overlay.sh [options] issue comment <issue-number>
 
 options:
@@ -73,8 +73,9 @@ on PATH. `--auto` is the default (auto-merge is what `pr merge` requests) and
 accepted and ignored. `--squash`/`-s`, `--merge`/`-m` and `--rebase`/`-r` are
 accepted and ignored too: the merge method is fixed by the broker stack.
 
-`issue comment` posts one comment to a board the broker's role map allows; it
-carries no commit pin because it cannot merge.
+`pr comment` posts one comment on a pull request of an allowed repository;
+`issue comment` posts one to a board the broker's role map allows. Neither
+carries a commit pin because neither can merge.
 
 Exit codes: 0 success, 2 usage, 3 terminal refusal (do not retry), 4
 retryable transient error.
@@ -116,6 +117,7 @@ done
 
 [ "${#positional[@]}" -eq 3 ] || die_usage "expected 'pr <verb> <number>' or 'issue comment <number>'"
 
+is_comment=0
 case "${positional[0]}" in
     pr)
         verb="${positional[1]}"
@@ -123,6 +125,7 @@ case "${positional[0]}" in
             merge) operation="approve_and_automerge" ;;
             close) operation="close_pr" ;;
             ready) operation="ready_pr" ;;
+            comment) operation="comment_pr"; is_comment=1 ;;
             *) die_usage "unknown pull request verb '$verb'" ;;
         esac
         number="${positional[2]}"
@@ -134,25 +137,29 @@ case "${positional[0]}" in
     issue)
         [ "${positional[1]}" = "comment" ] || die_usage "only 'issue comment' is served, got 'issue ${positional[1]}'"
         operation="post_board_comment"
+        is_comment=1
         number="${positional[2]}"
         case "$number" in
             ''|*[!0-9]*) die_usage "issue number must be digits, got '$number'" ;;
         esac
         [ "$number" -ge 1 ] || die_usage "issue number must be positive"
-        if [ -n "$body_file" ]; then
-            if [ "$body_file" = "-" ]; then
-                comment_body="$(cat)"
-            else
-                [ -f "$body_file" ] || die_usage "no such body file: $body_file"
-                comment_body="$(cat -- "$body_file")"
-            fi
-        fi
-        [ -n "$comment_body" ] || die_usage "issue comment needs --body TEXT or --body-file PATH"
         ;;
     *)
         die_usage "only 'pr' and 'issue comment' subcommands are served, got '${positional[0]}'"
         ;;
 esac
+
+if [ "$is_comment" = 1 ]; then
+    if [ -n "$body_file" ]; then
+        if [ "$body_file" = "-" ]; then
+            comment_body="$(cat)"
+        else
+            [ -f "$body_file" ] || die_usage "no such body file: $body_file"
+            comment_body="$(cat -- "$body_file")"
+        fi
+    fi
+    [ -n "$comment_body" ] || die_usage "${positional[0]} comment needs --body TEXT or --body-file PATH"
+fi
 
 [ -n "$url" ] || die_usage "no broker URL: set OTTO_LEAD_BROKER_URL or pass --url"
 # Only a Lambda Function URL is ever a broker. Pinning the shape keeps a
@@ -178,9 +185,9 @@ case "$repo" in
     *) die_usage "cannot tell which repository this is: pass --repo owner/name" ;;
 esac
 
-# A pull request is pinned by commit id; a board comment is not pinned at all
+# A pull request action is pinned by commit id; a comment is not pinned at all
 # because it cannot merge, so the commit resolution is skipped for it.
-if [ "$operation" != "post_board_comment" ]; then
+if [ "$is_comment" != 1 ]; then
     if [ -z "$sha" ]; then
         if command -v gh >/dev/null 2>&1; then
             sha="$(gh pr view "$number" --repo "$repo" --json headRefOid -q .headRefOid 2>/dev/null || true)"
@@ -211,7 +218,6 @@ command -v python3 >/dev/null 2>&1 || {
 OTTO_OPERATION="$operation" \
 OTTO_REPO="$repo" \
 OTTO_NUMBER="$number" \
-OTTO_ISSUE="$number" \
 OTTO_SHA="$sha" \
 OTTO_COMMENT="$comment_body" \
 OTTO_REASON="$reason" \
@@ -300,11 +306,12 @@ def sign(key, message):
 def main():
     url = env("OTTO_URL")
     operation = env("OTTO_OPERATION")
-    if operation == "post_board_comment":
+    if operation in ("post_board_comment", "comment_pr"):
+        number_field = "pull_number" if operation == "comment_pr" else "issue_number"
         request = {
             "operation": operation,
             "repo": env("OTTO_REPO"),
-            "issue_number": int(env("OTTO_ISSUE")),
+            number_field: int(env("OTTO_NUMBER")),
             "comment": env("OTTO_COMMENT"),
             "reason": env("OTTO_REASON"),
         }
@@ -419,11 +426,15 @@ def main():
     if not isinstance(retryable, bool):
         retryable = status >= 500
     code = parsed.get("error") if isinstance(parsed, dict) else None
+    # AWS itself refuses a caller the URL policy does not allow, with "Message".
+    message = (parsed.get("message") or parsed.get("Message")) if isinstance(parsed, dict) else None
     next_action = parsed.get("next_action") if isinstance(parsed, dict) else None
     label = "retryable" if retryable else "terminal"
     line = [f"{prefix()}refused ({label})"]
     if code:
         line.append(str(code))
+    if message:
+        line.append(f"({message})")
     if next_action:
         line.append(f"-> {next_action}")
     print(" ".join(line), file=sys.stderr)
@@ -445,8 +456,9 @@ def success_summary(operation, parsed):
         return f"closed pull request {parsed.get('pull_number')}"
     if operation == "ready_pr":
         return "already ready for review" if github.get("already_ready") else "marked ready for review"
-    if operation == "post_board_comment":
-        return f"commented on {parsed.get('repo')}#{parsed.get('issue_number')} (comment {parsed.get('comment_id')})"
+    if operation in ("post_board_comment", "comment_pr"):
+        number = parsed.get("issue_number") or parsed.get("pull_number")
+        return f"commented on {parsed.get('repo')}#{number} (comment {parsed.get('comment_id')})"
     return "ok"
 
 

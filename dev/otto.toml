@@ -1,10 +1,11 @@
 # Otto declaration schema version; the installed package version is separate.
 version = 1
 
-# The released Otto this workspace is checked with. CI installs this tag;
-# a second CI job also checks it against the Otto source in this repository.
+# `dev/` runs Otto from `banodoco/otto` main: the required `check (source)` leg.
+# The pin below is only the known-good fallback for `check (pinned)`, bumped
+# when `dev/` adopts a feature the fallback cannot read.
 [otto]
-commit = "0d0e91d8e9623a60b314e45e1380e77a30d40f92"
+commit = "304f7169e1e3121d56bad2ead61f5f10aafd55c8"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.

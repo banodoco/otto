@@ -120,6 +120,8 @@ PAGE_SIZE = 100
 PAGE_CAP = 20
 #: Agent-run repositories keep thousands of branches; listing them is cheap, comparing is not.
 BRANCH_PAGE_CAP = 100
+#: GitHub's REST comparison lists no more changed files than this.
+COMPARE_FILE_CAP = 300
 #: Branches compared per repository: each costs reads from a shared hourly quota.
 COMPARE_CAP = 200
 #: Why one pull request's or branch's read can fail without failing the repository.
@@ -205,11 +207,13 @@ class RestSource:
         return self._every_row('branches', page_cap)
 
     def compare(self, comparisons):
-        """``[answer | Exception]`` for each ``(base, head sha, wants files)``."""
+        """``[{'ahead_by', 'files', 'truncated'} | Exception]`` for each
+        ``(base, head sha, wants files)``."""
         answers = []
         for base, head, _ in comparisons:
             try:
-                answers.append(self._get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}'))
+                found = self._get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}')
+                answers.append({**found, 'truncated': len(found.get('files') or ()) >= COMPARE_FILE_CAP})
             except _READ_ERRORS as exc:
                 answers.append(exc)
         return answers
@@ -563,8 +567,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             if isinstance(comparison, Exception):
                 raise comparison
             if comparison['ahead_by'] and at < end:
-                files = comparison['files'] if wants else ()
-                complete = len(files) < 300  # GitHub lists no more for a comparison
+                files, truncated = (comparison['files'], comparison['truncated']) if wants else ((), False)
+                complete = not truncated
                 if needs_paths and not complete:
                     errors.append(f'{repo}:{branch}: truncated file list')
                     continue

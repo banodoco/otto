@@ -19,7 +19,7 @@ it cheap, and both have a single home here:
   It refuses GraphQL, which is then asked once, never retried, and answered over
   REST instead. There each REST read is a slow round trip, so `RepositoryBatch`
   answers pushed branches, commit dates, comparisons and changed files from a
-  git mirror (`otto/git_mirror.py`) when git can fetch the repository.
+  git mirror (`otto/git_mirror.py`) when git can fetch the repository in time.
 
 No more than `MAX_CONCURRENCY` `gh` processes run at once, however many threads
 are reading.
@@ -62,6 +62,8 @@ _STATUS = re.compile(r"HTTP/\S+\s+(\d{3})")
 _REPORTED = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure",
              "PENDING": "pending", "EXPECTED": "pending"}
 _GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+#: GitHub's REST comparison lists no more changed files than this.
+_REST_COMPARE_FILES = 300
 _CACHE_SCOPES: dict[str, str] = {}
 # The scope probe (a `gh` CLI round trip) runs once, not once per reader.
 _CACHE_LOCK = threading.Lock()
@@ -858,21 +860,27 @@ class RepositoryBatch:
         return rows, status
 
     def _with_checks(self, row: dict) -> dict:
-        """``row`` with the ``check_state`` of its head, if it asks anyone for review."""
+        """``row`` with the ``check_state`` of its head's check runs and commit statuses
+        together, if it asks anyone for review; unread unless both are read."""
         if not row.get("requested_reviewers"):
             return row
         try:
-            found = self._get(f"/repos/{self.repository}/commits/{row['head']['sha']}"
-                              "/check-runs?per_page=100")
-            runs = found["check_runs"]
-            if any(run["status"] == "completed" and (run["conclusion"] or "").upper() not in _GREEN
-                   for run in runs):
-                state = "FAILURE"
-            elif any(run["status"] != "completed" for run in runs):
-                state = "PENDING"
-            else:  # unread pages could still hold a failure
-                state = "SUCCESS" if runs and found["total_count"] <= len(runs) else None
-        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+            commit = f"/repos/{self.repository}/commits/{row['head']['sha']}"
+            checks = self._get(f"{commit}/check-runs?per_page=100")
+            runs = checks["check_runs"]
+            found = {"PENDING" if run["status"] != "completed"
+                     else "SUCCESS" if (run["conclusion"] or "").upper() in _GREEN else "FAILURE"
+                     for run in runs}
+            statuses = self._get(f"{commit}/status?per_page=100")
+            # With no statuses GitHub calls the combined state ``pending``; otherwise it
+            # covers every context, those on unread pages too.
+            if statuses["total_count"]:
+                found.add(_REPORTED[statuses["state"].upper()].upper())
+            state = next((bad for bad in ("FAILURE", "PENDING") if bad in found), None)
+            # Unread check-run pages could still hold a failure.
+            if state is None and found and checks["total_count"] <= len(runs):
+                state = "SUCCESS"
+        except (AttributeError, KeyError, TypeError, OSError, RuntimeError, ValueError):
             return row  # unread
         return {**row, "check_state": state}
 
@@ -999,9 +1007,11 @@ class RepositoryBatch:
         result, paged = {}, []
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
             if numbers and (local := self._local()):
+                deadline = git_mirror.read_deadline()
+
                 def mirrored(number):
                     try:
-                        return local.pull_files(self._rows[number]), True
+                        return local.pull_files(self._rows[number], deadline), True
                     except (KeyError, TypeError, git_mirror.MirrorError):
                         return None
                 result = {number: found for number, found
@@ -1015,16 +1025,20 @@ class RepositoryBatch:
         return result
 
     def compare(self, comparisons) -> list:
-        """``[{'ahead_by', 'files'} | Exception]`` for each ``(base, head sha, wants files)``.
+        """``[{'ahead_by', 'files', 'truncated'} | Exception]`` for each
+        ``(base, head sha, wants files)``.
 
-        Files are listed only for a head that is ahead and wants them.
+        Files are listed only for a head that is ahead and wants them; ``truncated``
+        says the list is not every changed file.
         """
         comparisons = list(comparisons)
         answers = [None] * len(comparisons)
         if comparisons and (local := self._local()):
+            deadline = git_mirror.read_deadline()
+
             def mirrored(comparison):
                 try:
-                    return local.compare(*comparison)
+                    return local.compare(*comparison, deadline=deadline)
                 except (git_mirror.MirrorError, ValueError):
                     return None
             with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
@@ -1050,13 +1064,14 @@ class RepositoryBatch:
             for index, (_, base, head) in enumerate(chunk):
                 comparison = (found.get(f"c{index}") or {}).get("compare")
                 answers.append(
-                    {"ahead_by": comparison["aheadBy"], "files": []} if comparison else
-                    ValueError(f"cannot compare {base}...{head}"))
+                    {"ahead_by": comparison["aheadBy"], "files": [], "truncated": False}
+                    if comparison else ValueError(f"cannot compare {base}...{head}"))
             return answers
 
         def rest_ahead(key):
             try:
-                return {"ahead_by": self._rest_compare(*key[1:])["ahead_by"], "files": []}
+                return {"ahead_by": self._rest_compare(*key[1:])["ahead_by"], "files": [],
+                        "truncated": False}
             except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
                 return exc
 
@@ -1084,7 +1099,8 @@ class RepositoryBatch:
             listed = self._each(wanted.values(), lambda keys: list(pool.map(compare_files, keys)))
         for index, files in zip(wanted, listed):
             answers[index] = (files if isinstance(files, Exception)
-                              else {"ahead_by": answers[index]["ahead_by"], "files": files})
+                              else {"ahead_by": answers[index]["ahead_by"], "files": files,
+                                    "truncated": len(files) >= _REST_COMPARE_FILES})
         return answers
 
 

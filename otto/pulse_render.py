@@ -83,6 +83,12 @@ REVIEW_LABELS = {'ready': 'ready', 'draft': 'draft', 'inactive': 'inactive 7d+',
                  'waiting_on_owner': 'waiting on owner', 'waiting_on_review': 'waiting on review'}
 #: A watcher past `waited`, matched in the label column a pull request prints.
 _LOGIN = re.compile(r'@([\w.-]+)')
+#: Where an ask says when it is owed by, most specific first. An ask that carried only a
+#: deadline reads ``due 40m`` or ``LATE 2h`` rather than a dash that hides the promise.
+_DEADLINE_KEYS = ('due', 'expect_at', 'deadline')
+#: Where a row says its own boards were read whole, so that no post to them is a fact
+#: rather than a blank: a document written before the model carried it reads ``–``.
+_HEARD_READ = 'heard_read'
 
 
 def render_pulse(report, *, full: bool = False, viewer: str | None = None):
@@ -225,6 +231,18 @@ def _short_ref(ref):
     return '#' + ref.rpartition('#')[2] if '#' in str(ref) else str(ref)
 
 
+def _qualified_ref(ref):
+    """``banodoco/astrid-agent#993`` reads as ``astrid-agent#993``.
+
+    The repository is what tells five checkouts of one organisation apart; the owner
+    they all share is noise, and a jam already narrowed to a bare ``#N`` is left alone.
+    """
+    text = str(ref or '')
+    if not text:
+        return DASH
+    return text.rpartition('/')[2] if '#' in text else text
+
+
 def _card_name(card_id):
     """The card a ``task:<project>/<card>`` scope names; ``-`` for any other scope."""
     scope = str(card_id or '')
@@ -310,7 +328,22 @@ def _own_row(doc, table, row, label, indent=''):
     return table.row(str(row.get('state') or 'UNKNOWN').upper(), label, table.cells(row),
                      wip=_bound(row.get('in_progress_cards'), known),
                      open_prs=_value(row.get('open_prs')), wakes=_value(row.get('wakes')),
-                     heard=age_text(row.get('last_heard_s')), indent=indent)
+                     heard=_heard_text(doc, row), indent=indent)
+
+
+def _heard_text(doc, row) -> str:
+    """``19h`` heard, ``>24h`` when a whole read heard nothing, ``–`` when it was unread.
+
+    Silence is only read as silence where the row's own boards were read whole: a row
+    that never said so reads ``–``, never a claim that nothing was heard.
+    """
+    seconds = row.get('last_heard_s')
+    if seconds is not None:
+        return age_text(seconds)
+    windows = _windows(doc)
+    if not _named(row, _HEARD_READ, False) or not windows:
+        return DASH
+    return f'>{windows[-1]}'
 
 
 def _aggregate(rows, table):
@@ -406,15 +439,49 @@ def _ask_lines(doc, viewer, full):
     if needs:
         lines = [f'NEEDS YOU  {plural(len(needs), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
     else:
-        lines = [f'NEEDS YOU  {unread or "nothing"}']
+        lines = [f'NEEDS YOU  {_owed_nothing(doc, unread)}']
     shown = needs if full else needs[:ASK_LIMIT]
     for ask in shown:
-        lines.append('  ' + _ask_text(ask))
+        lines.append('  ' + _ask_text(ask, doc.get('generated_at')))
     if len(needs) > len(shown):
         lines.append(f'  +{len(needs) - len(shown)} more (--full)')
-    lines.extend(_watching_lines(watching, unread, full))
+    lines.extend(_watching_lines(doc, watching, unread, full))
     lines.append(_owed_line(others, unread, full))
     return lines
+
+
+def _owed_nothing(doc, unread) -> str:
+    """What ``NEEDS YOU`` says when the viewer leads no ask.
+
+    Owed nothing is not the same as nothing wrong: a view of four jammed lanes that
+    nobody has acted on reads ``MOVING · NEEDS YOU nothing`` unless the stalls it
+    cannot ask about are counted here.
+    """
+    stalls = _unrecorded_stalls(doc)
+    if not stalls:
+        return unread or 'nothing'
+    note = (f'no asks \u00b7 {plural(stalls, "stall")} below '
+            f'{"has" if stalls == 1 else "have"} no recorded action')
+    return f'{unread} \u00b7 {note}' if unread else note
+
+
+def _unrecorded_stalls(doc) -> int:
+    """Stalls nothing is recorded as acting on: the rows below, then the open blocks.
+
+    A stall with an action recorded is somebody's, and its own line says whose; one with no
+    action at all is what a view would otherwise read as quiet. The summary row is the
+    workspace itself rather than a row below it, so it is never one of them.
+    """
+    rows = doc.get('children') or ()
+    acted = {str(_named(item, field, '') or '') for item in doc.get('interventions') or ()
+             for field in ('ref', 'receipt')}
+    count = sum(1 for row in rows if row and str(_named(row, 'state', '') or '') in LOUD_STATES
+                and not _named(row, 'action_ids', ())
+                and str(_named(row, 'action', '') or '') in ('', NO_ACTION))
+    return count + sum(1 for block in doc.get('blockers') or ()
+                       if not _named(block, 'resolved', False)
+                       and str(_named(block, 'receipt', '') or '') not in acted
+                       and str(_named(block, 'ref', '') or '') not in acted)
 
 
 def _named(document, key, default=None):
@@ -454,21 +521,37 @@ def boards_unread_text(document) -> str:
     return f'unread ({plural(count, "board")})' if count else 'unread (no board read)'
 
 
-def _ask_text(ask):
+def _ask_text(ask, as_of=None):
     subject = ask.get('subject') or ''
     action = ask.get('action') or ''
-    return _clip(f'{_short_ref(ask.get("ref"))}  {subject} · {age_text(ask.get("age_s"))}'
+    return _clip(f'{_short_ref(ask.get("ref"))}  {subject} \u00b7 {_ask_when(ask, as_of)}'
                  f'  \u2192  {action}', WIDTH - 2)
 
 
-def _watching_lines(watching, unread, full):
+def _ask_when(ask, as_of) -> str:
+    """An ask's age, or the deadline it carried when its age was never read.
+
+    A deadline is not an age: an ask still inside it reads ``due 40m`` and one already
+    past it ``LATE 2h``, so no reader takes a promise for time already served.
+    """
+    seconds = _named(ask, 'age_s')
+    if seconds is not None:
+        return age_text(seconds)
+    deadline = next((_named(ask, key) for key in _DEADLINE_KEYS if _named(ask, key)), None)
+    left = _elapsed(as_of, deadline)
+    if left is None:
+        return DASH
+    return f'due {age_text(-left)}' if left <= 0 else f'LATE {age_text(left)}'
+
+
+def _watching_lines(doc, watching, unread, full):
     """The asks naming the viewer as a watcher: told, never theirs to move."""
     if not watching:
         return [f'WATCHING  {unread or "nothing"}']
     lines = [f'WATCHING  {plural(len(watching), "ask")}' + (f' \u00b7 {unread}' if unread else '')]
     shown = watching if full else watching[:ASK_LIMIT]
     for ask in shown:
-        lines.append('  ' + _ask_text(ask))
+        lines.append('  ' + _ask_text(ask, doc.get('generated_at')))
     if len(watching) > len(shown):
         lines.append(f'  +{len(watching) - len(shown)} more (--full)')
     return lines
@@ -531,6 +614,39 @@ def _merge_text(doc, row):
     number = f'#{row["pr_number"]}' if row.get('pr_number') else _short_ref(row.get('id'))
     return _clip(f'{at:<14} {number:<7} {_card_name(row.get("scope")):<14}'
                  f' {row.get("title") or ""}', WIDTH - 2)
+
+
+def _dropped_lines(doc, viewer, full):
+    """``loop DROPPED`` findings, one row per ledger author, newest first.
+
+    A sender that left open loops out of its newer ledger is the sender's to repair, so a
+    reader is shown the rows posted in their own name and ``--full`` holds the whole
+    supervisory audit; the header counts the loops dropped and, folded, how many other
+    senders dropped theirs. The rows are never a ``GAP`` and never a board left unread:
+    this reader missed nothing.
+    """
+    rows = list(doc.get('dropped') or ())
+    if not rows:
+        return []
+    mine, others = [], []
+    for row in rows:
+        (mine if _same_role(_named(row, 'sender', ''), viewer) else others).append(row)
+
+    def loops(found):
+        return plural(sum(len(_named(row, 'refs') or ()) for row in found), 'loop')
+
+    header = f'DROPPED  {loops(rows)}'
+    if others and not full:
+        senders = 'another sender' if len(others) == 1 else f'{len(others)} other senders'
+        header += f' \u00b7 {loops(others)} by {senders} (--full)'
+    return [header, *('  ' + _clip(str(_named(row, 'summary', '') or ''), WIDTH - 2)
+                      for row in (rows if full else mine))]
+
+
+def _same_role(one, other) -> bool:
+    """Whether two spellings name the same role, compared as the ask sections compare them."""
+    named = login(one)
+    return bool(named) and named == login(other)
 
 
 def _gap_lines(doc, full):
@@ -673,6 +789,7 @@ def _workspace_view(doc, *, full, viewer):
     entries = _entries(head, head=len(head))
     entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
+    entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
@@ -701,7 +818,7 @@ def _summary_block(doc, *, merged=True):
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
     lines.append(_field('Wakes', _cells([_value(counts.get('wakes'), bool(counts.get('partial')))
                                          for counts in summary.get('windows') or ()])
-                        + f'   last heard {age_text(summary.get("last_heard_s"))}'))
+                        + f'   last heard {_heard_text(doc, summary)}'))
     lines.append(_field('Open PRs now', _open_summary(doc)))
     lines.append(_field('Blockers', _blocked_summary(doc)))
     return lines
@@ -797,7 +914,12 @@ def _group_entries(doc, table, label, rows, own, full, actions):
     entries = []
     if not root:
         state = own.get('state') if own is not None else _group_state(rows)
-        entries.append((_row_priority(state), _release_row(doc, table, label, rows, own), 'release'))
+        # A release header folds with the loudest row under it, so a release the document
+        # already subtotalled can never fold away while one of its lanes is jammed, silent
+        # or dark — its own counts are still what it prints.
+        entries.append((min([_row_priority(state),
+                            *(_row_priority(child.get('state')) for child in rows)]),
+                        _release_row(doc, table, label, rows, own), 'release'))
     for index, row in enumerate(rows if full else loud):
         # A row, the pull request jamming it and what is being done about it are one
         # entry: folding the row can never leave its own detail behind.
@@ -815,15 +937,79 @@ def _group_entries(doc, table, label, rows, own, full, actions):
 
 def _row_detail(doc, row, full, indent):
     """What the columns cannot carry: the pull request jamming a row, and borrowed work."""
-    entries = []
-    if row.get('jammed_by'):
-        entries.append((_STALL, _clip(f'{indent}  jammed by {_short_ref(row["jammed_by"])}'),
-                        'jammed'))
+    entries = [(_STALL, line, 'jammed') for line in _jam_lines(doc, row, indent)]
+    waiting = _waiting_projects(row)
+    if waiting:
+        entries.append((_QUIET, _clip(f'{indent}  +{waiting} more projects waiting'), 'waiting'))
     if row.get('landed_for_others'):
         others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
         entries.append((_DETAIL, _clip(f'{indent}  landed for others: {others}'), 'landed-for-others'))
     entries.extend((_DETAIL, line, 'card') for line in _card_lines(doc, row, full, indent + '  '))
     return entries
+
+
+def _jam_lines(doc, row, indent):
+    """``jammed by astrid-agent#993 → release/19/main · +2 more``.
+
+    The pull request is named with its repository, so five checkouts of one organisation
+    read apart, and with the branch it is landing on, so a drifted base shows as drift.
+    The other pull requests holding the same scope are counted rather than dropped.
+    """
+    jams = _jam_records(doc, row)
+    if not jams:
+        return []
+    first, rest = jams[0], jams[1:]
+    line = f'{indent}  jammed by {_qualified_ref(first["ref"])}'
+    if first['base']:
+        line += f' \u2192 {first["base"]}'
+    if rest:
+        line += f' \u00b7 +{len(rest)} more'
+    return [_clip(line)]
+
+
+def _jam_records(doc, row) -> list[dict]:
+    """Every pull request holding a row: the model's own list, else its ``jammed_by``.
+
+    A jam whose branch was not carried with it is looked up in the document's own pull
+    request rows, so the base prints whenever it was read at all.
+    """
+    records = [_jam_record(item) for item in (_named(row, 'overdue_jams', None) or ())]
+    if not records and row.get('jammed_by'):
+        records = [{'ref': str(row['jammed_by']), 'base': ''}]
+    if records and not records[0]['base']:
+        records[0]['base'] = _base_of(doc, records[0]['ref'])
+    return [record for record in records if record['ref']]
+
+
+def _jam_record(item) -> dict:
+    """One jam as ``{'ref', 'base'}``, whether it arrived as a mapping, a record or a pair."""
+    if isinstance(item, str):
+        return {'ref': item, 'base': ''}
+    if isinstance(item, (tuple, list)):
+        pair = tuple(item) + ('', '')
+        return {'ref': str(pair[0] or ''), 'base': str(pair[1] or '')}
+    if not isinstance(item, Mapping):
+        return {'ref': str(getattr(item, 'ref', '') or getattr(item, 'id', '') or ''),
+                'base': str(getattr(item, 'base_ref', '') or getattr(item, 'base', '') or '')}
+    return {'ref': str(item.get('ref') or item.get('id') or ''),
+            'base': str(item.get('base_ref') or item.get('base') or '')}
+
+
+def _base_of(doc, ref) -> str:
+    """The branch a pull request lands on, from the document's own rows; ``''`` when unread."""
+    for table in ('open_prs', 'changes'):
+        for record in doc.get(table) or ():
+            if str(record.get('id') or '') == ref:
+                return str(record.get('base') or '')
+    return ''
+
+
+def _waiting_projects(row) -> int:
+    """How many of a row's projects wait under it beyond the one its action already names."""
+    count = _named(row, 'waiting_projects_count', None)
+    if count is None:
+        count = len(_named(row, 'waiting_projects', ()) or ())
+    return max(0, int(count or 0) - 1)
 
 
 def _card_row(as_of, name, state, point, indent=''):
@@ -861,6 +1047,7 @@ def _lane_view(doc, *, full, viewer):
     entries = _entries(head, head=len(head))
     entries.extend(actions.under(summary, '  '))
     entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
+    entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
     entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
     entries.extend(_open_entries(doc, full, actions))
@@ -1000,6 +1187,7 @@ def _project_view(doc, *, full, viewer):
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
     lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
     lines.extend(_ask_lines(doc, viewer, full))
+    lines.extend(_dropped_lines(doc, viewer, full))
     lines.extend(_checkpoint_table(doc, shown, actions))
     lines.extend(entry[1] for entry in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))
