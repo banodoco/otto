@@ -141,3 +141,33 @@ The snapshot this branch started from failed four of its own tests:
   `otto.bootstrap.workspace_setup.upgrade_workspace` with the pinned reader's
   resolution functions patched in, which is the same file and the same call
   sites the CLI reaches.
+
+## Check scope for the vendored fixtures (orchestrator ruling, before/after)
+
+**Before:** `check (source)` and `check (pinned)` both failed `otto check` with
+`markdown-links` ERRORs, every one inside
+`dev/projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**` — for
+example `projects/into-the-minkhole/README.md:28 ->
+../../templates/video-production/README.md`, a link the consumer's own tree
+resolves and this fixture set deliberately does not copy.
+
+**Ruling:** these files are byte-verified replay fixtures — every byte is
+compared with `git show <replayed_from>:<path>` in a live clone — so their path
+fidelity is part of the evidence, not authored prose. The scope is narrowed at
+the check's own configuration instead: `dev/otto.toml` declares
+
+```toml
+[check_policies.markdown-links]
+exclude = ["projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**"]
+```
+
+No `files` key, no other path excluded: `CheckPolicy.includes` leaves every
+authored document in the repository link-checked. No fixture was renamed and
+the check was not disabled.
+
+**After:** `cd dev && otto skills build && otto check` exits 0 with no
+`markdown-links` finding (run here as
+`python3 -c "from otto.cli import main; sys.exit(main())" check` with this
+checkout on `PYTHONPATH`, because the worker image has no `otto` console
+script), and `python3 -m unittest tests.test_p3_4a_consumer_replay -v` still
+reports `Ran 17 tests in 160.733s` / `OK`.
