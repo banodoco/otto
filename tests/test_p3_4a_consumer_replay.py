@@ -188,6 +188,9 @@ def pinned_reader() -> Reader:
     """PK-5b: ``otto/templates.py`` at the ref the T1 witness pins."""
     reader = _SHARED.get("pinned")
     if reader is None:
+        # A shallow Actions checkout names the ref without holding it; fetch
+        # exactly that commit, and skip (never error) when it is unreachable.
+        ensure_pinned_ref(PRE_CONVERSION_REF)
         reader = Reader(f"pk-5b@{PRE_CONVERSION_REF[:8]}",
                         pre_conversion_reader(PRE_CONVERSION_REF), converted=False)
         _SHARED["pinned"] = reader
@@ -319,9 +322,14 @@ def preview_facts(outcome: workspace_setup.SetupOutcome) -> dict:
     over the same inputs compare on the decision and nothing else. Everything
     the finding names is kept: changes, inherited changes, retained overrides,
     every obligation and every effect.
+
+    The payload carries dataclass fields as tuples; the recorded witness is
+    JSON, so the projection is normalised to JSON types here — the recorder and
+    the test then compare one surface, and a tuple never reads as a difference
+    between the two readers.
     """
     payload, context = outcome.payload, outcome.payload["context"]
-    return {
+    return json.loads(json.dumps({
         "refused": bool(outcome.refused),
         "operation": payload["operation"],
         "changes": context["changes"],
@@ -338,7 +346,7 @@ def preview_facts(outcome: workspace_setup.SetupOutcome) -> dict:
         "planned_directories": payload["planned_directories"],
         "preserved": payload["preserved"],
         "refusals": payload["refusals"],
-    }
+    }))
 
 
 def refusal_facts(exc: BaseException) -> dict:
@@ -624,8 +632,15 @@ class PreviewTests(unittest.TestCase):
                 self.assertIn("manifests", sections)
                 self.assertIn("resources", sections)
                 self.assertTrue(payload["inherited_changes"])
-                self.assertEqual(len(payload["effects"]), 1)
-                self.assertEqual(payload["effects"][0]["path"], "model-allocation.example.yaml")
+                # Both effects are decisions: the starter file the legacy pin
+                # creates from previous bytes, and the declaration the preview
+                # rewrites. Nothing else is touched.
+                self.assertEqual([(effect["state"], effect["path"])
+                                  for effect in payload["effects"]],
+                                 [("create", "model-allocation.example.yaml"),
+                                  ("update", "otto.toml")])
+                self.assertIsNone(payload["effects"][0]["before"])
+                self.assertEqual(payload["effects"][1]["before"], payload["effects"][1]["reviewed_before"])
                 self.assertEqual(payload["before"]["organisation"]["name"], "projects")
                 self.assertEqual(payload["after"]["organisation"]["name"], "projects")
                 self.assertNotEqual(payload["before"]["organisation"],
