@@ -43,7 +43,7 @@
     "id": "S-0006",
     "title": "dev/.gitignore does not cover the contract's gitignored runtime root .otto/state/",
     "detector": "gitignore-gap",
-    "state": "landed",
+    "state": "verified",
     "fence": "fence-independent-review",
     "attempts": 1,
     "owner": "sweep-coordinator",
