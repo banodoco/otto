@@ -44,6 +44,9 @@ _MESSAGES = {
     "confirmation": "provider confirmation missing, inconsistent or unsafe",
     "pending": "operation is pending; reconciliation never sends",
     "not-sent": "provider proved this attempt was not sent; fresh authorization required",
+    "poster-mismatch": "configured poster is not the authenticated login; a GitHub App posts "
+                       "as <slug>[bot], so set OTTO_BOARD_POSTER to include the [bot] suffix; "
+                       "the item may have landed, so reconcile, do not resend",
 }
 
 
@@ -444,11 +447,15 @@ class Transport(Protocol):
 
 def _call(code, fn, *args, **kwargs):
     # Raise outside the except block: no chained raw transport exception,
-    # including nested headers, response body, URL or traceback context.
+    # including nested headers, response body, URL or traceback context. A store
+    # keeps its own diagnostic, and a poster mismatch — the one transport
+    # misconfiguration a caller can act on — names itself across the boundary;
+    # every other failure is recoded to the caller's fixed code.
     try:
         return fn(*args, **kwargs)
     except Exception as exc:
-        failure = exc.code if (code == "store" and isinstance(exc, SendError)) else code
+        failure = (exc.code if isinstance(exc, SendError)
+                   and (code == "store" or exc.code == "poster-mismatch") else code)
     raise SendError(failure)
 
 
