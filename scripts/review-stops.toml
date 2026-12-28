@@ -256,3 +256,8 @@
 # UP-6; the owner has not allocated rounds, so a later manifest edit declares the
 # agreed stops once they are recorded.
 "unified-pulse-and-task-events" = { stops = [] }
+
+# Goals and contributions across workspaces. Queued for planning only.
+# RS1 and R are proposals. Register any agreed stops here through independent
+# policy review before authorising implementation or allocating a holder.
+"goals-and-contributions" = { stops = [] }
