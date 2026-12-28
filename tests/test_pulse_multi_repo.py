@@ -178,7 +178,8 @@ steps = { approved = "accepted" }
             self.assertEqual(code, 0)
             report = json.loads(out.getvalue())
         self.assertEqual(report['schema'], 'otto.pulse/2')
-        self.assertEqual(set(report), {'schema', *(field.name for field in fields(PulseV2))})
+        # ``dropped`` is emitted only when a ledger left an open loop out.
+        self.assertEqual(set(report), {'schema', *(field.name for field in fields(PulseV2))} - {'dropped'})
         self.assertEqual((report['scope'], report['windows']), ('project:first', ['3h']))
         self.assertEqual(report['summary']['windows'][0]['merged_product'], 1)
 

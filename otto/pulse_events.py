@@ -57,10 +57,18 @@ Document rules:
   needs the viewer; a ``watcher`` is only told. ``owners`` are role names as
   posted, the owner's handle reading ``owner``. ``lead`` is the first named owner
   (the owner for a pull request only they can merge) and ``watchers`` the others.
+  A ``LOOP:`` obligation is one ask per whole key and lead; copies posted by
+  several ledgers merge, and ``sources`` then lists each copy's receipt.
 * An open pull request's ``review_state`` is one of :data:`REVIEW_STATES`, the
   empty string until a reader can record one, and a row's ``jammed_by`` the change
   ``id`` holding it ``JAMMED``: a product review open over a day, still moving,
-  while the row merged no product.
+  while the row merged no product. ``overdue_jams`` then lists every such review,
+  oldest first, as ``{id, base_ref}``.
+* A row's ``waiting_projects_count`` counts its projects parked on something, and
+  ``heard_read`` says every board speaking for it was read whole, so a null
+  ``last_heard_s`` is silence rather than an unread board.
+* ``dropped`` holds, per ledger author, the open ``LOOP:`` obligations its newer
+  ledger left out: a finding for that author, never a gap or an unread count.
 * ``started_known`` is ``False`` when card starts were not observed for every
   project the document covers, so its summary's ``cards_started`` is a lower bound;
   ``omitted`` counts the rows :meth:`PulseV2.to_json` dropped, per table.
@@ -93,7 +101,7 @@ from typing import NamedTuple
 
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
-from .policies import plan_project, resolve_project_lane
+from .policies import resolve_project_lane
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
                           project_task_states, workspace_remote)
@@ -127,7 +135,8 @@ OVERDUE = timedelta(hours=24)
 LEDGER_AGE = timedelta(hours=24)
 VERDICTS = ('ACCEPT', 'HOLD')
 INTERVENTION_TYPE = 'INTERVENTION'
-PROOF_KINDS = ('pr', 'card')
+#: ``pr`` a merge, ``closed`` a closure without one, ``card`` a start or landing.
+PROOF_KINDS = ('pr', 'closed', 'card')
 INTERVENTION_STATES = ('ACTING', 'MISSED', 'WORKED', 'UNKNOWN')
 #: ``acted`` proves the launch, ``asked`` an open routed request; ``reported`` neither.
 INTERVENTION_LABELS = ('acted', 'reported', 'asked')
@@ -178,6 +187,8 @@ class AskItem:
     #: The first named owner, and the owners beyond it.
     lead: str = ''
     watchers: tuple[str, ...] = ()
+    #: The receipt of every copy merged into this ask; empty when it has one.
+    sources: tuple[str, ...] = ()
 
     def __post_init__(self):
         """Read ``lead`` and ``watchers`` off ``owners`` for whoever left them out."""
@@ -288,6 +299,17 @@ class InterventionRow:
 
 
 @dataclass(frozen=True)
+class DroppedRow:
+    """The open ``LOOP:`` obligations ``sender`` left out of its newer ledger,
+    newest first; ``latest`` is the ledger that dropped the newest."""
+
+    sender: str
+    refs: tuple[str, ...]
+    latest: str
+    summary: str
+
+
+@dataclass(frozen=True)
 class StaleWait:
     """An authored wait on a pull request that has since merged; ``source`` repairs it."""
 
@@ -345,6 +367,14 @@ class ChildRow:
     action_ids: tuple[str, ...] = ()
     #: The change ``id`` holding this row ``JAMMED``, ``None`` when it is not.
     jammed_by: str | None = None
+    #: Every overdue review while the row is ``JAMMED``, ``jammed_by`` first.
+    overdue_jams: tuple[dict, ...] = ()
+    waiting_projects_count: int = 0
+    heard_read: bool = False
+
+
+#: Row and ask keys emitted only when they say something.
+_OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read')
 
 
 @dataclass(frozen=True)
@@ -366,7 +396,9 @@ class PulseEventsBundle:
     ``starts_unread`` and ``ticks_unread`` are the projects whose
     card starts or ticks no source covers. ``interventions`` are judged without
     the scopes' states, which the document adds, and ``boards_unread`` counts the
-    whole workspace's. ``gaps`` names what could not be read.
+    whole workspace's. ``absent`` is ``(lane, role)`` for each declared
+    orchestrator of a lane nothing read shows waking or posting. ``gaps`` names
+    what could not be read.
     """
 
     asks: tuple[AskItem, ...] = ()
@@ -390,6 +422,8 @@ class PulseEventsBundle:
     inactive_lanes: frozenset[str] = frozenset()
     boards: tuple[tuple[str, frozenset[str], bool], ...] = ()
     owner_logins: frozenset[str] = frozenset()
+    dropped: tuple[DroppedRow, ...] = ()
+    absent: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -420,6 +454,7 @@ class PulseV2:
     started_known: bool = True
     #: How many rows each trimming step of :meth:`to_json` dropped, per table.
     omitted: dict[str, int] = field(default_factory=dict)
+    dropped: tuple[DroppedRow, ...] = ()
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -431,6 +466,14 @@ class PulseV2:
         for row in document['asks']:
             if not row['id']:
                 del row['id']
+            if not row['sources']:
+                del row['sources']
+        for row in (document['summary'], *document['children']):
+            for key in _OPTIONAL_ROW_KEYS:
+                if not row[key]:
+                    del row[key]
+        if not document['dropped']:
+            del document['dropped']
         return document
 
     def to_json(self, *, full: bool = False) -> str:
@@ -598,6 +641,16 @@ def _drop_listed(document, table, matches):
                    omitted=_omitted(document, table, len(rows) - len(kept)), **{table: kept})
 
 
+def _compact_jams(document):
+    """A row keeps every jam's id, and the base of the first only."""
+    def trimmed(r):
+        rest = tuple({'id': jam['id']} for jam in r.overdue_jams[1:])
+        return replace(r, overdue_jams=(*r.overdue_jams[:1], *rest))
+
+    return replace(document, summary=trimmed(document.summary),
+                   children=tuple(map(trimmed, document.children)))
+
+
 def _drop_records(document):
     named = _named_for_others(document)
     return _drop_listed(document, 'changes', lambda row: _is_record(row, named))
@@ -622,7 +675,9 @@ def _drop_quiet_cards(document):
         return document
     points = tuple(p for p in document.checkpoints
                    if f"task:{p.project.partition(':')[2]}/{p.card}" in running)
-    trimmed = lambda r: replace(r, card_ids=tuple(i for i in r.card_ids if i in running))
+    def trimmed(r):
+        return replace(r, card_ids=tuple(i for i in r.card_ids if i in running))
+
     omitted = _omitted(document, 'cards', len(document.cards) - len(running))
     if dropped := len(document.checkpoints) - len(points):
         omitted['checkpoints'] = omitted.get('checkpoints', 0) + dropped
@@ -648,8 +703,10 @@ def _fold_still_rows(document):
 
 def _strip_row_workspace(document):
     """Rows drop the ``workspace`` the document already names."""
-    bare = lambda rows: tuple(replace(row, workspace='') if row.workspace == document.workspace else row
-                              for row in rows)
+    def bare(rows):
+        return tuple(replace(row, workspace='') if row.workspace == document.workspace else row
+                     for row in rows)
+
     return replace(document, asks=bare(document.asks), blockers=bare(document.blockers),
                    checkpoints=bare(document.checkpoints), interventions=bare(document.interventions))
 
@@ -672,7 +729,9 @@ def _drop_card_evidence(document):
     """Card rows and checkpoints go; every row keeps its card counts."""
     if not document.cards and not document.checkpoints:
         return document
-    trimmed = lambda r: replace(r, card_ids=(), in_progress_card_ids=())
+    def trimmed(r):
+        return replace(r, card_ids=(), in_progress_card_ids=())
+
     omitted = _omitted(document, 'cards', len(document.cards))
     omitted['checkpoints'] = omitted.get('checkpoints', 0) + len(document.checkpoints)
     return replace(document, cards=(), checkpoints=(), summary=trimmed(document.summary),
@@ -720,7 +779,9 @@ def _fold_interventions(document, keep):
         return document
     kept = document.interventions[:keep]  # already most urgent first
     ids = {item.id for item in kept}
-    trimmed = lambda r: replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
+    def trimmed(r):
+        return replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
+
     return replace(document, interventions=kept, summary=trimmed(document.summary),
                    children=tuple(map(trimmed, document.children)),
                    omitted=_omitted(document, 'interventions', dropped),
@@ -747,7 +808,7 @@ def _fold_changes(document, keep):
 #: quiet scope rows and card evidence; the least urgent interventions and the
 #: oldest product merges go last.
 _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _shorten_reader_text,
-           _drop_merge_detail, _drop_merge_titles, _shorten_action_text, _drop_records,
+           _drop_merge_detail, _drop_merge_titles, _shorten_action_text, _compact_jams, _drop_records,
            _drop_inactive, _drop_quiet_cards, _strip_row_workspace, _fold_still_rows,
            _shorten_ask_text, _drop_quiet_rows, _drop_card_evidence,
            *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
@@ -958,10 +1019,12 @@ def is_comment_url(text: str) -> bool:
     return bool(_COMMENT_URL.fullmatch(text))
 
 
-def named_pulls(text: str) -> tuple[str, ...]:
-    """The pull requests ``text`` names with their repository, as change ids."""
-    return tuple(dict.fromkeys(f'{match[1] or match[3]}#{match[2] or match[4]}'
-                               for match in _PR_REF.finditer(text) if match[1] or match[3]))
+def named_pulls(text: str, repository: str = '') -> tuple[str, ...]:
+    """The pull requests ``text`` names, as change ids; a bare ``#N`` counts only
+    when ``repository`` says whose it is."""
+    return tuple(dict.fromkeys(f'{match[1] or match[3] or repository}#{match[2] or match[4]}'
+                               for match in _PR_REF.finditer(text)
+                               if match[1] or match[3] or repository))
 
 
 #: A line carrying an older loop into a later post. Tolerant of a leading
@@ -1678,7 +1741,7 @@ def _settled_by_merge(expect: str, target: str) -> bool:
         number == _number(target) for number in re.findall(r'#(\d+)', action))
 
 
-def _dropped_gaps(dropped, merged, superseded) -> list[str]:
+def _dropped_rows(dropped, merged, superseded) -> list[DroppedRow]:
     """One finding per sender naming the open loops its newer ledgers left out,
     newest first; a loop its pull request closed was not dropped."""
     left = defaultdict(list)
@@ -1690,11 +1753,14 @@ def _dropped_gaps(dropped, merged, superseded) -> list[str]:
     found = []
     for sender, loops in sorted(left.items()):
         loops.sort(reverse=True)
-        refs = ', '.join(ref for _, ref, _ in loops[:3])
-        if len(loops) > 3:
-            refs += f' +{len(loops) - 3} more'
-        found.append(f'loop DROPPED: {sender} left {len(loops)} unresolved out of its ledger: {refs}'
-                     f' (latest {loops[0][2]})')
+        refs = tuple(ref for _, ref, _ in loops)
+        named = ', '.join(refs[:3])
+        if len(refs) > 3:
+            named += f' +{len(refs) - 3} more'
+        latest = loops[0][2]
+        found.append(DroppedRow(sender, refs, latest,
+                                f'loop DROPPED: {sender} left {len(refs)} unresolved out of its '
+                                f'ledger: {named} (latest {latest})'))
     return found
 
 
@@ -1710,19 +1776,50 @@ def _deadline(expect: str) -> tuple[str, str | None]:
     return action if ' ' in action else _SLUG_JOIN.sub(' ', action), parsed
 
 
+class _Obligation(NamedTuple):
+    """One ask being merged from the ledger lines that name it; the fields past
+    ``roles`` gather what every copy says."""
+
+    sender: str
+    run: str
+    ref: str
+    receipt: str
+    roles: tuple[str, ...]
+    owners: dict
+    actions: dict
+    deadlines: list
+    sources: dict
+
+
+def _obligation_keys(ref: str, lead: str, cited) -> list[tuple]:
+    """What makes two ledger lines one obligation: the whole key, ``#N:topic``
+    included, with the same lead; or the same number and topic, the same lead and
+    a shared receipt or request, however the repository was spelled."""
+    target, _, topic = ref.partition(':')
+    target, topic = target.strip().casefold(), ' '.join(topic.split()).casefold()
+    lead = login(lead)
+    return [(target, topic, lead),
+            *((_number(target), topic, lead, url) for url in cited if topic)]
+
+
 def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, end,
                workspace) -> list[AskItem]:
-    """One ask per distinct open loop obligation. A ``superseded`` pull request
-    closes its loops; a ``merged`` one only those that waited for nothing past it."""
-    asks, seen, ids = [], set(), {}
+    """One ask per distinct loop obligation that is open, or verified moving past
+    its deadline. Copies across ledgers merge, keeping every action and watcher
+    and the earliest deadline. A ``superseded`` pull request closes its loops; a
+    ``merged`` one only those that waited for nothing past it."""
+    found: list[_Obligation] = []
+    by_key: dict[tuple, _Obligation] = {}
     newest_first = sorted(obligations.items(), key=lambda item: item[1][0].at, reverse=True)
     for (sender, run, ref), (post, entries) in newest_first:
-        target, _, topic = ref.partition(':')
+        target = ref.partition(':')[0].strip()
         if target in superseded:
             continue
-        pull = pulls.get(target)
         for state, fields in entries:
-            if state not in _OPEN_LOOPS or target in merged and _settled_by_merge(
+            action, deadline = _deadline(fields.get('expect', ''))
+            # Verified moving stands only until what it expected falls due.
+            overdue = state == 'VERIFIED_MOVING' and deadline and end - instant(deadline) > LATE_GRACE
+            if not (state in _OPEN_LOOPS or overdue) or target in merged and _settled_by_merge(
                     fields.get('expect', ''), target):
                 continue
             named = (role.strip().lstrip('@')
@@ -1731,27 +1828,51 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
                                         for role in named if role))
             if not roles:
                 continue
-            action, deadline = _deadline(fields.get('expect', ''))
-            if (ref, roles, action) in seen:
-                continue
-            seen.add((ref, roles, action))
-            receipt = fields.get('receipt', '').partition(',')[0].strip()
-            if pull:
-                scope = pull['owner']
-            else:
-                lanes = {declared.scope_of(graph, role) for role in roles} - {None, *graph.release_lanes}
-                if len(lanes) != 1:
-                    lanes = declared.boards.get(target, set()) - set(graph.release_lanes)
-                scope = next(iter(lanes)) if len(lanes) == 1 else None
-            since = pull['since'] if pull else None
-            asks.append(AskItem(
-                owners=roles, scope=scope,
-                subject=short(topic or (pull and pull['title']) or target, TITLE_LIMIT),
-                action=short(action, SUMMARY_LIMIT), since=since and since.isoformat(),
-                deadline=deadline, receipt=receipt if receipt.startswith('https://') else post.url,
-                ref=target, age_s=since and int((end - since).total_seconds()), workspace=workspace,
-                id=ref if ids.setdefault(ref, (sender, run)) == (sender, run)
-                else f'{ref} ({sender} {run})'))
+            receipt, request = (fields.get(name, '').partition(',')[0].strip()
+                                for name in ('receipt', 'request'))
+            keys = _obligation_keys(ref, roles[0],
+                                    [url for url in (receipt, request) if url.startswith('https://')])
+            receipt = receipt if receipt.startswith('https://') else post.url
+            held = next((by_key[key] for key in keys if key in by_key), None)
+            if held is None:
+                held = _Obligation(sender, run, ref, receipt, roles, {}, {}, [], {})
+                found.append(held)
+            for key in keys:
+                by_key.setdefault(key, held)
+            held.owners.update(dict.fromkeys(roles))
+            if action:
+                held.actions.setdefault(action.casefold(), action)
+            if deadline:
+                held.deadlines.append(deadline)
+            held.sources[receipt] = None
+
+    asks, ids = [], set()
+    for held in found:
+        target, _, topic = held.ref.partition(':')
+        target = target.strip()
+        pull = pulls.get(target)
+        if pull:
+            scope = pull['owner']
+        else:
+            lanes = {declared.scope_of(graph, role) for role in held.roles} - {None, *graph.release_lanes}
+            if len(lanes) != 1:
+                lanes = declared.boards.get(target, set()) - set(graph.release_lanes)
+            scope = next(iter(lanes)) if len(lanes) == 1 else None
+        since = pull['since'] if pull else None
+        lead = held.roles[0]
+        ident = held.ref
+        for suffix in (f' ({held.sender} {held.run})', f' ({held.sender} {held.run} {lead})'):
+            if ident in ids:
+                ident = held.ref + suffix
+        ids.add(ident)
+        asks.append(AskItem(
+            owners=(lead, *(role for role in held.owners if role != lead)), scope=scope,
+            subject=short(topic.strip() or (pull and pull['title']) or target, TITLE_LIMIT),
+            action=short(' \u00b7 '.join(held.actions.values()), SUMMARY_LIMIT),
+            since=since and since.isoformat(),
+            deadline=min(held.deadlines, key=instant, default=None), receipt=held.receipt,
+            ref=target, age_s=since and int((end - since).total_seconds()), workspace=workspace,
+            id=ident, sources=tuple(held.sources) if len(held.sources) > 1 else ()))
     return asks
 
 
@@ -2252,19 +2373,31 @@ def _carried_posts(posts, older, boards, reads, end, trusted, owners, codec, gap
         return None
 
     wanted = {}  # url -> whether losing it loses a loop
+
+    def carry(link, post):
+        """Want the record ``link`` names; a link that is no address is only reported."""
+        if link.casefold() in ('', '-', 'none'):
+            return
+        if not is_comment_url(link):
+            gaps.append(f'intervention link {post.url}: {short(link, SUMMARY_LIMIT)!r} '
+                        'is not a board comment permalink')
+            return
+        wanted[link] = True
+
     for post in posts:
         for url in _CARRIED.findall(post.body):
-            wanted[url.strip('`<>')] = True
+            carry(url.strip('`<>'), post)
         if post.type == INTERVENTION_TYPE:
             fields = _record_fields(post, codec)
-            wanted[fields.get('origin', '').strip('`<>')] = True
-            wanted.setdefault(fields.get('request', '').strip('`<>'), False)
+            carry(fields.get('origin', '').strip('`<>'), post)
+            if request := fields.get('request', '').strip('`<>'):
+                wanted.setdefault(request, False)
     for url, loop in wanted.items():
         post, seen = fetch(url, loop), {url}
         while loop and post and post.type == INTERVENTION_TYPE and not post.edited \
                 and len(seen) <= ORIGIN_HOPS:
             link = _origin(post, codec)
-            if link in seen:
+            if not link or link in seen:
                 break
             seen.add(link)
             post = fetch(link, True)
@@ -2289,10 +2422,23 @@ def _lineage(post: _Post, origin: str, by_url, codec) -> tuple[str, bool]:
     return root, False
 
 
+def _names_subject(ruling: _Post, record) -> bool:
+    """Whether ``ruling`` names what ``record`` is about: its ``ref:`` or
+    ``request:``, or a pull request or card its ``expect:`` names."""
+    named = set(named_pulls(ruling.body, ruling.board.partition('#')[0]))
+    if record['request'] and record['request'] in (ruling.url, ruling.message_id):
+        return True
+    if ref := record['ref']:
+        if named.intersection(named_pulls(ref)) or re.search(re.escape(ref) + r'(?!\d)', ruling.body):
+            return True
+    return any(re.search(rf'(?<![\w-]){re.escape(target.partition("/")[2])}(?![\w-])', ruling.body)
+               if kind == 'card' else target in named for kind, target in record['proofs'])
+
+
 def _interventions(graph, posts, older, boards, read, since, end, trusted, owners, codec, merged,
-                   points, known, starts_unread, gaps, workspace) -> list[InterventionRow]:
+                   pulls, points, known, starts_unread, gaps, workspace) -> list[InterventionRow]:
     """One row per stall loop. ``points`` holds only what repositories and task
-    events show, so no board post proves itself."""
+    events show, so no board post proves itself. ``pulls`` are open at ``end``."""
     reads = _Reads(read)
     posts = [*posts, *_carried_posts(posts, older, boards, reads, end, trusted, owners, codec, gaps)]
     by_url = {post.url: post for post in (*older, *posts)}
@@ -2328,16 +2474,24 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
             loops[key][identity] = (post, record)
 
     def proof(kind, target, posted):
-        if kind == 'pr':
-            at, source = merged.get(target), target
+        if kind in ('pr', 'closed'):
+            at = merged.get(target)
+            # What the repository read already settles costs no further read.
+            if target in pulls or kind == 'closed' and at is not None:
+                return ProofRow(kind, target, False)
             if at is None:
                 repository, _, number = target.partition('#')
                 payload = reads.get(f'/repos/{repository}/pulls/{number}')
                 if payload is None:
                     return ProofRow(kind, target, None)
-                at = payload.get('merged_at') and instant(payload['merged_at'])
+                if kind == 'pr':
+                    stamp = payload.get('merged_at')
+                else:  # a closure still in force: neither merged nor reopened
+                    stamp = (payload.get('state') == 'closed' and not payload.get('merged_at')
+                             and payload.get('closed_at'))
+                at = instant(stamp) if stamp else None
             met = bool(at) and posted < at <= end
-            return ProofRow(kind, target, met, at.isoformat() if at else None, source if at else '')
+            return ProofRow(kind, target, met, at.isoformat() if at else None, target if at else '')
         card = f'task:{target}'
         hit = min(((at, evidence) for held, state, at, evidence, _ in points.every
                    if held == card and state != 'reviewed' and posted < at <= end), default=None)
@@ -2372,6 +2526,19 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         waiting = codec.waiting(posts, role=header['from_role'], run=run, now=max(post.at, asked_at))
         return waiting.get(request) or (request if request in waiting.values() else '')
 
+    def ruled(record, post, run) -> str:
+        """The receipt of a ``RULING`` this record's author addressed to its
+        ``owner:`` about the same subject, posted around the record itself."""
+        owner = record['owner'] and ('owner' if login(record['owner']) in owners else record['owner'])
+        if not owner or not post.role or login(owner) == login(post.role):
+            return ''
+        began, until = post.at - LAUNCH_GRACE, min(end, record['deadline'])
+        return next((ruling.url for ruling in posts
+                     if ruling.type == 'RULING' and ruling.run == run and ruling.role == post.role
+                     and not ruling.edited and began <= ruling.at <= until
+                     and login(owner) in map(login, _addressees(ruling.to, owners))
+                     and _names_subject(ruling, record)), '')
+
     rows = []
     for (run, origin), attempts in loops.items():
         post, record = max(attempts.values(), key=lambda item: (item[0].at, item[0].comment_id or 0))
@@ -2383,7 +2550,7 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         request = ''
         if record['receipt'] and launched(record['receipt'], post.at):
             label = 'acted'
-        elif request := requested(record['request'], post, run):
+        elif request := requested(record['request'], post, run) or ruled(record, post, run):
             label = 'asked'
         else:
             label = 'reported'
@@ -2484,11 +2651,21 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     obligations, named, dropped = _loops([post for post in signals if post.at >= end - LEDGER_AGE],
                                          [repo.ref for repo in entries])
     asks = _loop_asks(graph, declared, obligations, owners, pulls, merged.keys(), superseded, end, name)
-    gaps.extend(_dropped_gaps(dropped, merged, superseded))
     resolutions = board_codec.resolutions if board_codec else ()
     blockers = _blockers(graph, declared, history, resolutions, owners, name, floor=since)
     posted = _post_asks(graph, declared, history, blockers, resolutions, owners, board_codec, pulls,
-                        since, end, name, {ask.receipt for ask in asks}) if board_codec else []
+                        since, end, name, {receipt for ask in asks
+                                           for receipt in (ask.receipt, *ask.sources)}) \
+        if board_codec else []
+    spoke = {post.role for post in history}
+    woken = {scope for scope, _ in _wakes(graph, declared, history)[0]}
+    orchestrators = defaultdict(set)
+    for role, scopes in declared.roles.items():
+        if role.endswith('-orchestrator'):
+            for lane in scopes & graph.lane_projects.keys():
+                orchestrators[lane].add(role)
+    absent = tuple((lane, role) for lane, roles in orchestrators.items()
+                   if lane not in woken and not roles & spoke for role in roles)
     stale_waits = _stale_waits(graph, declared.waiting, merged, read, end, repository,
                                workspace.root.relative_to(top))
     # A project that merged product lately is not parked, nor is one whose wait is over or posted.
@@ -2527,7 +2704,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     interventions = []
     if answered and board_codec.intervention:
         interventions = _interventions(graph, posts, older, declared.boards, read, since, end,
-                                       trusted, owners, board_codec, merged, points, known,
+                                       trusted, owners, board_codec, merged, pulls, points, known,
                                        starts_unread, gaps, name)
     _board_points(graph, declared, signals, index, known, points)
 
@@ -2583,4 +2760,5 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         reviews=tuple(states.items()), parked=(*posted, *waits), inactive_lanes=inactive,
         boards=tuple((board, frozenset(scopes), board in answered)
                      for board, scopes in declared.boards.items()),
-        owner_logins=frozenset(owners))
+        owner_logins=frozenset(owners), absent=absent,
+        dropped=tuple(_dropped_rows(dropped, merged, superseded)))
