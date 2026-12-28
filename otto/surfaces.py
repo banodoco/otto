@@ -17,6 +17,10 @@ from .policies import claimants
 from .repos import Repository
 
 STEPS = ('in-progress', 'in-review', 'accepted', 'live')
+#: Which rule decided a change's ``scope``, strongest first. ``''`` records none;
+#: ``'unplaced'`` says every rule was tried and none placed it.
+ATTRIBUTION_BASES = ('', 'proof', 'declared-base', 'scope-branch', 'release-plan-branch',
+                     'card-id', 'alias', 'single-project-files', 'unplaced')
 
 
 def instant(value) -> datetime:
@@ -28,6 +32,16 @@ def instant(value) -> datetime:
 
 @dataclass(frozen=True)
 class Change:
+    """One change observed at one step.
+
+    ``at`` is when the change reached ``step`` and is its only clock: the branch
+    tip's commit time for ``in-progress``; the pull request's creation (or the
+    proof's time) for ``in-review``; the merge (GitHub ``merged_at``) for
+    ``accepted`` and ``live``. On a ``promoted`` row it is the promotion's merge,
+    and the change's unpromoted row keeps the original, so there is no separate
+    ``merged_at``.
+    """
+
     id: str
     step: str
     at: datetime
@@ -42,9 +56,19 @@ class Change:
     #: The ``release:<N>`` a ``release/<N>/…`` base or head branch names. It bounds release
     #: zooms, whether or not a project claims the change.
     release: str | None = None
+    #: What a reader shows. All empty for a change no pull request carries.
+    title: str = ''
+    url: str = ''
+    draft: bool = False
+    #: GitHub logins; ``merger`` is empty until merged.
+    merger: str = ''
+    author: str = ''
+    attribution_basis: str = ''
+    pr_number: int | None = None
 
     def __post_init__(self):
-        if self.step not in STEPS or self.role not in ('deliverable', 'control'):
+        if (self.step not in STEPS or self.role not in ('deliverable', 'control')
+                or self.attribution_basis not in ATTRIBUTION_BASES):
             raise ValueError(f'invalid change classification for {self.id}')
 
 
