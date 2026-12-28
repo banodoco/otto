@@ -266,3 +266,14 @@ planning_ref = "refs/heads/main"
 # hosts/health.json (otto board health --settings); see hosts/README.md.
 # Board run: otto-organisations-2026-12. Standing OMP roles use
 # omp-controller; the local Codex Lead has no supported Otto adapter.
+
+[[packs]]
+id = "delivery"
+origin = "local"
+path = ".otto/packs/delivery"
+
+[[packs]]
+id = "desloppify"
+origin = "local"
+select = ["sweep-coordinator", "desloppify-triage", "desloppify-sweep", "deslop-findings", "deslop-board", "deslop-sweep", "deslop-sweep-due", "desloppify", "objective-score"]
+path = ".otto/packs/desloppify"
