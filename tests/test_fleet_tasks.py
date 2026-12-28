@@ -10,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
     import fleet_tasks
-from otto.task_events import TaskEventStore, new_event
+from otto.task_events import TaskEventStore, new_event, project_task_states
 
 STARTUP = "managed-worker-startup"
 
@@ -78,6 +78,24 @@ class FleetTasks(unittest.TestCase):
         card = self.cards()[STARTUP, "R"]
         self.assertTrue(card["review_consumed"])
         self.assertTrue(card["done"])
+
+    def test_a_status_free_verdict_agrees_with_the_projected_state(self):
+        # R2-4 x R2-5: the documented CLI write
+        #   otto task-events emit --task R --kind evidence --actor reviewer \
+        #       --meta '{"verdict": "HOLD"}'
+        # carries no status. Both readers fold the one review-round rule, so the
+        # projected TaskState spends the round while completing nothing, and the
+        # fleet inventory must agree: the round is consumed, no dependent is
+        # released.
+        self.convert(STARTUP)
+        store = TaskEventStore(self.repo, STARTUP)
+        store.append_with_retry([new_event(STARTUP, "R", "evidence", "reviewer",
+                                           meta={"verdict": "HOLD"})])
+        state = project_task_states(store.read())["R"]
+        card = self.cards()[STARTUP, "R"]
+        self.assertEqual((state.review_consumed, state.done), (True, None))
+        self.assertEqual((card["review_consumed"], card["done"]),
+                         (state.review_consumed, state.done is True))
 
     def test_a_remediated_committed_hold_is_released_without_events(self):
         # The historical six-column RS1 commits ``[x] [HOLD]``: the pack records
