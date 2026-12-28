@@ -278,3 +278,13 @@ id = "desloppify"
 origin = "local"
 select = ["sweep-coordinator", "desloppify-triage", "desloppify-sweep", "deslop-findings", "deslop-board", "deslop-sweep", "deslop-sweep-due", "desloppify", "objective-score"]
 path = ".otto/packs/desloppify"
+
+# The RS3 finding-8 replay fixtures under
+# projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/ are
+# byte-verified copies of an astrid-marketing checkout (tests/test_p3_4a_consumer_replay.py
+# compares every byte with its live blob). Their relative links point at files
+# the fixture set deliberately does not copy, so link-checking them reports the
+# consumer's own tree shape, not a defect in this repository. Exclude the
+# fixtures only; `includes` leaves every authored document checked.
+[check_policies.markdown-links]
+exclude = ["projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**"]
