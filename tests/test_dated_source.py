@@ -3,11 +3,14 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from otto.dated_source import TIMES, actor, instant, parse_date, read_sources
+from otto.task_events import TaskEventStore, new_event
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/dated-work"
@@ -447,3 +450,43 @@ class EventRecords(unittest.TestCase):
         for fields in invalid:
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 read_sources(EXAMPLE, overrides={ASKS: text(ASKS) + self.encoded(fields)})
+
+
+class EventRefRevision(unittest.TestCase):
+    """F7: the observation revision binds the authoritative task-event ref OIDs.
+
+    An event-only hold or tick writes nothing to the selected files, so the
+    revision must also carry the exact ``refs/otto/tasks/<plan>`` commits.
+    """
+
+    MERGED = "[x] [MERGED](https://github.com/o/r/pull/1)"
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "studio"
+        shutil.copytree(EXAMPLE, self.root)
+        self.paths = [ASKS, PLAN]
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+
+    def append(self, task_id, kind, **fields):
+        store = TaskEventStore(self.root / "projects/launch", "launch")
+        store.append([new_event("launch", task_id, kind, "agent:design-1", **fields)],
+                     expected=store.head())
+        return store.head()
+
+    def test_absent_ref_is_bound_deterministically(self):
+        self.assertEqual(read_sources(self.root, self.paths)["refs"],
+                         {"documents/brief.md": "absent", "projects/launch/tasks.md": "absent"})
+        self.assertEqual(read_sources(self.root, self.paths),
+                         read_sources(self.root, self.paths))
+
+    def test_hold_or_tick_moves_the_revision_without_touching_a_file(self):
+        before = read_sources(self.root, self.paths)
+        oid = self.append("V", "hold", reason="awaiting legal clearance")
+        held = read_sources(self.root, self.paths)
+        self.assertEqual(held["files"], before["files"])
+        self.assertEqual(held["refs"]["projects/launch/tasks.md"], oid)
+        self.assertNotEqual(held["revision"], before["revision"])
+        self.append("C", "tick", meta={"status": self.MERGED})
+        self.assertNotEqual(read_sources(self.root, self.paths)["revision"], held["revision"])

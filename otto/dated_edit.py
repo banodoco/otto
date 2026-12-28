@@ -396,7 +396,7 @@ def _prepare(root, fd, paths, at, zone, change, event, observed_at):
     else:
         updates, reasons = _changes(old, change)
     new = read_sources(root, paths, overrides=updates) if updates else old
-    if new["files"] != {**old["files"], **updates}:
+    if new["files"] != {**old["files"], **updates} or new["refs"] != old["refs"]:
         raise ValueError("selected sources changed during preview")
     if event is None:
         _verify_plan(old, new)

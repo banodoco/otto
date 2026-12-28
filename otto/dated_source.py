@@ -23,7 +23,8 @@ from .core.task_text import (
 )
 from .ids import LocatedError, RecordRef, SourceLocation
 from .markdown import markdown_heading_anchors
-from .task_events import STATUS_COLUMN, live_task_states, overlay_task_rows
+from .task_events import (STATUS_COLUMN, TaskEventError, TaskEventStore, live_task_states,
+                          overlay_task_rows)
 
 SCHEMA = "otto.commitments.v1"
 TIMES = ("plan_day", "not_before", "target", "deadline", "check_at")
@@ -229,7 +230,7 @@ def _section(body, visible, section):
     return start + 1, _digest("\n".join(body.splitlines()[start:end]).rstrip("\n"))
 
 
-def _task(row, workspace, record, node, task_ids):
+def _task(row, workspace, record, node, task_ids, state=None):
     _require(row.outcome, f"line {row.line}: empty task outcome")
     progress = row.progress
     checked = progress.startswith("[x]")
@@ -254,6 +255,11 @@ def _task(row, workspace, record, node, task_ids):
                 scope=row.scope, proof=row.proof, needs=sorted(needs),
                 source_subject=_digest([row.task_id, row.outcome, row.route, row.scope,
                                         row.proof, row.depends_on]))
+    # A typed hold from the event ref is authoritative: the card stays held even
+    # when its status prose names no reason at all.
+    if state is not None:
+        node["event_held"] = state.held
+        node["event_hold_reason"] = state.hold_reason
 
 
 def _binding(item):
@@ -389,7 +395,8 @@ def _items(data, companion, body, states):
             node.update(priority=data["priority"], priority_source="record")
         if kind == "task":
             _require(key in tasks, f"{ref}: missing or duplicate task row")
-            _task(tasks.pop(key), workspace, record, node, task_ids)
+            _task(tasks.pop(key), workspace, record, node, task_ids,
+                  states.get(key) if states else None)
         else:
             title = _text(item.get("summary"), "summary")
             if kind == "request":
@@ -493,9 +500,30 @@ def _expand(nodes, workspace, zone):
     return order
 
 
+#: A plan whose authoritative event ref is missing binds here, so the exact
+#: absence, and any later creation, move or deletion, still changes the digest.
+_ABSENT = "absent"
+
+
+def _event_refs(scopes):
+    """The exact ``refs/otto/tasks/<plan>`` OIDs for every source in scope.
+
+    ``scopes`` maps each selected companion's Markdown source to ``(plan,
+    directory)``. The OIDs join the file inputs in the observation revision, so
+    an event-only hold or tick between preview and apply is caught as stale.
+    """
+    refs = {}
+    for source, (plan, directory) in scopes.items():
+        try:
+            refs[source] = TaskEventStore(directory, plan).head() or _ABSENT
+        except (OSError, TaskEventError):
+            refs[source] = _ABSENT
+    return refs
+
+
 def _bundle(root, fd, paths, overrides):
     files, nodes, events = {}, {}, []
-    records, seen = set(), set()
+    records, seen, scopes = set(), set(), {}
     zone = None
 
     def capture(path):
@@ -537,7 +565,9 @@ def _bundle(root, fd, paths, overrides):
                 _require(record.partition(":")[2] == source.parts[1],
                          "record and project folder disagree")
             body = capture(source)
-            states = live_task_states(root / source.parent, source.parent.name)
+            plan = source.parent.name
+            states = live_task_states(root / source.parent, plan)
+            scopes[str(source)] = (plan, root / source.parent)
             for ref, node in _items(data, str(path), body, states):
                 _require(ref not in nodes, f"duplicate item {ref}")
                 nodes[ref] = node
@@ -554,7 +584,9 @@ def _bundle(root, fd, paths, overrides):
     for path in selection:
         with _directory(path.parent, relative_to=fd):
             pass
-    return dict(workspace=workspace, revision=_digest(files), files=files,
+    refs = _event_refs(scopes)
+    return dict(workspace=workspace, revision=_digest(dict(files=files, events=refs)),
+                files=files, refs=refs,
                 nodes={key: nodes[key] for key in sorted(nodes)}, order=order, events=events)
 
 
@@ -562,7 +594,9 @@ def read_sources(root, paths=None, *, overrides=None):
     """Read an explicit set of companions or discover the local workspace's set.
 
     Overrides are in-memory replacements of selected existing sources only.
-    Revision covers every selected path and its exact UTF-8 bytes, including CRLF.
+    Revision covers every selected path and its exact UTF-8 bytes, including CRLF,
+    together with the authoritative ``refs/otto/tasks/<plan>`` OIDs for the plans
+    in scope (``"absent"`` for a plan without a ref).
     """
     _require(isinstance(root, (str, os.PathLike)) and root, "expected workspace root")
     _require(paths is None or isinstance(paths, Sequence) and not isinstance(paths, (str, bytes)),

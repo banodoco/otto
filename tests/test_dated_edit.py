@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from otto import dated_edit
 from otto.dated_work import snapshot
+from otto.task_events import TaskEventStore, new_event
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "dated-work"
 BRIEF = "documents/commitments.toml"
@@ -18,6 +20,7 @@ CLOCK = {"at": "2027-01-11T09:00:00Z", "zone": "UTC"}
 DOC = "studio::document:brief::"
 TASK = "studio::project:launch::"
 PRODUCER = "role:producer"
+MERGED = "[x] [MERGED](https://github.com/o/r/pull/1)"
 
 
 def edit(ref, **fields):
@@ -409,3 +412,21 @@ intent = "confirmed"
             self.record(event, event_id="other", kind="decline",
                         at="2027-01-11T09:01:00Z", recorded_at="2027-01-11T09:06:00Z")
         self.assertEqual(self.brief.read_bytes(), before)
+
+    def test_event_only_change_between_preview_and_apply_refuses_stale(self):
+        """F7: an event-only hold or tick after a preview is refused as stale."""
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        before = self.plan.read_bytes()
+        store = TaskEventStore(self.root / "projects/launch", "launch")
+        for task_id, kind, fields in (("V", "hold", {"reason": "awaiting legal clearance"}),
+                                      ("C", "tick", {"meta": {"status": MERGED}})):
+            with self.subTest(kind=kind):
+                result = self.preview(self.move)
+                self.assertTrue(result["can_apply"])
+                store.append([new_event("launch", task_id, kind, "agent:design-1", **fields)],
+                             expected=store.head())
+                # The event ref moved, so the observation digest moved with it.
+                self.assertNotEqual(self.preview(self.move)["revision"], result["revision"])
+                with self.assertRaisesRegex(ValueError, "stale"):
+                    self.preview(self.move, apply=result["preview_id"])
+        self.assertEqual(self.plan.read_bytes(), before)
