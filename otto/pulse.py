@@ -728,8 +728,8 @@ def _proof_changes(snapshot, registry, end):
     return tasks, proofs
 
 
-def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, adherence, contracts,
-               control_dir=None):
+def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,
+               contracts, control_dir=None):
     """Read both windows without a checkpoint. Only registered readers execute.
 
     ``adherence`` and ``contracts`` (the dispatch task types) are bound by the
@@ -798,8 +798,8 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
     proofs, reviews = _proof_changes(snapshot, registry, end)
     for repo in registry.entries:
         evidence, problems = repository_changes(
-            repo, recorded(repo.ref) if historical else read, since=previous.start, end=end,
-            graph=graph, proofs=proofs, policies=policies)
+            repo, recorded(repo.ref) if historical else read, dates=dates, since=previous.start,
+            end=end, graph=graph, proofs=proofs, policies=policies)
         repo_changes.extend(evidence)
         errors.extend(problems)
     for task, row, stamp in reviews:
