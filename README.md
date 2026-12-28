@@ -51,24 +51,31 @@ Licence: MIT.
 ## Read the pulse
 
 `otto pulse` is the one read-only heartbeat: it reports **Output**, **Flow**,
-**Cause** and **Effort** for a scope over a window, and prints one verdict per
-scope. It writes nothing — no claim, resume, wake, close or publication follows
-from it.
+**Cause** and **Effort** for a scope over one or more windows, for one viewer, and
+prints one verdict per scope. It writes nothing — no claim, resume, wake, close or
+publication follows from it.
 
 ```sh
-otto pulse                         # the workspace, last 24 hours
-otto pulse release:organisations   # one release
-otto pulse lane:templates          # one lane
-otto pulse project:actor-agenda    # one project
-otto pulse task:actor-agenda/AG-1  # one card
-otto pulse --window 7d --json      # the same read, machine-readable
+otto pulse                              # the workspace, the viewer's 1h, 3h and 24h windows
+otto pulse --for chairman               # the same read from the Chairman's seat
+otto pulse release:organisations --for release-19-lead
+otto pulse lane:templates               # one lane
+otto pulse project:actor-agenda         # one project
+otto pulse task:actor-agenda/AG-1       # one card
+otto pulse --window 7d --json           # the same read, machine-readable (otto.pulse/2)
+otto pulse --full                       # every folded row, drilled all the way down
+python3 -m otto pulse                   # the same command straight from a checkout
 ```
 
-One command serves all five zooms — initiative, release, orchestrator/lane,
-project/manager and card — and each scope reduces its own evidence rather than
-summing its children. A verdict is one of `MOVING`, `JAMMED`, `GATED`, `DRY`,
-`QUIET`, `DARK`, `SPINNING` or `UNKNOWN`, decided first-match-wins; `UNKNOWN`
-means a source could not be read, and the report names it instead of guessing.
+One command serves every reader — the owner, the Chairman, an initiative, release
+or lane lead and a project manager — and all five zooms — initiative, release,
+orchestrator/lane, project/manager and card. `--window` takes one duration or a
+comma-separated list and defaults to `1h,3h,24h`; `--for <role>` names the viewer,
+so a row whose open ask is theirs reads `NEEDS YOU` and the rest read `WAITING ON`
+their owner. Each scope reduces its own evidence rather than summing its children.
+A verdict is one of `MOVING`, `JAMMED`, `GATED`, `DRY`, `QUIET`, `DARK`,
+`SPINNING` or `UNKNOWN`, decided first-match-wins; `UNKNOWN` means a source could
+not be read, and the report names it instead of guessing.
 
 **Execution state lives on a Git ref, not in a pull request.** `otto task-events
 emit|sync|show` appends claims, ticks, holds, evidence and review verdicts to

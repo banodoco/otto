@@ -90,7 +90,7 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 
 ### Read the facts, never re-derive them
 
-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
 
 The read is honest by construction, and a check-in keeps it that way. A scope whose sources are incomplete reads `UNKNOWN` rather than a verdict it cannot support, `coverage.reasons` names the axis, the source, its owner and the repair action, and a change no branch places is disclosed as `unattributed` instead of being counted into the scope you asked about. An `UNKNOWN` or `partial coverage` line is itself a finding to post — never a gap to fill with an estimate, and never a reason to fall back to re-pasting the board. Full command reference: [Read the pulse](../../docs/pulse.md).
 
@@ -105,12 +105,14 @@ The read is honest by construction, and a check-in keeps it that way. A scope wh
 
 Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).
 
-**Orchestrator** — the lane's cross-project flow:
+Each depth reads its own scope with its own viewer, so the one command answers the role that ran it: `otto pulse <your scope> --for <your role>`. The scope is the one you own; `--for` is the chair you read from.
+
+**Orchestrator** — the lane's cross-project flow (`--for` the lane id or its role name):
 
 - Fast Pulse: reconcile lane flow, dispatch and lane friction on a real wake, act on a stalled card in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the project managers below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any recurring lane friction.
 
-**Release Lead** — one release's lanes:
+**Release Lead** — one release's lanes (`--for <release-slug>-lead`):
 
 - Fast Pulse: reconcile lane handoffs, base drift and failing CI on a real wake, act in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the lanes below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-lane bottleneck.
@@ -120,7 +122,7 @@ Every continuing role reads the same two depths; only its window differs. No int
 - Fast Pulse: reconcile release and workspace throughput on a real wake, act in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.
 
-**Chairman** — the portfolio, above every Lead:
+**Chairman** — the portfolio, above every Lead (`--for chairman`):
 
 - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).
 - Deep Dive (`24h`): the systemic cross-org pass, scoring conformance and the responsibility chain from machine evidence ([Chairman meta check-in](chairman-meta-checkin.md#fast-pulse-and-deep-dive)).

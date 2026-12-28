@@ -9,10 +9,15 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from otto.cli import _PULSE_SCHEMA_VERSION, main
+from otto.cli import (DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _PULSE_SCHEMA_VERSION, _parser,
+                      main)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 COMMIT = "0dd6c1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8"
@@ -99,6 +104,102 @@ class PulseLoadDiagnostics(unittest.TestCase):
         status, output, error = self.invoke("pulse", "--json")
         self.assertEqual((status, error), (0, ""))
         self.assertIn("verdict", json.loads(output))
+
+
+HEALTHY = 'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+
+
+class PulseCliSurface(unittest.TestCase):
+    """`otto pulse` reads one viewer over a list of windows, and says so before it reads."""
+
+    def parse(self, *args):
+        return _parser().parse_args(["pulse", *args])
+
+    def test_window_defaults_to_the_three_window_read(self):
+        self.assertEqual(self.parse().window, tuple(DEFAULT_PULSE_WINDOWS.split(",")))
+        self.assertEqual(self.parse().window, ("1h", "3h", "24h"))
+
+    def test_window_takes_one_duration_or_a_comma_separated_list(self):
+        self.assertEqual(self.parse("--window", "6h").window, ("6h",))
+        self.assertEqual(self.parse("--window", "1h,6h,7d").window, ("1h", "6h", "7d"))
+        self.assertEqual(self.parse("--window", "1h, 3h, 24h").window, ("1h", "3h", "24h"))
+
+    def test_viewer_defaults_to_owner_and_for_names_another(self):
+        self.assertEqual(self.parse().for_role, DEFAULT_PULSE_VIEWER)
+        self.assertEqual(self.parse().for_role, "owner")
+        self.assertEqual(self.parse("--for", "chairman").for_role, "chairman")
+        self.assertEqual(self.parse("--for", "release-19-lead").for_role, "release-19-lead")
+        self.assertEqual(self.parse("--for", "@peteromallet").for_role, "@peteromallet")
+
+    def test_full_defaults_off_and_is_a_boolean_flag(self):
+        self.assertFalse(self.parse().full)
+        self.assertTrue(self.parse("--full").full)
+
+
+class PulseWindowRefusal(unittest.TestCase):
+    """An invalid window token is refused before the workspace is loaded or read."""
+
+    def invoke(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = main([*args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, out.getvalue(), err.getvalue()
+
+    def test_an_invalid_token_is_refused_before_any_read(self):
+        # A root that cannot load would answer LOAD FAILED (status 1) if the read
+        # started; a window refused at parse time proves no load or network ran.
+        status, output, error = self.invoke("--root", "/nonexistent-otto-root",
+                                            "pulse", "--window", "foo")
+        self.assertEqual(status, 2)
+        self.assertEqual(output, "")
+        self.assertIn("--window", error)
+        self.assertIn("invalid window 'foo'", error)
+        self.assertIn("expected a positive duration", error)
+
+    def test_an_empty_token_is_refused(self):
+        status, output, error = self.invoke("--root", "/nonexistent-otto-root",
+                                            "pulse", "--window", "1h,,3h")
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("--window", error)
+
+    def test_a_valid_list_reaches_the_read(self):
+        # The same nonexistent root with a valid list gets past the parser and
+        # fails closed at load (status 1), so the parse is not the refusal.
+        status, output, error = self.invoke("--root", "/nonexistent-otto-root",
+                                            "pulse", "--window", "1h,3h,24h")
+        self.assertEqual(status, 1)
+        self.assertEqual(output, "")
+        self.assertIn("LOAD FAILED", error)
+
+
+class PulseModuleEntryPoint(unittest.TestCase):
+    """`python3 -m otto …` is the documented spelling and works from the checkout."""
+
+    def run_module(self, *args):
+        return subprocess.run([sys.executable, "-m", "otto", *args], cwd=REPO_ROOT,
+                              capture_output=True, text=True, timeout=180)
+
+    def test_dash_m_help_exits_zero_and_lists_the_command(self):
+        result = self.run_module("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pulse", result.stdout)
+
+    def test_dash_m_pulse_help_names_every_v2_flag(self):
+        result = self.run_module("pulse", "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for flag in ("--window", "--for", "--full", "--json", "--at"):
+            self.assertIn(flag, result.stdout)
+
+    def test_dash_m_runs_a_pulse_against_a_healthy_workspace(self):
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "otto.toml").write_text(HEALTHY, encoding="utf-8")
+            result = self.run_module("--root", name, "pulse", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("verdict", json.loads(result.stdout))
 
 
 if __name__ == "__main__":

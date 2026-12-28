@@ -1,27 +1,65 @@
 # Read the pulse
 
 `otto pulse` is one read-only command that answers "what is moving, what is gated
-and why" at every zoom of a workspace. It reads output, flow, causes and effort at
-one observation instant and prints one verdict per scope. It writes nothing: no
-claim, resume, wake, close or publication follows from it.
+and why" at every zoom of a workspace **for one viewer**. It reads output, flow,
+causes and effort over one or more windows and prints one verdict per scope. It
+writes nothing: no claim, resume, wake, close or publication follows from it.
 
 ```sh
-otto pulse                            # the workspace, last 24 hours
-otto pulse workspace:my-team          # the same read, named explicitly
-otto pulse release:organisations      # one release
-otto pulse lane:templates             # one lane
-otto pulse project:actor-agenda       # one project
-otto pulse task:actor-agenda/AG-1     # one card
+otto pulse                              # the workspace, the viewer's windows (1h, 3h, 24h)
+otto pulse --for chairman               # the same read from the Chairman's seat
+otto pulse release:organisations --for release-19-lead
+otto pulse workspace:my-team            # the same read, named explicitly
+otto pulse lane:templates               # one lane
+otto pulse project:actor-agenda         # one project
+otto pulse task:actor-agenda/AG-1       # one card
 otto pulse project:actor-agenda --window 7d --json
-otto pulse --at 2026-12-27T09:00Z     # that instant, diffed against the window before it
+otto pulse --window 1h,3h,24h --full   # a wide read, every folded row
+otto pulse --at 2026-12-27T09:00Z       # that instant, diffed against the window before it
 ```
 
-Run it from a workspace root, or point at one with `otto --root <dir> pulse`.
-`--window` takes a positive duration — `30m`, `24h`, `7d` — and defaults to
-`24h`. `--json` emits the same structure the human render reads, so one parser
-serves every consumer. `--at` reads the instant named and, because every source
-is then asked to prove that instant rather than today, a source that cannot
-reconstruct it reports `historical_unavailable` instead of its current state.
+Run it from a workspace root, or point at one with `otto --root <dir> pulse`;
+`python3 -m otto pulse …` runs the same command straight from a checkout, with no
+console script installed.
+
+- **`--window`** takes one positive duration — `30m`, `24h`, `7d` — or a
+  comma-separated list of them, and defaults to **`1h,3h,24h`**, so one read shows
+  the last hour's motion beside the day's. Every token is validated before the
+  workspace is loaded, so a typo (`--window foo`) is refused with exit 2 and never
+  spends a single network read.
+- **`--for <role>`** names the reader: `owner` (the default), `chairman`, an
+  initiative, release or lane lead, a project manager, or `@login` for a person.
+  The read is personal, not generic — a row whose open ask is the viewer's reads
+  **`NEEDS YOU`**, and every other row reads **`WAITING ON`** its own owner, so
+  each role sees the line that is actually theirs to move first.
+- **`--full`** asks for every row the compact layout folds away, so a reader can
+  drill the whole way down instead of the first few rows per section.
+- **`--json`** emits the machine document (`schema = "otto.pulse/2"`), the same
+  structure the human render reads, so one parser serves every consumer —
+  including the `cards` table and per-row `card_ids` a reader opens to reach any
+  card from one document.
+- **`--at`** reads the instant named and, because every source is then asked to
+  prove that instant rather than today, a source that cannot reconstruct it
+  reports `historical_unavailable` instead of its current state.
+
+## Who reads it
+
+One command serves the whole chain of responsibility; only the scope and the
+`--for` viewer change. Each role reads at its own zoom and passes no verbal
+roll-up upward:
+
+| Reader | Reads | Sees first |
+| --- | --- | --- |
+| **Owner** | the workspace, or one release | every ask addressed to the owner, `NEEDS YOU`, over all hands |
+| **Chairman** | the portfolio, above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
+| **Initiative Lead** | `workspace:<name>`, above one or more Release Leads | cross-release conflicts and the releases that are not moving |
+| **Release Lead** | `release:<id>` | lane handoffs, base drift and failing CI inside one release |
+| **Lane Orchestrator** | `lane:<id>` | the lane's cross-project flow and any stalled card |
+| **Project Manager** | `project:<slug>` (and one card at `task:<project>/<card>`) | the cards it owns and the one unblock that frees the most work |
+
+A role reads the level below it from the already-reduced `children` a read
+carries, never by re-reading the boards below — see [Check in](../guidance/workstreams/check-in.md)
+for how a role folds the read into its cadence.
 
 A scope the workspace does not declare is refused as `unknown scope …` (exit 1)
 before a single network read is spent. Grouping coarser than the scope is refused
@@ -140,15 +178,29 @@ Four alerts fire off the same read:
 
 ## Attribution
 
-Output is attributed by reading the pull request's own branches, never its
-title. A branch names a scope when it starts with `<slug>`, `lane/<slug>`,
-`project/<slug>`, `task/<slug>`, `records/<slug>` or `review/<slug>`, and a
-branch that names a scope *exactly* outranks one merely nested under it: a
+Output is attributed by reading the change's own branches and its declared base,
+**never its title**. Each change records the strongest evidence that placed it in
+its `attribution_basis`, and the bases are tried **strongest-first**, first match
+wins:
+
+| `attribution_basis` | The change is placed by |
+| --- | --- |
+| `proof` | a proof or receipt that names the scope outright |
+| `declared-base` | the base branch `.otto/branch-policy.toml` declares for a project |
+| `scope-branch` | its head branch naming the scope: `<slug>`, `lane/<slug>`, `project/<slug>`, `task/<slug>`, `records/<slug>` or `review/<slug>` |
+| `release-plan-branch` | a `release/<N>/plan-<NN>` branch, which names its release and plan |
+| `card-id` | a card id in the branch, unique across the workspace (a split like `p3-3a` counts for its parent card's project) |
+| `alias` | a branch glob in the `[aliases]` table, mapped to a project slug |
+| `single-project-files` | changed files touching exactly one project folder — control paths only |
+| `unplaced` | nothing above claims it; it is disclosed, never guessed into a scope |
+
+A branch that names a scope *exactly* outranks one merely nested under it: a
 `task/<project-slug>/<card>` branch is that card's work, not only its project's,
 so the card zoom has something real to read. A change several scopes claim is
 attributed to none of them and reports its candidates; a change that names no
-scope stays unattributed and is disclosed as such instead of being guessed into
-the scope you asked about.
+scope stays `unplaced` and is disclosed as such instead of being guessed into the
+scope you asked about. A change that is still a draft carries `draft: true`, so a
+reader can tell work in flight from work landed.
 
 A project may also declare the base branch its pull requests target, in
 `.otto/branch-policy.toml`, read only from the trusted ref (`origin/main`) and
@@ -167,6 +219,14 @@ kind = "project-branch"          # base: project/my-app
 [projects.release-9]
 kind = "release-train"
 pattern = "release/9/plan-*"     # base: any matching branch
+```
+
+The `[aliases]` table maps a branch glob to a project slug, so a branch that
+names no scope in its own name still places by its pattern:
+
+```toml
+[aliases]
+"pb-*" = "platform-baseline"     # a `pb-*` branch is platform-baseline work
 ```
 
 A declared base claims a pull request by its base or head, and a merge into a
@@ -213,9 +273,12 @@ access before its first effect, so a command that cannot record posts nothing.
 ## Try it from this checkout
 
 ```sh
-python3 -B -m otto.cli --root dev pulse --window 24h
-python3 -B -m otto.cli --root dev pulse project:lead-work-supply --json
+python3 -B -m otto --root dev pulse --window 1h,3h,24h
+python3 -B -m otto --root dev pulse project:lead-work-supply --for project-manager --json
+python3 -B -m otto --root dev pulse --for chairman --full
 ```
+
+`python3 -m otto.cli …` runs the same command; both doors share one exit helper.
 
 Read [Check in](../guidance/workstreams/check-in.md) for how a role folds a pulse
 into its cadence, and the [contract](contract.md) for the workspace declaration
