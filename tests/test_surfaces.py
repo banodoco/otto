@@ -1,5 +1,6 @@
 """Output evidence: records, PRs and push-only work all use change identity."""
 from functools import partial
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,16 +9,19 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from urllib.parse import unquote
 
 from otto import gh
 from otto.config import load_workspace
+from otto.core.observations import ActivityRecord, ActivitySnapshot
 from otto.git_mirror import GitMirror
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
 from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.pulse import _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
-from otto.surfaces import PAGE_CAP, classify, repository_changes
+from otto.surfaces import (PAGE_CAP, Inspections, RestSource, classify, instant,
+                           repository_changes)
 from test_pulse import read_report as read_pulse
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW, graph
@@ -1083,9 +1087,12 @@ class MirroredBrokerHost(unittest.TestCase):
             if path == 'graphql':
                 return subprocess.CompletedProcess(command, 4, '', 'refused')
             read.append(path)
-            if '/pulls?state=' not in path:
+            if '/activity' in path:  # a mirror records no pushes
+                body = []
+            elif '/pulls?state=' in path:
+                body = rows[:1] if 'state=open' in path else rows
+            else:
                 raise AssertionError(path)
-            body = rows[:1] if 'state=open' in path else rows
             return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
 
         def no_dates(repository, shas):
@@ -1102,7 +1109,7 @@ class MirroredBrokerHost(unittest.TestCase):
                           ('org/app#2', 'in-review'): 'deliverable',
                           ('org/app#2', 'live'): 'deliverable',
                           ('org/app:pushed', 'in-progress'): 'deliverable'})
-        self.assertEqual(len(read), 1 + 1)  # the two pull request listings
+        self.assertEqual(len(read), 1 + 1 + 1)  # the two pull request listings and the activity log
 
     def test_a_mirrored_comparison_of_300_files_is_complete(self):
         def write():
@@ -1130,3 +1137,260 @@ class MirroredBrokerHost(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual([c.branch for c in changes if c.step == 'in-progress'], ['pushed'])
         self.assertTrue([path for path in run.calls if '/activity' in path])
+
+
+def oid(name):
+    """A stable 40-hex commit id for a named commit of a fixture graph."""
+    return hashlib.sha1(name.encode()).hexdigest()
+
+
+def event(number, ref, before, after, kind='push', at='10:30'):
+    """One activity record; ``None`` for ``before`` or ``after`` is an absent branch."""
+    return ActivityRecord(str(number), 'org/app', ref, oid(before) if before else '0' * 40,
+                          oid(after) if after else '0' * 40, kind, instant(f'2026-12-10T{at}:00Z'))
+
+
+class Repo(RestSource):
+    """A repository as a commit graph, its branch heads, pull rows and activity log.
+
+    ``commits`` maps a name to its parents' names, parents first; ``files`` to the
+    paths it changes. ``dated`` gives branch rows the commit date a mirror has.
+    """
+
+    def __init__(self, commits, events=(), *, refs=(), pulls=(), files=None, complete=True,
+                 dated=False, name='org/app', listed=250):
+        self.listed = listed  # how many of its oldest commits a comparison lists
+        self.commits = {oid(key): [oid(p) for p in parents] for key, parents in commits.items()}
+        self.files = {oid(key): paths for key, paths in (files or {}).items()}
+        self.refs = {branch: oid(head) for branch, head in dict(refs).items()}
+        self.log = ActivitySnapshot(tuple(events), complete)
+        self.pull_rows, self.dated, self.compared = list(pulls), dated, []
+        super().__init__(name, self.read)
+
+    def activity(self, since, page_cap):
+        return self.log
+
+    def ancestors(self, sha):
+        found, pending = set(), [sha]
+        while pending:
+            if (sha := pending.pop()) not in found:
+                found.add(sha)
+                pending.extend(self.commits[sha])
+        return found
+
+    def read(self, path):
+        if '/git/commits/' in path:
+            self.compared.append(path)
+            sha = path.rsplit('/', 1)[1]
+            return {'parents': [{'sha': p} for p in self.commits[sha]],
+                    'committer': {'date': '2026-12-10T10:20:00Z'}}
+        if '/compare/' in path:
+            self.compared.append(path)
+            base, head = (unquote(part) for part in path.split('/compare/')[1].split('...'))
+            held = self.ancestors(self.refs.get(base, base))
+            ahead = sorted(self.ancestors(head) - held, key=lambda sha: len(self.ancestors(sha)))
+            total, ahead = len(ahead), ahead[:self.listed]
+            return {'ahead_by': total, 'total_commits': total,
+                    'files': [{'filename': name} for sha in ahead
+                              for name in self.files.get(sha, ['src/a.py'])],
+                    'commits': [{'sha': sha, 'parents': [{'sha': p} for p in self.commits[sha]],
+                                 'commit': {'committer': {'date': '2026-12-10T10:20:00Z'}}}
+                                for sha in ahead]}
+        if '/branches?' in path:
+            return [{'name': branch, 'commit': {'sha': sha, **(
+                {'date': '2026-12-10T10:20:00Z'} if self.dated else {})}}
+                    for branch, sha in self.refs.items()]
+        if 'state=open' in path:
+            return [row for row in self.pull_rows if not row['closed_at']]
+        if '/pulls?' in path:
+            return self.pull_rows
+        return []
+
+
+TRAINS = parse_policy({
+    'default': {'kind': 'release-train', 'pattern': 'release/*/main'},
+    'projects': {'alpha': {'kind': 'release-train', 'release': 19, 'plan': 4},
+                 'beta': {'kind': 'release-train', 'release': 19, 'plan': 5}}})
+PLAN = 'release/19/plan-04'
+
+
+def landings(source, *, repository=Repository('org/app'), inspections=None):
+    """``(changes, joins, errors)`` of one read of ``source``."""
+    joins = []
+    changes, errors = repository_changes(
+        repository, source.read, source=source, dates=tips, since=WINDOW.start, end=WINDOW.end,
+        graph=graph(), proofs={}, policies=TRAINS, joins=joins, inspections=inspections)
+    return changes, joins, errors
+
+
+def pushed(changes):
+    return [change for change in changes if change.landing == 'push']
+
+
+class DirectLandings(unittest.TestCase):
+    #: ``T`` is work on the trunk tip ``M0``.
+    WORK = {'M0': [], 'T': ['M0']}
+
+    def test_a_push_is_one_landing_on_the_card_whose_branch_held_it_first(self):
+        source = Repo(self.WORK, [event(1, 'task/alpha/B', None, 'T', 'branch_creation', '10:00'),
+                                  event(2, PLAN, 'M0', 'T')],
+                      refs={'main': 'M0', PLAN: 'T', 'task/alpha/B': 'T'})
+        changes, joins, errors = landings(source)
+        self.assertEqual((joins, errors), ([], []))
+        found, = changes  # the landed task branch is not also work in progress
+        self.assertEqual(
+            (found.id, found.step, found.scope, found.landing, found.branch, found.base,
+             found.at.isoformat(), found.head_sha, found.role, found.pr_number),
+            (f'org/app@{oid("T")[:12]}', 'accepted', 'task:alpha/B', 'push', 'task/alpha/B', PLAN,
+             '2026-12-10T10:30:00+00:00', oid('T'), 'deliverable', None))
+
+    def test_a_branch_cut_from_the_tip_after_the_push_names_no_card(self):
+        source = Repo(self.WORK, [event(1, PLAN, 'M0', 'T', at='10:00'),
+                                  event(2, 'task/alpha/B', None, 'T', 'branch_creation')],
+                      refs={'main': 'M0', PLAN: 'T', 'task/alpha/B': 'T'})
+        found, = pushed(landings(source)[0])
+        self.assertEqual((found.scope, found.branch), ('project:alpha', ''))
+
+    def test_two_cards_holding_the_commit_leave_it_unplaced(self):
+        source = Repo(self.WORK, [event(1, 'task/alpha/A', None, 'T', 'branch_creation', '10:00'),
+                                  event(2, 'task/alpha/B', None, 'T', 'branch_creation', '10:10'),
+                                  event(3, PLAN, 'M0', 'T')], refs={'main': 'M0'})
+        found, = landings(source)[0]
+        self.assertEqual((found.scope, found.attribution_basis, found.candidates),
+                         (None, 'unplaced', frozenset({'project:alpha'})))
+
+    def test_only_a_forward_push_to_an_integration_branch_lands(self):
+        source = Repo(self.WORK, [
+            event(1, PLAN, 'M0', 'T', 'force_push'), event(2, PLAN, None, 'T', 'branch_creation'),
+            event(3, PLAN, 'T', None, 'branch_deletion'), event(4, PLAN, 'M0', 'T', 'pr_merge'),
+            event(5, PLAN, 'M0', 'T', 'merge_queue_merge'), event(6, PLAN, None, 'T'),
+            event(7, 'main', 'T', None), event(8, 'feat/x', 'M0', 'T')])
+        changes, joins, errors = landings(source)
+        self.assertEqual((changes, joins, errors, source.compared), ([], [], [], []))
+
+    def test_a_replayed_event_or_a_commit_the_branch_already_held_lands_once(self):
+        push = event(1, PLAN, 'M0', 'T', at='10:00')
+        source = Repo(self.WORK, [push, push, event(2, PLAN, 'T', 'M0', 'force_push', '10:10'),
+                                  event(3, PLAN, 'M0', 'T')], refs={'main': 'M0'})
+        found, = landings(source)[0]
+        self.assertEqual(found.at.isoformat(), '2026-12-10T10:00:00+00:00')
+
+    def test_a_pull_requests_own_commit_is_never_counted_again(self):
+        row = dict(pull(1, 'task/alpha/B', PLAN, merged='10:30'), merge_commit_sha=oid('S'))
+        row['head']['sha'] = oid('T')
+        for after in ('S', 'T'):  # the squashed commit, and the head pushed to the base
+            with self.subTest(after=after):
+                source = Repo({**self.WORK, 'S': ['M0']}, [event(1, PLAN, 'M0', after)], pulls=[row])
+                changes, joins, errors = landings(source)
+                self.assertEqual((errors, joins, pushed(changes)), ([], [], []))
+                self.assertEqual([c.id for c in changes if c.step == 'accepted'], ['org/app#1'])
+
+    def test_a_later_promotion_carries_a_landing_to_the_trunk(self):
+        upward = dict(pull(1, PLAN, 'release/19/main', merged='10:40'), merge_commit_sha=oid('U'))
+        upward['head']['sha'] = oid('T')  # the pushed commit is also the promotion's head
+        onward = pull(2, 'release/19/main', merged='11:00')
+        source = Repo(self.WORK, [event(1, PLAN, 'M0', 'T')], refs={'main': 'M0'},
+                      pulls=[onward, upward])
+        changes, joins, errors = landings(source)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(j.id for j in joins), ['org/app#1', 'org/app#2'])
+        self.assertEqual([(c.step, c.promoted) for c in changes], [('accepted', False), ('live', True)])
+        self.assertEqual(output(changes)['output']['live'], [f'org/app@{oid("T")[:12]}'])
+
+    def test_a_back_merge_from_the_trunk_is_a_join(self):
+        commits = {'M0': [], 'M1': ['M0'], 'P': ['M0'], 'B': ['P', 'M1']}
+        for label, events in (('trunk moved', [event(1, 'main', 'M0', 'M1', 'pr_merge', '10:00'),
+                                               event(2, PLAN, 'P', 'B')]),
+                              ('trunk still', [event(2, PLAN, 'P', 'B')])):
+            with self.subTest(label):
+                source = Repo(commits, events, refs={'main': 'M1', PLAN: 'B'})
+                changes, joins, errors = landings(source)
+                self.assertEqual((pushed(changes), errors), ([], []))
+                self.assertEqual([(j.id, j.branch, j.base, j.scope) for j in joins],
+                                 [(f'org/app@{oid("B")[:12]}', 'main', PLAN, 'project:alpha')])
+
+    def test_a_branch_refreshed_to_the_trunk_is_a_join_not_the_fresh_branches_card(self):
+        source = Repo({'M0': [], 'M1': ['M0']},
+                      [event(1, 'task/alpha/B', None, 'M1', 'branch_creation', '10:00'),
+                       event(2, PLAN, 'M0', 'M1')],
+                      refs={'main': 'M1', PLAN: 'M1', 'task/alpha/B': 'M1'})
+        changes, joins, errors = landings(source)
+        self.assertEqual((pushed(changes), errors), ([], []))
+        self.assertEqual([(j.branch, j.base) for j in joins], [('main', PLAN)])
+
+    def test_a_branch_far_ahead_of_the_trunk_is_still_judged_by_its_tips_parents(self):
+        # ``P1``..``P3`` are unpromoted work, so the comparison stops short of the tip.
+        commits = {'M0': [], 'M1': ['M0'], 'P1': ['M0'], 'P2': ['P1'], 'P3': ['P2']}
+        for label, parents, landed in (('work', ['P3'], 1), ('back-merge', ['P3', 'M1'], 0)):
+            with self.subTest(label):
+                source = Repo({**commits, 'B': parents}, [event(1, PLAN, 'P3', 'B')],
+                              refs={'main': 'M1'}, listed=2)
+                changes, joins, errors = landings(source)
+                self.assertEqual(errors, [])
+                self.assertEqual((len(pushed(changes)), len(joins)), (landed, 1 - landed))
+
+    def test_a_merge_of_work_into_the_branch_is_a_landing(self):
+        source = Repo({'M0': [], 'P': ['M0'], 'W': ['M0'], 'B': ['P', 'W']}, [event(1, PLAN, 'P', 'B')],
+                      refs={'main': 'M0'})
+        changes, joins, errors = landings(source)
+        self.assertEqual((joins, errors), ([], []))
+        self.assertEqual([c.head_sha for c in pushed(changes)], [oid('B')])
+
+    def test_a_tip_with_no_activity_log_is_disclosed_and_never_counted(self):
+        source = Repo(self.WORK, refs={PLAN: 'T'}, complete=False, dated=True)
+        changes, joins, errors = landings(source)
+        self.assertEqual((pushed(changes), joins), ([], []))
+        self.assertEqual(errors, [f'org/app:{PLAN}: moved with no activity log; direct pushes unread'])
+
+    def test_a_cut_log_counts_what_it_holds_as_a_lower_bound(self):
+        source = Repo(self.WORK, [event(1, PLAN, 'M0', 'T')], refs={'main': 'M0'}, complete=False)
+        changes, _, errors = landings(source)
+        self.assertEqual(len(pushed(changes)), 1)
+        self.assertEqual(errors, ['org/app: activity log incomplete; direct pushes are a lower bound'])
+
+    def chain(self, length, name='org/app'):
+        """``length`` pushes to the trunk, one commit each."""
+        commits = {f'C{n}': [f'C{n - 1}'] if n else [] for n in range(length + 1)}
+        return Repo(commits, [event(n, 'main', f'C{n - 1}', f'C{n}') for n in range(1, length + 1)],
+                    name=name)
+
+    def test_one_read_compares_at_most_ten_commits_across_its_repositories(self):
+        alone = self.chain(12)
+        changes, _, errors = landings(alone)
+        self.assertEqual((len(pushed(changes)), len(alone.compared)), (10, 10))
+        self.assertTrue(errors[0].startswith('org/app: 2 direct pushes not inspected'), errors)
+
+        shared = Inspections()
+        first, second = self.chain(7), self.chain(7, 'org/lib')
+        found = [pushed(landings(source, repository=Repository(source.repository),
+                                 inspections=shared)[0]) for source in (first, second)]
+        self.assertEqual([len(rows) for rows in found], [7, 3])
+        self.assertEqual(len(first.compared) + len(second.compared), 10)
+
+    def test_a_mixed_repository_classifies_the_push_by_its_own_paths(self):
+        app = Repository('org/app', control=('dev/**',))
+        for paths, role in ((['dev/plan.md'], 'control'), (['dev/plan.md', 'src/a.py'], 'deliverable')):
+            with self.subTest(paths=paths):
+                # The trunk moved apart, so only the push's own range may decide the role.
+                source = Repo({'M0': [], 'P': ['M0'], 'T': ['P']}, [event(1, PLAN, 'P', 'T')],
+                              refs={'main': 'M0'}, files={'P': ['src/earlier.py'], 'T': paths})
+                changes, _, errors = landings(source, repository=app)
+                self.assertEqual(errors, [])
+                self.assertEqual([c.role for c in pushed(changes)], [role])
+
+
+class PullHead(unittest.TestCase):
+    def test_a_pull_change_carries_its_head_and_the_commit_time_where_read(self):
+        opened = dict(pull(1, 'x'), head_committed_at='2026-12-10T08:00:00Z')
+        changes, errors = observe(read_pages([opened, pull(2, 'y', merged='10:00')]))
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            {(c.id, c.step): (c.head_sha, c.head_committed_at and c.head_committed_at.isoformat())
+             for c in changes},
+            {('org/app#1', 'in-review'): ('h1', '2026-12-10T08:00:00+00:00'),
+             ('org/app#2', 'in-review'): ('h2', None),
+             ('org/app#2', 'live'): ('h2', None)})
+
+
+if __name__ == '__main__':
+    unittest.main()
