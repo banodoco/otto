@@ -1848,3 +1848,107 @@ the public type of a resolved root, re-exported from `otto.workspace`.
 built-in and declared views without writing them; `workspace.resolve` is the
 one entry to the read model; `application.describe` is the facade that composes
 the two.
+
+## Reading the pulse: `otto pulse`, `[[repos]]`, `[[surfaces]]` and the task event ref
+
+`otto pulse [scope] [--window <duration>] [--at <ISO>] [--json]` is the one
+read-only projection over output, flow, cause and effort. It writes nothing:
+no claim, resume, wake, close or publication follows from a read. It reduces
+evidence per scope and never sums a child's totals, so `children` carries one
+already-reduced report per child. `--window` is a positive duration (`30m`,
+`24h`, `7d`), `24h` by default; `--json` emits the same document the human
+render reads, at schema `otto.pulse/1`; `--at` reads that instant and, because
+every source is then asked to prove it, reports `historical_unavailable` for
+any source that cannot reconstruct it rather than today's state. A scope the
+workspace does not declare is refused before any read is spent.
+
+**Five zooms, one parser.** `workspace:<name>` (the default), `release:<id>`,
+`lane:<id>`, `project:<slug>` and `task:<project-slug>/<card-id>`. Grouping
+coarser than the scope is refused and a leaf scope returns itself.
+
+**Four axes.** *Output* is the deliverable lifecycle `in-progress`,
+`in-review`, `accepted`, `live`; *Flow* counts each card's readiness `READY`,
+`HELD`, `WAITING`, `CHECK`; *Cause* resolves the wait graph to roots with an
+`owner`, an `action`, their `holds` and their `frees_now`; *Effort* reports
+`wakes`, `cost_usd`, `control_accepted`, `served`, `missed`, `unscheduled` and
+`dark` as a denominator only, so an unattributable number is `null` and never
+`0`.
+
+**One verdict per scope, first-match-wins:** `UNKNOWN`, `JAMMED`, `MOVING`,
+`DRY`, `GATED`, `QUIET`, `DARK`, `SPINNING`. A scope whose required sources are
+incomplete reads `UNKNOWN`, never `MOVING` or `DRY`, and `coverage.reasons`
+names the axis, the source, its owner and the repair action.
+
+### `[[repos]]` and `[[surfaces]]`
+
+Two optional top-level keys decide what counts as product output.
+
+`repos` is an array of `owner/name` strings or closed tables with exactly
+`ref`, `role` and `control`. `role` is `deliverable` (the default) or
+`control`. `control` is a list of relative globs; a repository declared with
+`control` is classified per change — mixed changes ship product, and a change
+whose paths cannot be read is never proof of control. Only deliverable changes
+advance the output axis, so records, docs and planning churn never read as
+product progress. A workspace that declares nothing keeps today's behaviour,
+and a workspace that declares no deliverable source reads `UNKNOWN`.
+
+`surfaces` is an array of closed tables that bind a record kind or a registered
+read-only reader to the four lifecycle steps: `{kind, steps}` for a declared
+record kind whose statuses map onto `in-progress`, `in-review`, `accepted` and
+`live`, or `{reader = "<registered name>"}` for a surface reader that returns
+`StateRead({'changes': [...]})`. A duplicate `kind` and an unknown status or
+step are refused at their declaration line. A surface reader is invoked, never
+imported by core; a repository the registry does not name is refused.
+
+### Attribution and `.otto/branch-policy.toml`
+
+Output is attributed by a change's own branches, never its title. A branch
+names a scope when it begins with `<slug>`, `lane/<slug>`, `project/<slug>`,
+`task/<slug>`, `records/<slug>` or `review/<slug>`; an exact name outranks mere
+nesting, so `task/<project-slug>/<card>` is that card's work and not only its
+project's. A change several scopes claim is attributed to none of them and
+reports its candidates; a change that names no scope stays unattributed and is
+disclosed rather than assigned to the scope being read.
+
+A project may also declare the base branch its pull requests target in
+`.otto/branch-policy.toml`, read **only** from the trusted ref (`origin/main`,
+or the remote default branch), never from a pull-request head:
+
+| Key | Meaning |
+| --- | --- |
+| `schema` | Exactly `1`; any other value is refused |
+| `trunk` | The trunk branch name, `main` by default |
+| `default` | The policy every project without its own entry resolves; absent means no default |
+| `projects` | A table of project slug to policy |
+
+Each policy names exactly one `kind`: `direct-to-main` (base `trunk`);
+`project-branch` (base `project/<slug>`, or `project/<slug>` derived from the
+project key in a `default` entry); or `release-train`, naming `release` and
+`plan` (base `release/<n>/plan-<nn>`) or a `pattern` (base any matching
+branch). An unknown field, an unknown kind, an invalid branch name, a
+non-positive release or plan, a slug that disagrees with its project key, and a
+declaration that cannot be read are each refused rather than defaulted. A
+declared base claims a pull request by its base or head, `integrates` names the
+bases a merge may legitimately target, and a merge into an undeclared base is
+reported rather than silently counted. `python3 -m otto.policies check-pr
+--repo . --project <slug> --base <ref>` resolves one verdict without the
+command surface.
+
+### `otto task-events`
+
+Execution state — a claim, a tick, an untick, a hold, a release, a route
+override, a board reference, evidence — is appended to one Git ref per plan,
+`refs/otto/tasks/<plan>`, under compare-and-swap. It is never a pull request and
+never a committed `tasks.md` cell, so routine progress opens no review and
+cancels no `main` CI. `otto pulse` folds exactly these events.
+
+| Verb | Effect |
+| --- | --- |
+| `emit` | Appends one typed event: `--plan`, `--task`, `--kind` (`claim`, `tick`, `untick`, `hold`, `unhold`, `route_override`, `board_ref`, `evidence`) and `--actor` are required; `--commit`, `--route`, `--reason`, `--board` and `--meta` carry the kind's payload; `--remote` pushes under a force-with-lease and otherwise only the local ref is written |
+| `sync` | Brings the remote ref into the local one and pushes nothing; a card the remote has moved since is kept under `refs/otto/superseded/` rather than overwritten |
+| `show` | Prints the projected per-task state — `done`, `held`, `claimer`, `route`, `board_ref`, `commit`, last event time — with `--json` adding the raw events |
+
+`--repo` selects the repository holding the ref (`--root` by default) and
+`--json` selects the structured form on every verb. Every command that records
+card state checks the repository, the remote and its push access before its
+first effect, so a command that cannot record posts nothing.
