@@ -29,7 +29,7 @@ from typing import Callable, ClassVar, Mapping, Protocol
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from .transitions import Effect
+from .core.effect import Effect
 
 
 _MESSAGES = {
