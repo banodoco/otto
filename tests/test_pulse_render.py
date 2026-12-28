@@ -17,7 +17,7 @@ import unittest
 from otto.pulse import render_pulse as reexported
 from otto.pulse_events import (AskItem, BlockerItem, CardCheckpoint, CardRow, ChildRow,
                                DEFAULT_VIEWER, PulseV2, StaleWait, WindowCounts, change_row)
-from otto.pulse_render import WIDTH, render_pulse
+from otto.pulse_render import HEIGHT, WIDTH, render_pulse
 from otto.surfaces import Change, instant
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text())
@@ -417,6 +417,80 @@ class OpenPullRequests(unittest.TestCase):
         full = render_pulse(document, full=True)
         self.assertNotIn('+2 more (--full)', full)
         self.assertEqual(sum(1 for line in lines(full) if line.startswith('  #9')), 6)
+
+
+#: The pull request each named stall is jammed by, and the row that names it.
+JAMS = {'#993': 'lane:fixes', '#541': 'lane:dark'}
+#: The lanes that are not moving, and the word their own row carries.
+STALLS = (('JAMMED', 'lane:fixes'), ('DARK', 'lane:dark'), ('SILENT', 'lane:silent'))
+
+
+def stalled(text, state, scope):
+    """The rollup row naming ``scope`` in ``state``, or the empty string."""
+    return next((line for line in lines(text) if line.startswith(state) and scope in line), '')
+
+
+def lane(scope, state, *, action='', jammed_by=None):
+    """One lane row of the sample workspace, in the state and release asked for."""
+    row = next(child for child in copy('workspace')['children'] if child['kind'] == 'lane')
+    windows = [{**counts, 'merged_product': 0, 'merged_records': 0, 'cards_landed': 0,
+                'wakes': None} for counts in row['windows']]
+    return {**row, 'scope': scope, 'state': state, 'action': action, 'jammed_by': jammed_by,
+            'parent': 'release:release-19', 'windows': windows, 'action_ids': (),
+            'card_ids': (), 'in_progress_cards': 0, 'landed_for_others': ()}
+
+
+def astrid(waits=14, **overrides):
+    """The compact layout reported: a deep run of parked waits over lanes that are not moving."""
+    document = copy('workspace')
+    document['children'] = [
+        *[lane(f'lane:fixes-{index:02}', 'GATED', action='waiting on @owner: the brief \u00b7 3h')
+          for index in range(waits)],
+        lane('lane:fixes', 'JAMMED', jammed_by='banodoco/otto#993'),
+        lane('lane:dark', 'DARK', jammed_by='banodoco/otto#541'),
+        lane('lane:silent', 'SILENT')]
+    document['asks'] = []
+    document.update(overrides)
+    return document
+
+
+class Folds(unittest.TestCase):
+    """What the line budget may fold: never a stall, never a row's own line on its own."""
+
+    def test_a_folded_row_never_leaves_its_jammed_by_line_under_another_row(self):
+        for full in (False, True):
+            with self.subTest(full=full):
+                text = lines(render_pulse(astrid(), full=full))
+                if not full:
+                    self.assertLessEqual(len(text), HEIGHT)
+                for index, line in enumerate(text):
+                    if 'jammed by' not in line:
+                        continue
+                    row = text[index - 1]
+                    self.assertTrue(row.startswith(('JAMMED', 'DARK')), line)
+                    self.assertIn(JAMS[line.split()[-1]], row)
+
+    def test_a_named_stall_survives_a_deep_run_of_parked_waits(self):
+        text = render_pulse(astrid())
+        for state, scope in STALLS:
+            self.assertTrue(stalled(text, state, scope), f'{state} {scope}')
+        joined = '\n'.join(lines(text))
+        self.assertIn('jammed by #993', joined)
+        self.assertIn('jammed by #541', joined)
+        self.assertIn('STALE WAIT', joined)
+        # The parked waits are what folds: they never push a stall off the page.
+        self.assertIn('FOLDED', joined)
+        self.assertNotIn('lane:fixes-13', joined)
+
+    def test_a_stall_outranks_any_number_of_routine_waits(self):
+        text = render_pulse(astrid(waits=40))
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+        joined = '\n'.join(lines(text))
+        self.assertNotIn('lane:fixes-39', joined)
+        for state, scope in STALLS:
+            self.assertTrue(stalled(text, state, scope), f'{state} {scope}')
+        self.assertIn('STALE WAIT', joined)
+        self.assertIn('open block', joined)
 
 
 class Drills(unittest.TestCase):

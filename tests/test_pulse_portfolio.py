@@ -18,7 +18,8 @@ from unittest import mock
 from otto import cli, gh
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import NO_ACTION, AskItem, ChildRow, PulseV2, UnknownViewer, WindowCounts
+from otto.pulse_events import (NO_ACTION, AskItem, ChildRow, InterventionRow, PulseV2,
+                               UnknownViewer, WindowCounts)
 from otto import pulse_portfolio as portfolio
 
 END = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
@@ -312,18 +313,37 @@ def child(scope, state, action=''):
                     open_prs=0, wakes=None, last_heard_s=None, action=action)
 
 
-def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: ()):
+def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
+           interventions=lambda name: (), unread=0, state='QUIET'):
     """A member reader answering from fixtures, as the workspace named by its checkout."""
     def read_member(workspace, *, viewer, windows, end, **_):
         name = workspace.name
         return PulseV2(
             scope=f'workspace:{name}', generated_at=end.isoformat(), windows=windows,
             summary=ChildRow(scope=f'workspace:{name}', kind='workspace', parent=None,
-                             state='QUIET', windows=counts(1), open_prs=2, wakes=None,
+                             state=state, windows=counts(1), open_prs=2, wakes=None,
                              last_heard_s=None),
             children=tuple(children(name)), asks=tuple(asks(name)), gaps=tuple(gaps(name)),
+            interventions=tuple(interventions(name)), boards_unread=unread,
             viewer=viewer, workspace=f'workspace:{name}')
     return read_member
+
+
+def attempted(scope, *, state='MISSED', **overrides):
+    """One attempt on a stall, as a member reader hands it over."""
+    facts = dict(id=f'run-1:{scope}', run='run-1', origin='post-1', on_scopes=(scope,),
+                 stall='stalled', do='re-run the canary', launcher='owner', owner='owner',
+                 posted_at=stamp(2), acted_ago_s=7200, deadline=stamp(-1), due_in_s=-60,
+                 state=state, kind_label='posted', proofs=())
+    facts.update(overrides)
+    return InterventionRow(**facts)
+
+
+def row_of(text, workspace):
+    """One workspace's rendered table row, as the columns it prints under."""
+    line, = [line for line in text.splitlines()
+             if line.startswith('  ') and f' {workspace} ' in line]
+    return line.split()
 
 
 def ask(subject, *, owners=('owner',), receipt=None, ident='', action='decide'):
@@ -409,6 +429,75 @@ class CombineTests(Fixture):
         self.assertEqual((len(whole['asks']), len(whole['gaps']), whole['omitted']),
                          (390, 260, {}))
         self.assertGreater(len(portfolio.render_portfolio(result, full=True).splitlines()), 390)
+
+
+class ChairmanTests(Fixture):
+    """What a portfolio owes the viewer, and what it never reads as cleared."""
+
+    def members(self, *names):
+        for name in names:
+            self.member(name, [(f'acme/{name}', 'deliverable')])
+        self.hub()
+
+    def test_only_the_asks_the_viewer_leads_are_counted_as_theirs(self):
+        self.members('alpha')
+        mine = AskItem(owners=('chairman', 'owner'), scope='lane:one', subject='the pin',
+                       action='decide', age_s=600)
+        theirs = [AskItem(owners=('owner', 'chairman'), scope=f'lane:{index}',
+                          subject=f'their {index}', action='decide', age_s=600)
+                  for index in range(8)]
+        inner = reader(asks=lambda name: (mine, *theirs) if name == 'alpha' else ())
+        result = self.read(read_member=inner, viewer='chairman')
+
+        # The chairman moves one ask; the other eight only name it a watcher.
+        self.assertEqual([row['subject'] for row in result.document.asks], ['the pin'])
+        self.assertEqual(rows(result)['alpha'].asks_for_viewer, 1)
+        self.assertEqual(result.watching, 8)
+        title, = [line for line in portfolio.render_portfolio(result).splitlines()
+                  if line.startswith('NEEDS YOU')]
+        self.assertEqual(title, 'NEEDS YOU  1 ask \u00b7 watching 8')
+
+    def test_a_moving_workspace_still_shows_the_lane_whose_fix_missed(self):
+        self.members('alpha')
+        inner = reader(children=lambda name: [child('lane:fixes', 'MOVING')] if name == 'alpha'
+                       else (),
+                       interventions=lambda name: (attempted('lane:fixes'),) if name == 'alpha'
+                       else (), state='MOVING')
+        result = self.read(read_member=inner)
+
+        self.assertEqual(rows(result)['alpha'].verdict, 'MOVING')
+        shown, = [row for row in result.document.stalls if row['scope'] == 'lane:fixes']
+        self.assertEqual(shown['workspace'], 'alpha')
+        self.assertEqual(shown['state'], 'MOVING')
+        self.assertIn('MISSED', shown['action'])
+        text = portfolio.render_portfolio(result)
+        self.assertIn('alpha \u00b7 lane:fixes', text)
+        self.assertIn('re-run the canary', text)
+
+    def test_a_workspace_read_whole_is_never_behind_a_working_fix(self):
+        self.members('alpha')
+        fixed = attempted('lane:fixes', state='WORKED', fixed_ago_s=600, still='',
+                          due_in_s=3600)
+        inner = reader(children=lambda name: [child('lane:fixes', 'MOVING')] if name == 'alpha'
+                       else (),
+                       interventions=lambda name: (fixed,) if name == 'alpha' else (),
+                       state='MOVING')
+        self.assertEqual(self.read(read_member=inner).document.stalls, ())
+
+    def test_an_unread_inbox_is_never_rendered_as_a_cleared_one(self):
+        self.members('alpha', 'beta')
+        unread = self.read(read_member=reader(unread=2))
+        text = portfolio.render_portfolio(unread)
+
+        self.assertEqual(row_of(text, 'alpha')[-3:], ['2', 'unread', '0'])
+        self.assertIn('asks \u22650', text)
+        self.assertIn('inbox unread (2 boards)', text)
+
+        clean = self.read(read_member=reader())
+        cleared = portfolio.render_portfolio(clean)
+        self.assertEqual(row_of(cleared, 'alpha')[-3:], ['2', '0', '0'])
+        self.assertIn('asks 0', cleared)
+        self.assertNotIn('inbox', cleared)
 
 
 if __name__ == '__main__':
