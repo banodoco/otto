@@ -39,6 +39,7 @@ import threading
 from time import monotonic
 from typing import NamedTuple
 
+from .core.observations import ActivitySnapshot
 from .git import git_result, git_show
 from .git_mirror import lock_before
 from .pulse import duration
@@ -244,6 +245,9 @@ class _Elsewhere:
 
     def branches(self, since, page_cap):
         return [], True
+
+    def activity(self, since, page_cap):
+        return ActivitySnapshot(complete=True)
 
     def compare(self, comparisons):
         return []

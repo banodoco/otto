@@ -17,6 +17,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from .core.documents import matches
+from .core.observations import ActivitySnapshot
 from .policies import claimants, numbered_project, plan_project
 from .repos import Repository
 
@@ -25,6 +26,10 @@ STEPS = ('in-progress', 'in-review', 'accepted', 'live')
 #: ``'unplaced'`` says every rule was tried and none placed it.
 ATTRIBUTION_BASES = ('', 'proof', 'declared-base', 'scope-branch', 'release-plan-branch',
                      'card-id', 'alias', 'single-project-files', 'unplaced')
+#: How a change landed without a pull request: ``'push'`` is a direct push
+#: positively evidenced by the activity log; ``''`` is every other change. A
+#: maintenance join is never a change (:class:`~otto.core.observations.JoinRecord`).
+LANDINGS = ('', 'push')
 
 
 def instant(value) -> datetime:
@@ -78,10 +83,16 @@ class Change:
     review_decision: str | None = None
     checks: str | None = None
     conflicted: bool | None = None
+    #: One of :data:`LANDINGS`. A ``'push'`` change is ``repo@sha`` (no ``#``), has
+    #: no pull request and takes ``at`` from the push itself.
+    landing: str = ''
+    #: The head commit and its commit time, never a push time; empty when unread.
+    head_sha: str = ''
+    head_committed_at: datetime | None = None
 
     def __post_init__(self):
         if (self.step not in STEPS or self.role not in ('deliverable', 'control')
-                or self.attribution_basis not in ATTRIBUTION_BASES):
+                or self.attribution_basis not in ATTRIBUTION_BASES or self.landing not in LANDINGS):
             raise ValueError(f'invalid change classification for {self.id}')
 
 
@@ -216,6 +227,10 @@ class RestSource:
     def branches(self, since, page_cap):
         """Every branch: a plain listing cannot say which were pushed since ``since``."""
         return self._every_row('branches', page_cap)
+
+    def activity(self, since, page_cap) -> ActivitySnapshot:
+        """No activity log is read path by path, so it is never complete."""
+        return ActivitySnapshot()
 
     def compare(self, comparisons):
         """``[{'ahead_by', 'files', 'truncated'} | Exception]`` for each
